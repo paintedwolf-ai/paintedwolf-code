@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -303,7 +302,6 @@ func (c *ProviderCatalog) Reload() error {
 	}
 
 	namespaces := kinds.ModelIDNamespaces()
-	capacity.HoldWaitMs = slices.Clone(capacity.HoldWaitMs)
 	rules := providerprofile.PublishCatalogRules(namespaces, thinkingRules, cutoffRules, promptCacheRules)
 	c.state.Store(&catalogState{
 		modelRuleWarnings: warnings,
@@ -436,11 +434,9 @@ func (c *ProviderCatalog) ResolveEntry(p ProviderEntry) (CatalogEntry, error) {
 func (c *ProviderCatalog) CapacityPolicy() CapacityPolicy {
 	s := c.currentState()
 	if s == nil {
-		return DefaultCapacityPolicy()
+		return CapacityPolicy{}
 	}
-	out := s.capacity
-	out.HoldWaitMs = slices.Clone(out.HoldWaitMs)
-	return out
+	return s.capacity
 }
 
 func assembleProviderTemplates(providers []ProviderEntry) (*catalogruntime.Catalog[ProviderEntry], error) {

@@ -4,7 +4,9 @@
 import type {
   ActionFactKind,
   ActionResultOutcome,
+  ActivityCallRole,
   ActivityKind,
+  ActivityLocalPhase,
   ActivityStatus,
   AdvanceWhenGateMet,
   AdvisoryKind,
@@ -81,6 +83,7 @@ import type {
   CostEstimateCoverage,
   CostScope,
   CoverageDisposition,
+  CredentialIndexingStepReason,
   DetectionPackRejectCode,
   DraftStatus,
   EditorActionPreset,
@@ -136,6 +139,8 @@ import type {
   InvocationReversibility,
   InvocationStatus,
   LLMCallStatus,
+  LLMCallTerminalCause,
+  LLMCallWaitPhase,
   LLMRetryReason,
   LandedChangeScope,
   LegStatus,
@@ -254,6 +259,7 @@ import type {
   SourceWorkspaceKind,
   SpawnReason,
   StandingWatchTargetKind,
+  StandingWatchUpdateState,
   TaskScopeMode,
   ThinkingCapabilityState,
   ThinkingMode,
@@ -268,6 +274,11 @@ import type {
   TurnLoadToolSource,
   TurnLoadTrigger,
   TurnOutcomeKind,
+  VerificationCoverage,
+  VerificationDecision,
+  VerificationExecutionState,
+  VerificationObservedVerdict,
+  VerificationRunDisposition,
   VerifySuggestionState,
   VisualArtifactSource,
   WaitDeliveryState,
@@ -347,6 +358,13 @@ export const ACTION_RESULT_OUTCOME = {
   CANCELED: "canceled",
 } as const satisfies Record<string, ActionResultOutcome>;
 
+export const ACTIVITY_CALL_ROLE = {
+  COORDINATOR: "coordinator",
+  WORKER: "worker",
+  UTILITY: "utility",
+  BACKGROUND: "background",
+} as const satisfies Record<string, ActivityCallRole>;
+
 export const ACTIVITY_KIND = {
   PREPARING_CONTEXT: "preparing_context",
   RUNNING_TOOL: "running_tool",
@@ -355,6 +373,17 @@ export const ACTIVITY_KIND = {
   DECIDING: "deciding",
   INDEXING_CREDENTIALS: "indexing_credentials",
 } as const satisfies Record<string, ActivityKind>;
+
+export const ACTIVITY_LOCAL_PHASE = {
+  TURN_PREPARATION: "turn_preparation",
+  MESSAGE_ASSEMBLY: "message_assembly",
+  TOOL_PROJECTION: "tool_projection",
+  POLICY_BINDING: "policy_binding",
+  HISTORY_READ: "history_read",
+  HISTORY_FIT: "history_fit",
+  OUTBOUND_GATE: "outbound_gate",
+  CREDENTIAL_WAIT: "credential_wait",
+} as const satisfies Record<string, ActivityLocalPhase>;
 
 export const ACTIVITY_STATUS = {
   ACTIVE: "active",
@@ -536,6 +565,9 @@ export const API_ERROR_CODE = {
   OVERLAY_FORMAT_UNSUPPORTED: "overlay_format_unsupported",
   OVERLAY_FORMAT_INVALID: "overlay_format_invalid",
   PROJECT_SETTINGS_NEED_REPAIR: "project_settings_need_repair",
+  PROJECT_LIMITS_DEVICE_ONLY: "project_limits_device_only",
+  PROJECT_SPEND_LOOSER: "project_spend_looser",
+  PROJECT_SPEND_CEILING_REQUIRED: "project_spend_ceiling_required",
   PROJECT_APPROVALS_NEED_REPAIR: "project_approvals_need_repair",
   ROOT_NOT_FOUND: "root_not_found",
   ROOT_BUSY: "root_busy",
@@ -779,6 +811,7 @@ export const API_ERROR_CODE = {
   WATCH_NOT_PERSON_OWNED: "watch_not_person_owned",
   WATCH_KEEP_UNAVAILABLE: "watch_keep_unavailable",
   WATCH_CONDITION_INVALID: "watch_condition_invalid",
+  WATCH_CAPACITY_REACHED: "watch_capacity_reached",
 } as const satisfies Record<string, ApiErrorCode>;
 
 export const APPROVAL_CATEGORY = {
@@ -1337,6 +1370,14 @@ export const COVERAGE_DISPOSITION = {
   ESSENTIAL_OPEN: "essential_open",
 } as const satisfies Record<string, CoverageDisposition>;
 
+export const CREDENTIAL_INDEXING_STEP_REASON = {
+  COLD_ADMIT: "cold_admit",
+  DELTA_REFRESH: "delta_refresh",
+  FULL_REFRESH: "full_refresh",
+  COVERAGE_REPAIR: "coverage_repair",
+  PUBLICATION_WAIT: "publication_wait",
+} as const satisfies Record<string, CredentialIndexingStepReason>;
+
 export const DETECTION_PACK_REJECT_CODE = {
   PROJECT_UNKNOWN_ID: "project_unknown_id",
   PROJECT_FIELDS_FORBIDDEN: "project_fields_forbidden",
@@ -1799,14 +1840,28 @@ export const LLM_CALL_STATUS = {
   ERROR: "error",
 } as const satisfies Record<string, LLMCallStatus>;
 
+export const LLM_CALL_TERMINAL_CAUSE = {
+  OK: "ok",
+  CANCELED: "canceled",
+  CAPACITY_EXHAUSTED: "capacity_exhausted",
+  RESPONSE_HEADER_TIMEOUT: "response_header_timeout",
+  UNCERTAIN_DELIVERY: "uncertain_delivery",
+  PROVIDER_ERROR: "provider_error",
+} as const satisfies Record<string, LLMCallTerminalCause>;
+
+export const LLM_CALL_WAIT_PHASE = {
+  AWAITING_RESPONSE: "awaiting_response",
+  CAPACITY_BACKOFF: "capacity_backoff",
+} as const satisfies Record<string, LLMCallWaitPhase>;
+
 export const LLM_RETRY_REASON = {
   STATUS: "status",
   CAPACITY: "capacity",
-  HOLD: "hold",
   COOLDOWN: "cooldown",
   UNREACHABLE: "unreachable",
   SILENT: "silent",
   EMPTY_COMPLETION: "empty_completion",
+  INTERRUPTED: "interrupted",
 } as const satisfies Record<string, LLMRetryReason>;
 
 export const LANDED_CHANGE_SCOPE = {
@@ -2332,6 +2387,7 @@ export const SEARCH_ISSUE_REASON = {
   INDEX_WARMING: "index_warming",
   SYMBOL_PENDING: "symbol_pending",
   SYMBOL_BUDGET: "symbol_budget",
+  WATCH_UNPROVEN: "watch_unproven",
 } as const satisfies Record<string, SearchIssueReason>;
 
 export const SEARCH_REPLACE_HUNK_CONTEXT = {
@@ -2693,6 +2749,10 @@ export const STANDING_WATCH_TARGET_KIND = {
   EXISTING_CHAT: "existing_chat",
 } as const satisfies Record<string, StandingWatchTargetKind>;
 
+export const STANDING_WATCH_UPDATE_STATE = {
+  ENABLED: "enabled",
+} as const satisfies Record<string, StandingWatchUpdateState>;
+
 export const TASK_SCOPE_MODE = {
   READ: "read",
   WRITE: "write",
@@ -2784,6 +2844,41 @@ export const TURN_OUTCOME_KIND = {
   REFUSED: "refused",
 } as const satisfies Record<string, TurnOutcomeKind>;
 
+export const VERIFICATION_COVERAGE = {
+  DECLARED_OBJECTIVE: "declared_objective",
+  RELATED_ATTEMPT: "related_attempt",
+  PROJECT_CHECK: "project_check",
+  UNDECLARED: "undeclared",
+} as const satisfies Record<string, VerificationCoverage>;
+
+export const VERIFICATION_DECISION = {
+  VERIFIED: "verified",
+  FAILED: "failed",
+  UNVERIFIED: "unverified",
+  SKIPPED: "skipped",
+} as const satisfies Record<string, VerificationDecision>;
+
+export const VERIFICATION_EXECUTION_STATE = {
+  UNSTARTED: "unstarted",
+  RUNNING: "running",
+  EXECUTED: "executed",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, VerificationExecutionState>;
+
+export const VERIFICATION_OBSERVED_VERDICT = {
+  PASSED: "passed",
+  FAILED: "failed",
+  UNVERIFIABLE: "unverifiable",
+  SKIPPED: "skipped",
+} as const satisfies Record<string, VerificationObservedVerdict>;
+
+export const VERIFICATION_RUN_DISPOSITION = {
+  EXACT: "exact",
+  RELATED: "related",
+  CONFIGURED_PROJECT_CHECK: "configured_project_check",
+  OBSERVATION: "observation",
+} as const satisfies Record<string, VerificationRunDisposition>;
+
 export const VERIFY_SUGGESTION_STATE = {
   ACCEPTED: "accepted",
   SUGGEST: "suggest",
@@ -2834,6 +2929,7 @@ export const WAKE_REASON = {
   PROMPT_INTERRUPTED: "prompt_interrupted",
   USER_STOPPED: "user_stopped",
   REWOUND: "rewound",
+  DUPLICATE: "duplicate",
   TURN_SETTLED: "turn_settled",
   DEFECT: "defect",
 } as const satisfies Record<string, WakeReason>;

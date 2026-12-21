@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -613,7 +614,7 @@ func (turn InvocationTurn) RejectBinding(meta ToolMeta) *toolrejection.ToolRejec
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code: "TOOL_NOT_OFFERED", FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
+		Code: policycode.ToolNotOffered, FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
 		Data: map[string]any{"tool": meta.Name, "surface": turn.TurnSurfaceID, "tool_loadable": false},
 	}
 }

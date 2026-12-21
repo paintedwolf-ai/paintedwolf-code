@@ -5751,7 +5751,9 @@ paths:
         nearest configuration file between the path's directory and the root.
         A nearer configuration the host cannot read, such as a JavaScript
         file, means that tool declares nothing for the path. The file itself
-        need not exist; unrecognized keys and values are ignored.
+        need not exist; unrecognized keys and values are ignored. When
+        `root_id` matches the project's outside root, returns 200 with empty
+        `sources`.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
@@ -6464,10 +6466,17 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - name: file_id
+          in: query
+          required: false
+          description: Recorded file ID. Required for outside files. Use without path or root_id.
+          schema:
+            type: string
+            format: uuid
         - name: path
           in: query
-          required: true
-          description: Root-relative path
+          required: false
+          description: Attached-root-relative path. Required when file_id is omitted.
           schema:
             type: string
         - name: root_id
@@ -12011,7 +12020,7 @@ paths:
             format: uuid
       responses:
         '200':
-          description: Settings limits
+          description: Effective settings limits
           content:
             application/json:
               schema:
@@ -12046,7 +12055,7 @@ paths:
               $ref: '#/components/schemas/SettingsLimitsPatch'
       responses:
         '200':
-          description: Updated settings limits
+          description: Effective settings limits after the update
           content:
             application/json:
               schema:
@@ -15804,8 +15813,8 @@ paths:
     get:
       tags:
         - projects
-      operationId: listProjectWatches
-      summary: List agent watches and person-owned standing watches for a project
+      operationId: getProjectWatchSnapshot
+      summary: Get the project watch snapshot
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - name: owner
@@ -15820,11 +15829,11 @@ paths:
             default: all
       responses:
         '200':
-          description: Project watches and daily spend ceiling summary
+          description: Project watches, standing run history, event position and daily spend estimate
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProjectWatchListResponse'
+                $ref: '#/components/schemas/ProjectWatchSnapshot'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -15843,6 +15852,17 @@ paths:
       operationId: createStandingWatch
       x-person-action: record
       summary: Create a person-owned standing watch in a project
+      description: |
+        A run consumes one daily start when its prompt is admitted. The allowance
+        resets at watch-local midnight. A zone change defers the current reset to
+        the first midnight in the new zone at or after the previous reset time.
+
+        The daily estimate assumes the current schedule and configured limits.
+        Actual charges can differ. A priced run counts estimated provider usage
+        from its own chat turn, workers and checkpoint continuations. Paid calls
+        already in flight can finish above the limit. Missing or unpriced usage
+        stops further paid calls. Allowing unpriced execution disables the run
+        limit and leaves the cumulative session ceiling in effect.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
       requestBody:
@@ -15953,10 +15973,20 @@ paths:
         - projects
       operationId: deleteStandingWatch
       x-person-action: record
-      summary: Delete a standing watch and its stored run history
+      summary: Remove a standing watch from the project and cancel future starts
+      description: |
+        Deleting a watch preserves its chats and their origin. Admitted work
+        keeps its slot and spend guard until it settles. The host clears prompt
+        and gate snapshots after the completed-run retention window.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/WatchId'
+        - name: revision
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '204':
           description: Standing watch deleted
@@ -16068,9 +16098,15 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/WatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingWatchRevisionRequest'
       responses:
         '200':
-          description: Created and dispatched standing-watch run
+          description: Recorded standing-watch run with its current admission status
           content:
             application/json:
               schema:
@@ -16085,6 +16121,10 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         default:
@@ -17601,6 +17641,7 @@ components:
         - git_ref
     StandingWatchTargetKind:
       type: string
+      description: Where a standing watch run delivers its work.
       enum:
         - new_chat
         - existing_chat
@@ -17634,6 +17675,7 @@ components:
         - prompt_interrupted
         - user_stopped
         - rewound
+        - duplicate
         - turn_settled
         - defect
     TurnOutcomeKind:
@@ -18100,6 +18142,39 @@ components:
           type: integer
           format: int64
           description: 'How long the previous attempt went unanswered after its request was delivered, in milliseconds. Present only with retry_reason silent. This is the number that separates a slow model from a stalled one: both look identical while a turn is open, and only this says which.'
+        seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic host-assigned sequence within epoch so clients can reject stale or out-of-order deliveries.
+        epoch:
+          type: string
+          description: Opaque host publisher instance identifier scoping seq across host restarts. A changed epoch resets client sequence watermarks.
+        wait_phase:
+          $ref: '#/components/schemas/LLMCallWaitPhase'
+        started_at:
+          x-go-pointer: true
+          type: string
+          format: date-time
+          description: Host UTC timestamp when the logical model call began. Preserved across retry attempts and reconnect snapshots.
+        next_retry_at:
+          x-go-pointer: true
+          type: string
+          format: date-time
+          description: Host UTC timestamp for the next scheduled retry attempt during capacity_backoff or timed backoff. Client countdowns format this timestamp only and never assert a send when it reaches zero.
+        writes:
+          type: integer
+          minimum: 0
+          description: Actual request writes observed on the wire so far for this logical call. A scheduled retry does not increment writes until its send occurs.
+        scheduled_attempt:
+          type: integer
+          minimum: 1
+          description: 1-based ordinal of a future attempt scheduled during backoff before its request write occurs.
+        terminal_cause:
+          $ref: '#/components/schemas/LLMCallTerminalCause'
+        uncertain_delivery:
+          type: boolean
+          description: True on a terminal failure when a request was written on the wire without receiving response headers.
     ActivityEvent:
       x-go-generate: true
       type: object
@@ -18109,6 +18184,9 @@ components:
         - kind
         - status
         - started_at
+        - role
+        - seq
+        - epoch
       additionalProperties: false
       description: 'One session-scoped host activity lease. The active edge opens the lease and the done edge with the same activity_id closes it. Further active edges replace measured progress on that lease; arguments remain on the canonical transcript tool call. A lease outlives the turn that opened it: an awaiting_wake lease spans an idle session, so a client closes leases on their done edge or an authoritative session activity snapshot, never on a session status change.'
       properties:
@@ -18155,6 +18233,35 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CredentialIndexingProgress'
           description: Present only on indexing_credentials.
+        turn_id:
+          type: string
+          format: uuid
+          description: Turn identifier correlated with this activity lease, when known.
+        attempt_id:
+          type: string
+          format: uuid
+          description: Turn attempt identifier correlated with this activity lease, when known.
+        call_id:
+          type: string
+          format: uuid
+          description: Model or utility call identifier correlated with this activity lease, when known.
+        role:
+          $ref: '#/components/schemas/ActivityCallRole'
+          description: Call role that opened or joined this activity lease.
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Monotonic host-assigned sequence within epoch, in publication order across every lease, so clients can reject stale or out-of-order deliveries. When a new foreground attempt opens, the host closes the leases of earlier attempts before it.
+        epoch:
+          type: string
+          description: Opaque host publisher instance identifier scoping seq across host restarts.
+        local_phase:
+          $ref: '#/components/schemas/ActivityLocalPhase'
+          description: Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing.
+        stalled:
+          type: boolean
+          description: True when a required local preparation child crossed the no-progress stall threshold.
     BackgroundProcessTerminationReason:
       type: string
       description: 'Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.'
@@ -18913,6 +19020,10 @@ components:
         summarizer:
           $ref: '#/components/schemas/CostBreakdown'
           description: Summarizer utility calls (compaction, curate, commit draft, and similar).
+        cache_refresh:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CostBreakdown'
+          description: Background prompt-cache refresh calls during host-managed waits.
     CostScope:
       type: string
       enum:
@@ -18956,6 +19067,10 @@ components:
         summarizer:
           $ref: '#/components/schemas/CostBreakdown'
           description: Summarizer utility calls (compaction, curate, commit draft, and similar).
+        cache_refresh:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CostBreakdown'
+          description: Background prompt-cache refresh calls during host-managed waits.
         estimate_coverage:
           $ref: '#/components/schemas/CostEstimateCoverage'
         pricing_provenance:
@@ -19357,17 +19472,33 @@ components:
         - active
         - ok
         - error
+    LLMCallWaitPhase:
+      type: string
+      enum:
+        - awaiting_response
+        - capacity_backoff
+      description: Host-authoritative wait phase for an active logical model call. awaiting_response begins when a request write is observed on the wire and clears when response headers arrive; capacity_backoff begins on a classified capacity rejection and carries next_retry_at. Omitted once headers arrive, during normal streaming between headers and first output, or on terminal status.
+    LLMCallTerminalCause:
+      type: string
+      enum:
+        - ok
+        - canceled
+        - capacity_exhausted
+        - response_header_timeout
+        - uncertain_delivery
+        - provider_error
+      description: Structured host cause when a logical model call reaches a terminal status. Omitted while status is active.
     LLMRetryReason:
       type: string
-      description: 'Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), hold (turn-level wait), cooldown (slot), unreachable (the request never reached the provider), or silent (the provider took the request and sent no response headers), or empty_completion (the provider completed without assistant text or a tool call). The last three carry no HTTP status, so a client must not expect one alongside them.'
+      description: 'Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), cooldown (slot), unreachable (the request never reached the provider), silent (the provider took the request and sent no response headers), empty_completion (the provider completed without assistant text or a tool call), or interrupted (the response failed after its headers arrived). The last four carry no HTTP status, so a client must not expect one alongside them.'
       enum:
         - status
         - capacity
-        - hold
         - cooldown
         - unreachable
         - silent
         - empty_completion
+        - interrupted
     MessageChangeOp:
       type: string
       description: append adds a new transcript row; patch replaces the row with the same message id.
@@ -21908,6 +22039,8 @@ components:
         continuation; retrying the same query advances it.
         `symbol_budget`: a terminal declaration resource bound stopped discovery,
         so more declarations may match; retrying alone does not resolve it.
+        `watch_unproven`: a resumed multi-page scan continued without complete
+        ordered watch coverage, so changes on earlier pages may not be reflected.
       enum:
         - result_limit
         - executor_error
@@ -21922,6 +22055,7 @@ components:
         - index_warming
         - symbol_pending
         - symbol_budget
+        - watch_unproven
     SearchIssue:
       x-go-generate: true
       type: object
@@ -23559,6 +23693,18 @@ components:
           description: Current host work leases for this session. Omitted when no leases remain.
           items:
             $ref: '#/components/schemas/ActivityEvent'
+        active_llm_call:
+          x-go-pointer: true
+          description: Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active.
+          $ref: '#/components/schemas/LLMCallEvent'
+        active_llm_call_seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+        active_llm_call_epoch:
+          type: string
+          description: Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts.
         transcript:
           $ref: '#/components/schemas/SessionTranscriptPage'
         progress:
@@ -25341,7 +25487,7 @@ components:
         opening_message_id:
           type: string
           format: uuid
-          description: The user message that opened the turn the decision belongs to.
+          description: 'The transcript message that opened the turn the decision belongs to: a person''s prompt, a worker assignment, or a standing watch run''s prompt.'
         tool_call_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
@@ -27497,7 +27643,8 @@ components:
           writeOnly: true
     SettingsLimitsPatch:
       x-go-generate: true
-      description: Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope.
+      description: |
+        Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything. A project can only tighten the device's spend guardrail: a higher or disabled ceiling, or a soft landing the device turned off, is refused with project_spend_looser; any other spend change the project could not hold without its ceiling on is refused with project_spend_ceiling_required. A ceiling equal to the device's leaves the project without its own.
       type: object
       additionalProperties: false
       properties:
@@ -27518,7 +27665,7 @@ components:
             - integer
             - 'null'
           minimum: 0
-          description: Tool results larger than this are truncated before LLM history append.
+          description: Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies.
         coordinator_loop:
           x-go-pointer: true
           type:
@@ -27530,7 +27677,7 @@ components:
             - integer
             - 'null'
           minimum: 0
-          description: Per workflow run cap on coordinator loop wake cycles.
+          description: Per workflow run cap on coordinator loop wake cycles. 0 uses the value derived from the coordinator model's context window.
         llm_turn_timeout_ms:
           type:
             - integer
@@ -27587,6 +27734,8 @@ components:
           description: When true (default), a coordinator that crosses the ceiling while already running receives one final tool-capable wind-down round. A response without tool calls is final; after tool calls, the host requests one prose-only closeout. New prompts and worker sessions remain blocked at the ceiling.
     SettingsLimitsResponse:
       x-go-generate: true
+      description: |
+        Limits in effect for the scope. GET and PATCH both return effective values: the saved preferences under the ceilings derived from the coordinator model's context window and live budget under the scope's model policy. These are the values a session on that scope without a pinned model runs under. The saved preferences themselves are kept unchanged.
       type: object
       required:
         - scope
@@ -27611,14 +27760,14 @@ components:
           description: Iteration cap for coordinator overlay promote surface.
         max_tool_result_bytes:
           type: integer
-          description: Tool results larger than this are truncated before LLM history append.
+          description: Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset.
         coordinator_loop:
           x-go-pointer: true
           type: boolean
           description: When true (default), host may auto-prompt coordinator after worker legs.
         max_coordinator_loop_cycles:
           type: integer
-          description: Per workflow run cap on coordinator loop wake cycles.
+          description: Effective per workflow run cap on coordinator loop wake cycles. The saved preference, or the value derived for the scope when the preference is 0 or unset.
         llm_turn_timeout_ms:
           type: integer
           minimum: 1000
@@ -27666,7 +27815,7 @@ components:
           items:
             $ref: '#/components/schemas/ProjectSettingsRejectedRow'
           description: |
-            Present on project scope when the project's limits.yaml could not be applied. The limits shown are the device's, and the project's limits cannot be saved until the file is fixed.
+            Present on project scope when the project's limits.yaml was not fully applied: an unreadable file, so the limits shown are the device's, or device-only keys, which are ignored while the file's spend guardrail applies. The project's limits cannot be saved until the file is fixed.
     ContentReviewRule:
       x-go-generate: true
       type: object
@@ -30038,8 +30187,15 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/WorkflowTemplateParameter'
+    DefaultWorkflowId:
+      x-wire-constant: true
+      x-go-name: DefaultWorkflowID
+      description: The workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
+      type: string
+      const: default
     WatchCalendarSchedule:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
         - days
@@ -30071,6 +30227,7 @@ components:
             pattern: ^\d{2}:\d{2}$
     WatchCondition:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
         - kind
@@ -30095,14 +30252,20 @@ components:
           type: integer
           minimum: 1
           maximum: 65535
+        time_zone:
+          type: string
+          minLength: 1
         delay_ms:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 1
         at:
           type: string
-          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+          description: A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset.
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))?$
         every_minutes:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 15
@@ -30169,6 +30332,7 @@ components:
           minLength: 1
     AgentStandingDraft:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
         - name
@@ -30251,6 +30415,7 @@ components:
           format: date-time
     AgentWatch:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
         - watch_id
@@ -30297,6 +30462,8 @@ components:
           type: string
         conditions:
           type: array
+          minItems: 1
+          maxItems: 8
           items:
             $ref: '#/components/schemas/WatchCondition'
         condition_summary:
@@ -30354,6 +30521,8 @@ components:
       x-go-generate: true
       type: object
       required:
+        - sequence
+        - watch_state
         - run_id
         - watch_id
         - watch_name
@@ -30366,6 +30535,23 @@ components:
         - created_at
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
+        watch_state:
+          type: string
+          enum:
+            - enabled
+            - paused
+            - disabled
+            - completed
+            - deleted
+        reserved_at:
+          x-go-pointer: true
+          type: string
+          format: date-time
         run_id:
           type: string
           format: uuid
@@ -30486,6 +30672,7 @@ components:
         workflow_id:
           type: string
           pattern: ^[A-Za-z0-9@._/-]{1,128}$
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
           type: string
           pattern: ^[A-Za-z0-9:._/-]{0,160}$
@@ -30497,6 +30684,10 @@ components:
           maximum: 100000000000
         allow_unpriced:
           type: boolean
+        daily_reset_at:
+          type: string
+          format: date-time
+          description: UTC instant when the current run allowance resets.
         daily_run_cap:
           type: integer
           minimum: 1
@@ -30519,6 +30710,7 @@ components:
             - person
             - consecutive_failures
             - target_unavailable
+            - source_unavailable
             - owner_access_revoked
             - null
         kept_from:
@@ -30583,16 +30775,32 @@ components:
         standing_watch:
           x-go-pointer: true
           $ref: '#/components/schemas/StandingWatch'
-    ProjectWatchListResponse:
+    ProjectWatchSnapshot:
+      description: |
+        Watches and recent runs share an event position for reconciliation.
+        The owner filter selects watches. Agent-only snapshots return an
+        empty runs array. Spend estimates include all enabled standing watches in the project.
       x-go-generate: true
       type: object
       required:
+        - sequence
+        - runs
         - watches
         - daily_spend_cap_nano_usd
         - has_unpriced_standing_watch
         - enabled_standing_total
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
+        runs:
+          description: Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches.
+          type: array
+          items:
+            $ref: '#/components/schemas/WatchRun'
         watches:
           type: array
           items:
@@ -30632,6 +30840,7 @@ components:
           type: string
     CreateStandingWatchRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
         - name
@@ -30657,6 +30866,7 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WatchGate'
         min_gap_minutes:
+          x-go-pointer: true
           type: integer
           minimum: 15
           maximum: 1440
@@ -30666,10 +30876,13 @@ components:
         workflow_id:
           type: string
           pattern: ^[A-Za-z0-9@._/-]{1,128}$
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
+          x-go-pointer: true
           type: string
-          pattern: ^[A-Za-z0-9:._/-]{1,160}$
+          pattern: ^[A-Za-z0-9:._/-]{0,160}$
         run_spend_limit_nano_usd:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 100000000
@@ -30677,6 +30890,7 @@ components:
         allow_unpriced:
           type: boolean
         daily_run_cap:
+          x-go-pointer: true
           type: integer
           minimum: 1
           maximum: 96
@@ -30726,10 +30940,11 @@ components:
           x-go-pointer: true
           type: string
           pattern: ^[A-Za-z0-9@._/-]{1,128}$
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
           x-go-pointer: true
           type: string
-          pattern: ^[A-Za-z0-9:._/-]{1,160}$
+          pattern: ^[A-Za-z0-9:._/-]{0,160}$
         run_spend_limit_nano_usd:
           x-go-pointer: true
           type: integer
@@ -30750,10 +30965,7 @@ components:
           minLength: 1
         state:
           x-go-pointer: true
-          type: string
-          enum:
-            - enabled
-            - paused
+          $ref: '#/components/schemas/StandingWatchUpdateState'
     StandingWatchRevisionRequest:
       x-go-generate: true
       type: object
@@ -30795,10 +31007,14 @@ components:
           maxItems: 8
           items:
             $ref: '#/components/schemas/WatchCondition'
+        clear_gate:
+          type: boolean
+          description: Clear the replacement gate. Do not send a gate with this option.
         gate:
           x-go-pointer: true
           $ref: '#/components/schemas/WatchGate'
         min_gap_minutes:
+          x-go-pointer: true
           type: integer
           minimum: 15
           maximum: 1440
@@ -30808,17 +31024,22 @@ components:
         workflow_id:
           type: string
           pattern: ^[A-Za-z0-9@._/-]{1,128}$
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
+          x-go-pointer: true
           type: string
-          pattern: ^[A-Za-z0-9:._/-]{1,160}$
+          pattern: ^[A-Za-z0-9:._/-]{0,160}$
         run_spend_limit_nano_usd:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 100000000
           maximum: 100000000000
         allow_unpriced:
+          x-go-pointer: true
           type: boolean
         daily_run_cap:
+          x-go-pointer: true
           type: integer
           minimum: 1
           maximum: 96
@@ -30826,8 +31047,13 @@ components:
           type: string
           minLength: 1
         revision:
+          description: Required when replacing a standing watch. Use the revision reviewed by the person.
           type: integer
           minimum: 1
+        enable:
+          description: Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch.
+          type: boolean
+          x-go-pointer: true
     KeepWatchResponse:
       x-go-generate: true
       type: object
@@ -30876,6 +31102,7 @@ components:
       x-go-generate: true
       type: object
       required:
+        - sequence
         - action
         - watch_id
         - owner_kind
@@ -30883,6 +31110,11 @@ components:
         - revision
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
         action:
           type: string
           enum:
@@ -31072,6 +31304,9 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - project_limits_device_only
+        - project_spend_looser
+        - project_spend_ceiling_required
         - project_approvals_need_repair
         - root_not_found
         - root_busy
@@ -31315,6 +31550,7 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+        - watch_capacity_reached
       x-error-recovery:
         provider_catalog_unavailable: provider_setup
         provider_not_found: provider_setup
@@ -32479,6 +32715,15 @@ components:
         - waiting
         - report_pending
         - delivering
+    CredentialIndexingStepReason:
+      type: string
+      description: Closed reason why the credential indexer is running the current step.
+      enum:
+        - cold_admit
+        - delta_refresh
+        - full_refresh
+        - coverage_repair
+        - publication_wait
     CredentialIndexingProgress:
       x-go-generate: true
       type: object
@@ -32501,6 +32746,44 @@ components:
         credential_files_read:
           type: integer
           minimum: 0
+        step_reason:
+          $ref: '#/components/schemas/CredentialIndexingStepReason'
+          description: Closed reason why the current credential indexing step is running.
+        step_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Per-root step sequence. The host publishes no progress from a step older than the latest one.
+        cumulative_directories_visited:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic cumulative directories visited across steps for this root lifetime.
+        cumulative_credential_files_read:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic cumulative credential files read across steps for this root lifetime.
+    ActivityCallRole:
+      type: string
+      description: Why a host activity lease exists on behalf of a call or background job.
+      enum:
+        - coordinator
+        - worker
+        - utility
+        - background
+    ActivityLocalPhase:
+      type: string
+      description: Closed local preparation phase active or stalled before provider transport.
+      enum:
+        - turn_preparation
+        - message_assembly
+        - tool_projection
+        - policy_binding
+        - history_read
+        - history_fit
+        - outbound_gate
+        - credential_wait
     MessageOrigin:
       type: string
       description: Structured source of model-visible content; independent of provider role.
@@ -32614,6 +32897,14 @@ components:
           type: integer
           minimum: 1
           description: Inclusive 1-based last line of a path_file reference's scope.
+    VerificationDecision:
+      type: string
+      description: The host decision on a declared verification objective.
+      enum:
+        - verified
+        - failed
+        - unverified
+        - skipped
     ProgressVerification:
       x-go-generate: true
       type: object
@@ -32622,7 +32913,7 @@ components:
         - status
       properties:
         status:
-          type: string
+          $ref: '#/components/schemas/VerificationDecision'
         reason:
           type: string
         receipt_id:
@@ -33093,6 +33384,144 @@ components:
         count:
           type: integer
           description: How many subjects there are; larger than the sample when it was capped.
+    CompletionReportRequestedCheck:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - objective_id
+        - subject
+        - decision
+      description: Primary declared verification objective for the closeout.
+      properties:
+        objective_id:
+          type: string
+          pattern: ^p[1-9][0-9]*$
+        subject:
+          type: string
+        version:
+          type: string
+        assertion:
+          type: string
+        selector:
+          type: string
+        expected:
+          type: string
+        decision:
+          $ref: '#/components/schemas/VerificationDecision'
+        reason:
+          type: string
+    VerificationRunDisposition:
+      type: string
+      description: How a verification attempt relates to the declared objective.
+      enum:
+        - exact
+        - related
+        - configured_project_check
+        - observation
+    VerificationExecutionState:
+      type: string
+      description: How far a verification attempt ran.
+      enum:
+        - unstarted
+        - running
+        - executed
+        - unknown
+    VerificationObservedVerdict:
+      type: string
+      description: The verdict a settled verification attempt observed.
+      enum:
+        - passed
+        - failed
+        - unverifiable
+        - skipped
+    VerificationCoverage:
+      type: string
+      description: What a verification attempt covers, derived from its run disposition.
+      enum:
+        - declared_objective
+        - related_attempt
+        - project_check
+        - undeclared
+    CompletionReportVerificationAttempt:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - check_ref
+        - display_name
+        - run_disposition
+        - execution_state
+        - source_match
+        - coverage
+      description: One host-observed verification attempt or check observation.
+      properties:
+        check_ref:
+          type: string
+        tool_call_id:
+          type: string
+          pattern: ^[A-Za-z0-9_.:-]+$
+          description: Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise.
+        display_name:
+          type: string
+        objective_id:
+          type: string
+          pattern: ^p[1-9][0-9]*$
+        subject:
+          type: string
+        observed_version:
+          type: string
+        objective_decision:
+          $ref: '#/components/schemas/VerificationDecision'
+        run_disposition:
+          $ref: '#/components/schemas/VerificationRunDisposition'
+        execution_state:
+          $ref: '#/components/schemas/VerificationExecutionState'
+        observed_verdict:
+          $ref: '#/components/schemas/VerificationObservedVerdict'
+        exit_code:
+          x-go-pointer: true
+          type: integer
+        assertion_satisfied:
+          x-go-pointer: true
+          type: boolean
+        source_match:
+          type: string
+          enum:
+            - current
+            - different_source
+            - unknown
+        coverage:
+          $ref: '#/components/schemas/VerificationCoverage'
+        prior_user_intent:
+          type: boolean
+        detail_ref:
+          type: string
+        stale_reason:
+          type: string
+        refusal_code:
+          type: string
+    CompletionReportVerificationSummary:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - attempts
+        - omitted_count
+      description: |
+        Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence.
+      properties:
+        requested_check:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CompletionReportRequestedCheck'
+        attempts:
+          type: array
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/CompletionReportVerificationAttempt'
+        omitted_count:
+          type: integer
+          minimum: 0
     CompletionReportMeta:
       x-go-generate: true
       type: object
@@ -33149,6 +33578,11 @@ components:
             $ref: '#/components/schemas/CompletionReportDefect'
           description: |
             Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted.
+        verification_summary:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CompletionReportVerificationSummary'
+          description: |
+            Host-authored bounded verification summary captured at closeout. Persisted once on the completion message so reload reads the historical snapshot.
     IndexWarmingTrigger:
       type: string
       description: Source of a web index warming operation.
@@ -34301,6 +34735,10 @@ components:
           type: string
           format: uuid
           description: Host-recorded logical identity for a file outside the project folders.
+        location_id:
+          type: string
+          format: uuid
+          description: Host-recorded visible chat location identifier that admitted an outside target.
         entry_kind:
           $ref: '#/components/schemas/NavigationEntryKind'
         worker_id:
@@ -34437,6 +34875,10 @@ components:
           type: string
           format: uuid
           description: Host-recorded logical identity for a file outside the project folders.
+        location_id:
+          type: string
+          format: uuid
+          description: Host-recorded visible chat location identifier that admitted an outside reference.
         entry_kind:
           $ref: '#/components/schemas/NavigationEntryKind'
         status:
@@ -44655,8 +45097,9 @@ components:
           type: string
           enum:
             - project_unreadable
+            - project_fields_forbidden
           description: |
-            Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. Clients branch on this rather than on detail.
+            Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
         detail:
           type: string
           description: What was wrong, naming the file.
@@ -48499,6 +48942,11 @@ components:
           format: uuid
         view:
           $ref: '#/components/schemas/SourceView'
+    StandingWatchUpdateState:
+      type: string
+      description: State a standing watch update may request.
+      enum:
+        - enabled
     EventScopeKind:
       type: string
       enum:

@@ -32,11 +32,11 @@ func publishVisualShowFacts(visPub *ReaderSourcePublisher, offered, requestable 
 		availContributors = append(availContributors, toolcontract.ToolRequestTools)
 	}
 	return firstErr(
-		PublishReaderScalar(visPub, ReaderFactVisualShowPage, deps.bool(string(ReaderFactVisualShowPage), page, pageTools...)),
-		PublishReaderScalar(visPub, ReaderFactVisualShowTerminal, deps.bool(string(ReaderFactVisualShowTerminal), terminal, terminalTools...)),
-		PublishReaderScalar(visPub, ReaderFactVisualShowNeedsRequest, deps.bool(string(ReaderFactVisualShowNeedsRequest), needsRequest, toolcontract.ToolRequestTools)),
-		PublishReaderScalar(visPub, ReaderFactVisualShowTerminalNeedsRequest, deps.bool(string(ReaderFactVisualShowTerminalNeedsRequest), terminalNeedsRequest, toolcontract.ToolRequestTools)),
-		PublishReaderScalar(visPub, ReaderFactVisualShowAvailable, deps.bool(string(ReaderFactVisualShowAvailable), page || terminal || needsRequest || terminalNeedsRequest, availContributors...)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowPage, deps.bool("visual_show_page", page, pageTools...)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowTerminal, deps.bool("visual_show_terminal", terminal, terminalTools...)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowNeedsRequest, deps.bool("visual_show_needs_request", needsRequest, toolcontract.ToolRequestTools)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowTerminalNeedsRequest, deps.bool("visual_show_terminal_needs_request", terminalNeedsRequest, toolcontract.ToolRequestTools)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowAvailable, deps.bool("visual_show_available", page || terminal || needsRequest || terminalNeedsRequest, availContributors...)),
 	)
 }
 

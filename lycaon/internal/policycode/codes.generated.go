@@ -290,6 +290,9 @@ var (
 	MidTurnNoteImageUnobserved                  = Code{"MID_TURN_NOTE_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteInvalidSyntax                    = Code{"MID_TURN_NOTE_INVALID_SYNTAX", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteMarkdownEmbed                    = Code{"MID_TURN_NOTE_MARKDOWN_EMBED", api.ToolResultUiVisibilityBenign}
+	MidTurnNoteRepairInvalid                    = Code{"MID_TURN_NOTE_REPAIR_INVALID", api.ToolResultUiVisibilityBenign}
+	MidTurnNoteRepairPublished                  = Code{"MID_TURN_NOTE_REPAIR_PUBLISHED", api.ToolResultUiVisibilityBenign}
+	MidTurnNoteRepairStale                      = Code{"MID_TURN_NOTE_REPAIR_STALE", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteUngrounded                       = Code{"MID_TURN_NOTE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteUrlOnlyUnground                  = Code{"MID_TURN_NOTE_URL_ONLY_UNGROUND", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteWaitFallback                     = Code{"MID_TURN_NOTE_WAIT_FALLBACK", api.ToolResultUiVisibilityBenign}
@@ -363,6 +366,7 @@ var (
 	PythonCancelled                             = Code{"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign}
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
+	PythonPathOutsideFolders                    = Code{"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
 	PythonWorkLimitExceeded                     = Code{"PYTHON_WORK_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	ReadArgsConflict                            = Code{"READ_ARGS_CONFLICT", api.ToolResultUiVisibilityBenign}
 	ReadBinaryDenied                            = Code{"READ_BINARY_DENIED", api.ToolResultUiVisibilityBenign}

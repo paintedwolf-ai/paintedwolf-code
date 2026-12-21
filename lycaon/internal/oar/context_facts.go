@@ -27,6 +27,8 @@ type InvocationFacts struct {
 	CommandNotArgv                  bool
 	HTTPRequestWebPage              bool
 	HTTPRequestLoopbackOtherSession bool
+	PythonOutsideAttempts           int64
+	PythonOutsideReadRoute          string
 	compiledClasses                 toolcontract.InvocationClasses
 	compiledClassesTool             string
 	compiledClassesSet              bool

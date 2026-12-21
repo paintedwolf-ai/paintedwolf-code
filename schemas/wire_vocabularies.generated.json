@@ -200,6 +200,9 @@
         "overlay_format_unsupported",
         "overlay_format_invalid",
         "project_settings_need_repair",
+        "project_limits_device_only",
+        "project_spend_looser",
+        "project_spend_ceiling_required",
         "project_approvals_need_repair",
         "root_not_found",
         "root_busy",
@@ -442,7 +445,8 @@
         "watch_not_owner",
         "watch_not_person_owned",
         "watch_keep_unavailable",
-        "watch_condition_invalid"
+        "watch_condition_invalid",
+        "watch_capacity_reached"
       ],
       "groups": {
         "attachment_refusal": [
@@ -1815,6 +1819,7 @@
       "values": [
         "stdout",
         "stderr",
+        "effects",
         "detail",
         "source",
         "arguments"
@@ -1823,6 +1828,7 @@
         "awaits_publication": [
           "stdout",
           "stderr",
+          "effects",
           "detail"
         ],
         "process": [
@@ -2998,6 +3004,11 @@
         "existing_chat"
       ]
     },
+    "StandingWatchUpdateState": {
+      "values": [
+        "enabled"
+      ]
+    },
     "StorageTier": {
       "values": [
         "hot",
@@ -3107,6 +3118,46 @@
         ]
       }
     },
+    "VerificationCoverage": {
+      "values": [
+        "declared_objective",
+        "related_attempt",
+        "project_check",
+        "undeclared"
+      ]
+    },
+    "VerificationDecision": {
+      "values": [
+        "verified",
+        "failed",
+        "unverified",
+        "skipped"
+      ]
+    },
+    "VerificationExecutionState": {
+      "values": [
+        "unstarted",
+        "running",
+        "executed",
+        "unknown"
+      ]
+    },
+    "VerificationObservedVerdict": {
+      "values": [
+        "passed",
+        "failed",
+        "unverifiable",
+        "skipped"
+      ]
+    },
+    "VerificationRunDisposition": {
+      "values": [
+        "exact",
+        "related",
+        "configured_project_check",
+        "observation"
+      ]
+    },
     "WaitLeaseStatus": {
       "values": [
         "armed",
@@ -3156,6 +3207,7 @@
         "prompt_interrupted",
         "user_stopped",
         "rewound",
+        "duplicate",
         "turn_settled",
         "defect"
       ]
@@ -3303,6 +3355,7 @@
         "person",
         "consecutive_failures",
         "target_unavailable",
+        "source_unavailable",
         "owner_access_revoked"
       ]
     },

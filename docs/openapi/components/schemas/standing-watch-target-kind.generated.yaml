@@ -4,6 +4,7 @@ components:
   schemas:
     StandingWatchTargetKind:
       type: string
+      description: Where a standing watch run delivers its work.
       enum:
         - new_chat
         - existing_chat

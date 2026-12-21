@@ -236,7 +236,7 @@ func contextTrimNotice() ContextMessage {
 	return ContextMessage{
 		ID: contextTrimNoticeID,
 		ContextMessageProvenance: ContextMessageProvenance{
-			RequestFrame: requestframe.ContextTrim,
+			RequestAssembly: requestframe.State{Role: requestframe.ContextTrim},
 			Origin:       api.MessageOriginHost,
 			Authority:    api.ContentAuthoritySystem,
 			TrustTier:    api.ContentTrustTierTrusted,
@@ -250,7 +250,7 @@ func contextTrimNotice() ContextMessage {
 // hasContextTrimNotice reports whether an earlier pass already stated the cut.
 func hasContextTrimNotice(messages []ContextMessage) bool {
 	for i := range messages {
-		if messages[i].RequestFrame == requestframe.ContextTrim {
+		if messages[i].RequestAssembly.Role == requestframe.ContextTrim {
 			return true
 		}
 	}
@@ -261,7 +261,7 @@ func hasContextTrimNotice(messages []ContextMessage) bool {
 func withoutContextTrimNotice(messages []ContextMessage) []ContextMessage {
 	kept := messages[:0:0]
 	for i := range messages {
-		if messages[i].RequestFrame == requestframe.ContextTrim {
+		if messages[i].RequestAssembly.Role == requestframe.ContextTrim {
 			continue
 		}
 		kept = append(kept, messages[i])

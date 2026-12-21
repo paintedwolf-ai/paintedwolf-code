@@ -105,11 +105,14 @@ func SizingWindowForBudget(trueWindow, liveBudgetPct, maxLiveBudgetTokens int) i
 // liveBudgetBounds applies the compaction defaults to unset live budget
 // policy values.
 func liveBudgetBounds(pct, maxLive int) (int, int) {
-	if pct <= 0 {
-		pct = compaction.DefaultLiveBudgetPct
-	}
-	if maxLive <= 0 {
-		maxLive = compaction.DefaultMaxLiveBudgetTokens
+	if pct <= 0 || maxLive <= 0 {
+		def := compaction.DefaultCompactionConfig()
+		if pct <= 0 {
+			pct = def.LiveBudgetPct
+		}
+		if maxLive <= 0 {
+			maxLive = def.MaxLiveBudgetTokens
+		}
 	}
 	return pct, maxLive
 }

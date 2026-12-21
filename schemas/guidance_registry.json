@@ -647,7 +647,7 @@
       "summary": "Repeated ungrounded completion claims — delegation required before continuing"
     },
     "COORDINATOR_HOST_TURN_REQUIRES_WAIT": {
-      "branch_instruction": "Actionable work → account, instruct, or dispatch; outstanding work → wait; settled work on a synthesis surface → user prose",
+      "branch_instruction": "Actionable work → account, instruct, or dispatch; active or parked rounds → wait; settled work on a synthesis surface → final answer",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "A host cycle turn ([host:loop-wake], or a turn the host opened to report a worker finished) ended with assistant prose and no tool calls"
@@ -1648,11 +1648,29 @@
       "emit": "guard:mid_turn_note",
       "summary": "[HOST: MESSAGE WITHHELD FROM USER] The update used {{ paintedwolf.offender_count }} visual artifact id(s) as an image source: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
     },
-    "MID_TURN_NOTE_UNGROUNDED": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED; continue from the tool results above without re-running completed tool calls or repeating the same text uncited",
+    "MID_TURN_NOTE_REPAIR_INVALID": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_INVALID; continue without repeating the repair header",
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "[HOST: MESSAGE WITHHELD FROM USER] Your text alongside the last tool calls cited nothing."
+      "summary": "Your [repair-note] correction was rejected; no note was published and no tools ran."
+    },
+    "MID_TURN_NOTE_REPAIR_PUBLISHED": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_PUBLISHED; continue from the recorded results",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "Your corrected mid-turn update has been published to the user."
+    },
+    "MID_TURN_NOTE_REPAIR_STALE": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_STALE; continue without repeating the stale repair header",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "Your [repair-note] token is not active for this turn; no note was published or overwritten."
+    },
+    "MID_TURN_NOTE_UNGROUNDED": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED;{% if paintedwolf.mid_turn_repair_token %} reply with [repair-note: {{ paintedwolf.mid_turn_repair_token }}] to publish the cited update, or{% endif %} continue from the recorded results",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "[HOST: MESSAGE WITHHELD FROM USER] Your update was withheld because it cited nothing."
     },
     "MID_TURN_NOTE_URL_ONLY_UNGROUND": {
       "branch_instruction": "Branch on Code MID_TURN_NOTE_URL_ONLY_UNGROUND; continue from the tool results above and observe the page before citing it",
@@ -1916,11 +1934,11 @@
     },
     "PLAN_FINAL_ITEM_COVERAGE": {
       "category": "informational",
-      "summary": "After this last step, what part of the user’s request, if any, will still need work or verification?"
+      "summary": "Check remaining scope and evidence before closing the last item."
     },
     "PLAN_OUTCOME_COVERAGE": {
       "category": "informational",
-      "summary": "Which planned outcomes does the evidence so far support?"
+      "summary": "Use the evidence to finish open work."
     },
     "POLICY_CONTEXT_CHANGED": {
       "branch_instruction": "Continue read-only investigation, then propose only the remaining effects after fresh guidance is delivered.",
@@ -2080,6 +2098,11 @@
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
       "summary": "The Python execution stopped at its output limit."
+    },
+    "PYTHON_PATH_OUTSIDE_FOLDERS": {
+      "category": "advisory",
+      "emit": "guard:python",
+      "summary": "{% if paintedwolf.python_outside_paths_display %}Refused paths include {{ paintedwolf.python_outside_paths_display }}.{% if paintedwolf.python_outside_withheld %} Some refused paths were too long to show.{% endif %}{% else %}{% if paintedwolf.python_outside_withheld %}The refused paths were too long to show.{% else %}Python did not record which paths it refused.{% endif %}{% endif %}"
     },
     "PYTHON_WORK_LIMIT_EXCEEDED": {
       "category": "recoverable",
@@ -3420,7 +3443,7 @@
       "summary": "This tool cannot run during closeout"
     },
     "TOOL_NOT_OFFERED": {
-      "branch_instruction": "{% if paintedwolf.tool_retired_to_content %}Write the update as text and keep your other tool calls{% else %}Do not repeat `{{ tool }}`; use what this request offers or report the constraint{% endif %}",
+      "branch_instruction": "{% if paintedwolf.tool_retired_to_content %}Write the update as text and keep your other tool calls{% else %}{% if paintedwolf.tool_loadable %}Retry only with the offered schema.{% else %}Do not repeat `{{ tool }}`; use what this request offers or report the constraint{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.tool_retired_to_command %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_content %}`{{ tool }}` no longer exists; updates are assistant text{% else %}{% if paintedwolf.tool_loadable %}`{{ tool }}` is available but its schema is not loaded{% else %}`{{ tool }}` is unavailable on this model call{% endif %}{% endif %}{% endif %}"
@@ -3583,7 +3606,7 @@
       "branch_instruction": "Do not open duplicate watches for the same dependency",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Cannot register another watch because the active or retained handle cap is full."
+      "summary": "The watch could not reserve all requested handles or probes."
     },
     "WATCH_CONDITION_INVALID": {
       "branch_instruction": "Do not guess field names or pass watch_match into watch",
