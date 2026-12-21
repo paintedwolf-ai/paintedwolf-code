@@ -340,6 +340,21 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		if err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
+		deleteReq := pythondocuments.PublishDeleteRequest{
+			OperationID:  deleteOpID,
+			Target:       req.Source,
+			BaseRevision: req.SourceBaseRevision,
+		}
+		deleteWant := pythondocuments.OperationRecord{
+			OperationID: deleteOpID,
+			Operation:   "delete",
+			Target:      pythondocuments.CanonicalTargetKey(req.Source),
+			InputDigest: pythondocuments.DeleteInputDigest(deleteReq),
+		}
+		deleteDone, err := d.opCommitted(deleteWant)
+		if err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
 		if !writeDone {
 			// Validate both source and target revision preconditions BEFORE touching disk.
 			if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
@@ -361,11 +376,19 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 				return writeRes, hookErr
 			}
 		}
-		rmRes, rmErr := d.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
-			OperationID:  deleteOpID,
-			Target:       req.Source,
-			BaseRevision: req.SourceBaseRevision,
-		})
+		// Before any still-pending source removal, verify the destination still
+		// represents our committed move so we never delete the only remaining
+		// source copy after an external writer modified or removed dst.
+		if !deleteDone {
+			if c := checkLocationRevision(root.Dir, req.Target, writeRes.CommittedRevision); c != nil {
+				return pythondocuments.PublishResult{
+					CommittedRevision: writeRes.CommittedRevision,
+					BytesWritten:      writeRes.BytesWritten,
+					Conflict:          c,
+				}, &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
+		}
+		rmRes, rmErr := d.RemovePath(ctx, deleteReq)
 		if rmErr != nil {
 			// Preserve the already-committed destination write so Settle reports
 			// exact agreement with disk state alongside the partial failure.
