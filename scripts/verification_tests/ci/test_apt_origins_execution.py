@@ -162,6 +162,62 @@ class AptOriginsTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.sources(), DEB822)
 
+    def test_update_scopes_to_ubuntu_sources_and_excludes_third_party_repos(self):
+        (self.root / "sources.list.d/extra-vendor.sources").write_text(
+            "Types: deb\nURIs: https://packages.example.test/ubuntu/\nSuites: noble\nComponents: main\n")
+        observed = []
+
+        def run(command, **_options):
+            self.calls.append(command)
+            sourcelist = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("Dir::Etc::sourcelist=")))
+            sourceparts = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("Dir::Etc::sourceparts=")))
+            entries = sorted(path.name for path in sourceparts.iterdir())
+            observed.append((sourcelist.read_text(), entries, (sourceparts / "ubuntu.sources").read_text()))
+            # Simulate packages.microsoft.com returning 403 if it ever leaked into scope.
+            if "microsoft-prod.list" in entries or "extra-vendor.sources" in entries:
+                return subprocess.CompletedProcess(
+                    command, 100,
+                    stdout="E: Failed to fetch https://packages.microsoft.com/ubuntu/24.04/prod/dists/noble/InRelease  403  Forbidden\n")
+            return subprocess.CompletedProcess(command, 0, stdout="")
+
+        with patch.object(APT.subprocess, "run", side_effect=run), patch("sys.stdout", io.StringIO()):
+            APT.update()
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("APT::Get::List-Cleanup=0", self.calls[0])
+        self.assertEqual(observed, [("", ["ubuntu.sources"], DEB822)])
+        # Temp scope directory is removed after update returns.
+        scoped_parts = Path(next(arg.split("=", 1)[1] for arg in self.calls[0] if arg.startswith("Dir::Etc::sourceparts=")))
+        self.assertFalse(scoped_parts.exists())
+
+    def test_ubuntu_403_triggers_fallback_and_fails_closed_across_all_stages(self):
+        ubuntu_403 = ("E: Failed to fetch https://archive.ubuntu.com/ubuntu/dists/noble/InRelease  403  Forbidden\n"
+                      "E: The repository 'https://archive.ubuntu.com/ubuntu noble InRelease' is no longer signed.\n")
+        seen_uris = []
+
+        def run(command, **_options):
+            self.calls.append(command)
+            sourceparts = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("Dir::Etc::sourceparts=")))
+            self.assertEqual([path.name for path in sourceparts.iterdir()], ["ubuntu.sources"])
+            seen_uris.append((sourceparts / "ubuntu.sources").read_text())
+            return subprocess.CompletedProcess(command, 100, stdout=ubuntu_403)
+
+        attempts = len(APT.STAGES) + 1
+        with patch.object(APT.subprocess, "run", side_effect=run), patch("sys.stdout", io.StringIO()), \
+                self.assertRaisesRegex(RuntimeError, f"attempt {attempts}: exit 100, failed https://archive.ubuntu.com"):
+            APT.update()
+        self.assertEqual(len(self.calls), attempts)
+        self.assertIn("azure.archive.ubuntu.com", seen_uris[0])
+        self.assertIn("archive.ubuntu.com", seen_uris[1])
+        self.assertIn("mirrors.edge.kernel.org", seen_uris[2])
+        self.assertIn("mirrors.ocf.berkeley.edu", seen_uris[3])
+
+    def test_update_omits_scope_overrides_when_no_ubuntu_sources_exist(self):
+        (self.root / "sources.list.d/ubuntu.sources").unlink()
+        with self.apt((0, "")), patch("sys.stdout", io.StringIO()):
+            APT.update()
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(any(arg.startswith("Dir::Etc::source") for arg in self.calls[0]))
+
     def test_failure_detection_covers_runner_origin_forms(self):
         output = ("Err:1 mirror+file:/etc/apt/apt-mirrors.txt noble InRelease\n"
                   "Err:2 http://ports.ubuntu.com/ubuntu-ports noble InRelease\n"

@@ -1,12 +1,14 @@
 """Refresh and install Ubuntu packages on CI runners, moving off an unreachable archive origin."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as ResolveTimeout
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -132,6 +134,37 @@ def fail_over():
     return False
 
 
+def ubuntu_source_files():
+    """APT source files under APT_ROOT that reference an Ubuntu archive, security, or ports origin."""
+    return [path for path in source_files() if ORIGIN.search(path.read_text())]
+
+
+@contextmanager
+def ubuntu_update_scope():
+    """Scope apt-get update to Ubuntu source files so unrelated third-party repositories cannot fail it."""
+    selected = ubuntu_source_files()
+    if not selected:
+        yield ()
+        return
+    with tempfile.TemporaryDirectory(prefix="apt-ubuntu-sources-") as directory:
+        root = Path(directory)
+        parts = root / "sources.list.d"
+        parts.mkdir(mode=0o755)
+        os.chmod(root, 0o755)
+        main_list = root / "sources.list"
+        main_list.write_text("")
+        os.chmod(main_list, 0o644)
+        for path in selected:
+            target = main_list if path == APT_ROOT / "sources.list" else parts / path.name
+            target.write_text(path.read_text())
+            os.chmod(target, 0o644)
+        yield (
+            "-o", f"Dir::Etc::sourcelist={main_list}",
+            "-o", f"Dir::Etc::sourceparts={parts}",
+            "-o", "APT::Get::List-Cleanup=0",
+        )
+
+
 def update():
     """Refresh indexes, moving to the next fallback stage after an Ubuntu origin fails."""
     failures = []
@@ -141,7 +174,8 @@ def update():
             failures.append(f"attempt {len(failures) + 1}: cannot resolve " + ", ".join(dead))
             print(f"Ubuntu package origin cannot be resolved: {', '.join(dead)}", flush=True)
         else:
-            result = apt_get("update")
+            with ubuntu_update_scope() as scope:
+                result = apt_get(*scope, "update")
             failed = ubuntu_failures(result.stdout)
             if result.returncode == 0 and not failed:
                 return
