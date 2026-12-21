@@ -154,3 +154,32 @@ func TestRuleFactsAcrossScopedObservations(t *testing.T) {
 		})
 	}
 }
+
+func TestRuleFactsRefreshSourceNavAcrossConsecutiveEvaluations(t *testing.T) {
+	gc := NewGuardContext()
+	holder := newEvalHolder(gc, nil, nil)
+	steps := []struct {
+		policy  string
+		summary string
+	}{
+		{policy: "SOURCE_AREA_CONTEXT", summary: "area summary one"},
+		{policy: "SOURCE_WRITE_CALLS", summary: "write callers summary two"},
+		{policy: "SOURCE_READ_CONTEXT", summary: "read context summary three"},
+		{policy: "", summary: ""},
+	}
+	for i, step := range steps {
+		gc.Source.SourceNavPolicy = step.policy
+		gc.Source.SourceNavSummary = step.summary
+		holder.setCurrentRule(&Rule{
+			ID:            step.policy,
+			Anchor:        AnchorToolPost,
+			RequiresFacts: []string{"paintedwolf.source_nav_policy", "paintedwolf.source_nav_summary"},
+		})
+		got := holder.ruleFacts(gc)
+		if got["source_nav_policy"] != step.policy || got["source_nav_summary"] != step.summary {
+			t.Fatalf("step %d: got policy=%#v summary=%#v, want %q / %q",
+				i, got["source_nav_policy"], got["source_nav_summary"], step.policy, step.summary)
+		}
+		requireFreshFacts(t, holder, gc)
+	}
+}

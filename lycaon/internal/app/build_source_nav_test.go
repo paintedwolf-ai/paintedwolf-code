@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
@@ -617,6 +619,11 @@ func warmNavigationGuidance(t *testing.T) {
 	testutil.FailErr(t, "load guidance catalog", err)
 }
 
+type endToEndSourceNavOptions struct {
+	disableOutputViews bool
+	screenText         func(ctx context.Context, sessionID, text string) (string, error)
+}
+
 func setupEndToEndSourceNavFixture(t *testing.T) (
 	*programtest.Fixture,
 	*project.Project,
@@ -624,6 +631,20 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 	*outputviews.Manager,
 	*api.Session,
 	*policyfacts.Service,
+	func() *tools.ToolInvocationOut,
+) {
+	f, proj, rootRef, outputViews, sess, pfSvc, _, getLastOut := setupEndToEndSourceNavFixtureWithOpts(t, endToEndSourceNavOptions{})
+	return f, proj, rootRef, outputViews, sess, pfSvc, getLastOut
+}
+
+func setupEndToEndSourceNavFixtureWithOpts(t *testing.T, opts endToEndSourceNavOptions) (
+	*programtest.Fixture,
+	*project.Project,
+	projectroot.RootRef,
+	*outputviews.Manager,
+	*api.Session,
+	*policyfacts.Service,
+	*oar.RuleSet,
 	func() *tools.ToolInvocationOut,
 ) {
 	t.Helper()
@@ -640,7 +661,10 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 	testutil.FailErr(t, "write README.md", os.WriteFile(filepath.Join(f.Dir, "README.md"), []byte("# repo guide\n"), 0o644))
 
 	dataDir := t.TempDir()
-	outputViews := outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	var outputViews *outputviews.Manager
+	if !opts.disableOutputViews {
+		outputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	}
 	prevContext := f.Context
 	var lastOut *tools.ToolInvocationOut
 	f.Context = func(dir string, tc *tools.ToolContext) {
@@ -669,10 +693,14 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 		},
 		currentSnapshot: cat.Current,
 	}
+	screenFn := opts.screenText
+	if screenFn == nil {
+		screenFn = func(_ context.Context, _, text string) (string, error) { return text, nil }
+	}
 	publisher := outputReachPublisher{
 		dataDir:     dataDir,
 		outputViews: outputViews,
-		screenText:  func(_ context.Context, _, text string) (string, error) { return text, nil },
+		screenText:  screenFn,
 	}
 	navSvc := functionalNavigation(t, cat.Captures, provider, publisher)
 	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
@@ -701,7 +729,7 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 	pfSvc.SetSources(nil, nil, nil, fb, nil)
 	pfSvc.SetSurface(noopTurnSurface{})
 	pfSvc.SetSourceNav(navSvc)
-	return f, proj, rootRef, outputViews, sess, pfSvc, func() *tools.ToolInvocationOut { return lastOut }
+	return f, proj, rootRef, outputViews, sess, pfSvc, rs, func() *tools.ToolInvocationOut { return lastOut }
 }
 
 func assertEndToEndReachReadAndControls(
@@ -1009,4 +1037,130 @@ func TestEditorCommittedWriteDeliveryAndReach(t *testing.T) {
 		t.Fatalf("missing write note: %q", delivered)
 	}
 	assertEndToEndReachReadAndControls(t, f, proj, root, views, sess, ptr)
+}
+
+func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t *testing.T) {
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+
+	type reachMode struct {
+		name        string
+		cmd         string
+		expectWrite bool
+	}
+	reachModes := map[string]reachMode{
+		sourcenav.PolicyAreaContext: {
+			name: "area_read",
+			cmd:  "cat pkg/target.go",
+		},
+		sourcenav.PolicyWriteCalls: {
+			name:        "committed_write",
+			cmd:         "printf 'package pkg\\n\\nfunc Alpha(n int) int {\\n\\treturn n\\n}\\n' > pkg/target.go",
+			expectWrite: true,
+		},
+	}
+	nonReachPolicies := map[string]bool{
+		sourcenav.PolicyReadContext: true,
+	}
+
+	// Derive the guard:source_nav policy set directly from the stock OAR catalog so
+	// any newly added guard:source_nav policy must be explicitly classified and tested.
+	_, _, _, _, _, _, stockRS, _ := setupEndToEndSourceNavFixtureWithOpts(t, endToEndSourceNavOptions{})
+	var derivedPolicies []string
+	for _, rule := range stockRS.All() {
+		if rule.Emit != "guard:source_nav" {
+			continue
+		}
+		if nonReachPolicies[rule.ID] {
+			continue
+		}
+		if _, ok := reachModes[rule.ID]; !ok {
+			t.Fatalf("stock guard:source_nav policy %s is not classified in reach publication/cancellation coverage", rule.ID)
+		}
+		derivedPolicies = append(derivedPolicies, rule.ID)
+	}
+	if len(derivedPolicies) != len(reachModes) {
+		t.Fatalf("derived reach-publishing guard:source_nav policies = %v, want %d", derivedPolicies, len(reachModes))
+	}
+
+	cases := []string{"screen_error", "output_views_unavailable", "eval_expired_during_screen", "parent_canceled"}
+	for _, policyID := range derivedPolicies {
+		mode := reachModes[policyID]
+		for _, tc := range cases {
+			t.Run(mode.name+"/"+tc, func(t *testing.T) {
+				var screenHook func(ctx context.Context, sessionID, text string) (string, error)
+				opts := endToEndSourceNavOptions{
+					disableOutputViews: tc == "output_views_unavailable",
+					screenText: func(ctx context.Context, sessionID, text string) (string, error) {
+						if screenHook != nil {
+							return screenHook(ctx, sessionID, text)
+						}
+						return text, nil
+					},
+				}
+				f, proj, _, _, sess, pfSvc, _, getLastOut := setupEndToEndSourceNavFixtureWithOpts(t, opts)
+
+				raw, err := f.Call(t, t.Context(), mode.cmd)
+				testutil.FailErr(t, "real command "+mode.name, err)
+				lastOut := getLastOut()
+				if lastOut == nil {
+					t.Fatal("missing ToolInvocationOut")
+				}
+				if mode.expectWrite && len(lastOut.Facts.SourceNav.Writes) == 0 {
+					t.Fatalf("missing authentic SourceNav.Writes for %s", mode.name)
+				}
+				if !mode.expectWrite && len(lastOut.Facts.SourceNav.AreaReads) == 0 {
+					t.Fatalf("missing authentic SourceNav.AreaReads for %s", mode.name)
+				}
+
+				var delivered string
+				var afterFacts guidance.ToolResultFacts
+				synctest.Test(t, func(t *testing.T) {
+					baseCtx, cancelParent := context.WithCancel(t.Context())
+					defer cancelParent()
+					switch tc {
+					case "screen_error":
+						screenHook = func(context.Context, string, string) (string, error) {
+							return "", errors.New("screening failed")
+						}
+					case "eval_expired_during_screen":
+						screenHook = func(ctx context.Context, _, text string) (string, error) {
+							time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
+							if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+								t.Errorf("expected real foreground deadline expiry during screenText, got %v", ctx.Err())
+							}
+							return text, nil
+						}
+					case "parent_canceled":
+						screenHook = func(_ context.Context, _, text string) (string, error) {
+							cancelParent()
+							return text, nil
+						}
+					}
+					advisoryCtx := guidance.WithAdvisoryDeliveryMeta(baseCtx, guidance.AdvisoryDeliveryMeta{
+						SessionID:        sess.ID,
+						ProjectID:        proj.ID,
+						TurnID:           "turn-e2e-" + tc,
+						CallerID:         sess.ID,
+						OccurrenceKey:    "call-e2e-" + tc,
+						SessionOutputDir: f.OutputDir,
+						Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+					})
+					advisoryCtx = toolreach.WithRequest(advisoryCtx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+					delivered, afterFacts = pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": mode.cmd}, raw, 1, lastOut.Facts)
+					synctest.Wait()
+				})
+
+				if reachPointerPattern.FindString(delivered) != "" || strings.Contains(delivered, "@output/reach/") {
+					t.Fatalf("%s/%s leaked false @output/reach/ pointer in delivered note: %q", mode.name, tc, delivered)
+				}
+				if tc == "parent_canceled" && afterFacts.HasCode(policyID) {
+					t.Fatalf("%s/parent_canceled must suppress %s note, got codes=%v delivered=%q", mode.name, policyID, afterFacts.Codes, delivered)
+				}
+				entries, _ := os.ReadDir(filepath.Join(f.OutputDir, "reach"))
+				if len(entries) != 0 {
+					t.Fatalf("%s/%s left %d reach file(s) in session output dir", mode.name, tc, len(entries))
+				}
+			})
+		}
+	}
 }

@@ -285,7 +285,7 @@ func buildWriteCallsNote(
 			Result:      res,
 		})
 	}
-	if evalCtx.Err() != nil || parentCtx.Err() != nil {
+	if parentCtx.Err() != nil || (view.Path == "" && evalCtx.Err() != nil) {
 		return Note{}, false
 	}
 

@@ -70,16 +70,17 @@ func foregroundActive(ctx context.Context) bool {
 	return ctx.Err() == nil && (!limited || time.Now().Before(deadline))
 }
 
-func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation uint64, req navcapture.ReachRequest, list ReachListInput) *reachDelivery {
-	if s.publisher == nil || !foregroundActive(ctx) || list.Result.Coverage.PartialReason == "scope_invalidated" {
+func (s *Service) stageReach(parentCtx, evalCtx context.Context, in EvaluateInput, generation uint64, req navcapture.ReachRequest, list ReachListInput) *reachDelivery {
+	if s.publisher == nil || !foregroundActive(evalCtx) || list.Result.Coverage.PartialReason == "scope_invalidated" {
 		return nil
 	}
-	if deadline, limited := ctx.Deadline(); limited && list.Result.DistinctSites > 0 {
+	pubCtx := evalCtx
+	if deadline, limited := evalCtx.Deadline(); limited && list.Result.DistinctSites > 0 {
 		if _, canCheck := s.manifests.(summaryAuthority); canCheck {
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, deadline.Add(-inlineReachReserve))
+			pubCtx, cancel = context.WithDeadline(evalCtx, deadline.Add(-inlineReachReserve))
 			defer cancel()
-			if !foregroundActive(ctx) {
+			if !foregroundActive(pubCtx) {
 				return nil
 			}
 		}
@@ -96,10 +97,10 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	}
 	ready := make(chan PublishedReach)
 	go func() {
-		view := s.publisher.PublishReach(ctx, publication)
+		view := s.publisher.PublishReach(pubCtx, publication)
 		select {
 		case ready <- view:
-		case <-ctx.Done():
+		case <-pubCtx.Done():
 			defer func() { <-publicationSlots }()
 			if view.Withdraw != nil {
 				view.Withdraw()
@@ -108,13 +109,16 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	}()
 	var view PublishedReach
 	select {
-	case <-ctx.Done():
+	case <-pubCtx.Done():
 		return nil
 	case view = <-ready:
 	}
+	// A completed handoff may survive expiration of the evaluation budget while
+	// parentCtx remains live; still enforce parent cancellation, session
+	// generation, scope invalidation, and subscription capacity.
 	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view, release: sync.OnceFunc(func() { <-publicationSlots })}
 	s.mu.Lock()
-	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
+	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(parentCtx) || !d.current(s.captures) || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
 		s.mu.Unlock()
 		go d.withdraw()
 		return nil

@@ -2,6 +2,7 @@ package sourcenav_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -1051,5 +1052,241 @@ func TestPendingNoteHasNoteRequiresNonblankSummary(t *testing.T) {
 		if !valid.HasNote() {
 			t.Fatalf("%s with nonblank summary must report HasNote()=true", policy)
 		}
+	}
+}
+
+type hookReachPublisher struct {
+	fn func(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach
+}
+
+func (p hookReachPublisher) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+	if p.fn == nil {
+		return sourcenav.PublishedReach{}
+	}
+	return p.fn(ctx, req)
+}
+
+func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished(t *testing.T) {
+	warmGoGrammar(t)
+
+	callerSrc := []byte("package caller\nfunc Use() { Alpha(1) }\n")
+	manifest := navcapture.CaptureManifest{
+		ScopeID:    "proj-exp",
+		RootID:     "r1",
+		RootPath:   "/repo",
+		ViewID:     "primary",
+		Enumerated: true,
+		Files: []navcapture.PinnedFile{{
+			RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)), ContentDigest: "d-caller",
+			ReadBytes: func(context.Context) ([]byte, error) { return callerSrc, nil },
+		}},
+	}
+	manifests := stubManifests{manifest: manifest, ok: true}
+
+	areaObs := guidance.SourceNavObservation{
+		AreaReads: []guidance.SourceNavAreaRead{{
+			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/target.go", Revision: "rev1",
+			FirstLine: 1, LastLine: 2, ObservedLines: 2, DirectFiles: 1, CountsKnown: true,
+			SourceBytes: []byte("package pkg\nfunc Alpha(n int) int { return n }\n"),
+		}},
+	}
+	writeObs := guidance.SourceNavObservation{
+		Writes: []guidance.SourceNavCommittedWrite{{
+			RootID: "r1", ViewID: "primary", Path: "pkg/target.go",
+			BeforeRevision: "rev1", AfterRevision: "rev2",
+			BeforeBytes: []byte("package pkg\nfunc Alpha() int { return 1 }\n"),
+			AfterBytes:  []byte("package pkg\nfunc Alpha(n int) int { return n }\n"),
+		}},
+	}
+
+	policies := []struct {
+		name string
+		want string
+		obs  guidance.SourceNavObservation
+	}{
+		{name: "area_context", want: sourcenav.PolicyAreaContext, obs: areaObs},
+		{name: "write_calls", want: sourcenav.PolicyWriteCalls, obs: writeObs},
+	}
+
+	for _, pol := range policies {
+		t.Run(pol.name, func(t *testing.T) {
+			t.Parallel()
+
+			// 1. Late worker past evalCtx deadline: stageReach does NOT wait past the
+			// evaluation budget, emits no false @output/reach/ link, and withdraws the
+			// unclaimed view exactly once when the late worker finishes.
+			synctest.Test(t, func(t *testing.T) {
+				var withdraws atomic.Int32
+				pub := hookReachPublisher{fn: func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+					time.Sleep(sourcenav.DefaultForegroundBudget + 5*time.Millisecond)
+					if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+						t.Errorf("expected real foreground deadline expiry, got %v", ctx.Err())
+					}
+					return sourcenav.PublishedReach{
+						Path:     "@output/reach/late-unclaimed.txt",
+						Withdraw: func() { withdraws.Add(1) },
+					}
+				}}
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
+				start := time.Now()
+				p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+					SessionID: "s-late", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if elapsed := time.Since(start); elapsed > sourcenav.DefaultForegroundBudget+time.Millisecond {
+					t.Fatalf("Prepare waited past eval budget for late publisher: elapsed=%v", elapsed)
+				}
+				if ok && p.HasNote() && (p.Note.Pointer != "" || strings.Contains(p.Note.Summary, "@output/reach/")) {
+					t.Fatalf("late publisher leaked false pointer: pointer=%q summary=%q", p.Note.Pointer, p.Note.Summary)
+				}
+				time.Sleep(10 * time.Millisecond)
+				synctest.Wait()
+				if got := withdraws.Load(); got != 1 {
+					t.Fatalf("unclaimed late publication withdrew %d times, want exactly 1", got)
+				}
+			})
+
+			// 2. Completed handoff within budget preserves pointer; unclaimed settlement
+			// withdraws exactly once, while claimed delivery preserves the view.
+			synctest.Test(t, func(t *testing.T) {
+				var withdraws atomic.Int32
+				pub := hookReachPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+					return sourcenav.PublishedReach{
+						Path:     "@output/reach/committed.txt",
+						Withdraw: func() { withdraws.Add(1) },
+					}
+				}}
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
+				p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+					SessionID: "s-ok", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if !ok || !p.HasNote() || p.Note.Policy != pol.want {
+					t.Fatalf("got ok=%v note=%+v, want policy %s", ok, p.Note, pol.want)
+				}
+				if p.Note.Pointer != "@output/reach/committed.txt" || !strings.Contains(p.Note.Summary, "@output/reach/committed.txt") {
+					t.Fatalf("committed publication missing pointer: pointer=%q summary=%q", p.Note.Pointer, p.Note.Summary)
+				}
+				svc.Settle(p, true, false)
+				synctest.Wait()
+				if got := withdraws.Load(); got != 1 {
+					t.Fatalf("unclaimed settled publication withdrew %d times, want exactly 1", got)
+				}
+				// Re-settling or clearing session must not double-withdraw.
+				svc.Settle(p, true, false)
+				svc.ClearSession("s-ok")
+				synctest.Wait()
+				if got := withdraws.Load(); got != 1 {
+					t.Fatalf("duplicate settle/clear caused %d withdrawals, want 1", got)
+				}
+			})
+
+			// 3. PublishReach declines (screening/storage/publish failure):
+			// note still renders without any false @output/reach/ link.
+			synctest.Test(t, func(t *testing.T) {
+				declinePub := hookReachPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+					return sourcenav.PublishedReach{}
+				}}
+				svcDecline := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, declinePub)
+				pDec, okDec := svcDecline.Prepare(t.Context(), sourcenav.EvaluateInput{
+					SessionID: "s2", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if !okDec || !pDec.HasNote() || pDec.Note.Policy != pol.want {
+					t.Fatalf("declined publish got ok=%v note=%+v, want policy %s", okDec, pDec.Note, pol.want)
+				}
+				if pDec.Note.Pointer != "" || strings.Contains(pDec.Note.Summary, "@output/reach/") {
+					t.Fatalf("declined publish leaked false pointer: pointer=%q summary=%q", pDec.Note.Pointer, pDec.Note.Summary)
+				}
+			})
+
+			// 4. Real 25 ms evalCtx expires BEFORE PublishReach is called:
+			// PublishReach is not called and no false @output/reach/ link is emitted.
+			synctest.Test(t, func(t *testing.T) {
+				var publishCalls atomic.Int32
+				slowManifest := manifest
+				slowManifest.Files = []navcapture.PinnedFile{{
+					RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)), ContentDigest: "d-caller-slow",
+					ReadBytes: func(ctx context.Context) ([]byte, error) {
+						time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
+						if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+							t.Errorf("expected real foreground deadline expiry in ReadBytes, got %v", ctx.Err())
+						}
+						return callerSrc, nil
+					},
+				}}
+				pub := hookReachPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+					publishCalls.Add(1)
+					return sourcenav.PublishedReach{Path: "@output/reach/should-not-publish.txt"}
+				}}
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), stubManifests{manifest: slowManifest, ok: true}, pub)
+				defer func() {
+					svc.ClearSession("s-preexp")
+					synctest.Wait()
+				}()
+				pExp, okExp := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+					SessionID: "s-preexp", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if publishCalls.Load() != 0 {
+					t.Fatalf("PublishReach called %d times after evalCtx expiry, want 0", publishCalls.Load())
+				}
+				if okExp && pExp.HasNote() && (pExp.Note.Pointer != "" || strings.Contains(pExp.Note.Summary, "@output/reach/")) {
+					t.Fatalf("expired pre-publish emitted false pointer: pointer=%q summary=%q", pExp.Note.Pointer, pExp.Note.Summary)
+				}
+			})
+
+			// 5. parentCtx canceled during PublishReach: note is suppressed cleanly and
+			// view is withdrawn exactly once.
+			synctest.Test(t, func(t *testing.T) {
+				var withdraws atomic.Int32
+				parentCtx, cancelParent := context.WithCancel(t.Context())
+				cancelParentPub := hookReachPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+					cancelParent()
+					return sourcenav.PublishedReach{
+						Path:     "@output/reach/canceled.txt",
+						Withdraw: func() { withdraws.Add(1) },
+					}
+				}}
+				svcCanceled := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, cancelParentPub)
+				pCan, okCan := svcCanceled.Prepare(parentCtx, sourcenav.EvaluateInput{
+					SessionID: "s3", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if okCan && pCan.HasNote() {
+					t.Fatalf("canceled parentCtx must suppress note, got %+v", pCan.Note)
+				}
+				synctest.Wait()
+				if got := withdraws.Load(); got != 1 {
+					t.Fatalf("canceled publication withdrew %d times, want exactly 1", got)
+				}
+			})
+
+			// 6. Scope invalidated during PublishReach: note is suppressed cleanly and
+			// view is withdrawn exactly once.
+			synctest.Test(t, func(t *testing.T) {
+				var withdraws atomic.Int32
+				captures := navcapture.NewCaptureIndex(nil, nil, 16, 1<<20)
+				invPub := hookReachPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+					captures.InvalidateScope("proj-exp")
+					return sourcenav.PublishedReach{
+						Path:     "@output/reach/invalidated.txt",
+						Withdraw: func() { withdraws.Add(1) },
+					}
+				}}
+				svcInv := sourcenav.NewService(captures, manifests, invPub)
+				pInv, okInv := svcInv.Prepare(t.Context(), sourcenav.EvaluateInput{
+					SessionID: "s4", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if okInv && pInv.HasNote() {
+					t.Fatalf("invalidated scope must suppress note, got %+v", pInv.Note)
+				}
+				synctest.Wait()
+				if got := withdraws.Load(); got != 1 {
+					t.Fatalf("invalidated publication withdrew %d times, want exactly 1", got)
+				}
+			})
+		})
 	}
 }

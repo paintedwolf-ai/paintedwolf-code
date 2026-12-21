@@ -194,7 +194,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	}
 
 	publish := func(req navcapture.ReachRequest, list ReachListInput) PublishedReach {
-		pending.reach = s.stageReach(evalCtx, in, sessGen, req, list)
+		pending.reach = s.stageReach(ctx, evalCtx, in, sessGen, req, list)
 		if pending.reach == nil {
 			return PublishedReach{}
 		}
@@ -209,9 +209,9 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyWriteCalls] && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, publish); ok && foregroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
+		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
 			pending.Note = note
-			return s.finalize(evalCtx, pending)
+			return s.finalize(ctx, evalCtx, pending)
 		}
 	}
 
@@ -232,20 +232,20 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 				}
 				pending.readUnit = &unitCopy
 				pending.readToken = tok
-				return s.finalize(evalCtx, pending)
+				return s.finalize(ctx, evalCtx, pending)
 			}
 		}
 	}
 
 	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, publish); ok && foregroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
+		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
 				pending.areaKey = &areaCopy
 				pending.areaToken = tok
-				return s.finalize(evalCtx, pending)
+				return s.finalize(ctx, evalCtx, pending)
 			}
 		}
 	}
@@ -499,11 +499,12 @@ func collectDeliveredReads(in EvaluateInput) []deliveredReadRecord {
 
 // finalize fences deadline and session changes that raced publication or a
 // claim. Failed optional work still records any delivered source lines.
-func (s *Service) finalize(ctx context.Context, p PendingNote) (PendingNote, bool) {
+func (s *Service) finalize(parentCtx, evalCtx context.Context, p PendingNote) (PendingNote, bool) {
 	s.mu.Lock()
 	active := s.sessionGen[p.sessionID] == p.sessionGen
 	s.mu.Unlock()
-	if active && foregroundActive(ctx) && (p.reach == nil || strings.Contains(p.Note.Summary, p.reach.view.Path)) {
+	live := foregroundActive(evalCtx) || (p.reach != nil && foregroundActive(parentCtx))
+	if active && live && (p.reach == nil || (p.reach.current(s.captures) && strings.Contains(p.Note.Summary, p.reach.view.Path))) {
 		return p, true
 	}
 	s.Settle(p, false, false)
