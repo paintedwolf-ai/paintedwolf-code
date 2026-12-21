@@ -315,10 +315,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		}
 		if d.BeforeRemoveSourceErr != nil {
 			if hookErr := d.BeforeRemoveSourceErr(); hookErr != nil {
-				return pythondocuments.PublishResult{
-					CommittedRevision: writeRes.CommittedRevision,
-					BytesWritten:      writeRes.BytesWritten,
-				}, hookErr
+				return writeRes, hookErr
 			}
 		}
 		rmRes, rmErr := d.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
