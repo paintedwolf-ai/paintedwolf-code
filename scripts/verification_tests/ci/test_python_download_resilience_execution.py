@@ -295,6 +295,8 @@ class DownloadResilienceTests(unittest.TestCase):
         # must return control via read1 between transport reads and enforce total_timeout.
         send_second = threading.Event()
         release_server = threading.Event()
+        observed_chunks: list[bytes] = []
+        trickle_clock = _Clock(0.0)
 
         def trickle_handle(req, _attempt):
             req.send_response(200)
@@ -310,33 +312,60 @@ class DownloadResilienceTests(unittest.TestCase):
             except OSError:
                 pass
 
-        ticks = [0.0, 0.0, 0.0, 3.0, 3.0, 6.0]
-        tick_index = 0
+        class ObservedStream:
+            def __init__(self, real):
+                self._real = real
+                self.fp = getattr(real, "fp", None)
+                self.length = getattr(real, "length", None)
 
-        def trickling_clock() -> float:
-            nonlocal tick_index
-            value = ticks[min(tick_index, len(ticks) - 1)]
-            tick_index += 1
-            if tick_index == 4:
-                send_second.set()
-            return value
+            def read1(self, size=-1):
+                chunk = self._real.read1(size)
+                self.length = getattr(self._real, "length", None)
+                if chunk:
+                    observed_chunks.append(chunk)
+                    trickle_clock.advance(3.0)
+                    if len(observed_chunks) == 1:
+                        send_second.set()
+                return chunk
+
+            def read(self, _size=-1):
+                raise AssertionError("expected incremental read1, not blocking read")
+
+            def __enter__(self):
+                self._real.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return self._real.__exit__(*exc)
 
         with _FixtureServer(trickle_handle) as server, tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "trickle-http.bin"
             try:
-                with self.assertRaises(TimeoutError):
+                with self.assertRaises(TimeoutError) as ctx:
                     dl.download_file(
                         server.url + "/trickle",
                         dest,
                         chunk_size=1 << 20,
-                        socket_timeout=10.0,
+                        socket_timeout=60.0,
                         total_timeout=5.0,
                         max_attempts=1,
-                        monotonic=trickling_clock,
+                        open_response=lambda timeout: ObservedStream(
+                            dl._open_response(
+                                server.url + "/trickle",
+                                headers=None,
+                                no_redirect=False,
+                                https_only=False,
+                                timeout=timeout,
+                                opener=None,
+                            )
+                        ),
+                        monotonic=trickle_clock.now,
                     )
             finally:
                 send_second.set()
                 release_server.set()
+            self.assertEqual(str(ctx.exception), "download exceeded total timeout")
+            self.assertEqual(observed_chunks, [b"a", b"b"])
             self.assertFalse(dest.exists())
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
