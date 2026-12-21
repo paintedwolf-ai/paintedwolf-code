@@ -1210,21 +1210,6 @@ func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg Inse
 	return err
 }
 
-const latestRoundJobForJob = `-- name: LatestRoundJobForJob :one
-SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = ?1 ORDER BY latest.ordinal DESC LIMIT 1), ?1) AS TEXT) AS job_id
-`
-
-// The job of the latest round of the worker that ran this job, or the job
-// itself when it ran no worker round.
-func (q *Queries) LatestRoundJobForJob(ctx context.Context, jobID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, latestRoundJobForJob, jobID)
-	var job_id string
-	err := row.Scan(&job_id)
-	return job_id, err
-}
-
 const listOpenWorkerLaneRefs = `-- name: ListOpenWorkerLaneRefs :many
 SELECT p.preparation_ref
 FROM worker_workspace_preparations p
@@ -2109,6 +2094,52 @@ func (q *Queries) OpenWorkerMessagePage(ctx context.Context, arg OpenWorkerMessa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const producerAssignmentStateForJob = `-- name: ProducerAssignmentStateForJob :one
+SELECT
+    CAST(COALESCE((
+        SELECT latest.job_id FROM worker_rounds origin
+        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
+        WHERE origin.job_id = ?1
+        ORDER BY latest.ordinal DESC LIMIT 1
+    ), ?1) AS TEXT) AS latest_job_id,
+    CAST(COALESCE((
+        SELECT CASE WHEN latest.settled_at IS NULL THEN 1 ELSE 0 END
+        FROM worker_rounds origin
+        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
+        WHERE origin.job_id = ?1
+        ORDER BY latest.ordinal DESC LIMIT 1
+    ), 0) AS INTEGER) AS latest_round_unsettled,
+    CAST(EXISTS (
+        SELECT 1 FROM worker_rounds origin
+        JOIN worker_rounds r ON r.worker_id = origin.worker_id
+        JOIN worker_jobs rj ON rj.id = r.job_id
+        LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+        LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+        WHERE origin.job_id = ?1
+          AND r.settled_at IS NOT NULL
+          AND (
+              (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN ('', 'shelved'))
+              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN ('pending', 'applying', 'rebasing'))
+          )
+    ) AS INTEGER) AS has_unlanded_changes
+`
+
+type ProducerAssignmentStateForJobRow struct {
+	LatestJobID          string `json:"latest_job_id"`
+	LatestRoundUnsettled int64  `json:"latest_round_unsettled"`
+	HasUnlandedChanges   int64  `json:"has_unlanded_changes"`
+}
+
+// The producer's latest round job, whether that round is unsettled, and
+// whether any settled result of the producer still has open or shelved changes.
+// For a job that runs no worker round, returns the job itself with both flags 0.
+func (q *Queries) ProducerAssignmentStateForJob(ctx context.Context, jobID string) (ProducerAssignmentStateForJobRow, error) {
+	row := q.db.QueryRowContext(ctx, producerAssignmentStateForJob, jobID)
+	var i ProducerAssignmentStateForJobRow
+	err := row.Scan(&i.LatestJobID, &i.LatestRoundUnsettled, &i.HasUnlandedChanges)
+	return i, err
 }
 
 const recordWorkerResultCriteriaOutcomes = `-- name: RecordWorkerResultCriteriaOutcomes :execrows

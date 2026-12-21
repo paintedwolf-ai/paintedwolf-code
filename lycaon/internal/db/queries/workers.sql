@@ -404,12 +404,37 @@ LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?;
 
--- name: LatestRoundJobForJob :one
--- The job of the latest round of the worker that ran this job, or the job
--- itself when it ran no worker round.
-SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = sqlc.arg(job_id) ORDER BY latest.ordinal DESC LIMIT 1), sqlc.arg(job_id)) AS TEXT) AS job_id;
+-- name: ProducerAssignmentStateForJob :one
+-- The producer's latest round job, whether that round is unsettled, and
+-- whether any settled result of the producer still has open or shelved changes.
+-- For a job that runs no worker round, returns the job itself with both flags 0.
+SELECT
+    CAST(COALESCE((
+        SELECT latest.job_id FROM worker_rounds origin
+        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
+        WHERE origin.job_id = sqlc.arg(job_id)
+        ORDER BY latest.ordinal DESC LIMIT 1
+    ), sqlc.arg(job_id)) AS TEXT) AS latest_job_id,
+    CAST(COALESCE((
+        SELECT CASE WHEN latest.settled_at IS NULL THEN 1 ELSE 0 END
+        FROM worker_rounds origin
+        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
+        WHERE origin.job_id = sqlc.arg(job_id)
+        ORDER BY latest.ordinal DESC LIMIT 1
+    ), 0) AS INTEGER) AS latest_round_unsettled,
+    CAST(EXISTS (
+        SELECT 1 FROM worker_rounds origin
+        JOIN worker_rounds r ON r.worker_id = origin.worker_id
+        JOIN worker_jobs rj ON rj.id = r.job_id
+        LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+        LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+        WHERE origin.job_id = sqlc.arg(job_id)
+          AND r.settled_at IS NOT NULL
+          AND (
+              (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN ('', 'shelved'))
+              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN ('pending', 'applying', 'rebasing'))
+          )
+    ) AS INTEGER) AS has_unlanded_changes;
 
 
 -- name: ListWorkerRoundsBefore :many

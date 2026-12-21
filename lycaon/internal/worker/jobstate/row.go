@@ -106,7 +106,14 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			return err
 		}
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
-		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: api.WorkerOutputState(&upstream)})
+		task.Dependencies = append(task.Dependencies, api.WorkerDependency{
+			WorkerID: row.ID,
+			State: api.WorkerAssignmentState(api.WorkerAssignmentFacts{
+				LatestJob:            &upstream,
+				LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
+				HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+			}),
+		})
 	}
 	return nil
 }

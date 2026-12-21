@@ -521,7 +521,41 @@ type WorkerSourceEvidence struct {
 	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
 }
 
-// WorkerOutputReady reports a successful result whose writes are available on primary.
+// WorkerAssignmentFacts holds the facts that decide whether a producer's
+// assignment is ready for its dependents.
+type WorkerAssignmentFacts struct {
+	LatestJob            *WorkerTask
+	LatestRoundUnsettled bool
+	HasUnlandedChanges   bool
+}
+
+// WorkerAssignmentReady reports whether a producer's assignment is complete
+// and all of its changes have landed, including when its final round changed
+// nothing.
+func WorkerAssignmentReady(facts WorkerAssignmentFacts) bool {
+	if facts.LatestRoundUnsettled || facts.HasUnlandedChanges {
+		return false
+	}
+	return WorkerOutputReady(facts.LatestJob)
+}
+
+// WorkerAssignmentState distinguishes ready, waiting, and blocked producers.
+func WorkerAssignmentState(facts WorkerAssignmentFacts) string {
+	if WorkerAssignmentReady(facts) {
+		return "ready"
+	}
+	if facts.LatestRoundUnsettled {
+		return "waiting"
+	}
+	state := WorkerOutputState(facts.LatestJob)
+	if state == "ready" && facts.HasUnlandedChanges {
+		return "waiting"
+	}
+	return state
+}
+
+// WorkerOutputReady reports a successful result whose writes are available on
+// primary, including a completed write round that changed nothing.
 func WorkerOutputReady(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
 		return false
@@ -529,7 +563,7 @@ func WorkerOutputReady(task *WorkerTask) bool {
 	if task.Result.Status != "complete" && task.Result.Status != "open" {
 		return false
 	}
-	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged
+	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged || task.MergeStatus == WorkerMergeStatusAborted
 }
 
 // WorkerOutputState distinguishes work in progress from outcomes requiring intervention.
@@ -544,7 +578,7 @@ func WorkerOutputState(task *WorkerTask) string {
 		if task.Result == nil || (task.Result.Status != "complete" && task.Result.Status != "open") {
 			return "blocked"
 		}
-		if task.MergeStatus == WorkerMergeStatusRejected || task.MergeStatus == WorkerMergeStatusAborted || task.MergeStatus == WorkerMergeStatusOrphaned {
+		if task.MergeStatus == WorkerMergeStatusRejected || task.MergeStatus == WorkerMergeStatusOrphaned {
 			return "blocked"
 		}
 	}
