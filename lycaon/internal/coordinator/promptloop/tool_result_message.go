@@ -274,7 +274,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, spillCode, hintVars)
 		fitted, banner := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, spillCode, hint, compactFacts, maxBytes)
 		if fitted == "" {
-			data := map[string]any{"bytes": out.OriginalBytes, "cap": maxBytes, "reason": "structured_json_cannot_fit_cap"}
+			data := tooloutput.TooLargeRejectData(out.OriginalBytes, maxBytes, "structured_json_cannot_fit_cap")
 			if out.SpillPath != "" {
 				data["spill_path"] = out.SpillPath
 			}
@@ -298,7 +298,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode.String(), hintVars)
 	fitted, banner := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, hintCode.String(), hint, compactFacts, maxBytes)
 	if fitted == "" {
-		data := map[string]any{"bytes": out.OriginalBytes, "cap": maxBytes, "reason": "structured_json_cannot_fit_cap"}
+		data := tooloutput.TooLargeRejectData(out.OriginalBytes, maxBytes, "structured_json_cannot_fit_cap")
 		if out.SpillPath != "" {
 			data["spill_path"] = out.SpillPath
 		}

@@ -247,11 +247,8 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, refit.limit)
 	}
 	if finalWireBytes := measureProjected(*run); finalWireBytes > effectiveMaxBytes {
-		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, policycode.ToolResultTooLarge, map[string]any{
-			"bytes":  finalWireBytes,
-			"cap":    effectiveMaxBytes,
-			"reason": "projected_wire_exceeds_cap",
-		})
+		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, policycode.ToolResultTooLarge,
+			tooloutput.TooLargeRejectData(finalWireBytes, effectiveMaxBytes, "projected_wire_exceeds_cap"))
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, *run), true
 	}
 	return singleToolOutcome{}, false

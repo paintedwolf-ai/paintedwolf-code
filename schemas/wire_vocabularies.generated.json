@@ -2129,7 +2129,19 @@
         "worker_assignment",
         "worker_decision_answer",
         "closeout_blocked"
-      ]
+      ],
+      "groups": {
+        "live_host_signal": [
+          "host_kick",
+          "host_loop_wake"
+        ],
+        "structured_host_remedy": [
+          "host_kick",
+          "coordinator_guidance",
+          "host_nudge",
+          "closeout_blocked"
+        ]
+      }
     },
     "MessageLiveStatus": {
       "values": [
@@ -3506,6 +3518,13 @@
         "finished": [
           "complete",
           "partial"
+        ],
+        "job_final": [
+          "complete",
+          "partial",
+          "failed",
+          "canceled",
+          "open"
         ],
         "reactable": [
           "complete",

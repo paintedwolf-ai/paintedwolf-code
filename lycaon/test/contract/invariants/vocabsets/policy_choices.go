@@ -67,9 +67,9 @@ func independentConfiguration() []invariants.Exemption {
 	add(platform+"shared/intake/change_size/question.yaml", "/options", "CompletionReportAskEffort", "Intake asks for the size of a change, independent of the estimated effort to act on a completion report.", "small", "medium", "large")
 	add(platform+"tools/native-operations.yaml", "/execution_capabilities/http_request", "ConsequenceCode", "This network operation declares the capabilities it can request. Consequence codes also describe unrelated decisions.", "direct_ip", "loopback_connect")
 	add(platform+"tools/schemas/complete_leg.yaml", "/schema/properties/findings/items/properties/severity/enum", "FindingLevel", "Only vulnerability claims carry a severity band. A scanner finding has a separate scale with critical and informational levels.", "low", "medium", "high")
-	for _, index := range []int{4, 5, 6, 22, 23, 24, 25, 29} {
+	for _, index := range []int{4, 5, 6, 23, 24, 25, 26, 30} {
 		efforts := []string{"low", "medium", "high"}
-		if index == 29 {
+		if index == 30 {
 			efforts = []string{"low", "high"}
 		}
 		add(platform+"host/providers.yaml", fmt.Sprintf("/model_thinking/%d/controls/efforts", index), "FindingLevel", "Each model advertises its supported reasoning settings independently of scanner findings.", efforts...)
@@ -79,6 +79,7 @@ func independentConfiguration() []invariants.Exemption {
 	add(persona, "/agents/security-reviewer/delta/process/0/variants/0/tools", "tool-names", "The security reviewer can consult an existing scan when the scan tools are available.", "scan_query", "scan_summary")
 	add(persona, "/agents/security-reviewer/delta/process/1/variants/0/tools", "tool-names", "This process variant is conditional on access to both repository inspection tools.", "summarize", "survey_repo")
 	add(root+"scan-guidance/host/next-steps/SCAN_QUERY_ACCOUNTING_INACTIVE.yaml", "/mentions", "tool-names", "This next-step guidance specifically mentions scan_query and scan_summary, independent of the full registered tool catalog.", "scan_query", "scan_summary")
+	add(platform+"host/next-steps/PYTHON_PATH_OUTSIDE_FOLDERS.yaml", "/mentions", "evidence-kinds", "This next-step guidance names the command and read tools independently of host evidence kinds.", "command", "read")
 	const exclusions = "lycaon/config/runtime/model-role-exclusions.yaml"
 	for i, providers := range [][]string{
 		{"openai", "anthropic", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"},

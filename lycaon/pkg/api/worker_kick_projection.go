@@ -53,14 +53,14 @@ func dedupKickDataCoveredByCompletionRecords(messages []Message) []Message {
 }
 
 // TerminalCompletionRecordJobID returns the worker job ID when msg is an
-// append-only terminal worker completion record (excluding held and
-// needs_decision nonterminal outcomes).
+// append-only job-final worker completion record (derived from the
+// WorkerSummaryStatus job_final group; excludes mid-job occurrence-keyed
+// outcomes such as held and needs_decision, as well as unknown or empty values).
 func TerminalCompletionRecordJobID(msg Message) string {
 	if !IsWorkerCompletionRecordMessage(msg) || msg.WorkerSummary == nil {
 		return ""
 	}
-	switch msg.WorkerSummary.Status {
-	case WorkerSummaryStatusHeld, WorkerSummaryStatusNeedsDecision:
+	if !msg.WorkerSummary.Status.IsJobFinal() {
 		return ""
 	}
 	if id := strings.TrimSpace(msg.WorkerID); id != "" {
@@ -134,8 +134,10 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 		if i < historicalSignalBoundaryFor(msg, waitBoundary, kickBoundary) {
 			continue
 		}
-		switch msg.Kind {
-		case MessageKindHostLoopWake:
+		if !msg.Kind.IsLiveHostSignal() {
+			continue
+		}
+		if msg.Kind == MessageKindHostLoopWake {
 			if isProjectedHistoricalWaitEvent(msg.ContentParts) {
 				continue
 			}
@@ -154,52 +156,52 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 				Visibility:   MessageVisibilityInternal,
 				Content:      content,
 			})
-		case MessageKindHostKick:
-			if len(msg.ContentParts) == 0 {
-				continue
-			}
-			var instParts []MessageContentPart
-			var bodies []string
-			for _, part := range msg.ContentParts {
-				if part.Source != ContentSourceKickInstruction {
-					continue
-				}
-				trimmed := strings.TrimSpace(part.Content)
-				if trimmed == "" {
-					continue
-				}
-				instParts = append(instParts, MessageContentPart{
-					Content:   trimmed,
-					Origin:    MessageOriginHost,
-					Authority: ContentAuthoritySystem,
-					TrustTier: ContentTrustTierTrusted,
-					Source:    ContentSourceKickInstruction,
-				})
-				bodies = append(bodies, trimmed)
-			}
-			if len(instParts) == 0 {
-				continue
-			}
-			noticeJobID := workerNoticeKickJobID(msg)
-			noticeMsgID := ""
-			if noticeJobID != "" {
-				noticeMsgID = strings.TrimSpace(msg.ID)
-			}
-			out = append(out, Message{
-				ID:              liveHostSignalTailID(msg.ID, i),
-				RequestAssembly: requestframe.State{NoticeMessageID: noticeMsgID},
-				Role:            MessageRoleUser,
-				Origin:          MessageOriginHost,
-				Authority:       ContentAuthoritySystem,
-				TrustTier:       ContentTrustTierTrusted,
-				Kind:            MessageKindHostKick,
-				HostSignalID:    msg.HostSignalID,
-				Visibility:      MessageVisibilityInternal,
-				WorkerID:        noticeJobID,
-				Content:         strings.Join(bodies, "\n\n"),
-				ContentParts:    instParts,
-			})
+			continue
 		}
+		if msg.Kind != MessageKindHostKick || len(msg.ContentParts) == 0 {
+			continue
+		}
+		var instParts []MessageContentPart
+		var bodies []string
+		for _, part := range msg.ContentParts {
+			if part.Source != ContentSourceKickInstruction {
+				continue
+			}
+			trimmed := strings.TrimSpace(part.Content)
+			if trimmed == "" {
+				continue
+			}
+			instParts = append(instParts, MessageContentPart{
+				Content:   trimmed,
+				Origin:    MessageOriginHost,
+				Authority: ContentAuthoritySystem,
+				TrustTier: ContentTrustTierTrusted,
+				Source:    ContentSourceKickInstruction,
+			})
+			bodies = append(bodies, trimmed)
+		}
+		if len(instParts) == 0 {
+			continue
+		}
+		noticeJobID := workerNoticeKickJobID(msg)
+		noticeMsgID := ""
+		if noticeJobID != "" {
+			noticeMsgID = strings.TrimSpace(msg.ID)
+		}
+		out = append(out, Message{
+			ID:              liveHostSignalTailID(msg.ID, i),
+			RequestAssembly: requestframe.State{NoticeMessageID: noticeMsgID},
+			Role:            MessageRoleUser,
+			Origin:          MessageOriginHost,
+			Authority:       ContentAuthoritySystem,
+			TrustTier:       ContentTrustTierTrusted,
+			Kind:            MessageKindHostKick,
+			HostSignalID:    msg.HostSignalID,
+			Visibility:      MessageVisibilityInternal,
+			WorkerID:        noticeJobID,
+			Content:         strings.Join(bodies, "\n\n"),
+			ContentParts:    instParts,
+		})
 	}
 	return out
 }
@@ -288,6 +290,9 @@ func hostKickNeedsHistoricalProjection(parts []MessageContentPart, hostSignalID,
 }
 
 func needsHistoricalSignalProjection(msg Message) bool {
+	if !msg.Kind.IsLiveHostSignal() {
+		return false
+	}
 	switch msg.Kind {
 	case MessageKindHostKick:
 		return hostKickNeedsHistoricalProjection(msg.ContentParts, msg.HostSignalID, msg.Content)
@@ -299,50 +304,10 @@ func needsHistoricalSignalProjection(msg Message) bool {
 }
 
 func projectHistoricalHostSignal(msg Message) (Message, bool) {
-	switch msg.Kind {
-	case MessageKindHostKick:
-		if len(msg.ContentParts) == 0 {
-			if !isWorkerFinishedHostSignal(msg.HostSignalID) {
-				return msg, true
-			}
-			content := strings.TrimSpace(msg.Content)
-			if content == "" {
-				return Message{}, false
-			}
-			projected := msg
-			projected.Origin = MessageOriginHost
-			projected.Authority = ContentAuthorityNone
-			projected.TrustTier = ContentTrustTierTrusted
-			projected.ContentParts = []MessageContentPart{{
-				Content:   content,
-				Origin:    MessageOriginHost,
-				Authority: ContentAuthorityNone,
-				TrustTier: ContentTrustTierTrusted,
-				Source:    ContentSourceWorkerResultData,
-			}}
-			return projected, true
-		}
-		retained := make([]MessageContentPart, 0, len(msg.ContentParts))
-		bodies := make([]string, 0, len(msg.ContentParts))
-		for _, part := range msg.ContentParts {
-			if part.Source == ContentSourceKickInstruction {
-				continue
-			}
-			retained = append(retained, part)
-			if trimmed := strings.TrimSpace(part.Content); trimmed != "" {
-				bodies = append(bodies, trimmed)
-			}
-		}
-		if len(retained) == 0 {
-			return Message{}, false
-		}
-		projected := msg
-		projected.Authority = ContentAuthorityNone
-		projected.ContentParts = retained
-		projected.Content = strings.Join(bodies, "\n\n")
-		return projected, true
-
-	case MessageKindHostLoopWake:
+	if !msg.Kind.IsLiveHostSignal() {
+		return msg, true
+	}
+	if msg.Kind == MessageKindHostLoopWake {
 		content := strings.TrimSpace(msg.Content)
 		if content == "" && len(msg.ContentParts) == 0 {
 			return Message{}, false
@@ -359,8 +324,48 @@ func projectHistoricalHostSignal(msg Message) (Message, bool) {
 			Source:    ContentSourceHistoricalWaitEvent,
 		}}
 		return projected, true
-
-	default:
+	}
+	if msg.Kind != MessageKindHostKick {
 		return msg, true
 	}
+	if len(msg.ContentParts) == 0 {
+		if !isWorkerFinishedHostSignal(msg.HostSignalID) {
+			return msg, true
+		}
+		content := strings.TrimSpace(msg.Content)
+		if content == "" {
+			return Message{}, false
+		}
+		projected := msg
+		projected.Origin = MessageOriginHost
+		projected.Authority = ContentAuthorityNone
+		projected.TrustTier = ContentTrustTierTrusted
+		projected.ContentParts = []MessageContentPart{{
+			Content:   content,
+			Origin:    MessageOriginHost,
+			Authority: ContentAuthorityNone,
+			TrustTier: ContentTrustTierTrusted,
+			Source:    ContentSourceWorkerResultData,
+		}}
+		return projected, true
+	}
+	retained := make([]MessageContentPart, 0, len(msg.ContentParts))
+	bodies := make([]string, 0, len(msg.ContentParts))
+	for _, part := range msg.ContentParts {
+		if part.Source == ContentSourceKickInstruction {
+			continue
+		}
+		retained = append(retained, part)
+		if trimmed := strings.TrimSpace(part.Content); trimmed != "" {
+			bodies = append(bodies, trimmed)
+		}
+	}
+	if len(retained) == 0 {
+		return Message{}, false
+	}
+	projected := msg
+	projected.Authority = ContentAuthorityNone
+	projected.ContentParts = retained
+	projected.Content = strings.Join(bodies, "\n\n")
+	return projected, true
 }

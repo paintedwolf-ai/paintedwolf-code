@@ -63,7 +63,7 @@ func TestOneCanonicalWorkerCard(tb *testing.T) {
 				Status:         status,
 				Envelope:       envelope,
 			}
-			isNonterminal := status == api.WorkerSummaryStatusHeld || status == api.WorkerSummaryStatusNeedsDecision
+			isNonterminal := !status.IsJobFinal()
 			if isNonterminal {
 				failErr(t, "project nonterminal worker occurrence", mgr.Workers.Cards.ProjectOccurrence(ctx, sess.ID, jobID, "occ-"+strconv.Itoa(i), ws))
 				lastStatus = status
@@ -91,7 +91,7 @@ func TestOneCanonicalWorkerCard(tb *testing.T) {
 			}
 			if all[i].Role == api.MessageRoleUser && all[i].Origin == api.MessageOriginHost &&
 				all[i].WorkerSummary != nil && all[i].WorkerSummary.WorkerID == jobID &&
-				all[i].WorkerSummary.Status != api.WorkerSummaryStatusHeld && all[i].WorkerSummary.Status != api.WorkerSummaryStatusNeedsDecision {
+				all[i].WorkerSummary.Status.IsJobFinal() {
 				terminalRows++
 			}
 		}

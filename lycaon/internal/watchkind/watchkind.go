@@ -67,3 +67,15 @@ func NeedsCoordinatorSnapshot(k Kind) bool { return k.CoordinatorSnapshot }
 
 // MatchesWorkerDecision reports whether a worker's open decision matches kind.
 func MatchesWorkerDecision(k Kind) bool { return k.WorkerDecision }
+
+// Matching returns the sorted watch condition kinds that satisfy has.
+func Matching(has func(Kind) bool) []string {
+	var out []string
+	for name, k := range kinds {
+		if k.Watch && has(k) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}

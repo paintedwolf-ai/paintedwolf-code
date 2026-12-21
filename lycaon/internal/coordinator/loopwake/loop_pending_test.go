@@ -37,7 +37,7 @@ func TestContinuationOwnsSettlementAcrossHoldRelease(t *testing.T) {
 	engine := NewLoopEngine()
 	const id = "session"
 	q := engine.Nudges.sessionPendingQueue(id)
-	q.holdForRelease(newSettlementWake("run"), "")
+	q.holdForRelease(newSettlementWake("run"), api.WakeReasonActiveHold)
 	if !engine.Nudges.HasPendingLoopWakes(id) {
 		t.Fatal("held continuation lost ownership")
 	}
