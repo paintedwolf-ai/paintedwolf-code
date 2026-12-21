@@ -9,13 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -446,7 +444,6 @@ func TestAttemptSourceFollowsStoreSemantics(t *testing.T) {
 		api.Message{ID: "second", Role: api.MessageRoleAssistant, Content: "two"}))
 	svc := &Service{sessionStore: sql.Sessions, transcriptStore: sql.Transcript, compactionStore: sql.Compaction, Runner: NewRunner()}
 	sc := compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil)
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	pass, err := svc.attemptControl().capture(t.Context(), sess, sc)
 	testutil.FailErr(t, "capture", err)
 	if pass.source.id != "second" {

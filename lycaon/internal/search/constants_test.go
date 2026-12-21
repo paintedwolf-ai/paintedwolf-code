@@ -5,12 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 type schemaLockColumn struct {
@@ -37,10 +37,7 @@ type schemaLock struct {
 
 func schemaLockPath(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	file := testpath.CallerFile()
 	return filepath.Join(filepath.Dir(file), "schema.lock.json")
 }
 
