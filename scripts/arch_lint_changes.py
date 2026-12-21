@@ -15,7 +15,7 @@ Policy, including the test-support package rule, is scripts/arch-lint-policy.jso
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -33,8 +33,8 @@ POLICY = ROOT / "scripts" / "arch-lint-policy.json"
 TITLE = "arch-lint"
 
 
-def run(args, cwd=None, env=None):
-    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
+def run(args, cwd=None):
+    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"{' '.join(map(str, args))}: {result.stderr.strip()}")
     return result.stdout
@@ -118,13 +118,7 @@ def identity_flags(vet):
     return ["-identity-fields", ",".join(identity["fields"]), "-identity-owner", identity["owner"]]
 
 
-def reach_environment(root):
-    """go/packages probes release tags with modules off. Use the compiler that built arch-lint."""
-    goroot = Path(run(["go", "env", "GOROOT"], cwd=root / "lycaon").strip())
-    return {**os.environ, "PATH": os.pathsep.join((str(goroot / "bin"), os.environ["PATH"]))}
-
-
-def checks(binary, tree, policy, go=True, den=False, refs=True, reach_env=None):
+def checks(binary, tree, policy, go=True, den=False, refs=True):
     """Every arch-lint check over one tree, as (kind, key) → finding. Without go,
     the Go checks are skipped; without refs, the cross-language references are;
     with den, knip runs over Den."""
@@ -144,8 +138,7 @@ def checks(binary, tree, policy, go=True, den=False, refs=True, reach_env=None):
         index.flush()
         commands = (go_commands if go else []) + ([[binary, "refs", "-root", tree, "-index", index.name]] if refs else [])
         for command in commands:
-            env = reach_env if command[1] == "reach" else None
-            for finding in json.loads(run([str(part) for part in command], env=env) or "null") or []:
+            for finding in json.loads(run([str(part) for part in command]) or "null") or []:
                 found[(finding["kind"], finding["key"])] = finding
     if den:
         found.update(knip(tree, policy))
@@ -162,10 +155,10 @@ def comparison_tree(root, base, work):
         run(["git", "-C", str(root), "worktree", "remove", "--force", str(tree)])
 
 
-def base_checks(root, base, binary, policy, work, go=True, den=False, refs=True, reach_env=None):
+def base_checks(root, base, binary, policy, work, go=True, den=False, refs=True):
     """Findings at the change base, judged by the same binary and policy in a private worktree."""
     with comparison_tree(root, base, work) as tree:
-        return checks(binary, tree, policy, go, den, refs, reach_env)
+        return checks(binary, tree, policy, go, den, refs)
 
 
 def prepare_den_dependencies(root, policy, work):
@@ -245,9 +238,8 @@ def to_finding(level, f):
 def changes(root, scope, policy, work, binary, linter):
     """The Go and cross-language findings the change adds."""
     go = scope.touches(["lycaon/"])
-    reach_env = reach_environment(root) if go else None
-    head = checks(binary, root, policy, go, reach_env=reach_env)
-    base = base_checks(root, scope.base, binary, policy, work, go, reach_env=reach_env)
+    head = checks(binary, root, policy, go)
+    base = base_checks(root, scope.base, binary, policy, work, go)
     new = [f for key, f in sorted(head.items()) if key not in base]
     new += unparam(root, scope.base, linter, host_packages(root, changed_go_packages(root, scope.paths)))
     findings = [to_finding("error", f) for f in new]
@@ -267,13 +259,29 @@ def den_changes(root, scope, policy, work):
 
 
 def everything(root, policy, binary):
-    head = checks(binary, root, policy, den=True, reach_env=reach_environment(root))
+    head = checks(binary, root, policy, den=True)
     findings = [to_finding("notice", f) for _, f in sorted(head.items())]
     counts = {}
     for kind, _ in head:
         counts[kind] = counts.get(kind, 0) + 1
     header = "every finding at the working tree: " + ", ".join(f"{k} {n}" for k, n in sorted(counts.items()))
     return header, findings, False
+
+
+@contextmanager
+def module_toolchain(root):
+    """Keep go/packages on the module toolchain even when probing with modules off."""
+    goroot = run(["go", "env", "GOROOT"], cwd=root / "lycaon").strip()
+    path, previous = os.environ["PATH"], os.environ.get("GOROOT")
+    try:
+        os.environ.update(GOROOT=goroot, PATH=str(Path(goroot) / "bin") + os.pathsep + path)
+        yield
+    finally:
+        os.environ["PATH"] = path
+        if previous is None:
+            os.environ.pop("GOROOT", None)
+        else:
+            os.environ["GOROOT"] = previous
 
 
 def main(argv=None):
@@ -284,7 +292,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     policy = json.loads(POLICY.read_text())
     # Each run builds its binary and judges its base in its own directory.
-    with tempfile.TemporaryDirectory(prefix="arch-lint-") as directory:
+    den_only = args.prepare_den_base or (args.den and not args.all)
+    toolchain = nullcontext() if den_only else module_toolchain(ROOT)
+    with toolchain, tempfile.TemporaryDirectory(prefix="arch-lint-") as directory:
         work = Path(directory)
         if args.prepare_den_base:
             prepare_den_dependencies(ROOT, policy, work)
