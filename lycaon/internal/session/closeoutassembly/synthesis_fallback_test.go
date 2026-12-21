@@ -58,7 +58,7 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 				t.Fatalf("assembled OAR projection lacked typed observations: %+v", obs)
 			}
 			att := obs.VerificationSummary.Attempts[0]
-			if att.DisplayName != "go test ./parser" || att.ObservedVerdict != api.VerificationObservedVerdictPassed || att.SourceMatch != string(match) || !att.PriorUserIntent || att.Coverage != api.VerificationCoverageUndeclared {
+			if att.DisplayName != "go test ./parser" || att.ObservedVerdict != api.VerificationObservedVerdictPassed || att.SourceMatch != match || !att.PriorUserIntent || att.Coverage != api.VerificationCoverageUndeclared {
 				t.Fatalf("assembled typed observation mismatch: %+v", att)
 			}
 			for _, want := range []string{`"display_name":"go test ./parser"`, `"observed_verdict":"passed"`, `"source_match":"` + string(match) + `"`, `"prior_user_intent":true`, `"coverage":"undeclared"`} {
