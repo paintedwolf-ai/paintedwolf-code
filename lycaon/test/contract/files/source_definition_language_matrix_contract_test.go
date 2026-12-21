@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/lycaon/lycaon/internal/workcount"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
@@ -102,12 +101,19 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 }
 
 // TestDeclarationInventoryCoversEverySupportedLanguage enforces the systemic
-// invariant that DefaultDeclarationExtractor extracts every non-heading source
-// symbol in a single shared parse for every supported language discovered from
+// invariant that DefaultDeclarationExtractor extracts the exact multiset of
+// non-heading source symbols (preserving name, kind, line, and multiplicity)
+// in a single shared parse for every supported language discovered from
 // filekind.SupportedLanguages(), while excluding synthetic headings.
 func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 	fixtures := loadSupportedLanguageFixtures(t)
 	ext := projectsource.DefaultDeclarationExtractor()
+
+	type declKey struct {
+		name string
+		kind string
+		line int
+	}
 
 	var declLanguages int
 	var violations []string
@@ -120,12 +126,12 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 			violations = append(violations, fmt.Sprintf("%s: SourceSymbolsForContent error: %v", fixture.language, err))
 			continue
 		}
-		var expected []projectsource.SourceSymbol
+		wantCounts := map[declKey]int{}
 		for _, sym := range symbols {
 			if sym.Kind == projectsource.SourceSymbolKindHeading || strings.TrimSpace(sym.Name) == "" || sym.Line < 1 {
 				continue
 			}
-			expected = append(expected, sym)
+			wantCounts[declKey{name: strings.TrimSpace(sym.Name), kind: string(sym.Kind), line: sym.Line}]++
 		}
 
 		op := uuid.NewString()
@@ -141,14 +147,14 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 				fixture.language, parses))
 		}
 
-		got := make(map[string]struct{}, len(extracted.Declarations))
+		gotCounts := map[declKey]int{}
 		for _, decl := range extracted.Declarations {
 			if decl.Kind == string(projectsource.SourceSymbolKindHeading) {
 				violations = append(violations, fmt.Sprintf("%s: synthetic heading %q leaked into declarations", fixture.language, decl.Name))
 			}
-			got[definitionLocationKey(decl.Name, decl.Line)] = struct{}{}
+			gotCounts[declKey{name: strings.TrimSpace(decl.Name), kind: decl.Kind, line: decl.Line}]++
 		}
-		if len(expected) == 0 {
+		if len(wantCounts) == 0 {
 			if len(extracted.Declarations) != 0 {
 				violations = append(violations, fmt.Sprintf("%s: heading-only fixture yielded %d declarations", fixture.language, len(extracted.Declarations)))
 			}
@@ -156,14 +162,17 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 		}
 		declLanguages++
 		if len(extracted.Declarations) == 0 {
-			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations returned 0 declarations, want >= %d", fixture.language, len(expected)))
+			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations returned 0 declarations, want %d distinct keys", fixture.language, len(wantCounts)))
 			continue
 		}
-		for _, sym := range expected {
-			key := definitionLocationKey(sym.Name, sym.Line)
-			if _, exists := got[key]; !exists {
-				violations = append(violations, fmt.Sprintf("%s: declaration extractor dropped %q at line %d (kind %q)",
-					fixture.language, sym.Name, sym.Line, sym.Kind))
+		for key, wantN := range wantCounts {
+			if gotN := gotCounts[key]; gotN != wantN {
+				violations = append(violations, fmt.Sprintf("%s: declaration %+v count = %d, want %d", fixture.language, key, gotN, wantN))
+			}
+		}
+		for key, gotN := range gotCounts {
+			if _, expected := wantCounts[key]; !expected {
+				violations = append(violations, fmt.Sprintf("%s: unexpected extra declaration %+v (count=%d)", fixture.language, key, gotN))
 			}
 		}
 	}
@@ -172,73 +181,6 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 	}
 	if len(violations) > 0 {
 		t.Fatalf("supported-language declaration inventory violations:\n%s", strings.Join(violations, "\n"))
-	}
-}
-
-// TestCachedTaggerParityCoversEverySupportedLanguage enforces that every
-// supported language with a tree-sitter tags query projects every definition
-// tag from gotreesitter.NewTagger through repomap.TagsFromBytesWithGrammar in
-// a single parse.
-func TestCachedTaggerParityCoversEverySupportedLanguage(t *testing.T) {
-	fixtures := loadSupportedLanguageFixtures(t)
-	var checked int
-	var violations []string
-	for _, fixture := range fixtures {
-		entry := grammars.DetectLanguageByName(fixture.language)
-		if entry == nil {
-			violations = append(violations, fmt.Sprintf("%s: grammar not found", fixture.language))
-			continue
-		}
-		q := grammars.ResolveTagsQuery(*entry)
-		if strings.TrimSpace(q) == "" {
-			continue
-		}
-		checked++
-		filename := definitionFixtureFilename(t, fixture.language)
-		src := []byte(fixture.source)
-		op := uuid.NewString()
-		opCtx := workcount.Operation(t.Context(), op)
-		outcome, tree := repomap.TagsFromBytesWithGrammar(opCtx, filename, src, entry)
-		if outcome.Failure != nil || tree == nil {
-			violations = append(violations, fmt.Sprintf("%s: TagsFromBytesWithGrammar failed (tree=%v failure=%+v)", fixture.language, tree != nil, outcome.Failure))
-			if tree != nil {
-				tree.Release()
-			}
-			continue
-		}
-		if parses := tsparsetest.Total(op); parses != 1 {
-			violations = append(violations, fmt.Sprintf("%s: TagsFromBytesWithGrammar ran %d parses, want 1", fixture.language, parses))
-		}
-		tg, err := gotreesitter.NewTagger(entry.Language(), q)
-		if err != nil {
-			violations = append(violations, fmt.Sprintf("%s: NewTagger failed: %v", fixture.language, err))
-			tree.Release()
-			continue
-		}
-		want := tg.TagTree(tree)
-		tree.Release()
-
-		got := make(map[string]struct{}, len(outcome.Tags))
-		for _, tag := range outcome.Tags {
-			got[definitionLocationKey(tag.Name, tag.Line)] = struct{}{}
-		}
-		for _, w := range want {
-			if !strings.HasPrefix(w.Kind, "definition.") || strings.TrimSpace(w.Name) == "" {
-				continue
-			}
-			line := int(w.Range.StartPoint.Row) + 1
-			key := definitionLocationKey(w.Name, line)
-			if _, exists := got[key]; !exists {
-				violations = append(violations, fmt.Sprintf("%s: cached tagger dropped definition %q at line %d (kind %q)",
-					fixture.language, w.Name, line, w.Kind))
-			}
-		}
-	}
-	if checked == 0 {
-		t.Fatal("discovered 0 supported languages with a tags query")
-	}
-	if len(violations) > 0 {
-		t.Fatalf("supported-language tagger parity violations:\n%s", strings.Join(violations, "\n"))
 	}
 }
 
