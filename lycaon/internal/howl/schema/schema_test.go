@@ -58,8 +58,13 @@ func TestManifest(t *testing.T) {
 			}
 		}
 	}
-	if IsIntentTable("notes") || IntentRequiresSnapshot("notes") {
-		t.Error("ordinary table must not classify as an intent table")
+	for _, lookalike := range []string{"notes", " rename_requests ", "rename_requests ", " apply_requests", "rename_reque\u017fts", "apply_reque\u017fts"} {
+		if IsIntentTable(lookalike) || IntentRequiresSnapshot(lookalike) {
+			t.Errorf("non-intent identifier %q must not classify as an intent table", lookalike)
+		}
+	}
+	if FoldIdentifier("RENAME_REQUESTS") != "rename_requests" || FoldIdentifier(" rename_requests ") != " rename_requests " || FoldIdentifier("rename_reque\u017fts") != "rename_reque\u017fts" {
+		t.Error("FoldIdentifier must apply SQLite ASCII-only folding preserving whitespace and non-ASCII runes")
 	}
 	declared[0].Name = "mutated"
 	if IntentTables()[0].Name == "mutated" {

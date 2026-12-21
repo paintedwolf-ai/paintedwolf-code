@@ -391,8 +391,7 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 			return errors.Join(append(outcomes, err)...)
 		}
 		enqueueErr := s.in.Previews.Enqueue(ctx, intent)
-		var outcome *IntentOutcomeError
-		if enqueueErr != nil && !errors.As(enqueueErr, &outcome) {
+		if enqueueErr != nil && !IsDurableOutcome(enqueueErr) {
 			return errors.Join(append(outcomes, enqueueErr)...)
 		}
 		if enqueueErr != nil {

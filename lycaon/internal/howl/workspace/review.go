@@ -236,22 +236,30 @@ func (r *Reviews) applyCommitted(ctx context.Context, planID, digest string) err
 	if err == nil && applied.State == "applied" {
 		return nil
 	}
-	return outcomeError(planID, applied, err)
+	if !isTerminalReviewState(applied.State) {
+		if err != nil {
+			return err
+		}
+		return ErrUnavailable
+	}
+	return durableOutcomeError(planID, applied, err)
 }
 
 func (r *Reviews) reconcileApplying(ctx context.Context, planID, digest string) (Review, error) {
 	if r.observe == nil {
-		rec := Review{State: "partial", Reason: "inspect_source_ledger"}
-		return rec, outcomeError(planID, rec, nil)
+		return Review{}, ErrUnavailable
 	}
 	rec, err := r.Reconcile(ctx, planID, digest, r.observe)
 	if err != nil {
-		return rec, err
+		return Review{}, err
 	}
 	if rec.State == "applied" {
 		return rec, nil
 	}
-	return rec, outcomeError(planID, rec, nil)
+	if !isTerminalReviewState(rec.State) {
+		return Review{}, ErrUnavailable
+	}
+	return rec, durableOutcomeError(planID, rec, nil)
 }
 
 func (r *Reviews) insertPending(ctx context.Context, in relation.Intent) error {
@@ -296,7 +304,13 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 				if err == nil && applied.State == "applied" {
 					return nil
 				}
-				return outcomeError(in.PlanID, applied, err)
+				if !isTerminalReviewState(applied.State) {
+					if err != nil {
+						return err
+					}
+					return ErrUnavailable
+				}
+				return durableOutcomeError(in.PlanID, applied, err)
 			}
 			_, err := r.reconcileApplying(ctx, in.PlanID, prior.Digest)
 			return err
@@ -306,7 +320,7 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 			}
 			return nil
 		default:
-			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: prior.State, Reason: prior.Reason, MovedSources: prior.MovedSources}
+			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: prior.State, Reason: prior.Reason, MovedSources: prior.MovedSources, Durable: true}
 		}
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -325,7 +339,7 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 		return err
 	}
 	if review.State == "refused" || review.State == "failed" {
-		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: review.State, Reason: review.Reason, MovedSources: review.MovedSources}
+		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: review.State, Reason: review.Reason, MovedSources: review.MovedSources, Durable: true}
 	}
 	if !in.PreviewOnly && review.State == "ready" {
 		return r.applyCommitted(ctx, in.PlanID, review.Digest)

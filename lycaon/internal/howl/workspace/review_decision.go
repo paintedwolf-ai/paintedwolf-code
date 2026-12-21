@@ -164,7 +164,10 @@ func (r *Reviews) decideLocked(ctx context.Context, item Review, digest, from st
 		} else {
 			item.Reason = "source_changed"
 		}
-		return item, errors.Join(ErrStale, r.save(ctx, item, from))
+		if saveErr := r.save(ctx, item, from); saveErr != nil {
+			return Review{}, saveErr
+		}
+		return item, ErrStale
 	}
 	if from == "ready" {
 		item.State = "applying"
@@ -196,7 +199,10 @@ func (r *Reviews) decideLocked(ctx context.Context, item Review, digest, from st
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return item, errors.Join(pubErr, r.save(cleanup, item, "applying"))
+	if saveErr := r.save(cleanup, item, "applying"); saveErr != nil {
+		return Review{}, errors.Join(pubErr, saveErr)
+	}
+	return item, pubErr
 }
 
 // Inspect requires both the stored immutable digest and a newly derived,

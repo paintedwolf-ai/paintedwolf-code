@@ -62,8 +62,7 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 	}
 	if !readonly {
 		if err := s.store.deliverIntents(ctx); err != nil {
-			var outcome *IntentOutcomeError
-			if !errors.As(err, &outcome) {
+			if !IsDurableOutcome(err) {
 				return nil, &diagnostic{errors.Join(err, s.close(ctx))}
 			}
 		}

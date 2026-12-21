@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -981,4 +982,165 @@ func TestStagedIntentsSingleSourceOfTruthEveryDeclaredIntentAndOrdinaryTable(t *
 	if len(covered) != len(declared) {
 		t.Fatalf("covered %d of %d declared intent tables", len(covered), len(declared))
 	}
+
+	// Decision 218: quoted whitespace and non-ASCII lookalikes are ordinary user
+	// tables under SQLite ASCII folding and must survive in staged changesets.
+	for _, lookalike := range []string{" rename_requests ", "rename_reque\u017fts"} {
+		t.Run("lookalike/"+lookalike, func(t *testing.T) {
+			h := newStagedIntentHarness(t, nil)
+			st, r := h.openStaged(t, "ssot-lookalike")
+			mustRun(t, r, `CREATE TABLE "`+lookalike+`"(k INTEGER PRIMARY KEY, v TEXT)`)
+			mustRun(t, r, `INSERT INTO "`+lookalike+`" VALUES(1, 'ordinary-data')`)
+			closeReader(t, r)
+			ch, err := st.Changes()
+			testutil.FailErr(t, "lookalike staged changes", err)
+			if len(ch.Changeset) == 0 || !ch.Written {
+				t.Fatalf("lookalike %q was wrongly excluded from staged changeset: len=%d written=%t", lookalike, len(ch.Changeset), ch.Written)
+			}
+			testutil.FailErr(t, "close stage", st.Close())
+		})
+	}
+}
+
+// TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave verifies Decision 219:
+// (1) same-request overlap while the winner is in progress returns transient ErrBusy
+// without overwriting the winner as failed; (2) a failed terminal apply receipt save
+// propagates the storage error and keeps howl_outbox intact for both successful and
+// refused outcomes, and reopen finishes cleanly with zero duplicate effect.
+func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
+	// 1. Same-request overlap while winner A1 is in progress.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	h := newStagedIntentHarness(t, func(ctx context.Context, _ relation.Intent, _ relation.Preview, _ []string, record func([]string) error) (int, bool, error) {
+		close(started)
+		<-release
+		if err := record([]string{"j-overlap-1"}); err != nil {
+			return 0, false, err
+		}
+		return 1, false, nil
+	})
+	st, r := h.openStaged(t, "overlap-preview")
+	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'OverlapOK',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+	closeReader(t, r)
+	testutil.FailErr(t, "close stage", st.Close())
+	plans, err := h.reviews.List(t.Context())
+	testutil.FailErr(t, "list plans", err)
+	applyIn := relation.Intent{
+		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+		RootID: h.entry.Key, OperationID: "overlap-apply", Ordinal: 1, Statement: 1, Row: 1,
+		Apply: &relation.Apply{PlanID: plans[0].Intent.PlanID, Digest: plans[0].Digest},
+	}
+	applyID, _, err := applyIn.Outbox()
+	testutil.FailErr(t, "apply outbox", err)
+	applyIn.PlanID = applyID
+
+	winnerDone := make(chan error, 1)
+	go func() { winnerDone <- h.reviews.Enqueue(t.Context(), applyIn) }()
+	<-started
+
+	// Concurrent replay of the SAME winning request A1 must get transient ErrBusy
+	// and MUST NOT overwrite A1 with failed.
+	overlapErr := h.reviews.Enqueue(t.Context(), applyIn)
+	if !errors.Is(overlapErr, ErrBusy) || shell.IsDurableOutcome(overlapErr) {
+		t.Fatalf("same-request overlap err = %v, want non-durable ErrBusy", overlapErr)
+	}
+	midA, err := h.reviews.get(t.Context(), applyIn.PlanID)
+	testutil.FailErr(t, "get mid A1", err)
+	if midA.State != "applying" {
+		t.Fatalf("overlap overwrote in-progress winner A1: state=%s", midA.State)
+	}
+	close(release)
+	testutil.FailErr(t, "winner A1", <-winnerDone)
+	gotP, err := h.reviews.get(t.Context(), plans[0].Intent.PlanID)
+	testutil.FailErr(t, "get P", err)
+	gotA, err := h.reviews.get(t.Context(), applyIn.PlanID)
+	testutil.FailErr(t, "get A1", err)
+	if gotP.State != "applied" || gotA.State != "applied" || h.applies != 1 {
+		t.Fatalf("post-overlap state = P:%s A:%s applies=%d", gotP.State, gotA.State, h.applies)
+	}
+	h.reopen(t, true)
+	testutil.FailErr(t, "reopen replay A1", h.reviews.Enqueue(t.Context(), applyIn))
+	if h.applies != 1 {
+		t.Fatalf("reopen replay duplicated effect: applies=%d", h.applies)
+	}
+
+	// 2. Failed terminal receipt save on A for BOTH successful and refused outcomes:
+	// howl_outbox must stay intact until a reopen persists the terminal receipt.
+	for _, tc := range []struct {
+		name      string
+		moveFile  bool
+		wantState string
+		wantApply int
+	}{
+		{name: "applied", moveFile: false, wantState: "applied", wantApply: 1},
+		{name: "refused", moveFile: true, wantState: "failed", wantApply: 0},
+	} {
+		t.Run("failed_receipt_save/"+tc.name, func(t *testing.T) {
+			h2 := newStagedIntentHarness(t, nil)
+			st2, r2 := h2.openStaged(t, "save-fail-preview-"+tc.name)
+			mustRun(t, r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'SaveFail',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+			closeReader(t, r2)
+			testutil.FailErr(t, "close stage", st2.Close())
+			ps, err := h2.reviews.List(t.Context())
+			testutil.FailErr(t, "list ready", err)
+			if tc.moveFile {
+				h2.src.setFile(t, "main.go", "package p\nfunc Alpha() { moved := 1; _ = moved }\n")
+				h2.src.snapID = "snap-v2"
+			}
+			// Inject a real SQLite trigger that aborts ONLY the terminal save of the apply_requests receipt.
+			testutil.FailErr(t, "install abort trigger", h2.reviews.access(t.Context(), true, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(),
+					"CREATE TRIGGER fail_apply_terminal BEFORE UPDATE ON reviews WHEN NEW.plan != ? AND NEW.state IN ('applied','failed','refused','partial') BEGIN SELECT RAISE(ABORT, 'simulated_terminal_save_failure'); END",
+					ps[0].Intent.PlanID)
+				return err
+			}))
+			st3, r3 := h2.openStaged(t, "save-fail-apply-"+tc.name)
+			_, execErr := run(r3, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", ps[0].Intent.PlanID, ps[0].Digest))
+			if execErr == nil || shell.IsDurableOutcome(execErr) {
+				t.Fatalf("failed terminal receipt save must return non-durable error, got %v", execErr)
+			}
+			// Independent outbox oracle: howl_outbox row MUST still be present!
+			outboxCount := countOutboxRows(t, st3.Path())
+			if outboxCount != 1 {
+				t.Fatalf("howl_outbox prematurely deleted on failed terminal receipt save: count=%d", outboxCount)
+			}
+			closeReader(t, r3)
+			// Remove the injected trigger and reopen on the same staged DB: delivery must
+			// finish the pending outbox row, persist the terminal receipt, delete howl_outbox,
+			// and produce ZERO duplicate publish calls.
+			testutil.FailErr(t, "drop abort trigger", h2.reviews.access(t.Context(), true, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "DROP TRIGGER fail_apply_terminal")
+				return err
+			}))
+			h2.reopen(t, true)
+			r4, err := shell.OpenStaged(t.Context(), shell.Invocation{
+				Args: []string{h2.operand}, Broker: singleStageBroker{Broker: h2.broker, stage: st3}, Budget: &stageBudget{},
+				Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1}, OperationID: "save-fail-reopen-" + tc.name, Previews: h2.reviews,
+			})
+			testutil.FailErr(t, "reopen after terminal save failure", err)
+			closeReader(t, r4)
+			if got := countOutboxRows(t, st3.Path()); got != 0 {
+				t.Fatalf("howl_outbox not drained after recovery reopen: count=%d", got)
+			}
+			if h2.applies != tc.wantApply {
+				t.Fatalf("recovery applies = %d, want %d (no duplicate effect)", h2.applies, tc.wantApply)
+			}
+			gotTarget, err := h2.reviews.get(t.Context(), ps[0].Intent.PlanID)
+			testutil.FailErr(t, "get target", err)
+			if gotTarget.State != tc.wantState {
+				t.Fatalf("target final state = %s, want %s", gotTarget.State, tc.wantState)
+			}
+			testutil.FailErr(t, "close stage", st3.Close())
+		})
+	}
+}
+
+func countOutboxRows(t *testing.T, dbPath string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", dbPath)
+	testutil.FailErr(t, "open staged db for outbox count", err)
+	defer func() { _ = db.Close() }()
+	var n int
+	testutil.FailErr(t, "count howl_outbox", db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM howl_outbox WHERE id NOT LIKE 'overlay:%'").Scan(&n))
+	return n
 }

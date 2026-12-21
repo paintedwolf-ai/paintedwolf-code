@@ -54,10 +54,29 @@ var intentTables = []IntentTable{
 // IntentTables returns a copy of the declared host-owned intent tables.
 func IntentTables() []IntentTable { return slices.Clone(intentTables) }
 
-// IsIntentTable reports whether name is a declared host-owned intent table.
+// FoldIdentifier applies SQLite's ASCII-only case folding for object
+// identifiers, preserving quoted whitespace and non-ASCII runes verbatim.
+func FoldIdentifier(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
+// IsIntentTable reports whether name is a declared host-owned intent table
+// under SQLite's ASCII identifier folding (quoted whitespace preserved).
 func IsIntentTable(name string) bool {
+	folded := FoldIdentifier(name)
 	for _, t := range IntentTables() {
-		if strings.EqualFold(t.Name, name) {
+		if folded == t.Name {
 			return true
 		}
 	}
@@ -67,8 +86,9 @@ func IsIntentTable(name string) bool {
 // IntentRequiresSnapshot reports whether the named intent table requires a
 // snapshot dependency in its selection.
 func IntentRequiresSnapshot(name string) bool {
+	folded := FoldIdentifier(name)
 	for _, t := range IntentTables() {
-		if strings.EqualFold(t.Name, name) {
+		if folded == t.Name {
 			return t.RequiresSnapshot
 		}
 	}

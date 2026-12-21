@@ -60,13 +60,39 @@ func classify(kind ErrorKind, err error) error {
 	return &failure{kind, err}
 }
 
-// IntentOutcomeError reports a durably recorded non-applied edit plan outcome
-// (refused, failed, or partial) so commit/statement callers fail like an
-// ordinary refused write while outbox delivery clears the delivered row.
+// IntentOutcomeError reports a non-applied edit plan outcome (refused, failed,
+// or partial) so commit/statement callers fail like an ordinary refused write.
+// Durable is true only when the terminal outcome has been durably persisted in
+// the review ledger and may be acknowledged out of howl_outbox.
 type IntentOutcomeError struct {
 	PlanID, State, Reason string
 	MovedSources          []string
+	Durable               bool
 	Err                   error
+}
+
+// IsDurableOutcome reports whether err consists solely of durably persisted
+// IntentOutcomeError values with no transient or storage error joined alongside them.
+func IsDurableOutcome(err error) bool {
+	if err == nil {
+		return false
+	}
+	if out, ok := err.(*IntentOutcomeError); ok {
+		return out.Durable
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		errs := multi.Unwrap()
+		if len(errs) == 0 {
+			return false
+		}
+		for _, sub := range errs {
+			if !IsDurableOutcome(sub) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func (e *IntentOutcomeError) Error() string {

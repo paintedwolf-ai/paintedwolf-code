@@ -28,7 +28,16 @@ func structuredFailureReason(err error) string {
 	}
 }
 
-func outcomeError(planID string, rec Review, err error) error {
+func isTerminalReviewState(state string) bool {
+	switch state {
+	case "applied", "refused", "failed", "partial", "canceled":
+		return true
+	default:
+		return false
+	}
+}
+
+func durableOutcomeError(planID string, rec Review, err error) error {
 	state := rec.State
 	if state == "" {
 		state = "failed"
@@ -42,6 +51,7 @@ func outcomeError(planID string, rec Review, err error) error {
 		State:        state,
 		Reason:       reason,
 		MovedSources: slices.Clone(rec.MovedSources),
+		Durable:      true,
 		Err:          err,
 	}
 }
@@ -88,10 +98,16 @@ func (r *Reviews) upsertReceiptInTx(ctx context.Context, tx *sql.Tx, rec Review)
 	if err != nil || count >= maxReviews || size+len(b) > maxReviewBytes {
 		return shell.ErrQuota
 	}
-	_, err = tx.ExecContext(ctx,
-		"INSERT INTO reviews VALUES(?,?,?,?,?,?,0) ON CONFLICT(plan) DO UPDATE SET state=excluded.state, payload=excluded.payload",
+	res, err := tx.ExecContext(ctx,
+		"INSERT INTO reviews VALUES(?,?,?,?,?,?,0) ON CONFLICT(plan) DO UPDATE SET state=excluded.state, payload=excluded.payload WHERE reviews.state IN ('pending','applying')",
 		rec.Intent.RootID, r.entry.root.Authority, rec.Intent.PlanID, target(rec.Intent), rec.State, b)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return ErrStale
+	}
+	return nil
 }
 
 // claimApply atomically binds the winning apply_requests intent to its target
@@ -207,17 +223,21 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 	return out, err
 }
 
+// syncApplyReceipt persists a terminal apply_requests receipt only when the
+// target plan has reached a matching durable terminal state. Transient or
+// storage failures are propagated without overwriting an in-progress winner.
 func (r *Reviews) syncApplyReceipt(ctx context.Context, in relation.Intent, targetOutcome Review, applyErr error) error {
+	if !isTerminalReviewState(targetOutcome.State) {
+		if applyErr != nil {
+			return applyErr
+		}
+		return ErrUnavailable
+	}
 	state, reason := targetOutcome.State, targetOutcome.Reason
 	if applyErr == nil && state == "applied" {
 		reason = ""
-	} else {
-		if state == "" {
-			state = "failed"
-		}
-		if reason == "" {
-			reason = structuredFailureReason(applyErr)
-		}
+	} else if reason == "" {
+		reason = structuredFailureReason(applyErr)
 	}
 	rec := Review{
 		Intent:       in,
@@ -225,13 +245,15 @@ func (r *Reviews) syncApplyReceipt(ctx context.Context, in relation.Intent, targ
 		Reason:       reason,
 		MovedSources: slices.Clone(targetOutcome.MovedSources),
 	}
-	_ = r.access(ctx, true, func(tx *sql.Tx) error {
+	if err := r.access(ctx, true, func(tx *sql.Tx) error {
 		return r.upsertReceiptInTx(ctx, tx, rec)
-	})
+	}); err != nil {
+		return err
+	}
 	if applyErr == nil && state == "applied" {
 		return nil
 	}
-	return outcomeError(in.PlanID, rec, applyErr)
+	return durableOutcomeError(in.PlanID, rec, applyErr)
 }
 
 func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
@@ -247,12 +269,12 @@ func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
 		if claim.receipt.State == "applied" {
 			return nil
 		}
-		return outcomeError(in.PlanID, claim.receipt, nil)
+		return durableOutcomeError(in.PlanID, claim.receipt, nil)
 	case applyRefusedNow:
-		return outcomeError(in.PlanID, claim.receipt, claim.err)
+		return durableOutcomeError(in.PlanID, claim.receipt, claim.err)
 	case applyRunClaimed:
 		if r.publish == nil {
-			return outcomeError(in.PlanID, Review{State: "refused", Reason: "apply_unavailable"}, ErrUnavailable)
+			return ErrUnavailable
 		}
 		applied, applyErr := r.decideClaimed(ctx, claim.target, in.Apply.Digest, r.publish)
 		return r.syncApplyReceipt(ctx, in, applied, applyErr)
@@ -302,24 +324,22 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 	}
 	var errs []error
 	for _, item := range applies {
-		if err := r.Enqueue(ctx, item.Intent); err != nil {
-			var outcome *shell.IntentOutcomeError
-			if !errors.As(err, &outcome) {
-				errs = append(errs, err)
-			}
+		if err := r.Enqueue(ctx, item.Intent); err != nil && !shell.IsDurableOutcome(err) {
+			errs = append(errs, err)
 		}
 	}
 	for _, item := range plans {
 		current, err := r.get(ctx, item.Intent.PlanID)
-		if err != nil || (current.State != "pending" && current.State != "applying") {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if current.State != "pending" && current.State != "applying" {
 			continue
 		}
 		if current.State == "pending" {
-			if err := r.Enqueue(ctx, current.Intent); err != nil {
-				var outcome *shell.IntentOutcomeError
-				if !errors.As(err, &outcome) {
-					errs = append(errs, err)
-				}
+			if err := r.Enqueue(ctx, current.Intent); err != nil && !shell.IsDurableOutcome(err) {
+				errs = append(errs, err)
 			}
 			continue
 		}
@@ -328,18 +348,12 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 			if r.publish == nil {
 				continue
 			}
-			if _, err := r.decideClaimed(ctx, current, current.Digest, r.publish); err != nil && !errors.Is(err, ErrStale) {
-				var outcome *shell.IntentOutcomeError
-				if !errors.As(err, &outcome) {
-					errs = append(errs, err)
-				}
+			if res, err := r.decideClaimed(ctx, current, current.Digest, r.publish); err != nil && (!isTerminalReviewState(res.State) || !errors.Is(err, ErrStale)) && !shell.IsDurableOutcome(err) {
+				errs = append(errs, err)
 			}
 		} else {
-			if _, err := r.reconcileApplying(ctx, current.Intent.PlanID, current.Digest); err != nil {
-				var outcome *shell.IntentOutcomeError
-				if !errors.As(err, &outcome) {
-					errs = append(errs, err)
-				}
+			if _, err := r.reconcileApplying(ctx, current.Intent.PlanID, current.Digest); err != nil && !shell.IsDurableOutcome(err) {
+				errs = append(errs, err)
 			}
 		}
 	}
