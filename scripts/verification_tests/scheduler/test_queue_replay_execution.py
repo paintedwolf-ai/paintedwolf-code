@@ -71,6 +71,26 @@ class QueueReplayTests(unittest.TestCase):
         for key in ("observed", "before", "after"):
             self.assertEqual([row[key] is not None for row in rows], [True, True, False])
 
+    def test_identical_schedulers_reproduce_admission_order_when_an_older_request_is_blocked(self):
+        busy = dict(stage("occupied", "active", "work"), state="running", started_at=1, order=1)
+        first = dict(stage("r", "a", "wait"), order=2)
+        second = dict(stage("s", "b", "independent"), order=3, locks=[])
+        subscriber = {"kind": "invocation", "state": "queued", "workers": 2}
+        lines = trace((2, {"occupied.resource": busy}),
+                      (3, {"a.lease": dict(subscriber, ticket="a", name="wait", queued_at=3), "r.resource": first}),
+                      (4, {"b.lease": dict(subscriber, ticket="b", name="independent", queued_at=4),
+                           "s.resource": dict(second, state="running", started_at=4)}),
+                      (5, {"occupied.resource": None}),
+                      (6, {"r.resource": dict(first, state="running", started_at=6)}),
+                      (7, {}))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample"
+            path.write_text("\n".join(lines))
+            rows = list(compare(path, [ROOT, ROOT]))
+        for key in ("observed", "before", "after"):
+            admitted = sorted(rows, key=lambda row: row["queued_at"] + row[key])
+            self.assertEqual([row["ticket"] for row in admitted], ["b", "a"])
+
     def test_release_preserves_admission_and_withdrawal_has_no_runtime(self):
         running = dict(stage("r", "a", "work", 3), admitted_workers=4, state="running", started_at=1)
         lines = trace((2, {"r.resource": running, "q.resource": stage("q", "b", "waiting")}),
