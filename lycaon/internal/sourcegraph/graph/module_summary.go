@@ -273,31 +273,41 @@ func (c *Cache) dropModule(el *list.Element) {
 	e.drop()
 }
 
-func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
+func (s *Source) readSummaryHit(ctx context.Context, k key, pk pythonPackages) (*entry, bool, error) {
 	c := s.cache
 	sk := summaryKey{k, summaryContext(k.file, pk)}
 	c.mu.Lock()
 	if c.retired[k.root] || c.closed {
 		c.mu.Unlock()
-		return nil, ErrRevoked
+		return nil, false, ErrRevoked
 	}
-	if el := c.modules[sk]; el != nil {
-		c.compact.MoveToFront(el)
-		e := el.Value.(*entry)
-		e.refs++
-		c.stats.ModuleHits++
+	el := c.modules[sk]
+	if el == nil {
 		c.mu.Unlock()
-		if s.transient != nil {
-			release, err := s.transient.Reserve(ctx, k.root, scratchBytes(k.file.Size, e.module.sites.nodes))
-			if err != nil {
-				c.unpin(e)
-				return nil, err
-			}
-			release()
-		}
-		return e, nil
+		return nil, false, nil
 	}
+	c.compact.MoveToFront(el)
+	e := el.Value.(*entry)
+	e.refs++
+	c.stats.ModuleHits++
 	c.mu.Unlock()
+	if s.transient != nil {
+		release, err := s.transient.Reserve(ctx, k.root, scratchBytes(k.file.Size, e.module.sites.nodes))
+		if err != nil {
+			c.unpin(e)
+			return nil, true, err
+		}
+		release()
+	}
+	return e, true, nil
+}
+
+func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
+	if e, ok, err := s.readSummaryHit(ctx, k, pk); ok || err != nil {
+		return e, err
+	}
+	c := s.cache
+	sk := summaryKey{k, summaryContext(k.file, pk)}
 	body, err := c.get(ctx, k, s.parser, s.view, s.transient)
 	if err != nil {
 		return nil, err

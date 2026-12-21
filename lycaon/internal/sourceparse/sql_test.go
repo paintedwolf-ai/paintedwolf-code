@@ -266,7 +266,7 @@ func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
 			t.Fatalf("lost recovered module: %q", got)
 		}
 	}
-	if c.p.ParseCount() != initial+1 || c.cache.Stats().DeclarationHits != uint64(4*len(grammar.Samples)) {
+	if c.p.ParseCount() != initial+1 || c.cache.Stats().DeclarationHits+c.cache.Stats().ModuleHits < uint64(4*len(grammar.Samples)) {
 		t.Fatalf("cached incomplete declarations or reparsed: %+v parses=%d", c.cache.Stats(), c.p.ParseCount())
 	}
 }

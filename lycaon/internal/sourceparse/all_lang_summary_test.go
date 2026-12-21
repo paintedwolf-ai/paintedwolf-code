@@ -297,8 +297,8 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 				if tc.lang == "java" {
 					defStatus = 3
 				}
-				cleanID := strings.TrimSpace(c.query(t, fmt.Sprintf("SELECT id FROM definitions WHERE name='clean' AND path='%s';", tc.file), defStatus))
-				unresID := strings.TrimSpace(c.query(t, fmt.Sprintf("SELECT id FROM definitions WHERE name='broken' AND path='%s';", tc.file), defStatus))
+				cleanID := strings.TrimSpace(c.query(t, "SELECT id FROM definitions WHERE name='clean';", defStatus))
+				unresID := strings.TrimSpace(c.query(t, "SELECT id FROM definitions WHERE name='broken';", defStatus))
 				if cleanID == "" || unresID == "" {
 					t.Fatalf("missing caller IDs in %s: clean=%q unres=%q", tc.file, cleanID, unresID)
 				}

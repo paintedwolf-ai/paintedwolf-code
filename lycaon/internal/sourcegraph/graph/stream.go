@@ -124,6 +124,14 @@ func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 			}
 			continue
 		}
+		if len(pending) == 0 {
+			if e, ok, err := s.readSummaryHit(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages); ok || err != nil {
+				if err := accept(f, acquired{e, err}); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		scratch += cost
 		job := pendingSummary{f, cost, make(chan acquired, 1)}
 		pending = append(pending, job)
