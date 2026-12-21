@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,9 +41,16 @@ func TestAwaitDeliveryHeldTimeoutUnblocksObserverBeforeReturning(t *testing.T) {
 		close(observerDone)
 	}()
 
-	err := awaitDeliveryHeld(t.Context(), entered, func() { close(gate) }, 0)
-	if err == nil || !strings.Contains(err.Error(), "did not enter") {
-		t.Fatalf("awaitDeliveryHeld timeout error = %v, want did-not-enter error", err)
+	var releasedBeforeReturn bool
+	err := awaitDeliveryHeld(t.Context(), entered, func() {
+		releasedBeforeReturn = true
+		close(gate)
+	}, 0)
+	if !errors.Is(err, ErrDeliveryHoldTimeout) || errors.Is(err, context.Canceled) {
+		t.Fatalf("awaitDeliveryHeld timeout error = %v, want ErrDeliveryHoldTimeout", err)
+	}
+	if !releasedBeforeReturn {
+		t.Fatal("awaitDeliveryHeld returned before invoking release")
 	}
 	testutil.AwaitClosed(t, "release unblocked blocked observer on timeout", observerDone)
 }
