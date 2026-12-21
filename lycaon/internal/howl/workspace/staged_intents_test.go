@@ -841,8 +841,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	}
 	// Simulate crash after publication wrote JournalIDs on P, before terminal save.
 	claim.target.JournalIDs = []string{"j-apply-reconcile"}
-	testutil.FailErr(t, "save applying with journal", h.reviews.save(t.Context(), claim.target))
-	h.observed["j-apply-reconcile"] = Publication{ID: "j-apply-reconcile", Status: "applied", Revision: "rev-reconciled"}
+	testutil.FailErr(t, "save applying with journal", h.reviews.save(t.Context(), claim.target, "applying"))
+	h.observed["j-apply-reconcile"] = true
 	h.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending applyReconcile", h.reviews.RecoverPending(t.Context()))
 	if h.applies != 0 {
@@ -859,7 +859,7 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	// 2. Failed receipt save: P reached terminal applied while winning A stayed applying.
 	// RecoverPending syncs A to applied without replaying publish.
 	gotA.State = "applying"
-	testutil.FailErr(t, "revert A to applying", h.reviews.save(t.Context(), gotA))
+	testutil.FailErr(t, "revert A to applying", h.reviews.save(t.Context(), gotA, "applied"))
 	h.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending terminal sync", h.reviews.RecoverPending(t.Context()))
 	gotA, err = h.reviews.get(t.Context(), applyIn.PlanID)
@@ -878,7 +878,7 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	plans2, err := h2.reviews.List(t.Context())
 	testutil.FailErr(t, "list plans2", err)
 	plans2[0].State = "applying"
-	testutil.FailErr(t, "mark applying", h2.reviews.save(t.Context(), plans2[0]))
+	testutil.FailErr(t, "mark applying", h2.reviews.save(t.Context(), plans2[0], "ready"))
 	h2.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending standalone applying", h2.reviews.RecoverPending(t.Context()))
 	if h2.applies != 1 {
