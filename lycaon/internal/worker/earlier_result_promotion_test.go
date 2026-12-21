@@ -355,13 +355,13 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 	}
 
 	// Worker B: stacked on job-a2 (A's later round!), has delivered round 1 (job-b1) and round 2 (job-b2).
-	insertDelivered(wb.WorkerID, "child-b", "job-b1", "job-a2", "/lane/b1")
-	insertDelivered(wb.WorkerID, "child-b", "job-b2", "", "/lane/b1")
+	insertDelivered(wb.WorkerID, "child-b", "job-b1", "job-a2", "worker-branches/b1")
+	insertDelivered(wb.WorkerID, "child-b", "job-b2", "", "worker-branches/b1")
 
 	// Worker C: NOT YET DELIVERED (running!) stacked on job-b2 (transitive through B's later round!).
 	testutil.FailErr(t, "insert job-c1", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 		ID: "job-c1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-c",
-		WorkspaceRoot: "/lane/c1", AgentType: "implementer", Status: api.WorkerStatusPending,
+		WorkspaceRoot: "worker-branches/c1", AgentType: "implementer", Status: api.WorkerStatusPending,
 		ExecutionTarget: api.ExecutionTargetLocal,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: "job-b2"},
 		Prompt: "job-c1", Brief: "job-c1",
@@ -375,12 +375,12 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 	}
 
 	// Worker D: independent (not stacked on A/B/C) -> must remain pending!
-	insertDelivered(wd.WorkerID, "child-d", "job-d1", "", "/lane/d1")
+	insertDelivered(wd.WorkerID, "child-d", "job-d1", "", "worker-branches/d1")
 
-	// Worker E: round 1 on /lane/e1 (stacked on job-a1) and round 2 rebuilt on a refreshed /lane/e2 ->
+	// Worker E: round 1 on worker-branches/e1 (stacked on job-a1) and round 2 rebuilt on a refreshed worker-branches/e2 ->
 	// job-e1 is orphaned, while job-e2 (rebuilt on a refreshed lane with no checkpoint chain to e1) is untouched!
-	insertDelivered(we.WorkerID, "child-e", "job-e1", "job-a1", "/lane/e1")
-	insertDelivered(we.WorkerID, "child-e", "job-e2", "", "/lane/e2")
+	insertDelivered(we.WorkerID, "child-e", "job-e1", "job-a1", "worker-branches/e1")
+	insertDelivered(we.WorkerID, "child-e", "job-e2", "", "worker-branches/e2")
 
 	// Reject job-a1!
 	out, err := merge.RejectOverlay(t.Context(), "coord", "job-a1", "bad direction")
