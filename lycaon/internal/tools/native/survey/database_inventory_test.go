@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -69,7 +71,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				return capture(ctx, path)
 			}
 			v.ensureScope()
-			v.watched = repochange.Coverage(root).Complete
+			v.catalogProven = repochange.Coverage(root).Complete
 			indexed, found := false, false
 			err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 				if e.Path == "pkg/current.py" {
@@ -81,7 +83,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			testutil.FailErr(t, "inventory origin", err)
 			wantIndexed := state == "indexed" && platformWatchBarrierOrdered()
 			if !found || indexed != wantIndexed {
-				t.Fatalf("expected %s, found=%v indexed=%v wantIndexed=%v watched=%v", state, found, indexed, wantIndexed, v.watched)
+				t.Fatalf("expected %s, found=%v indexed=%v wantIndexed=%v catalogProven=%v", state, found, indexed, wantIndexed, v.catalogProven)
 			}
 			// A selected path can arrive without an earlier full walk.
 			// Excluded parents must prevent both editor opens and disk
@@ -121,147 +123,262 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 	}
 }
 
-func TestDatabaseInventoryFreshnessUnderDelayedDelivery(t *testing.T) {
-	for _, tcCase := range []struct {
-		name   string
-		status repochange.SettleStatus
-	}{
-		{name: "unproven_barrier", status: repochange.SettleUnproven},
-		{name: "delayed_unsettled", status: repochange.SettleUnsettled},
-	} {
-		t.Run(tcCase.name, func(t *testing.T) {
-			root := t.TempDir()
-			ctx := t.Context()
-			write := func(rel, text string) {
-				t.Helper()
-				full := filepath.Join(root, filepath.FromSlash(rel))
-				testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o700))
-				testutil.FailErr(t, "write "+rel, os.WriteFile(full, []byte(text), 0o600))
-			}
-			write(".gitignore", "ignored/\n")
-			write("base.go", "package p\n\nfunc Target() {}\n")
-			write("ignored/skip.go", "package p\nfunc Ignored() { Target() }\n")
-			testutil.FailErr(t, "symlink", os.Symlink(filepath.Join(root, "base.go"), filepath.Join(root, "link.go")))
-
-			// Start a real watcher so repochange.Coverage(root).Complete is true,
-			// then warm a catalog generation BEFORE mutations occur.
-			repochangetest.Watch(t, root)
-			if !repochange.Coverage(root).Complete {
-				t.Fatal("expected complete watch coverage for fixture root")
-			}
-			tc := testfixture.Context(root)
-			tc.Identity.ProjectID = "p"
-			warmCatalog := sourcecatalog.New()
-			roots := []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}}
-			_, err := warmCatalog.Snapshot(ctx, "p", roots)
-			testutil.FailErr(t, "warm catalog snapshot", err)
-
-			// Pin an active reader before any external mutations; its pinned
-			// inventory and bytes must remain stable across later mutations.
-			pinned, _, _ := scopedSource(t, root, tc)
-			defer pinned.Close()
-			pinned.Catalog = warmCatalog
-			pinned.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
-				return tcCase.status
-			}
-			pinnedFiles, err := pinned.Files(ctx)
-			testutil.FailErr(t, "pin active reader", err)
-			if len(pinnedFiles) != 1 || pinnedFiles[0].Path != "base.go" {
-				t.Fatalf("initial pinned files = %+v, want [base.go]", pinnedFiles)
-			}
-
-			queryFiles := func(label string, cat *sourcecatalog.Catalog, settle func(context.Context, string, time.Duration) repochange.SettleStatus) map[string]string {
-				t.Helper()
-				v, _, _ := scopedSource(t, root, tc)
-				defer v.Close()
-				v.Catalog = cat
-				v.settleWatch = settle
-				files, err := v.Files(ctx)
-				testutil.FailErr(t, label+": Files", err)
-				out := make(map[string]string, len(files))
-				for _, f := range files {
-					raw, err := v.Read(ctx, f)
-					testutil.FailErr(t, label+": Read "+f.Path, err)
-					out[f.Path] = string(raw)
-				}
-				return out
-			}
-
-			assertMatchesCold := func(step string, wantPaths []string, wantContent map[string]string) {
-				t.Helper()
-				warm := queryFiles(step+"/warm", warmCatalog, func(context.Context, string, time.Duration) repochange.SettleStatus {
-					return tcCase.status
-				})
-				cold := queryFiles(step+"/cold", sourcecatalog.New(), func(context.Context, string, time.Duration) repochange.SettleStatus {
-					return repochange.SettleUnwatched
-				})
-				var warmPaths, coldPaths []string
-				for p := range warm {
-					warmPaths = append(warmPaths, p)
-				}
-				for p := range cold {
-					coldPaths = append(coldPaths, p)
-				}
-				slices.Sort(warmPaths)
-				slices.Sort(coldPaths)
-				slices.Sort(wantPaths)
-				if !slices.Equal(warmPaths, wantPaths) || !slices.Equal(coldPaths, wantPaths) {
-					t.Fatalf("%s: warm=%v cold=%v want=%v", step, warmPaths, coldPaths, wantPaths)
-				}
-				for path, want := range wantContent {
-					if warm[path] != want || cold[path] != want {
-						t.Fatalf("%s: %s warm=%q cold=%q want=%q", step, path, warm[path], cold[path], want)
-					}
-				}
-			}
-
-			// 1. External file creation adding a second-file reference to Target.
-			const usageV1 = "package p\n\nfunc Use() { Target() }\n"
-			write("usage.go", usageV1)
-			assertMatchesCold("create", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV1})
-
-			// 2. External replacement of usage.go.
-			const usageV2 = "package p\n\nfunc UseAgain() { Target() }\n"
-			write("usage.go", usageV2)
-			assertMatchesCold("replace", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV2})
-
-			// 3. External move (rename) usage.go -> moved.go.
-			testutil.FailErr(t, "rename", os.Rename(filepath.Join(root, "usage.go"), filepath.Join(root, "moved.go")))
-			assertMatchesCold("move", []string{"base.go", "moved.go"}, map[string]string{"moved.go": usageV2})
-
-			// 4. External unlink of moved.go must not fail or return partial results.
-			testutil.FailErr(t, "unlink", os.Remove(filepath.Join(root, "moved.go")))
-			assertMatchesCold("unlink", []string{"base.go"}, map[string]string{"base.go": "package p\n\nfunc Target() {}\n"})
-
-			// 5. Already active pinned reader retains its original pin intact.
-			stillPinned, err := pinned.Files(ctx)
-			testutil.FailErr(t, "pinned reader repeat Files", err)
-			if !slices.Equal(stillPinned, pinnedFiles) {
-				t.Fatalf("active pinned reader drifted: got %+v want %+v", stillPinned, pinnedFiles)
-			}
-			pinnedBytes, err := pinned.Read(ctx, stillPinned[0])
-			testutil.FailErr(t, "pinned reader Read", err)
-			if string(pinnedBytes) != "package p\n\nfunc Target() {}\n" {
-				t.Fatalf("active pinned reader bytes = %q", pinnedBytes)
-			}
-
-			// 6. Cancelled context fails closed before walking.
-			cancelCtx, cancel := context.WithCancel(ctx)
-			cancel()
-			canceledView, _, _ := scopedSource(t, root, tc)
-			defer canceledView.Close()
-			canceledView.Catalog = warmCatalog
-			canceledView.settleWatch = func(c context.Context, _ string, _ time.Duration) repochange.SettleStatus {
-				if c.Err() != nil {
-					return repochange.SettleUnsettled
-				}
-				return tcCase.status
-			}
-			if _, err := canceledView.Files(cancelCtx); !errors.Is(err, context.Canceled) {
-				t.Fatalf("cancelled Files err = %v, want context.Canceled", err)
-			}
-		})
+func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	write := func(rel, text string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o700))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(full, []byte(text), 0o600))
 	}
+	write(".gitignore", "ignored/\n")
+	write("base.go", "package p\n\nfunc Target() {}\n")
+	write("ignored/skip.go", "package p\nfunc Ignored() { Target() }\n")
+	testutil.FailErr(t, "symlink", os.Symlink(filepath.Join(root, "base.go"), filepath.Join(root, "link.go")))
+
+	// Start a real watcher so repochange.Coverage(root).Complete is true,
+	// then warm an isolated catalog generation BEFORE mutations occur and
+	// deterministically withhold watcher delivery with a 1-hour debounce.
+	repochangetest.Watch(t, root)
+	if !repochange.Coverage(root).Complete {
+		t.Fatal("expected complete watch coverage for fixture root")
+	}
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	warmCatalog := sourcecatalog.New()
+	roots := []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}}
+	_, err := warmCatalog.Snapshot(ctx, "p", roots)
+	testutil.FailErr(t, "warm catalog snapshot", err)
+
+	// Block watcher delivery so the catalog remains at the pre-mutation
+	// StateReady (!Moving, !Refreshing) generation while coverage stays complete.
+	restoreDebounce := sync.OnceFunc(repochange.UseDebounce(ctx, time.Hour))
+	t.Cleanup(restoreDebounce)
+
+	// Pin an active reader before any external mutations; its pinned
+	// inventory and bytes must remain stable across later mutations.
+	pinned, _, _ := scopedSource(t, root, tc)
+	defer pinned.Close()
+	pinned.Catalog = warmCatalog
+	pinnedFiles, err := pinned.Files(ctx)
+	testutil.FailErr(t, "pin active reader", err)
+	if len(pinnedFiles) != 1 || pinnedFiles[0].Path != "base.go" {
+		t.Fatalf("initial pinned files = %+v, want [base.go]", pinnedFiles)
+	}
+
+	assertCatalogStillStale := func(step string) {
+		t.Helper()
+		if !repochange.Coverage(root).Complete {
+			t.Fatalf("%s: expected complete watch coverage", step)
+		}
+		snap, err := warmCatalog.Observe(ctx, "p", roots)
+		testutil.FailErr(t, step+": observe stale catalog", err)
+		if snap.State != sourcecatalog.StateReady || snap.Moving || snap.Refreshing {
+			t.Fatalf("%s: warm catalog state=%v moving=%v refreshing=%v, want StateReady/false/false", step, snap.State, snap.Moving, snap.Refreshing)
+		}
+		var stalePaths []string
+		testutil.FailErr(t, step+": walk stale catalog", snap.Walk(ctx, roots[0].ID, ".", func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+			if !e.IsDir && filepath.Ext(e.Path) == ".go" {
+				stalePaths = append(stalePaths, e.Path)
+			}
+			return sourcecatalog.WalkContinue
+		}))
+		slices.Sort(stalePaths)
+		if !slices.Equal(stalePaths, []string{"base.go", "ignored/skip.go", "link.go"}) {
+			t.Fatalf("%s: warm catalog unexpectedly advanced to %v", step, stalePaths)
+		}
+	}
+
+	readView := func(label string, cat *sourcecatalog.Catalog) map[string]string {
+		t.Helper()
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = cat
+		files, err := v.Files(ctx)
+		testutil.FailErr(t, label+": Files", err)
+		out := make(map[string]string, len(files))
+		for _, f := range files {
+			raw, err := v.Read(ctx, f)
+			testutil.FailErr(t, label+": Read "+f.Path, err)
+			out[f.Path] = string(raw)
+		}
+		return out
+	}
+
+	assertMatchesLive := func(step string, wantPaths []string, wantContent map[string]string) {
+		t.Helper()
+		assertCatalogStillStale(step)
+		warm := readView(step+"/warm", warmCatalog)
+		var gotPaths []string
+		for p := range warm {
+			gotPaths = append(gotPaths, p)
+		}
+		slices.Sort(gotPaths)
+		slices.Sort(wantPaths)
+		if !slices.Equal(gotPaths, wantPaths) {
+			t.Fatalf("%s: got=%v want=%v", step, gotPaths, wantPaths)
+		}
+		for p, want := range wantContent {
+			if warm[p] != want {
+				t.Fatalf("%s: %s got=%q want=%q", step, p, warm[p], want)
+			}
+		}
+	}
+
+	// 1. External file creation adding a second-file reference to Target.
+	const usageV1 = "package p\n\nfunc Use() { Target() }\n"
+	write("usage.go", usageV1)
+	assertMatchesLive("create", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV1})
+
+	// 2. External replacement of usage.go.
+	const usageV2 = "package p\n\nfunc UseAgain() { Target() }\n"
+	write("usage.go", usageV2)
+	assertMatchesLive("replace", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV2})
+
+	// 3. External move (rename) usage.go -> moved.go.
+	testutil.FailErr(t, "rename", os.Rename(filepath.Join(root, "usage.go"), filepath.Join(root, "moved.go")))
+	assertMatchesLive("move", []string{"base.go", "moved.go"}, map[string]string{"moved.go": usageV2})
+
+	// 4. External unlink of moved.go must not fail or return partial results.
+	testutil.FailErr(t, "unlink", os.Remove(filepath.Join(root, "moved.go")))
+	assertMatchesLive("unlink", []string{"base.go"}, map[string]string{"base.go": "package p\n\nfunc Target() {}\n"})
+
+	// 5. Already active pinned reader retains its original pin intact.
+	stillPinned, err := pinned.Files(ctx)
+	testutil.FailErr(t, "pinned reader repeat Files", err)
+	if !slices.Equal(stillPinned, pinnedFiles) {
+		t.Fatalf("active pinned reader drifted: got %+v want %+v", stillPinned, pinnedFiles)
+	}
+	pinnedBytes, err := pinned.Read(ctx, stillPinned[0])
+	testutil.FailErr(t, "pinned reader Read", err)
+	if string(pinnedBytes) != "package p\n\nfunc Target() {}\n" {
+		t.Fatalf("active pinned reader bytes = %q", pinnedBytes)
+	}
+
+	// 6. Cancelled context fails closed before walking.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	canceledView, _, _ := scopedSource(t, root, tc)
+	defer canceledView.Close()
+	canceledView.Catalog = warmCatalog
+	if _, err := canceledView.Files(cancelCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Files err = %v, want context.Canceled", err)
+	}
+}
+
+func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const (
+		baseV1  = "package p\n\nfunc Target() {}\n"
+		baseV2  = "package p\n\nfunc TargetUpdated() {}\n"
+		usageV1 = "package p\n\nfunc Use() { Target() }\n"
+	)
+	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseV1), 0o600))
+	testutil.FailErr(t, "write usage", os.WriteFile(filepath.Join(root, "usage.go"), []byte(usageV1), 0o600))
+	repochangetest.Watch(t, root)
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+
+	// Warm a stale catalog (missing usage.go? No, with both files, then verify
+	// unproven delivery never reuses it even across narrow-to-wide access).
+	cat := sourcecatalog.New()
+	_, err := cat.Snapshot(ctx, "p", []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}})
+	testutil.FailErr(t, "warm snapshot", err)
+	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+
+	t.Run("stable_narrow_to_wide", func(t *testing.T) {
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = cat
+		v.settleWatch = unproven
+
+		gotA, err := v.FilesAt(ctx, "base.go")
+		testutil.FailErr(t, "FilesAt(base.go)", err)
+		if len(gotA) != 1 || gotA[0].Path != "base.go" {
+			t.Fatalf("FilesAt(base.go) = %+v", gotA)
+		}
+		gotMissing, err := v.FilesAt(ctx, "absent.go")
+		testutil.FailErr(t, "FilesAt(absent.go)", err)
+		if len(gotMissing) != 0 {
+			t.Fatalf("FilesAt(absent.go) = %+v, want empty", gotMissing)
+		}
+		gotB, err := v.FilesAt(ctx, "usage.go")
+		testutil.FailErr(t, "FilesAt(usage.go)", err)
+		if len(gotB) != 1 || gotB[0].Path != "usage.go" {
+			t.Fatalf("FilesAt(usage.go) = %+v", gotB)
+		}
+		all, err := v.Files(ctx)
+		testutil.FailErr(t, "Files() after FilesAt", err)
+		var paths []string
+		for _, f := range all {
+			paths = append(paths, f.Path)
+		}
+		slices.Sort(paths)
+		if !slices.Equal(paths, []string{"base.go", "usage.go"}) {
+			t.Fatalf("Files() = %v, want [base.go usage.go]", paths)
+		}
+		if v.catalogProven {
+			t.Fatal("unproven delivery must not mark catalog as proven")
+		}
+	})
+
+	t.Run("positive_pin_modified_revokes_expansion", func(t *testing.T) {
+		subRoot := t.TempDir()
+		testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(subRoot, "base.go"), []byte(baseV1), 0o600))
+		testutil.FailErr(t, "write usage", os.WriteFile(filepath.Join(subRoot, "usage.go"), []byte(usageV1), 0o600))
+		subTC := testfixture.Context(subRoot)
+		subTC.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, subRoot, subTC)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		v.settleWatch = unproven
+
+		gotA, err := v.FilesAt(ctx, "base.go")
+		testutil.FailErr(t, "pin base.go", err)
+		testutil.FailErr(t, "mutate base.go", os.WriteFile(filepath.Join(subRoot, "base.go"), []byte(baseV2), 0o600))
+
+		if _, err := v.FilesAt(ctx, "usage.go"); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("FilesAt(usage.go) after base.go mutation = %v, want ErrRevoked", err)
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() after base.go mutation = %v, want ErrRevoked", err)
+		}
+		// Already-pinned base.go bytes remain intact on the view.
+		raw, err := v.Read(ctx, gotA[0])
+		testutil.FailErr(t, "Read original pin", err)
+		if string(raw) != baseV1 {
+			t.Fatalf("pinned base.go = %q, want %q", raw, baseV1)
+		}
+	})
+
+	t.Run("negative_lookup_created_revokes_expansion", func(t *testing.T) {
+		subRoot := t.TempDir()
+		testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(subRoot, "base.go"), []byte(baseV1), 0o600))
+		subTC := testfixture.Context(subRoot)
+		subTC.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, subRoot, subTC)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		v.settleWatch = unproven
+
+		gotMissing, err := v.FilesAt(ctx, "added.go")
+		testutil.FailErr(t, "negative lookup added.go", err)
+		if len(gotMissing) != 0 {
+			t.Fatalf("expected absent added.go, got %+v", gotMissing)
+		}
+		testutil.FailErr(t, "create added.go", os.WriteFile(filepath.Join(subRoot, "added.go"), []byte(usageV1), 0o600))
+
+		if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("FilesAt(base.go) after prior negative appeared = %v, want ErrRevoked", err)
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() after prior negative appeared = %v, want ErrRevoked", err)
+		}
+	})
 }
 
 func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
@@ -281,7 +398,7 @@ func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
 		return repochange.SettleQuiet
 	}
 	v.ensureScope()
-	v.watched = true
+	v.catalogProven = true
 	indexed := false
 	err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if e.Path == "a.go" {

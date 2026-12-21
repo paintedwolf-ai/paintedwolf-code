@@ -3,6 +3,9 @@ package survey
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -11,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -53,7 +57,7 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 		catalog = sourcecatalog.Process()
 	}
 	root := sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path}
-	useCatalog := v.watched
+	useCatalog := v.catalogProven
 	if useCatalog && !v.settled {
 		useCatalog = v.settleCatalog(ctx)
 		if ctx.Err() != nil {
@@ -122,4 +126,74 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 			return sandbox.SurveyContinue, nil
 		}
 	})
+}
+
+func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
+	if v.catalogProven {
+		if !v.settleCatalog(ctx) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			v.catalogProven = false
+		}
+		if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
+			return graph.ErrRevoked
+		}
+		if v.catalogProven {
+			return nil
+		}
+	}
+	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
+		return graph.ErrRevoked
+	}
+	currentDrafts, currentBlocked, err := v.drafts(ctx)
+	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+		return graph.ErrRevoked
+	}
+	return ctx.Err()
+}
+
+// verifyContinuation proves that every prior positive disk pin and negative
+// path lookup on this view still matches the live filesystem when watch
+// delivery is unproven or degraded, preventing silent cross-generation mixing.
+func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
+	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
+		return graph.ErrRevoked
+	}
+	currentDrafts, currentBlocked, err := v.drafts(ctx)
+	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+		return graph.ErrRevoked
+	}
+	for name, prev := range v.files {
+		if _, isDraft := v.draftsAtPin[name]; isDraft {
+			continue
+		}
+		fresh, err := v.capture(ctx, name, tools.EditorDocumentState{})
+		if err != nil {
+			return graph.ErrRevoked
+		}
+		fresh.close()
+		if fresh.file != prev.file {
+			return graph.ErrRevoked
+		}
+	}
+	for name, narrowErr := range v.narrow {
+		if narrowErr != nil {
+			continue
+		}
+		if _, pinned := v.files[name]; pinned || !v.acceptsSource(name) {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(v.Root.Path, filepath.FromSlash(name)))
+		if err == nil {
+			if info.Mode().IsRegular() {
+				return graph.ErrRevoked
+			}
+			continue
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return graph.ErrRevoked
+		}
+	}
+	return ctx.Err()
 }
