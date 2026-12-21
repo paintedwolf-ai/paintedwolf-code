@@ -154,7 +154,7 @@ func (q *SQLQueue) CancelTransition(ctx context.Context, jobID string, result *a
 	if err := q.StopExecution(ctx, jobID); err != nil {
 		return false, err
 	}
-	return q.finishCanceledTransition(ctx, jobID, result)
+	return finishCanceledTransition(ctx, q, jobID, result)
 }
 
 // StopExecution retains the workspace until runtime has released it.
@@ -237,11 +237,11 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	_, err := q.finishCanceledTransition(ctx, jobID, result)
+	_, err := finishCanceledTransition(ctx, q, jobID, result)
 	return err
 }
 
-func (q *SQLQueue) finishCanceledTransition(ctx context.Context, jobID string, result *api.WorkerResult) (bool, error) {
+func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult) (bool, error) {
 	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
 		return false, err
 	}
@@ -251,7 +251,7 @@ func (q *SQLQueue) finishCanceledTransition(ctx context.Context, jobID string, r
 		q.mu.Unlock()
 		result = cancellationResultForJob(ctx, q, jobID, deps)
 	}
-	return q.finalizeCanceled(ctx, jobID, result)
+	return finalizeCanceled(ctx, q, jobID, result)
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
@@ -285,7 +285,7 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	return nil
 }
 
-func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) (bool, error) {
+func finalizeCanceled(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult) (bool, error) {
 	// Read the workspace before the cancel clears it.
 	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
 	if !ok {
