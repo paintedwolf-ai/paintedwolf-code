@@ -1070,6 +1070,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 	warmGoGrammar(t)
 
 	callerSrc := []byte("package caller\nfunc Use() { Alpha(1) }\n")
+	callerSrc2 := []byte("package caller\nfunc Use2() { Alpha(2) }\n")
 	manifest := navcapture.CaptureManifest{
 		ScopeID:    "proj-exp",
 		RootID:     "r1",
@@ -1077,10 +1078,16 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 		ViewID:     "primary",
 		Revision:   1,
 		Enumerated: true,
-		Files: []navcapture.PinnedFile{{
-			RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)), ContentDigest: "d-caller",
-			OverlayBytes: callerSrc,
-		}},
+		Files: []navcapture.PinnedFile{
+			{
+				RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)), ContentDigest: "d-caller",
+				OverlayBytes: callerSrc,
+			},
+			{
+				RootID: "r1", Path: "caller/use2.go", Size: int64(len(callerSrc2)), ContentDigest: "d-caller-2",
+				OverlayBytes: callerSrc2,
+			},
+		},
 	}
 	manifests := stubManifests{manifest: manifest, ok: true}
 

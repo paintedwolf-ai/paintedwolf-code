@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testing.T) {
@@ -63,9 +64,10 @@ func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testi
 				},
 				Invocation: tools.Invocation{ID: "inv-" + door},
 				Source: tools.InvocationSource{
-					Roots:           []projectroot.RootRef{rootRef},
-					ActiveRootID:    "r1",
-					EditorDocuments: docs,
+					Roots:               []projectroot.RootRef{rootRef},
+					ActiveRootID:        "r1",
+					SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+					EditorDocuments:     docs,
 				},
 				Effects: tools.InvocationEffects{Out: out},
 			}
@@ -272,9 +274,10 @@ func TestEditorSourceWriteRefusalsDiscardChainThroughDelivery(t *testing.T) {
 			Identity:   tools.InvocationIdentity{ProjectID: "proj-unsaved", SessionID: "sess-unsaved", ToolCallID: "call-unsaved"},
 			Invocation: tools.Invocation{ID: "inv-unsaved"},
 			Source: tools.InvocationSource{
-				Roots:           []projectroot.RootRef{rootRef},
-				ActiveRootID:    "r1",
-				EditorDocuments: docs,
+				Roots:               []projectroot.RootRef{rootRef},
+				ActiveRootID:        "r1",
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+				EditorDocuments:     docs,
 			},
 			Effects: tools.InvocationEffects{Out: out},
 		}

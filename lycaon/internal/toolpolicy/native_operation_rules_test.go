@@ -197,6 +197,7 @@ rules:
 
 	callerCtx := context.WithValue(t.Context(), ctxKey{}, "caller-token")
 	outcome, err := ruleEngine.EvaluateProjectOverlay(callerCtx, rules.EvalContext{
+		SessionID:        "sess-ctx",
 		ProjectID:        "proj-ctx",
 		ProjectDir:       projectDir,
 		OverlayRootPaths: []string{projectDir},
