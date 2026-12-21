@@ -20,7 +20,7 @@ type closeoutReportObservation struct {
 // Order: document fields, image embeds, the run's document checks, then references:
 // a refused repair, damaged syntax, every supplied reference, the citation-required
 // decision, and last a repeat of the previous closeout.
-func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, read guidance.CloseoutRead, deliversRunReport bool) (closeoutReportObservation, error) {
+func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, read guidance.CloseoutRead, deliversRunReport bool, uncreditedReason string) (closeoutReportObservation, error) {
 	observation := closeoutReportObservation{facts: oar.NewGuardContext()}
 	gc := observation.facts
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
@@ -65,6 +65,12 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 	if len(draft.Issues) > 0 {
 		putCitationDefect(gc, "citation_syntax_invalid", guidance.CitationSyntaxInvalidCode, verdict.HintData, guidance.CitationSyntaxRefusalData(draft.Issues))
 		return observation, nil
+	}
+	if uncreditedReason != "" {
+		if verdict.HintData == nil {
+			verdict.HintData = map[string]any{}
+		}
+		verdict.HintData["citation_uncredited_reason"] = uncreditedReason
 	}
 	guard.PublishCloseoutGrounding(gc, surfaceID, draft, verdict)
 	if closeoutHasCitationIssues(gc) {

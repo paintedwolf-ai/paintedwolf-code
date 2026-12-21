@@ -108,7 +108,8 @@ type toolCallOutcome struct {
 	toolMsg            api.Message
 	taskCommitted      bool
 	handleEligible     bool
-	deliveries         []tools.SourceDeliveryTag
+	deliveries            []tools.SourceDeliveryTag
+	uncreditedRecordReads []tools.UncreditedRecordRead
 	taskMessageID      string
 	committed          bool
 	persistedStored    []api.Message
@@ -342,11 +343,12 @@ func (l *toolBatch) executeToolCallsInTurn(
 			var err error
 			result.history, err = l.persistClassifiedToolOutcome(
 				ctx, sessionID, sess, result.history, toolCallOutcome{
-					toolName:       out.toolName,
-					toolArgs:       run[0].Args,
-					toolMsg:        out.toolMsg,
-					handleEligible: out.handleEligible,
-					deliveries:     out.deliveries,
+					toolName:              out.toolName,
+					toolArgs:              run[0].Args,
+					toolMsg:               out.toolMsg,
+					handleEligible:        out.handleEligible,
+					deliveries:            out.deliveries,
+					uncreditedRecordReads: out.uncreditedRecordReads,
 				}, &lastToolTS, st,
 			)
 			if err != nil {
@@ -489,7 +491,8 @@ func (l *toolBatch) runConcurrentToolBatch(
 				toolMsg:           out.toolMsg,
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
-				deliveries:        out.deliveries,
+				deliveries:            out.deliveries,
+				uncreditedRecordReads: out.uncreditedRecordReads,
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
 				planItemCompleted: out.planItemCompleted,
@@ -571,7 +574,8 @@ type singleToolOutcome struct {
 	taskCommitted  bool
 	handleEligible bool
 	// deliveries states what each source read covered, for the row's tags.
-	deliveries    []tools.SourceDeliveryTag
+	deliveries            []tools.SourceDeliveryTag
+	uncreditedRecordReads []tools.UncreditedRecordRead
 	breakToolLoop bool
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
@@ -665,7 +669,8 @@ func (l *toolBatch) executeOneToolCall(
 		completion:        run.captures.completion,
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
-		deliveries:        run.captures.sourceDeliveries,
+		deliveries:            run.captures.sourceDeliveries,
+		uncreditedRecordReads: run.captures.uncreditedRecordReads,
 		planItemCompleted: run.captures.planItemCompleted,
 	}
 }

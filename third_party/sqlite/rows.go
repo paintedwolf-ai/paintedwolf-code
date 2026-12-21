@@ -21,6 +21,7 @@ type rows struct {
 	allocs  []cBinding
 	c       *conn
 	columns []string
+	colInfo []ColumnInfo
 	// decltypes holds the uppercased declared types for every result column,
 	// captured once at newRows time. The declared type of a column is fixed
 	// for the lifetime of a prepared statement, so caching the result of
@@ -79,12 +80,18 @@ func newRows(ctx context.Context, c *conn, pstmt uintptr, allocs *[]cBinding, em
 	r.columns = make([]string, n)
 	r.decltypes = make([]string, n)
 	r.parseFmtIdx = make([]int8, n)
+	info, err := r.c.stmtColumnInfo(pstmt)
+	if err != nil {
+		return nil, err
+	}
+	r.colInfo = info
 	for i := range r.columns {
-		if r.columns[i], err = r.c.columnName(pstmt, i); err != nil {
-			return nil, err
-		}
-		r.decltypes[i] = strings.ToUpper(r.c.columnDeclType(pstmt, i))
+		r.columns[i] = info[i].Name
+		r.decltypes[i] = strings.ToUpper(info[i].DeclType)
 		r.parseFmtIdx[i] = -1
+	}
+	if r.c.onColumns != nil {
+		r.c.onColumns(r.ColumnInfo())
 	}
 
 	return r, nil
@@ -116,6 +123,17 @@ func (r *rows) Close() (err error) {
 // isn't known, an empty string should be returned for that entry.
 func (r *rows) Columns() (c []string) {
 	return r.columns
+}
+
+// ColumnInfo returns the column-origin metadata captured from the executing
+// prepared statement without preparing the query a second time.
+func (r *rows) ColumnInfo() []ColumnInfo {
+	if len(r.colInfo) == 0 {
+		return nil
+	}
+	out := make([]ColumnInfo, len(r.colInfo))
+	copy(out, r.colInfo)
+	return out
 }
 
 // Next is called to populate the next row of data into the provided slice. The

@@ -234,5 +234,5 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 	if cmd != ".schema" {
 		sort.Strings(lines)
 	}
-	return s.emit(ctx, combined, []byte(strings.Join(lines, "\n")+"\n"))
+	return s.emit(ctx, combined, []byte(strings.Join(lines, "\n")+"\n"), nil)
 }

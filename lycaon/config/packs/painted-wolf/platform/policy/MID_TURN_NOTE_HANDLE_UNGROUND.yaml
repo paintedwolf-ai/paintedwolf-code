@@ -3,14 +3,14 @@ id: MID_TURN_NOTE_HANDLE_UNGROUND
 kind: invariant
 on: coordinator.mid_turn_note
 selector: {}
-requires_facts: [paintedwolf.observed_handles_sample, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation]
+requires_facts: [paintedwolf.citation_uncredited_reason, paintedwolf.observed_handles_sample, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation]
 when: paintedwolf.reject_observation == "mid_turn_note_handle_unground"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
 message: A mid-turn citation did not resolve and the text was withheld.
 what: '[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} citation(s) did not resolve: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
-cause: 'A citation must name something already observed. A handle from a tool call in the same response does not exist until that call has run.'
+cause: 'A citation must name something already observed. A handle from a tool call in the same response does not exist until that call has run.{% if paintedwolf.citation_uncredited_reason == "transformed" %} A query read the record, but transformed its content before delivery, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "aggregated" %} A query read the record through an aggregate, distinct, window, or compound query, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "cut" %} A query read the record, but its mapped bytes were cut or screened before reaching the model, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "not_identified" %} A query read the record, but did not project its unmodified identity columns from one non-nullable reference, so it earned no evidence credit.{% endif %}'
 why: 'Unpublished draft: the user has not received this text as an assistant update. The tools in this response already ran and their results appear above; do not re-run them.'
 fix: 'Copy a handle exactly as printed in a [kind#ordinal] tag you have seen, with only lines that observation covers, or cite an observed file as [path:line]. A line number needs output that printed it: re-read with numbers, or cite the path with no line.{% if paintedwolf.observed_handles_sample %} Observed handles: {{ paintedwolf.observed_handles_sample }}.{% endif %} Continue from the tool results above without re-running completed tool calls. Publish a brief update with valid inline citations, or include the relevant explanation in your final reply.'
 instead: 'Branch on Code MID_TURN_NOTE_HANDLE_UNGROUND; continue from the tool results above and correct the named citation rather than removing every citation or re-running completed tool calls'
@@ -22,3 +22,35 @@ x-paintedwolf-scenarios:
       offenders_omitted: 0
       offenders_sample: 'task#1'
       observed_handles_sample: 'read#2'
+  - id: uncredited_transformed
+    vars:
+      session_role: 'coordinator'
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: 'recall#1'
+      observed_handles_sample: 'command#2'
+      citation_uncredited_reason: transformed
+  - id: uncredited_aggregated
+    vars:
+      session_role: 'coordinator'
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: 'recall#1'
+      observed_handles_sample: 'command#2'
+      citation_uncredited_reason: aggregated
+  - id: uncredited_cut
+    vars:
+      session_role: 'coordinator'
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: 'recall#1'
+      observed_handles_sample: 'command#2'
+      citation_uncredited_reason: cut
+  - id: uncredited_not_identified
+    vars:
+      session_role: 'coordinator'
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: 'recall#1'
+      observed_handles_sample: 'command#2'
+      citation_uncredited_reason: not_identified

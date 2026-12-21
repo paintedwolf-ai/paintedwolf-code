@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Preserve the immediate writer's witness. The command evaluator alone can
@@ -31,6 +32,16 @@ func (o *databaseOutput) Write(p []byte) (int, error) {
 		return n, o.marker
 	}
 	return n, err
+}
+
+func (o *databaseOutput) RecordSourceMapping(m toolcontract.StreamSourceMapping) error {
+	if o.marker != nil {
+		return nil
+	}
+	if recorder, ok := o.sink.(commandprogram.SourceMappingRecorder); ok {
+		return recorder.RecordSourceMapping(m)
+	}
+	return nil
 }
 
 // SQL diagnostics add a statement number and wrap cleanup errors. A second

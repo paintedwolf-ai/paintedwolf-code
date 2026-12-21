@@ -50,6 +50,17 @@ func (st *promptLoopTurnState) noteDeliveryCoverage(deliveries []tools.SourceDel
 	}
 }
 
+func (st *promptLoopTurnState) noteUncreditedRecordReads(reads []tools.UncreditedRecordRead) {
+	if st == nil || len(reads) == 0 {
+		return
+	}
+	for _, read := range reads {
+		if read.Reason != "" {
+			st.uncreditedRecordReason = read.Reason
+		}
+	}
+}
+
 // stateDeliveryCoverage writes coverage into a tagged row's leading tags.
 func (st *promptLoopTurnState) stateDeliveryCoverage(msg *api.Message) {
 	if st == nil || len(st.deliveryCoverage) == 0 {

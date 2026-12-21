@@ -3,14 +3,14 @@ id: WORKER_EVIDENCE_HANDLE_UNKNOWN
 kind: invariant
 on: worker.report_check
 selector: {}
-requires_facts: [paintedwolf.cited_handle_ranges, paintedwolf.observed_paths_sample, paintedwolf.observed_urls_sample, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.session_role, paintedwolf.unobserved_cited_handles, paintedwolf.unobserved_cited_urls]
+requires_facts: [paintedwolf.citation_uncredited_reason, paintedwolf.cited_handle_ranges, paintedwolf.observed_paths_sample, paintedwolf.observed_urls_sample, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.session_role, paintedwolf.unobserved_cited_handles, paintedwolf.unobserved_cited_urls]
 when: paintedwolf.session_role == "worker" && size(paintedwolf.unobserved_cited_handles) > 0
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
 message: 'Worker finding reference did not resolve in this round'
 what: 'Worker cited {{ paintedwolf.offender_count }} finding reference(s) that did not resolve in this round evidence.'
-cause: 'A findings evidence handle or path did not match a recorded observation for this worker.'
+cause: 'A findings evidence handle or path did not match a recorded observation for this worker.{% if paintedwolf.citation_uncredited_reason == "transformed" %} A query read the record, but transformed its content before delivery, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "aggregated" %} A query read the record through an aggregate, distinct, window, or compound query, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "cut" %} A query read the record, but its mapped bytes were cut or screened before reaching the model, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "not_identified" %} A query read the record, but did not project its unmodified identity columns from one non-nullable reference, so it earned no evidence credit.{% endif %}'
 why: '{{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 fix: 'Correct the report using an exact observed evidence handle, or a recorded path, line and verbatim excerpt{% if paintedwolf.cited_handle_ranges %}. Citation observations: {{ paintedwolf.cited_handle_ranges }}; use the matching source observation or read the cited lines first{% endif %}{% if paintedwolf.observed_paths_sample %}; observed paths include {{ paintedwolf.observed_paths_sample }}{% endif %}. For source text, use the matching read#N or other source observation in evidence, never scan#N. A scanner-only finding uses its scan#N handle in evidence with no path, line or excerpt; put the conclusion in note. For web evidence, cite the exact URL in cited_urls{% if paintedwolf.observed_urls_sample %}; observed URLs include {{ paintedwolf.observed_urls_sample }}{% endif %}.{% if paintedwolf.unobserved_cited_urls %} Also drop or fetch these unobserved URLs: {{ paintedwolf.unobserved_cited_urls }}.{% endif %} Observe missing scope with the offered tools or drop the finding before submitting again.'
 instead: 'Fix or drop only the listed citations and keep the rest of the report; round status reflects whether the remaining evidence delivers the assignment. Do not repeat a worker assignment solely to replace a bad citation.'
@@ -49,3 +49,27 @@ x-paintedwolf-scenarios:
       offenders_omitted: 0
       offenders_sample: fixture.go:7
       cited_handle_ranges: 'scan#2 shape artifact; fixture.go:7 excerpt matches read#9; use that handle in evidence for this source citation'
+  - id: uncredited_transformed
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: transformed
+  - id: uncredited_aggregated
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: aggregated
+  - id: uncredited_cut
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: cut
+  - id: uncredited_not_identified
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: not_identified
