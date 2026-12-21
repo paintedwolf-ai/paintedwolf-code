@@ -220,6 +220,41 @@ func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 
 // FilterRows enforces the topology rule of rel's record kind before rows reach
 // SQLite. A pushed equality may reduce reader work, never widen permitted rows.
+// FilterReadRows applies topology filtering to ReadRows while preserving each
+// row's per-row untrusted flag.
+func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
+	if len(rows) == 0 {
+		return rows
+	}
+	meta, ok := Lookup(string(rel))
+	if !ok {
+		return rows
+	}
+	colPos := func(col string) int { return slices.Index(meta.Columns, col) }
+	strAt := func(row []any, idx int) string {
+		if idx < 0 || idx >= len(row) || row[idx] == nil {
+			return ""
+		}
+		s, _ := row[idx].(string)
+		return s
+	}
+	sessionIdx := colPos("session_id")
+	legIdx := colPos("leg_id")
+	workerIdx := colPos("worker_id")
+	rootIdx := colPos("root_id")
+	assignIdx := colPos("assignment_id")
+
+	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
+	out := make([]ReadRow, 0, len(rows))
+	for _, row := range rows {
+		if !r.rowPermitted(meta, row.Values, strAt, sessionIdx, legIdx, workerIdx, rootIdx, assignIdx, widened) {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 func (r Reach) FilterRows(rel Name, rows [][]any, scopeVal string) [][]any {
 	if len(rows) == 0 {
 		return rows

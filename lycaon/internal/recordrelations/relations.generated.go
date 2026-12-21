@@ -93,11 +93,14 @@ type CommandResultsRow struct {
 	RunOutcome   *string
 	Runs         int64
 	ObservedAt   *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r CommandResultsRow) values() []any {
 	return []any{r.RerunKey, r.Command, integer(r.ExitStatus), text(r.StdoutDigest), text(r.StderrDigest), text(r.RunOutcome), r.Runs, text(r.ObservedAt)}
 }
+func (r CommandResultsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // EndpointReadinessRow is one row of endpoint_readiness.
 type EndpointReadinessRow struct {
@@ -108,11 +111,14 @@ type EndpointReadinessRow struct {
 	Ready           int64
 	Status          *int64
 	ObservedAt      *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r EndpointReadinessRow) values() []any {
 	return []any{r.Target, r.Protocol, r.Method, r.ProbeGeneration, r.Ready, integer(r.Status), text(r.ObservedAt)}
 }
+func (r EndpointReadinessRow) isUntrusted() bool { return r.RowUntrusted }
 
 // GitCommitFilesRow is one row of git_commit_files.
 type GitCommitFilesRow struct {
@@ -127,6 +133,7 @@ type GitCommitFilesRow struct {
 func (r GitCommitFilesRow) values() []any {
 	return []any{r.Sha, r.Path, r.Status, text(r.OldPath), integer(r.Added), integer(r.Deleted)}
 }
+func (r GitCommitFilesRow) isUntrusted() bool { return false }
 
 // GitCommitsRow is one row of git_commits.
 type GitCommitsRow struct {
@@ -136,11 +143,14 @@ type GitCommitsRow struct {
 	Subject     string
 	ParentCount int64
 	FirstParent *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r GitCommitsRow) values() []any {
 	return []any{r.Sha, r.AuthorTime, r.CommitTime, r.Subject, r.ParentCount, text(r.FirstParent)}
 }
+func (r GitCommitsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // GitRefsRow is one row of git_refs.
 type GitRefsRow struct {
@@ -150,7 +160,8 @@ type GitRefsRow struct {
 	IsHead int64
 }
 
-func (r GitRefsRow) values() []any { return []any{r.Name, r.Kind, r.Sha, r.IsHead} }
+func (r GitRefsRow) values() []any     { return []any{r.Name, r.Kind, r.Sha, r.IsHead} }
+func (r GitRefsRow) isUntrusted() bool { return false }
 
 // GitStatusRow is one row of git_status.
 type GitStatusRow struct {
@@ -163,6 +174,7 @@ type GitStatusRow struct {
 func (r GitStatusRow) values() []any {
 	return []any{r.Path, r.IndexStatus, r.WorktreeStatus, r.HasEditorDraft}
 }
+func (r GitStatusRow) isUntrusted() bool { return false }
 
 // GrantsRow is one row of grants.
 type GrantsRow struct {
@@ -172,7 +184,8 @@ type GrantsRow struct {
 	AskRequired int64
 }
 
-func (r GrantsRow) values() []any { return []any{r.Name, r.State, text(r.Scope), r.AskRequired} }
+func (r GrantsRow) values() []any     { return []any{r.Name, r.State, text(r.Scope), r.AskRequired} }
+func (r GrantsRow) isUntrusted() bool { return false }
 
 // HeldCallsRow is one row of held_calls.
 type HeldCallsRow struct {
@@ -191,6 +204,7 @@ type HeldCallsRow struct {
 func (r HeldCallsRow) values() []any {
 	return []any{r.HeldId, r.Tool, r.State, text(r.Outcome), text(r.RejectionCodes), r.Stopped, r.ElapsedMs, text(r.ResultHandle), r.StartedAt, text(r.SettledAt)}
 }
+func (r HeldCallsRow) isUntrusted() bool { return false }
 
 // HostResourcesRow is one row of host_resources.
 type HostResourcesRow struct {
@@ -207,6 +221,7 @@ type HostResourcesRow struct {
 func (r HostResourcesRow) values() []any {
 	return []any{r.Id, r.Kind, r.Name, r.Status, r.HostSupport, r.ConnectionMode, r.AccessPolicy, text(r.RequiredGrant)}
 }
+func (r HostResourcesRow) isUntrusted() bool { return false }
 
 // ListeningPortsRow is one row of listening_ports.
 type ListeningPortsRow struct {
@@ -221,6 +236,7 @@ type ListeningPortsRow struct {
 func (r ListeningPortsRow) values() []any {
 	return []any{r.Port, r.Protocol, r.Address, integer(r.Pid), r.Owned, text(r.JobId)}
 }
+func (r ListeningPortsRow) isUntrusted() bool { return false }
 
 // MessagePartsRow is one row of message_parts.
 type MessagePartsRow struct {
@@ -231,11 +247,14 @@ type MessagePartsRow struct {
 	HandleId  *string
 	Arguments *string
 	Body      *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r MessagePartsRow) values() []any {
 	return []any{r.MessageId, r.PartOrd, r.Kind, text(r.Tool), text(r.HandleId), text(r.Arguments), text(r.Body)}
 }
+func (r MessagePartsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // MessagesRow is one row of messages.
 type MessagesRow struct {
@@ -247,11 +266,14 @@ type MessagesRow struct {
 	CreatedAt string
 	SourceSeq int64
 	Body      string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r MessagesRow) values() []any {
 	return []any{r.MessageId, r.Ord, r.Role, text(r.Kind), text(r.WorkerId), r.CreatedAt, r.SourceSeq, r.Body}
 }
+func (r MessagesRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ObservationLinesRow is one row of observation_lines.
 type ObservationLinesRow struct {
@@ -259,9 +281,12 @@ type ObservationLinesRow struct {
 	SessionId string
 	LineNo    int64
 	Text      string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
-func (r ObservationLinesRow) values() []any { return []any{r.HandleId, r.SessionId, r.LineNo, r.Text} }
+func (r ObservationLinesRow) values() []any     { return []any{r.HandleId, r.SessionId, r.LineNo, r.Text} }
+func (r ObservationLinesRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ObservationsRow is one row of observations.
 type ObservationsRow struct {
@@ -297,6 +322,7 @@ type ObservationsRow struct {
 func (r ObservationsRow) values() []any {
 	return []any{r.HandleId, r.SessionId, text(r.MessageId), text(r.WorkerId), text(r.AgentType), text(r.LegId), text(r.RunId), r.Tool, text(r.Operation), r.Kind, text(r.RootId), text(r.Path), integer(r.Line), integer(r.EndLine), text(r.Url), r.Status, integer(r.ExitCode), text(r.RejectionCode), r.Untrusted, text(r.Trust), r.Verified, r.Resolution, integer(r.IsCurrent), r.LineCount, r.Complete, text(r.Snippet), r.CreatedAt}
 }
+func (r ObservationsRow) isUntrusted() bool { return r.Untrusted != 0 }
 
 // OverlayPathsRow is one row of overlay_paths.
 type OverlayPathsRow struct {
@@ -311,6 +337,7 @@ type OverlayPathsRow struct {
 func (r OverlayPathsRow) values() []any {
 	return []any{r.OverlayId, r.WorkerId, r.RootId, r.Path, r.ChangeKind, r.Conflict}
 }
+func (r OverlayPathsRow) isUntrusted() bool { return false }
 
 // ProcessesRow is one row of processes.
 type ProcessesRow struct {
@@ -321,11 +348,14 @@ type ProcessesRow struct {
 	Owned     int64
 	JobId     *string
 	StartedAt *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r ProcessesRow) values() []any {
 	return []any{r.Pid, r.Ppid, r.Name, r.State, r.Owned, text(r.JobId), text(r.StartedAt)}
 }
+func (r ProcessesRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ReviewAssignmentsRow is one row of review_assignments.
 type ReviewAssignmentsRow struct {
@@ -342,6 +372,7 @@ type ReviewAssignmentsRow struct {
 func (r ReviewAssignmentsRow) values() []any {
 	return []any{r.AssignmentId, r.RunId, text(r.WorkId), text(r.Agent), text(r.Purpose), text(r.JobStatus), text(r.Revision), text(r.PredecessorJobIds)}
 }
+func (r ReviewAssignmentsRow) isUntrusted() bool { return false }
 
 // ReviewRunsRow is one row of review_runs.
 type ReviewRunsRow struct {
@@ -356,6 +387,7 @@ type ReviewRunsRow struct {
 func (r ReviewRunsRow) values() []any {
 	return []any{r.RunId, r.Phase, text(r.Revision), text(r.WorkIds), text(r.Questions), text(r.ReviewPrerequisite)}
 }
+func (r ReviewRunsRow) isUntrusted() bool { return false }
 
 // ReviewSubjectsRow is one row of review_subjects.
 type ReviewSubjectsRow struct {
@@ -371,6 +403,7 @@ type ReviewSubjectsRow struct {
 func (r ReviewSubjectsRow) values() []any {
 	return []any{r.AssignmentId, text(r.Purpose), integer(r.CoverageRequired), text(r.Revision), text(r.Facts), text(r.Candidate), r.Subject}
 }
+func (r ReviewSubjectsRow) isUntrusted() bool { return false }
 
 // SandboxRootsRow is one row of sandbox_roots.
 type SandboxRootsRow struct {
@@ -379,7 +412,8 @@ type SandboxRootsRow struct {
 	Source string
 }
 
-func (r SandboxRootsRow) values() []any { return []any{r.Path, r.Access, r.Source} }
+func (r SandboxRootsRow) values() []any     { return []any{r.Path, r.Access, r.Source} }
+func (r SandboxRootsRow) isUntrusted() bool { return false }
 
 // ScanAccountingRow is one row of scan_accounting.
 type ScanAccountingRow struct {
@@ -395,6 +429,7 @@ type ScanAccountingRow struct {
 func (r ScanAccountingRow) values() []any {
 	return []any{r.GroupId, r.Status, r.Selected, r.Candidate, r.Locationless, r.MixedLocations, text(r.WorkflowRevision)}
 }
+func (r ScanAccountingRow) isUntrusted() bool { return false }
 
 // ScanComparisonRow is one row of scan_comparison.
 type ScanComparisonRow struct {
@@ -409,6 +444,7 @@ type ScanComparisonRow struct {
 func (r ScanComparisonRow) values() []any {
 	return []any{r.ChangeKind, r.Fingerprint, r.Severity, r.RuleId, text(r.Path), integer(r.Line)}
 }
+func (r ScanComparisonRow) isUntrusted() bool { return false }
 
 // ScanCoverageRow is one row of scan_coverage.
 type ScanCoverageRow struct {
@@ -420,11 +456,14 @@ type ScanCoverageRow struct {
 	Construct   *string
 	RuleId      *string
 	Detail      *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r ScanCoverageRow) values() []any {
 	return []any{r.ScanId, r.Scanner, text(r.Path), integer(r.Line), r.WarningKind, text(r.Construct), text(r.RuleId), text(r.Detail)}
 }
+func (r ScanCoverageRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ScanFindingsRow is one row of scan_findings.
 type ScanFindingsRow struct {
@@ -447,11 +486,14 @@ type ScanFindingsRow struct {
 	IntroducedAt     *string
 	IntroducedScanId *string
 	FixedAt          *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r ScanFindingsRow) values() []any {
 	return []any{r.Fingerprint, r.ScanId, r.Scanner, r.Kind, r.RuleId, text(r.Code), text(r.AdvisoryId), r.Level, r.Severity, r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.EndLine), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
 }
+func (r ScanFindingsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ScanGroupsRow is one row of scan_groups.
 type ScanGroupsRow struct {
@@ -465,11 +507,14 @@ type ScanGroupsRow struct {
 	State             string
 	FindingCount      int64
 	InventoryRevision *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r ScanGroupsRow) values() []any {
 	return []any{r.GroupId, r.ScanId, r.RuleId, text(r.Kind), text(r.Scanner), text(r.Level), text(r.Message), r.State, r.FindingCount, text(r.InventoryRevision)}
 }
+func (r ScanGroupsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ScanRunsRow is one row of scan_runs.
 type ScanRunsRow struct {
@@ -491,11 +536,14 @@ type ScanRunsRow struct {
 	CreatedAt         *string
 	StartedAt         string
 	CompletedAt       *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r ScanRunsRow) values() []any {
 	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), r.State, r.CoverageState, r.FingerprintScheme, text(r.TargetKind), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.CreatedAt), r.StartedAt, text(r.CompletedAt)}
 }
+func (r ScanRunsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ScanTotalsRow is one row of scan_totals.
 type ScanTotalsRow struct {
@@ -509,6 +557,7 @@ type ScanTotalsRow struct {
 func (r ScanTotalsRow) values() []any {
 	return []any{text(r.Severity), text(r.State), r.FindingCount, text(r.Scanner), text(r.PassPhase)}
 }
+func (r ScanTotalsRow) isUntrusted() bool { return false }
 
 // ScanTotalsForPassRow is one row of scan_totals_for_pass.
 type ScanTotalsForPassRow struct {
@@ -523,6 +572,7 @@ type ScanTotalsForPassRow struct {
 func (r ScanTotalsForPassRow) values() []any {
 	return []any{r.ScanId, text(r.Severity), text(r.State), r.FindingCount, text(r.Scanner), text(r.PassPhase)}
 }
+func (r ScanTotalsForPassRow) isUntrusted() bool { return false }
 
 // SharedFindingsRow is one row of shared_findings.
 type SharedFindingsRow struct {
@@ -534,11 +584,14 @@ type SharedFindingsRow struct {
 	Body      string
 	Ref       *string
 	CreatedAt string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r SharedFindingsRow) values() []any {
 	return []any{r.FindingId, r.Seq, text(r.WorkerId), text(r.Agent), r.Summary, r.Body, text(r.Ref), r.CreatedAt}
 }
+func (r SharedFindingsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // SourceChangesRow is one row of source_changes.
 type SourceChangesRow struct {
@@ -569,6 +622,7 @@ type SourceChangesRow struct {
 func (r SourceChangesRow) values() []any {
 	return []any{r.Ordinal, text(r.RootId), r.Path, r.Actor, r.EffectKind, text(r.Detail), integer(r.Turn), text(r.Tool), text(r.Cause), text(r.FromPath), text(r.GitKind), text(r.GitFromRef), text(r.GitToRef), text(r.GitFromCommit), text(r.GitToCommit), text(r.GitDetail), text(r.VersionId), text(r.ParentVersionId), text(r.VersionPath), text(r.ParentVersionPath), text(r.WorkerId), r.Timestamp}
 }
+func (r SourceChangesRow) isUntrusted() bool { return false }
 
 // SourceDiffRow is one row of source_diff.
 type SourceDiffRow struct {
@@ -583,6 +637,7 @@ type SourceDiffRow struct {
 func (r SourceDiffRow) values() []any {
 	return []any{r.Hunk, integer(r.OldLine), integer(r.NewLine), r.Op, text(r.Actor), r.Text}
 }
+func (r SourceDiffRow) isUntrusted() bool { return false }
 
 // SourceFilesRow is one row of source_files.
 type SourceFilesRow struct {
@@ -605,6 +660,7 @@ type SourceFilesRow struct {
 func (r SourceFilesRow) values() []any {
 	return []any{r.RootId, r.Path, text(r.Branch), text(r.CurrentVersionId), text(r.HeadVersionId), text(r.BaselineVersionId), text(r.TipState), text(r.TipSha25612), text(r.HeadPath), text(r.BaselinePath), text(r.LastActor), r.ChangeCount, r.Unrecorded, r.Settled}
 }
+func (r SourceFilesRow) isUntrusted() bool { return false }
 
 // SourceLinesRow is one row of source_lines.
 type SourceLinesRow struct {
@@ -621,6 +677,7 @@ type SourceLinesRow struct {
 func (r SourceLinesRow) values() []any {
 	return []any{r.RootId, r.Path, r.StartLine, r.EndLine, r.Actor, text(r.Detail), integer(r.Turn), text(r.At)}
 }
+func (r SourceLinesRow) isUntrusted() bool { return false }
 
 // SystemInfoRow is one row of system_info.
 type SystemInfoRow struct {
@@ -634,6 +691,7 @@ type SystemInfoRow struct {
 func (r SystemInfoRow) values() []any {
 	return []any{r.Os, r.Arch, r.OsVersion, r.CpuCount, r.MemoryBytes}
 }
+func (r SystemInfoRow) isUntrusted() bool { return false }
 
 // WorkerRoundsRow is one row of worker_rounds.
 type WorkerRoundsRow struct {
@@ -651,11 +709,14 @@ type WorkerRoundsRow struct {
 	ReplyTo      *int64
 	ResultHandle *string
 	CreatedAt    string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
 }
 
 func (r WorkerRoundsRow) values() []any {
 	return []any{r.WorkerId, r.Round, r.Seq, text(r.AgentType), text(r.ScopeMode), r.FromActor, text(r.Text), r.Settled, r.Changed, text(r.OverlayId), r.NeedsReply, integer(r.ReplyTo), text(r.ResultHandle), r.CreatedAt}
 }
+func (r WorkerRoundsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // WorkersRow is one row of workers.
 type WorkersRow struct {
@@ -674,6 +735,7 @@ type WorkersRow struct {
 func (r WorkersRow) values() []any {
 	return []any{r.WorkerId, r.Name, text(r.AgentType), text(r.ScopeMode), r.Role, r.State, text(r.Reason), text(r.Brief), r.StartedAt, text(r.EndedAt)}
 }
+func (r WorkersRow) isUntrusted() bool { return false }
 
 // Readers binds one reader per relation. A reader is called once per
 // statement and returns the rows this actor may see.

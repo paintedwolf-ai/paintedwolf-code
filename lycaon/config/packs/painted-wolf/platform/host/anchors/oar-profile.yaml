@@ -635,9 +635,13 @@ host_facts:
    type: string
  - name: paintedwolf.records_kind
    type: string
+ - name: paintedwolf.records_read
+   type: list<string>
  - name: paintedwolf.records_reader
    type: string
  - name: paintedwolf.records_required
+   type: string
+ - name: paintedwolf.records_save_target
    type: string
  - name: paintedwolf.records_scope
    type: string

@@ -54,6 +54,8 @@ type session struct {
 	result        Result
 	module        *graphsql.Module
 	records       *recordsql.Module
+	copyState     *CopyState
+	unregister    func()
 	deadlineAfter sqlconn.After
 	release       func()
 }
@@ -114,10 +116,18 @@ const (
 
 func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (*session, error) {
 	var err error
-	s := &session{
-		retired: map[string]bool{},
-		store:   workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
+	cs := in.CopyState
+	if cs == nil {
+		cs = NewCopyState()
 	}
+	s := &session{
+		retired:   map[string]bool{},
+		copyState: cs,
+		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
+	}
+	s.unregister = cs.RegisterDiscard(func() {
+		s.rollbackUncommitted(ctx)
+	})
 	ok := false
 	defer func() {
 		if !ok {
@@ -385,6 +395,10 @@ func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 }
 
 func (s *session) close(ctx context.Context) error {
+	if s.unregister != nil {
+		s.unregister()
+		s.unregister = nil
+	}
 	err := s.closeConnection(ctx)
 	for _, lease := range s.store.leases {
 		err = errors.Join(err, lease.Close())
