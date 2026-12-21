@@ -74,7 +74,6 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 	files := workspace{m.Provider: m.ProviderText, m.Caller: m.CallerText}
 	requireWellFormed(t, files)
 	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
-	checkImportGaps(t, m, r)
 	// A grammar may record more than one definition row for a name.
 	defined, gIDs, hIDs := map[any]bool{}, map[any]bool{}, map[any]bool{}
 	for _, row := range r.Tables["definitions"] {
@@ -119,9 +118,11 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 		if !isBoundImportReason(hUnresolved[0]) {
 			t.Errorf("%s/%s: missing call h reason=%q, want bound-import reason", m.Lang, m.Form, hUnresolved[0])
 		}
+		checkImportGaps(t, m, r, true)
 		checkOutOfRootImport(t, m)
 		return true
 	case len(gResolved) == 0 && len(gUnresolved) == 1 && gUnresolved[0] != "":
+		checkImportGaps(t, m, r, false)
 		return false
 	default:
 		t.Errorf("%s/%s: g resolved=%v (%s is %v) unresolved=%v; h resolved=%v unresolved=%v", m.Lang, m.Form, gResolved, m.Member, defined, gUnresolved, hResolved, hUnresolved)
@@ -130,21 +131,99 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 }
 
 // diagnostics columns are (reason, stage, relation, lang, path, line, col, id, detail).
-// Every catalogued import form must add zero file-wide import gaps beyond any
-// pre-existing provider-level partial_provider gap on calls for that file.
-func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot) {
+// Compare each file's partial_provider gap count against a matched import-free
+// baseline of the same caller so pre-existing provider limits are separated
+// from gaps introduced by the import form — including an import that newly
+// makes both calls and imports partial.
+func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot, bound bool) {
 	t.Helper()
-	callsPartial := map[any]bool{}
-	for _, row := range r.Tables["diagnostics"] {
-		if row[0] == "partial_provider" && row[2] == "calls" {
-			callsPartial[row[4]] = true
+	baseCaller := stripImportFromCaller(m)
+	baseFiles := workspace{m.Provider: m.ProviderText, m.Caller: baseCaller}
+	requireWellFormed(t, baseFiles)
+	base := baseFiles.inspect(t, graph.NewCacheWithBudget(nil), New())
+	count := func(s relation.Snapshot, p, rel string) int {
+		n := 0
+		for _, row := range s.Tables["diagnostics"] {
+			if row[0] == "partial_provider" && row[2] == rel && row[4] == p {
+				n++
+			}
+		}
+		return n
+	}
+	for _, p := range []string{m.Provider, m.Caller} {
+		gotImp, baseImp := count(r, p, "imports"), count(base, p, "imports")
+		if bound {
+			if gotImp > baseImp {
+				t.Errorf("%s/%s: %s added file-wide import gap (%d > baseline %d)", m.Lang, m.Form, p, gotImp, baseImp)
+			}
+			gotCalls, baseCalls := count(r, p, "calls"), count(base, p, "calls")
+			if gotCalls > baseCalls {
+				t.Errorf("%s/%s: %s added file-wide call gap (%d > baseline %d)", m.Lang, m.Form, p, gotCalls, baseCalls)
+			}
+		} else {
+			// Unbound forms on specialized languages may disable directScope on
+			// m.Caller, yielding at most one pre-existing enumerated partial_provider
+			// row. Any count above max(baseImp, 1) on specialized — or above baseImp
+			// on lexical (where enumerated imports is supported) — is an added gap.
+			limit := baseImp
+			if baseImp == 0 && !slices.Contains([]string{"c", "cairo", "go", "javascript", "python", "rust", "typescript"}, m.Lang) && p == m.Caller {
+				limit = 1
+			}
+			if gotImp > limit {
+				t.Errorf("%s/%s: %s added file-wide import gap (%d > baseline limit %d)", m.Lang, m.Form, p, gotImp, limit)
+			}
 		}
 	}
-	for _, row := range r.Tables["diagnostics"] {
-		if row[0] == "partial_provider" && row[2] == "imports" && !callsPartial[row[4]] {
-			t.Errorf("%s/%s: file-wide import gap emitted: %v", m.Lang, m.Form, row)
+}
+
+func stripImportFromCaller(m grammar.ImportForm) string {
+	text := m.CallerText
+	switch m.Lang {
+	case "clojure":
+		if _, rest, ok := strings.Cut(text, "\n"); ok {
+			return "(ns m)\n" + rest
+		}
+	case "commonlisp":
+		if _, rest, ok := strings.Cut(text, "\n"); ok {
+			return "(defpackage :m (:use :cl))\n" + rest
+		}
+	case "java":
+		if idx := strings.Index(text, "class M"); idx >= 0 {
+			return text[idx:]
+		}
+	case "php":
+		if idx := strings.Index(text, "function g"); idx >= 0 {
+			return "<?php namespace M; " + text[idx:]
+		}
+	case "move":
+		if idx := strings.Index(text, "fun g"); idx >= 0 {
+			return "module 0x1::m { " + text[idx:]
+		}
+	case "vue":
+		if idx := strings.Index(text, "function g"); idx >= 0 {
+			return "<template><b>x</b></template><script setup>\n" + text[idx:]
+		}
+	case "jsonnet":
+		if _, rest, ok := strings.Cut(text, "\n"); ok {
+			return rest
 		}
 	}
+	var kept []string
+	for _, line := range strings.Split(text, "\n") {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "import ") || strings.HasPrefix(trim, "from ") ||
+			strings.HasPrefix(trim, "use ") || strings.HasPrefix(trim, "using ") ||
+			strings.HasPrefix(trim, "alias ") || strings.HasPrefix(trim, "namespace C =") ||
+			strings.HasPrefix(trim, "include ") ||
+			strings.HasPrefix(trim, "local b = require") || strings.HasPrefix(trim, "module C =") ||
+			strings.HasPrefix(trim, "open ") || strings.HasPrefix(trim, "require_relative ") ||
+			strings.HasPrefix(trim, "source(") || strings.HasPrefix(trim, "source ") ||
+			strings.HasPrefix(trim, "(import ") || strings.HasPrefix(trim, ". ./") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
 }
 
 func isBoundImportReason(reason string) bool {
@@ -635,6 +714,157 @@ func TestRenameThroughResolvedNamedImports(t *testing.T) {
 	for _, a := range aliased {
 		t.Run(a.name, func(t *testing.T) {
 			verifyNamedImportRename(t, a.tc)
+		})
+	}
+}
+
+type directScopeCase struct {
+	name   string
+	files  workspace
+	target string
+	safe   bool
+}
+
+var directScopeCases = []directScopeCase{
+	{
+		name: "php/bracketed-namespace-body-dynamic-call-refused", target: "b.php", safe: false,
+		files: workspace{
+			"b.php": "<?php namespace B { function f() { return 1; } function bad($fn) { return $fn(); } }\n",
+			"m.php": "<?php namespace M; use function B\\f; function g() { return f(); }\n",
+		},
+	},
+	{
+		name: "hack/bracketed-namespace-body-dynamic-refused", target: "b.hack", safe: false,
+		files: workspace{
+			"b.hack": "<?hh\nnamespace B { function f(): int { return 1; } function bad(int $x): int { return $x; } }\n",
+			"m.hack": "<?hh\nnamespace M;\nuse function B\\f;\nfunction g(): int { return f(); }\n",
+		},
+	},
+	{
+		name: "perl/block-package-body-dynamic-refused", target: "B.pm", safe: false,
+		files: workspace{
+			"B.pm": "package B { sub f { return 1; } sub bad { my $x = shift; return $x; } }\n",
+			"m.pl": "use B qw(f);\nsub g { return f(); }\n",
+		},
+	},
+	{
+		name: "clojure/mixed-refer-and-wildcard-refused", target: "b.clj", safe: false,
+		files: workspace{
+			"b.clj": "(ns b)\n(defn f [] 1)\n",
+			"c.clj": "(ns c)\n(defn other [] 2)\n",
+			"m.clj": "(ns m (:require [b :refer [f]] [c :refer :all]))\n(defn g [] (f))\n",
+		},
+	},
+	{
+		name: "clojure/equivalent-whitespace-refer-accepted", target: "b.clj", safe: true,
+		files: workspace{
+			"b.clj": "(ns b)\n(defn f [] 1)\n",
+			"m.clj": "(ns m (:require [b :refer   [f]]))\n(defn g [] (f))\n",
+		},
+	},
+	{
+		name: "elixir/import-only-with-extra-option-refused", target: "b.ex", safe: false,
+		files: workspace{
+			"b.ex": "defmodule B do\n  def f(), do: 1\nend\n",
+			"m.ex": "defmodule M do\n  import B, only: [f: 0], except: [h: 0]\n  def g(), do: f()\nend\n",
+		},
+	},
+	{
+		name: "elixir/import-only-functions-atom-refused", target: "b.ex", safe: false,
+		files: workspace{
+			"b.ex": "defmodule B do\n  def f(), do: 1\nend\n",
+			"m.ex": "defmodule M do\n  import B, only: :functions\n  def g(), do: f()\nend\n",
+		},
+	},
+	{
+		name: "scheme/mixed-only-and-wildcard-import-refused", target: "b.scm", safe: false,
+		files: workspace{
+			"b.scm": "(define-library (b) (export f) (begin (define (f) 1)))\n",
+			"c.scm": "(define-library (c) (export other) (begin (define (other) 2)))\n",
+			"m.scm": "(import (only (b) f) (c))\n(define (g) (f))\n",
+		},
+	},
+	{
+		name: "commonlisp/mixed-import-from-and-use-refused", target: "b.lisp", safe: false,
+		files: workspace{
+			"b.lisp": "(defpackage :b (:export #:f))\n(in-package :b)\n(defun f () 1)\n",
+			"c.lisp": "(defpackage :c (:export #:other))\n(in-package :c)\n(defun other () 2)\n",
+			"m.lisp": "(defpackage :m (:import-from :b #:f) (:use :c))\n(in-package :m)\n(defun g () (f))\n",
+		},
+	},
+	{
+		name: "scala/mixed-named-and-wildcard-refused", target: "pkg/B.scala", safe: false,
+		files: workspace{
+			"pkg/B.scala": "package pkg\nobject B { def f() = 1 }\n",
+			"M.scala":     "import pkg.B.{f, _}\nobject M { def g() = f() }\n",
+		},
+	},
+	{
+		name: "java/mixed-static-and-wildcard-refused", target: "pkg/B.java", safe: false,
+		files: workspace{
+			"pkg/B.java": "package pkg; public class B { public static int f() { return 1; } }\n",
+			"M.java":     "import static pkg.B.f; import static pkg.B.*; class M { static int g() { return f(); } }\n",
+		},
+	},
+	{
+		name: "java/equivalent-whitespace-static-import-accepted", target: "pkg/B.java", safe: true,
+		files: workspace{
+			"pkg/B.java": "package pkg; public class B { public static int f() { return 1; } }\n",
+			"M.java":     "import   static   pkg.B.f; class M { static int g() { return f(); } }\n",
+		},
+	},
+	{
+		name: "cpp/mixed-using-decl-and-directive-refused", target: "b.cpp", safe: false,
+		files: workspace{
+			"b.cpp": "namespace B { int f() { return 1; } }\n",
+			"m.cpp": "using B::f;\nusing namespace B;\nint g() { return f(); }\n",
+		},
+	},
+	{
+		name: "solidity/mixed-named-and-wildcard-refused", target: "b.sol", safe: false,
+		files: workspace{
+			"b.sol": "pragma solidity ^0.8.0;\nfunction f() pure returns (uint) { return 1; }\n",
+			"m.sol": "pragma solidity ^0.8.0;\nimport {f} from \"./b.sol\";\nimport \"./b.sol\";\ncontract M { function g() public pure returns (uint) { return f(); } }\n",
+		},
+	},
+	{
+		name: "move/mixed-member-and-module-use-refused", target: "b.move", safe: false,
+		files: workspace{
+			"b.move": "module 0x1::b { public fun f(): u8 { 1 } }\n",
+			"m.move": "module 0x1::m { use 0x1::b::f; use 0x1::b; fun g(): u8 { f() } }\n",
+		},
+	},
+}
+
+func TestDirectImportScopeRejectsUnsupportedLeaves(t *testing.T) {
+	for _, tc := range directScopeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), tc.files, New(), nil)
+			defer src.Close()
+			facts, err := src.Load(t.Context(), []string{"calls", "imports"})
+			testutil.FailErr(t, "load", err)
+			var target string
+			for _, d := range facts.Tables["definitions"] {
+				if d[1] == "f" && d[4] == tc.target {
+					target = d[0].(string)
+					break
+				}
+			}
+			if target == "" {
+				t.Fatalf("missing definition f in %s", tc.target)
+			}
+			plan, err := src.Preview(t.Context(), relation.Intent{
+				RootID: "fixture", SnapshotID: "view", OperationID: "rename", PlanID: "plan",
+				Rename: &relation.Rename{DefinitionID: target, NewName: "fresh"},
+			})
+			testutil.FailErr(t, "preview", err)
+			if tc.safe {
+				if plan.Reason != "" || len(plan.Hunks) == 0 {
+					t.Fatalf("equivalent formatted import was rejected: %+v", plan)
+				}
+			} else if plan.Reason == "" || len(plan.Hunks) != 0 {
+				t.Fatalf("unsupported leaf was admitted into closed scope: %+v", plan)
+			}
 		})
 	}
 }

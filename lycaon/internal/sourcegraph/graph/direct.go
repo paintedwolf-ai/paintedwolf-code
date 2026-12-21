@@ -64,7 +64,7 @@ func (d *document) directScope() bool {
 		if d.unit.first[i] != 0 {
 			continue
 		}
-		if d.unit.directLeaf(i) || d.unit.directImportLeaf(i) {
+		if d.unit.directLeaf(i) || directImportLeaf(d.unit, i) {
 			continue
 		}
 		if names[i] || has("numerical_address int number_literal number integer integer_literal decimal_integer_literal float num_literal int_literal decimal_lit", n.Kind) {
@@ -181,187 +181,596 @@ func (u *unit) directLeaf(i int) bool {
 	return false
 }
 
-func (u *unit) directImportLeaf(i int) bool {
+func withinNode(u *unit, i, root int) bool {
+	if root <= 0 {
+		return false
+	}
+	for p := i; p > 0; p = u.nodes[p].Parent {
+		if p == root {
+			return true
+		}
+	}
+	return false
+}
+
+func directImportLeaf(u *unit, i int) bool {
 	switch u.file.Lang {
 	case "dart":
-		if imp := u.ancestor(i, "import_specification"); imp > 0 {
-			for c := u.first[imp]; c != 0; c = u.next[c] {
-				if u.nodes[c].Kind == "combinator" && strings.HasPrefix(u.raw(c), "show") {
-					return true
+		return directDartImportLeaf(u, i)
+	case "clojure":
+		return directClojureImportLeaf(u, i)
+	case "elixir":
+		return directElixirImportLeaf(u, i)
+	case "java":
+		return directJavaImportLeaf(u, i)
+	case "kotlin":
+		return directKotlinImportLeaf(u, i)
+	case "php":
+		return directPHPImportLeaf(u, i)
+	case "scala":
+		return directScalaImportLeaf(u, i)
+	case "groovy":
+		return directGroovyImportLeaf(u, i)
+	case "cpp":
+		return directCPPImportLeaf(u, i)
+	case "swift":
+		return directSwiftImportLeaf(u, i)
+	case "julia":
+		return directJuliaImportLeaf(u, i)
+	case "perl":
+		return directPerlImportLeaf(u, i)
+	case "solidity":
+		return directSolidityImportLeaf(u, i)
+	case "move":
+		return directMoveImportLeaf(u, i)
+	case "hack":
+		return directHackImportLeaf(u, i)
+	case "scheme":
+		return directSchemeLeaf(u, i)
+	case "commonlisp":
+		return directCommonLispLeaf(u, i)
+	}
+	return false
+}
+
+func directDartImportLeaf(u *unit, i int) bool {
+	imp := u.ancestor(i, "import_specification")
+	if imp <= 0 {
+		return false
+	}
+	children := u.children(imp)
+	if len(children) != 2 {
+		return false
+	}
+	comb := children[1]
+	if u.nodes[comb].Kind != "combinator" {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(u.raw(comb)))
+	if len(fields) < 2 || fields[0] != "show" {
+		return false
+	}
+	for c := u.first[comb]; c != 0; c = u.next[c] {
+		if u.nodes[c].Kind != "identifier" {
+			return false
+		}
+	}
+	return true
+}
+
+func directClojureImportLeaf(u *unit, i int) bool {
+	var ns int
+	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+		if u.nodes[p].Kind == "list_lit" && u.nodes[p].Parent == 0 && u.first[p] != 0 && u.raw(u.first[p]) == "ns" {
+			ns = p
+			break
+		}
+	}
+	if ns == 0 {
+		return false
+	}
+	name := u.next[u.first[ns]]
+	if name == 0 || u.nodes[name].Kind != "sym_lit" {
+		return false
+	}
+	for clause := u.next[name]; clause != 0; clause = u.next[clause] {
+		if u.nodes[clause].Kind != "list_lit" || u.first[clause] == 0 || u.raw(u.first[clause]) != ":require" {
+			return false
+		}
+		for spec := u.next[u.first[clause]]; spec != 0; spec = u.next[spec] {
+			if u.nodes[spec].Kind != "vec_lit" {
+				return false
+			}
+			elems := u.children(spec)
+			if len(elems) != 3 || u.nodes[elems[0]].Kind != "sym_lit" || u.raw(elems[1]) != ":refer" || u.nodes[elems[2]].Kind != "vec_lit" {
+				return false
+			}
+			for s := u.first[elems[2]]; s != 0; s = u.next[s] {
+				if u.nodes[s].Kind != "sym_lit" {
+					return false
 				}
 			}
 		}
-	case "clojure":
-		for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
-			if u.nodes[p].Kind == "list_lit" && u.first[p] != 0 && u.raw(u.first[p]) == "ns" {
-				return strings.Contains(u.raw(p), ":refer [") || !strings.Contains(u.raw(p), ":require")
-			}
+	}
+	return true
+}
+
+func directElixirImportLeaf(u *unit, i int) bool {
+	var imp int
+	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+		if u.nodes[p].Kind == "call" && u.first[p] != 0 && u.raw(u.first[p]) == "import" {
+			imp = p
+			break
 		}
-	case "elixir":
-		for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
-			if u.nodes[p].Kind == "call" && u.first[p] != 0 && u.raw(u.first[p]) == "import" {
-				return strings.Contains(u.raw(p), "only:")
-			}
+	}
+	if imp == 0 {
+		return false
+	}
+	args := u.next[u.first[imp]]
+	if args == 0 || u.next[args] != 0 || u.nodes[args].Kind != "arguments" {
+		return false
+	}
+	elems := u.children(args)
+	if len(elems) != 2 || u.nodes[elems[0]].Kind != "alias" || u.nodes[elems[1]].Kind != "keywords" {
+		return false
+	}
+	opts := u.children(elems[1])
+	if len(opts) != 1 || u.nodes[opts[0]].Kind != "pair" || strings.TrimSpace(u.raw(u.field(opts[0], "key"))) != "only:" {
+		return false
+	}
+	list := u.field(opts[0], "value")
+	if list <= 0 || u.nodes[list].Kind != "list" {
+		return false
+	}
+	kw := u.first[list]
+	if kw == 0 || u.next[kw] != 0 || u.nodes[kw].Kind != "keywords" || u.first[kw] == 0 {
+		return false
+	}
+	for pair := u.first[kw]; pair != 0; pair = u.next[pair] {
+		if u.nodes[pair].Kind != "pair" {
+			return false
 		}
-	case "java":
-		if u.nodes[i].Kind == "modifiers" {
-			ok := true
-			for w := range strings.FieldsSeq(u.raw(i)) {
-				ok = ok && has("public private protected static final", w)
-			}
-			if ok {
+		k, v := u.field(pair, "key"), u.field(pair, "value")
+		if k <= 0 || v <= 0 || u.nodes[k].Kind != "keyword" || u.nodes[v].Kind != "integer" {
+			return false
+		}
+	}
+	return true
+}
+
+func directJavaImportLeaf(u *unit, i int) bool {
+	if u.nodes[i].Kind == "modifiers" {
+		ok := true
+		for w := range strings.FieldsSeq(u.raw(i)) {
+			ok = ok && has("public private protected static final", w)
+		}
+		if ok {
+			return true
+		}
+	}
+	if pkg := u.ancestor(i, "package_declaration"); pkg > 0 {
+		for c := u.first[pkg]; c != 0; c = u.next[c] {
+			if has("identifier scoped_identifier", u.nodes[c].Kind) && withinNode(u, i, c) {
 				return true
 			}
 		}
-		if u.ancestor(i, "package_declaration") > 0 {
-			return true
+		return false
+	}
+	imp := u.ancestor(i, "import_declaration")
+	if imp <= 0 {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(u.raw(imp)))
+	if len(fields) < 3 || fields[0] != "import" || fields[1] != "static" {
+		return false
+	}
+	for c := u.first[imp]; c != 0; c = u.next[c] {
+		if !has("identifier scoped_identifier", u.nodes[c].Kind) {
+			return false
 		}
-		if imp := u.ancestor(i, "import_declaration"); imp > 0 {
-			raw := strings.TrimSpace(u.raw(imp))
-			return strings.HasPrefix(raw, "import static ") && !strings.Contains(raw, "*")
+	}
+	return true
+}
+
+func directKotlinImportLeaf(u *unit, i int) bool {
+	if pkg := u.ancestor(i, "package_header"); pkg > 0 {
+		for c := u.first[pkg]; c != 0; c = u.next[c] {
+			if u.nodes[c].Kind == "identifier" && withinNode(u, i, c) {
+				return true
+			}
 		}
-	case "kotlin":
-		if u.ancestor(i, "package_header") > 0 {
-			return true
+		return false
+	}
+	imp := u.ancestor(i, "import_header")
+	if imp <= 0 {
+		return false
+	}
+	for c := u.first[imp]; c != 0; c = u.next[c] {
+		if u.nodes[c].Kind != "identifier" {
+			return false
 		}
-		if imp := u.ancestor(i, "import_header"); imp > 0 {
-			raw := strings.TrimSpace(u.raw(imp))
-			return !strings.Contains(raw, "*") && !strings.Contains(raw, " as ")
+	}
+	return u.first[imp] != 0
+}
+
+func directPHPImportLeaf(u *unit, i int) bool {
+	if ns := u.ancestor(i, "namespace_definition"); ns > 0 {
+		return withinNode(u, i, u.field(ns, "name"))
+	}
+	imp := u.ancestor(i, "namespace_use_declaration")
+	if imp <= 0 {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(u.raw(imp)))
+	if len(fields) < 3 || fields[0] != "use" || fields[1] != "function" {
+		return false
+	}
+	clauses := 0
+	for c := u.first[imp]; c != 0; c = u.next[c] {
+		if u.nodes[c].Kind == "function" || u.raw(c) == "function" {
+			continue
 		}
-	case "php":
-		if u.ancestor(i, "namespace_definition") > 0 {
-			return true
+		if u.nodes[c].Kind != "namespace_use_clause" || u.field(c, "alias") >= 0 {
+			return false
 		}
-		if imp := u.ancestor(i, "namespace_use_declaration"); imp > 0 {
-			raw := strings.TrimSpace(u.raw(imp))
-			return strings.HasPrefix(raw, "use function ") && !strings.Contains(raw, " as ")
+		clauses++
+	}
+	return clauses > 0
+}
+
+func directScalaImportLeaf(u *unit, i int) bool {
+	if pkg := u.ancestor(i, "package_clause"); pkg > 0 {
+		return withinNode(u, i, u.field(pkg, "name"))
+	}
+	imp := u.ancestor(i, "import_declaration")
+	if imp <= 0 {
+		return false
+	}
+	selectors := 0
+	for c := u.first[imp]; c != 0; c = u.next[c] {
+		if u.nodes[c].Field == "path" {
+			continue
 		}
-	case "scala":
-		if u.ancestor(i, "package_clause") > 0 {
-			return true
+		if u.nodes[c].Kind != "namespace_selectors" {
+			return false
 		}
-		if imp := u.ancestor(i, "import_declaration"); imp > 0 {
-			for c := u.first[imp]; c != 0; c = u.next[c] {
-				if u.nodes[c].Kind == "namespace_selectors" {
-					for s := u.first[c]; s != 0; s = u.next[s] {
-						if u.nodes[s].Kind != "identifier" {
-							return false
-						}
+		selectors++
+		for s := u.first[c]; s != 0; s = u.next[s] {
+			if u.nodes[s].Kind != "identifier" {
+				return false
+			}
+		}
+	}
+	return selectors == 1
+}
+
+func directGroovyImportLeaf(u *unit, i int) bool {
+	if pkg := u.ancestor(i, "groovy_package"); pkg > 0 {
+		for c := u.first[pkg]; c != 0; c = u.next[c] {
+			if has("qualified_name identifier", u.nodes[c].Kind) && withinNode(u, i, c) {
+				return true
+			}
+		}
+		return false
+	}
+	imp := u.ancestor(i, "groovy_import")
+	if imp <= 0 {
+		return false
+	}
+	hasStatic, hasImport := false, false
+	for c := u.first[imp]; c != 0; c = u.next[c] {
+		switch {
+		case u.nodes[c].Kind == "modifier" && u.raw(c) == "static":
+			hasStatic = true
+		case u.nodes[c].Field == "import" && u.nodes[c].Kind == "qualified_name":
+			hasImport = true
+		default:
+			return false
+		}
+	}
+	return hasStatic && hasImport && !strings.Contains(u.raw(imp), "*")
+}
+
+func directCPPImportLeaf(u *unit, i int) bool {
+	use := u.ancestor(i, "using_declaration")
+	if use <= 0 || u.first[use] == 0 || u.next[u.first[use]] != 0 {
+		return false
+	}
+	q := u.first[use]
+	if u.nodes[q].Kind != "qualified_identifier" {
+		return false
+	}
+	return u.field(q, "scope") > 0 && u.field(q, "name") > 0 && u.nodes[u.field(q, "name")].Kind == "identifier"
+}
+
+func directSwiftImportLeaf(u *unit, i int) bool {
+	imp := u.ancestor(i, "import_declaration")
+	if imp <= 0 {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(u.raw(imp)))
+	if len(fields) != 3 || fields[0] != "import" || !has("func class struct enum protocol typealias var let", fields[1]) {
+		return false
+	}
+	ident := u.first[imp]
+	if ident == 0 || u.next[ident] != 0 || u.nodes[ident].Kind != "identifier" {
+		return false
+	}
+	parts := u.children(ident)
+	if len(parts) < 2 {
+		return false
+	}
+	for _, p := range parts {
+		if u.nodes[p].Kind != "simple_identifier" {
+			return false
+		}
+	}
+	return true
+}
+
+func directJuliaImportLeaf(u *unit, i int) bool {
+	use := u.ancestor(i, "using_statement")
+	if use <= 0 || u.first[use] == 0 || u.next[u.first[use]] != 0 {
+		return false
+	}
+	sel := u.first[use]
+	if u.nodes[sel].Kind != "selected_import" || u.first[sel] == 0 || u.nodes[u.first[sel]].Kind != "import_path" {
+		return false
+	}
+	items := 0
+	for c := u.next[u.first[sel]]; c != 0; c = u.next[c] {
+		switch u.nodes[c].Kind {
+		case "identifier":
+			items++
+		case "import_alias":
+			orig := u.first[c]
+			if orig == 0 || u.next[orig] == 0 || u.next[u.next[orig]] != 0 {
+				return false
+			}
+			items++
+		default:
+			return false
+		}
+	}
+	return items > 0
+}
+
+func directPerlImportLeaf(u *unit, i int) bool {
+	if pkg := u.ancestor(i, "package_statement"); pkg > 0 {
+		return withinNode(u, i, u.field(pkg, "name"))
+	}
+	use := u.ancestor(i, "use_statement")
+	if use <= 0 {
+		return false
+	}
+	elems := u.children(use)
+	if len(elems) != 2 || u.nodes[elems[0]].Field != "module" || u.nodes[elems[1]].Kind != "quoted_word_list" {
+		return false
+	}
+	content := u.field(elems[1], "content")
+	if content <= 0 {
+		return false
+	}
+	words := strings.Fields(u.raw(content))
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		if !identifier(w) {
+			return false
+		}
+	}
+	return true
+}
+
+func directSolidityImportLeaf(u *unit, i int) bool {
+	if pragma := u.ancestor(i, "pragma_directive"); pragma > 0 {
+		return u.first[pragma] != 0 && u.nodes[u.first[pragma]].Kind == "solidity_pragma_token"
+	}
+	imp := u.ancestor(i, "import_directive")
+	if imp <= 0 {
+		return false
+	}
+	hasSource, hasName := false, false
+	for c := u.first[imp]; c != 0; c = u.next[c] {
+		switch u.nodes[c].Field {
+		case "source":
+			hasSource = true
+		case "import_name":
+			hasName = true
+		case "alias":
+		default:
+			return false
+		}
+	}
+	return hasSource && hasName
+}
+
+func directMoveImportLeaf(u *unit, i int) bool {
+	use := u.ancestor(i, "use_declaration")
+	if use <= 0 || u.first[use] == 0 || u.next[u.first[use]] != 0 {
+		return false
+	}
+	body := u.first[use]
+	if !has("use_module_member use_module_members", u.nodes[body].Kind) {
+		return false
+	}
+	mod := u.first[body]
+	if mod == 0 || u.nodes[mod].Kind != "module_identity" {
+		return false
+	}
+	members := 0
+	for c := u.next[mod]; c != 0; c = u.next[c] {
+		if u.nodes[c].Kind != "use_member" {
+			return false
+		}
+		members++
+	}
+	return members > 0
+}
+
+func directHackImportLeaf(u *unit, i int) bool {
+	if ns := u.ancestor(i, "namespace_declaration"); ns > 0 {
+		return withinNode(u, i, u.field(ns, "name"))
+	}
+	use := u.ancestor(i, "use_statement")
+	if use <= 0 {
+		return false
+	}
+	stmtFunc := false
+	clauses := 0
+	for c := u.first[use]; c != 0; c = u.next[c] {
+		switch u.nodes[c].Kind {
+		case "use_type":
+			if u.raw(c) != "function" {
+				return false
+			}
+			stmtFunc = true
+		case "use_clause":
+			clauseFunc := stmtFunc
+			hasQ := false
+			for sub := u.first[c]; sub != 0; sub = u.next[sub] {
+				switch u.nodes[sub].Kind {
+				case "use_type":
+					if u.raw(sub) != "function" {
+						return false
 					}
-					return true
-				}
-			}
-		}
-	case "groovy":
-		if u.ancestor(i, "groovy_package") > 0 {
-			return true
-		}
-		if imp := u.ancestor(i, "groovy_import"); imp > 0 && !strings.Contains(u.raw(imp), "*") {
-			for c := u.first[imp]; c != 0; c = u.next[c] {
-				if u.nodes[c].Kind == "modifier" && u.raw(c) == "static" {
-					return true
-				}
-			}
-		}
-	case "cpp":
-		if use := u.ancestor(i, "using_declaration"); use > 0 && u.first[use] > 0 {
-			return u.nodes[u.first[use]].Kind == "qualified_identifier"
-		}
-	case "swift":
-		if imp := u.ancestor(i, "import_declaration"); imp > 0 {
-			fields := strings.Fields(strings.TrimSpace(u.raw(imp)))
-			return len(fields) >= 3 && has("func class struct enum protocol typealias var let", fields[1])
-		}
-	case "julia":
-		if use := u.ancestor(i, "using_statement"); use > 0 && u.first[use] > 0 {
-			return u.nodes[u.first[use]].Kind == "selected_import"
-		}
-	case "perl":
-		if u.ancestor(i, "package_statement") > 0 {
-			return true
-		}
-		if use := u.ancestor(i, "use_statement"); use > 0 {
-			for c := u.first[use]; c != 0; c = u.next[c] {
-				if u.nodes[c].Kind == "quoted_word_list" {
-					return true
-				}
-			}
-		}
-	case "solidity":
-		if u.ancestor(i, "pragma_directive") > 0 {
-			return true
-		}
-		if imp := u.ancestor(i, "import_directive"); imp > 0 {
-			for c := u.first[imp]; c != 0; c = u.next[c] {
-				if u.nodes[c].Field == "import_name" {
-					return true
-				}
-			}
-		}
-	case "move":
-		if use := u.ancestor(i, "use_declaration"); use > 0 && u.first[use] > 0 {
-			return has("use_module_member use_module_members", u.nodes[u.first[use]].Kind)
-		}
-	case "hack":
-		if u.ancestor(i, "namespace_declaration") > 0 {
-			return true
-		}
-		if use := u.ancestor(i, "use_statement"); use > 0 {
-			for j := use + 1; j < len(u.nodes) && u.nodes[j].Start < u.nodes[use].End; j++ {
-				if u.nodes[j].Kind == "use_type" && u.raw(j) == "function" {
-					return true
-				}
-			}
-		}
-	case "scheme":
-		return u.directSchemeLeaf(i)
-	case "commonlisp":
-		return u.directCommonLispLeaf(i)
-	}
-	return false
-}
-
-func (u *unit) directSchemeLeaf(i int) bool {
-	if u.nodes[i].Kind == "symbol" && has("define-library export begin define import only", u.raw(i)) {
-		return true
-	}
-	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
-		if u.nodes[p].Kind != "list" || u.first[p] == 0 {
-			continue
-		}
-		head := u.raw(u.first[p])
-		if head == "export" || head == "only" {
-			return true
-		}
-		if head == "define-library" && u.next[u.first[p]] == u.nodes[i].Parent {
-			return true
-		}
-	}
-	return false
-}
-
-func (u *unit) directCommonLispLeaf(i int) bool {
-	if u.nodes[i].Kind == "defun_keyword" {
-		return true
-	}
-	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
-		if u.nodes[p].Kind != "list_lit" || u.first[p] == 0 {
-			continue
-		}
-		head := strings.ToLower(u.raw(u.first[p]))
-		if head == "in-package" {
-			return true
-		}
-		if head == "defpackage" {
-			for opt := u.next[u.next[u.first[p]]]; opt != 0; opt = u.next[opt] {
-				if u.nodes[opt].Kind == "list_lit" && u.first[opt] != 0 {
-					if optHead, _ := lispDesignator(u, u.first[opt]); !has("export import-from", optHead) {
+					clauseFunc = true
+				case "qualified_identifier":
+					hasQ = true
+				default:
+					if u.nodes[sub].Field != "alias" {
 						return false
 					}
 				}
 			}
-			return true
+			if !clauseFunc || !hasQ {
+				return false
+			}
+			clauses++
+		default:
+			return false
+		}
+	}
+	return clauses > 0
+}
+
+func directSchemeLeaf(u *unit, i int) bool {
+	p := u.nodes[i].Parent
+	if p <= 0 || u.nodes[p].Kind != "list" || u.first[p] == 0 {
+		return false
+	}
+	head := u.raw(u.first[p])
+	if i == u.first[p] {
+		switch head {
+		case "define-library":
+			return u.nodes[p].Parent == 0
+		case "begin":
+			gp := u.nodes[p].Parent
+			return gp > 0 && u.first[gp] != 0 && u.raw(u.first[gp]) == "define-library"
+		case "define":
+			return u.nodes[p].Parent == 0 || (u.nodes[p].Parent > 0 && u.first[u.nodes[p].Parent] != 0 && u.raw(u.first[u.nodes[p].Parent]) == "begin")
+		case "import":
+			return u.nodes[p].Parent == 0 && validSchemeOnlyImport(u, p)
+		}
+	}
+	if head == "export" {
+		gp := u.nodes[p].Parent
+		if gp <= 0 || u.first[gp] == 0 || u.raw(u.first[gp]) != "define-library" {
+			return false
+		}
+		for c := u.next[u.first[p]]; c != 0; c = u.next[c] {
+			if u.nodes[c].Kind != "symbol" {
+				return false
+			}
+		}
+		return u.next[u.first[p]] != 0
+	}
+	if gp := u.nodes[p].Parent; gp > 0 && u.first[gp] != 0 && u.raw(u.first[gp]) == "define-library" && u.next[u.first[gp]] == p {
+		return u.nodes[i].Kind == "symbol"
+	}
+	for anc := p; anc > 0; anc = u.nodes[anc].Parent {
+		if u.nodes[anc].Kind == "list" && u.nodes[anc].Parent == 0 && u.first[anc] != 0 && u.raw(u.first[anc]) == "import" {
+			return validSchemeOnlyImport(u, anc)
 		}
 	}
 	return false
+}
+
+func validSchemeOnlyImport(u *unit, imp int) bool {
+	sets := 0
+	for set := u.next[u.first[imp]]; set != 0; set = u.next[set] {
+		if u.nodes[set].Kind != "list" || u.first[set] == 0 || u.raw(u.first[set]) != "only" {
+			return false
+		}
+		lib := u.next[u.first[set]]
+		if lib == 0 || u.nodes[lib].Kind != "list" || u.first[lib] == 0 {
+			return false
+		}
+		for s := u.first[lib]; s != 0; s = u.next[s] {
+			if u.nodes[s].Kind != "symbol" {
+				return false
+			}
+		}
+		syms := 0
+		for s := u.next[lib]; s != 0; s = u.next[s] {
+			if u.nodes[s].Kind != "symbol" {
+				return false
+			}
+			syms++
+		}
+		if syms == 0 {
+			return false
+		}
+		sets++
+	}
+	return sets > 0
+}
+
+func directCommonLispLeaf(u *unit, i int) bool {
+	if u.nodes[i].Kind == "defun_keyword" {
+		return u.nodes[i].Parent > 0 && u.nodes[u.nodes[i].Parent].Kind == "defun_header"
+	}
+	var top int
+	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+		if u.nodes[p].Kind == "list_lit" && u.nodes[p].Parent == 0 {
+			top = p
+			break
+		}
+	}
+	if top == 0 || u.first[top] == 0 {
+		return false
+	}
+	head := strings.ToLower(u.raw(u.first[top]))
+	if head == "in-package" {
+		arg := u.next[u.first[top]]
+		return arg != 0 && u.next[arg] == 0 && has("kwd_lit sym_lit", u.nodes[arg].Kind)
+	}
+	if head != "defpackage" {
+		return false
+	}
+	pkgName := u.next[u.first[top]]
+	if pkgName == 0 || !has("kwd_lit sym_lit", u.nodes[pkgName].Kind) {
+		return false
+	}
+	for opt := u.next[pkgName]; opt != 0; opt = u.next[opt] {
+		if u.nodes[opt].Kind != "list_lit" || u.first[opt] == 0 {
+			return false
+		}
+		optHead, _ := lispDesignator(u, u.first[opt])
+		if !has("export import-from", optHead) {
+			return false
+		}
+		operands := 0
+		for arg := u.next[u.first[opt]]; arg != 0; arg = u.next[arg] {
+			if !has("kwd_lit sym_lit", u.nodes[arg].Kind) {
+				return false
+			}
+			operands++
+		}
+		if (optHead == "export" && operands < 1) || (optHead == "import-from" && operands < 2) {
+			return false
+		}
+	}
+	return true
 }
