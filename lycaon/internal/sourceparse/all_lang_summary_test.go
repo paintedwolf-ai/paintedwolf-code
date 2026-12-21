@@ -996,8 +996,8 @@ func TestSummaryUnresolvedDiagnosticsBudgetAndAtomicRollback(t *testing.T) {
 	if fullHeld != 0 || fullRetained != 0 {
 		t.Fatalf("unbounded unresolved run leaked budget: held=%d retained=%d", fullHeld, fullRetained)
 	}
-	if got := len(fullSnap.Tables["definitions"]); got != files {
-		t.Fatalf("unbounded definitions=%d, want %d", got, files)
+	if got := len(fullSnap.Tables["definitions"]); got != files*2 {
+		t.Fatalf("unbounded definitions=%d, want %d", got, files*2)
 	}
 	fullResByPath := resolutionReasonsByPath(t, fullSnap)
 	if len(fullResByPath) != files {
@@ -1045,8 +1045,8 @@ func TestSummaryUnresolvedDiagnosticsBudgetAndAtomicRollback(t *testing.T) {
 			}
 			continue
 		}
-		if defPaths[p] != 1 {
-			t.Fatalf("kept file %s defs=%d, want 1", p, defPaths[p])
+		if defPaths[p] != 2 {
+			t.Fatalf("kept file %s defs=%d, want 2", p, defPaths[p])
 		}
 		total := 0
 		for _, c := range tightResByPath[p] {
