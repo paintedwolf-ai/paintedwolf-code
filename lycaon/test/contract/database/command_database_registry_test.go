@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -586,7 +587,7 @@ func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, 
 		t.Fatal("missing preview")
 	}
 	item := stored[0]
-	owner, err := PersonDatabaseReviews(ctx, tc, entry, revisions, item.Intent.SnapshotID)
+	owner, err := toolhost.PersonDatabaseReviews(ctx, tc, entry, revisions, item.Intent.SnapshotID)
 	testutil.FailErr(t, "reopen", err)
 	defer owner.Close()
 	preview, err := owner.Inspect(ctx, item.Intent.PlanID, item.Digest)

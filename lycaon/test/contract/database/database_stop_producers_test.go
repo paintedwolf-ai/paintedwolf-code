@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -71,7 +72,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	}
 
 	prefix := stop(`sqlite3 "$db/root.db" 'CREATE TABLE prefix(i); SELECT unlisted FROM prefix'`)
-	if prefix.Refusal.Code != DatabaseStoppedCode || prefix.CompletedEffects != 1 || prefix.Refusal.Details["database_commits"] != float64(1) {
+	if prefix.Refusal.Code != toolhost.DatabaseStoppedCode || prefix.CompletedEffects != 1 || prefix.Refusal.Details["database_commits"] != float64(1) {
 		t.Fatalf("committed prefix %+v details=%v", prefix, prefix.Refusal.Details)
 	}
 	if kept := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT COUNT(*) FROM sqlite_schema WHERE name='prefix'"`); kept.Status != 0 || kept.Stdout != "1\n" {
@@ -85,7 +86,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	}
 	for _, operand := range []string{`"$db/rot.db"`, `"$db/hidden.db"`, `"$db/root"`, `"$db/root.sqlite"`, `"$db/bindings.sqlite"`} {
 		unknown := stop(`sqlite3 ` + operand + ` 'SELECT 1'`)
-		if unknown.Refusal.Code != DatabaseStoppedCode || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_unknown_name"] != true || unknown.Refusal.Details["database_stale"] != nil {
+		if unknown.Refusal.Code != toolhost.DatabaseStoppedCode || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_unknown_name"] != true || unknown.Refusal.Details["database_stale"] != nil {
 			t.Fatalf("unknown name %s: %+v details=%v", operand, unknown, unknown.Refusal.Details)
 		}
 	}
@@ -111,7 +112,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 
 	reg.Roots[0].Authority = "two"
 	stale := stop(`sqlite3 "$db/root.db" 'SELECT 1'`)
-	if stale.Refusal.Code != DatabaseStateUnverifiedCode || stale.CompletedEffects != 0 || stale.Refusal.Details["database_stale"] != true {
+	if stale.Refusal.Code != toolhost.DatabaseStateUnverifiedCode || stale.CompletedEffects != 0 || stale.Refusal.Details["database_stale"] != true {
 		t.Fatalf("changed binding %+v details=%v", stale, stale.Refusal.Details)
 	}
 }
@@ -193,7 +194,7 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 	if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil {
 		t.Fatalf("outcome=%+v rejection=%+v", out, out.Refusal)
 	}
-	if out.Refusal.Code != DatabaseStateUnverifiedCode || out.Refusal.Details["database_uncertain"] != true || out.Refusal.Details["database_commits"] != float64(0) {
+	if out.Refusal.Code != toolhost.DatabaseStateUnverifiedCode || out.Refusal.Details["database_uncertain"] != true || out.Refusal.Details["database_commits"] != float64(0) {
 		t.Fatalf("failed commit stop %s details=%v", out.Refusal.Code, out.Refusal.Details)
 	}
 	if got := guidance.UiVisibilityForCode(hints, out.Refusal.Code); got != api.ToolResultUiVisibilityNormal {
@@ -214,7 +215,7 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 // declares none, so it resolves at most once. Neither may offer a call.
 func requireNoRecoveryStep(t *testing.T, code string, observations []oar.ResolvedSteps) {
 	t.Helper()
-	if len(observations) > 1 || code == DatabaseStoppedCode && len(observations) != 1 {
+	if len(observations) > 1 || code == toolhost.DatabaseStoppedCode && len(observations) != 1 {
 		t.Fatalf("%s: resolved next steps %v", code, observations)
 	}
 	for _, steps := range observations {

@@ -40,6 +40,18 @@ func (r *databaseRegistry) WithInventory(_ context.Context, fn func(workspace.In
 	return fn(r.Inventory)
 }
 
+type dynamicDatabaseRegistry struct {
+	fn func(context.Context) (workspace.Inventory, error)
+}
+
+func (r *dynamicDatabaseRegistry) WithInventory(ctx context.Context, fn func(workspace.Inventory) error) error {
+	inv, err := r.fn(ctx)
+	if err != nil {
+		return err
+	}
+	return fn(inv)
+}
+
 type databaseCohortView struct {
 	id  graph.Identity
 	src []byte
@@ -236,25 +248,35 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 	peer := t.TempDir()
 	testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(f.Dir, "source.go"), []byte("package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"), 0600))
 	testutil.FailErr(t, "seed peer", os.WriteFile(filepath.Join(peer, "peer.go"), []byte("package peer\nfunc Other(){}\n"), 0600))
-	reg := &databaseRegistry{workspace.Inventory{
-		Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "fixture"},
-		Roots: []workspace.Root{
-			{ID: "root", Label: "root", Variable: "root", Authority: "one", Visible: true},
-			{ID: "peer", Label: "peer", Variable: "peer", Authority: "two", Visible: true},
-		},
-	}}
-	private := filepath.Join(t.TempDir(), "databases", "session")
-	testutil.FailErr(t, "prepare private dir", os.MkdirAll(private, 0700))
-	d := workspace.NewDirectory(private, nil)
-	defer func() { testutil.FailErr(t, "close directory", d.Close()) }()
-	frame, err := d.Capture(ctx, reg, reg.Scope)
-	testutil.FailErr(t, "capture inventory", err)
-
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
 	testutil.FailErr(t, "compile profile effects", err)
 	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: classes}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
 	defer f.Boundary.SetProfileSource(nil)
+
+	reg := &dynamicDatabaseRegistry{fn: func(ctx context.Context) (workspace.Inventory, error) {
+		rootScope, err := f.Boundary.CompileReadScope(ctx, f.Dir, "fixture")
+		if err != nil {
+			return workspace.Inventory{}, err
+		}
+		peerScope, err := f.Boundary.CompileReadScope(ctx, peer, "fixture")
+		if err != nil {
+			return workspace.Inventory{}, err
+		}
+		return workspace.Inventory{
+			Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "fixture"},
+			Roots: []workspace.Root{
+				{ID: "root", Label: "root", Variable: "root", Authority: rootScope.Key, Visible: true},
+				{ID: "peer", Label: "peer", Variable: "peer", Authority: peerScope.Key, Visible: true},
+			},
+		}, nil
+	}}
+	private := filepath.Join(t.TempDir(), "databases", "session")
+	testutil.FailErr(t, "prepare private dir", os.MkdirAll(private, 0700))
+	d := workspace.NewDirectory(private, nil)
+	defer func() { testutil.FailErr(t, "close directory", d.Close()) }()
+	frame, err := d.Capture(ctx, reg, workspace.Scope{Project: "p", Session: f.Session, Actor: "fixture"})
+	testutil.FailErr(t, "capture inventory", err)
 
 	roots := []projectroot.RootRef{
 		{ID: "root", Label: "root", Path: f.Dir, IsPrimary: true},

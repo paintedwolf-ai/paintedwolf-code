@@ -257,8 +257,9 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 
 type workspaceDrafts struct {
 	tools.EditorDocuments
-	mu   sync.Mutex
-	docs map[string]*tools.EditorDocumentText
+	mu      sync.Mutex
+	docs    map[string]*tools.EditorDocumentText
+	applied int
 }
 
 func newWorkspaceDrafts() *workspaceDrafts {

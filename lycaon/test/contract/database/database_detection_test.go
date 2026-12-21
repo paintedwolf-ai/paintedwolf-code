@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -214,7 +215,7 @@ func installDatabaseRecoveryPlane(t *testing.T, f *databaseFixture, catalog *ext
 	t.Cleanup(func() { f.Host.Executor.Rejections.SetBlockPlane(nil) })
 	observed := new([]oar.ResolvedSteps)
 	oar.ActiveNextStepObservers.Store(t.Name(), oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
-		if r.ID == DatabaseStoppedCode || r.ID == DatabaseStateUnverifiedCode {
+		if r.ID == toolhost.DatabaseStoppedCode || r.ID == toolhost.DatabaseStateUnverifiedCode {
 			*observed = append(*observed, steps)
 		}
 	}))
