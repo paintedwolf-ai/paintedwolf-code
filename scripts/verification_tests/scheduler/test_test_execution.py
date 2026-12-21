@@ -175,7 +175,7 @@ class TaskAdmissionTests(unittest.TestCase):
         self.assertEqual(env["GO_TEST_PARALLEL"], "1")
         self.assertEqual(env["GOMAXPROCS"], "1")
         self.assertEqual(env["PW_VITEST_MAX_WORKERS"], "4")
-        self.assertEqual(env["GOFLAGS"], "-tags=integration -p=4")
+        self.assertEqual(env["GOFLAGS"], "-trimpath -tags=integration -p=4")
 
     def test_go_budget_favors_package_fanout_and_uses_small_scope_capacity(self):
         broad = execution.bounded_environment({}, 6)

@@ -3,7 +3,6 @@ package cost
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/modelfeed/modelfeedtest"
 	"github.com/lycaon/lycaon/internal/pricing"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 type coverageKindStub struct{ kind string }
@@ -21,10 +21,7 @@ func (s coverageKindStub) LocalFree(string) bool                  { return false
 
 // TestModelfeedEligibleModelsPriced covers every eligible fixture model.
 func TestModelfeedEligibleModelsPriced(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := testpath.CallerFile()
 	fixture := filepath.Join(filepath.Dir(thisFile), "..", "modelfeed", "testdata", "models_dev_fixture.json")
 	raw, err := os.ReadFile(fixture)
 	testutil.FailErr(t, "read models.dev fixture", err)

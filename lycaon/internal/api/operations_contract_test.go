@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -79,11 +78,7 @@ func TestCredentialCaptureDeclarationsHaveBodies(t *testing.T) {
 
 func loadCaptureOpenAPI(t *testing.T) map[string]any {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	root := testutil.CheckoutRoot(t)
 	data, err := os.ReadFile(filepath.Join(root, "docs", "openapi.yaml"))
 	testutil.FailErr(t, "read OpenAPI bundle", err)
 	var bundle map[string]any
