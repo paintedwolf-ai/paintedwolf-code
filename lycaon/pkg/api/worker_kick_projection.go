@@ -67,26 +67,8 @@ func dedupKickDataCoveredByCompletionRecords(messages []Message) []Message {
 // completion outcome. Resumable outcomes (held, needs_decision, open) and
 // unknown or empty values return false so pending notices are never suppressed.
 func (v WorkerSummaryStatus) IsTerminalCompletion() bool {
-	return v == WorkerSummaryStatusComplete ||
-		v == WorkerSummaryStatusPartial ||
-		v == WorkerSummaryStatusFailed ||
-		v == WorkerSummaryStatusCanceled
-}
-
-// IsStructuredHostRemedy reports whether a host message of kind k carries
-// structured policy or grounding remedy guidance directing the next decision.
-func (k MessageKind) IsStructuredHostRemedy() bool {
-	return k == MessageKindHostKick ||
-		k == MessageKindHostNudge ||
-		k == MessageKindCoordinatorGuidance ||
-		k == MessageKindCloseoutBlocked
-}
-
-// IsLiveHostSignal reports whether kind k is a transient host signal whose
-// one-turn instruction authority projects into the decision tail and demotes
-// to attributed history.
-func (k MessageKind) IsLiveHostSignal() bool {
-	return k == MessageKindHostKick || k == MessageKindHostLoopWake
+	status, ok := ParseWorkerSummaryStatus(string(v))
+	return ok && !status.IsResumable()
 }
 
 // TerminalCompletionRecordJobID returns the worker job ID when msg is an
@@ -196,7 +178,7 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 			})
 			continue
 		}
-		if len(msg.ContentParts) == 0 {
+		if msg.Kind != MessageKindHostKick || len(msg.ContentParts) == 0 {
 			continue
 		}
 		var instParts []MessageContentPart
@@ -319,6 +301,9 @@ func needsHistoricalSignalProjection(msg Message) bool {
 		}
 		return true
 	}
+	if msg.Kind != MessageKindHostKick {
+		return false
+	}
 	if len(msg.ContentParts) == 0 {
 		// Only restored legacy worker-finished kicks are demoted to worker
 		// result data; unrelated host kicks keep their distinct authority.
@@ -353,6 +338,9 @@ func projectHistoricalHostSignal(msg Message) (Message, bool) {
 			Source:    ContentSourceHistoricalWaitEvent,
 		}}
 		return projected, true
+	}
+	if msg.Kind != MessageKindHostKick {
+		return msg, true
 	}
 	if len(msg.ContentParts) == 0 {
 		if !isWorkerFinishedHostSignal(msg.HostSignalID) {
