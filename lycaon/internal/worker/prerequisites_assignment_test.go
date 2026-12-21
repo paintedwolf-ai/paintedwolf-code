@@ -344,8 +344,11 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 				t.Fatalf("ready producer reported as blocked (%q)", gotBlock)
 			}
 
-			// 5. ClaimWorkerJob
-			_, claimErr := queries.ClaimWorkerJob(t.Context(), db.ClaimWorkerJobParams{
+			// 5. ClaimWorkerJob (UPDATE ... RETURNING runs on a write transaction)
+			tx, txErr := database.BeginTx(t.Context(), nil)
+			testutil.FailErr(t, "begin claim tx", txErr)
+			defer func() { _ = tx.Rollback() }()
+			_, claimErr := db.New(tx).ClaimWorkerJob(t.Context(), db.ClaimWorkerJobParams{
 				ID: depID, StartedAt: db.NullString(now), ClaimedBy: db.NullString("test"),
 				ClaimToken: db.NullString("tok-1"), HeartbeatAt: db.NullString(now),
 				LeaseExpiresAt: db.NullString(now), EligibleMs: time.Now().UnixMilli(), MaxRunning: 4,
