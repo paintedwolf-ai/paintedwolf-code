@@ -24,8 +24,8 @@ implement_routing:
   prose_finish: true
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, command, python, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, shelve_overlay, pack_board, read_findings, read_review, wait, watch, scan_query, scan_summary, scan_list, scan_compare, ask_user, request_tools]
-  loadable: [command_output, command_stop, web_search, fetch_url]
+  floor: [recall, command, python, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, shelve_overlay, pack_board, read_findings, read_review, web_search, fetch_url, wait, watch, scan_query, scan_summary, scan_list, scan_compare, ask_user, request_tools]
+  loadable: [command_output, command_stop]
 
 implement_dispatch:
   requires_agent: true

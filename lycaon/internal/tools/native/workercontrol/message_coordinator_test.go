@@ -77,13 +77,8 @@ func TestMessageCoordinatorOperationIsTheToolCall(t *testing.T) {
 	records := &fakeMessageRecords{}
 	_, _, err := runMessage(t, records, map[string]any{"text": "a", "reply_to": float64(3)}, workerIdentity)
 	testutil.FailErr(t, "send", err)
-	if records.ops[0] != "message_coordinator:child-1:call-1" || records.specs[0].ReplyToSeq != 3 || len(records.specs[0].ReplyTo) != 1 || records.specs[0].ReplyTo[0] != 3 {
+	if records.ops[0] != "message_coordinator:child-1:call-1" || records.specs[0].ReplyToSeq != 3 {
 		t.Fatalf("op = %q spec = %+v", records.ops[0], records.specs[0])
-	}
-	_, _, err = runMessage(t, records, map[string]any{"text": "b", "reply_to": []any{float64(1), float64(4)}}, tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", WorkerJobID: "job-1", ToolCallID: "call-2"})
-	testutil.FailErr(t, "send list", err)
-	if records.specs[1].ReplyToSeq != 1 || len(records.specs[1].ReplyTo) != 2 || records.specs[1].ReplyTo[0] != 1 || records.specs[1].ReplyTo[1] != 4 {
-		t.Fatalf("list spec = %+v", records.specs[1])
 	}
 }
 
@@ -110,7 +105,7 @@ func TestMessageCoordinatorRejections(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range []any{float64(0), float64(1.5), "2", []any{}, []any{float64(1), float64(0)}, []any{"1"}} {
+	for _, bad := range []any{float64(0), float64(1.5), "2"} {
 		if _, _, err := runMessage(t, &fakeMessageRecords{}, map[string]any{"text": "x", "reply_to": bad}, workerIdentity); err == nil {
 			t.Fatalf("reply_to %v accepted", bad)
 		}

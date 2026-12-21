@@ -77,15 +77,10 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
-		replyTo, err := parseReplyToArg(args["reply_to"])
-		if err != nil {
-			return "", err
-		}
 		in := workerops.Instruction{
 			AskMode: tctx.Source.AskMode,
 			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
 			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
-			ReplyTo: replyTo,
 		}
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")
@@ -335,8 +330,6 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 		return &toolrejection.ToolReject{Code: "WORKER_NAME_UNKNOWN", Data: map[string]any{"tool": tool, "worker": worker}}
 	case errors.Is(err, workerrecords.ErrResultNotFound):
 		return &toolrejection.ToolReject{Code: "RESULT_HANDLE_UNKNOWN", Data: map[string]any{"tool": tool, "overlay_id": firstOf(handle)}}
-	case errors.Is(err, workerrecords.ErrReplyUnknown):
-		return &toolrejection.ToolReject{Code: "INSTRUCT_WORKER_REPLY_UNKNOWN", Data: map[string]any{"tool": tool, "worker": worker}}
 	case errors.Is(err, workerops.ErrUnknownAgent):
 		return &toolrejection.ToolReject{Code: "WORKER_TYPE_UNAVAILABLE", Data: map[string]any{"agent_type": agent, "reason": "unknown_agent_type"}}
 	case errors.Is(err, workerops.ErrNoChanges):
@@ -379,62 +372,4 @@ func firstOf(s []string) string {
 		return ""
 	}
 	return s[0]
-}
-
-func parseReplyToArg(raw any) ([]int64, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	if n, ok := positiveReplySeq(raw); ok {
-		return []int64{n}, nil
-	}
-	switch v := raw.(type) {
-	case []any:
-		if len(v) == 0 {
-			return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
-		}
-		out := make([]int64, 0, len(v))
-		for _, item := range v {
-			n, ok := positiveReplySeq(item)
-			if !ok {
-				return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
-			}
-			out = append(out, n)
-		}
-		return out, nil
-	case []int64:
-		if len(v) == 0 {
-			return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
-		}
-		for _, n := range v {
-			if n < 1 {
-				return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
-			}
-		}
-		return append([]int64(nil), v...), nil
-	default:
-		return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
-	}
-}
-
-func positiveReplySeq(raw any) (int64, bool) {
-	switch v := raw.(type) {
-	case float64:
-		if v < 1 || v != float64(int64(v)) {
-			return 0, false
-		}
-		return int64(v), true
-	case int:
-		if v < 1 {
-			return 0, false
-		}
-		return int64(v), true
-	case int64:
-		if v < 1 {
-			return 0, false
-		}
-		return v, true
-	default:
-		return 0, false
-	}
 }

@@ -9,10 +9,9 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
-// TestCartesianReplyRejectionPolicies sweeps each reply-reference rejection
-// policy as the recipient who reads it (CoordinatorStates for instruct_worker,
-// WorkerStates for message_coordinator) across the closed sets of ReplyStates
-// and ReplyToArities from hoststate.
+// TestCartesianReplyRejectionPolicies sweeps MESSAGE_COORDINATOR_REPLY_UNKNOWN
+// as the worker who reads it (WorkerStates offering message_coordinator)
+// across the closed sets of ReplyStates and ReplyToArities from hoststate.
 func TestCartesianReplyRejectionPolicies(t *testing.T) {
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	ctx := t.Context()
@@ -29,74 +28,20 @@ func TestCartesianReplyRejectionPolicies(t *testing.T) {
 	if len(states) == 0 || len(arities) == 0 {
 		t.Fatalf("reply axes must be non-empty: states=%v arities=%v", states, arities)
 	}
-	ruleByID := make(map[string]*oar.Rule, len(bundle.rules.All()))
+	var msgCoordRule *oar.Rule
 	for _, r := range bundle.rules.All() {
-		if r != nil {
-			ruleByID[r.ID] = r
+		if r != nil && r.ID == "MESSAGE_COORDINATOR_REPLY_UNKNOWN" {
+			msgCoordRule = r
+			break
 		}
 	}
-	instructRule, ok := ruleByID["INSTRUCT_WORKER_REPLY_UNKNOWN"]
-	if !ok {
-		t.Fatal("missing OAR rule INSTRUCT_WORKER_REPLY_UNKNOWN in stock catalog")
-	}
-	msgCoordRule, ok := ruleByID["MESSAGE_COORDINATOR_REPLY_UNKNOWN"]
-	if !ok {
+	if msgCoordRule == nil {
 		t.Fatal("missing OAR rule MESSAGE_COORDINATOR_REPLY_UNKNOWN in stock catalog")
 	}
 
-	coordStates, err := hoststate.CoordinatorStates(ctx)
-	if err != nil {
-		t.Fatalf("CoordinatorStates: %v", err)
-	}
 	workerStates, err := hoststate.WorkerStates(ctx)
 	if err != nil {
 		t.Fatalf("WorkerStates: %v", err)
-	}
-
-	checkRendered := func(t *testing.T, label string, rule *oar.Rule, code, tool string) int {
-		t.Helper()
-		n := 0
-		for _, st := range states {
-			for _, arity := range arities {
-				n++
-				facts := map[string]any{
-					"paintedwolf.rejection_code": code,
-					"paintedwolf.tool":           tool,
-					"reply_state":                string(st),
-					"reply_to_arity":             string(arity),
-				}
-				rendered := oar.RenderRuleCopy(rule, facts)
-				for _, field := range []string{"message", "what", "cause", "why", "fix", "instead"} {
-					text := rendered[field]
-					if strings.TrimSpace(text) == "" {
-						t.Errorf("%s %s (%s/%s) empty %s", label, code, st, arity, field)
-					}
-					if strings.Contains(text, "{{") || strings.Contains(text, "{%") {
-						t.Errorf("%s %s (%s/%s) unresolved template in %s: %q", label, code, st, arity, field, text)
-					}
-				}
-				if !strings.Contains(rendered["instead"], code) {
-					t.Errorf("%s %s (%s/%s) instead missing code: %q", label, code, st, arity, rendered["instead"])
-				}
-			}
-		}
-		return n
-	}
-
-	var coordReaders, coordCells int
-	for _, cs := range coordStates {
-		if cs.Excluded {
-			continue
-		}
-		auth, fErr := hoststate.FreezeTurnAuthority(ctx, cs)
-		if fErr != nil {
-			t.Fatalf("FreezeTurnAuthority(%s): %v", cs.ID, fErr)
-		}
-		if !slices.Contains(auth.Offered, "instruct_worker") {
-			continue
-		}
-		coordReaders++
-		coordCells += checkRendered(t, "coordinator/"+cs.ID, instructRule, "INSTRUCT_WORKER_REPLY_UNKNOWN", "instruct_worker")
 	}
 
 	var workerReaders, workerCells int
@@ -112,15 +57,35 @@ func TestCartesianReplyRejectionPolicies(t *testing.T) {
 			continue
 		}
 		workerReaders++
-		workerCells += checkRendered(t, "worker/"+ws.ID, msgCoordRule, "MESSAGE_COORDINATOR_REPLY_UNKNOWN", "message_coordinator")
+		for _, st := range states {
+			for _, arity := range arities {
+				workerCells++
+				facts := map[string]any{
+					"paintedwolf.rejection_code": "MESSAGE_COORDINATOR_REPLY_UNKNOWN",
+					"paintedwolf.tool":           "message_coordinator",
+					"reply_state":                string(st),
+					"reply_to_arity":             string(arity),
+				}
+				rendered := oar.RenderRuleCopy(msgCoordRule, facts)
+				for _, field := range []string{"message", "what", "cause", "why", "fix", "instead"} {
+					text := rendered[field]
+					if strings.TrimSpace(text) == "" {
+						t.Errorf("worker/%s (%s/%s) empty %s", ws.ID, st, arity, field)
+					}
+					if strings.Contains(text, "{{") || strings.Contains(text, "{%") {
+						t.Errorf("worker/%s (%s/%s) unresolved template in %s: %q", ws.ID, st, arity, field, text)
+					}
+				}
+				if !strings.Contains(rendered["instead"], "MESSAGE_COORDINATOR_REPLY_UNKNOWN") {
+					t.Errorf("worker/%s (%s/%s) instead missing code: %q", ws.ID, st, arity, rendered["instead"])
+				}
+			}
+		}
 	}
 
-	if coordReaders == 0 {
-		t.Fatal("no coordinator host state offered instruct_worker")
-	}
 	if workerReaders == 0 {
 		t.Fatal("no worker host state offered message_coordinator")
 	}
-	t.Logf("swept reply-policy Cartesian matrix: coordinator=%d readers (%d cells), worker=%d readers (%d cells), states=%d, arities=%d",
-		coordReaders, coordCells, workerReaders, workerCells, len(states), len(arities))
+	t.Logf("swept reply-policy Cartesian matrix: worker=%d readers (%d cells), states=%d, arities=%d",
+		workerReaders, workerCells, len(states), len(arities))
 }

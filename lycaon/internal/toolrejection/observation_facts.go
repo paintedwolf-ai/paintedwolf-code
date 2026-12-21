@@ -96,7 +96,6 @@ var rejectCodeObservation = map[string]string{
 	"INSTRUCT_WORKER_AGENT_SEALED":              "instruct_worker_agent_sealed",
 	"INSTRUCT_WORKER_AGENT_BETWEEN_ROUNDS":      "instruct_worker_agent_between_rounds",
 	"INSTRUCT_WORKER_AGENT_CHANGES_OPEN":        "instruct_worker_agent_changes_open",
-	"INSTRUCT_WORKER_REPLY_UNKNOWN":             "instruct_worker_reply_unknown",
 	"RESULT_CHANGES_NOT_ADMITTED":               "result_changes_not_admitted",
 	"SHELVE_OVERLAY_NO_CHANGES":                 "shelve_overlay_no_changes",
 	"MESSAGE_COORDINATOR_ADDRESSED_SESSION":     "message_addressed_session",
