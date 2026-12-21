@@ -3,7 +3,6 @@ package toolexecution_test
 import (
 	"context"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -51,11 +51,10 @@ func effectsOf(t *testing.T, classes ...toolcontract.CommandEffectClass) toolcon
 // The command schema offers the external selector only while the host
 // setting leaves it offered.
 func TestCommandSchemaOffersExternalOnlyWhenNotHidden(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
 	content, err := extpacks.DiscoverStockContent()
 	testutil.FailErr(t, "DiscoverStockContent", err)
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{Packs: content, Desired: extpacks.EmptyDesired()})
-	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: filepath.Join(filepath.Dir(file), "..", ".."), Catalog: eff})
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: testpath.ModuleRoot(), Catalog: eff})
 	testutil.FailErr(t, "toolhost.NewRuntime", err)
 	parts := func() []string {
 		metas, err := rt.Executor.Metadata.List(t.Context(), platform.ToolFilter{ProfileID: "implement", ProjectRootCount: 1})
@@ -120,8 +119,7 @@ func TestCommandSchemaOffersExternalOnlyWhenNotHidden(t *testing.T) {
 }
 
 func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	schemaDir := filepath.Join(filepath.Dir(file), "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas")
+	schemaDir := filepath.Join(testpath.ModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas")
 	schemas, err := toolschema.LoadSchemaDir(schemaDir)
 	testutil.FailErr(t, "LoadSchemaDir", err)
 	reg, err := tools.NewCatalogRegistry(schemas)
@@ -357,8 +355,7 @@ func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 }
 
 func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	schemas, err := toolschema.LoadSchemaDir(filepath.Join(filepath.Dir(file), "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
+	schemas, err := toolschema.LoadSchemaDir(filepath.Join(testpath.ModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "load schema", err)
 	registry, err := tools.NewCatalogRegistry(schemas)
 	testutil.FailErr(t, "create registry", err)
