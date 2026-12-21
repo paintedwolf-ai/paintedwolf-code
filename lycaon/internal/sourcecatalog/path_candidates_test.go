@@ -21,6 +21,27 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func revokeDirectoryAccess(t *testing.T, it *PathCandidateIterator, absDir, relDir string) func() {
+	t.Helper()
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		testutil.FailErr(t, "chmod 000 "+relDir, os.Chmod(absDir, 0o000))
+		restore := func() { _ = os.Chmod(absDir, 0o755) }
+		t.Cleanup(restore)
+		return restore
+	}
+	target := filepath.FromSlash(relDir)
+	prev := it.openDirHook
+	it.openDirHook = func(osRoot *os.Root, rel string) (*os.File, error) {
+		if rel == target {
+			return nil, os.ErrPermission
+		}
+		return osRoot.Open(rel)
+	}
+	restore := func() { it.openDirHook = prev }
+	t.Cleanup(restore)
+	return restore
+}
+
 func openCandidatesBudget(t testing.TB) (context.Context, time.Duration) {
 	t.Helper()
 	ctx := t.Context()
@@ -611,6 +632,36 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		return c, root, it, page1[0]
 	}
 
+	t.Run("revoke_second_nested_parent_before_page2", func(t *testing.T) {
+		_, root, it, p1 := setupSelective(t, "sel-revoke-p2")
+		p2Dir := filepath.Join(root.Path, "p2")
+		restore := revokeDirectoryAccess(t, it, p2Dir, "p2")
+		if page2, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) || len(page2) != 0 {
+			t.Fatalf("expected ErrCoverageInvalidated and 0 stale rows, got page=%+v err=%v", page2, err)
+		}
+		if it.LastEmittedPath() != p1.Path {
+			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), p1.Path)
+		}
+		restore()
+	})
+
+	t.Run("injected_permission_refusal_before_page2", func(t *testing.T) {
+		_, _, it, p1 := setupSelective(t, "sel-inject-perm-p2")
+		target := filepath.FromSlash("p2")
+		it.openDirHook = func(osRoot *os.Root, rel string) (*os.File, error) {
+			if rel == target {
+				return nil, os.ErrPermission
+			}
+			return osRoot.Open(rel)
+		}
+		if page2, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) || len(page2) != 0 {
+			t.Fatalf("expected ErrCoverageInvalidated and 0 stale rows on injected permission refusal, got page=%+v err=%v", page2, err)
+		}
+		if it.LastEmittedPath() != p1.Path {
+			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), p1.Path)
+		}
+	})
+
 	t.Run("replace_second_nested_parent_with_same_mode_dir_before_page2", func(t *testing.T) {
 		_, root, it, p1 := setupSelective(t, "sel-replace-p2")
 		p2Dir := filepath.Join(root.Path, "p2")
@@ -744,6 +795,21 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 			t.Fatalf("expected Proof().Retired=true, got %+v", it.Proof())
 		}
 		resumeAndCompare(t, root.Path, it, emitted)
+	})
+
+	t.Run("permission_revocation_after_page1", func(t *testing.T) {
+		_, root, it, emitted := setup(t, "barrier-chmod")
+		// Page 1 emitted "." and "a", so DFS stack top is "a". Revoke "a" permissions
+		// directly without calling InvalidateRoot to prove delivery-time access check.
+		aDir := filepath.Join(root.Path, "a")
+		restore := revokeDirectoryAccess(t, it, aDir, "a")
+		if _, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) {
+			t.Fatalf("expected ErrCoverageInvalidated on permission revocation, got %v", err)
+		}
+		if it.LastEmittedPath() != emitted[len(emitted)-1].Path {
+			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), emitted[len(emitted)-1].Path)
+		}
+		restore()
 	})
 }
 
