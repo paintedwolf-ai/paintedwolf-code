@@ -401,8 +401,8 @@ func TestDocumentationOnlyChangesFromParsedStructure(t *testing.T) {
 						t.Fatalf("invented changed_values=%q", got)
 					}
 				} else {
-					if got := c.query(t, "SELECT (SELECT count(*) FROM changed_values), (SELECT count(*) FROM diagnostics WHERE reason='unmapped_edit');", 0); got != "0|1\n" {
-						t.Fatalf("expected 0 changed_values and 1 unmapped_edit diagnostic for excluded directive, got %q", got)
+					if got := c.query(t, "SELECT (SELECT count(*) FROM changed_values), (SELECT count(*) FROM diagnostics WHERE reason='unmapped_edit');", 3); got != "0|1\n" {
+						t.Fatalf("expected 0 changed_values and 1 unmapped_edit diagnostic (status 3) for excluded directive, got %q", got)
 					}
 				}
 			}
