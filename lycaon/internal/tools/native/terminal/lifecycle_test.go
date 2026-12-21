@@ -105,8 +105,8 @@ func TestTerminalClosePreservesRunningInRefusalAttribution(t *testing.T) {
 		Boundary: boundary,
 		Network:  denied,
 	})
-	if unconfirmed.Report.BoundaryRefusal != string(confine.AttributionSubject) {
-		t.Fatalf("unconfirmed BoundaryRefusal = %q, want %q", unconfirmed.Report.BoundaryRefusal, confine.AttributionSubject)
+	if unconfirmed.BoundaryRefusal != string(confine.AttributionSubject) {
+		t.Fatalf("unconfirmed BoundaryRefusal = %q, want %q", unconfirmed.BoundaryRefusal, confine.AttributionSubject)
 	}
 	if !runningOut.Facts.Confine.Running {
 		t.Fatal("unconfirmed close dropped Running=true from stamped confinement observation")
@@ -127,8 +127,8 @@ func TestTerminalClosePreservesRunningInRefusalAttribution(t *testing.T) {
 		Boundary: boundary,
 		Network:  denied,
 	})
-	if confirmed.Report.BoundaryRefusal != string(confine.AttributionSubject) {
-		t.Fatalf("confirmed BoundaryRefusal = %q, want %q", confirmed.Report.BoundaryRefusal, confine.AttributionSubject)
+	if confirmed.BoundaryRefusal != string(confine.AttributionSubject) {
+		t.Fatalf("confirmed BoundaryRefusal = %q, want %q", confirmed.BoundaryRefusal, confine.AttributionSubject)
 	}
 	if stoppedOut.Facts.Confine.Running {
 		t.Fatal("confirmed close unexpectedly marked stamped confinement observation Running=true")
