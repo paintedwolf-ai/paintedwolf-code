@@ -318,6 +318,7 @@ func TestPromptListingDoesNotFireRejectionRules(t *testing.T) {
 func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.T) {
 	root := t.TempDir()
 	subRoot := filepath.Join(root, "sub", "project")
+	testutil.FailErr(t, "create secondary overlay root", os.MkdirAll(subRoot, 0o755))
 	outsideRoot := t.TempDir()
 
 	eng := NewEngine(EngineDeps{
@@ -331,7 +332,7 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 	for _, path := range []string{
 		settingsoverlay.Rel(settingsoverlay.FormatFileName),
 		settingsoverlay.Rel(settingsoverlay.BasenameIgnores),
-		filepath.Join(root, filepath.FromSlash(settingsoverlay.Rel(settingsoverlay.FormatFileName))),
+		settingsoverlay.ProjectOverlayPath(root, settingsoverlay.FormatFileName),
 		"sub/project/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
 		"sub/project/" + settingsoverlay.Rel(settingsoverlay.BasenameIgnores),
 	} {
@@ -346,7 +347,7 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 		"src/main.go",
 		"vendor/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
 		"../other/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
-		filepath.Join(outsideRoot, filepath.FromSlash(settingsoverlay.Rel(settingsoverlay.FormatFileName))),
+		settingsoverlay.ProjectOverlayPath(outsideRoot, settingsoverlay.FormatFileName),
 	} {
 		if err := eng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": denied}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
 			t.Fatalf("expected ErrFormatInvalid for %s, got %v", denied, err)
