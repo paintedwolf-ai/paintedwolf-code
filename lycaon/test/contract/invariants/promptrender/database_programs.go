@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing/fstest"
 
@@ -14,11 +13,10 @@ import (
 
 // Resolve the rendered Bash examples against a virtual inventory. A space
 // forces the shell to distinguish a quoted directory from field splitting.
-// An extra non-database entry distinguishes the db glob from a broad listing.
-func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list, query, index bool) error {
+// Only the discovery command on the first visible database is advertised.
+func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, index bool) error {
 	const dir = "managed files"
 	entries := fstest.MapFS{dir + "/sidecar.db-wal": {}}
-	var wantPaths []string
 	var first, namespace string
 	for _, r := range roots {
 		if !visible || r.hidden {
@@ -29,12 +27,10 @@ func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list,
 			first, namespace = p, r.namespace
 		}
 		entries[p] = &fstest.MapFile{}
-		wantPaths = append(wantPaths, p)
 	}
-	slices.Sort(wantPaths)
 	env := expand.ListEnviron(namespace + "=" + dir)
 	cfg := &expand.Config{Env: env, ReadDir2: func(path string) ([]fs.DirEntry, error) { return entries.ReadDir(filepath.ToSlash(path)) }}
-	listed, queried := false, false
+	queried := false
 	for i, segment := range strings.Split(rendered, "`") {
 		fields := strings.Fields(segment)
 		if i%2 == 0 || len(fields) < 2 || (fields[0] != "ls" && fields[0] != "sqlite3") {
@@ -56,24 +52,13 @@ func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list,
 		for i := range args {
 			args[i] = filepath.ToSlash(args[i])
 		}
-		switch fields[0] {
-		case "ls":
-			if listed || !list || len(args) == 0 || !slices.Equal(args, wantPaths) {
-				return fmt.Errorf("listing reached %q, authorized %q", args, wantPaths)
-			}
-			listed = true
-		case "sqlite3":
-			if queried || !(query || index) || first == "" || len(args) != 2 || args[0] != first || strings.TrimSpace(args[1]) == "" {
-				return fmt.Errorf("query reached %q, authorized %q", args, first)
-			}
-			if index != (args[1] == ".tables") {
-				return fmt.Errorf("unexpected discovery operation %q", args[1])
-			}
-			queried = true
+		if fields[0] == "ls" || queried || !index || first == "" || len(args) != 2 || args[0] != first || args[1] != ".tables" {
+			return fmt.Errorf("%s reached %q, authorized discovery on %q", fields[0], args, first)
 		}
+		queried = true
 	}
-	if listed != list || queried != (query || index) {
-		return fmt.Errorf("programs list=%t query=%t, want %t %t", listed, queried, list, query)
+	if queried != index {
+		return fmt.Errorf("discovery advertised=%t, want %t", queried, index)
 	}
 	return nil
 }

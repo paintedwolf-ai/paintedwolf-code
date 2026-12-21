@@ -3,7 +3,6 @@ package toolexecution_test
 import (
 	"context"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -21,7 +21,8 @@ import (
 )
 
 type fixedEffectsPolicy struct {
-	effects toolcontract.CommandEffects
+	effects        toolcontract.CommandEffects
+	deniedCommands map[string]bool
 }
 
 func (p fixedEffectsPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
@@ -30,6 +31,10 @@ func (p fixedEffectsPolicy) Evaluate(context.Context, platform.PolicyContext) (*
 
 func (p fixedEffectsPolicy) CommandEffects(context.Context, string) (toolcontract.CommandEffects, error) {
 	return p.effects, nil
+}
+
+func (p fixedEffectsPolicy) CommandOperationAllowed(_ context.Context, _, _, command string) (bool, error) {
+	return !p.deniedCommands[command], nil
 }
 
 var prunedCommandArgs = []string{
@@ -51,11 +56,10 @@ func effectsOf(t *testing.T, classes ...toolcontract.CommandEffectClass) toolcon
 // The command schema offers the external selector only while the host
 // setting leaves it offered.
 func TestCommandSchemaOffersExternalOnlyWhenNotHidden(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
 	content, err := extpacks.DiscoverStockContent()
 	testutil.FailErr(t, "DiscoverStockContent", err)
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{Packs: content, Desired: extpacks.EmptyDesired()})
-	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: filepath.Join(filepath.Dir(file), "..", ".."), Catalog: eff})
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: testpath.ModuleRoot(), Catalog: eff})
 	testutil.FailErr(t, "toolhost.NewRuntime", err)
 	parts := func() []string {
 		metas, err := rt.Executor.Metadata.List(t.Context(), platform.ToolFilter{ProfileID: "implement", ProjectRootCount: 1})
@@ -120,8 +124,7 @@ func TestCommandSchemaOffersExternalOnlyWhenNotHidden(t *testing.T) {
 }
 
 func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	schemaDir := filepath.Join(filepath.Dir(file), "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas")
+	schemaDir := filepath.Join(testpath.ModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas")
 	schemas, err := toolschema.LoadSchemaDir(schemaDir)
 	testutil.FailErr(t, "LoadSchemaDir", err)
 	reg, err := tools.NewCatalogRegistry(schemas)
@@ -135,6 +138,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 		effects        toolcontract.CommandEffects
 		surfaceID      string
 		externalHidden bool
+		deniedCommands map[string]bool
 		wantParts      []string
 		wantArgs       bool
 	}{
@@ -159,14 +163,21 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 		{
 			name:      "external_exec_only",
 			effects:   effectsOf(t, toolcontract.CommandExternalExec),
-			wantParts: []string{"base", "external_exec", "external_exec_selector"},
+			wantParts: []string{"base", "external_exec", "external_exec_read", "external_exec_selector"},
 			wantArgs:  true,
+		},
+		{
+			name:           "external_exec_cat_denied",
+			effects:        effectsOf(t, toolcontract.CommandExternalExec),
+			deniedCommands: map[string]bool{"cat": true},
+			wantParts:      []string{"base", "external_exec", "external_exec_selector"},
+			wantArgs:       true,
 		},
 		{
 			name:           "external_exec_selector_hidden",
 			effects:        effectsOf(t, toolcontract.CommandExternalExec),
 			externalHidden: true,
-			wantParts:      []string{"base", "external_exec"},
+			wantParts:      []string{"base", "external_exec", "external_exec_read"},
 			wantArgs:       true,
 		},
 		{
@@ -182,6 +193,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 				"base",
 				"mutation",
 				"external_exec",
+				"external_exec_read",
 				"external_exec_selector",
 				"network_egress",
 			},
@@ -195,6 +207,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 				"base",
 				"mutation",
 				"external_exec",
+				"external_exec_read",
 				"network_egress",
 			},
 			wantArgs: true,
@@ -226,7 +239,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			exec := toolexecution.NewExecutor(fixedEffectsPolicy{effects: tc.effects}, reg, "implement")
+			exec := toolexecution.NewExecutor(fixedEffectsPolicy{effects: tc.effects, deniedCommands: tc.deniedCommands}, reg, "implement")
 			exec.Metadata.SetCommandExternalHidden(tc.externalHidden)
 			metas, err := exec.Metadata.List(t.Context(), platform.ToolFilter{
 				ProfileID: "implement",
@@ -357,8 +370,7 @@ func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 }
 
 func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	schemas, err := toolschema.LoadSchemaDir(filepath.Join(filepath.Dir(file), "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
+	schemas, err := toolschema.LoadSchemaDir(filepath.Join(testpath.ModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "load schema", err)
 	registry, err := tools.NewCatalogRegistry(schemas)
 	testutil.FailErr(t, "create registry", err)

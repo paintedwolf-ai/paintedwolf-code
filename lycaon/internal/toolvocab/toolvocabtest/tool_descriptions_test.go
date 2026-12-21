@@ -29,14 +29,14 @@ func TestExtractToolDescriptionsDistinguishesProvenanceAndWalksSchemas(t *testin
 		ArgsSchema:         cmdDecl.ArgsSchema,
 	}
 
-	readOnlyMeta := toolexecution.ProjectCommandMeta(cmdBase, 0, true)
+	readOnlyMeta := toolexecution.ProjectCommandMeta(cmdBase, 0, true, false)
 	fullEffects, err := toolcontract.NewCommandEffects(
 		toolcontract.CommandMutation,
 		toolcontract.CommandExternalExec,
 		toolcontract.CommandNetworkEgress,
 	)
 	testutil.FailErr(t, "build full command effects", err)
-	fullMeta := toolexecution.ProjectCommandMeta(cmdBase, fullEffects, false)
+	fullMeta := toolexecution.ProjectCommandMeta(cmdBase, fullEffects, false, true)
 
 	readOnlyHost := toolvocabtest.HostAuthoredToolDescriptions([]tools.ToolMeta{readOnlyMeta})
 	if len(readOnlyHost) == 0 {

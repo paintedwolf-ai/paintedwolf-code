@@ -107,17 +107,34 @@ func (d *document) webImport(i int) {
 		}
 	}
 	name = strings.ReplaceAll(name, "/", ".")
+	typeOnly := strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "import type ")
 	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
-		if !has("import_specifier export_specifier", d.unit.nodes[j].Kind) {
+		var symbol, alias string
+		switch d.unit.nodes[j].Kind {
+		case "import_specifier", "export_specifier":
+			symbol, alias = d.importName(j)
+		case "namespace_import":
+			// The module itself is bound; a member call resolves through
+			// the module's own exports.
+			alias = d.namespaceAlias(j)
+		default:
 			continue
 		}
-		symbol, alias := d.importName(j)
-		if strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "import type ") || strings.HasPrefix(d.unit.raw(j), "type ") {
+		if typeOnly || strings.HasPrefix(d.unit.raw(j), "type ") {
 			d.mask(j, alias)
 			continue
 		}
 		d.bind(j, name, symbol, alias)
 	}
+}
+
+func (d *document) namespaceAlias(j int) string {
+	for k := d.unit.first[j]; k != 0; k = d.unit.next[k] {
+		if d.unit.nodes[k].Kind == "identifier" {
+			return d.unit.name(k)
+		}
+	}
+	return ""
 }
 
 func (d *document) importName(j int) (string, string) {
@@ -197,10 +214,11 @@ func (d *document) mask(i int, name string) {
 }
 
 // Follow only explicit one-to-one value reexports. Never choose an origin
-// through a cycle, an unresolved module or a competing local declaration.
-func webOrigin(imp imported, name string) ([]binding, string) {
+// through a cycle, an unresolved module, an omitted file that could define
+// the same module, or a competing local declaration.
+func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 	for range MaxCandidates {
-		if len(imp.origins) != 1 {
+		if len(imp.origins) != 1 || a.missingModules[namespace{"javascript", imp.module}] || a.missingModules[namespace{"typescript", imp.module}] {
 			return nil, "ambiguous_module"
 		}
 		origin := imp.origins[0]

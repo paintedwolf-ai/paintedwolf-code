@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -33,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/pkg/api"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -508,14 +510,14 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 	}
 }
 
-// Each stop kind projects at most one classification flag, and the operation
+// Each stop kind projects exactly one classification flag, and the operation
 // facts come from this invocation's result alone.
 func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	flags := map[shell.ErrorKind]string{
 		shell.ReadOnly: "database_readonly", shell.Syntax: "database_invalid", shell.UnknownObject: "database_invalid",
-		shell.Unsupported: "database_invalid", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
+		shell.Unsupported: "database_invalid", shell.UnknownName: "database_unknown_name", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
 		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
-		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "", shell.Admission: "", shell.Execution: "", shell.Interrupted: "",
+		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "database_denied", shell.Admission: "database_admission", shell.Execution: "database_execution", shell.Interrupted: "database_interrupted",
 	}
 	classifications := map[string]bool{}
 	for _, flag := range flags {
@@ -528,12 +530,24 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	if kind := shell.Kind(limit); kind != shell.BudgetExceeded {
 		t.Fatalf("graph limit kind = %q", kind)
 	}
-	result := shell.Result{OutputTruncated: true, UnresolvedCalls: 14, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
+	result := shell.Result{OutputTruncated: true, UnresolvedCalls: 14, LimitedFiles: 3, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "hints", err)
+	// A stop that leaves the saved state unverified must reach the person;
+	// every other database stop stays quiet.
+	unverified := map[shell.ErrorKind]bool{shell.Uncertain: true, shell.Stale: true, shell.Missing: true, shell.Recovery: true}
 	for kind, want := range flags {
 		stop := DatabaseStop(kind, limit, result)
-		if stop.Code != "COMMAND_DATABASE_STOPPED" || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
+		code, visibility := DatabaseStoppedCode, api.ToolResultUiVisibilityBenign
+		if unverified[kind] {
+			code, visibility = DatabaseStateUnverifiedCode, api.ToolResultUiVisibilityNormal
+		}
+		if got := guidance.UiVisibilityForCode(hints, stop.Code); got != visibility {
+			t.Fatalf("%s: %s visibility = %s", kind, stop.Code, got)
+		}
+		if stop.Code != code || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
-			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) || stop.Data["database_unresolved_calls"] != int64(14) {
+			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
 		}
 		for flag := range classifications {
@@ -543,12 +557,87 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		}
 	}
 	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
-	for _, fact := range []string{"database_statement", "database_generation", "database_unresolved_calls"} {
+	for _, fact := range []string{"database_statement", "database_generation", "database_unresolved_calls", "database_limited_files", "database_limited_prefix"} {
 		if _, set := bare.Data[fact]; set {
 			t.Fatalf("stop without statement or commit carried %s: %v", fact, bare.Data)
 		}
 	}
 	if bare.Data["database_commits"] != int64(0) || bare.Data["database_partial"] != false {
 		t.Fatalf("bare stop facts %v", bare.Data)
+	}
+	// Files left out by a read no path prefix narrows are counted without
+	// the prefix fact.
+	unscoped := DatabaseStop(shell.Execution, limit, shell.Result{LimitedFiles: 3, LimitedUnscoped: true})
+	if _, set := unscoped.Data["database_limited_prefix"]; set || unscoped.Data["database_limited_files"] != int64(3) {
+		t.Fatalf("unscoped stop facts %v", unscoped.Data)
+	}
+}
+
+// A program counts every file its completed invocations left out at the
+// resource limit and keeps narrowing conditional on every omission being
+// prefix-addressable. Later successes neither clear nor reassign either fact.
+func TestProgramDatabaseLimitsAttributeEveryOmission(t *testing.T) {
+	cases := []struct {
+		name       string
+		results    []shell.Result
+		wantFiles  int64
+		wantPrefix bool
+	}{
+		{
+			name:       "mixed scoped unscoped success scoped",
+			results:    []shell.Result{{LimitedFiles: 3}, {LimitedFiles: 2, LimitedUnscoped: true}, {}, {LimitedFiles: 4}},
+			wantFiles:  9,
+			wantPrefix: false,
+		},
+		{
+			name:       "scoped then unscoped then success",
+			results:    []shell.Result{{LimitedFiles: 3}, {LimitedFiles: 2, LimitedUnscoped: true}, {}},
+			wantFiles:  5,
+			wantPrefix: false,
+		},
+		{
+			name:       "unscoped then scoped then success",
+			results:    []shell.Result{{LimitedFiles: 2, LimitedUnscoped: true}, {LimitedFiles: 3}, {}},
+			wantFiles:  5,
+			wantPrefix: false,
+		},
+		{
+			name:       "scoped then success",
+			results:    []shell.Result{{LimitedFiles: 3}, {}},
+			wantFiles:  3,
+			wantPrefix: true,
+		},
+		{
+			name:       "unscoped then success",
+			results:    []shell.Result{{LimitedFiles: 2, LimitedUnscoped: true}, {}},
+			wantFiles:  2,
+			wantPrefix: false,
+		},
+		{
+			name:       "success only",
+			results:    []shell.Result{{}, {}},
+			wantFiles:  0,
+			wantPrefix: false,
+		},
+	}
+	noteLimitedFiles(nil, shell.Result{LimitedFiles: 1})
+	if files, prefix := (*tools.DatabaseLimits)(nil).Summary(); files != 0 || prefix {
+		t.Fatalf("nil summary = (%d, %v), want (0, false)", files, prefix)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var limited tools.DatabaseLimits
+			for _, result := range tc.results {
+				beforeFiles, beforePrefix := limited.Summary()
+				noteLimitedFiles(&limited, result)
+				afterFiles, afterPrefix := limited.Summary()
+				if result.LimitedFiles == 0 && (afterFiles != beforeFiles || afterPrefix != beforePrefix) {
+					t.Fatalf("success changed summary from (%d, %v) to (%d, %v)", beforeFiles, beforePrefix, afterFiles, afterPrefix)
+				}
+			}
+			if files, prefix := limited.Summary(); files != tc.wantFiles || prefix != tc.wantPrefix {
+				t.Fatalf("summary = (%d, %v), want (%d, %v)", files, prefix, tc.wantFiles, tc.wantPrefix)
+			}
+		})
 	}
 }

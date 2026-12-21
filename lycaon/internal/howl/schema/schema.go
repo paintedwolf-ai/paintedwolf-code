@@ -26,6 +26,14 @@ func Reference() string { return ddl }
 
 func Digest() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(Reference()))) }
 
+// CatalogSchema is the attached schema that holds catalog relations, and
+// GraphModule is the virtual table module behind graph relations. Both are
+// visible to queries.
+const (
+	CatalogSchema = "catalog"
+	GraphModule   = "graph"
+)
+
 type Kind uint8
 
 const (
@@ -52,7 +60,7 @@ type Object struct {
 
 func (obj Object) Qualified() string {
 	if obj.Kind == Catalog {
-		return "howl." + obj.Name
+		return CatalogSchema + "." + obj.Name
 	}
 	return obj.Name
 }
@@ -67,11 +75,11 @@ func (obj Object) Position(name string) int {
 func (obj Object) PhysicalSQL() string {
 	switch obj.Kind {
 	case Graph:
-		return "CREATE VIRTUAL TABLE " + obj.Name + " USING howl_graph"
+		return "CREATE VIRTUAL TABLE " + obj.Name + " USING " + GraphModule
 	case Index:
 		return "" // Logical lookups live in the virtual table module.
 	case Catalog:
-		return strings.Replace(obj.SQL, "CREATE TABLE ", "CREATE TABLE howl.", 1)
+		return strings.Replace(obj.SQL, "CREATE TABLE ", "CREATE TABLE "+CatalogSchema+".", 1)
 	default:
 		return obj.SQL
 	}
@@ -104,7 +112,7 @@ func inspect() ([]Object, error) {
 		return nil, fmt.Errorf("compile reference schema: %w", err)
 	}
 	var out []Object
-	for _, namespace := range []string{"main", "howl"} {
+	for _, namespace := range []string{"main", CatalogSchema} {
 		objects, err := readObjects(ctx, c, namespace)
 		if err != nil {
 			return nil, err
@@ -120,8 +128,8 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 	switch namespace {
 	case "main":
 		query = fields + "main" + visible
-	case "howl":
-		query = fields + "howl" + visible
+	case CatalogSchema:
+		query = fields + CatalogSchema + visible
 	default:
 		return nil, fmt.Errorf("unexpected schema %q", namespace)
 	}
@@ -142,7 +150,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind = Index
 		case typ == "view":
 			obj.Kind = View
-		case namespace == "howl":
+		case namespace == CatalogSchema:
 			obj.Kind = Catalog
 		case obj.Name == "rename_requests" || obj.Name == "retarget_requests":
 			obj.Kind = Intent

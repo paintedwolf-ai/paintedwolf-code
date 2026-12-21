@@ -2,6 +2,8 @@ package toolhost
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,6 +59,14 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 		testutil.FailErr(t, "mixed receipt", json.Unmarshal([]byte(raw), &out))
 		if out.Status != sample.status || strings.TrimSpace(out.Stdout) != sample.shown || len(f.Delivered()) != before || out.UncertainEffects != 0 || out.CompletedEffects != 0 {
 			t.Fatalf("mixed receipt %s status=%d stdout=%d bytes delivered=%d", out.ProgramID, out.Status, len(out.Stdout), len(f.Delivered())-before)
+		}
+		if out.Status == 3 {
+			// Status 3 reaches the model with the pack's meaning of its fields.
+			meaning, err := guidance.RenderGuidance(ctx, "enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)})
+			testutil.FailErr(t, "render status 3 meaning", err)
+			if meaning == "" || !strings.Contains(out.Stderr, "truncated_output=true\n"+meaning+"\n") {
+				t.Fatalf("status 3 delivered without its meaning: %q", out.Stderr)
+			}
 		}
 		receipt, err := f.Recorder.ReadProgramPage(ctx, f.Session, out.ProgramID, "", 20)
 		testutil.FailErr(t, "load mixed receipt", err)
@@ -141,4 +151,69 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 		}
 	}
 	t.Logf("program=%s observation=%s displayed=%q new_source_reads=%d", result.ProgramID, handle, result.Stdout, len(f.Delivered())-before)
+	checkStaleAndAmbiguousCitations(t, f, sessions, roots, handle, row)
+}
+
+// A receipt keeps attributing the bytes it displayed after the source moves
+// on, and an excerpt shared by two receipts is attributed by its full row.
+func checkStaleAndAmbiguousCitations(t *testing.T, f *programtest.Fixture, sessions *store.Repositories, roots evidence.CitationRoots, stale, staleRow string) {
+	t.Helper()
+	ctx := t.Context()
+	commit := func(sql string, status int) (string, string) {
+		t.Helper()
+		raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" "`+sql+`"`)
+		testutil.FailErr(t, "citation control command", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "citation control receipt", json.Unmarshal([]byte(raw), &out))
+		if out.Status != status || out.CompletedEffects != 0 {
+			t.Fatalf("citation control %q: %+v", sql, out)
+		}
+		page, err := f.Recorder.ReadProgramPage(ctx, f.Session, out.ProgramID, "", 20)
+		testutil.FailErr(t, "load control receipt", err)
+		id, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &page.Program, raw)
+		testutil.FailErr(t, "retain control receipt", err)
+		return id, strings.TrimSpace(out.Stdout)
+	}
+	source := filepath.Join(f.Dir, "source.go")
+	original, err := os.ReadFile(source)
+	testutil.FailErr(t, "read citation source", err)
+	testutil.FailErr(t, "move the cited definition", os.WriteFile(source, append([]byte("// moved\n"), original...), 0600))
+	current, currentRow := commit("SELECT name,path,line FROM definitions WHERE name='Caller'", 0)
+	testutil.FailErr(t, "restore citation source", os.WriteFile(source, original, 0600))
+	if currentRow == staleRow {
+		t.Fatalf("source change did not change the displayed row %q", currentRow)
+	}
+	first, firstRow := commit("SELECT 'shared-marker',1", 0)
+	second, secondRow := commit("SELECT 'shared-marker',2", 0)
+	ledger, err := sessions.Evidence.LoadLedger(ctx, f.Session)
+	testutil.FailErr(t, "reload delivered evidence", err)
+	for _, probe := range []struct {
+		id      string
+		excerpt string
+		match   bool
+	}{
+		{stale, staleRow, true},
+		{stale, currentRow, false},
+		{current, currentRow, true},
+		{current, staleRow, false},
+		{first, "shared-marker", true},
+		{second, "shared-marker", true},
+		{first, firstRow, true},
+		{first, secondRow, false},
+		{second, secondRow, true},
+		{second, firstRow, false},
+	} {
+		got := evidence.ResolveObservation(roots, ledger, probe.id, evidence.Triple{Excerpt: probe.excerpt})
+		if (got.Verdict == evidence.VerdictMatched) != probe.match || ledger.Handles[probe.id].SourceDelivery != nil {
+			t.Fatalf("wrong attribution %+v: %+v", probe, got)
+		}
+	}
+	if len(ledger.ByPath["source.go"]) != 0 {
+		t.Fatal("a command receipt minted source authority")
+	}
+	for _, id := range []string{stale, current} {
+		if got := evidence.ResolveObservation(roots, ledger, id, evidence.Triple{Path: "source.go", Line: 3, Excerpt: currentRow}); got.Verdict == evidence.VerdictMatched {
+			t.Fatalf("receipt %s conferred line authority: %+v", id, got)
+		}
+	}
 }

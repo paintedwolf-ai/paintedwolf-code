@@ -185,7 +185,9 @@ func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.
 	}
 }
 
-func runDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixture, catalog *extpacks.EffectiveCatalog, recovery string) {
+// installDatabaseRecoveryPlane delivers rejections through effective policy and
+// records the next steps resolved for either database stop code.
+func installDatabaseRecoveryPlane(t *testing.T, f *programtest.Fixture, catalog *extpacks.EffectiveCatalog) *[]oar.ResolvedSteps {
 	t.Helper()
 	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
@@ -202,14 +204,20 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixtu
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "hints", err)
 	f.Runtime.Executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)})
-	defer f.Runtime.Executor.Rejections.SetBlockPlane(nil)
-	var observed []oar.ResolvedSteps
+	t.Cleanup(func() { f.Runtime.Executor.Rejections.SetBlockPlane(nil) })
+	observed := new([]oar.ResolvedSteps)
 	oar.ActiveNextStepObservers.Store(t.Name(), oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
-		if r.ID == "COMMAND_DATABASE_STOPPED" {
-			observed = append(observed, steps)
+		if r.ID == DatabaseStoppedCode || r.ID == DatabaseStateUnverifiedCode {
+			*observed = append(*observed, steps)
 		}
 	}))
-	defer oar.ActiveNextStepObservers.Delete(t.Name())
+	t.Cleanup(func() { oar.ActiveNextStepObservers.Delete(t.Name()) })
+	return observed
+}
+
+func runDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixture, catalog *extpacks.EffectiveCatalog, recovery string) {
+	t.Helper()
+	observations := installDatabaseRecoveryPlane(t, f, catalog)
 	reach := promptstest.StockToolReach(t, "command").WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
 	columnWitness := "callee_id"
 	if recovery == "tables" {
@@ -233,20 +241,20 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixtu
 		if tc.revoke {
 			bound = reach.WithProgramTable(nil)
 		}
-		observed = nil
+		*observations = nil
 		raw, err := f.Call(t, toolreach.WithRequest(ctx, bound), tc.script)
 		testutil.FailErr(t, "settle failed query", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode disposition", json.Unmarshal([]byte(raw), &out))
-		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != "COMMAND_DATABASE_STOPPED" || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(observed) != 1 {
-			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", tc.script, out, out.Refusal, observed)
+		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != "COMMAND_DATABASE_STOPPED" || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
+			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", tc.script, out, out.Refusal, *observations)
 		}
 		// The effects sentence is chosen from these ledger facts, never from
 		// the stop cause; a refused read must carry its settled zero counts.
 		if out.Refusal.Details["program_effects_final"] != true || out.Refusal.Details["program_completed_effects"] != float64(0) || out.Refusal.Details["program_uncertain_effects"] != float64(0) {
 			t.Fatalf("%s: effect facts %v/%v/%v", tc.script, out.Refusal.Details["program_effects_final"], out.Refusal.Details["program_completed_effects"], out.Refusal.Details["program_uncertain_effects"])
 		}
-		steps := observed[0]
+		steps := (*observations)[0]
 		testutil.FailErr(t, "resolve action", steps.Err)
 		t.Logf("rejected %s stage=%v effects=%d calls=%v", tc.kind, out.Refusal.Details["database_statement"], out.CompletedEffects, steps.Calls)
 		if tc.witness == "" {

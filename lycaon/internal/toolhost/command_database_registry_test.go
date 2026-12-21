@@ -46,7 +46,6 @@ func TestComposedAskSQLRegistry(t *testing.T) { composedRegistry(t, false) }
 func composedRegistry(t *testing.T, python bool) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
-	t.Setenv(prompts.DatabaseTrialEnv, string(prompts.DatabaseWorked))
 	f := newComposedProgramFixture(t)
 	ctx := t.Context()
 	home := t.TempDir()
@@ -89,8 +88,8 @@ func composedRegistry(t *testing.T, python bool) {
 		tc.Source.AskMode = sess.Mode == api.SessionModeAsk
 		tc.Host.Databases = live.Host.Databases
 		latest = *tc
-		if (tc.Host.Databases == nil) != (os.Getenv(prompts.DatabaseTrialEnv) == string(prompts.DatabaseAbsent)) {
-			t.Fatal("database runtime did not honor the requested control")
+		if tc.Host.Databases == nil {
+			t.Fatal("database runtime missing")
 		}
 	}
 	if python {
@@ -123,7 +122,7 @@ func composedRegistry(t *testing.T, python bool) {
 		if err := initial.Guard(ctx, []string{root.Key}, func() error { t.Fatal("writer survived mode change"); return nil }); err == nil {
 			t.Fatal("accepted stale binding")
 		}
-		pythonRegistryProbe(t, f, service, tcService, sess)
+		pythonRegistryProbe(t, f, service, sess)
 		unchanged(t)
 		testutil.FailErr(t, "cleanup", folders.Remove("abcdefghij"))
 		return
@@ -212,47 +211,19 @@ func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure fu
 	if err := f.Boundary.AssertWriteScope(ctx, f.Dir, "source.go", "fixture"); err == nil {
 		t.Fatal("unrestricted project write in coordinator control")
 	}
-	for i, route := range []string{"ask", "agent", "readonly", "profile", "hidden", "absent", "undisclosed", "agent"} {
-		arm := prompts.DatabaseWorked
-		if route == "absent" || route == "undisclosed" {
-			arm = prompts.DatabaseDiscovery(route)
-		}
-		t.Setenv(prompts.DatabaseTrialEnv, string(arm))
-		current := configure(route, route == "readonly" || arm != prompts.DatabaseWorked)
-
-		rows, claim, example := j.render(t, ctx, current, engine, route, arm, &effective)
-		if example == "" {
+	for i, route := range []string{"ask", "agent", "readonly", "profile", "hidden", "agent"} {
+		current := configure(route, route == "readonly")
+		rows, claim, discovery := j.render(t, ctx, current, engine, route, &effective)
+		if discovery == "" {
 			continue
 		}
-		j.lastRows, j.lastExample = rows, example
-		j.executeRoute(t, ctx, current, rows, claim, example, route, i > 0)
-		if route == "ask" || route == "agent" {
-			t.Setenv(prompts.DatabaseTrialEnv, "")
-			_, binding, discovery := j.render(t, ctx, current, engine, route, prompts.DatabaseIndex, &effective)
-			out := callComposedProgram(t, f, discovery)
-			if !binding.Index || binding.Operand != claim.Operand || out.Status != 0 || out.CompletedEffects != 0 ||
-				!strings.Contains(out.Stdout, "definitions") || !strings.Contains(out.Stdout, "calls") {
-				t.Fatalf("%s: index discovery failed %+v %+v", route, binding, out)
-			}
-		}
-		if route == "ask" {
-			for _, variant := range []prompts.DatabaseDiscovery{prompts.DatabaseWithExample, prompts.DatabaseWithScope, prompts.DatabaseDirect} {
-				t.Setenv(prompts.DatabaseTrialEnv, string(variant))
-				_, binding, commandLine := j.render(t, ctx, current, engine, route, variant, &effective)
-				if !binding.Compact.Ranking || binding.Writable || binding.Operand != claim.Operand || commandLine != example {
-					t.Fatalf("unreachable compact example %s: %+v", variant, binding)
-				}
-				out := callComposedProgram(t, f, commandLine)
-				if out.Status != 0 || out.CompletedEffects != 0 || out.Stdout != "Callee|1\n" {
-					t.Fatalf("read-only example %s: %+v", variant, out)
-				}
-			}
-		}
+		j.lastRows, j.lastExample = rows, discovery
+		j.executeRoute(t, ctx, current, rows, claim, discovery, route, i > 0)
 	}
 	j.checkReadRevocation(t, ctx, &effective)
 }
 
-func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Session, engine *prompts.FileTemplateEngine, route string, arm prompts.DatabaseDiscovery, effective *sandbox.ToolProfile) ([]map[string]any, prompts.DatabaseClaim, string) {
+func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Session, engine *prompts.FileTemplateEngine, route string, effective *sandbox.ToolProfile) ([]map[string]any, prompts.DatabaseClaim, string) {
 	t.Helper()
 	service, f := j.service, j.f
 	offered := []string{"command", "python"}
@@ -279,15 +250,15 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 	testutil.FailErr(t, "projection", err)
 	projected := vars["workspace_roots"].([]map[string]any)
 	claim, shown := projected[0]["database"].(prompts.DatabaseClaim)
-	if shown != (route != "hidden" && arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed) || claim.Writable != (route == "agent") {
+	if shown != (route != "hidden") || claim.Index != shown || claim.Writable != (route == "agent") {
 		t.Fatalf("%s: wrong claims %#v", route, projected)
 	}
 	rendered, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 	testutil.FailErr(t, "render", err)
 	cold, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}).Render(ctx, "partials/workspace-roots.md", vars)
 	testutil.FailErr(t, "fresh render", err)
-	if claim.PythonHelp || claim.PythonOperand.Basename != "" || strings.Contains(rendered, "sqlite3.connect(") {
-		t.Fatal("workspace guest advertised without a verified runtime")
+	if strings.Contains(rendered, "sqlite3.connect(") {
+		t.Fatal("standing prompt carries a Python lesson")
 	}
 	if rendered != cold {
 		t.Fatalf("%s: stale renderer", route)
@@ -296,20 +267,9 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		if strings.Contains(rendered, "$db/") {
 			t.Fatal("operand reached hidden route")
 		}
-		if arm != prompts.DatabaseWorked {
-			raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" "select path from files"`)
-			var out command.ProgramOutcome
-			if err == nil {
-				testutil.FailErr(t, "control outcome", json.Unmarshal([]byte(raw), &out))
-			}
-			succeeded := err == nil && out.Status == 0
-			if succeeded != (arm == prompts.DatabaseUndisclosed) || succeeded && out.Stdout != "source.go\n" {
-				t.Fatalf("control %s wrong dispatch: %s (%v)", arm, raw, err)
-			}
-		}
 		return nil, prompts.DatabaseClaim{}, ""
 	}
-	if route == "ask" && arm == prompts.DatabaseWorked {
+	if route == "ask" {
 		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, reader, claim.Operand) })
 	}
 	var example string
@@ -321,7 +281,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 			example = segment
 		}
 	}
-	if !(claim.Example || claim.Index) || !strings.HasPrefix(example, "sqlite3 "+claim.Operand+" ") {
+	if !strings.HasPrefix(example, "sqlite3 "+claim.Operand+" ") {
 		t.Fatalf("missing executable example for %s", route)
 	}
 
@@ -335,7 +295,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	testutil.FailErr(t, "cache admission", err)
 	frame := service.DatabaseFrame(ctx, sess, "fixture")
 	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
-	if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Namespace != frame.Namespace() || candidate.Operand != claim.Operand || candidate.RootID != "root" {
+	if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Operand != claim.Operand || candidate.RootID != "root" {
 		t.Fatal("cue does not identify current root", candidate)
 	}
 	listed, err := frame.Visible(ctx)
@@ -358,7 +318,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		t.Helper()
 		actual := latest.Host.Databases
 		current, err := actual.Lookup(primary.Name)
-		if err != nil || current != primary || actual.Epoch() != candidate.RootGeneration || actual.Namespace() != candidate.Namespace {
+		if err != nil || current != primary || actual.Epoch() != candidate.RootGeneration || actual.Namespace() != frame.Namespace() {
 			t.Fatalf("binding drift on %s: %#v %v", route, current, err)
 		}
 	}
@@ -366,14 +326,20 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	cache, err := frame.SyntaxCache(retained)
 	testutil.FailErr(t, "cache", err)
 	before := cache.Stats()
-	raw, err := f.Call(t, ctx, example)
+	listing := callComposedProgram(t, f, example)
+	tables := strings.Fields(listing.Stdout)
+	if listing.Status != 0 || listing.CompletedEffects != 0 || !slices.Contains(tables, "definitions") || !slices.Contains(tables, "calls") {
+		t.Fatalf("%s: discovery failed %+v", route, listing)
+	}
+	t.Logf("discovery route=%s tables=%q", route, listing.Stdout)
+	raw, err := f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'SELECT callee, count(DISTINCT path) FROM calls GROUP BY callee_id, callee'")
 	if err != nil {
-		t.Fatalf("example %s: %v (%s)", route, err, raw)
+		t.Fatalf("graph read %s: %v (%s)", route, err, raw)
 	}
 	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode example", json.Unmarshal([]byte(raw), &outcome))
+	testutil.FailErr(t, "decode graph read", json.Unmarshal([]byte(raw), &outcome))
 	if outcome.Stdout != "Callee|1\n" || outcome.Status != 0 {
-		t.Fatalf("ranking %s: %+v", route, outcome)
+		t.Fatalf("graph read %s: %+v", route, outcome)
 	}
 	checkIdentity()
 	after := cache.Stats()
@@ -446,7 +412,7 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 	if proposed.Status != 0 || proposed.CompletedEffects != 1 {
 		t.Fatalf("request receipt %s", raw)
 	}
-	raw, err = f.Call(t, ctx, `sqlite3 "$db/peer.db" "SELECT state,reason,changed_files,(SELECT count(*) FROM howl.edit_hunks) FROM howl.edit_plans"`)
+	raw, err = f.Call(t, ctx, `sqlite3 "$db/peer.db" "SELECT state,reason,changed_files,(SELECT count(*) FROM catalog.edit_hunks) FROM catalog.edit_plans"`)
 	testutil.FailErr(t, "check scope", err)
 	var refusal command.ProgramOutcome
 	testutil.FailErr(t, "refusal evidence", json.Unmarshal([]byte(raw), &refusal))
@@ -516,7 +482,7 @@ func (j *databaseJourney) publication(t *testing.T, ctx context.Context, sess *a
 	if run("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Next' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Callee'").CompletedEffects == 0 {
 		t.Fatal("request lacked a receipt")
 	}
-	if got := run("SELECT state,(SELECT count(*) FROM howl.edit_hunks) FROM howl.edit_plans").Stdout; got != "ready|2\n" {
+	if got := run("SELECT state,(SELECT count(*) FROM catalog.edit_hunks) FROM catalog.edit_plans").Stdout; got != "ready|2\n" {
 		t.Fatal("unexpected intent", got)
 	}
 	source := filepath.Join(f.Dir, "source.go")

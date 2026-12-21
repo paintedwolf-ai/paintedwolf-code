@@ -143,7 +143,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
-		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
 	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
 }
@@ -207,6 +207,10 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 
 // AlreadyCommittedError prevents a delivery retry from replaying even a
 // prefix. Result.Commits contains the complete durable receipt sequence.
+// ErrOperationConflict reports that an operation_id was already committed with
+// a different request binding.
+var ErrOperationConflict = errors.New("operation identity conflict")
+
 type AlreadyCommittedError struct{ OperationID string }
 
 func (*AlreadyCommittedError) Error() string { return "operation already committed" }
@@ -238,7 +242,7 @@ func (s *session) checkDelivery(ctx context.Context) error {
 			c.AffectedKnown = true
 		}
 		if binding != s.store.in.Binding {
-			return fail(Stale, "operation identity conflict")
+			return classify(Stale, ErrOperationConflict)
 		}
 		inputs := c.InputGenerations()
 		if gen, ok := inputs[s.store.leases["main"].RootID]; !ok || gen != c.Generation-1 {

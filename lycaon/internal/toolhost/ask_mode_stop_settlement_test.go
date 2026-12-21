@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -18,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
+
+const operandInvalidCode = "COMMAND_OPERAND_INVALID"
 
 // toolRecordingGate collects the operations a program dispatched.
 type toolRecordingGate struct {
@@ -44,10 +47,11 @@ func (g *toolRecordingGate) take() []string {
 	return out
 }
 
-// Every approval, denial, refusal and early consumer exit in Ask mode ends
-// in one program outcome, never an error from the call, and leaves no child
-// execution unsettled. A stop inside a stream still stops the program; a
-// consumer closing a stream early does not.
+// Every approval, denial, host refusal and early consumer exit in Ask mode
+// ends in one program outcome, never an error from the call, and leaves no
+// child execution unsettled. A stop inside a stream still stops the program; a
+// consumer closing a stream early does not. The host refusal is the protected
+// session database operand, which the host refuses before any approval.
 func TestAskModeStopsSettleAsTypedOutcomes(t *testing.T) {
 	const repeats = 3
 	f := newComposedProgramFixture(t)
@@ -56,7 +60,17 @@ func TestAskModeStopsSettleAsTypedOutcomes(t *testing.T) {
 	defer store.Close()
 	gate := &toolRecordingGate{ApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources()), tools: map[string]bool{}}
 	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
-	f.Configure = func(tc *tools.ToolContext) { tc.Source.AskMode, tc.Source.ReadOnly = true, true }
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}}
+	private := filepath.Join(t.TempDir(), "private", "session")
+	testutil.FailErr(t, "database storage", os.MkdirAll(private, 0o700))
+	databases := workspace.NewDirectory(private, nil)
+	defer databases.Close()
+	frame, err := databases.Capture(t.Context(), reg, reg.Scope)
+	testutil.FailErr(t, "bind databases", err)
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Source.AskMode, tc.Source.ReadOnly = true, true
+		tc.Host.Databases = frame
+	}
 	testutil.FailErr(t, "seed input", os.WriteFile(filepath.Join(f.Dir, "in.txt"), []byte("b:2\na:1\nt:3\n"), 0o600))
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	testutil.FailErr(t, "seed outside file", os.WriteFile(outside, []byte("o\n"), 0o600))
@@ -112,6 +126,16 @@ func TestAskModeStopsSettleAsTypedOutcomes(t *testing.T) {
 					stopped(source, run(source))
 					counts["approval"]++
 				}
+				// A protected database operand is refused by the host.
+				for _, reader := range readers {
+					source := shape(producer, reader+` "$db/root.db"`)
+					out := run(source)
+					stopped(source, out)
+					if out.StopCode != operandInvalidCode || out.Refusal == nil || out.Refusal.Code != operandInvalidCode {
+						t.Errorf("%s: want the host refusal %s, got %+v", source, operandInvalidCode, out)
+					}
+					counts["host"]++
+				}
 				// Early exits close the stream and complete normally.
 				for _, consumer := range earlyExits {
 					source := shape(producer, consumer)
@@ -143,7 +167,7 @@ func TestAskModeStopsSettleAsTypedOutcomes(t *testing.T) {
 			}
 		}
 	}
-	if counts["approval"] == 0 || counts["early_exit"] == 0 || counts[string(settings.ApprovalEffectAsk)] == 0 || counts[string(settings.ApprovalEffectDeny)] == 0 {
+	if counts["approval"] == 0 || counts["host"] == 0 || counts["early_exit"] == 0 || counts[string(settings.ApprovalEffectAsk)] == 0 || counts[string(settings.ApprovalEffectDeny)] == 0 {
 		t.Fatalf("matrix lost a stop kind: %v", counts)
 	}
 	t.Logf("runs by stop kind: %v (repeats=%d)", counts, repeats)

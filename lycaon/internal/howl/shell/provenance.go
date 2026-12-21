@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type Source struct {
@@ -77,7 +78,7 @@ func (s *workspaceStore) objects(ctx context.Context, db, name string) (proof, e
 }
 
 func (s *workspaceStore) objectEvidence(ctx context.Context, db, name string, expand bool) (proof, error) {
-	if db == "howl" {
+	if db == schema.CatalogSchema {
 		return nil, nil
 	}
 	if !s.policy.Schemas[db] {
@@ -145,11 +146,11 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 		s.tracing.views[admit.Fold(name)] = used
 	}
 	for o := range plan.Reads {
-		if o.DB == "howl" {
+		if o.DB == schema.CatalogSchema {
 			return errors.New("catalog view denied")
 		}
 		for alias := range s.policy.Schemas {
-			if alias == "howl" || o.DB != "" && o.DB != alias {
+			if alias == schema.CatalogSchema || o.DB != "" && o.DB != alias {
 				continue
 			}
 			src, err := s.objectEvidence(ctx, alias, o.Name, false)
@@ -164,7 +165,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 
 func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error) {
 	deps := proof{}
-	s.unresolved = 0
+	s.unresolved, s.limited, s.unscoped = 0, 0, false
 	demands := map[string][]string{}
 	reads := maps.Clone(p.Reads)
 	for o := range p.Writes {
@@ -178,7 +179,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		s.store.tracing = &viewTrace{views: map[string]map[string]bool{}, graph: map[string]Source{}}
 	}
 	for o := range reads {
-		if !metadataOnly && (o.DB == "howl" || o.DB == "") && s.store.policy.Objects["howl."+o.Name].Kind == schema.Catalog {
+		if !metadataOnly && (o.DB == schema.CatalogSchema || o.DB == "") && s.store.policy.Objects[schema.CatalogSchema+"."+o.Name].Kind == schema.Catalog {
 			switch o.Name {
 			case "edit_plans", "edit_hunks":
 				plans = true
@@ -188,7 +189,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 				catalog = true
 			}
 		}
-		if o.DB == "howl" {
+		if o.DB == schema.CatalogSchema {
 			continue
 		}
 		if s.store.policy.Objects[o.Name].Kind == schema.Graph {
@@ -204,7 +205,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 			continue
 		}
 		for db := range s.store.policy.Schemas {
-			if db == "howl" || o.DB != "" && o.DB != db {
+			if db == schema.CatalogSchema || o.DB != "" && o.DB != db {
 				continue
 			}
 			src, err := s.store.objects(ctx, db, o.Name)
@@ -241,11 +242,20 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		if err != nil {
 			return nil, err
 		}
+		limited := int64(-1)
 		for _, name := range names {
 			cols := p.Reads[admit.Object{DB: alias, Name: name}]
 			why := evidence.Reason(data, name, cols, scope)
 			if name == "calls" && why != "" {
 				s.unresolved += evidence.Unresolved(data, scope)
+			}
+			// The relations of one alias share a load and its omissions.
+			if why != "" && limited < 0 {
+				limited = evidence.LimitedFiles(data, scope)
+				s.limited += limited
+			}
+			if why != "" && limited > 0 && !relation.PrefixLocal(name) {
+				s.unscoped = true
 			}
 			inputs := data.ID
 			if data.ContentDigest != "" && !s.store.policy.ReadOnly {
@@ -376,8 +386,8 @@ func (s *workspaceStore) retainViews() {
 	}
 	for name, relations := range s.tracing.views {
 		live := proof{}
-		for relation := range relations {
-			if src, ok := s.tracing.graph[relation]; ok {
+		for rel := range relations {
+			if src, ok := s.tracing.graph[rel]; ok {
 				live.add(src)
 			}
 		}

@@ -106,7 +106,7 @@ func TestMetadataParity(t *testing.T) {
 			}
 			if graph {
 				virtual++
-				actual = "CREATE VIRTUAL TABLE " + name + " USING howl_graph"
+				actual = "CREATE VIRTUAL TABLE " + name + " USING " + schema.GraphModule
 			}
 			fmt.Fprintf(&master, "%s|%s|%s|%s\n", kind, name, owner, actual)
 		}
@@ -122,7 +122,7 @@ func TestMetadataParity(t *testing.T) {
 		}
 	}
 	checkSchema("main")
-	checkSchema("howl")
+	checkSchema(schema.CatalogSchema)
 	for q, want := range map[string][]string{".tables": tables, ".indexes": indexes, ".schema": ddls, ".schema calls": {strings.TrimSpace(stockRows(t, c, "SELECT sql FROM sqlite_master WHERE name='calls'")) + ";"}, ".indexes custom": {"custom_n"}} {
 		raw := strings.TrimSuffix(managed(q), "\n")
 		var got []string

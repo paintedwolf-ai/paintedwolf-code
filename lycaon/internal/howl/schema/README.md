@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 995e90e384faac1c8567428465cd0e54cb7b1ce1496c81db504b97dda598a002
+DDL SHA-256 0d4a191460cdc2bc0b90a6b8d2c1cb03ac018b5cf00a2a01af8950c68f6a0c22
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -158,6 +158,8 @@ CREATE TABLE coverage(path TEXT NOT NULL, relation TEXT NOT NULL, complete INTEG
 CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
 ```
 
+When an incomplete read leaves files out at the resource limit, its diagnostic ends with `resource_limit_files=N`, the number of such files in the statement's scope. A statement filtered by `path LIKE 'dir/%'` analyzes only the files under dir.
+
 ## calls_by_target
 
 ```sql
@@ -269,31 +271,31 @@ CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT N
 CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL);
 ```
 
-## howl.investigations
+## catalog.investigations
 
 ```sql
 CREATE TABLE investigations(object_name TEXT NOT NULL PRIMARY KEY, object_type TEXT NOT NULL, generation INTEGER NOT NULL, observed_at TEXT, coverage TEXT NOT NULL, freshness TEXT NOT NULL);
 ```
 
-## howl.investigation_sources
+## catalog.investigation_sources
 
 ```sql
 CREATE TABLE investigation_sources(object_name TEXT NOT NULL, root_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, relation TEXT NOT NULL, coverage TEXT NOT NULL, reason TEXT, proof_digest TEXT NOT NULL, PRIMARY KEY(object_name,root_id,snapshot_id,relation));
 ```
 
-## howl.edit_capabilities
+## catalog.edit_capabilities
 
 ```sql
 CREATE TABLE edit_capabilities(lang TEXT NOT NULL, construct TEXT NOT NULL, operation TEXT NOT NULL, support TEXT NOT NULL, reason TEXT, PRIMARY KEY(lang,construct,operation));
 ```
 
-## howl.edit_plans
+## catalog.edit_plans
 
 ```sql
 CREATE TABLE edit_plans(plan_id TEXT NOT NULL PRIMARY KEY, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT);
 ```
 
-## howl.edit_hunks
+## catalog.edit_hunks
 
 ```sql
 CREATE TABLE edit_hunks(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, evidence_id TEXT, preview TEXT NOT NULL, PRIMARY KEY(plan_id,ordinal));

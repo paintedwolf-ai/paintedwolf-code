@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
-	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -34,7 +33,7 @@ func TestComposedPythonRegistry(t *testing.T) {
 	composedRegistry(t, true)
 }
 
-func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope.Service, builder *toolcontext.Service, sess *api.Session) {
+func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope.Service, sess *api.Session) {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
 	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
@@ -77,7 +76,6 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
-	svc.BindDatabasePython(py.WorkspaceAvailable, builder.DatabasePythonReady)
 	effects, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	profile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
@@ -101,7 +99,6 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		testutil.FailErr(t, "workspace prompt", err)
 		return text
 	}
-	prompt := func() string { return databasePythonHeader(t, renderPrompt()) }
 	execute := func(t *testing.T, args map[string]any) portablepython.ToolResponse {
 		t.Helper()
 		raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
@@ -114,30 +111,28 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		return out
 	}
 	run := func(args map[string]any) portablepython.ToolResponse { return execute(t, args) }
+	if blocks := databaseBlocks(t, renderPrompt())["python"]; len(blocks) != 0 {
+		t.Fatal("standing prompt carries a Python lesson")
+	}
+	// Package help is the only surface that teaches the managed connection.
+	// It names a target only while the project imports leave the route intact.
+	managedHelp := func() string {
+		help := run(map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
+		managed, ok := strings.CutPrefix(help.Stdout, ordinaryHelp.Stdout)
+		if !ok {
+			t.Fatal("workspace example replaced ordinary sqlite3 help")
+		}
+		return managed
+	}
+	prompt := func() string { return databasePythonHeader(t, managedHelp()) }
 	pointer := prompt()
 	if pointer == "" {
 		t.Fatal("no verified Python pointer")
 	}
-	lesson := databaseBlocks(t, renderPrompt())["python"]
-	if len(lesson) != 1 {
-		t.Fatal("expected one managed Python lesson")
-	}
-	demonstrated := run(map[string]any{"code": lesson[0]})
-	if demonstrated.Workspace.Rows != 1 || demonstrated.Workspace.Partial != 0 || demonstrated.Workspace.Refused != 0 || demonstrated.Stdout != "(1,)\n" {
-		t.Fatalf("standing example did not count exactly the fixture source: %+v", demonstrated)
-	}
 	t.Run("reference-guest", func(t *testing.T) {
 		verifyCallerGuest(t, reader, pointer, func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
 	})
-	help := run(map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
-	managed, ok := strings.CutPrefix(help.Stdout, ordinaryHelp.Stdout+"\n")
-	if !ok {
-		t.Fatal("workspace example replaced ordinary sqlite3 help")
-	}
-	blocks := databaseBlocks(t, managed)["python"]
-	if len(blocks) != 1 || databasePythonHeader(t, managed) != pointer {
-		t.Fatal("discovery named another target")
-	}
+	blocks := databaseBlocks(t, managedHelp())["python"]
 	run(map[string]any{"code": blocks[0]})
 	code := `import os, sqlite3
 from pathlib import Path
@@ -191,7 +186,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 		t.Fatal("renamed lookup missed source", renamed.Stdout)
 	}
 	profile.Tools["python"] = false
-	if prompt() != "" || strings.Contains(renderPrompt(), "`os.environ[") {
+	if strings.Contains(renderPrompt(), "`os.environ[") {
 		t.Fatal("revoked Python route remained visible")
 	}
 }

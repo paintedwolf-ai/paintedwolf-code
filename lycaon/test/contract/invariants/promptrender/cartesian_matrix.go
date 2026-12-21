@@ -33,6 +33,9 @@ type CartesianSummary struct {
 	// which counts the cells teaching each distinct program.
 	PythonCells    int
 	PythonPrograms map[PythonProgram]int
+	// TemporaryStorageClaims counts the cells rendering each distinct
+	// temporary-storage claim.
+	TemporaryStorageClaims map[TemporaryStorageClaim]int
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -78,6 +81,9 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.DatabaseCells += part.DatabaseCells
 	sum.DatabaseReuses += part.DatabaseReuses
 	sum.addPython(databasePython{part.PythonCells, part.PythonPrograms})
+	for claim, n := range part.TemporaryStorageClaims {
+		sum.addTemporaryStorageClaim(claim, n)
+	}
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }
@@ -432,7 +438,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	}
 	effectFlags := "prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool renders these lines " +
 		"and includes large-file-write-discipline only under profile_command_mutation"
-	for _, id := range []string{"shared/units/native-edit-tool@L5:C261:if", "shared/partials/large-file-write-discipline@L1:C64:if",
+	for _, id := range []string{"shared/units/native-edit-tool@L5:C305:if", "shared/partials/large-file-write-discipline@L1:C64:if",
 		"shared/partials/large-file-write-discipline@L2:C4:if", "shared/partials/large-file-write-discipline@L2:C207:if"} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, effectFlags)
 	}

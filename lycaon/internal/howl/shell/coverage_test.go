@@ -136,7 +136,7 @@ func TestPersistEmptyCoverage(t *testing.T) {
 		if verifyCallProof(t, read, tc.reason) != proof || h.loads != 0 {
 			t.Fatalf("lost receipt or refreshed source %+v loads=%d", read, h.loads)
 		}
-		invoke(t, h, "inspect-"+name, 0, tc.label+"|"+tc.reason+"|"+proof.Digest+"\n", "-readonly", mainPath, "SELECT coverage,reason,proof_digest FROM howl.investigation_sources WHERE relation='calls' AND object_name='"+name+"'")
+		invoke(t, h, "inspect-"+name, 0, tc.label+"|"+tc.reason+"|"+proof.Digest+"\n", "-readonly", mainPath, "SELECT coverage,reason,proof_digest FROM catalog.investigation_sources WHERE relation='calls' AND object_name='"+name+"'")
 	}
 	h.facts["coverage"][0][2] = int64(0)
 	h.facts["coverage"] = append(h.facts["coverage"], []any{"", "calls", int64(0), int64(0), nil})

@@ -42,66 +42,20 @@ func (f FolderBinding) Matches(row map[string]any, profile string, standing bool
 }
 
 // DatabaseCandidate is an input to final projection, never a permission.
-// Epoch, identity and route also partition the standing prompt cache.
+// Epoch and identity also partition the standing prompt cache.
 type DatabaseCandidate struct {
-	Discovery DatabaseDiscovery
 	FolderBinding
-	Python                       bool
-	Namespace, Operand, Basename string
-	RootGeneration               int64
-	Writable                     bool
-}
-
-// CompactHints selects parts of the same pack lesson. None of these
-// fields authorizes a program, exposes a variable or supplies prompt text.
-type CompactHints struct {
-	Callers, Schema, Coverage, Ranking, Scope bool
+	Operand        string
+	RootGeneration int64
+	Writable       bool
 }
 
 // DatabaseClaim is the only database fact exposed on a workspace row.
-// Operand and PythonOperand are already quoted for their respective runtimes.
+// Operand is already quoted for the command runtime. Index marks the
+// one row that carries the discovery command.
 type DatabaseClaim struct {
-	Operand, Namespace                     string
-	PythonOperand                          PythonDatabase
-	PythonHelp, Index                      bool
-	Writable, Purpose, Save, List, Example bool
-	Compact                                CompactHints
-}
-
-func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseClaim {
-	f := DatabaseClaim{Operand: c.Operand, Writable: writable && c.Writable}
-	if !first {
-		return f
-	}
-	switch c.Discovery {
-	case DatabaseAbsent, DatabaseUndisclosed, DatabaseNames:
-		return f
-	case DatabaseIndex:
-		f.Index = true
-	case DatabasePurpose:
-		f.Purpose = true
-	case DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseWithScope, DatabaseDirect:
-		f.Compact = CompactHints{
-			Callers:  c.Discovery != DatabaseNoPurpose,
-			Schema:   c.Discovery != DatabaseNoDiscovery && c.Discovery != DatabaseDirect,
-			Coverage: c.Discovery != DatabaseNoCoverage,
-			Ranking:  c.Discovery == DatabaseWithExample || c.Discovery == DatabaseWithScope || c.Discovery == DatabaseDirect,
-			Scope:    c.Discovery == DatabaseWithScope,
-		}
-	case DatabaseWorked:
-		f.Namespace = c.Namespace
-
-		if c.Python && c.Basename != "" && slices.Contains(reader.Offered(), "python") {
-			// Long encoded names are still available through targeted help.
-			if len(c.Operand) <= 24 {
-				f.PythonOperand = pythonDatabase(c.Namespace, c.Basename)
-			} else {
-				f.PythonHelp = true
-			}
-		}
-	}
-	f.Example = (f.Compact.Ranking || f.Namespace != "") && len(c.Operand) <= 44
-	return f
+	Operand         string
+	Index, Writable bool
 }
 
 // PythonDatabase carries independent string literals for an environment key and a path component.
@@ -124,8 +78,8 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 	return projectRoots(reader, rows, true)
 }
 
-// Changes repeat the current inventory and the default discovery command.
-// Experimental lessons are confined to the standing workspace block.
+// The standing block and change notices share one projection, so a
+// notice repeats the current inventory and the discovery command only.
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
@@ -135,9 +89,7 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 	out := make([]map[string]any, len(rows))
 	python := reader.Valid() && reader.host.PythonServices.Runtime && slices.Contains(reader.offered, "python") &&
 		toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "code")
-	first := -1
-	anyWrite := false
-	visibleDatabases := 0
+	first := true
 	for i, src := range rows {
 		row := maps.Clone(src)
 		out[i] = row
@@ -148,24 +100,12 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 			row["python_folder"] = strconv.Quote(folder.Variable)
 			python = false
 		}
-		if !visible || !ok || c.Discovery == DatabaseAbsent || c.Discovery == DatabaseUndisclosed || !c.Matches(row, reader.ProfileID(), standing) ||
-			c.RootGeneration != src["database_root_generation"] || c.Operand == "" || c.Namespace == "" {
+		if !visible || !ok || !c.Matches(row, reader.ProfileID(), standing) ||
+			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
 			continue
 		}
-		claim := c.claim(reader, writable, first < 0 && (standing || c.Discovery == DatabaseIndex))
-		row["database"] = claim
-		visibleDatabases++
-		if first < 0 {
-			first = i
-		}
-		anyWrite = anyWrite || claim.Writable
-	}
-	if first >= 0 {
-		f := out[first]["database"].(DatabaseClaim)
-		f.Save = f.Namespace != "" && anyWrite
-		// Listing sibling databases is useful only with multiple visible bindings.
-		f.List = f.Namespace != "" && visibleDatabases > 1 && reader.CanReachProgram("ls")
-		out[first]["database"] = f
+		row["database"] = DatabaseClaim{Operand: c.Operand, Index: first, Writable: writable && c.Writable}
+		first = false
 	}
 	return out
 }
@@ -226,10 +166,14 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	}
 }
 
+// databaseRowKeys are the workspace row keys that carry database inputs or
+// rendered claims. Each is recomputed for its recipient at delivery.
+var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database"}
+
 // ClearDatabaseClaims removes both cached inputs and rendered claims. A
 // delivery that cannot recompute its projection must not retain either.
 func ClearDatabaseClaims(row map[string]any) {
-	for _, key := range []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database"} {
+	for _, key := range databaseRowKeys {
 		delete(row, key)
 	}
 }

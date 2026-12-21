@@ -2,12 +2,14 @@ package toolhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/repomap"
@@ -17,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -57,7 +60,13 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		}
 		path, entry, err := projectpaths.DatabaseOperand(paths, opts.Operand)
 		if err != nil {
-			return command.NativePrepared{}, DatabaseStop(shell.Stale, err, shell.Result{})
+			// An operand that names no database in this view says nothing
+			// about any bound database.
+			kind := shell.Stale
+			if errors.Is(err, shell.ErrUnknownName) {
+				kind = shell.UnknownName
+			}
+			return command.NativePrepared{}, DatabaseStop(kind, err, shell.Result{})
 		}
 		frame := paths.ToolContext().Host.Databases
 		spec, _, err := commandprogram.ResolveCommand(request.Argv)
@@ -89,12 +98,14 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		}
 		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, Review: bound.Review("sqlite3"), CheckAdmission: check,
 			Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				fail := toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.NoEffect, StopCode: "COMMAND_DATABASE_STOPPED"}
+				fail := func(cause *toolrejection.ToolReject) (toolcontract.ProducerResult, error) {
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.NoEffect, StopCode: cause.Code}, cause
+				}
 				if tc.Host.Databases == nil || tc.Host.Databases.Namespace() != frame.Namespace() {
-					return fail, DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{})
+					return fail(DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{}))
 				}
 				if err := check(ctx); err != nil {
-					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
@@ -104,7 +115,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
-					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				output := &databaseOutput{sink: streams.Output}
 				identity := tc.Identity
@@ -115,7 +126,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
-					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				defer reviews.Close()
 				in.Previews = reviews
@@ -162,7 +173,12 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 							if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
 								return "", ""
 							}
-							return "@" + frame.Namespace() + "/" + entry.Name, relation
+							// The standing prompt spells the database with this same word.
+							operand, _, _ := frame.Operand(entry.RootID(), entry.Label)
+							if operand == "" {
+								return "", ""
+							}
+							return operand, relation
 						}
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
@@ -170,12 +186,27 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return outcome, cause
 				}
 				if result.Partial() {
+					meaning, renderErr := incompleteMeaning(ctx, result)
+					if renderErr != nil {
+						return outcome, renderErr
+					}
 					// Do not relay diagnostic text from saved or revoked inputs.
-					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.UnresolvedNote(result.UnresolvedCalls))
+					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), meaning)
 				}
+				noteLimitedFiles(tc.Effects.DatabaseLimits, result)
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// incompleteMeaning renders the pack's explanation of the typed status 3
+// fields. Diagnostic text from saved or revoked inputs is never relayed.
+func incompleteMeaning(ctx context.Context, result shell.Result) (string, error) {
+	return guidance.RenderGuidance(ctx, "enrich/sqlite3-incomplete", map[string]any{
+		"incomplete_evidence": result.IncompleteEvidence,
+		"truncated_output":    result.OutputTruncated,
+		"unresolved_calls":    result.UnresolvedCalls,
+	})
 }
 
 // databaseBroker is shared by managed command and Portable Python. It never

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -151,7 +152,7 @@ func DatabaseOperand(p *ProgramPaths, operand string) (string, workspace.Entry, 
 	path, managed := DatabasePath(p, operand)
 	tc := p.ToolContext()
 	if !managed || filepath.Dir(path) != DatabaseDir(tc) {
-		return "", workspace.Entry{}, workspace.ErrUnavailable
+		return "", workspace.Entry{}, shell.ErrUnknownName
 	}
 	e, err := tc.Host.Databases.Lookup(filepath.Base(path))
 	if err != nil {

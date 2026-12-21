@@ -77,6 +77,9 @@ func (u *unit) receiver(i int) (int, int) {
 		}
 		return r, u.memberName(i, r)
 	}
+	if u.invokesReceiver(i) {
+		return -1, -1
+	}
 	if r := u.field(i, "object", "receiver", "invocant"); r >= 0 {
 		return r, u.field(i, "name", "method")
 	}
@@ -87,7 +90,8 @@ func (u *unit) receiver(i int) (int, int) {
 	for j >= 0 && u.nodes[j].Kind == "expression" && u.first[j] > 0 && u.next[u.first[j]] == 0 {
 		j = u.first[j]
 	}
-	if j < 0 || !has(form.members, u.nodes[j].Kind) || u.first[j] == 0 {
+	// A member node with nothing after its receiver invokes the receiver.
+	if j < 0 || !has(form.members, u.nodes[j].Kind) || u.first[j] == 0 || u.next[u.first[j]] == 0 {
 		return -1, -1
 	}
 	r := u.first[j]
@@ -188,10 +192,43 @@ func (d *document) dynamicReceiver(i, r int) bool {
 	}
 }
 
+// invokesReceiver reports a call of its receiver's value, such as Ruby's
+// f().(): a receiver followed directly by the arguments, naming no member.
+func (u *unit) invokesReceiver(i int) bool {
+	r := u.field(i, "object", "receiver", "invocant")
+	return r >= 0 && u.field(i, "name", "method") < 0 && u.next[r] > 0 && u.nodes[u.next[r]].Field == "arguments"
+}
+
 // receiverOf returns the receiver of a member node.
 func (u *unit) receiverOf(j int) (int, int) {
 	if u.first[j] == 0 {
 		return -1, -1
 	}
 	return u.first[j], u.memberName(j, u.first[j])
+}
+
+// Expressions that produce a callee value at run time: a parenthesized or
+// dereferenced expression, an element, an expansion or an optional chain.
+const computedKinds = "parenthesized_expression pointer_expression bracket_index_expression indexing_expression subset subset2 optional_chain simple_expansion expansion command_substitution"
+
+// computed reports a callee whose value its own syntax produces at run time:
+// a call result, a variable, a function literal, an expression of
+// computedKinds or elementKinds, or a member access with nothing after its
+// receiver.
+func (u *unit) computed(j int) bool {
+	if j < 0 {
+		return false
+	}
+	form, provider := memberSyntax[u.file.Lang], providers[u.file.Lang]
+	// Nodes are in preorder, so the callee's subtree follows it contiguously.
+	for k := j; k == j || k < len(u.nodes) && u.nodes[k].Parent >= j; k++ {
+		kind := u.nodes[k].Kind
+		if has(computedKinds+" "+elementKinds+" "+form.variables, kind) || provider.call(kind) || provider.function(kind) {
+			return true
+		}
+		if has(form.members, kind) && (u.first[k] == 0 || u.next[u.first[k]] == 0) {
+			return true
+		}
+	}
+	return false
 }

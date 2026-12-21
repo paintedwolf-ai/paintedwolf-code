@@ -92,14 +92,14 @@ var ErrGeneration = errors.New("graph generation changed")
 // is dropped and the statement analyzed again with the image's room already
 // held, so the files that fit are kept and the rest are omitted with
 // resource_limit. Only when no room remains is every input omitted.
-func (m *Module) shed(s *scope, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
+func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
 	limited, ok := s.source.(relation.LimitedSource)
 	if !ok {
 		return relation.Snapshot{}, nil, graph.ErrLimit
 	}
 	if limited.Trim() {
 		m.work.Trimmed++
-		snapshot, release, err := m.within(s, limited, names, loaded)
+		snapshot, release, err := m.within(s, limited, load, names, loaded)
 		if !errors.Is(err, graph.ErrLimit) {
 			return snapshot, release, err
 		}
@@ -121,7 +121,7 @@ func (m *Module) shed(s *scope, names []string, loaded relation.Snapshot) (relat
 // its omission rows, so a narrower answer can need a larger image; the room
 // then grows to that need and the statement is analyzed again, a bounded
 // number of times.
-func (m *Module) within(s *scope, limited relation.LimitedSource, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
+func (m *Module) within(s *scope, limited relation.LimitedSource, load loader, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
 	room, err := m.imageCost(m.statement, loaded)
 	for range maxNarrowing {
 		if err != nil {
@@ -131,7 +131,7 @@ func (m *Module) within(s *scope, limited relation.LimitedSource, names []string
 		if err != nil {
 			return relation.Snapshot{}, nil, err
 		}
-		snapshot, err := s.source.Load(m.statement, names)
+		snapshot, err := load(m.statement, names)
 		if err == nil && snapshot.ID != loaded.ID {
 			err = ErrGeneration
 		}
@@ -153,6 +153,9 @@ func (m *Module) within(s *scope, limited relation.LimitedSource, names []string
 	}
 	return relation.Snapshot{}, nil, graph.ErrLimit
 }
+
+// loader answers one statement's demand, scoped as its predicates allow.
+type loader func(ctx context.Context, names []string) (relation.Snapshot, error)
 
 // maxNarrowing bounds the analyses one statement repeats while narrowing.
 const maxNarrowing = 4

@@ -7,10 +7,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
 var (
@@ -155,15 +156,22 @@ func (f *Frame) Lookup(name string) (Entry, error) {
 		return f.records, nil
 	}
 	for _, e := range f.entries {
-		if strings.EqualFold(e.Name, name) {
+		if Name(e.Name).Matches(name) {
 			if e.root.Frozen {
 				return Entry{}, ErrBusy
 			}
 			return e, nil
 		}
 	}
-	return Entry{}, ErrUnavailable
+	return Entry{}, shell.ErrUnknownName
 }
+
+// Name is a database entry name. Entry names are unique without regard to
+// case, and every route resolves a name that way.
+type Name string
+
+// Matches reports whether other names this database.
+func (n Name) Matches(other string) bool { return strings.EqualFold(string(n), other) }
 
 // Guard validates all inputs, including historical dependencies not explicitly
 // opened on this connection. An unrelated attach or reorder cannot cancel work.
