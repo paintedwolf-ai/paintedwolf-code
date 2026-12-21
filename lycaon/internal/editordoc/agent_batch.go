@@ -247,7 +247,7 @@ func (b agentBatchPlanner) publishAgentAcceptance(ctx context.Context, item *age
 	}
 	saved, err := s.finishMutation(ctx, item.project, d, item.mutation)
 	if err == nil {
-		result.Document, result.Saved, result.CommittedRevision = saved, true, saved.Revision
+		result.Document, result.Saved = saved, true
 		return result
 	}
 	current, getErr := s.store.Get(ctx, d.ID)

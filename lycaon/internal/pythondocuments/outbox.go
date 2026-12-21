@@ -66,10 +66,18 @@ func (r OperationRecord) VerifyMatch(want OperationRecord) error {
 	return nil
 }
 
+func marshalCanonicalJSON(v any) []byte {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("marshal canonical operation key: %v", err))
+	}
+	return raw
+}
+
 // CanonicalTargetKey returns an unambiguous JSON key including namespace, root,
 // branch, document ID, and relative path.
 func CanonicalTargetKey(t pythonruntime.CanonicalTarget) string {
-	raw, _ := json.Marshal(struct {
+	raw := marshalCanonicalJSON(struct {
 		NS     string `json:"ns"`
 		Root   string `json:"root"`
 		Branch string `json:"branch,omitempty"`
@@ -96,7 +104,7 @@ func OperationIdentity(execID, op string, target pythonruntime.CanonicalTarget, 
 	if source != nil {
 		srcKey = CanonicalTargetKey(*source)
 	}
-	raw, _ := json.Marshal(struct {
+	raw := marshalCanonicalJSON(struct {
 		Exec   string `json:"exec"`
 		Op     string `json:"op"`
 		Target string `json:"target"`
@@ -117,7 +125,7 @@ func StepOperationID(parentOpID, step string) string {
 	if parentOpID == "" {
 		return ""
 	}
-	raw, _ := json.Marshal(struct {
+	raw := marshalCanonicalJSON(struct {
 		Parent string `json:"parent"`
 		Step   string `json:"step"`
 	}{
@@ -129,7 +137,7 @@ func StepOperationID(parentOpID, step string) string {
 
 // WriteInputDigest returns a canonical SHA-256 digest of a PublishWriteRequest.
 func WriteInputDigest(req PublishWriteRequest) string {
-	raw, _ := json.Marshal(struct {
+	raw := marshalCanonicalJSON(struct {
 		Op     string      `json:"op"`
 		Target string      `json:"target"`
 		Base   string      `json:"base"`
@@ -149,7 +157,7 @@ func WriteInputDigest(req PublishWriteRequest) string {
 
 // DeleteInputDigest returns a canonical SHA-256 digest of a PublishDeleteRequest.
 func DeleteInputDigest(req PublishDeleteRequest) string {
-	raw, _ := json.Marshal(struct {
+	raw := marshalCanonicalJSON(struct {
 		Op     string `json:"op"`
 		Target string `json:"target"`
 		Base   string `json:"base"`
@@ -165,7 +173,7 @@ func DeleteInputDigest(req PublishDeleteRequest) string {
 
 // MoveInputDigest returns a canonical SHA-256 digest of a PublishMoveRequest.
 func MoveInputDigest(req PublishMoveRequest) string {
-	raw, _ := json.Marshal(struct {
+	raw := marshalCanonicalJSON(struct {
 		Op      string      `json:"op"`
 		Source  string      `json:"source"`
 		SrcBase string      `json:"src_base"`
@@ -189,7 +197,7 @@ func MoveInputDigest(req PublishMoveRequest) string {
 
 // MkdirInputDigest returns a canonical SHA-256 digest of a PublishMkdirRequest.
 func MkdirInputDigest(req PublishMkdirRequest) string {
-	raw, _ := json.Marshal(struct {
+	raw := marshalCanonicalJSON(struct {
 		Op     string      `json:"op"`
 		Target string      `json:"target"`
 		Base   string      `json:"base"`
