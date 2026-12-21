@@ -80,7 +80,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 				continue
 			}
 			text := d.unit.raw(i)
-			caseInsensitive := namePolicies[d.unit.file.Lang].caseInsensitive
+			caseInsensitive := d.provider.names == nameCaseInsensitive
 			if text == req.NewName || caseInsensitive && (strings.EqualFold(text, req.NewName) || text != b.name && strings.EqualFold(text, b.name)) {
 				return false
 			}

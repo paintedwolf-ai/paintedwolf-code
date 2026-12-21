@@ -2,6 +2,7 @@ package graph
 
 import (
 	"cmp"
+	"go/build/constraint"
 	"slices"
 	"strings"
 	"unicode"
@@ -68,13 +69,17 @@ func (u *unit) goDocumentationComment(c CommentSpan) bool {
 	if !strings.HasPrefix(raw, "//") {
 		return false
 	}
-	// Go compiler and tool directives (//go:build, //line, //export, //nolint,
-	// //+build) and unknown compact forms have no space after //.
+	// Go build constraints (//go:build and legacy // +build with space or tab).
+	if (constraint.IsGoBuild(raw) || constraint.IsPlusBuild(raw)) && u.beforeFirstNode(c) {
+		return false
+	}
+	// Go compiler and tool directives (//go:embed, //line, //export, //nolint)
+	// and unknown compact forms have no space after //.
 	if len(raw) > 2 && raw[2] != ' ' && raw[2] != '\t' {
 		return false
 	}
 	body := strings.TrimSpace(raw[2:])
-	if (body == "+build" || strings.HasPrefix(body, "+build ")) && u.beforeFirstNode(c) {
+	if isStructuredDirectiveToken(body) {
 		return false
 	}
 	if c.Column == 1 && u.beforeFirstNode(c) && isGoGeneratedDirective(raw) {
@@ -85,6 +90,34 @@ func (u *unit) goDocumentationComment(c CommentSpan) bool {
 	}
 	if u.attachedToCgoImport(c) || u.inGoExampleFunc(c) {
 		return false
+	}
+	return true
+}
+
+// isStructuredDirectiveToken matches compact tool:directive tokens (an ASCII
+// identifier immediately followed by ':' and a non-whitespace character, e.g.
+// "custom:directive" or "nolint:all") without rejecting ordinary prose like
+// "Note: explain the value." where whitespace follows the colon.
+func isStructuredDirectiveToken(body string) bool {
+	if body == "" {
+		return false
+	}
+	colon := strings.IndexByte(body, ':')
+	if colon <= 0 || colon+1 >= len(body) {
+		return false
+	}
+	if body[colon+1] == ' ' || body[colon+1] == '\t' {
+		return false
+	}
+	first := body[0]
+	if !(first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z') {
+		return false
+	}
+	for i := 1; i < colon; i++ {
+		b := body[i]
+		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-' || b == '.') {
+			return false
+		}
 	}
 	return true
 }
@@ -199,6 +232,9 @@ func (u *unit) pythonDocumentationComment(c CommentSpan) bool {
 		return false
 	}
 	body := strings.TrimSpace(strings.TrimLeft(raw, "#"))
+	if isStructuredDirectiveToken(body) {
+		return false
+	}
 	return !isPythonSemanticComment(body)
 }
 

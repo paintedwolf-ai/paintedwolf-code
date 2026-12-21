@@ -1,6 +1,27 @@
 package graph
 
-import "strings"
+import (
+	"go/token"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+type namePolicy uint8
+
+const (
+	nameUnsupported namePolicy = iota
+	nameSyntaxOnly
+	nameCaseInsensitive
+	nameGo
+	nameLeadingUnderscore
+	nameJava
+	nameC
+	nameFirstCase
+	nameOCaml
+	nameElixir
+	nameXML
+)
 
 type editKind int
 
@@ -30,11 +51,37 @@ func (d descriptor) edit(op string) (editKind, string, string) {
 }
 
 func (d *document) preserveName(original, next string) bool {
-	policy, ok := namePolicies[d.unit.file.Lang]
-	if !ok {
+	if !identifier(next) || original == next {
 		return false
 	}
-	return policy.allows(original, next)
+	origFirst, _ := utf8.DecodeRuneInString(original)
+	nextFirst, _ := utf8.DecodeRuneInString(next)
+	switch d.provider.names {
+	case nameUnsupported:
+		return false
+	case nameSyntaxOnly:
+		return true
+	case nameCaseInsensitive:
+		return !strings.EqualFold(original, next)
+	case nameGo:
+		return !token.IsKeyword(next) && next != "_" && next != "init" && token.IsExported(original) == token.IsExported(next)
+	case nameLeadingUnderscore:
+		return strings.HasPrefix(original, "_") == strings.HasPrefix(next, "_")
+	case nameJava:
+		return next != "_"
+	case nameC:
+		return unicode.IsLetter(nextFirst)
+	case nameFirstCase:
+		return unicode.IsUpper(origFirst) == unicode.IsUpper(nextFirst)
+	case nameOCaml:
+		return !unicode.IsUpper(nextFirst)
+	case nameElixir:
+		return strings.HasPrefix(original, "_") == strings.HasPrefix(next, "_") && unicode.IsUpper(origFirst) == unicode.IsUpper(nextFirst)
+	case nameXML:
+		return !strings.HasPrefix(strings.ToLower(next), "xml")
+	default:
+		return false
+	}
 }
 
 func (u *unit) hasGeneratorDirective() bool {
