@@ -229,9 +229,13 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		}
 	}
 
-	// 3. Ready catalog with COLD captures: production svc.Prepare bounds foreground
-	// parsing (<=8 files within 25 ms), returns a truthful partial result, and
-	// automatically kicks off shared background StartPreparation (no test warming!).
+	// 3. Ready catalog with COLD captures: clear any capture entries or background
+	// preparation started during step 1 if the async catalog walk finished early,
+	// then verify production svc.Prepare bounds foreground parsing (<=8 files
+	// within 25 ms), returns a truthful partial result, and automatically kicks
+	// off shared background StartPreparation (no test warming!).
+	svc.ClearSession(sess.ID)
+	cat.Captures.InvalidateScope(sess.ProjectID)
 	writeIn.TurnID = "turn-2"
 	writeIn.Observation.InvocationID = "inv-write-2"
 	readyColdStart := time.Now()
