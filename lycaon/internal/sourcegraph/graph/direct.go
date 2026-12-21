@@ -183,6 +183,50 @@ func (u *unit) directLeaf(i int) bool {
 
 func (u *unit) directImportLeaf(i int) bool {
 	switch u.file.Lang {
+	case "dart":
+		if imp := u.ancestor(i, "import_specification"); imp > 0 {
+			for c := u.first[imp]; c != 0; c = u.next[c] {
+				if u.nodes[c].Kind == "combinator" && strings.HasPrefix(u.raw(c), "show") {
+					return true
+				}
+			}
+		}
+	case "clojure":
+		for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+			if u.nodes[p].Kind == "list_lit" && u.first[p] != 0 && u.raw(u.first[p]) == "ns" {
+				return strings.Contains(u.raw(p), ":refer [") || !strings.Contains(u.raw(p), ":require")
+			}
+		}
+	case "elixir":
+		for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+			if u.nodes[p].Kind == "call" && u.first[p] != 0 && u.raw(u.first[p]) == "import" {
+				return strings.Contains(u.raw(p), "only:")
+			}
+		}
+	case "java":
+		if u.ancestor(i, "package_declaration") > 0 {
+			return true
+		}
+		if imp := u.ancestor(i, "import_declaration"); imp > 0 {
+			raw := strings.TrimSpace(u.raw(imp))
+			return strings.HasPrefix(raw, "import static ") && !strings.Contains(raw, "*")
+		}
+	case "kotlin":
+		if u.ancestor(i, "package_header") > 0 {
+			return true
+		}
+		if imp := u.ancestor(i, "import_header"); imp > 0 {
+			raw := strings.TrimSpace(u.raw(imp))
+			return !strings.Contains(raw, "*") && !strings.Contains(raw, " as ")
+		}
+	case "php":
+		if u.ancestor(i, "namespace_definition") > 0 {
+			return true
+		}
+		if imp := u.ancestor(i, "namespace_use_declaration"); imp > 0 {
+			raw := strings.TrimSpace(u.raw(imp))
+			return strings.HasPrefix(raw, "use function ") && !strings.Contains(raw, " as ")
+		}
 	case "scala":
 		if u.ancestor(i, "package_clause") > 0 {
 			return true

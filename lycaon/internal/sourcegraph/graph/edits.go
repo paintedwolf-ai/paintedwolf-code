@@ -80,6 +80,13 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 				return false
 			}
 			if text != b.name {
+				if d.unit.file.Lang == "elixir" && text == b.name+":" && d.importsDefinition(i, b) {
+					n := d.unit.nodes[i]
+					if len(q.hunks) >= 4096 || d.unit.generated() || n.End <= n.Start+1 {
+						return false
+					}
+					q.hunks = append(q.hunks, relation.Hunk{Path: d.unit.file.Path, EvidenceID: d.ids[i], Original: b.name, Replacement: req.NewName, Digest: d.unit.file.Digest, Start: n.Start, End: n.End - 1})
+				}
 				continue
 			}
 			key := location{d.unit.file.Path, i}

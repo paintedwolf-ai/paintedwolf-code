@@ -307,7 +307,7 @@ func (d *document) formImport(i int) {
 					continue
 				}
 				for _, name := range d.unit.children(v) {
-					d.bind(name, module, d.unit.name(name), d.unit.name(name))
+					bindNamed(d, name, name, module, d.unit.name(name), d.unit.name(name))
 				}
 			}
 		}
@@ -318,8 +318,9 @@ func (d *document) formImport(i int) {
 		if d.unit.raw(d.unit.first[i]) == "import" {
 			mod, pairs := d.unit.elixirOnly(i)
 			for _, p := range pairs {
-				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(d.unit.field(p, "key"))), ":")
-				d.bind(p, mod, name, name)
+				keyNode := d.unit.field(p, "key")
+				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(keyNode)), ":")
+				bindNamed(d, p, keyNode, mod, name, name)
 			}
 			return
 		}

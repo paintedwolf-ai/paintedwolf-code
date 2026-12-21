@@ -158,7 +158,7 @@ func loadLanguageImport(d *document, i int) bool {
 		case d.unit.nodes[c].Kind == "combinator" && strings.HasPrefix(d.unit.raw(c), "show"):
 			// show names the only members the import binds.
 			for _, n := range d.unit.children(c) {
-				d.bind(n, module, d.unit.name(n), d.unit.name(n))
+				bindNamed(d, n, n, module, d.unit.name(n), d.unit.name(n))
 			}
 		default:
 			d.gap(i, "imports", "unsupported_import")
@@ -212,7 +212,7 @@ func loadLanguageImport(d *document, i int) bool {
 		if alias == "" {
 			alias = full[split+1:]
 		}
-		d.bind(i, full[:split], full[split+1:], alias)
+		bindNamed(d, i, lastNamedLeaf(d.unit, i, full[split+1:]), full[:split], full[split+1:], alias)
 	default:
 		return false
 	}

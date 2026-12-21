@@ -130,13 +130,18 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 }
 
 // diagnostics columns are (reason, stage, relation, lang, path, line, col, id, detail).
+// Every catalogued import form must add zero file-wide import gaps beyond any
+// pre-existing provider-level partial_provider gap on calls for that file.
 func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot) {
 	t.Helper()
-	lexical := slices.Contains([]string{"c", "cairo", "go", "javascript", "python", "rust", "typescript"}, m.Lang)
+	callsPartial := map[any]bool{}
 	for _, row := range r.Tables["diagnostics"] {
-		reason, _ := row[0].(string)
-		rel, _ := row[2].(string)
-		if rel == "imports" && lexical && reason == "partial_provider" {
+		if row[0] == "partial_provider" && row[2] == "calls" {
+			callsPartial[row[4]] = true
+		}
+	}
+	for _, row := range r.Tables["diagnostics"] {
+		if row[0] == "partial_provider" && row[2] == "imports" && !callsPartial[row[4]] {
 			t.Errorf("%s/%s: file-wide import gap emitted: %v", m.Lang, m.Form, row)
 		}
 	}
@@ -295,6 +300,65 @@ func TestRustAndCairoLexicalModulePaths(t *testing.T) {
 				"src/sub/mod.cairo": "use super::super::b::f;\nfn g() -> felt252 { f() }\n",
 			},
 		},
+		{
+			name: "rust/inline-mod-in-src-lib-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+			files: workspace{
+				"src/lib.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
+				"src/b.rs":     "pub fn f() -> i32 { 1 }\n",
+				"b.rs":         "pub fn f() -> i32 { 2 }\n",
+				"src/lib/b.rs": "pub fn f() -> i32 { 3 }\n",
+			},
+		},
+		{
+			name: "rust/inline-mod-in-src-main-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+			files: workspace{
+				"src/main.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
+				"src/b.rs":      "pub fn f() -> i32 { 1 }\n",
+				"b.rs":          "pub fn f() -> i32 { 2 }\n",
+				"src/main/b.rs": "pub fn f() -> i32 { 3 }\n",
+			},
+		},
+		{
+			name: "rust/inline-mod-in-root-lib-rs", lang: "rust", targetPath: "b.rs", expectResolved: true,
+			files: workspace{
+				"lib.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
+				"b.rs":     "pub fn f() -> i32 { 1 }\n",
+				"lib/b.rs": "pub fn f() -> i32 { 2 }\n",
+			},
+		},
+		{
+			name: "rust/inline-mod-in-src-lib-cannot-escape", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
+			files: workspace{
+				"src/lib.rs": "mod b;\nmod inner { use super::super::b::f; fn g() -> i32 { f() } }\n",
+				"src/b.rs":   "pub fn f() -> i32 { 1 }\n",
+				"b.rs":       "pub fn f() -> i32 { 2 }\n",
+			},
+		},
+		{
+			name: "rust/top-level-super-in-src-lib-rejected", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
+			files: workspace{
+				"src/lib.rs": "use super::b::f;\nfn g() -> i32 { f() }\n",
+				"src/b.rs":   "pub fn f() -> i32 { 1 }\n",
+				"b.rs":       "pub fn f() -> i32 { 2 }\n",
+			},
+		},
+		{
+			name: "cairo/inline-mod-in-src-lib-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
+			files: workspace{
+				"src/lib.cairo":   "mod b;\nmod inner { use super::b::f; fn g() -> felt252 { f() } }\n",
+				"src/b.cairo":     "pub fn f() -> felt252 { 1 }\n",
+				"b.cairo":         "pub fn f() -> felt252 { 2 }\n",
+				"src/lib/b.cairo": "pub fn f() -> felt252 { 3 }\n",
+			},
+		},
+		{
+			name: "cairo/inline-mod-in-src-lib-cannot-escape", lang: "cairo", targetPath: "src/b.cairo", expectResolved: false,
+			files: workspace{
+				"src/lib.cairo": "mod b;\nmod inner { use super::super::b::f; fn g() -> felt252 { f() } }\n",
+				"src/b.cairo":   "pub fn f() -> felt252 { 1 }\n",
+				"b.cairo":       "pub fn f() -> felt252 { 2 }\n",
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -329,17 +393,42 @@ func TestRustAndCairoLexicalModulePaths(t *testing.T) {
 		})
 	}
 
-	// Renaming src/b.rs::f through crate:: and super:: must edit only src/b.rs
-	// and src/sub/mod.rs, never a same-named decoy outside the crate root.
-	for _, useStmt := range []string{"use super::b::f;", "use crate::b::f;"} {
-		t.Run("rust/rename-preserves-decoy/"+useStmt, func(t *testing.T) {
-			w := workspace{
+	// Renaming src/b.rs::f through crate:: and super:: (from both src/sub/mod.rs
+	// and an inline module in src/lib.rs) must edit only src/b.rs and the caller,
+	// never a same-named decoy outside the crate root.
+	for _, rc := range []struct {
+		name  string
+		files workspace
+	}{
+		{
+			name: "rust/rename-preserves-decoy/super-mod-rs",
+			files: workspace{
 				"src/lib.rs":     "mod b;\nmod sub;\n",
 				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
 				"other/b.rs":     "pub fn keep() -> i32 { 2 }\n",
-				"src/sub/mod.rs": useStmt + "\nfn g() -> i32 { f() }\n",
-			}
-			src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
+				"src/sub/mod.rs": "use super::b::f;\nfn g() -> i32 { f() }\n",
+			},
+		},
+		{
+			name: "rust/rename-preserves-decoy/crate-mod-rs",
+			files: workspace{
+				"src/lib.rs":     "mod b;\nmod sub;\n",
+				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+				"other/b.rs":     "pub fn keep() -> i32 { 2 }\n",
+				"src/sub/mod.rs": "use crate::b::f;\nfn g() -> i32 { f() }\n",
+			},
+		},
+		{
+			name: "rust/rename-preserves-decoy/inline-src-lib-rs",
+			files: workspace{
+				"src/lib.rs": "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
+				"src/b.rs":   "pub fn f() -> i32 { 1 }\n",
+				"other/b.rs": "pub fn keep() -> i32 { 2 }\n",
+			},
+		},
+	} {
+		t.Run(rc.name, func(t *testing.T) {
+			src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), rc.files, New(), nil)
 			defer src.Close()
 			facts, err := src.Load(t.Context(), []string{"calls", "imports"})
 			testutil.FailErr(t, "load", err)
@@ -375,10 +464,45 @@ type namedRenameFixture struct {
 }
 
 func TestRenameThroughResolvedNamedImports(t *testing.T) {
-	// Every language in the catalog whose named-import form is bound by this
-	// change must appear here, including Cairo (which refuses rename due to
-	// visibility_recovery). No language may be silently omitted.
+	// Required rename coverage is derived directly from grammar.ImportForms:
+	// every catalogued named-import form that binds must have a fixture here.
 	fixtures := map[string]namedRenameFixture{
+		"javascript": {
+			provider: "lib/b.js", providerText: "export function f() { return 1 }\n",
+			caller: "lib/m.js", callerText: "import { f } from './b.js';\nexport function g() { return f() }\nexport function keep() { return 2 }\n",
+		},
+		"typescript": {
+			provider: "lib/b.ts", providerText: "export function f(): number { return 1 }\n",
+			caller: "lib/m.ts", callerText: "import { f } from './b.js';\nexport function g(): number { return f() }\nexport function keep(): number { return 2 }\n",
+		},
+		"python": {
+			provider: "b.py", providerText: "def f():\n    return 1\n",
+			caller: "m.py", callerText: "from b import f\ndef g():\n    return f()\ndef keep():\n    return 2\n",
+		},
+		"dart": {
+			provider: "b.dart", providerText: "int f() => 1;\n",
+			caller: "m.dart", callerText: "import 'b.dart' show f;\nint g() => f();\nint keep() => 2;\n",
+		},
+		"clojure": {
+			provider: "b.clj", providerText: "(ns b)\n(defn f [] 1)\n",
+			caller: "m.clj", callerText: "(ns m (:require [b :refer [f]]))\n(defn g [] (f))\n(defn keep [] 2)\n",
+		},
+		"elixir": {
+			provider: "b.ex", providerText: "defmodule B do\n  def f(), do: 1\nend\n",
+			caller: "m.ex", callerText: "defmodule M do\n  import B, only: [f: 0]\n  def g(), do: f()\n  def keep(), do: 2\nend\n",
+		},
+		"java": {
+			provider: "pkg/B.java", providerText: "package pkg; public class B { public static int f() { return 1; } }\n",
+			caller: "M.java", callerText: "import static pkg.B.f; class M { static int g() { return f(); } static int keep() { return 2; } }\n",
+		},
+		"kotlin": {
+			provider: "pkg/B.kt", providerText: "package pkg\nfun f() = 1\n",
+			caller: "M.kt", callerText: "import pkg.f\nfun g() = f()\nfun keep() = 2\n",
+		},
+		"php": {
+			provider: "b.php", providerText: "<?php namespace B; function f(){return 1;}\n",
+			caller: "m.php", callerText: "<?php namespace M; use function B\\f; function g(){return f();} function keep(){return 2;}\n",
+		},
 		"scala": {
 			provider: "pkg/B.scala", providerText: "package pkg\nobject B { def f() = 1 }\n",
 			caller: "M.scala", callerText: "import pkg.B.{f}\nobject M { def g() = f()\n def keep() = 2 }\n",
@@ -430,29 +554,32 @@ func TestRenameThroughResolvedNamedImports(t *testing.T) {
 			caller: "m.rs", callerText: "use crate::b::f;\nfn g() -> i32 { f() }\nfn keep() -> i32 { 2 }\n",
 		},
 		"cairo": {
+			// The pinned Cairo grammar does not parse `pub` natively, so any
+			// exported Cairo function requires RecoveredPublic -> visibility_recovery,
+			// which Preview must refuse as incomplete_source.
 			provider: "b.cairo", providerText: "pub fn f() -> felt252 { 1 }\n",
 			caller: "m.cairo", callerText: "use super::b::f;\nfn g() -> felt252 { f() }\nfn keep() -> felt252 { 2 }\n",
 			cairoRecovery: true,
 		},
 	}
 
-	// Drive the loop from the single import catalog.
-	seen := map[string]bool{}
+	// Drive required coverage directly from the single import catalog.
+	boundCount := 0
 	for _, m := range grammar.ImportForms {
-		if m.Form != "named" {
+		if m.Form != "named" || !importBinds(t, m) {
 			continue
 		}
+		boundCount++
 		tc, ok := fixtures[m.Lang]
 		if !ok {
-			continue
+			t.Fatalf("missing rename fixture for catalog-bound named import %s", m.Lang)
 		}
-		seen[m.Lang] = true
 		t.Run(m.Lang, func(t *testing.T) {
 			verifyNamedImportRename(t, tc)
 		})
 	}
-	if len(seen) != len(fixtures) {
-		t.Fatalf("catalog missed rename fixtures: seen=%v want=%d", seen, len(fixtures))
+	if boundCount == 0 {
+		t.Fatal("no catalog-bound named imports found")
 	}
 
 	// Verify aliased named imports rewrite definition and import name while

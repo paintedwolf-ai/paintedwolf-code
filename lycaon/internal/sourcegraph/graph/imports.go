@@ -77,7 +77,7 @@ func (d *document) loadImport(i int) {
 		if len(parts) > 3 && parts[len(parts)-2] == "as" {
 			alias = parts[len(parts)-1]
 		}
-		d.bind(i, name[:k], name[k+1:], alias)
+		bindNamed(d, i, lastNamedLeaf(d.unit, i, name[k+1:]), name[:k], name[k+1:], alias)
 	}
 }
 
@@ -111,7 +111,11 @@ func (d *document) webImport(i int) {
 			d.mask(j, alias)
 			continue
 		}
-		d.bind(j, name, symbol, alias)
+		nameNode := -1
+		if symbol != "" {
+			nameNode = lastNamedLeaf(d.unit, j, symbol)
+		}
+		bindNamed(d, j, nameNode, name, symbol, alias)
 	}
 }
 
@@ -312,6 +316,30 @@ func rustCrateRoot(d *document) []string {
 	return nil
 }
 
+func lastNamedLeaf(u *unit, root int, want string) int {
+	if want == "" {
+		return -1
+	}
+	if u.first[root] == 0 && u.raw(root) == want {
+		return root
+	}
+	found := -1
+	for j := root + 1; j < len(u.nodes) && u.nodes[j].Start < u.nodes[root].End; j++ {
+		if u.first[j] == 0 && u.raw(j) == want {
+			found = j
+		}
+	}
+	return found
+}
+
+func isCrateEntry(f File) bool {
+	base := path.Base(f.Path)
+	if f.Lang == "rust" {
+		return base == "lib.rs" || base == "main.rs"
+	}
+	return f.Lang == "cairo" && base == "lib.cairo"
+}
+
 func rustModulePath(d *document, i int, raw string) []string {
 	segs := strings.Split(raw, "::")
 	if len(segs) == 0 {
@@ -328,9 +356,11 @@ func rustModulePath(d *document, i int, raw string) []string {
 	for up < len(segs) && segs[up] == "super" {
 		up++
 	}
-	cur := strings.Split(d.module, ".")
-	if d.module == "" {
-		cur = nil
+	var cur []string
+	if isCrateEntry(d.unit.file) {
+		cur = slices.Clone(root)
+	} else if d.module != "" {
+		cur = strings.Split(d.module, ".")
 	}
 	var mods []string
 	for owner := d.owner[i]; owner != 0; owner = d.owner[owner] {
