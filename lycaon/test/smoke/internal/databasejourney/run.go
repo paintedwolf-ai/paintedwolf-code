@@ -93,11 +93,14 @@ type managedSidecar struct {
 // this reaches surviving descendants even after leader exit or when external
 // incarnation observation fails.
 func signalOwnedGroupIgnoreDone(proc *os.Process, sig syscall.Signal) error {
-	err := osprocess.SignalOwnedChildGroup(proc, sig)
+	if proc == nil || proc.Pid <= 0 {
+		return nil
+	}
+	err := syscall.Kill(-proc.Pid, sig) //nolint:forbidigo // Direct unreaped Setpgid child; POSIX forbids PID/PGID reuse before Wait.
 	if err == nil || errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone) {
 		return nil
 	}
-	if proc != nil && errors.Is(err, syscall.EPERM) && groupHasNoLiveMembers(proc.Pid) {
+	if errors.Is(err, syscall.EPERM) && groupHasNoLiveMembers(proc.Pid) {
 		return nil
 	}
 	return err

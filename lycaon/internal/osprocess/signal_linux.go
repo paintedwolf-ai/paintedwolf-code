@@ -3,7 +3,6 @@
 package osprocess
 
 import (
-	"os"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -46,15 +45,4 @@ func SignalGroup(leader Incarnation, sig syscall.Signal) error {
 		return syscall.ESRCH
 	}
 	return syscall.Kill(-leader.PID, sig)
-}
-
-// SignalOwnedChildGroup delivers sig to the process group led by proc. The
-// caller must own proc as an unreaped direct child started with Setpgid: true,
-// so POSIX guarantees its PID and PGID cannot be reused before Wait reaps it
-// even when external incarnation observation fails.
-func SignalOwnedChildGroup(proc *os.Process, sig syscall.Signal) error {
-	if proc == nil || proc.Pid <= 0 {
-		return syscall.ESRCH
-	}
-	return syscall.Kill(-proc.Pid, sig)
 }
