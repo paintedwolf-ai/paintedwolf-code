@@ -5,25 +5,110 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 )
 
-// ValidateInventoryCoverage enforces exact set parity against the pinned
-// upstream inventories and proves every flag, action (including aliases),
-// option, and DSL term is exercised in its parsed position.
+const (
+	// Independently pinned SHA-256 digests over the canonical identity and
+	// argument-consumption grammar of the frozen upstream inventories
+	// (junegunn/fzf@v0.73.1 and universal-ctags/ctags@v6.2.0 readtags).
+	pinnedFzfInventoryGrammarSHA256      = "a9d65f5345302ad1b4b0335723bd9c118a88f6b7a4df31f5ed77dce2cc87ef35"
+	pinnedReadtagsInventoryGrammarSHA256 = "8ac775e257b88f6267fabf49e7281ceaf245259bf5438edd339250161b0816da"
+
+	pinnedFzfFlagCount              = 198
+	pinnedFzfActionCount            = 168
+	pinnedFzfActionSpellingCount    = 176
+	pinnedReadtagsOptionCount       = 20
+	pinnedReadtagsFilterDSLCount    = 56
+	pinnedReadtagsSorterDSLCount    = 81
+	pinnedReadtagsFormatterDSLCount = 57
+)
+
+// FzfInventoryGrammarSHA256 computes the canonical SHA-256 digest of the fzf
+// inventory's upstream identity, flag spellings + arg_kind grammar, action
+// spellings + takes_arg shape, and host-policy difference IDs.
+func FzfInventoryGrammarSHA256(inv FzfInventory) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "fzf|%s|%s|%s\n", inv.UpstreamVersion, inv.UpstreamCommit, inv.ModuleChecksum)
+	flags := append([]CompatibilityFlagEntry(nil), inv.Flags...)
+	sort.Slice(flags, func(i, j int) bool { return flags[i].Canonical < flags[j].Canonical })
+	for _, f := range flags {
+		sps := append([]string(nil), f.Spellings...)
+		sort.Strings(sps)
+		_, _ = fmt.Fprintf(h, "flag|%s|%s|%s\n", f.Canonical, strings.Join(sps, ","), f.ArgKind)
+	}
+	actions := append([]CompatibilityFlagEntry(nil), inv.Actions...)
+	sort.Slice(actions, func(i, j int) bool { return actions[i].Canonical < actions[j].Canonical })
+	for _, a := range actions {
+		sps := append([]string(nil), a.Spellings...)
+		sort.Strings(sps)
+		_, _ = fmt.Fprintf(h, "action|%s|%s|%t\n", a.Canonical, strings.Join(sps, ","), a.TakesArg)
+	}
+	policies := append([]HostPolicyDifference(nil), inv.HostPolicyDifferences...)
+	sort.Slice(policies, func(i, j int) bool { return policies[i].ID < policies[j].ID })
+	for _, p := range policies {
+		_, _ = fmt.Fprintf(h, "policy|%s\n", p.ID)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// ReadtagsInventoryGrammarSHA256 computes the canonical SHA-256 digest of the
+// readtags inventory's upstream identity, option spellings + arity grammar,
+// and DSL term sets.
+func ReadtagsInventoryGrammarSHA256(inv ReadtagsInventory) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "readtags|%s|%s\n", inv.UpstreamVersion, inv.UpstreamCommit)
+	opts := append([]CompatibilityFlagEntry(nil), inv.Options...)
+	sort.Slice(opts, func(i, j int) bool { return opts[i].Canonical < opts[j].Canonical })
+	for _, o := range opts {
+		sps := append([]string(nil), o.Spellings...)
+		sort.Strings(sps)
+		_, _ = fmt.Fprintf(h, "opt|%s|%s|%d\n", o.Canonical, strings.Join(sps, ","), o.Arity)
+	}
+	kinds := make([]string, 0, len(inv.DSLTerms))
+	for k := range inv.DSLTerms {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	for _, kind := range kinds {
+		terms := append([]ReadtagsDSLTerm(nil), inv.DSLTerms[kind]...)
+		sort.Slice(terms, func(i, j int) bool { return terms[i].Term < terms[j].Term })
+		for _, d := range terms {
+			_, _ = fmt.Fprintf(h, "dsl|%s|%s\n", kind, d.Term)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// ValidateInventoryCoverage enforces exact set parity and pinned grammar
+// completeness against the upstream inventories and proves every flag, action
+// (including aliases), option, and DSL term is exercised in its parsed position.
 func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles UpstreamOracleSuite, matrix AcceptanceMatrix) error {
 	authFzf, err := LoadFzfInventory()
 	if err != nil {
 		return fmt.Errorf("load authoritative fzf inventory: %w", err)
 	}
+	if got := FzfInventoryGrammarSHA256(authFzf); got != pinnedFzfInventoryGrammarSHA256 {
+		return fmt.Errorf("authoritative fzf inventory grammar digest mismatch: got %s, want %s", got, pinnedFzfInventoryGrammarSHA256)
+	}
 	authRT, err := LoadReadtagsInventory()
 	if err != nil {
 		return fmt.Errorf("load authoritative readtags inventory: %w", err)
 	}
+	if got := ReadtagsInventoryGrammarSHA256(authRT); got != pinnedReadtagsInventoryGrammarSHA256 {
+		return fmt.Errorf("authoritative readtags inventory grammar digest mismatch: got %s, want %s", got, pinnedReadtagsInventoryGrammarSHA256)
+	}
 	if err := checkFzfInventoryParity(fzf, authFzf); err != nil {
 		return err
 	}
+	if got := FzfInventoryGrammarSHA256(fzf); got != pinnedFzfInventoryGrammarSHA256 {
+		return fmt.Errorf("fzf inventory grammar digest mismatch: got %s, want %s", got, pinnedFzfInventoryGrammarSHA256)
+	}
 	if err := checkReadtagsInventoryParity(rt, authRT); err != nil {
 		return err
+	}
+	if got := ReadtagsInventoryGrammarSHA256(rt); got != pinnedReadtagsInventoryGrammarSHA256 {
+		return fmt.Errorf("readtags inventory grammar digest mismatch: got %s, want %s", got, pinnedReadtagsInventoryGrammarSHA256)
 	}
 
 	knownFixtures := make(map[string]struct{}, len(oracles.Oracles)+len(matrix.HostFixtures)+len(matrix.AuthorityFixtures))
@@ -233,6 +318,12 @@ func checkReadtagsInventoryParity(got, want ReadtagsInventory) error {
 }
 
 func validateFzfCoverage(fzf FzfInventory, oracles UpstreamOracleSuite, oracleByID map[string]UpstreamOracleCase, authByID map[string]AuthorityFixtureEntry) error {
+	argKinds := make(map[string]string, len(fzf.Flags)*2)
+	for _, f := range fzf.Flags {
+		for _, sp := range f.Spellings {
+			argKinds[sp] = f.ArgKind
+		}
+	}
 	for _, f := range fzf.Flags {
 		o, ok := oracleByID[f.FixtureID]
 		if !ok {
@@ -241,7 +332,10 @@ func validateFzfCoverage(fzf FzfInventory, oracles UpstreamOracleSuite, oracleBy
 		if o.Command != "fzf" {
 			return fmt.Errorf("fzf:%s oracle %s command is %q, want fzf", f.Canonical, o.ID, o.Command)
 		}
-		parsedOpts, _ := parseFzfArgv(o.Argv)
+		parsedOpts, _, err := parseFzfArgv(o.Argv, argKinds)
+		if err != nil {
+			return fmt.Errorf("fzf:%s oracle %s argv %v: %w", f.Canonical, o.ID, o.Argv, err)
+		}
 		matched := false
 		for _, sp := range f.Spellings {
 			if _, ok := parsedOpts[sp]; ok {
@@ -264,7 +358,10 @@ func validateFzfCoverage(fzf FzfInventory, oracles UpstreamOracleSuite, oracleBy
 		if o.ExerciseKind != "parse_only" {
 			return fmt.Errorf("fzf-action:%s oracle %s must be labeled exercise_kind=parse_only, got %q", act.Canonical, o.ID, o.ExerciseKind)
 		}
-		_, binds := parseFzfArgv(o.Argv)
+		_, binds, err := parseFzfArgv(o.Argv, argKinds)
+		if err != nil {
+			return fmt.Errorf("fzf-action:%s oracle %s argv %v: %w", act.Canonical, o.ID, o.Argv, err)
+		}
 		parsedActions := parseFzfBindActions(binds)
 		for _, sp := range act.Spellings {
 			hasArg, ok := parsedActions[sp]
@@ -324,7 +421,10 @@ func validateReadtagsCoverage(rt ReadtagsInventory, oracleByID map[string]Upstre
 		if o.Command != "readtags" {
 			return fmt.Errorf("readtags:%s oracle %s command is %q, want readtags", opt.Canonical, o.ID, o.Command)
 		}
-		parsedOpts, _ := parseReadtagsArgv(o.Argv, rtArity)
+		parsedOpts, _, err := parseReadtagsArgv(o.Argv, rtArity)
+		if err != nil {
+			return fmt.Errorf("readtags:%s oracle %s argv %v: %w", opt.Canonical, o.ID, o.Argv, err)
+		}
 		matched := false
 		for _, sp := range opt.Spellings {
 			if _, ok := parsedOpts[sp]; ok {
@@ -345,7 +445,10 @@ func validateReadtagsCoverage(rt ReadtagsInventory, oracleByID map[string]Upstre
 			if o.Command != "readtags" {
 				return fmt.Errorf("readtags-dsl:%s:%s oracle %s command is %q, want readtags", kind, term.Term, o.ID, o.Command)
 			}
-			_, exprsByKind := parseReadtagsArgv(o.Argv, rtArity)
+			_, exprsByKind, err := parseReadtagsArgv(o.Argv, rtArity)
+			if err != nil {
+				return fmt.Errorf("readtags-dsl:%s:%s oracle %s argv %v: %w", kind, term.Term, o.ID, o.Argv, err)
+			}
 			exprs := exprsByKind[kind]
 			if len(exprs) == 0 {
 				return fmt.Errorf("readtags-dsl:%s:%s oracle %s argv %v has no %s expression option", kind, term.Term, o.ID, o.Argv, kind)
