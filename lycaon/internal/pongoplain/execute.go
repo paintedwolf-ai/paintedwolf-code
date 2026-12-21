@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 
@@ -33,12 +34,11 @@ type executionState struct {
 	// unobserved marks a render no reader receives; it records nothing.
 	unobserved     bool
 	scopedRecorder *BranchRecorder
-	// emitted records sealed hostsyntax.Encoded values actually formatted into
-	// output while ObserveOutput is active.
-	emitted []hostsyntax.Encoded
+	// provActive marks the provenance observer pass; emitted records sealed
+	// hostsyntax.Encoded values actually emitted by {{ expr }} / firstof.
+	provActive bool
+	emitted    []hostsyntax.Encoded
 }
-
-type emittedValuesKey struct{}
 
 // ObservingOutput reports whether a render on ctx has an active output observer.
 func ObservingOutput(ctx context.Context) bool {
@@ -49,47 +49,6 @@ func ObservingOutput(ctx context.Context) bool {
 		}
 	}
 	return rec != nil && rec.ObserveOutput != nil
-}
-
-// WithEmittedValues attaches sealed hostsyntax.Encoded values that were already
-// emitted into composed text carried by ctx (for example, OAR rejection copy
-// formatted into reject/_reject) without placing unused audit keys into the
-// template context.
-func WithEmittedValues(ctx context.Context, values ...hostsyntax.Encoded) context.Context {
-	if ctx == nil || len(values) == 0 {
-		return ctx
-	}
-	var merged []hostsyntax.Encoded
-	if prev, ok := ctx.Value(emittedValuesKey{}).([]hostsyntax.Encoded); ok && len(prev) > 0 {
-		merged = make([]hostsyntax.Encoded, 0, len(prev)+len(values))
-		merged = append(merged, prev...)
-		merged = append(merged, values...)
-	} else {
-		merged = append([]hostsyntax.Encoded(nil), values...)
-	}
-	return context.WithValue(ctx, emittedValuesKey{}, merged)
-}
-
-func emittedValuesFromContext(ctx context.Context) []hostsyntax.Encoded {
-	if ctx == nil {
-		return nil
-	}
-	values, _ := ctx.Value(emittedValuesKey{}).([]hostsyntax.Encoded)
-	return values
-}
-
-// emittedEncoded wraps a non-empty hostsyntax.Encoded value only while an
-// output observer is active, recording provenance when pongo2 formats the value
-// into output rather than when the value merely enters context.
-type emittedEncoded struct {
-	encoded hostsyntax.Encoded
-	text    string
-	state   *executionState
-}
-
-func (v emittedEncoded) String() string {
-	v.state.emitted = append(v.state.emitted, v.encoded)
-	return v.text
 }
 
 // recorder is the active branch recorder for a render that a reader receives,
@@ -180,11 +139,8 @@ func executeWithHook(
 			state.scopedRecorder, rec = scoped, scoped
 		}
 	}
-	var observer *executionState
-	if rec != nil && rec.ObserveOutput != nil {
-		observer = state
-	}
-	normalized, normErr := normalizeContext(values, observer)
+	collectProv := rec != nil && rec.ObserveOutput != nil
+	normalized, provMap, hasProv, normErr := normalizeContext(values, collectProv)
 	if normErr != nil {
 		return "", normErr
 	}
@@ -213,9 +169,20 @@ func executeWithHook(
 	out = writer.buf.String()
 	if rec != nil && rec.ObserveOutput != nil {
 		name, _ := templateName(tpl)
-		emitted := state.emitted
-		if carried := emittedValuesFromContext(ctx); len(carried) > 0 {
-			emitted = append(emitted, carried...)
+		var emitted []hostsyntax.Encoded
+		if hasProv {
+			if obsTpl, obsErr := observerTemplateFor(tpl); obsErr == nil && obsTpl != nil {
+				obsState := &executionState{ctx: ctx, unobserved: true, provActive: true}
+				obsCtx := make(pongo2.Context, len(normalized)+2)
+				for k, v := range normalized {
+					obsCtx[k] = v
+				}
+				obsCtx[execStateKey] = obsState
+				obsCtx[provScopeKey] = &provScope{bindings: provMap}
+				if obsExecErr := obsTpl.ExecuteWriterUnbuffered(obsCtx, io.Discard); obsExecErr == nil {
+					emitted = obsState.emitted
+				}
+			}
 		}
 		rec.ObserveOutput(name, out, emitted)
 	}
@@ -235,10 +202,11 @@ func ExecuteDetachedUnobserved(tpl *pongo2.Template, values map[string]any) (str
 }
 
 type contextBudget struct {
-	nodes    int
-	bytes    int
-	seen     map[visit]bool
-	observer *executionState
+	nodes       int
+	bytes       int
+	seen        map[visit]bool
+	collectProv bool
+	hasProv     bool
 }
 
 type visit struct {
@@ -246,38 +214,42 @@ type visit struct {
 	ptr uintptr
 }
 
-func normalizeContext(values map[string]any, observer *executionState) (map[string]any, error) {
+func normalizeContext(values map[string]any, collectProv bool) (map[string]any, map[string]any, bool, error) {
 	if values == nil {
-		return map[string]any{}, nil
+		return map[string]any{}, nil, false, nil
 	}
-	b := &contextBudget{seen: make(map[visit]bool), observer: observer}
-	v, err := b.normalize(reflect.ValueOf(values), 0)
+	b := &contextBudget{seen: make(map[visit]bool), collectProv: collectProv}
+	v, prov, err := b.normalize(reflect.ValueOf(values), 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	return v.Interface().(map[string]any), nil
+	var provMap map[string]any
+	if pm, ok := prov.(map[string]any); ok {
+		provMap = pm
+	}
+	return v.Interface().(map[string]any), provMap, b.hasProv, nil
 }
 
-func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, error) {
+func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, any, error) {
 	if depth > MaxContextDepth {
-		return reflect.Value{}, fmt.Errorf("%w: nesting exceeds %d", ErrContextLimit, MaxContextDepth)
+		return reflect.Value{}, nil, fmt.Errorf("%w: nesting exceeds %d", ErrContextLimit, MaxContextDepth)
 	}
 	b.nodes++
 	if b.nodes > MaxContextNodes {
-		return reflect.Value{}, fmt.Errorf("%w: more than %d values", ErrContextLimit, MaxContextNodes)
+		return reflect.Value{}, nil, fmt.Errorf("%w: more than %d values", ErrContextLimit, MaxContextNodes)
 	}
 	if !v.IsValid() {
-		return reflect.ValueOf(nil), nil
+		return reflect.ValueOf(nil), nil, nil
 	}
 	var visits []visit
 	for v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer {
 		if v.IsNil() {
-			return reflect.ValueOf(nil), nil
+			return reflect.ValueOf(nil), nil, nil
 		}
 		if v.Kind() == reflect.Pointer {
 			key := visit{typ: v.Type(), ptr: v.Pointer()}
 			if b.seen[key] {
-				return reflect.Value{}, fmt.Errorf("%w: cyclic pointer graph", ErrContextLimit)
+				return reflect.Value{}, nil, fmt.Errorf("%w: cyclic pointer graph", ErrContextLimit)
 			}
 			b.seen[key] = true
 			visits = append(visits, key)
@@ -291,39 +263,43 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, er
 	}()
 
 	if v.CanInterface() {
-		if encoded, ok := v.Interface().(hostsyntax.Encoded); ok {
-			text := encoded.String()
-			if b.observer != nil && text != "" {
-				b.nodes++
-				if b.nodes > MaxContextNodes {
-					return reflect.Value{}, fmt.Errorf("%w: more than %d values", ErrContextLimit, MaxContextNodes)
-				}
-				if err := b.addBytes(len(text)); err != nil {
-					return reflect.Value{}, err
-				}
-				return reflect.ValueOf(emittedEncoded{
-					encoded: encoded,
-					text:    text,
-					state:   b.observer,
-				}), nil
+		switch typed := v.Interface().(type) {
+		case hostsyntax.Encoded:
+			val, _, err := b.normalize(reflect.ValueOf(typed.String()), depth)
+			if err != nil {
+				return reflect.Value{}, nil, err
 			}
-			return b.normalize(reflect.ValueOf(text), depth)
+			if b.collectProv {
+				b.hasProv = true
+				return val, provLeaf{values: []hostsyntax.Encoded{typed}}, nil
+			}
+			return val, nil, nil
+		case Composed:
+			val, _, err := b.normalize(reflect.ValueOf(typed.text), depth)
+			if err != nil {
+				return reflect.Value{}, nil, err
+			}
+			if b.collectProv && len(typed.values) > 0 {
+				b.hasProv = true
+				return val, provLeaf{values: typed.values}, nil
+			}
+			return val, nil, nil
 		}
 	}
 	switch v.Kind() {
 	case reflect.Bool:
-		return reflect.ValueOf(v.Bool()), nil
+		return reflect.ValueOf(v.Bool()), nil, nil
 	case reflect.String:
 		if err := b.addBytes(v.Len()); err != nil {
-			return reflect.Value{}, err
+			return reflect.Value{}, nil, err
 		}
-		return reflect.ValueOf(v.String()), nil
+		return reflect.ValueOf(v.String()), nil, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return reflect.ValueOf(v.Int()), nil
+		return reflect.ValueOf(v.Int()), nil, nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint32, reflect.Uint64, reflect.Uint16, reflect.Uintptr:
-		return reflect.ValueOf(v.Uint()), nil
+		return reflect.ValueOf(v.Uint()), nil, nil
 	case reflect.Float32, reflect.Float64:
-		return reflect.ValueOf(v.Float()), nil
+		return reflect.ValueOf(v.Float()), nil, nil
 	case reflect.Map:
 		return b.normalizeMap(v, depth)
 	case reflect.Slice, reflect.Array:
@@ -331,38 +307,45 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, er
 	case reflect.Struct:
 		return b.normalizeStruct(v, depth)
 	default:
-		return reflect.Value{}, fmt.Errorf("%w: unsupported value type %s", ErrContextLimit, v.Type())
+		return reflect.Value{}, nil, fmt.Errorf("%w: unsupported value type %s", ErrContextLimit, v.Type())
 	}
 }
 
-func (b *contextBudget) normalizeMap(v reflect.Value, depth int) (reflect.Value, error) {
+func (b *contextBudget) normalizeMap(v reflect.Value, depth int) (reflect.Value, any, error) {
 	if v.Type().Key().Kind() != reflect.String {
-		return reflect.Value{}, fmt.Errorf("%w: map key type %s is not string", ErrContextLimit, v.Type().Key())
+		return reflect.Value{}, nil, fmt.Errorf("%w: map key type %s is not string", ErrContextLimit, v.Type().Key())
 	}
 	limit := MaxCollectionItems
 	if depth == 0 {
 		limit = MaxContextEntries
 	}
 	if v.Len() > limit {
-		return reflect.Value{}, fmt.Errorf("%w: map has %d entries", ErrContextLimit, v.Len())
+		return reflect.Value{}, nil, fmt.Errorf("%w: map has %d entries", ErrContextLimit, v.Len())
 	}
 	out := make(map[string]any, v.Len())
+	var provOut map[string]any
 	iter := v.MapRange()
 	for iter.Next() {
 		key := iter.Key().String()
-		if depth == 0 && key == execStateKey {
-			return reflect.Value{}, fmt.Errorf("%w: reserved context key %q", ErrContextLimit, key)
+		if depth == 0 && (key == execStateKey || key == provScopeKey) {
+			return reflect.Value{}, nil, fmt.Errorf("%w: reserved context key %q", ErrContextLimit, key)
 		}
 		if err := b.addBytes(len(key)); err != nil {
-			return reflect.Value{}, err
+			return reflect.Value{}, nil, err
 		}
-		item, err := b.normalize(iter.Value(), depth+1)
+		item, itemProv, err := b.normalize(iter.Value(), depth+1)
 		if err != nil {
-			return reflect.Value{}, err
+			return reflect.Value{}, nil, err
 		}
 		out[key] = valueInterface(item)
+		if itemProv != nil {
+			if provOut == nil {
+				provOut = map[string]any{}
+			}
+			provOut[key] = itemProv
+		}
 	}
-	return reflect.ValueOf(out), nil
+	return reflect.ValueOf(out), provOut, nil
 }
 
 func (b *contextBudget) addBytes(count int) error {
@@ -373,23 +356,31 @@ func (b *contextBudget) addBytes(count int) error {
 	return nil
 }
 
-func (b *contextBudget) normalizeList(v reflect.Value, depth int) (reflect.Value, error) {
+func (b *contextBudget) normalizeList(v reflect.Value, depth int) (reflect.Value, any, error) {
 	if v.Len() > MaxCollectionItems {
-		return reflect.Value{}, fmt.Errorf("%w: collection has %d items", ErrContextLimit, v.Len())
+		return reflect.Value{}, nil, fmt.Errorf("%w: collection has %d items", ErrContextLimit, v.Len())
 	}
 	out := make([]any, v.Len())
+	var provOut []any
 	for i := 0; i < v.Len(); i++ {
-		item, err := b.normalize(v.Index(i), depth+1)
+		item, itemProv, err := b.normalize(v.Index(i), depth+1)
 		if err != nil {
-			return reflect.Value{}, err
+			return reflect.Value{}, nil, err
 		}
 		out[i] = valueInterface(item)
+		if itemProv != nil {
+			if provOut == nil {
+				provOut = make([]any, v.Len())
+			}
+			provOut[i] = itemProv
+		}
 	}
-	return reflect.ValueOf(out), nil
+	return reflect.ValueOf(out), provOut, nil
 }
 
-func (b *contextBudget) normalizeStruct(v reflect.Value, depth int) (reflect.Value, error) {
+func (b *contextBudget) normalizeStruct(v reflect.Value, depth int) (reflect.Value, any, error) {
 	out := make(map[string]any)
+	var provOut map[string]any
 	typ := v.Type()
 	exported := 0
 	for i := 0; i < v.NumField(); i++ {
@@ -399,27 +390,36 @@ func (b *contextBudget) normalizeStruct(v reflect.Value, depth int) (reflect.Val
 		}
 		exported++
 		if err := b.addBytes(len(field.Name)); err != nil {
-			return reflect.Value{}, err
+			return reflect.Value{}, nil, err
 		}
-		item, err := b.normalize(v.Field(i), depth+1)
+		item, itemProv, err := b.normalize(v.Field(i), depth+1)
 		if err != nil {
-			return reflect.Value{}, err
+			return reflect.Value{}, nil, err
 		}
 		value := valueInterface(item)
 		out[field.Name] = value
+		if itemProv != nil {
+			if provOut == nil {
+				provOut = map[string]any{}
+			}
+			provOut[field.Name] = itemProv
+		}
 		for _, tagName := range []string{"json", "yaml"} {
 			if alias := strings.Split(field.Tag.Get(tagName), ",")[0]; alias != "" && alias != "-" {
 				if err := b.addBytes(len(alias)); err != nil {
-					return reflect.Value{}, err
+					return reflect.Value{}, nil, err
 				}
 				out[alias] = value
+				if itemProv != nil {
+					provOut[alias] = itemProv
+				}
 			}
 		}
 	}
 	if exported == 0 && v.NumField() > 0 {
-		return reflect.Value{}, fmt.Errorf("%w: struct %s exposes no data fields", ErrContextLimit, typ)
+		return reflect.Value{}, nil, fmt.Errorf("%w: struct %s exposes no data fields", ErrContextLimit, typ)
 	}
-	return reflect.ValueOf(out), nil
+	return reflect.ValueOf(out), provOut, nil
 }
 
 func valueInterface(v reflect.Value) any {

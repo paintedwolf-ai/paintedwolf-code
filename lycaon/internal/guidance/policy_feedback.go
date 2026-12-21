@@ -75,42 +75,29 @@ func RenderPolicyCopy(ctx context.Context, code, effect string, copy map[string]
 	why := strings.TrimSpace(copy["why"])
 	fix := strings.TrimSpace(copy["fix"])
 	instead := strings.TrimSpace(copy["instead"])
+
+	var whatVal, causeVal, whyVal, fixVal, insteadVal any = what, cause, why, fix, instead
 	if pongoplain.ObservingOutput(ctx) {
 		if fields := emittedCopyFieldsFromContext(ctx); len(fields) > 0 {
-			emitted := emittedRejectValues(what, cause, why, fix, instead, whatKey, fields)
-			ctx = pongoplain.WithEmittedValues(ctx, emitted...)
+			whatVal = composedField(what, fields[whatKey])
+			causeVal = composedField(cause, fields["cause"])
+			whyVal = composedField(why, fields["why"])
+			fixVal = composedField(fix, fields["fix"])
+			insteadVal = composedField(instead, fields["instead"])
 		}
 	}
 	return RenderGuidance(ctx, "reject/_reject", map[string]any{
-		"code": code, "effect": effect, "category": "", "what": what,
+		"code": code, "effect": effect, "category": "", "what": whatVal,
 		"execution": commandRecoveryView(details),
-		"cause":     cause, "why": why, "fix": fix, "instead": instead,
+		"cause":     causeVal, "why": whyVal, "fix": fixVal, "instead": insteadVal,
 	})
 }
 
-// emittedRejectValues mirrors reject/_reject.md's field visibility guards so
-// provenance is credited only for fields the template actually emits.
-func emittedRejectValues(what, cause, why, fix, instead, whatKey string, fields map[string][]hostsyntax.Encoded) []hostsyntax.Encoded {
-	if len(fields) == 0 {
-		return nil
+func composedField(text string, values []hostsyntax.Encoded) any {
+	if len(values) == 0 {
+		return text
 	}
-	var out []hostsyntax.Encoded
-	if whatKey != "" {
-		out = append(out, fields[whatKey]...)
-	}
-	if cause != "" && cause != what {
-		out = append(out, fields["cause"]...)
-	}
-	if why != "" && why != cause && why != fix {
-		out = append(out, fields["why"]...)
-	}
-	if fix != "" {
-		out = append(out, fields["fix"]...)
-	}
-	if instead != "" && instead != fix {
-		out = append(out, fields["instead"]...)
-	}
-	return out
+	return pongoplain.ComposedText(text, values...)
 }
 
 // resolveEmittedDataValues maps binding names actually interpolated into a
