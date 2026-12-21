@@ -447,6 +447,106 @@ func TestRecordsReachNoExistenceLeak(t *testing.T) {
 	}
 }
 
+// Records-entry dot commands (.tables and .schema) across the full records
+// catalog perform zero backing reads and withhold out-of-reach relations both
+// on main records.db and on attached aliases (e.g. ATTACH 'records.db' AS rec).
+func TestRecordsEntryDotCommandsZeroReadsAndWithholding(t *testing.T) {
+	var reads atomic.Int32
+	readers := &recordrelations.Readers{
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+			reads.Add(1)
+			return nil, nil
+		},
+		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, error) {
+			reads.Add(1)
+			return nil, nil
+		},
+		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, error) {
+			reads.Add(1)
+			return nil, nil
+		},
+		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, error) {
+			reads.Add(1)
+			return nil, nil
+		},
+	}
+	narrowReach := &recordrelations.Reach{
+		Kinds: map[recordrelations.Kind]bool{
+			recordrelations.SessionKind:      true,
+			recordrelations.RootKind:         true,
+			recordrelations.CoordinationKind: true,
+			recordrelations.ReviewKind:       true,
+		},
+		CommandScope:  recordrelations.CommandScopeRecords,
+		RootRelations: []string{"scans"},
+		LoopbackProbe: true,
+	}
+	rootSrc := staticSource{rows: map[string][][]any{
+		"definitions": {{"d1", "f", "a.f", "function", "a.go", int64(1), int64(1), "go"}},
+	}}
+	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", readers, narrowReach),
+		"root.db":    newRootLease("root-1", rootSrc, readers, narrowReach),
+	}}
+
+	// 1. Direct records.db: .tables and .schema omit sandbox (except endpoint_readiness)
+	// and effectful command_results, include all other RecordsDatabase relations, and do 0 reads.
+	var tablesOut, schemaOut bytes.Buffer
+	if res, err := shell.Run(t.Context(), shell.Invocation{
+		Args: []string{"records.db", ".tables"}, Stdout: &tablesOut, Broker: broker, Budget: unlimitedBudget{},
+	}); err != nil || res.Status != 0 {
+		t.Fatalf("records.db .tables: status=%d err=%v", res.Status, err)
+	}
+	if res, err := shell.Run(t.Context(), shell.Invocation{
+		Args: []string{"records.db", ".schema"}, Stdout: &schemaOut, Broker: broker, Budget: unlimitedBudget{},
+	}); err != nil || res.Status != 0 {
+		t.Fatalf("records.db .schema: status=%d err=%v", res.Status, err)
+	}
+	listed := map[string]bool{}
+	for _, tok := range strings.Fields(tablesOut.String()) {
+		listed[tok] = true
+	}
+	for _, rel := range recordrelations.All() {
+		if rel.Database != recordrelations.RecordsDatabase {
+			continue
+		}
+		wantVisible, _ := narrowReach.CanReadObject(string(rel.Name), false)
+		if listed[string(rel.Name)] != wantVisible {
+			t.Errorf("records.db .tables[%s]=%t, want %t", rel.Name, listed[string(rel.Name)], wantVisible)
+		}
+		inSchema := strings.Contains(schemaOut.String(), "CREATE TABLE "+string(rel.Name)+"(")
+		if inSchema != wantVisible {
+			t.Errorf("records.db .schema[%s]=%t, want %t", rel.Name, inSchema, wantVisible)
+		}
+	}
+
+	// 2. Attached alias (root.db with ATTACH 'records.db' AS rec): .tables omits
+	// withheld records relations and root source tables (definitions), and does 0 reads.
+	var attachedOut bytes.Buffer
+	if res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"root.db", "ATTACH 'records.db' AS rec;\n.tables\n"},
+		Stdout: &attachedOut, Broker: broker, Budget: unlimitedBudget{},
+	}); err != nil || res.Status != 0 {
+		t.Fatalf("attached .tables: status=%d err=%v", res.Status, err)
+	}
+	attachedListed := map[string]bool{}
+	for _, tok := range strings.Fields(attachedOut.String()) {
+		attachedListed[tok] = true
+	}
+	if attachedListed["definitions"] {
+		t.Errorf("narrowed root.db .tables leaked definitions: %q", attachedOut.String())
+	}
+	if attachedListed["rec.processes"] || attachedListed["rec.command_results"] {
+		t.Errorf("attached rec .tables leaked withheld records relations: %q", attachedOut.String())
+	}
+	if !attachedListed["rec.observations"] || !attachedListed["rec.endpoint_readiness"] {
+		t.Errorf("attached rec .tables missing allowed records relations: %q", attachedOut.String())
+	}
+	if reads.Load() != 0 {
+		t.Fatalf("dot commands executed %d backing reads, want 0", reads.Load())
+	}
+}
+
 // Revocation mid-cursor: revoking a root while a Python cursor is open returns
 // a typed revocation error on the next step instead of further rows.
 func TestRecordsReachRevocationAbortsOpenCursor(t *testing.T) {
