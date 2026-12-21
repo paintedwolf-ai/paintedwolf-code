@@ -20,6 +20,7 @@ from verification_resources import (Reservation, blocked_reason, bounded_environ
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
 from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle import go_scratch
 from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
@@ -267,7 +268,7 @@ class StageEvents:
         for event in self.lines("events"):
             if isinstance(event.get("package"), str) and type(event.get("exit_code")) is int and event["exit_code"] > 0:
                 self.known[event["package"]] = {
-                    key: event[key] for key in ("output", "tests", "resource_limit", "memory") if key in event
+                    key: event[key] for key in ("output", "tests", "resource_limit", "memory", "scratch") if key in event
                 }
                 fresh.add(event["package"])
         for event in self.lines("starts"):
@@ -586,6 +587,7 @@ class Executor:
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
         if first["kind"] == "go":
+            env[go_scratch.POLICY] = go_scratch.stage_scratch(self.catalog["go"], peers)
             watcher = StageEvents(events, raw, packages)
             env.pop("PW_TEST_PACKAGE_STARTS", None)
             if not go_flags(env, flags).fixed_width:
@@ -712,8 +714,9 @@ class Executor:
                 entry = {"status": status, "exit_code": {"passed": 0, "failed": 1, "unverified": 2}[status],
                          "stage_id": stage_id, "log": str(log), "report": str(result_path),
                          **failures.get(package, {})}
-                if isinstance(outcomes.get(package, {}).get("memory"), dict):
-                    entry["memory"] = outcomes[package]["memory"]
+                for field in ("memory", "scratch"):
+                    if isinstance(outcomes.get(package, {}).get(field), dict):
+                        entry[field] = outcomes[package][field]
                 cache[package] = entry
             scans = [outcomes[p]["child_scan_seconds"] for p in packages if "child_scan_seconds" in outcomes.get(p, {})]
             if scans:
