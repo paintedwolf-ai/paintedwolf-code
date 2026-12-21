@@ -60,7 +60,7 @@ func (r *Reviews) decode(b []byte, id, state string) (Review, error) {
 		if err != nil || opaque(r.entry.Key, r.entry.root.Authority, string(wire)) != item.Digest {
 			return Review{}, ErrUnavailable
 		}
-	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != "pending" && state != "refused" && state != "failed" {
+	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || (item.Intent.Apply == nil && state != "pending" && state != "refused" && state != "failed") {
 		return Review{}, ErrUnavailable
 	}
 	item.State = state

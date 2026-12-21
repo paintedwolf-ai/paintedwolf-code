@@ -315,7 +315,7 @@ func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
 }
 
 func (r *Reviews) insertPending(ctx context.Context, in relation.Intent) error {
-	pending, err := json.Marshal(Review{Intent: in})
+	pending, err := json.Marshal(Review{Intent: in, State: "pending"})
 	if err != nil {
 		return err
 	}
