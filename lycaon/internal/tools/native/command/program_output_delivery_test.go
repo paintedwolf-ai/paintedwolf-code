@@ -529,7 +529,7 @@ func TestCommandEffectsEndToEndSessionFolderAmbiguityTrimmedFailureAndUncertain(
 				CommandProgram: &api.CommandProgramReceipt{
 					ID:              progID,
 					ParentReceiptID: "inv-" + callID,
-					State:           state,
+					State:           api.CommandProgramState(state),
 					StatusCode:      &st,
 				},
 			},

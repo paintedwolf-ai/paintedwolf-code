@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -82,7 +83,7 @@ func TestFailureLoopRequiresTwoComparableObservations(t *testing.T) {
 					}
 					return
 				}
-				if attempt != nil || reject == nil || reject.Code != "COMMAND_FAILURE_LOOP" ||
+				if attempt != nil || reject == nil || reject.Code != policycode.CommandFailureLoop ||
 					reject.Data["failure_source_unchanged"] != comparable || reject.Data["count"] != 3 {
 					t.Fatalf("unexpected failure decision: attempt=%+v rejection=%#v", attempt, reject)
 				}

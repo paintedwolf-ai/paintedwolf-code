@@ -66,14 +66,14 @@ func wholeSetInterruptCondition(proj workeroutcomes.WholeSetProjection) (awaitst
 	case workeroutcomes.WaitInterruptDecision:
 		return awaitstore.Condition{
 			Kind:    workerDecisionNeededKind,
-			Outcome: string(workeroutcomes.WaitInterruptDecision),
+			Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptDecision),
 			Handles: workerRoundHandles(proj.AskingWorkers),
 			Report:  workerDecisionPendingReport,
 		}, true
 	case workeroutcomes.WaitInterruptPrerequisiteAction:
 		return awaitstore.Condition{
 			Kind:    string(workeroutcomes.WaitInterruptPrerequisiteAction),
-			Outcome: string(workeroutcomes.WaitInterruptPrerequisiteAction),
+			Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction),
 			Handles: workerRoundHandles(proj.ActionableDependents),
 			Report:  prerequisiteActionRequiredReport,
 		}, true
@@ -327,7 +327,7 @@ func runRecoveredWholeSetRecheck(
 	}
 	winner := awaitstore.Condition{
 		Kind:    string(WaitTriggerAllWorkersIdle),
-		Outcome: string(workeroutcomes.WaitInterruptUnknown),
+		Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown),
 		Code:    workerStateUnknownCode,
 		Report:  workerStateUnknownRecoveryReport,
 	}
