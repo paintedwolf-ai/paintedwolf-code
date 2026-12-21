@@ -679,8 +679,10 @@ func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
 	}
 	// An earlier batch may still be running observers beside the barrier's;
 	// settle waits for every pending and in-flight delivery for the root to finish.
-	if repochange.SettleRootStatus(t.Context(), project, time.Hour) == repochange.SettleUnsettled {
-		t.Fatal("the project watch did not settle")
+	switch status := repochange.SettleRootStatus(t.Context(), project, time.Hour); status {
+	case repochange.SettleQuiet, repochange.SettleUnproven:
+	default:
+		t.Fatalf("the project watch did not settle cleanly: status=%v", status)
 	}
 }
 

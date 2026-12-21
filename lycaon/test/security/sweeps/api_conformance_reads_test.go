@@ -221,6 +221,9 @@ type hostEffects struct {
 	events <-chan wire.EventEnvelope
 	pump   *eventPump
 	settle func(context.Context) error
+	// settleWatcher defaults to repochange.SettleRootStatus; tests override it to
+	// exercise watcher settle outcomes deterministically.
+	settleWatcher func(context.Context, string, time.Duration) repochange.SettleStatus
 	// projectDir is the watched fixture tree whose change pipeline must drain.
 	projectDir string
 	// barrierStep numbers barrier files; barrierName is the one in place.
@@ -504,10 +507,18 @@ func (e *hostEffects) quiesce(ctx context.Context) error {
 }
 
 func (e *hostEffects) drainWatcher(ctx context.Context, pass int) error {
-	if repochange.SettleRootStatus(ctx, e.projectDir, time.Duration(math.MaxInt64)) == repochange.SettleUnsettled {
-		return fmt.Errorf("quiesce: watcher settle failed for %s on pass %d/%d", e.projectDir, pass+1, settlePasses)
+	settle := e.settleWatcher
+	if settle == nil {
+		settle = repochange.SettleRootStatus
 	}
-	return nil
+	switch status := settle(ctx, e.projectDir, time.Duration(math.MaxInt64)); status {
+	case repochange.SettleQuiet, repochange.SettleUnwatched, repochange.SettleUnproven:
+		return nil
+	case repochange.SettleInterrupted:
+		return fmt.Errorf("quiesce: watcher stream interrupted for %s on pass %d/%d", e.projectDir, pass+1, settlePasses)
+	default:
+		return fmt.Errorf("quiesce: watcher settle failed (%v) for %s on pass %d/%d", status, e.projectDir, pass+1, settlePasses)
+	}
 }
 
 // awaitIndexIdle waits until every in-flight tree index build completes or
@@ -773,6 +784,51 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	testutil.FailErr(t, "observe host state after getChatVault", err)
 	if len(changes) > 0 {
 		t.Fatalf("getChatVault blamed for background commit: %v", changes)
+	}
+}
+
+// TestConformanceEffectsRejectInterruptedWatcherAndAllowHealthyUnordered proves
+// that quiesce/mark rejects an interrupted watcher stream even when the store's
+// data_version is unchanged and event_outbox is empty, while still permitting
+// healthy unordered delivery (SettleUnproven).
+func TestConformanceEffectsRejectInterruptedWatcherAndAllowHealthyUnordered(t *testing.T) {
+	h := wiring.BuildForTest(t, wiring.WithChangeDebounce(conformanceDebounce))
+	hub := h.MemoryHub()
+	if hub == nil {
+		t.Fatal("the effects observer needs the in-memory event hub")
+	}
+	projectDir := h.ProjectDir(t, "watcher-interrupted")
+	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("ok\n"), 0o644))
+	project := security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
+	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
+	effects := openConformanceEffects(t, h, hub, projectDir)
+
+	ctx := t.Context()
+	// Establish a quiet baseline so data_version is stable and event_outbox is empty.
+	if _, err := effects.mark(ctx); err != nil {
+		t.Fatalf("baseline mark failed: %v", err)
+	}
+
+	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleInterrupted
+	}
+	if _, err := effects.mark(ctx); err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("mark with SettleInterrupted = %v, want interrupted error", err)
+	}
+
+	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnsettled
+	}
+	if _, err := effects.mark(ctx); err == nil {
+		t.Fatal("mark with SettleUnsettled succeeded, want error")
+	}
+
+	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+	if _, err := effects.mark(ctx); err != nil {
+		t.Fatalf("mark with healthy unordered SettleUnproven failed: %v", err)
 	}
 }
 

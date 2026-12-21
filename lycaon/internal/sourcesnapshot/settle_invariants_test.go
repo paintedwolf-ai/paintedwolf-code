@@ -256,56 +256,64 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 }
 
 func TestUnprovenExplicitVerifyContentAndUnwatchedDirectReads(t *testing.T) {
-	t.Run("explicit VerifyContent under unproven barrier confirms, degrades on mutation, and never promotes delta baseline", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		writeSource(t, root, "a.go", "package a // v0\n")
-		coverRoot(t, root)
+	for _, tc := range []struct {
+		name   string
+		status repochange.SettleStatus
+	}{
+		{name: "unproven", status: repochange.SettleUnproven},
+		{name: "interrupted", status: repochange.SettleInterrupted},
+	} {
+		t.Run("explicit VerifyContent under "+tc.name+" barrier confirms, degrades on mutation, and never promotes delta baseline", func(t *testing.T) {
+			store := openSnapshotStore(t)
+			root := t.TempDir()
+			writeSource(t, root, "a.go", "package a // v0\n")
+			coverRoot(t, root)
 
-		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
-			return repochange.SettleUnproven
-		}
+			store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+				return tc.status
+			}
 
-		// 1. Stable tree: explicit VerifyContent must still run a confirming survey.
-		surveys := surveyCount(t, store)
-		stable, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: VerifyContent})
-		testutil.FailErr(t, "stable explicit VerifyContent", err)
-		if stable.Quality != CaptureExact {
-			t.Fatalf("stable VerifyContent quality = %q, want exact", stable.Quality)
-		}
-		if got := surveys(); got < 2 {
-			t.Fatalf("stable VerifyContent surveys = %d, want >= 2 (initial + confirming)", got)
-		}
+			// 1. Stable tree: explicit VerifyContent must still run a confirming survey.
+			surveys := surveyCount(t, store)
+			stable, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: VerifyContent})
+			testutil.FailErr(t, "stable explicit VerifyContent", err)
+			if stable.Quality != CaptureExact {
+				t.Fatalf("stable VerifyContent quality = %q, want exact", stable.Quality)
+			}
+			if got := surveys(); got < 2 {
+				t.Fatalf("stable VerifyContent surveys = %d, want >= 2 (initial + confirming)", got)
+			}
 
-		// 2. Non-promotion: a subsequent quiet Ensure must resurvey rather than trusting deltas.
-		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
-			return repochange.SettleQuiet
-		}
-		afterSurveys := surveyCount(t, store)
-		next, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
-		testutil.FailErr(t, "Ensure after explicit VerifyContent on unproven barrier", err)
-		if next.Quality != CaptureExact {
-			t.Fatalf("next quality = %q, want exact", next.Quality)
-		}
-		if got := afterSurveys(); got == 0 {
-			t.Fatal("explicit VerifyContent on unproven barrier promoted a trusted delta baseline")
-		}
+			// 2. Non-promotion: a subsequent quiet Ensure must resurvey rather than trusting deltas.
+			store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+				return repochange.SettleQuiet
+			}
+			afterSurveys := surveyCount(t, store)
+			next, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+			testutil.FailErr(t, "Ensure after explicit VerifyContent on "+tc.name+" barrier", err)
+			if next.Quality != CaptureExact {
+				t.Fatalf("next quality = %q, want exact", next.Quality)
+			}
+			if got := afterSurveys(); got == 0 {
+				t.Fatalf("explicit VerifyContent on %s barrier promoted a trusted delta baseline", tc.name)
+			}
 
-		// 3. Continuous mutation: explicit VerifyContent must degrade to CaptureObserved.
-		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
-			return repochange.SettleUnproven
-		}
-		var step atomic.Int64
-		store.onSurvey = func(string) {
-			n := step.Add(1)
-			writeSource(t, root, "a.go", fmt.Sprintf("package a // mutating-%d\n", n))
-		}
-		moving, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: VerifyContent})
-		testutil.FailErr(t, "moving explicit VerifyContent", err)
-		if moving.Quality != CaptureObserved {
-			t.Fatalf("moving VerifyContent quality = %q, want %q", moving.Quality, CaptureObserved)
-		}
-	})
+			// 3. Continuous mutation: explicit VerifyContent must degrade to CaptureObserved.
+			store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+				return tc.status
+			}
+			var step atomic.Int64
+			store.onSurvey = func(string) {
+				n := step.Add(1)
+				writeSource(t, root, "a.go", fmt.Sprintf("package a // mutating-%d\n", n))
+			}
+			moving, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: VerifyContent})
+			testutil.FailErr(t, "moving explicit VerifyContent", err)
+			if moving.Quality != CaptureObserved {
+				t.Fatalf("moving VerifyContent quality = %q, want %q", moving.Quality, CaptureObserved)
+			}
+		})
+	}
 
 	t.Run("unwatched root permits independent direct reads without promoting delta baseline", func(t *testing.T) {
 		store := openSnapshotStore(t)
