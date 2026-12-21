@@ -45,6 +45,7 @@ type feedTransport interface {
 type feedNetwork struct {
 	resolve   func(context.Context, string) ([]netip.Addr, error)
 	transport func(*url.URL, []netip.Addr) feedTransport
+	retry     *RetryPolicy
 }
 
 func getFeed(ctx context.Context, rawURL string, opts FeedOptions, network feedNetwork) ([]byte, error) {
@@ -54,15 +55,36 @@ func getFeed(ctx context.Context, rawURL string, opts FeedOptions, network feedN
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
-	current, err := feedURL(rawURL)
+	start, err := feedURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
+	policy := DefaultDownloadRetry()
+	if network.retry != nil {
+		policy = *network.retry
+	}
+	var body []byte
+	err = DoRetry(ctx, policy, func(int) error {
+		fetched, fetchErr := network.fetchFeedOnce(ctx, start, opts)
+		if fetchErr != nil {
+			return fetchErr
+		}
+		body = fetched
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func (n feedNetwork) fetchFeedOnce(ctx context.Context, start *url.URL, opts FeedOptions) ([]byte, error) {
+	current := start
 	for hop := 0; ; hop++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		result, err := network.getHop(ctx, current, opts)
+		result, err := n.getHop(ctx, current, opts)
 		if err != nil {
 			return nil, err
 		}
