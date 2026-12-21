@@ -387,7 +387,7 @@ class AdmissionTests(unittest.TestCase):
                 'first': {'kind': 'go', 'name': 'test:short', 'options': [], 'flags': [], 'exclude': ''},
                 'key': 'go:test:short',
                 'packages': ['example/pass', 'example/fail'],
-                'result': {'stage_id': 'stage-001', 'names': ['test:short'], 'started_at': 100,
+                'result': {'stage_id': 'stage-001', 'names': ['test:short'], 'queued_at': 100,
                            'consumers': ['req'], 'log': str(log)},
                 'result_path': result_path,
                 'events_path': events_path,

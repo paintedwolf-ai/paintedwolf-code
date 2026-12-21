@@ -560,6 +560,7 @@ class Executor:
                        PW_TEST_BATCH_DIRECTORY=str(self.directory))
         names = sorted({s["name"] for _, s, _, _ in peers})
         print(f"test execution: {stage_id}: {', '.join(names)} ({len(consumers)} requests); log {log}", flush=True)
+        queued_at = time.time()
         reservation = Reservation(self.queue, self.queue.lock_file, self.plan["batch"]["ticket"],
                                   ", ".join(names), spec, self.plan["batch"]["workers"],
                                   self.arrival(consumers))
@@ -579,7 +580,7 @@ class Executor:
         for request, _, _, index in peers:
             self.running[request["ticket"]].add(index)
         result = {"stage_id": stage_id, "names": names, "command": command, "consumers": consumers,
-                  "started_at": time.time(), "log": str(log), "workers": reservation.entry["workers"],
+                  "queued_at": queued_at, "log": str(log), "workers": reservation.entry["workers"],
                   "locks": reservation.entry["locks"], "shared_locks": reservation.entry["shared_locks"]}
         if artifacts is not None:
             result["artifacts"] = artifacts
@@ -635,12 +636,13 @@ class Executor:
         result, result_path = job["result"], job["result_path"]
         consumers, stage_id, log = result["consumers"], result["stage_id"], Path(result["log"])
         code = job["future"].result()
-        result.update(exit_code=code, finished_at=time.time(), queued_at=result['started_at'])
-        result['started_at'] = job['reservation'].entry.get('started_at', result['queued_at'])
+        result.update(exit_code=code, finished_at=time.time())
+        if "started_at" in job["reservation"].entry:
+            result["started_at"] = job["reservation"].entry["started_at"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
-        if code == 0 and unscoped(first) and 'started_at' in job['reservation'].entry:
+        if code == 0 and "started_at" in result and unscoped(first):
             record_duration(self.queue, result["names"], result["finished_at"] - result["started_at"])
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
