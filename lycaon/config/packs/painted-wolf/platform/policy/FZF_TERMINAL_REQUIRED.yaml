@@ -15,8 +15,8 @@ message: interactive fzf requires a terminal session
 what: '`{{ tool }}()` refused interactive fzf because no terminal session is attached.'
 cause: The fzf command was invoked in interactive mode without an interactive terminal.
 why: Interactive fzf requires a terminal for TUI rendering and key input.
-fix: Pass `--filter` for non-interactive matching or run inside an interactive terminal session.
-instead: Run fzf with `--filter` for non-interactive command execution
+fix: Pass `--filter <query>` for non-interactive matching or run inside an interactive terminal session.
+instead: Run fzf with `--filter <query>` for non-interactive command execution
 x-paintedwolf-scenarios:
   - id: default
     vars:
