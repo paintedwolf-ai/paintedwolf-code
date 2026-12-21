@@ -596,8 +596,8 @@ func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testin
 		t.Fatalf("expected single completion data delivery for both job-1 and job-2: %+v", hist)
 	}
 	tail := LiveHostSignalTailMessages(durable)
-	if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-worker-1" || tail[0].WorkerID != "job-1" || tail[0].Content != "Account for r-1." {
-		t.Fatalf("live tail = %+v, want single live instruction for kick-worker-1 with WorkerID=job-1", tail)
+	if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-worker-1" || tail[0].NoticeMessageID != "kick-worker-1" || tail[0].WorkerID != "job-1" || tail[0].Content != "Account for r-1." {
+		t.Fatalf("live tail = %+v, want single live instruction for kick-worker-1 with NoticeMessageID=kick-worker-1 and WorkerID=job-1", tail)
 	}
 }
 

@@ -32,7 +32,7 @@ func dedupKickDataCoveredByCompletionRecords(messages []Message) []Message {
 	var terminalJobs map[string]struct{}
 	var out []Message
 	for i, msg := range messages {
-		if jobID := terminalCompletionRecordJobID(msg); jobID != "" {
+		if jobID := TerminalCompletionRecordJobID(msg); jobID != "" {
 			if terminalJobs == nil {
 				terminalJobs = make(map[string]struct{})
 			}
@@ -61,7 +61,10 @@ func dedupKickDataCoveredByCompletionRecords(messages []Message) []Message {
 	return out
 }
 
-func terminalCompletionRecordJobID(msg Message) string {
+// TerminalCompletionRecordJobID returns the worker job ID when msg is an
+// append-only terminal worker completion record (excluding held and
+// needs_decision nonterminal outcomes).
+func TerminalCompletionRecordJobID(msg Message) string {
 	if !IsWorkerCompletionRecordMessage(msg) || msg.WorkerSummary == nil {
 		return ""
 	}
@@ -194,18 +197,24 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 			if len(instParts) == 0 {
 				continue
 			}
+			noticeJobID := workerNoticeKickJobID(msg)
+			noticeMsgID := ""
+			if noticeJobID != "" {
+				noticeMsgID = strings.TrimSpace(msg.ID)
+			}
 			out = append(out, Message{
-				ID:           liveHostSignalTailID(msg.ID, i),
-				Role:         MessageRoleUser,
-				Origin:       MessageOriginHost,
-				Authority:    ContentAuthoritySystem,
-				TrustTier:    ContentTrustTierTrusted,
-				Kind:         MessageKindHostKick,
-				HostSignalID: msg.HostSignalID,
-				Visibility:   MessageVisibilityInternal,
-				WorkerID:     workerNoticeKickJobID(msg),
-				Content:      strings.Join(bodies, "\n\n"),
-				ContentParts: instParts,
+				ID:              liveHostSignalTailID(msg.ID, i),
+				NoticeMessageID: noticeMsgID,
+				Role:            MessageRoleUser,
+				Origin:          MessageOriginHost,
+				Authority:       ContentAuthoritySystem,
+				TrustTier:       ContentTrustTierTrusted,
+				Kind:            MessageKindHostKick,
+				HostSignalID:    msg.HostSignalID,
+				Visibility:      MessageVisibilityInternal,
+				WorkerID:        noticeJobID,
+				Content:         strings.Join(bodies, "\n\n"),
+				ContentParts:    instParts,
 			})
 		}
 	}
