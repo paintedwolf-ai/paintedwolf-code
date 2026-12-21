@@ -817,46 +817,50 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 	}
 }
 
+type constrainedCapacityCase struct {
+	name      string
+	files     workspace
+	localTmpl func(i int) (string, string)
+}
+
+var constrainedCapacityCases = []constrainedCapacityCase{
+	{
+		name: "javascript_shared_decl_and_local",
+		files: workspace{
+			"shared.js": "export function shared() { return 1 }\n",
+			"entry.js":  "import { shared } from './shared.js';\nexport function entry() { return shared() }\n",
+		},
+		localTmpl: func(i int) (string, string) {
+			return fmt.Sprintf("local_%02d.js", i), fmt.Sprintf("function helper_%d(){return %d}\nexport function run_%d(){return helper_%d()}\n", i, i, i, i)
+		},
+	},
+	{
+		name: "go_shared_pkg_and_local",
+		files: workspace{
+			"pkg/shared.go": "package pkg\nfunc Shared() int { return 1 }\n",
+			"pkg/entry.go":  "package pkg\nfunc Entry() int { return Shared() }\n",
+		},
+		localTmpl: func(i int) (string, string) {
+			return fmt.Sprintf("m%02d/local.go", i), fmt.Sprintf("package m%02d\nfunc helper() int { return %d }\nfunc Run() int { return helper() }\n", i, i)
+		},
+	},
+	{
+		name: "python_shared_decl_and_local",
+		files: workspace{
+			"shared.py": "def shared():\n    return 1\n",
+			"entry.py":  "from shared import shared\ndef entry():\n    return shared()\n",
+		},
+		localTmpl: func(i int) (string, string) {
+			return fmt.Sprintf("local_%02d.py", i), fmt.Sprintf("def helper():\n    return %d\ndef run():\n    return helper()\n", i)
+		},
+	},
+}
+
 // A5 & A6: Cold, warm, and partially warm constrained-capacity checks on
 // projects with local calls and shared declaring-file cross-file routes.
 func TestSummaryColdWarmPartiallyWarmConstrainedCapacity(t *testing.T) {
 	const routeCalls = "SELECT caller_id,callee_id,path,line,col FROM calls ORDER BY 3,4,5,1,2;"
-	for _, tc := range []struct {
-		name      string
-		files     workspace
-		localTmpl func(i int) (string, string)
-	}{
-		{
-			name: "javascript_shared_decl_and_local",
-			files: workspace{
-				"shared.js": "export function shared() { return 1 }\n",
-				"entry.js":  "import { shared } from './shared.js';\nexport function entry() { return shared() }\n",
-			},
-			localTmpl: func(i int) (string, string) {
-				return fmt.Sprintf("local_%02d.js", i), fmt.Sprintf("function helper_%d(){return %d}\nexport function run_%d(){return helper_%d()}\n", i, i, i, i)
-			},
-		},
-		{
-			name: "go_shared_pkg_and_local",
-			files: workspace{
-				"pkg/shared.go": "package pkg\nfunc Shared() int { return 1 }\n",
-				"pkg/entry.go":  "package pkg\nfunc Entry() int { return Shared() }\n",
-			},
-			localTmpl: func(i int) (string, string) {
-				return fmt.Sprintf("m%02d/local.go", i), fmt.Sprintf("package m%02d\nfunc helper() int { return %d }\nfunc Run() int { return helper() }\n", i, i)
-			},
-		},
-		{
-			name: "python_shared_decl_and_local",
-			files: workspace{
-				"shared.py": "def shared():\n    return 1\n",
-				"entry.py":  "from shared import shared\ndef entry():\n    return shared()\n",
-			},
-			localTmpl: func(i int) (string, string) {
-				return fmt.Sprintf("local_%02d.py", i), fmt.Sprintf("def helper():\n    return %d\ndef run():\n    return helper()\n", i)
-			},
-		},
-	} {
+	for _, tc := range constrainedCapacityCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := maps.Clone(tc.files)
 			for i := 0; len(w) < 34; i++ {
