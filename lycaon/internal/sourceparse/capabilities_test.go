@@ -129,7 +129,7 @@ func TestRenameRefusesUnownedReferences(t *testing.T) {
 		{"visibility change", "a.go", "package a\nfunc old() int{return 1}\n", "Exported"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := workspace{tc.Path: tc.Source}
+			w := workspace{tc.path: tc.source}
 			s := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 			defer s.Close()
 			snap, err := s.Load(t.Context(), []string{"definitions"})

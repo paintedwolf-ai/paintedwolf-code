@@ -352,14 +352,16 @@ conn.commit()
 after = open("main.py").read()
 assert "def committed_fn():" in after and "return committed_fn()" in after, after
 
-# 4. Autocommit mode (isolation_level=None): preview=1 then apply_requests.
+# 4. Fresh connection: preview=1 prepares ready plan without mutating disk, then apply_requests applies at commit.
 conn.close()
-ac = sqlite3.connect(path, isolation_level=None)
+ac = sqlite3.connect(path)
 ac.execute("INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'previewed_fn',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='committed_fn'")
+ac.commit()
 assert "def committed_fn():" in open("main.py").read()
 row = ac.execute("SELECT plan_id, digest FROM howl.edit_plans WHERE state='ready'").fetchone()
 assert row is not None and row[0] and row[1], row
 ac.execute("INSERT INTO apply_requests(plan_id,digest) VALUES(?,?)", (row[0], row[1]))
+ac.commit()
 after_apply = open("main.py").read()
 assert "def previewed_fn():" in after_apply and "return previewed_fn()" in after_apply, after_apply
 

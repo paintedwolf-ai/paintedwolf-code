@@ -240,6 +240,9 @@ func (h *stagedIntentHarness) reopen(t *testing.T, withPublish bool) {
 		return h.src, h.src, nil
 	})
 	testutil.FailErr(t, "reopen broker", err)
+	lease, err := broker.Open(t.Context(), h.operand, false)
+	testutil.FailErr(t, "reopen materialize ledger", err)
+	testutil.FailErr(t, "reopen close lease", lease.Close())
 	reviews, err := frame.Reviews(entry.Key, &stageBudget{}, h.propose)
 	testutil.FailErr(t, "reopen reviews", err)
 	reviews.WithObserve(func(_ context.Context, journalID string) (bool, bool) {

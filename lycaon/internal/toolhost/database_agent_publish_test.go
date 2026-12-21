@@ -90,8 +90,11 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			path := filepath.Join(f.Dir, name)
 			testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(before), 0o600))
 
-			tc, err := tcService.Build(ctx, sess, "implementer", inject.Machine{ProfileID: "implementer"})
+			tc, err := tcService.Build(ctx, sess, "fixture", inject.Machine{ProfileID: "fixture"})
 			testutil.FailErr(t, "build tc", err)
+			if tc.Host.Databases == nil {
+				t.Fatal("missing Databases frame on fixture tool context")
+			}
 			tc.Identity.UserTurn = 1
 			tc.Identity.ToolCallID = uuid.NewString()
 			tc.Source.SourceLedger = ledger
