@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -23,19 +24,19 @@ func verifyAdmissionError(err error) error {
 
 func verifyFileRefusalError(err error) error {
 	switch kind := Kind(err); kind {
-	case Admission, Unsupported, UnknownObject, Missing:
+	case Admission, AttachRefused, Unsupported, UnknownObject, Missing:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want admission/attach_refused/unsupported/unknown_object/missing", kind, err)
 	}
 }
 
 func verifyMissingOrAdmissionError(err error) error {
 	switch kind := Kind(err); kind {
-	case UnknownObject, Missing, Admission:
+	case UnknownObject, Missing, Admission, RecordsNotAvailable:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission/records_not_available", kind, err)
 	}
 }
 
@@ -45,6 +46,9 @@ func (b hardeningBroker) Open(ctx context.Context, op string, ro bool) (*Lease, 
 	l, err := b.recordsHost.Open(ctx, op, ro)
 	if err != nil {
 		return nil, fail(Missing, err.Error())
+	}
+	if l.Records && l.Reach == nil {
+		l.Reach = &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	}
 	return l, nil
 }
