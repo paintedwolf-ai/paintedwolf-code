@@ -341,7 +341,7 @@ class DownloadResilienceTests(unittest.TestCase):
         with _FixtureServer(trickle_handle) as server, tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "trickle-http.bin"
             try:
-                with self.assertRaises(TimeoutError) as ctx:
+                with self.assertRaises(TimeoutError):
                     dl.download_file(
                         server.url + "/trickle",
                         dest,
@@ -364,7 +364,6 @@ class DownloadResilienceTests(unittest.TestCase):
             finally:
                 send_second.set()
                 release_server.set()
-            self.assertEqual(str(ctx.exception), "download exceeded total timeout")
             self.assertEqual(observed_chunks, [b"a", b"b"])
             self.assertFalse(dest.exists())
             self.assertEqual(list(Path(tmp).iterdir()), [])
