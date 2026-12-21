@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -781,6 +782,9 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	testutil.FailErr(t, "discover portable python", err)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "portable python service", err)
+	defer func() { testutil.FailErr(t, "close portable python", py.Close(t.Context())) }()
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	guestCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs))
 	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: gate}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
@@ -791,12 +795,12 @@ from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
     con.execute("SELECT COUNT(*) FROM processes").fetchone()
 `
-	raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": guestDeny}, runner.Run)
+	raw, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestDeny}, runner.Run)
 	testutil.FailErr(t, "invoke python guest deny", err)
 	var pyOut portablepython.ToolResponse
 	testutil.FailErr(t, "decode python guest deny", json.Unmarshal([]byte(raw), &pyOut))
-	if pyOut.ExitCode == 0 {
-		t.Fatalf("sandbox deny in python guest unexpectedly succeeded: %s", raw)
+	if pyOut.ExitCode == 0 || pyOut.Workspace.Requests == 0 {
+		t.Fatalf("sandbox deny in python guest did not fail via records broker: %s", raw)
 	}
 
 	cpMgr.approve.Store(false)
@@ -806,7 +810,7 @@ from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
     con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
 `
-	rawAsk, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": guestAsk}, runner.Run)
+	rawAsk, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestAsk}, runner.Run)
 	testutil.FailErr(t, "invoke python guest ask", err)
 	var pyAskOut portablepython.ToolResponse
 	testutil.FailErr(t, "decode python guest ask", json.Unmarshal([]byte(rawAsk), &pyAskOut))
