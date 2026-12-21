@@ -164,7 +164,7 @@ def _read_body(
     deadline: float,
     monotonic,
 ) -> tuple[int, str]:
-    read_once = getattr(response, "read1", response.read)
+    read_once = getattr(response, "read1", None) or response.read
     digest = hashlib.sha256()
     total = 0
     while True:
@@ -342,6 +342,7 @@ def fetch_bytes(
     max_delay: float = 30.0,
     chunk_size: int = 1 << 20,
     opener=None,
+    open_response=None,
     sleep=time.sleep,
     monotonic=time.monotonic,
     now=None,
@@ -400,6 +401,7 @@ def stream_digest(
     max_delay: float = 30.0,
     chunk_size: int = 1 << 20,
     opener=None,
+    open_response=None,
     sleep=time.sleep,
     monotonic=time.monotonic,
     now=None,
