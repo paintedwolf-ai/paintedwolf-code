@@ -472,7 +472,7 @@ func omissionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]stri
 	cols := schemaCols(t, "diagnostics")
 	out := map[string]string{}
 	for _, row := range snap.Tables["diagnostics"] {
-		if optString(t, row, cols, "kind") != "omission" {
+		if reqString(t, row, cols, "stage") != "parse" {
 			continue
 		}
 		if p := optString(t, row, cols, "path"); p != "" {
@@ -487,7 +487,7 @@ func resolutionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]ma
 	cols := schemaCols(t, "diagnostics")
 	out := map[string]map[string]int{}
 	for _, row := range snap.Tables["diagnostics"] {
-		if optString(t, row, cols, "relation") != "calls" || optString(t, row, cols, "kind") != "resolution" {
+		if optString(t, row, cols, "relation") != "calls" || reqString(t, row, cols, "stage") != "resolution" {
 			continue
 		}
 		p := optString(t, row, cols, "path")
