@@ -439,12 +439,20 @@ mod tests {
         let server = tokio::spawn(async move {
             if let Ok((mut socket, _)) = listener.accept().await {
                 accepted_server.fetch_add(1, Ordering::SeqCst);
-                let mut buf = [0u8; 512];
-                let _ = socket.read(&mut buf).await;
+                // Drain the full TLS ClientHello record so closing does not emit TCP RST.
+                let mut record_header = [0u8; 5];
+                if socket.read_exact(&mut record_header).await.is_ok() {
+                    let payload_len = u16::from_be_bytes([record_header[3], record_header[4]]) as usize;
+                    let mut payload = vec![0u8; payload_len];
+                    let _ = socket.read_exact(&mut payload).await;
+                }
                 // Fatal TLS alert: bad_certificate (level=2, desc=42).
                 let _ = socket
                     .write_all(&[0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x2a])
                     .await;
+                let _ = socket.shutdown().await;
+                let mut eof = [0u8; 64];
+                let _ = socket.read(&mut eof).await;
             }
         });
         let client = crate::http_transport::client_builder()
