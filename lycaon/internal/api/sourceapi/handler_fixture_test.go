@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -58,6 +59,7 @@ func readSourceViewResponse(t *testing.T, response *httptest.ResponseRecorder, s
 type sourceFixtureRoots struct {
 	mu      sync.Mutex
 	baseDir string
+	nextDir int
 	paths   []string
 	seen    map[string]struct{}
 }
@@ -75,8 +77,11 @@ func fixtureTempDir(t *testing.T, server *Handler) string {
 	if state == nil {
 		return t.TempDir()
 	}
-	dir, err := os.MkdirTemp(state.baseDir, "root-*")
-	testutil.FailErr(t, "create fixture root dir", err)
+	state.mu.Lock()
+	state.nextDir++
+	dir := filepath.Join(state.baseDir, fmt.Sprintf("root-%d", state.nextDir))
+	state.mu.Unlock()
+	testutil.FailErr(t, "create fixture root dir", os.Mkdir(dir, 0o750))
 	trackFixtureRoot(server, dir)
 	return dir
 }
