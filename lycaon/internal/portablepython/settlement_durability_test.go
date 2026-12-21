@@ -413,10 +413,9 @@ func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) 
 	for _, tc := range []struct {
 		name     string
 		stopStep string
-		wantInit portablepython.DatabaseSettlementOutcome
 	}{
-		{name: "mixed_already_pending", stopStep: "overlay_publish", wantInit: portablepython.DatabaseOverlayPending},
-		{name: "mixed_interrupted_committing", stopStep: "after_db_commit:", wantInit: portablepython.DatabaseCommitting},
+		{name: "mixed_already_pending", stopStep: "overlay_publish"},
+		{name: "mixed_interrupted_committing", stopStep: "after_db_commit:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			receiptDir := t.TempDir()
