@@ -451,10 +451,10 @@ type WorkerResultRef struct {
 // MessageProjectionMeta holds host-only prompt-projection metadata outside HTTP and SSE.
 type MessageProjectionMeta struct {
 	// ModelProjected prevents repeated data marking within one request.
-	ModelProjected bool
+	ModelProjected bool `json:"-"`
 	// NoticeMessageID preserves the persisted notice message ID on a projected
 	// live tail kick without exposing it on the wire.
-	NoticeMessageID string
+	NoticeMessageID string `json:"-"`
 }
 
 type Message struct {

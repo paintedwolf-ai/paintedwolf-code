@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -222,27 +223,19 @@ func parsedEnvelopeState(raw string) string {
 // CurrentWorkerNotices selects host data retained in this decision's request.
 func CurrentWorkerNotices(messages []api.Message) []string {
 	boundary := api.LastHistoricalKickBoundaryBy(len(messages), func(i int) api.Message { return messages[i] })
-	var deliveredJobs map[string]struct{}
+	var deliveredJobs []string
 	for _, msg := range messages {
 		jobID := api.TerminalCompletionRecordJobID(msg)
-		if jobID == "" {
+		if jobID == "" || slices.Contains(deliveredJobs, jobID) {
 			continue
 		}
-		if deliveredJobs == nil {
-			deliveredJobs = make(map[string]struct{})
-		}
-		deliveredJobs[jobID] = struct{}{}
+		deliveredJobs = append(deliveredJobs, jobID)
 	}
 	var ids []string
-	seen := map[string]struct{}{}
 	addID := func(id string) {
-		if id == "" {
+		if id == "" || slices.Contains(ids, id) {
 			return
 		}
-		if _, dup := seen[id]; dup {
-			return
-		}
-		seen[id] = struct{}{}
 		ids = append(ids, id)
 	}
 	for _, msg := range messages[boundary+1:] {
@@ -258,7 +251,7 @@ func CurrentWorkerNotices(messages []api.Message) []string {
 			}
 		}
 		if noticeID := strings.TrimSpace(msg.Projection.NoticeMessageID); noticeID != "" {
-			if _, ok := deliveredJobs[strings.TrimSpace(msg.WorkerID)]; ok {
+			if slices.Contains(deliveredJobs, strings.TrimSpace(msg.WorkerID)) {
 				addID(noticeID)
 			}
 		}
