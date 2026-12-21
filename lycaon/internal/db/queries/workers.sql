@@ -122,38 +122,33 @@ WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
        m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
+LEFT JOIN worker_round_openings o
+  ON o.worker_id = m.worker_id AND o.round = m.round_ordinal AND o.seq = m.seq
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = sqlc.arg(recipient_role)
   AND (sqlc.narg(round_ordinal) IS NULL OR m.round_ordinal = sqlc.narg(round_ordinal))
-  AND (sqlc.arg(exclude_openings) = 0 OR NOT EXISTS (
-      SELECT 1 FROM worker_round_openings o
-      WHERE o.worker_id = m.worker_id AND o.round = m.round_ordinal AND o.seq = m.seq
-  ))
-  AND NOT EXISTS (
-      SELECT 1 FROM worker_message_reads r
-      WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM worker_message_blocks b
-      WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
-  )
+  AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
+  AND r.seq IS NULL
+  AND b.seq IS NULL
 ORDER BY m.seq LIMIT sqlc.arg(page_limit);
 
 -- name: ListUnappliedRoundInstructions :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
        m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.round_ordinal = sqlc.arg(round_ordinal)
   AND m.recipient_role = 'worker'
-  AND NOT EXISTS (
-      SELECT 1 FROM worker_message_reads r
-      WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM worker_message_blocks b
-      WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
-  )
+  AND r.seq IS NULL
+  AND b.seq IS NULL
 ORDER BY m.seq;
 
 -- name: InsertWorkerMessageRead :execrows
@@ -528,16 +523,14 @@ WHERE r.job_id = ?;
 SELECT w.id, w.name, CAST(COALESCE(MIN(m.created_at), '') AS TEXT) AS oldest_unread_at
 FROM workers w
 JOIN worker_messages m ON m.worker_id = w.id
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE w.session_id = sqlc.arg(session_id)
   AND m.recipient_role = 'coordinator'
-  AND NOT EXISTS (
-      SELECT 1 FROM worker_message_reads r
-      WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM worker_message_blocks b
-      WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
-  )
+  AND r.seq IS NULL
+  AND b.seq IS NULL
 GROUP BY w.id, w.name, w.created_at
 ORDER BY oldest_unread_at, w.created_at, w.id;
 
@@ -564,13 +557,11 @@ ORDER BY created_at DESC, id DESC LIMIT 1;
 -- name: CountUnreadCoordinatorWorkerMessages :one
 SELECT COUNT(*)
 FROM worker_messages m
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'coordinator'
-  AND NOT EXISTS (
-      SELECT 1 FROM worker_message_reads r
-      WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM worker_message_blocks b
-      WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
-  );
+  AND r.seq IS NULL
+  AND b.seq IS NULL;
