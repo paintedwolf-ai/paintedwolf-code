@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/limits"
@@ -236,61 +237,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			// default preview=0 applies through PublishAgentDatabaseChanges and preserves MutationRecorder.
 			operand := filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
 			renameSQL := "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'New' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Old' AND d.path='" + name + "'"
-			execRoute := func(t *testing.T, curTC tools.ToolContext, curRev *workspace.Reviews, curBroker shell.Broker, opID, sqlText string, beforeCommit func()) error {
-				t.Helper()
-				origin := relation.Origin{SessionID: curTC.Identity.SessionID, Agent: curTC.Identity.Agent, Turn: curTC.Identity.UserTurn, ToolCallID: curTC.Identity.ToolCallID}
-				if route == "command" {
-					if beforeCommit != nil {
-						beforeCommit()
-					}
-					var out bytes.Buffer
-					_, runErr := shell.Run(ctx, shell.Invocation{
-						Args: []string{operand, sqlText}, Broker: curBroker, Budget: projectpaths.DatabaseBudget{Memory: memory},
-						Origin: origin, OperationID: opID, Previews: curRev,
-						AdmitWrite: func(context.Context, shell.Write) error { return nil },
-						Stdout:     &out, Stderr: io.Discard,
-					})
-					return runErr
-				}
-				st, stErr := curBroker.(shell.Stager).Stage(ctx, operand)
-				if stErr != nil {
-					return stErr
-				}
-				defer func() { _ = st.Close() }()
-				r, openErr := shell.OpenStaged(ctx, shell.Invocation{
-					Args: []string{operand}, Broker: &routeStageBroker{Broker: curBroker, stage: st}, Budget: projectpaths.DatabaseBudget{Memory: memory},
-					Origin: origin, OperationID: opID, Previews: curRev,
-				})
-				if openErr != nil {
-					return openErr
-				}
-				defer func() { _ = r.Close() }()
-				if beforeCommit != nil {
-					c0, e0 := r.Execute("BEGIN", shell.Parameters{})
-					if c0 != nil {
-						_ = c0.Close()
-					}
-					if e0 != nil {
-						return e0
-					}
-					c1, e1 := r.Execute(sqlText, shell.Parameters{})
-					if c1 != nil {
-						_ = c1.Close()
-					}
-					if e1 != nil {
-						return e1
-					}
-					beforeCommit()
-					return r.Commit()
-				}
-				c, runErr := r.Execute(sqlText, shell.Parameters{})
-				if c != nil {
-					_ = c.Close()
-				}
-				return runErr
-			}
-
-			testutil.FailErr(t, "route default rename", execRoute(t, tc, rev, broker, "apply-"+route, renameSQL, nil))
+			testutil.FailErr(t, "route default rename", execDatabaseRoute(ctx, route, operand, tc, rev, broker, f.Boundary, memory, "apply-"+route, renameSQL, nil))
 			if !slices.Contains(spy.paths, name) {
 				t.Fatalf("MutationRecorder lost path %q: recorded=%v", name, spy.paths)
 			}
@@ -310,7 +257,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 				}
 				revDenied, err := databaseReviews(tcDenied, entry, broker, revisions, false, route)
 				testutil.FailErr(t, "denied reviews", err)
-				if err := execRoute(t, tcDenied, revDenied, broker, "deny-"+denyMode+"-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Blocked' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", nil); err == nil {
+				if err := execDatabaseRoute(ctx, route, operand, tcDenied, revDenied, broker, f.Boundary, memory, "deny-"+denyMode+"-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Blocked' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", nil); err == nil {
 					t.Fatalf("%s route allowed %s request", route, denyMode)
 				}
 				revDenied.Close()
@@ -323,13 +270,13 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			}
 			revReviewDeny, err := databaseReviews(tcReviewDeny, entry, broker, revisions, true, route)
 			testutil.FailErr(t, "review-deny reviews", err)
-			if err := execRoute(t, tcReviewDeny, revReviewDeny, broker, "review-deny-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'BlockedReview' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", nil); err == nil {
+			if err := execDatabaseRoute(ctx, route, operand, tcReviewDeny, revReviewDeny, broker, f.Boundary, memory, "review-deny-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'BlockedReview' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", nil); err == nil {
 				t.Fatalf("%s route bypassed exact-path review denial", route)
 			}
 			revReviewDeny.Close()
 
 			// 4. Changed authority before publication (mode switched to Ask between selection and commit): refused on both routes.
-			if err := execRoute(t, tc, rev, broker, "revoked-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Revoked' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", func() {
+			if err := execDatabaseRoute(ctx, route, operand, tc, rev, broker, f.Boundary, memory, "revoked-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Revoked' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", func() {
 				_, _ = store.SetMode(ctx, f.Session, api.SessionModeAsk)
 			}); err == nil {
 				t.Fatalf("%s route published after session authority changed to Ask", route)
@@ -343,6 +290,75 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			}
 		})
 	}
+}
+
+func execDatabaseRoute(
+	ctx context.Context,
+	route, operand string,
+	curTC tools.ToolContext,
+	curRev *workspace.Reviews,
+	curBroker shell.Broker,
+	boundary *sandbox.Boundary,
+	memory *toolcontract.ProgramMemory,
+	opID, sqlText string,
+	beforeCommit func(),
+) error {
+	origin := relation.Origin{SessionID: curTC.Identity.SessionID, Agent: curTC.Identity.Agent, Turn: curTC.Identity.UserTurn, ToolCallID: curTC.Identity.ToolCallID}
+	admit := func(admitCtx context.Context, _ shell.Write) error {
+		if !databaseWrites(admitCtx, boundary, curTC) {
+			return workspace.ErrUnavailable
+		}
+		return nil
+	}
+	if route == "command" {
+		if beforeCommit != nil {
+			beforeCommit()
+		}
+		var out bytes.Buffer
+		_, runErr := shell.Run(ctx, shell.Invocation{
+			Args: []string{operand, sqlText}, Broker: curBroker, Budget: projectpaths.DatabaseBudget{Memory: memory},
+			Origin: origin, OperationID: opID, Previews: curRev,
+			AdmitWrite: admit,
+			Stdout:     &out, Stderr: io.Discard,
+		})
+		return runErr
+	}
+	st, stErr := curBroker.(shell.Stager).Stage(ctx, operand)
+	if stErr != nil {
+		return stErr
+	}
+	defer func() { _ = st.Close() }()
+	r, openErr := shell.OpenStaged(ctx, shell.Invocation{
+		Args: []string{operand}, Broker: &routeStageBroker{Broker: curBroker, stage: st}, Budget: projectpaths.DatabaseBudget{Memory: memory},
+		Origin: origin, OperationID: opID, Previews: curRev, AdmitWrite: admit,
+	})
+	if openErr != nil {
+		return openErr
+	}
+	defer func() { _ = r.Close() }()
+	if beforeCommit != nil {
+		c0, e0 := r.Execute("BEGIN", shell.Parameters{})
+		if c0 != nil {
+			_ = c0.Close()
+		}
+		if e0 != nil {
+			return e0
+		}
+		c1, e1 := r.Execute(sqlText, shell.Parameters{})
+		if c1 != nil {
+			_ = c1.Close()
+		}
+		if e1 != nil {
+			return e1
+		}
+		beforeCommit()
+		return r.Commit()
+	}
+	c, runErr := r.Execute(sqlText, shell.Parameters{})
+	if c != nil {
+		_ = c.Close()
+	}
+	return runErr
 }
 
 type routeStageBroker struct {
