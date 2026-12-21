@@ -121,10 +121,14 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("started_by", []string{"started_by"}, startedLabels),
 		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
-		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
+		indexKnob("instructions", []string{"instruction_count"}, []string{"none", "one", "two"}),
 		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, roundLabels),
+		indexKnob("delivered", []string{"delivered_result"}, []string{"none", "present"}),
+		indexKnob("prior_verdict", []string{"prior_leg_status"}, []string{"none", "complete", "partial", "blocked"}),
+		indexKnob("carried_subscriptions", []string{"has_carried_subscriptions", "carried_subscription_count", "carried_subscriptions"}, []string{"none", "one", "two"}),
 		indexKnob("bounds", []string{"results_ahead", "unhandled_results", "next_result_reaches_limit"}, boundLabels),
 	}
+	priorVerdicts := []string{"", "complete", "partial", "blocked"}
 	return []guidanceCase{{
 		unit: "guidance/worker-round", recipient: interactions.RecipientWorker, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
@@ -136,22 +140,90 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 				StartedBy:        string(startedByValues[knobValue[int](knobs, set, "started_by")]),
 				Workspace:        r.workspace,
 				PriorChange:      r.prior,
+				PriorLegStatus:   priorVerdicts[knobValue[int](knobs, set, "prior_verdict")],
 				ResultsAhead:     b.resultsAhead,
 				UnhandledResults: b.unhandledResults,
 			}
 			if r.workspace != "" {
 				frame.Ordinal, frame.EarlierResults = 2, []string{"res-1"}
 			}
+			if knobValue[int](knobs, set, "delivered") == 1 {
+				frame.DeliveredResult = "res-1"
+			}
 			if knobValue[int](knobs, set, "brief") == 0 {
 				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
 			}
-			if knobValue[int](knobs, set, "instructions") == 0 {
+			switch knobValue[int](knobs, set, "instructions") {
+			case 1:
+				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}}
+			case 2:
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
+			}
+			switch knobValue[int](knobs, set, "carried_subscriptions") {
+			case 1:
+				frame.CarriedSubscriptions = []string{"watch-1"}
+			case 2:
+				frame.CarriedSubscriptions = []string{"watch-1", "watch-2"}
 			}
 			block := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
 			return workerRender(block.Header, wr), nil
 		},
 	}}, nil
+}
+
+// workerMessagesCases renders inject.RenderWorkerMessagesBlock as the
+// coordinator (receiving worker notes) and as the worker (receiving coordinator
+// instructions) across message count, needs_reply, and pagination overflow.
+func workerMessagesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
+	coordReps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
+		func(cr coordRep) string { return cr.state.ID })
+	if len(coordReps) > 1 {
+		coordReps = coordReps[:1]
+	}
+	wReps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
+		func(wr workerRep) string { return wr.ws.AgentID })
+	coordKnobs := []casegen.Knob{
+		repKnob([]string{casegen.AnyFact}, len(coordReps), func(i int) string { return coordReps[i].state.ID }),
+		{Name: "count", Facts: []string{"message_count"}, Values: []any{1, 2}},
+		{Name: "needs_reply", Facts: []string{"has_needs_reply"}, Values: []any{false, true}},
+		{Name: "more", Facts: []string{"more"}, Values: []any{false, true}},
+	}
+	workerKnobs := []casegen.Knob{
+		repKnob([]string{casegen.AnyFact}, len(wReps), func(i int) string { return wReps[i].ws.ID }),
+		{Name: "count", Facts: []string{"message_count"}, Values: []any{1, 2}},
+		{Name: "more", Facts: []string{"more"}, Values: []any{false, true}},
+	}
+	return []guidanceCase{
+		{
+			unit: "guidance/worker-messages", recipient: interactions.RecipientCoordinator, knobs: coordKnobs,
+			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+				cr := coordReps[knobValue[int](coordKnobs, set, "rep")]
+				count := knobValue[int](coordKnobs, set, "count")
+				needsReply := knobValue[bool](coordKnobs, set, "needs_reply")
+				more := knobValue[bool](coordKnobs, set, "more")
+				lines := make([]inject.WorkerMessageLine, count)
+				for i := range count {
+					lines[i] = inject.WorkerMessageLine{Worker: "impl-1", Seq: int64(i + 1), NeedsReply: needsReply && i == 0, Body: "Progress update."}
+				}
+				block := inject.RenderWorkerMessagesBlock(ctx, e.inj, "sess-msg-coord", "coordinator", lines, more)
+				return coordinatorRender(block.Header, cr), nil
+			},
+		},
+		{
+			unit: "guidance/worker-messages", recipient: interactions.RecipientWorker, knobs: workerKnobs,
+			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+				wr := wReps[knobValue[int](workerKnobs, set, "rep")]
+				count := knobValue[int](workerKnobs, set, "count")
+				more := knobValue[bool](workerKnobs, set, "more")
+				lines := make([]inject.WorkerMessageLine, count)
+				for i := range count {
+					lines[i] = inject.WorkerMessageLine{Worker: "coordinator", Seq: int64(i + 1), Body: "Keep the public signature."}
+				}
+				block := inject.RenderWorkerMessagesBlock(ctx, e.inj, "wsess-msg-worker", "worker", lines, more)
+				return workerRender(block.Header, wr), nil
+			},
+		},
+	}, nil
 }
 
 // workerContinuationCases renders worker.RenderWorkerContinuationEntry over

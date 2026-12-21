@@ -27,10 +27,11 @@ flowchart LR
     D[Start worker or instruct round] --> W[Run round in worker workspace]
     W --> F[Worker delivers or pauses]
     F --> V[Host validates report and proof]
-    V -->|delivered| T[Commit immutable result handle]
+    V -->|delivered| T[Commit result handle with next_round or next_refused]
     T --> P[Project onto the round-starting row]
+    T -->|next_round admitted| W
     V -->|asking| H[Hold round with decision request]
-    P --> S[Promote, reject, shelve, review, or instruct next round]
+    P --> S[Review, land, reject, shelve, or instruct when needed]
 ```
 
 Worker identity is committed before the first round. The worker's messages and tool calls stay in the child session.
@@ -53,7 +54,7 @@ A stop records durable cancellation intent before interrupting execution, and th
 
 The worker supplies judgment: summary, findings with their evidence, open questions, next work and its own leg status. The host supplies what it can observe: changed files, receipts, source revision and digest, artifacts and overlay state. Worker-supplied copies of host-observed fields are discarded, so each fact has one authority.
 
-The worker's leg status and the host's execution status (`api.WorkerSummaryStatus`) are separate vocabularies. A complete report with unlanded changes reads as `open`, a success state, so an unlanded result never counts as a failure. A result must declare a status from the settlement vocabulary. The queue records a missing or unknown status as `failed` with `WORKER_RESULT_STATUS_MISSING`, retaining only host-observed changes.
+The worker's leg status (`complete`, `partial`, `blocked`) and the host's execution status (`api.WorkerSummaryStatus`) are separate vocabularies. A `partial` report delivers a reviewable part and continues the assignment; a `blocked` report stops because the worker needs something before going on; a `complete` report finishes the brief. Settlement commits the immutable result handle, terminal job state, and round outcome (`next_round` when a continuation or unshown-instruction round is admitted, or `next_refused` when a bound or policy prevents continuation) in one transaction. A complete report with unlanded changes reads as `open`, a success state, so an unlanded result never counts as a failure. A result must declare a status from the settlement vocabulary. The queue records a missing or unknown status as `failed` with `WORKER_RESULT_STATUS_MISSING`, retaining only host-observed changes.
 
 ## Changed paths
 

@@ -71,3 +71,26 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 		t.Fatalf("none ResultFacts = (%q, %v, %v, %v)", disp, ack, ok, err)
 	}
 }
+
+func TestResultNoticeIncludesNextRoundAndNextRefused(t *testing.T) {
+	f := newFixture(t)
+	wID := f.worker(t, "builder", "implementer")
+	f.admit(t, wID, "job-next", api.WorkerStatusRunning)
+	f.settle(t, wID, "job-next", "cp-next", []string{"src/part.go"})
+
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET next_round = 2 WHERE job_id = 'job-next'`)
+	testutil.FailErr(t, "set next_round", err)
+	notice, ok, err := f.source.ResultNotice(t.Context(), "job-next")
+	testutil.FailErr(t, "ResultNotice next_round", err)
+	if !ok || notice["next_round"] != int64(2) {
+		t.Fatalf("next_round notice = %#v, want next_round=2", notice)
+	}
+
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET next_round = NULL, next_refused = 'results_waiting' WHERE job_id = 'job-next'`)
+	testutil.FailErr(t, "set next_refused", err)
+	notice, ok, err = f.source.ResultNotice(t.Context(), "job-next")
+	testutil.FailErr(t, "ResultNotice next_refused", err)
+	if !ok || notice["next_refused"] != "results_waiting" {
+		t.Fatalf("next_refused notice = %#v, want next_refused=results_waiting", notice)
+	}
+}

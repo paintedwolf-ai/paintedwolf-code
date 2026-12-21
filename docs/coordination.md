@@ -60,7 +60,7 @@ stateDiagram-v2
     closed --> pre_dispatch: next visible human request
 ```
 
-Host wakes and worker completions belong to the existing batch. An open repair condition (failed verification, a partial worker, a merge problem) routes back to investigation. Once synthesis is accepted the batch closes, and no later wake can create a second answer.
+Host wakes and worker completions belong to the existing batch. An open repair condition (failed verification, a worker that stopped with work left, a merge problem) routes back to investigation. Once synthesis is accepted the batch closes, and no later wake can create a second answer.
 
 ---
 
@@ -68,9 +68,13 @@ Host wakes and worker completions belong to the existing batch. An open repair c
 
 `task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
 
-Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
+Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. A worker may deliver a part (`partial`) when it is useful to review on its own and carry on in a host-started continuation round until the brief is complete, bounded by `results_ahead` (default 8 unhandled results). Background processes from the previous round end at the round boundary, while the worker's active subscriptions carry into the continuation round. A worker stops when it delivers `complete` or `blocked`, reaches its `results_ahead` limit (`next_refused`), fails, or is stopped. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
-**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
+**Stopping** records durable stop intent on the worker so no further automatic round is admitted and any running round settles cleanly.
+
+**What needs the coordinator:** a worker that delivered a part and continued in `next_round` carries on by itself and does not need the coordinator to send it on; the coordinator may review or land the part when useful and instruct the worker if its direction should change. The coordinator needs to step in when a worker is `blocked`, stopped with work left (including a `next_refused` bound or policy stop), failed, or asking a question.
+
+**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker no later than its next model call; any instruction the worker has not been shown before it delivers opens its next round, so instructions never go unapplied. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 
 Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
@@ -95,7 +99,7 @@ Each write result has an explicit disposition:
 
 ## Progress and waves
 
-The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently. Each completion wakes the coordinator on its own.
+The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker's latest round settles `complete` with no next round admitted and no open or shelved changes remain; a part, blocked, failed, or held upstream never releases it. A continuing part causes no coordinator wake unless subscribed; a completion or stop that needs the coordinator wakes it.
 
 Kicks and wakes are decided at delivery, not when the worker finished. When a turn opens, the host asks whether the completion is still owed (not acknowledged, not dispositioned, no open decision) and renders the result and live worker counts as they are then. The same question decides whether a queued completion ends a parked wait, so a completion both wakes and informs, or does neither.
 
