@@ -614,14 +614,14 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 
 func TestCardsAppendOnlyContractAcrossRealOutcomes(t *testing.T) {
 	ctx := t.Context()
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	const (
 		jobID   = "job-append-only-real"
 		childID = "child-append-only-real"
 	)
-	testdbseed.InsertWorkerJob(t, messages.DB(), jobID, childID)
+	seedJob(parent.ID, jobID)
 
 	enqueue := `{"job_id":"` + jobID + `","status":"enqueued"}`
 	dispatch := api.Message{
