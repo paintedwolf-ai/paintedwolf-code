@@ -78,10 +78,10 @@ func allSkillsOperands(args []string, requireQuiet bool) bool {
 }
 
 func (d *ProgramDispatcher) checkRecordsCommandScope(ctx context.Context, spec toolcontract.CommandSpecification, native bool, request commandprogram.OperationRequest) error {
-	if d.run == nil || d.run.executor == nil || d.run.executor.Boundary == nil {
+	if d.run == nil || d.run.executor == nil || d.run.executor.Metadata == nil {
 		return nil
 	}
-	reach, ok := d.run.executor.Boundary.RecordsReach(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID(), nil, nil, recordrelations.Topology{})
+	reach, ok := d.run.executor.Metadata.RecordsReach(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID(), nil, nil, recordrelations.Topology{})
 	if !ok || reach.CommandScope != recordrelations.CommandScopeRecords {
 		return nil
 	}
