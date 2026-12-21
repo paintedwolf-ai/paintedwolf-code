@@ -25,7 +25,8 @@ type advanceWorkload struct {
 // with targetPct replacing the bundled target when positive.
 func liveBudgetConfig(t *testing.T, window, targetPct int) compaction.CompactionConfig {
 	t.Helper()
-	return limitstest.Budget(t, compaction.DefaultCompactionConfig(), limitstest.Window{Tokens: window * compaction.DefaultLiveBudgetPct / 100, TargetPct: targetPct})
+	cfg := compaction.DefaultCompactionConfig()
+	return limitstest.Budget(t, cfg, limitstest.Window{Tokens: window * cfg.LiveBudgetPct / 100, TargetPct: targetPct})
 }
 
 func intentRow(step int) api.Message {
