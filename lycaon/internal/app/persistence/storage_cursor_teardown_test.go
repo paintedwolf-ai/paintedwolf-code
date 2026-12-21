@@ -40,7 +40,7 @@ func TestRuntimeTeardownReleasesNativeHandlesAcrossReopenAndDistinctStores(t *te
 	// Warm runtime baseline before measuring native handle delta.
 	exerciseStore := func(storeDir string, iteration int) {
 		dbPath := filepath.Join(storeDir, "store.db")
-		reg := resourcelifecycle.NewRegistry()
+		reg := resourcelifecycle.New()
 		lifetime := &registryLifetime{registry: reg, scope: resourcelifecycle.DeviceScope()}
 		rt := &Runtime{}
 		testutil.FailErr(t, "open runtime", rt.Open(ctx, dbPath, nil, slog.Default(), lifetime))
@@ -79,7 +79,7 @@ func TestRuntimeTeardownReleasesNativeHandlesAcrossReopenAndDistinctStores(t *te
 
 	// Prime one-time runtime initialization (DB/web-index/lock) without populating
 	// fseffect's parent cache so a no-op teardown callback would show +1 handle.
-	primeReg := resourcelifecycle.NewRegistry()
+	primeReg := resourcelifecycle.New()
 	primeLifetime := &registryLifetime{registry: primeReg, scope: resourcelifecycle.DeviceScope()}
 	primeRT := &Runtime{}
 	testutil.FailErr(t, "open prime runtime", primeRT.Open(ctx, filepath.Join(t.TempDir(), "store.db"), nil, slog.Default(), primeLifetime))
