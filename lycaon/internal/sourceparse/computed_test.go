@@ -275,11 +275,11 @@ func TestSchemeSpecialFormsAndQuotationCallSites(t *testing.T) {
 	}
 
 	specials := map[string]bool{}
-	for _, form := range graph.SpecialForms("scheme") {
+	for _, form := range strings.Fields(graph.SpecialForms["scheme"]) {
 		specials[form] = true
 	}
 	if len(specials) == 0 {
-		t.Fatal("graph.SpecialForms(scheme) returned no forms")
+		t.Fatal("graph.SpecialForms[scheme] returned no forms")
 	}
 
 	for _, tc := range cases {
