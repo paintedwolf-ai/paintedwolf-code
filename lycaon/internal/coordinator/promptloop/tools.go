@@ -267,7 +267,7 @@ func (l *toolInvocations) executeToolCall(
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
-	if code := turnDenialCode(sess, &toolCtx, tc.Name); code != "" {
+	if code := turnDenialCode(sess, &toolCtx, tc.Name); !code.IsZero() {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, nil))
 	}
 	if l.Context.Deps.Tools == nil {
