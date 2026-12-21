@@ -224,11 +224,14 @@ func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *test
 		t.Fatal("deferred command/python must not satisfy immediate reader capability")
 	}
 
-	// Callable command with only metadata-only, non-reader, or mutating modes fails closed.
+	// Callable command with only hash/type-only, metadata-only, directory-walk,
+	// non-reader, or mutating modes fails closed (cannot recover saved file content).
 	for _, tc := range []struct {
 		name string
 		req  Request
 	}{
+		{"hash-only-sha256sum", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "sha256sum" })},
+		{"type-only-file", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "file" })},
 		{"pure-non-reader", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "echo" || name == "pwd" })},
 		{"metadata-only", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "ls" || name == "stat" || name == "wc" })},
 		{"directory-walk", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "find" || name == "tree" })},
@@ -236,13 +239,17 @@ func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *test
 			map[string]bool{"yq": true},
 			map[string]map[string]bool{"yq": {"-i": true}},
 		))},
+		{"sed-mutate-only", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"sed": true},
+			map[string]map[string]bool{"sed": {"-i": true}},
+		))},
 	} {
 		if tc.req.CommandReadsFiles() || tc.req.CanReadOutputFile() || tc.req.CanReadScratchFile() {
 			t.Fatalf("%s: must not satisfy file-content reader capability", tc.name)
 		}
 	}
 
-	// Catalog-derived filesystem inspect/query readers (e.g. cat, nl, jq, yq query) and python satisfy both output and scratch.
+	// Catalog modes declaring DeliversFileContent=true (e.g. cat, nl, jq, yq query, rg, sed stream-script) and python satisfy both output and scratch.
 	for _, tc := range []struct {
 		name string
 		req  Request
@@ -250,9 +257,14 @@ func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *test
 		{"cat", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "cat" })},
 		{"nl", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "nl" })},
 		{"jq", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "jq" })},
+		{"rg", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "rg" })},
 		{"yq-query", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
 			map[string]bool{"yq": true},
 			map[string]map[string]bool{"yq": {"query": true}},
+		))},
+		{"sed-stream", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"sed": true},
+			map[string]map[string]bool{"sed": {"stream-script": true}},
 		))},
 		{"python", Offered([]string{"python"})},
 	} {

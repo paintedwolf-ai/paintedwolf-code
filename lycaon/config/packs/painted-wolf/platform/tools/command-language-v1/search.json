@@ -557,7 +557,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "delivers_file_content": true
         }
       ],
       "platform_capabilities": [
@@ -1101,7 +1102,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "delivers_file_content": true
         }
       ],
       "platform_capabilities": [

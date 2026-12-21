@@ -3,23 +3,19 @@ package specsync
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/releasecontract"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const (
 	retirementsSchemaPath     = "schemas/agent-public-retirements.json"
-	dispositionsCatalogPath   = "lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/dispositions.json"
 	generatedApprovalPath     = "lycaon/internal/settings/approval_tiers.generated.go"
 	generatedContractsPath    = "lycaon/internal/toolcontract/contracts.generated.go"
 	generatedHTTPArgsPath     = "lycaon/internal/secretmatch/http_arguments.generated.go"
@@ -94,68 +90,5 @@ var retirementRules = []invariants.Invariant{{
 				r.Report("releasecontract.CheckCompatibility: %v", err)
 			}
 		}
-
-		verifyHistoricalCommandFormTools(r, repoRoot, retiredNames)
 	},
 }}
-
-// verifyHistoricalCommandFormTools verifies toolcontract.HistoricalCommandFormTools()
-// against the actual git history of dispositions.json (retired entries whose prior
-// disposition was tool-and-command-form) so historical command provenance neither
-// drifts nor broadens trust to non-command-backed RetiredToCommand tools.
-func verifyHistoricalCommandFormTools(r *invariants.Run, repoRoot string, retiredNames []string) {
-	retiredSet := make(map[string]bool, len(retiredNames))
-	for _, name := range retiredNames {
-		retiredSet[name] = true
-	}
-	actual := toolcontract.HistoricalCommandFormTools()
-	for _, name := range actual {
-		if !retiredSet[name] || !toolcontract.RetiredToCommand(name) || toolcontract.CommandFormTool(name) || toolcontract.IsCommandOperation(name) {
-			r.Report("historical command-form tool %q violates retired tool-and-command-form bounds", name)
-		}
-	}
-
-	shallowOut, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--is-shallow-repository").Output()
-	if err != nil || strings.TrimSpace(string(shallowOut)) == "true" {
-		return
-	}
-	logOut, err := exec.Command("git", "-C", repoRoot, "log", "--format=%H", "--", dispositionsCatalogPath).Output()
-	if err != nil {
-		return
-	}
-	historicalSet := map[string]bool{}
-	var parseDoc = func(raw []byte) {
-		var doc struct {
-			Tools []struct {
-				Tool        string `json:"tool"`
-				Disposition string `json:"disposition"`
-			} `json:"tools"`
-		}
-		if json.Unmarshal(raw, &doc) != nil {
-			return
-		}
-		for _, entry := range doc.Tools {
-			if entry.Disposition == toolcontract.DispositionToolAndCommandForm &&
-				retiredSet[entry.Tool] &&
-				!toolcontract.CommandFormTool(entry.Tool) &&
-				!toolcontract.IsCommandOperation(entry.Tool) {
-				historicalSet[entry.Tool] = true
-			}
-		}
-	}
-	for _, commit := range strings.Fields(string(logOut)) {
-		raw, err := exec.Command("git", "-C", repoRoot, "show", commit+":"+dispositionsCatalogPath).Output()
-		if err == nil {
-			parseDoc(raw)
-		}
-	}
-	if len(historicalSet) == 0 {
-		return
-	}
-	expected := make([]string, 0, len(historicalSet))
-	for name := range historicalSet {
-		expected = append(expected, name)
-	}
-	slices.Sort(expected)
-	r.Diff("historical command-form tools vs dispositions.json history", expected, actual)
-}

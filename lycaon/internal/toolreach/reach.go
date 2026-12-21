@@ -167,18 +167,15 @@ var loadCatalogFileReaderModes = sync.OnceValue(func() []fileReaderCommandMode {
 	if err != nil {
 		return nil
 	}
-	// Derive file-content reader commands strictly from declared catalog
-	// operation capabilities (filesystem inspect and structured query families
-	// with pure read-only modes requiring "read"). Metadata-only ("metadata"),
-	// directory-walk, pure/process, mutation, and unavailable operations stay
-	// excluded without any hand-seeded command list.
+	// Derive file-content reader modes strictly from each command mode's
+	// declared DeliversFileContent capability and pure read-only effect set.
+	// Hash/type-only commands (sha256sum, file), metadata commands (ls, stat,
+	// wc), directory walks (find, tree), and mutating modes (yq -i, sed -i)
+	// declare DeliversFileContent=false and are excluded without exception lists.
 	var out []fileReaderCommandMode
 	for _, spec := range catalog.Commands {
-		if spec.Owner != "filesystem" || (spec.Family != "inspect" && spec.Family != "query") {
-			continue
-		}
 		for _, eff := range spec.Effects {
-			if !slices.Contains(eff.Requires, "read") {
+			if !eff.DeliversFileContent || !slices.Contains(eff.Requires, "read") {
 				continue
 			}
 			compiled, err := eff.CommandEffects(nil)

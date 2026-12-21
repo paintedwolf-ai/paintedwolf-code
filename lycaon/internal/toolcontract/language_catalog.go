@@ -97,8 +97,9 @@ type OptionForm struct {
 
 // EffectRequirement names a binder-selected mode, never a prose predicate.
 type EffectRequirement struct {
-	Mode     string   `json:"mode"`
-	Requires []string `json:"requires"`
+	Mode                string   `json:"mode"`
+	Requires            []string `json:"requires"`
+	DeliversFileContent bool     `json:"delivers_file_content,omitempty"`
 }
 
 // ReuseReference separates existing operation evidence from new CLI qualification.

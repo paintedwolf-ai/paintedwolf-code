@@ -71,37 +71,23 @@ func ProgramResultTool(name string) bool {
 	return name == "command" || name == "verify" || CommandFormTool(name)
 }
 
-// historicalCommandFormTools records formerly released tool-and-command-form
-// tools that produced CommandProgram receipts before retirement. Routine tools
-// that merely have "command" as a retirement successor (for example read, find,
-// edit, replace_lines, jq_edit) never ran as command-form programs and are
-// intentionally excluded.
-var historicalCommandFormTools = map[string]bool{
+// preReleaseCommandFormTools records unshipped pre-release tools that ran as
+// tool-and-command-form on development branches prior to retirement (neither
+// dispositions.json nor CommandProgramReceipt existed at v1.0.2). Persisted
+// development-branch sessions retain exact-bound receipt restoration for these
+// tools without broadening trust to RetiredToCommand routine tools (such as
+// read, find, edit, replace_lines, or jq_edit).
+var preReleaseCommandFormTools = map[string]bool{
 	"code_rewrite": true,
 	"summarize":    true,
 	"survey_repo":  true,
 }
 
-// HistoricalCommandFormTool reports whether name is a retired tool whose
-// released disposition was tool-and-command-form (so persisted sessions may
-// still hold bound CommandProgram receipts for it).
+// HistoricalCommandFormTool reports whether name is one of the retired
+// pre-release command-form tools whose persisted development sessions may carry
+// bound CommandProgram receipts.
 func HistoricalCommandFormTool(name string) bool {
-	return historicalCommandFormTools[name] && RetiredToCommand(name) && !IsCommandOperation(name)
-}
-
-// HistoricalCommandFormTools returns the sorted list of retired
-// tool-and-command-form tools whose persisted sessions may carry bound
-// CommandProgram receipts. Verified against dispositions.json history in
-// test/contract/invariants/specsync.
-func HistoricalCommandFormTools() []string {
-	out := make([]string, 0, len(historicalCommandFormTools))
-	for name := range historicalCommandFormTools {
-		if HistoricalCommandFormTool(name) {
-			out = append(out, name)
-		}
-	}
-	slices.Sort(out)
-	return out
+	return preReleaseCommandFormTools[name] && RetiredToCommand(name) && !CommandFormTool(name) && !IsCommandOperation(name)
 }
 
 // ProgramResultProvenanceTool reports whether persisted or live tool results

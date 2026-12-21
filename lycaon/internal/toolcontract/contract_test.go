@@ -151,3 +151,26 @@ func TestExternalContractIsHostDeclared(t *testing.T) {
 		t.Fatal("an external call the host cannot bound must count as mutating")
 	}
 }
+
+func TestHistoricalCommandFormToolBoundary(t *testing.T) {
+	// Pre-release development-branch command-form tools retain bound receipt
+	// compatibility, while routine RetiredToCommand tools never gain trust.
+	for _, name := range []string{"code_rewrite", "summarize", "survey_repo"} {
+		if !toolcontract.HistoricalCommandFormTool(name) || !toolcontract.ProgramResultProvenanceTool(name) {
+			t.Fatalf("%q: expected HistoricalCommandFormTool and ProgramResultProvenanceTool to be true", name)
+		}
+		if toolcontract.CommandFormTool(name) || toolcontract.IsCommandOperation(name) {
+			t.Fatalf("%q: retired pre-release tool must not be active CommandFormTool or IsCommandOperation", name)
+		}
+	}
+	for _, nonCommandBacked := range []string{"read", "find", "write", "edit", "replace_lines", "jq_edit", "grep", "list_dir"} {
+		if toolcontract.HistoricalCommandFormTool(nonCommandBacked) || toolcontract.ProgramResultProvenanceTool(nonCommandBacked) {
+			t.Fatalf("%q: non-command-backed retired tool must not satisfy HistoricalCommandFormTool or ProgramResultProvenanceTool", nonCommandBacked)
+		}
+	}
+	for _, active := range []string{"command", "verify"} {
+		if !toolcontract.ProgramResultTool(active) || !toolcontract.ProgramResultProvenanceTool(active) {
+			t.Fatalf("%q: expected ProgramResultTool and ProgramResultProvenanceTool to be true", active)
+		}
+	}
+}
