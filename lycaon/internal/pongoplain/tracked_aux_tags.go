@@ -20,11 +20,15 @@ func (node *trackedCompareBlockNode) Execute(ctx *pongo2.ExecutionContext, write
 		return stateErr
 	}
 	state.step()
-	r1, err := node.var1.Evaluate(ctx)
+	evalCtx := ctx
+	if state.provActive {
+		evalCtx = plainExecutionContext(ctx)
+	}
+	r1, err := node.var1.Evaluate(evalCtx)
 	if err != nil {
 		return err
 	}
-	r2, err := node.var2.Evaluate(ctx)
+	r2, err := node.var2.Evaluate(evalCtx)
 	if err != nil {
 		return err
 	}
@@ -86,7 +90,6 @@ func parseTrackedIfNotEqualTag(doc *pongo2.Parser, _ *pongo2.Token, arguments *p
 type trackedFirstofNode struct {
 	position *pongo2.Token
 	args     []pongo2.IEvaluator
-	rawArgs  []string
 }
 
 func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
@@ -95,16 +98,16 @@ func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 		return stateErr
 	}
 	state.step()
-	for i, arg := range node.args {
+	for _, arg := range node.args {
 		state.step()
 		val, err := arg.Evaluate(ctx)
 		if err != nil {
 			return err
 		}
 		if val.IsTrue() {
-			if state.provActive && i < len(node.rawArgs) {
-				if resolved := resolveExprProv(ctx, node.rawArgs[i]); resolved != nil {
-					collectProvValues(resolved, &state.emitted)
+			if state.provActive {
+				if pv, ok := val.Interface().(provValue); ok {
+					state.emitted = append(state.emitted, pv.values...)
 				}
 			}
 			if ctx.Autoescape && !arg.FilterApplied("safe") {
@@ -125,13 +128,11 @@ func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 func parseTrackedFirstofTag(_ *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
 	node := &trackedFirstofNode{position: start}
 	for arguments.Remaining() > 0 {
-		rawArg := tokenSource(arguments)
 		expr, err := arguments.ParseExpression()
 		if err != nil {
 			return nil, err
 		}
 		node.args = append(node.args, expr)
-		node.rawArgs = append(node.rawArgs, rawArg)
 	}
 	return node, nil
 }

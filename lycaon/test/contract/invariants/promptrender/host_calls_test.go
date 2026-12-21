@@ -44,6 +44,12 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 	testutil.FailErr(t, "compile suppressed-field template", err)
 	compareTpl, err := pongoplain.Compile("{% if sealed == plain and sealed|upper == upper %}{{ plain }}{% endif %}")
 	testutil.FailErr(t, "compile comparison template", err)
+	defaultLitTpl, err := pongoplain.Compile(`{{ "present"|default:sealed }} {{ plain }}`)
+	testutil.FailErr(t, "compile default literal template", err)
+	chainedDefaultTpl, err := pongoplain.Compile(`{{ empty|default:winner|default:sealed }} {{ plain }}`)
+	testutil.FailErr(t, "compile chained default template", err)
+	defaultSelectTpl, err := pongoplain.Compile(`{{ empty|default:sealed }}`)
+	testutil.FailErr(t, "compile default select template", err)
 
 	runTemplate := func(t *testing.T, tmpl *pongo2.Template, values map[string]any) []string {
 		t.Helper()
@@ -100,6 +106,23 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 		})
 		if len(gotCompare) != 1 || !strings.Contains(gotCompare[0], "neither authored whole nor host-built") {
 			t.Errorf("tool %s comparison/filter without emission: violations = %v, want single 'neither authored whole nor host-built'", tool, gotCompare)
+		}
+
+		// Negative (Decision 957): default filter selecting a literal does not credit sealed fallback.
+		gotDefaultLit := runTemplate(t, defaultLitTpl, map[string]any{"sealed": sealed, "plain": sealed.String()})
+		if len(gotDefaultLit) != 1 || !strings.Contains(gotDefaultLit[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s default literal with sealed fallback: violations = %v, want single 'neither authored whole nor host-built'", tool, gotDefaultLit)
+		}
+
+		// Negative (Decision 957): chained default filters selecting an intermediate winner do not credit sealed fallback.
+		gotChained := runTemplate(t, chainedDefaultTpl, map[string]any{"empty": "", "winner": "present", "sealed": sealed, "plain": sealed.String()})
+		if len(gotChained) != 1 || !strings.Contains(gotChained[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s chained default with sealed fallback: violations = %v, want single 'neither authored whole nor host-built'", tool, gotChained)
+		}
+
+		// Positive: default filter actually selecting the sealed value is accepted.
+		if gotSelectedDefault := runTemplate(t, defaultSelectTpl, map[string]any{"empty": "", "sealed": sealed}); len(gotSelectedDefault) != 0 {
+			t.Errorf("tool %s default selecting sealed: violations = %v, want none", tool, gotSelectedDefault)
 		}
 
 		// Positive: matching sealed ToolCall in the selected branch is accepted.

@@ -346,4 +346,72 @@ func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
 	if out != "Blocked. | Run "+toolCall.String() || len(seen) != 1 || seen[0] != hostsyntax.Encoded(toolCall) {
 		t.Fatalf("emitted composed field output = %q, seen = %#v, want [%v]", out, seen, toolCall)
 	}
+
+	// Decision 957: filter selection follows pongo2's actual evaluated result.
+	// {{ "present"|default:sealed }} {{ plain }} selects "present", so sealed is
+	// not credited and plain cannot borrow provenance.
+	defaultLitTpl, err := Compile(`{{ "present"|default:sealed }} {{ plain }}`)
+	testutil.FailErr(t, "compile default literal", err)
+	seen = nil
+	out, err = Execute(t.Context(), defaultLitTpl, map[string]any{
+		"sealed": toolCall,
+		"plain":  toolCall.String(),
+	})
+	testutil.FailErr(t, "execute default literal", err)
+	if out != "present "+toolCall.String() || len(seen) != 0 {
+		t.Fatalf("default literal output = %q, seen = %#v, want empty provenance", out, seen)
+	}
+
+	// Chained filters evaluate intermediate results, not a prior input.
+	chainedTpl, err := Compile(`{{ empty|default:winner|default:sealed }} {{ plain }}`)
+	testutil.FailErr(t, "compile chained default", err)
+	seen = nil
+	out, err = Execute(t.Context(), chainedTpl, map[string]any{
+		"empty":  "",
+		"winner": "present",
+		"sealed": toolCall,
+		"plain":  toolCall.String(),
+	})
+	testutil.FailErr(t, "execute chained default", err)
+	if out != "present "+toolCall.String() || len(seen) != 0 {
+		t.Fatalf("chained default output = %q, seen = %#v, want empty provenance", out, seen)
+	}
+
+	// When default actually selects the sealed value, it is credited; when
+	// followed by a mutating filter (upper), credit is dropped.
+	defaultSelectTpl, err := Compile(`{{ empty|default:sealed }}`)
+	testutil.FailErr(t, "compile default select", err)
+	seen = nil
+	out, err = Execute(t.Context(), defaultSelectTpl, map[string]any{
+		"empty":  "",
+		"sealed": toolCall,
+	})
+	testutil.FailErr(t, "execute default select", err)
+	if out != toolCall.String() || len(seen) != 1 || seen[0] != hostsyntax.Encoded(toolCall) {
+		t.Fatalf("default select output = %q, seen = %#v, want [%v]", out, seen, toolCall)
+	}
+
+	mutatedTpl, err := Compile(`{{ empty|default:sealed|upper }}`)
+	testutil.FailErr(t, "compile mutated filter", err)
+	seen = nil
+	_, err = Execute(t.Context(), mutatedTpl, map[string]any{
+		"empty":  "",
+		"sealed": toolCall,
+	})
+	testutil.FailErr(t, "execute mutated filter", err)
+	if len(seen) != 0 {
+		t.Fatalf("mutating filter credited %#v, want none", seen)
+	}
+
+	// join preserves provenance of joined sealed elements.
+	joinTpl, err := Compile(`{{ calls|join:", " }}`)
+	testutil.FailErr(t, "compile join", err)
+	seen = nil
+	out, err = Execute(t.Context(), joinTpl, map[string]any{
+		"calls": []any{toolCall, otherCall},
+	})
+	testutil.FailErr(t, "execute join", err)
+	if out != toolCall.String()+", "+otherCall.String() || len(seen) != 2 {
+		t.Fatalf("join output = %q, seen = %#v, want 2 calls", out, seen)
+	}
 }

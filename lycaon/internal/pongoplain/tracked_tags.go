@@ -2,7 +2,6 @@ package pongoplain
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/flosch/pongo2/v6"
 )
@@ -30,6 +29,9 @@ func installTrackedControlTags() {
 	if err := pongo2.RegisterTag(emitTagName, parseTrackedEmitTag); err != nil {
 		panic(fmt.Sprintf("pongoplain: register %s tag: %v", emitTagName, err))
 	}
+	if err := pongo2.ReplaceFilter("join", filterJoinPreservingProv); err != nil {
+		panic(fmt.Sprintf("pongoplain: install tracked join filter: %v", err))
+	}
 }
 
 type branchSite struct {
@@ -56,9 +58,13 @@ func (node *trackedIfNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.T
 	if rec != nil && isAtomReplay(ctx) {
 		rec = nil
 	}
+	evalCtx := ctx
+	if state.provActive {
+		evalCtx = plainExecutionContext(ctx)
+	}
 	for i, condition := range node.conditions {
 		state.step()
-		result, err := condition.Evaluate(ctx)
+		result, err := condition.Evaluate(evalCtx)
 		if err != nil {
 			return err
 		}
@@ -151,7 +157,6 @@ type trackedForNode struct {
 	key             string
 	value           string
 	objectEvaluator pongo2.IEvaluator
-	rawObject       string
 	reversed        bool
 	sorted          bool
 	forSite         branchSite
@@ -195,14 +200,6 @@ func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 		return err
 	}
 
-	var loopProv any
-	var childProv *provScope
-	if state.provActive {
-		loopProv = resolveExprProv(ctx, node.rawObject)
-		childProv = newProvScope(provScopeFromContext(ctx))
-		forCtx.Private[provScopeKey] = childProv
-	}
-
 	entered := false
 	obj.IterateOrder(func(idx, count int, key, value *pongo2.Value) bool {
 		state.step()
@@ -210,30 +207,6 @@ func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 		forCtx.Private[node.key] = key
 		if value != nil && node.value != "" {
 			forCtx.Private[node.value] = value
-		}
-		if childProv != nil {
-			switch container := loopProv.(type) {
-			case []any:
-				itemIdx := idx
-				if node.reversed && count == len(container) {
-					itemIdx = count - 1 - idx
-				}
-				if itemIdx >= 0 && itemIdx < len(container) {
-					childProv.set(node.key, container[itemIdx])
-				} else {
-					childProv.set(node.key, nil)
-				}
-			case map[string]any:
-				childProv.set(node.key, nil)
-				if value != nil && node.value != "" {
-					childProv.set(node.value, container[key.String()])
-				}
-			default:
-				childProv.set(node.key, nil)
-				if node.value != "" {
-					childProv.set(node.value, nil)
-				}
-			}
 		}
 		loopInfo.Counter = idx + 1
 		loopInfo.Counter0 = idx
@@ -285,16 +258,11 @@ func parseTrackedForTag(doc *pongo2.Parser, start *pongo2.Token, arguments *pong
 	if arguments.Match(pongo2.TokenKeyword, "in") == nil {
 		return nil, arguments.Error("Expected keyword 'in'.", nil)
 	}
-	rawObj := tokenSource(arguments)
 	objectEvaluator, err := arguments.ParseExpression()
 	if err != nil {
 		return nil, err
 	}
-	for _, suffix := range []string{" reversed", " sorted"} {
-		rawObj = strings.TrimSuffix(strings.TrimSpace(rawObj), suffix)
-	}
 	forNode.objectEvaluator = objectEvaluator
-	forNode.rawObject = strings.TrimSpace(rawObj)
 	forNode.key = keyToken.Val
 	if valueToken != nil {
 		forNode.value = valueToken.Val
