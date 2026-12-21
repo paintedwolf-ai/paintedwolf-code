@@ -582,12 +582,12 @@ func TestSD07FindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 	}
 
 	// F26: enumerate EVERY writable column from the authoritative
-	// WritableColumnSpecs() registry (no parallel list), verifying valid
+	// writableColumnRegistry (no parallel list), verifying valid
 	// closed-domain values and genuinely minted IDs are accepted while
 	// protected, invalid, unminted, and unknown columns are refused.
-	specs := WritableColumnSpecs()
+	specs := writableColumnRegistry
 	if len(specs) == 0 {
-		t.Fatal("WritableColumnSpecs returned empty registry")
+		t.Fatal("writableColumnRegistry is empty")
 	}
 	for _, spec := range specs {
 		switch spec.Domain {
