@@ -2,6 +2,8 @@ package repochangetest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -145,7 +147,33 @@ func (f *Fixture) expectNewParents(rel string) {
 // path still missing after one fails at once. When the platform cannot prove
 // delivery, only testutil.WaitDeadline bounds the wait; without a test
 // deadline it is unbounded.
+var (
+	errFixtureSettledWithoutDelivery = errors.New("watcher settled without delivering fixture writes")
+	errFixtureUnwatched              = errors.New("fixture writes were made without a watch")
+	errFixtureStreamInterrupted      = errors.New("watcher stream interrupted before delivering fixture writes")
+	errFixtureAwaitDeadline          = errors.New("watcher did not deliver fixture writes before the test ended")
+)
+
+type fixtureAwaitError struct {
+	cause   error
+	root    string
+	missing []string
+}
+
+func (e *fixtureAwaitError) Error() string {
+	return fmt.Sprintf("%s under %s: %v", e.cause, e.root, e.missing)
+}
+
+func (e *fixtureAwaitError) Unwrap() error { return e.cause }
+
 func (f *Fixture) Await(t testing.TB) {
+	t.Helper()
+	if err := f.awaitErr(t, settle); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *Fixture) awaitErr(t testing.TB, settleFn func(context.Context, testing.TB, string) repochange.SettleStatus) error {
 	t.Helper()
 	ctx := t.Context()
 	if deadline, ok := testutil.WaitDeadline(t); ok {
@@ -160,34 +188,33 @@ func (f *Fixture) Await(t testing.TB) {
 			// Observers run in turn on the publisher's path, so this one can
 			// see a delivery before the rest of them do.
 			if changed = f.publishing(); changed == nil {
-				return
+				return nil
 			}
 		} else {
-			status := settle(ctx, t, f.d.root)
+			status := settleFn(ctx, t, f.d.root)
 			if missing, changed = f.missing(); len(missing) == 0 {
 				continue
 			}
 			switch status {
 			case repochange.SettleQuiet:
-				t.Fatalf("watcher settled without delivering fixture writes under %s: %v", f.d.root, missing)
-				return
+				return &fixtureAwaitError{cause: errFixtureSettledWithoutDelivery, root: f.d.root, missing: missing}
 			case repochange.SettleUnwatched:
-				t.Fatalf("fixture writes under %s were made without a watch: %v", f.d.root, missing)
-				return
+				return &fixtureAwaitError{cause: errFixtureUnwatched, root: f.d.root, missing: missing}
 			case repochange.SettleUnsettled:
 				// A watch closed during the settle reports as unwatched on
 				// the next one; a passed deadline is reported below.
 				if ctx.Err() == nil {
 					continue
 				}
+			case repochange.SettleInterrupted:
+				return &fixtureAwaitError{cause: errFixtureStreamInterrupted, root: f.d.root, missing: missing}
 			case repochange.SettleUnproven:
 			}
 		}
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			t.Fatalf("watcher did not deliver fixture writes under %s before the test ended: %v", f.d.root, missing)
-			return
+			return &fixtureAwaitError{cause: errFixtureAwaitDeadline, root: f.d.root, missing: missing}
 		}
 	}
 }

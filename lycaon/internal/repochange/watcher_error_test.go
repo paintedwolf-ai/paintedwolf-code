@@ -59,7 +59,7 @@ func TestPendingWatcherFailureCannotAcknowledgeAQuietBarrier(t *testing.T) {
 	}
 	w := &worktreeWatcher{root: t.TempDir(), watcher: platform}
 	platform.errors <- errors.New("watch stream failed")
-	if got := w.drainPending(t.Context()); got != SettleUnproven {
+	if got := w.drainPending(t.Context()); got != SettleInterrupted {
 		t.Fatalf("drain reported %v for a pending watcher failure", got)
 	}
 	if !w.faulted || w.streamErrors != 1 {

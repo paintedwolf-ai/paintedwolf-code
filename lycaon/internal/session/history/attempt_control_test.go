@@ -9,13 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -142,14 +140,8 @@ func TestRelevantChangeResumesSuppressedWorkAC_COMP_02(t *testing.T) {
 			_, err := f.svc.ForceCompact(t.Context(), f.sess.ID)
 			testutil.FailErr(t, "force compact", err)
 		}
-		drained := make(chan error, 1)
-		go func() { drained <- f.svc.Runner.Synthesis.WaitContext(t.Context()) }()
-		select {
-		case <-f.provider.entered:
-			close(f.provider.release)
-		case err := <-drained:
-			t.Fatalf("explicit request ended without invoking synthesis: %v", err)
-		}
+		f.awaitProvider(t)
+		close(f.provider.release)
 		f.settle(t)
 		if f.provider.count() != 2 {
 			t.Fatalf("explicit requests made %d further calls, want one in flight", f.provider.count()-1)
@@ -167,7 +159,7 @@ func TestStaleCompletionLeavesNewerStateAC_COMP_03(t *testing.T) {
 		sess, err := f.sqlStore.Sessions.Get(t.Context(), f.sess.ID)
 		testutil.FailErr(t, "read session", err)
 		f.svc.Schedule(t.Context(), sess)
-		<-f.provider.entered
+		f.awaitProvider(t)
 		return f
 	}
 	publishNewer := func(t *testing.T, f *attemptFixture) {
@@ -452,7 +444,6 @@ func TestAttemptSourceFollowsStoreSemantics(t *testing.T) {
 		api.Message{ID: "second", Role: api.MessageRoleAssistant, Content: "two"}))
 	svc := &Service{sessionStore: sql.Sessions, transcriptStore: sql.Transcript, compactionStore: sql.Compaction, Runner: NewRunner()}
 	sc := compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil)
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	pass, err := svc.attemptControl().capture(t.Context(), sess, sc)
 	testutil.FailErr(t, "capture", err)
 	if pass.source.id != "second" {
