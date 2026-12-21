@@ -34,7 +34,6 @@ UTILITY_CALL_KINDS = frozenset({'complete', 'prepare', 'summarize', 'utility'})
 INCOMPLETE_SESSION_STATUSES = (
     vocab_catalog.session_active_statuses()
     | vocab_catalog.require_declared_members("SessionStatus", ("error",))
-    | frozenset({"blocked", "running", "awaiting_input", "awaiting_approval"})
 )
 
 MANIFEST = json.loads((pathlib.Path(__file__).parent / 'benchmark.json').read_text())

@@ -384,12 +384,12 @@ export async function sendChatPrompt(
   const referenceParts =
     references?.filter((r) => {
       if (!r.kind || !r.project_id?.trim()) return false;
-      if (r.kind === PROMPT_REFERENCE_KIND.PATH_FILE || r.kind === "path-folder") {
+      if (r.kind === PROMPT_REFERENCE_KIND.PATH_FILE || r.kind === PROMPT_REFERENCE_KIND.PATH_FOLDER) {
         return Boolean(r.root_id?.trim() && r.path?.trim());
       }
-      if (r.kind === "external-file" || r.kind === "external-folder") return Boolean(r.path?.trim());
-      if (r.kind === "artifact") return Boolean(r.artifact_id?.trim());
-      if (r.kind === "search-hit") {
+      if (r.kind === PROMPT_REFERENCE_KIND.EXTERNAL_FILE || r.kind === PROMPT_REFERENCE_KIND.EXTERNAL_FOLDER) return Boolean(r.path?.trim());
+      if (r.kind === PROMPT_REFERENCE_KIND.ARTIFACT) return Boolean(r.artifact_id?.trim());
+      if (r.kind === PROMPT_REFERENCE_KIND.SEARCH_HIT) {
         return Boolean(r.session_id?.trim() && r.source_ref?.trim() && r.hit_kind?.trim());
       }
       return false;

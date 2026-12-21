@@ -2,6 +2,7 @@ import { createMemo, createSignal, onCleanup, untrack, useContext } from "solid-
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode } from "../../api/http.ts";
 import type { AgentWatch, StandingWatch } from "../../api/types.ts";
+import { WATCH_CONDITION_KIND } from "../../api/vocab.generated.ts";
 import { useNow } from "../../time/now.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { formatHostWatchError, formatNanoUsdShort, formatWatchConditionsSummary } from "../../watches/watch-format.ts";
@@ -67,7 +68,7 @@ export function createWatchProposal(
     return seed && targetProblem(seed.targetKind, hasPrimaryRoot());
   };
   const review = () => Boolean(targetIssue() || repair() || stale() || basis()?.state === "disabled" || !intent()?.timeZone ||
-    (intent()?.gate && intent()?.conditions.some(c => c.kind !== "timer")));
+    (intent()?.gate && intent()?.conditions.some(c => c.kind !== WATCH_CONDITION_KIND.TIMER)));
   const failed = () => id && !current() && (lookup.error() || project().error);
   const disabled = () => !backend() || busy() || expired() || (!stale() && (pending() || unavailable()));
   const text = () => {

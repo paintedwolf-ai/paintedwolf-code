@@ -80,7 +80,7 @@ var (
 // Check literal IN lists in SQL and Go source. Frozen migrations retain
 // their original lists and the empty string denotes an unset column.
 func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
-	reportLiteralLists(r, invariants.SchemaPath, r.Text(invariants.SchemaPath))
+	reportLiteralLists(r, invariants.SchemaPath, r.Text(invariants.SchemaPath), true)
 	for _, f := range r.Tree("lycaon", ".sql") {
 		root, _, _ := strings.Cut(f.Rel, "/")
 		if !slices.Contains(invariants.Source, root) {
@@ -88,7 +88,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 		}
 		rel := path.Join("lycaon", f.Rel)
 		if rel != invariants.SchemaPath && !strings.Contains(rel, "/migrations/") {
-			reportLiteralLists(r, rel, f.Text())
+			reportLiteralLists(r, rel, f.Text(), false)
 		}
 	}
 	statements := func(f *invariants.GoFile) bool {
@@ -98,7 +98,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 				if text, err := strconv.Unquote(lit.Value); err == nil {
-					reportLiteralLists(r, f.Site(lit.Pos()), text)
+					reportLiteralLists(r, f.Site(lit.Pos()), text, false)
 				}
 			}
 			return true
@@ -106,9 +106,11 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 	}
 }
 
-func reportLiteralLists(r *invariants.Run, source, sql string) {
+func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool) {
 	text := codegenRegion.ReplaceAllString(sql, "")
-	text = markedList.ReplaceAllString(text, "")
+	if allowMarked {
+		text = markedList.ReplaceAllString(text, "")
+	}
 	for _, m := range columnList.FindAllStringSubmatch(text, -1) {
 		var declared []string
 		for _, literal := range strings.Split(m[2], ",") {
