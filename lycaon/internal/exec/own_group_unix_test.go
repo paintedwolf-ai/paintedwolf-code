@@ -7,33 +7,105 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 const terminalHelperEnv = "PW_TEST_TERMINAL_HELPER"
 
+func newHeldPipe(t *testing.T) *os.File {
+	t.Helper()
+	holdRead, holdWrite, err := os.Pipe()
+	testutil.FailErr(t, "create child hold pipe", err)
+	t.Cleanup(func() {
+		_ = holdWrite.Close()
+		_ = holdRead.Close()
+	})
+	return holdRead
+}
+
+func registerKillOnCleanup(t *testing.T) func(shellPID, helperPID int) {
+	t.Helper()
+	var mu sync.Mutex
+	var shellInc, helperInc osprocess.Incarnation
+	var hasShell, hasHelper bool
+	t.Cleanup(func() {
+		mu.Lock()
+		sInc, sOK := shellInc, hasShell
+		hInc, hOK := helperInc, hasHelper
+		mu.Unlock()
+		if sOK {
+			_ = osprocess.SignalGroup(sInc, syscall.SIGKILL)
+			_ = osprocess.Signal(sInc, syscall.SIGKILL)
+		}
+		if hOK {
+			_ = osprocess.Signal(hInc, syscall.SIGKILL)
+		}
+	})
+	return func(shellPID, helperPID int) {
+		mu.Lock()
+		defer mu.Unlock()
+		if inc, ok := osprocess.IncarnationOf(shellPID); ok {
+			shellInc, hasShell = inc, true
+		}
+		if inc, ok := osprocess.IncarnationOf(helperPID); ok {
+			helperInc, hasHelper = inc, true
+		}
+	}
+}
+
+func waitForShellAndHelperPIDs(t *testing.T, path string) (int, int) {
+	t.Helper()
+	var shellPID, helperPID int
+	testutil.WaitFor(t, "the shell and descendant report their pids at "+path, func() bool {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		fields := strings.Fields(string(raw))
+		if len(fields) != 2 {
+			return false
+		}
+		s, err1 := strconv.Atoi(fields[0])
+		h, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil || s <= 0 || h <= 0 {
+			return false
+		}
+		shellPID, helperPID = s, h
+		return true
+	})
+	return shellPID, helperPID
+}
+
 func TestRunInOwnGroupEndsWhatTheCommandLeftBehind(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "helper.pid")
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "helper.pid")
+	tmpFile := filepath.Join(dir, "helper.pid.tmp")
+	holdRead := newHeldPipe(t)
+	recordPIDs := registerKillOnCleanup(t)
+
 	cmd, cleanup, err := PrepareCommand(context.Background(), "sh",
-		[]string{"-c", fmt.Sprintf("sleep 30 & echo $! > %s", strconv.Quote(pidFile))},
+		[]string{"-c", fmt.Sprintf("exec 3<&0; cat <&3 >/dev/null & echo $! > %s && mv %s %s", strconv.Quote(tmpFile), strconv.Quote(tmpFile), strconv.Quote(pidFile))},
 		ExecOpts{Launch: HostLaunch("exec test")})
 	testutil.FailErr(t, "prepare", err)
 	defer cleanup()
+	cmd.Stdin = holdRead
 
 	testutil.FailErr(t, "run", RunInOwnGroup(t.Context(), cmd))
 	helper := waitForPIDFile(t, pidFile)
+	recordPIDs(0, helper)
 	waitForProcessGone(t, helper)
 }
 
@@ -42,21 +114,25 @@ func TestRunInOwnGroupCancellationKillsAShellIgnoringTerm(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "helper.pid")
 	tmpFile := filepath.Join(dir, "helper.pid.tmp")
+	holdRead := newHeldPipe(t)
+	recordPIDs := registerKillOnCleanup(t)
+
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	cmd, cleanup, err := PrepareCommand(ctx, "sh",
-		[]string{"-c", fmt.Sprintf("trap '' TERM; sleep 30 & echo $! > %s && mv %s %s; wait", strconv.Quote(tmpFile), strconv.Quote(tmpFile), strconv.Quote(pidFile))},
+		[]string{"-c", fmt.Sprintf("trap '' TERM; exec 3<&0; cat <&3 >/dev/null & printf '%%s %%s\\n' \"$$\" \"$!\" > %s && mv %s %s; wait", strconv.Quote(tmpFile), strconv.Quote(tmpFile), strconv.Quote(pidFile))},
 		ExecOpts{Launch: HostLaunch("exec test")})
 	testutil.FailErr(t, "prepare", err)
 	defer cleanup()
+	cmd.Stdin = holdRead
 
 	// Separate launch acknowledgment from cancellation so canceling ctx exercises
 	// the acknowledged child's exit contract instead of aborting startup handoff.
 	group, err := StartInOwnGroup(t.Context(), cmd)
 	testutil.FailErr(t, "start owned group", err)
-	helper := waitForPIDFile(t, pidFile)
-	leader := cmd.Process.Pid
+	shellPID, helperPID := waitForShellAndHelperPIDs(t, pidFile)
+	recordPIDs(shellPID, helperPID)
 	cancel()
 
 	err = group.Wait()
@@ -64,82 +140,52 @@ func TestRunInOwnGroupCancellationKillsAShellIgnoringTerm(t *testing.T) {
 	if !errors.As(err, &exitErr) {
 		t.Fatalf("run error = %v, want the killed shell's exit", err)
 	}
-	waitForProcessGone(t, leader)
-	waitForProcessGone(t, helper)
+	waitForProcessGone(t, shellPID)
+	waitForProcessGone(t, helperPID)
 }
 
-func TestProcessGroupStartupOverlapAbortKillsShellIgnoringTermAndDescendants(t *testing.T) {
+func TestRunInOwnGroupStartupOverlapCancellationKillsShellIgnoringTermAndDescendants(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "helper.pid")
 	tmpFile := filepath.Join(dir, "helper.pid.tmp")
+	holdRead := newHeldPipe(t)
+	recordPIDs := registerKillOnCleanup(t)
 
-	cmd, cleanup, err := PrepareCommand(t.Context(), "sh",
-		[]string{"-c", fmt.Sprintf("trap '' TERM; sleep 30 & echo $! > %s && mv %s %s; wait", strconv.Quote(tmpFile), strconv.Quote(tmpFile), strconv.Quote(pidFile))},
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	cmd, cleanup, err := PrepareCommand(ctx, "sh",
+		[]string{"-c", fmt.Sprintf("trap '' TERM; exec 3<&0; cat <&3 >/dev/null & printf '%%s %%s\\n' \"$$\" \"$!\" > %s && mv %s %s; wait", strconv.Quote(tmpFile), strconv.Quote(tmpFile), strconv.Quote(pidFile))},
 		ExecOpts{Launch: HostLaunch("exec test")})
 	testutil.FailErr(t, "prepare", err)
 	defer cleanup()
+	cmd.Stdin = holdRead
 
-	group, err := StartInOwnGroup(t.Context(), cmd)
-	testutil.FailErr(t, "start owned group", err)
-	helper := waitForPIDFile(t, pidFile)
-	leader := cmd.Process.Pid
-
-	err = group.abort(fmt.Errorf("native exec acknowledgment: %w", context.Canceled))
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("abort error = %v, want context.Canceled", err)
-	}
-	waitForProcessGone(t, leader)
-	waitForProcessGone(t, helper)
-}
-
-// TestOwnGroupCancellationTestsSynchronizeLaunchBeforeExitErrorAssertion enforces
-// that no test in internal/exec cancels a prepared command while running
-// RunInOwnGroup and asserts exec.ExitError, which races launch acknowledgment.
-// Discovery root: all *_test.go files in internal/exec.
-func TestOwnGroupCancellationTestsSynchronizeLaunchBeforeExitErrorAssertion(t *testing.T) {
-	files, err := filepath.Glob("*_test.go")
-	testutil.FailErr(t, "discover exec test files", err)
-	if len(files) == 0 || !slices.Contains(files, "own_group_unix_test.go") {
-		t.Fatalf("incomplete discovery root: %v", files)
-	}
-	fset := token.NewFileSet()
-	var violations []string
-	for _, path := range files {
-		file, err := parser.ParseFile(fset, path, nil, 0)
-		testutil.FailErr(t, "parse "+path, err)
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Test") {
-				continue
-			}
-			var callsRunInOwnGroup, hasCancelCtx, checksExitError bool
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.CallExpr:
-					if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "RunInOwnGroup" {
-						callsRunInOwnGroup = true
-					}
-					if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
-						switch sel.Sel.Name {
-						case "WithCancel", "WithCancelCause", "WithTimeout", "WithDeadline":
-							hasCancelCtx = true
-						}
-					}
-				case *ast.SelectorExpr:
-					if node.Sel.Name == "ExitError" {
-						checksExitError = true
-					}
-				}
-				return true
-			})
-			if callsRunInOwnGroup && hasCancelCtx && checksExitError {
-				violations = append(violations, fmt.Sprintf("%s:%s", path, fn.Name.Name))
-			}
+	var hookCalled atomic.Bool
+	var shellPID, helperPID atomic.Int64
+	hook := func(handoffCtx context.Context, _ *exec.Cmd) {
+		if !hookCalled.CompareAndSwap(false, true) {
+			return
 		}
+		sPID, hPID := waitForShellAndHelperPIDs(t, pidFile)
+		shellPID.Store(int64(sPID))
+		helperPID.Store(int64(hPID))
+		recordPIDs(sPID, hPID)
+		cancel()
+		<-handoffCtx.Done()
 	}
-	if len(violations) > 0 {
-		t.Fatalf("tests combining RunInOwnGroup, cancellable context, and ExitError must synchronize past StartInOwnGroup: %v", violations)
+	confine.OnLaunchReleaseForTest.Store(&hook)
+	t.Cleanup(func() { confine.OnLaunchReleaseForTest.Store(nil) })
+
+	err = RunInOwnGroup(t.Context(), cmd)
+	if !hookCalled.Load() {
+		t.Fatal("launch release hook did not run")
 	}
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "native exec acknowledgment") {
+		t.Fatalf("run error = %v, want native exec acknowledgment context.Canceled", err)
+	}
+	waitForProcessGone(t, int(shellPID.Load()))
+	waitForProcessGone(t, int(helperPID.Load()))
 }
 
 // An engine started from a shell holds that terminal; a child that reads it

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -179,6 +180,10 @@ type ProcessDelivery interface {
 	Unconfirmed()
 }
 
+// OnLaunchReleaseForTest, when non-nil, runs between releasing the native helper
+// and waiting for exec acknowledgment. Production code leaves it unset.
+var OnLaunchReleaseForTest atomic.Pointer[func(context.Context, *exec.Cmd)]
+
 // ConfirmProcessLaunchWithDelivery prepares a delivery immediately before releasing
 // the native helper and acknowledges it only after the target exec succeeds.
 func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepare func(context.Context) (ProcessDelivery, error)) error {
@@ -227,6 +232,9 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 		return err
 	}
 	_ = state.releaseWrite.Close()
+	if hook := OnLaunchReleaseForTest.Load(); hook != nil {
+		(*hook)(ctx, cmd)
+	}
 	record, err := readLaunchRecord(ctx, state.readyRead, 16)
 	if err != nil {
 		if delivery != nil {
@@ -250,6 +258,10 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 }
 
 func readLaunchRecord(ctx context.Context, file *os.File, maximum int) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
 	type result struct {
 		bytes []byte
 		err   error
