@@ -80,33 +80,62 @@ pub(crate) fn is_transient_reqwest_error(error: &reqwest::Error) -> bool {
     if let Some(status) = error.status() {
         return is_transient_status(status);
     }
-    let mut transient_io = false;
-    let mut current: Option<&dyn StdError> = Some(error);
-    while let Some(err) = current {
-        if err.downcast_ref::<rustls::Error>().is_some() {
-            return false;
+    match classify_error_chain(error) {
+        Some(false) => false,
+        Some(true) => true,
+        None => error.is_timeout() || error.is_connect() || error.is_body(),
+    }
+}
+
+/// Walks an error chain including double-boxed `BoxError` and `io::Error::get_ref()`.
+/// Returns `Some(false)` on non-retryable TLS/protocol/data errors, `Some(true)` on
+/// transient I/O errors, or `None` if no terminal or transient I/O source was found.
+fn classify_error_chain(err: &(dyn StdError + 'static)) -> Option<bool> {
+    if err.downcast_ref::<rustls::Error>().is_some() {
+        return Some(false);
+    }
+    if let Some(boxed) = err.downcast_ref::<Box<dyn StdError + Send + Sync>>() {
+        if let Some(decision) = classify_error_chain(boxed.as_ref()) {
+            return Some(decision);
         }
-        if let Some(io_err) = err.downcast_ref::<io::Error>() {
-            match io_err.kind() {
-                io::ErrorKind::InvalidData
-                | io::ErrorKind::InvalidInput
-                | io::ErrorKind::PermissionDenied
-                | io::ErrorKind::Unsupported => return false,
-                io::ErrorKind::ConnectionReset
-                | io::ErrorKind::ConnectionAborted
-                | io::ErrorKind::ConnectionRefused
-                | io::ErrorKind::BrokenPipe
-                | io::ErrorKind::TimedOut
-                | io::ErrorKind::UnexpectedEof
-                | io::ErrorKind::Interrupted
-                | io::ErrorKind::WouldBlock
-                | io::ErrorKind::NotConnected => transient_io = true,
-                _ => {}
+    }
+    if let Some(boxed) = err.downcast_ref::<Box<dyn StdError>>() {
+        if let Some(decision) = classify_error_chain(boxed.as_ref()) {
+            return Some(decision);
+        }
+    }
+    let mut transient_io = false;
+    if let Some(io_err) = err.downcast_ref::<io::Error>() {
+        if let Some(inner) = io_err.get_ref() {
+            if classify_error_chain(inner) == Some(false) {
+                return Some(false);
             }
         }
-        current = err.source();
+        match io_err.kind() {
+            io::ErrorKind::InvalidData
+            | io::ErrorKind::InvalidInput
+            | io::ErrorKind::PermissionDenied
+            | io::ErrorKind::Unsupported => return Some(false),
+            io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::WouldBlock
+            | io::ErrorKind::NotConnected => transient_io = true,
+            _ => {}
+        }
     }
-    error.is_timeout() || error.is_connect() || error.is_body() || transient_io
+    if let Some(source) = err.source() {
+        match classify_error_chain(source) {
+            Some(false) => return Some(false),
+            Some(true) => transient_io = true,
+            None => {}
+        }
+    }
+    transient_io.then_some(true)
 }
 
 /// Parses an HTTP `Retry-After` header (delay-seconds or RFC 2822 / IMF-fixdate).
