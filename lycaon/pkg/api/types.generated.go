@@ -8896,6 +8896,14 @@ type SearchIssue struct {
 	Message string `json:"message,omitempty"`
 }
 
+// SearchQueryInvalidDetails Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses.
+type SearchQueryInvalidDetails struct {
+	Reason string               `json:"reason,omitempty"`
+	Offset int                  `json:"offset,omitempty"`
+	Field  string               `json:"field,omitempty"`
+	Kind   SearchParseErrorKind `json:"kind,omitempty"`
+}
+
 // SearchReplaceApplyFile
 type SearchReplaceApplyFile struct {
 	RootID string `json:"root_id"`
