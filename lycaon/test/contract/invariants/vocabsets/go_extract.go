@@ -17,7 +17,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 	fset := r.Go().Fset
 	var out []LiteralSet
 	prog := r.Types()
-	vocabs := r.Vocabularies()
+	vocabs := invariants.Vocabularies(r.Corpus)
 	owners := untypedConstantOwners(r, vocabs)
 	for _, f := range files {
 		rel := "lycaon/" + f.Rel

@@ -615,7 +615,7 @@ var toolOutcomes = []invariants.Invariant{{
 	Name:    "catalog-tools-state-no-uncoded-outcome",
 	Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "ToolResultOutcome")},
 	Check: func(r *invariants.Run) {
-		vocab, ok := r.Vocabularies().ByName("ToolResultOutcome")
+		vocab, ok := invariants.Vocabularies(r.Corpus).ByName("ToolResultOutcome")
 		if !ok {
 			r.Fatalf("missing ToolResultOutcome vocabulary")
 		}

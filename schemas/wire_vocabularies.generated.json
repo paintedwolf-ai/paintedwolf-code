@@ -1834,6 +1834,11 @@
         "process": [
           "stdout",
           "stderr"
+        ],
+        "publication_files": [
+          "stdout",
+          "stderr",
+          "effects"
         ]
       }
     },

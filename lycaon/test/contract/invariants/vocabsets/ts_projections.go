@@ -13,7 +13,7 @@ func generatedRecordDomains(r *invariants.Run, modules tsModules) map[string][]s
 	enums, err := invariants.OpenAPI(r.Corpus).Enums()
 	r.Must(err)
 	for name, members := range enums {
-		if _, indexed := r.Vocabularies().ByName(name); !indexed {
+		if _, indexed := invariants.Vocabularies(r.Corpus).ByName(name); !indexed {
 			domains[name] = invariants.SortedMembers(members)
 		}
 	}
