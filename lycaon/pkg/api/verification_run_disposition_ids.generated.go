@@ -31,3 +31,18 @@ var allVerificationRunDispositionValues = []VerificationRunDisposition{
 func AllVerificationRunDispositionValues() []VerificationRunDisposition {
 	return append([]VerificationRunDisposition(nil), allVerificationRunDispositionValues...)
 }
+
+// IsBound reports whether the value is in the bound group: The run is bound to
+// a declared verification objective.
+func (v VerificationRunDisposition) IsBound() bool {
+	switch v {
+	case VerificationRunDispositionExact, VerificationRunDispositionRelated:
+		return true
+	}
+	return false
+}
+
+// VerificationRunDispositionBoundValues returns the bound group in vocab order.
+func VerificationRunDispositionBoundValues() []VerificationRunDisposition {
+	return []VerificationRunDisposition{VerificationRunDispositionExact, VerificationRunDispositionRelated}
+}
