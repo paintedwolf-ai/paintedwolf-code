@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
-// More messages than a page: the page replays until a successful response
-// commits it, reading history acknowledges nothing, and each direction is
-// delivered on its own.
+// More messages than a page: outstanding messages repeat until a read is
+// recorded, reading history acknowledges nothing, and each direction is
+// tracked on its own.
 func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
@@ -24,58 +24,64 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 	_, err := f.store.AppendMessage(t.Context(), child, op("out-1"), w.WorkerID, workerrecords.MessageSpec{Body: "question", NeedsReply: true})
 	testutil.FailErr(t, "append worker message", err)
 
-	first, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
-	testutil.FailErr(t, "open page", err)
-	if len(first.Messages) != workerrecords.MaxPageMessages || first.Messages[0].Seq != 1 {
-		t.Fatalf("first page = %d messages from seq %d", len(first.Messages), first.Messages[0].Seq)
+	opts := workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes}
+	first, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, opts)
+	testutil.FailErr(t, "list outstanding", err)
+	if len(first.Messages) != workerrecords.MaxPageMessages || first.Messages[0].Seq != 1 || !first.More {
+		t.Fatalf("first page = %d messages from seq %d more=%v", len(first.Messages), first.Messages[0].Seq, first.More)
 	}
 	for _, m := range first.Messages {
 		if m.RecipientRole != workerrecords.RoleWorker || m.SenderRole != workerrecords.RoleCoordinator {
 			t.Fatalf("worker page carries %+v", m)
 		}
 	}
-	// The provider request failed: the same page comes back.
-	replay, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
-	testutil.FailErr(t, "reopen page", err)
-	if replay.ID != first.ID || len(replay.Messages) != len(first.Messages) {
-		t.Fatalf("replayed page %s (%d) != %s (%d)", replay.ID, len(replay.Messages), first.ID, len(first.Messages))
+	// Without recording reads, the same outstanding slice comes back.
+	replay, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, opts)
+	testutil.FailErr(t, "relist outstanding", err)
+	if len(replay.Messages) != len(first.Messages) || replay.Messages[0].Seq != first.Messages[0].Seq {
+		t.Fatalf("replayed page (%d) != (%d)", len(replay.Messages), len(first.Messages))
 	}
 	_, err = f.store.History(t.Context(), child, w.WorkerID, 0, 10)
 	testutil.FailErr(t, "history", err)
-	err = f.store.CommitPage(t.Context(), child, w.WorkerID, 0, "not-the-page")
-	wantErr(t, "stale commit", err, workerrecords.ErrPageStale)
-	testutil.FailErr(t, "commit", f.store.CommitPage(t.Context(), child, w.WorkerID, 0, first.ID))
-	testutil.FailErr(t, "commit again", f.store.CommitPage(t.Context(), child, w.WorkerID, 0, first.ID))
 
-	second, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
+	refs := make([]workerrecords.MessageRef, 0, len(first.Messages))
+	for _, m := range first.Messages {
+		refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: m.Seq})
+	}
+	inserted, err := f.store.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-1")
+	testutil.FailErr(t, "record reads", err)
+	if inserted != len(refs) {
+		t.Fatalf("inserted = %d, want %d", inserted, len(refs))
+	}
+	insertedAgain, err := f.store.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-2")
+	testutil.FailErr(t, "record reads again", err)
+	if insertedAgain != 0 {
+		t.Fatalf("repeat read inserted %d rows, want 0", insertedAgain)
+	}
+
+	second, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, opts)
 	testutil.FailErr(t, "second page", err)
-	if len(second.Messages) != 6 || second.ID == first.ID {
-		t.Fatalf("second page = %d messages, id %s", len(second.Messages), second.ID)
-	}
-	// A new session generation is shown everything again.
-	fresh, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 1, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
-	testutil.FailErr(t, "next generation", err)
-	if len(fresh.Messages) != workerrecords.MaxPageMessages || fresh.Messages[0].Seq != 1 {
-		t.Fatalf("generation 1 page = %d from %d", len(fresh.Messages), fresh.Messages[0].Seq)
+	if len(second.Messages) != 6 || second.More {
+		t.Fatalf("second page = %d messages, more=%v", len(second.Messages), second.More)
 	}
 
-	coordPage, err := f.store.OpenPageBounded(t.Context(), f.coord, w.WorkerID, 0, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
-	testutil.FailErr(t, "coordinator page", err)
+	coordPage, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, opts)
+	testutil.FailErr(t.Context(), "coordinator page", err)
 	if len(coordPage.Messages) != 1 || !coordPage.Messages[0].NeedsReply || coordPage.Messages[0].RoundOrdinal != 1 || coordPage.Messages[0].SenderID != "child-1" {
 		t.Fatalf("coordinator page = %+v", coordPage.Messages)
 	}
-	// A coordinator's compaction does not replay what it was already shown.
-	testutil.FailErr(t, "commit coordinator page", f.store.CommitPage(t.Context(), f.coord, w.WorkerID, 0, coordPage.ID))
-	compacted, err := f.store.OpenPageBounded(t.Context(), f.coord, w.WorkerID, 1, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
-	testutil.FailErr(t, "coordinator after compaction", err)
-	if len(compacted.Messages) != 0 {
-		t.Fatalf("compaction replayed %d messages to the coordinator", len(compacted.Messages))
+	_, err = f.store.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: coordPage.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-c1")
+	testutil.FailErr(t, "record coordinator read", err)
+	afterCoord, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, opts)
+	testutil.FailErr(t, "coordinator after read", err)
+	if len(afterCoord.Messages) != 0 {
+		t.Fatalf("read message still outstanding for coordinator: %d", len(afterCoord.Messages))
 	}
 	// A page honors the room the request has left.
-	limited, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 2, 3, workerrecords.MaxHistoryPageBytes)
+	limited, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 3, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "limited page", err)
-	if len(limited.Messages) != 3 {
-		t.Fatalf("limited page = %d messages", len(limited.Messages))
+	if len(limited.Messages) != 3 || !limited.More {
+		t.Fatalf("limited page = %d messages more=%v", len(limited.Messages), limited.More)
 	}
 	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_messages SET body = 'edited' WHERE seq = 1`)
 	if err == nil {
