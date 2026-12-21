@@ -771,22 +771,29 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
 	}
-	if workspace != nil {
-		resp.Workspace = workspace.session.usage
-		resp.Untrusted = workspace.session.copyState.Untrusted()
-		if ref, refused := workspace.session.copyState.Refused(); refused {
-			resp.CopyRefused = ref
-			resp.CleanCompletion = false
-			if resp.Stop == nil {
-				resp.Stop = &pythonruntime.TerminalStop{
-					Code:   pythonruntime.StopRecordsCopyRefused,
-					Reason: ref.Error(),
-				}
+	applyWorkspaceOutcome(resp, workspace)
+	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
+	return resp, nil
+}
+
+// applyWorkspaceOutcome projects the invocation's workspace session usage,
+// untrusted-output mark, and any latched copy refusal onto ToolResponse.
+func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
+	if resp == nil || workspace == nil {
+		return
+	}
+	resp.Workspace = workspace.session.usage
+	resp.Untrusted = workspace.session.copyState.Untrusted()
+	if ref, refused := workspace.session.copyState.Refused(); refused {
+		resp.CopyRefused = ref
+		resp.CleanCompletion = false
+		if resp.Stop == nil {
+			resp.Stop = &pythonruntime.TerminalStop{
+				Code:   pythonruntime.StopRecordsCopyRefused,
+				Reason: ref.Error(),
 			}
 		}
 	}
-	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
-	return resp, nil
 }
 
 func (s *Service) executePreview(

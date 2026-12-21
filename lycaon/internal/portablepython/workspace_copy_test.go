@@ -68,11 +68,11 @@ func guestCopyReaders(secret string) *recordrelations.Readers {
 
 // TestF25GuestUntrustedScreeningAndCopyRefusal proves through the real WASI
 // Portable Python guest that:
-// 1. Untrusted marks survive closing the first connection and opening a second.
-// 2. Final-delivery secret screening redacts synthetic secrets from guest stdout.
-// 3. Unmarked controls (trusted column only, clean row) do not mark untrusted.
-// 4. A latched copy refusal surfaces typed facts (Relations, Target, StopCode)
-//    even when the Python guest catches the exception and exits 0.
+//  1. Untrusted marks survive closing the first connection and opening a second.
+//  2. Final-delivery secret screening redacts synthetic secrets from guest stdout.
+//  3. Unmarked controls (trusted column only, clean row) do not mark untrusted.
+//  4. A latched copy refusal surfaces typed facts (Relations, Target, StopCode)
+//     even when the Python guest catches the exception and exits 0.
 func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 	image, err := DiscoverImageDir()
 	if err != nil {
