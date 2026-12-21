@@ -1,4 +1,4 @@
-package loopwake_test
+package loopwake
 
 import (
 	"context"
@@ -6,45 +6,22 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubLegRunSource struct {
-	run *api.WorkflowRun
-}
-
-func (s stubLegRunSource) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
-	return s.run, nil
-}
-func (s stubLegRunSource) ActiveRunAndVars(context.Context, string) (*api.WorkflowRun, map[string]any, error) {
-	return s.run, nil, nil
-}
-func (s stubLegRunSource) HasPendingApproval(context.Context, string) (bool, error) {
-	return false, nil
-}
-func (s stubLegRunSource) HasOpenObligations(context.Context, string) (bool, error) {
-	return false, nil
-}
-
 // I14: Two results of one workflow leg produce two distinct notices carrying
 // their round, result_id, and leg_finished flag rather than collapsing into one.
 func TestNudgeLegFinishedDistinctNoticesPerRoundAndResult(t *testing.T) {
-	engine := loopwake.NewEngine()
+	engine := NewLoop()
 	var envs []anchor.Envelope
-	deps := loopwake.Deps{
-		WorkflowSource: &loopwake.WorkflowDomains{
-			Runs:        stubLegRunSource{run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "implement"}},
-			Approvals:   stubLegRunSource{},
-			Obligations: stubLegRunSource{},
-		},
-		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
-			HostTurnBlocked: func(context.Context, string) bool { return true },
-		},
-		QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
-			envs = append(envs, env)
-		},
+	deps := loopDepsForTest()
+	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "implement"},
+	})
+	deps.HostTurnBlocked = func(context.Context, string) bool { return true }
+	deps.QueueInform = func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
+		envs = append(envs, env)
 	}
 	engine.SetDeps(deps)
 
@@ -86,13 +63,13 @@ func TestHostWakeActionableIgnoresContinuingPartPendingOverlay(t *testing.T) {
 		WorkersInFlight:   1,
 		PendingOverlayIDs: []string{"job-part-1"},
 	}
-	if loopwake.HostWakeActionableFromHistory(history, state) {
+	if HostWakeActionableFromHistory(history, state) {
 		t.Fatal("continuing part pending overlay must not make host wake actionable")
 	}
 
 	// Once a completed or refused job has a pending overlay, it IS actionable.
 	state.PendingOverlayIDs = []string{"job-part-1", "job-final"}
-	if !loopwake.HostWakeActionableFromHistory(history, state) {
+	if !HostWakeActionableFromHistory(history, state) {
 		t.Fatal("completed job pending overlay must make host wake actionable")
 	}
 }
