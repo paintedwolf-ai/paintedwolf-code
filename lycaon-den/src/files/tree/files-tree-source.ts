@@ -113,7 +113,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       viewVersion();
       const current = state();
       const chat = props.chatId;
-      const failed = current?.state === "failed" || Boolean(sourceView()?.error()) || chatSyncFailed();
+      const failed = current?.state === SOURCE_VIEW_STATE.FAILED || Boolean(sourceView()?.error()) || chatSyncFailed();
       const settled = !failed && (!chat || (!chatSyncPending() && current?.intent.chat_id === chat));
       return {
         project: props.projectId,

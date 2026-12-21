@@ -1,7 +1,7 @@
 import { Show } from "solid-js";
 import type { ProgressState, ProgressStep } from "../api/types.ts";
 import { MarkdownBody } from "./transcript/MarkdownBody.tsx";
-import { PROGRESS_STATE } from "../api/vocab.generated.ts";
+import { PROGRESS_STATE, VERIFICATION_DECISION } from "../api/vocab.generated.ts";
 
 const INLINE_MARKDOWN_SYNTAX_RE = /[*_`~[\]\\<>#&]|^\s*(?:[-+>]|\d+\.)\s/;
 
@@ -33,13 +33,13 @@ export function ProgressStepLabel(props: { label: string }) {
 
 function verificationStatusLabel(status: NonNullable<ProgressStep["verification"]>["status"]): string {
   switch (status) {
-    case "verified":
+    case VERIFICATION_DECISION.VERIFIED:
       return "Verified";
-    case "failed":
+    case VERIFICATION_DECISION.FAILED:
       return "Failed";
-    case "unverified":
+    case VERIFICATION_DECISION.UNVERIFIED:
       return "Unverified";
-    case "skipped":
+    case VERIFICATION_DECISION.SKIPPED:
       return "Skipped";
   }
 }

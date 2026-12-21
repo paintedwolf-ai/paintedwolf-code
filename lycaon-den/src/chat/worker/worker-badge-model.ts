@@ -13,7 +13,7 @@ export type WorkersTabBadge = {
 };
 
 function isTerminalWorkerStatus(status: WorkerTask["status"]): boolean {
-  return status === "complete" || status === "failed" || status === "canceled";
+  return status === WORKER_STATUS.COMPLETE || status === WORKER_STATUS.FAILED || status === WORKER_STATUS.CANCELED;
 }
 
 /**
