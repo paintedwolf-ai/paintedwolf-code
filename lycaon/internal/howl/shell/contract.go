@@ -25,6 +25,9 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
+	// CopyState optionally shares host-invocation copy-refusal and untrusted
+	// state across multiple connections or readers in one invocation.
+	CopyState *CopyState
 	// DeadlineAfter optionally supplies statement deadline timers in place of
 	// the wall clock. Production callers leave it nil.
 	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
@@ -73,6 +76,10 @@ type Result struct {
 	Status             int
 	IncompleteEvidence bool
 	OutputTruncated    bool
+	// Untrusted is true when any cursor fetched a row with its untrusted flag
+	// set while an untrusted column of that relation was in the statement's
+	// read set.
+	Untrusted bool
 	// UnresolvedCalls counts call sites that incomplete reads of calls
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.

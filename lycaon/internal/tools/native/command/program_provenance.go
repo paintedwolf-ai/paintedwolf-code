@@ -45,12 +45,13 @@ type programProvenanceState struct {
 }
 
 type opProvenanceTracker struct {
-	mu        sync.Mutex
-	exchanges []evidence.ExchangeProvenance
-	readPaths []string
+	mu              sync.Mutex
+	exchanges       []evidence.ExchangeProvenance
+	readPaths       []string
 	// networkURLs are destinations an external process of the op reached;
 	// what it read from them may be in any stream it wrote.
-	networkURLs []string
+	networkURLs     []string
+	untrustedOutput bool
 }
 
 type opTrackerContextKey struct{}
@@ -68,6 +69,20 @@ func opTrackerFromContext(ctx context.Context) *opProvenanceTracker {
 	}
 	t, _ := ctx.Value(opTrackerContextKey{}).(*opProvenanceTracker)
 	return t
+}
+
+// MarkUntrustedOutput marks the active command operation's output as carrying
+// untrusted content (for example, a record query that fetched an untrusted row
+// with an untrusted column in its read set), carrying the mark through
+// pipelines into the enclosing program's provenance.
+func MarkUntrustedOutput(ctx context.Context) {
+	t := opTrackerFromContext(ctx)
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.untrustedOutput = true
+	t.mu.Unlock()
 }
 
 func (t *opProvenanceTracker) addExchange(ex evidence.ExchangeProvenance) {
@@ -236,7 +251,17 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 	exchanges := append([]evidence.ExchangeProvenance(nil), tracker.exchanges...)
 	readPaths := append([]string(nil), tracker.readPaths...)
 	networkURLs := append([]string(nil), tracker.networkURLs...)
+	untrustedOutput := tracker.untrustedOutput
 	tracker.mu.Unlock()
+
+	if untrustedOutput {
+		switch {
+		case outClass.topLevel:
+			r.markDirectExternalOutput(nil)
+		case outClass.piped:
+			r.markPipedExternalOutput(nil)
+		}
+	}
 
 	var opExternalURLs []string
 	for _, ex := range exchanges {

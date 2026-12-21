@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 type Source struct {
@@ -193,9 +194,17 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		}
 		if s.store.policy.Objects[o.Name].Kind == schema.Record {
 			// A record relation is read by its cursor; planning reads nothing.
+			// Persistable relations read from the records entry belong to the
+			// destination root so any reader of that root can read their lineage.
+			rel, hasRel := recordrelations.Lookup(o.Name)
+			mainLease := s.store.leases["main"]
 			for alias, l := range s.store.leases {
 				if o.DB == "" || o.DB == alias {
-					deps.add(Source{Root: l.RootID, Relation: o.Name})
+					rootID := l.RootID
+					if l.Records && hasRel && rel.Persistable && mainLease != nil && !mainLease.Records {
+						rootID = mainLease.RootID
+					}
+					deps.add(Source{Root: rootID, Relation: o.Name})
 				}
 			}
 			continue

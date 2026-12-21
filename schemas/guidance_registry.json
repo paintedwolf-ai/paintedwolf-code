@@ -562,10 +562,20 @@
       "emit": "guard:command_composition_redirect",
       "summary": "env.PWD ({{ paintedwolf.pwd }}) does not match the resolved working directory ({{ paintedwolf.cwd }}) for this {{ tool }} call."
     },
+    "COMMAND_RECORDS_COPY_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to save into {% if paintedwolf.records_save_target %}{{ paintedwolf.records_save_target }}{% else %}persistent storage{% endif %}{% if paintedwolf.records_read %} after reading {{ paintedwolf.records_read }}{% endif %} and was refused."
+    },
     "COMMAND_RECORDS_FILTER_REQUIRED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
       "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %} and did not run."
+    },
+    "COMMAND_RECORDS_NOT_AVAILABLE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run."
     },
     "COMMAND_RECORDS_READ_ONLY": {
       "category": "recoverable",

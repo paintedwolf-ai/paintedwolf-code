@@ -37,13 +37,20 @@ type Parameters struct {
 }
 
 func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
+	in.Previews = nil
+	in.AdmitWrite = nil
+	return OpenSession(ctx, in, true)
+}
+
+// OpenSession opens a serialized workspace connection. When readOnly is false,
+// persistent writes follow the same admission, transaction, and invocation
+// CopyState rules as Run.
+func OpenSession(ctx context.Context, in Invocation, readOnly bool) (*Reader, error) {
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}
 	in.Stdout, in.Stderr = io.Discard, io.Discard
-	in.Previews = nil
-	in.AdmitWrite = nil
-	s, err := openWorkspace(ctx, in, in.Args[0], true)
+	s, err := openWorkspace(ctx, in, in.Args[0], readOnly)
 	if err != nil {
 		return nil, &diagnostic{err}
 	}
@@ -52,6 +59,118 @@ func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
 	}
 	child, cancel := context.WithCancel(ctx)
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
+}
+
+// CopyState returns the invocation copy state attached to this connection.
+func (r *Reader) CopyState() *CopyState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil {
+		return nil
+	}
+	return r.s.copyState
+}
+
+// Untrusted reports whether any cursor on this connection (or its shared
+// CopyState) fetched an untrusted row with an untrusted column in its read set.
+func (r *Reader) Untrusted() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil {
+		return false
+	}
+	return r.s.result.Untrusted || r.s.copyState.Untrusted()
+}
+
+// Prepared holds a statement compiled against a connection before execution.
+// Execution still enforces the host invocation's live CopyState.
+type Prepared struct {
+	owner *Reader
+	text  string
+	plan  *admit.Plan
+}
+
+// Prepare compiles a single SQL statement on this connection without stepping
+// it. Copy-state checks run when Execute is called.
+func (r *Reader) Prepare(text string) (*Prepared, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil || r.active != nil {
+		return nil, fail(Admission, "reader unavailable")
+	}
+	if len(text) > sqlconn.MaxSQL {
+		return nil, fail(BudgetExceeded, "oversized SQL")
+	}
+	text = strings.TrimRight(text, " \t\n\f\r")
+	toks, _, err := sqlconn.Lex(r.s.store.c, text)
+	if err != nil || len(toks) == 0 {
+		return nil, fail(Syntax, "invalid SQL")
+	}
+	switch admit.Fold(toks[0]) {
+	case ".", ";", "attach", "detach":
+		return nil, fail(Unsupported, "unsupported reader operation")
+	}
+	p, err := r.s.store.policy.Compile(r.s.store.c, text, toks)
+	if err != nil {
+		return nil, &diagnostic{prepareError(toks, err)}
+	}
+	return &Prepared{owner: r, text: text, plan: p}, nil
+}
+
+// Execute runs a previously prepared statement under the live invocation
+// CopyState, refusing persistent writes if another connection read a
+// non-persistable relation since Prepare.
+func (p *Prepared) Execute(params Parameters) (*Cursor, error) {
+	r := p.owner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil || r.active != nil {
+		return nil, fail(Admission, "reader unavailable")
+	}
+	cur := &Cursor{owner: r, broker: r.s.store.in.Broker, roots: []string{r.s.store.leases["main"].RootID}, ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{})}
+	r.active = cur
+	go func() {
+		defer close(cur.done)
+		s := r.s
+		s.reader = cur
+		s.params = params
+		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
+		s.statements++
+		if s.statements > MaxStatements {
+			cur.err = &diagnostic{fail(BudgetExceeded, "statement count exceeded")}
+			return
+		}
+		if err := s.store.leases["main"].Validate(r.ctx); err != nil {
+			cur.err = &diagnostic{err}
+			return
+		}
+		start := len(s.result.Evidence)
+		err := sqlconn.MeterWithClock(r.ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
+			return s.executePlan(ctx, p.plan)
+		})
+		if err == nil {
+			err = s.advancePrefix("sql", p.text, s.result.Evidence[start:])
+		}
+		if err != nil {
+			cur.err = &diagnostic{&StatementError{Index: max(1, s.statements), Err: err}}
+		}
+	}()
+	select {
+	case <-cur.ready:
+		if err := cur.Guard(func() error { return nil }); err != nil {
+			cur.once.Do(func() { close(cur.stop) })
+			<-cur.done
+			r.active = nil
+			return nil, err
+		}
+		return cur, nil
+	case <-cur.done:
+		r.active = nil
+		if cur.err != nil {
+			return nil, cur.err
+		}
+		return cur, nil
+	}
 }
 func (r *Reader) Close() error {
 	r.cancel()
@@ -246,6 +365,9 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		}
 		if err := rows.Scan(args...); err != nil {
 			return err
+		}
+		if s.records.Untrusted() {
+			s.copyState.MarkUntrusted()
 		}
 		if err := s.store.authorize(ctx, deps); err != nil {
 			return err

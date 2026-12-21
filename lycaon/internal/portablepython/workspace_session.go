@@ -24,6 +24,7 @@ type workspaceSession struct {
 	latch                  *pythonruntime.StopLatch
 	observer               pythonruntime.OperationObserver
 	reader                 *shell.Reader
+	copyState              *shell.CopyState
 	connectionID, cursorID string
 	cursor                 *shell.Cursor
 	usage                  WorkspaceUsage
@@ -48,7 +49,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	d.Order = slices.Clone(d.Order)
 	ctx, cancel := context.WithCancel(ctx)
 	latch.RegisterSealer(cancel)
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer}
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: shell.NewCopyState()}
 	if !s.valid() {
 		s.cancel()
 		return nil
@@ -155,7 +156,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if s.reader != nil {
 			return out, nil, errWorkspace
 		}
-		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget})
+		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget, CopyState: s.copyState})
 		if err != nil {
 			return out, nil, err
 		}

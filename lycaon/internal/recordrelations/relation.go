@@ -129,12 +129,19 @@ func slicesIndex[T comparable](list []T, v T) int {
 	return -1
 }
 
-// read dispatches one statement read to a bound reader.
-type reader func(context.Context, Request) ([][]any, error)
+// ReadRow carries one row's visible column values alongside its per-row
+// untrusted flag.
+type ReadRow struct {
+	Values    []any
+	Untrusted bool
+}
 
-// Read calls the reader bound for a relation once and returns its rows as
-// SQLite values in visible column order.
-func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, error) {
+// read dispatches one statement read to a bound reader.
+type reader func(context.Context, Request) ([]ReadRow, error)
+
+// ReadRows calls the reader bound for a relation once and returns its rows
+// with per-row untrusted flags in visible column order.
+func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadRow, error) {
 	if r == nil {
 		return nil, ErrNoReader
 	}
@@ -143,6 +150,20 @@ func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, er
 		return nil, ErrNoReader
 	}
 	return read(ctx, req)
+}
+
+// Read calls the reader bound for a relation once and returns its rows as
+// SQLite values in visible column order.
+func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, error) {
+	rows, err := r.ReadRows(ctx, name, req)
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]any, len(rows))
+	for i, row := range rows {
+		out[i] = row.Values
+	}
+	return out, nil
 }
 
 func text(v *string) any {
@@ -159,20 +180,30 @@ func integer(v *int64) any {
 	return *v
 }
 
-type row interface{ values() []any }
+type row interface {
+	values() []any
+}
+
+type untrustedRow interface {
+	isUntrusted() bool
+}
 
 func adapt[T row](read func(context.Context, Request) ([]T, error)) reader {
 	if read == nil {
 		return nil
 	}
-	return func(ctx context.Context, req Request) ([][]any, error) {
+	return func(ctx context.Context, req Request) ([]ReadRow, error) {
 		rows, err := read(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		out := make([][]any, len(rows))
+		out := make([]ReadRow, len(rows))
 		for i, r := range rows {
-			out[i] = r.values()
+			var untrusted bool
+			if u, ok := any(r).(untrustedRow); ok {
+				untrusted = u.isUntrusted()
+			}
+			out[i] = ReadRow{Values: r.values(), Untrusted: untrusted}
 		}
 		return out, nil
 	}

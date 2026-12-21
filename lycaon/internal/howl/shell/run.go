@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Run executes one broker-bound invocation. Status 3 preserves incomplete
@@ -110,65 +112,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if err != nil {
 			return prepareError(toks, err)
 		}
-		if err := s.bind(p); err != nil {
-			return err
-		}
-		if p.Control != "" {
-			clear(s.store.evaluated)
-			return s.control(ctx, p)
-		}
-		s.module.Begin(ctx)
-		defer s.module.End()
-		s.records.Begin(ctx)
-		defer s.records.End()
-		defer func() { s.store.tracing = nil }()
-		if len(p.Writes) != 0 {
-			clear(s.store.evaluated)
-		}
-		deps, err := s.dependencies(ctx, p)
-		if err != nil {
-			return err
-		}
-		if s.reader != nil && deps.incomplete() {
-			return ErrPartial
-		}
-		auto, err := s.beginWrite(ctx, p, deps)
-		if err != nil {
-			return err
-		}
-		if p.Intent != "" && deps.incomplete() {
-			return errors.New("incomplete edit selection")
-		}
-		if err := s.execute(ctx, p, deps); err != nil {
-			if cause := s.records.Failure(); cause != nil {
-				return errors.Join(cause, err)
-			}
-			return err
-		}
-		if p.Persistent() && !p.DDL && p.Intent == "" {
-			s.store.tx.affected += s.changes
-		}
-		if p.Intent != "" {
-			if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-				return err
-			}
-		}
-		if p.Explain == 0 && len(p.Writes) != 0 {
-			if err := s.store.record(ctx, p, deps); err != nil {
-				return err
-			}
-		}
-		if auto {
-			if err := s.finish(ctx, "COMMIT"); err != nil {
-				return err
-			}
-		}
-		s.store.retainViews()
-		if reason := s.result.recordSources(deps); reason != "" {
-			s.result.UnresolvedCalls += s.unresolved
-			fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
-		}
-		return nil
+		return s.executePlan(ctx, p)
 	})
 	if err == nil {
 		return s.advancePrefix("sql", text, s.result.Evidence[start:])
@@ -177,6 +121,139 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(toks, err)
 	}
 	return err
+}
+
+func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
+	if err := s.bind(p); err != nil {
+		return err
+	}
+	if p.Control != "" {
+		clear(s.store.evaluated)
+		return s.control(ctx, p)
+	}
+	s.module.Begin(ctx)
+	defer s.module.End()
+	s.records.Begin(ctx)
+	defer s.records.End()
+	s.records.SetReadColumns(recordReadColumns(p))
+	defer func() { s.store.tracing = nil }()
+	if len(p.Writes) != 0 {
+		clear(s.store.evaluated)
+	}
+	deps, err := s.dependencies(ctx, p)
+	if err != nil {
+		return err
+	}
+	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
+	nonPersistable := nonPersistableRelations(p, deps)
+	if p.Persistent() {
+		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
+			return classify(RecordsCopyRefused, copyErr)
+		}
+	} else if !metadataOnly {
+		for _, rel := range nonPersistable {
+			s.copyState.RecordRead(rel)
+		}
+	}
+	if s.reader != nil && deps.incomplete() {
+		return ErrPartial
+	}
+	auto, err := s.beginWrite(ctx, p, deps)
+	if err != nil {
+		return err
+	}
+	if p.Intent != "" && deps.incomplete() {
+		return errors.New("incomplete edit selection")
+	}
+	if err := s.execute(ctx, p, deps); err != nil {
+		if s.records.Untrusted() {
+			s.result.Untrusted = true
+			s.copyState.MarkUntrusted()
+		}
+		if cause := s.records.Failure(); cause != nil {
+			return errors.Join(cause, err)
+		}
+		return err
+	}
+	if s.records.Untrusted() {
+		s.result.Untrusted = true
+		s.copyState.MarkUntrusted()
+	}
+	if p.Persistent() && !p.DDL && p.Intent == "" {
+		s.store.tx.affected += s.changes
+	}
+	if p.Intent != "" {
+		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
+			return err
+		}
+	}
+	if p.Explain == 0 && len(p.Writes) != 0 {
+		if err := s.store.record(ctx, p, deps); err != nil {
+			return err
+		}
+	}
+	if auto {
+		if err := s.finish(ctx, "COMMIT"); err != nil {
+			return err
+		}
+	}
+	s.store.retainViews()
+	if reason := s.result.recordSources(deps); reason != "" {
+		s.result.UnresolvedCalls += s.unresolved
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
+	}
+	return nil
+}
+
+func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for o, cols := range p.Reads {
+		if _, ok := recordrelations.Lookup(o.Name); !ok {
+			continue
+		}
+		dst := out[o.Name]
+		if dst == nil {
+			dst = map[string]bool{}
+			out[o.Name] = dst
+		}
+		for c := range cols {
+			dst[c] = true
+		}
+	}
+	return out
+}
+
+func nonPersistableRelations(p *admit.Plan, deps proof) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		if seen[name] {
+			return
+		}
+		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
+			seen[name] = true
+			out = append(out, string(rel.Name))
+		}
+	}
+	for o := range p.Reads {
+		add(o.Name)
+	}
+	for _, src := range deps {
+		add(src.Relation)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func persistentTarget(p *admit.Plan) string {
+	var names []string
+	for o := range p.Writes {
+		if o.DB == "main" {
+			names = append(names, o.Name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
 }
 
 func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
