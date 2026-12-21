@@ -158,21 +158,6 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	return s.filter(ctx, a.rows, name)
 }
 
-func unresolvedReason(options []decl, basis string) string {
-	switch {
-	case len(options) > MaxCandidates:
-		return "candidate_overflow"
-	case len(options) > 1:
-		return "ambiguous_target"
-	case len(options) == 1:
-		return "unknown_callable"
-	case basis != "":
-		return basis
-	default:
-		return "unbounded_dispatch"
-	}
-}
-
 func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand, root string, m *fileSummary) error {
 	chargeMark := len(s.releases)
 	defMark := len(a.rows["definitions"])
@@ -263,7 +248,7 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 			if unresolvedByReason == nil {
 				unresolvedByReason = map[string]int{}
 			}
-			unresolvedByReason[unresolvedReason(options, basis)]++
+			unresolvedByReason[classifyUnresolved(len(options), basis)]++
 			continue
 		}
 

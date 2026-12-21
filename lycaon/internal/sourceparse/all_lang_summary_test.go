@@ -203,122 +203,109 @@ func TestAllLanguageSummaryParityAcrossSamplesAndRoutes(t *testing.T) {
 	})
 }
 
-type thresholdTwinCase struct {
-	lang      string
-	file      string
-	src       string
-	defStatus int // 0 for lexical languages, 3 for specialized (partial_provider)
-	wantCalls int
+type callerScopeFixture struct {
+	file string
+	src  string
 }
 
-// Covers all 7 lexical languages (c, cairo, go, javascript, python, rust,
-// typescript) plus 8 specialized call-capable languages.
-var thresholdTwinCases = []thresholdTwinCase{
-	{
-		lang:      "c",
-		file:      "m.c",
-		src:       "static int target(){return 1;}\nint clean(){return target();}\nint broken(){return missing();}\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "cairo",
-		file:      "m.cairo",
-		src:       "fn target() -> felt252 { 1 }\nfn clean() -> felt252 { target() }\nfn broken() -> felt252 { missing() }\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "go",
-		file:      "m.go",
-		src:       "package p\nfunc target() int { return 1 }\nfunc clean() int { return target() }\nfunc broken() int { return missing() }\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "javascript",
-		file:      "m.js",
-		src:       "function target(){return 1}\nfunction clean(){return target()}\nfunction broken(){return missing()}\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "python",
-		file:      "m.py",
-		src:       "def target():\n    return 1\ndef clean():\n    return target()\ndef broken():\n    return missing()\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "rust",
-		file:      "m.rs",
-		src:       "fn target() -> i32 { 1 }\nfn clean() -> i32 { target() }\nfn broken() -> i32 { missing() }\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "typescript",
-		file:      "m.ts",
-		src:       "function target(): number { return 1 }\nfunction clean(): number { return target() }\nfunction broken(): number { return missing() }\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "java",
-		file:      "M.java",
-		src:       "class M {\n  static int target() { return 1; }\n  int clean() { return target(); }\n  int broken() { return missing(); }\n}\n",
-		defStatus: 3,
-		wantCalls: 1,
-	},
-	{
-		lang:      "cpp",
-		file:      "m.cpp",
-		src:       "int target(){return 1;}\nint clean(){return target();}\nint broken(){return missing();}\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "c_sharp",
-		file:      "M.cs",
-		src:       "class M {\n  public static int target() => 1;\n  int clean() => target();\n  int broken() => missing();\n}\n",
-		defStatus: 3,
-		wantCalls: 1,
-	},
-	{
-		lang:      "kotlin",
-		file:      "m.kt",
-		src:       "fun target(): Int = 1\nfun clean(): Int = target()\nfun broken(): Int = missing()\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "swift",
-		file:      "m.swift",
-		src:       "func target() -> Int { return 1 }\nfunc clean() -> Int { return target() }\nfunc broken() -> Int { return missing() }\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "php",
-		file:      "m.php",
-		src:       "<?php\nfunction target(){return 1;}\nfunction clean(){return target();}\nfunction broken(){return missing();}\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "ruby",
-		file:      "m.rb",
-		src:       "def target\n  1\nend\ndef clean\n  target()\nend\ndef broken\n  missing()\nend\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
-	{
-		lang:      "lua",
-		file:      "m.lua",
-		src:       "local function target() return 1 end\nlocal function clean() return target() end\nlocal function broken() return missing() end\n",
-		defStatus: 0,
-		wantCalls: 1,
-	},
+// Explicitly accounted unsupported callable languages from capabilities WHERE
+// relation='calls' AND support<>'inapplicable'.
+var noCallerOwner = map[string]string{
+	"promql": "query language with no user-defined callable owner declarations",
+}
+
+// Independent caller-scope fixtures for every callable language with user-defined
+// callable owners, joined against SELECT lang,support FROM capabilities WHERE
+// relation='calls'.
+var callerScopeFixtures = map[string]callerScopeFixture{
+	"apex":       {"A.cls", "class A { static Integer target(){return 1;} static Integer clean(){return A.target();} static Integer broken(){return A.missing();} }\n"},
+	"bash":       {"m.sh", "target() { echo ok; }\nclean() { target; }\nbroken() { missing; }\n"},
+	"c":          {"m.c", "static int target(){return 1;}\nint clean(){return target();}\nint broken(){return missing();}\n"},
+	"c_sharp":    {"M.cs", "class M {\n  public static int target() => 1;\n  int clean() => target();\n  int broken() => missing();\n}\n"},
+	"cairo":      {"m.cairo", "fn target() -> felt252 { 1 }\nfn clean() -> felt252 { target() }\nfn broken() -> felt252 { missing() }\n"},
+	"circom":     {"m.circom", "function target() { return 1; }\nfunction clean() { return target(); }\nfunction broken() { return missing(); }\n"},
+	"clojure":    {"m.clj", "(ns m)\n(defn target [] 1)\n(defn clean [] (target))\n(defn broken [] (missing))\n"},
+	"commonlisp": {"m.lisp", "(defun target () 1)\n(defun clean () (target))\n(defun broken () (missing))\n"},
+	"cpp":        {"m.cpp", "int target(){return 1;}\nint clean(){return target();}\nint broken(){return missing();}\n"},
+	"dart":       {"m.dart", "int target() => 1;\nint clean() => target();\nint broken() => missing();\n"},
+	"elixir":     {"m.ex", "defmodule M do\n  def target(), do: 1\n  def clean(), do: target()\n  def broken(), do: missing()\nend\n"},
+	"go":         {"m.go", "package p\nfunc target() int { return 1 }\nfunc clean() int { return target() }\nfunc broken() int { return missing() }\n"},
+	"groovy":     {"M.groovy", "class M {\n  static int target() { return 1 }\n  int clean() { return target() }\n  int broken() { return missing() }\n}\n"},
+	"hack":       {"m.hack", "<?hh\nfunction target(): int { return 1; }\nfunction clean(): int { return target(); }\nfunction broken(): int { return missing(); }\n"},
+	"java":       {"M.java", "class M {\n  static int target() { return 1; }\n  int clean() { return target(); }\n  int broken() { return missing(); }\n}\n"},
+	"javascript": {"m.js", "function target(){return 1}\nfunction clean(){return target()}\nfunction broken(){return missing()}\n"},
+	"jsonnet":    {"m.jsonnet", "local target() = 1;\nlocal clean() = target();\nlocal broken() = missing();\n{ a: clean(), b: broken() }\n"},
+	"julia":      {"m.jl", "function target() 1 end\nfunction clean() target() end\nfunction broken() missing() end\n"},
+	"kotlin":     {"m.kt", "fun target(): Int = 1\nfun clean(): Int = target()\nfun broken(): Int = missing()\n"},
+	"lua":        {"m.lua", "local function target() return 1 end\nlocal function clean() return target() end\nlocal function broken() return missing() end\n"},
+	"move":       {"m.move", "module 0x1::M {\n  public fun target(): u64 { 1 }\n  fun clean(): u64 { target() }\n  fun broken(): u64 { missing() }\n}\n"},
+	"ocaml":      {"m.ml", "let target x = x\nlet clean x = target x\nlet broken x = missing x\n"},
+	"perl":       {"m.pl", "sub target { return 1; }\nsub clean { return target(); }\nsub broken { return missing(); }\n"},
+	"php":        {"m.php", "<?php\nfunction target(){return 1;}\nfunction clean(){return target();}\nfunction broken(){return missing();}\n"},
+	"powershell": {"m.ps1", "function target { 1 }\nfunction clean { target }\nfunction broken { missing }\n"},
+	"python":     {"m.py", "def target():\n    return 1\ndef clean():\n    return target()\ndef broken():\n    return missing()\n"},
+	"ql":         {"m.ql", "predicate target(int x) { x = 1 }\npredicate clean() { target(1) }\npredicate broken() { missing(1) }\n"},
+	"r":          {"m.r", "target <- function() 1\nclean <- function() target()\nbroken <- function() missing()\n"},
+	"ruby":       {"m.rb", "def target\n  1\nend\ndef clean\n  target()\nend\ndef broken\n  missing()\nend\n"},
+	"rust":       {"m.rs", "fn target() -> i32 { 1 }\nfn clean() -> i32 { target() }\nfn broken() -> i32 { missing() }\n"},
+	"scala":      {"M.scala", "object M {\n  def target(): Int = 1\n  def clean(): Int = target()\n  def broken(): Int = missing()\n}\n"},
+	"scheme":     {"m.scm", "(define (target) 1)\n(define (clean) (target))\n(define (broken) (missing))\n"},
+	"solidity":   {"m.sol", "contract M {\n  function target() internal pure returns(uint){return 1;}\n  function clean() public pure returns(uint){return target();}\n  function broken() public pure returns(uint){return missing();}\n}\n"},
+	"swift":      {"m.swift", "func target() -> Int { return 1 }\nfunc clean() -> Int { return target() }\nfunc broken() -> Int { return missing() }\n"},
+	"typescript": {"m.ts", "function target(): number { return 1 }\nfunction clean(): number { return target() }\nfunction broken(): number { return missing() }\n"},
+	"vue":        {"m.vue", "<template><div>ok</div></template><script setup>\nfunction target(){return 1}\nfunction clean(){return target()}\nfunction broken(){return missing()}\n</script>\n"},
+}
+
+func assertCallerScopeTwins(t *testing.T, lang, support string, fx callerScopeFixture) {
+	t.Helper()
+	var baseCleanRows []string
+	for _, size := range []int{31, 32, 33} {
+		w := padWorkspaceTo(workspace{fx.file: fx.src}, size)
+		sess := openSession(t, w)
+		t.Cleanup(sess.close)
+		targetRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='target';")
+		cleanRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='clean';")
+		unresRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='broken';")
+		if len(targetRes.rows) != 1 || len(cleanRes.rows) != 1 || len(unresRes.rows) != 1 {
+			t.Fatalf("%s size=%d missing owner/target IDs: target=%+v clean=%+v unres=%+v", lang, size, targetRes, cleanRes, unresRes)
+		}
+		targetID, cleanID, unresID := targetRes.rows[0], cleanRes.rows[0], unresRes.rows[0]
+		if support == "supported" && cleanRes.status != 0 {
+			t.Fatalf("%s size=%d lexical definitions status=%d, want 0", lang, size, cleanRes.status)
+		}
+
+		// Unresolved caller MUST remain incomplete (status 3, 0 rows) at 31, 32, and 33.
+		unresOut := sess.run(1<<40, fmt.Sprintf("SELECT caller,callee,path,line,col,site_id,caller_id,callee_id FROM calls WHERE caller_id='%s';", unresID))
+		if unresOut.status != 3 || !unresOut.incomplete || len(unresOut.rows) != 0 {
+			t.Fatalf("%s size=%d unresolved caller got status=%d incomplete=%t rows=%v, want status 3 with 0 rows",
+				lang, size, unresOut.status, unresOut.incomplete, unresOut.rows)
+		}
+
+		// Clean sibling caller MUST resolve the exact target identity at 31, 32, and 33;
+		// at 32 and 33 (summaries), per-file completeness is always incomplete (status 3).
+		cleanOut := sess.run(1<<40, fmt.Sprintf("SELECT caller,callee,path,line,col,site_id,caller_id,callee_id FROM calls WHERE caller_id='%s';", cleanID))
+		if len(cleanOut.rows) != 1 {
+			t.Fatalf("%s size=%d clean caller rows=%v, want 1 row", lang, size, cleanOut.rows)
+		}
+		fields := strings.Split(cleanOut.rows[0], "|")
+		if len(fields) != 8 || fields[6] != cleanID || fields[7] != targetID {
+			t.Fatalf("%s size=%d clean caller row identity mismatch: got=%v want caller_id=%s callee_id=%s",
+				lang, size, fields, cleanID, targetID)
+		}
+		if size == 31 {
+			baseCleanRows = cleanOut.rows
+			if support == "supported" && (cleanOut.status != 0 || cleanOut.incomplete) {
+				t.Fatalf("%s size=31 lexical clean caller got status=%d incomplete=%t, want (0,false)", lang, cleanOut.status, cleanOut.incomplete)
+			}
+		} else {
+			if cleanOut.status != 3 || !cleanOut.incomplete {
+				t.Fatalf("%s size=%d summary clean caller claimed completeness: status=%d incomplete=%t", lang, size, cleanOut.status, cleanOut.incomplete)
+			}
+			if !slices.Equal(cleanOut.rows, baseCleanRows) {
+				t.Fatalf("%s size=%d clean caller row diverged from size=31:\ngot:  %v\nwant: %v", lang, size, cleanOut.rows, baseCleanRows)
+			}
+		}
+	}
 }
 
 func assertThresholdTwins(t *testing.T, label string, base workspace) {
@@ -399,41 +386,54 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 			assertThresholdTwins(t, "route/"+fx.route, fx.files)
 		})
 	}
-	// 3. Caller-scoped reads with one unresolved site inside a queried caller
-	//    and one outside a clean sibling caller across 31, 32, and 33 files.
-	for _, tc := range thresholdTwinCases {
-		t.Run("caller_scope/"+tc.lang, func(t *testing.T) {
-			for _, size := range []int{31, 32, 33} {
-				w := padWorkspaceTo(workspace{tc.file: tc.src}, size)
-				sess := openSession(t, w)
-				t.Cleanup(sess.close)
-				cleanRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='clean';")
-				unresRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='broken';")
-				if cleanRes.status != tc.defStatus || len(cleanRes.rows) != 1 || unresRes.status != tc.defStatus || len(unresRes.rows) != 1 {
-					t.Fatalf("size=%d missing caller IDs: clean=%+v unres=%+v", size, cleanRes, unresRes)
-				}
-				cleanID, unresID := cleanRes.rows[0], unresRes.rows[0]
-				// Unresolved caller MUST remain incomplete (status 3) at 31, 32, and 33 files.
-				unresOut := sess.run(1<<40, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", unresID))
-				if unresOut.status != 3 || !unresOut.incomplete || len(unresOut.rows) != 0 {
-					t.Fatalf("size=%d unresolved caller got status=%d incomplete=%t rows=%v, want status 3 with 0 rows",
-						size, unresOut.status, unresOut.incomplete, unresOut.rows)
-				}
-				// Clean caller with sibling unresolved site in same file:
-				// complete (status 0) for lexical languages at 31 files; at 32 and
-				// 33 files (summaries), per-file completeness is always incomplete
-				// (status 3), never a proven absence.
-				cleanStatus := tc.defStatus
-				if size >= 32 {
-					cleanStatus = 3
-				}
-				cleanOut := sess.run(1<<40, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", cleanID))
-				if cleanOut.status != cleanStatus || cleanOut.incomplete != (cleanStatus == 3) || len(cleanOut.rows) != tc.wantCalls {
-					t.Fatalf("size=%d clean caller got status=%d incomplete=%t rows=%d (want status=%d rows=%d): %+v",
-						size, cleanOut.status, cleanOut.incomplete, len(cleanOut.rows), cleanStatus, tc.wantCalls, cleanOut)
-				}
+	// 3. Caller-scoped reads derived from authoritative registered capabilities
+	//    (every registered language accounted for: inapplicable structural,
+	//    noCallerOwner, or exercised at 31/32/33 with clean sibling + broken caller).
+	registry := managed(t, workspace{"a.py": "def f():\n    return 1\n"})
+	rawCaps := strings.TrimSpace(registry.query(t, "SELECT lang, support FROM capabilities WHERE relation='calls' ORDER BY lang;", 0))
+	var seenLangs []string
+	var exercised, inapplicable, accounted int
+	for _, line := range strings.Split(rawCaps, "\n") {
+		lang, support, ok := strings.Cut(line, "|")
+		if !ok {
+			t.Fatalf("unexpected capabilities row %q", line)
+		}
+		seenLangs = append(seenLangs, lang)
+		if support == "inapplicable" {
+			inapplicable++
+			if _, dup := callerScopeFixtures[lang]; dup {
+				t.Errorf("inapplicable language %s must not be in callerScopeFixtures", lang)
 			}
+			continue
+		}
+		_, unsupported := noCallerOwner[lang]
+		fx, hasFixture := callerScopeFixtures[lang]
+		if unsupported == hasFixture {
+			t.Errorf("callable language %s (support=%s) needs exactly one of callerScopeFixtures or noCallerOwner", lang, support)
+			continue
+		}
+		if unsupported {
+			accounted++
+			continue
+		}
+		exercised++
+		t.Run("caller_scope/"+lang, func(t *testing.T) {
+			assertCallerScopeTwins(t, lang, support, fx)
 		})
+	}
+	if len(seenLangs) != len(grammar.Samples) || exercised == 0 || inapplicable == 0 || accounted == 0 {
+		t.Fatalf("unexpected capability inventory coverage: total=%d samples=%d exercised=%d inapplicable=%d noCallerOwner=%d",
+			len(seenLangs), len(grammar.Samples), exercised, inapplicable, accounted)
+	}
+	for lang := range callerScopeFixtures {
+		if !slices.Contains(seenLangs, lang) {
+			t.Errorf("stale callerScopeFixtures entry for unregistered language %s", lang)
+		}
+	}
+	for lang := range noCallerOwner {
+		if !slices.Contains(seenLangs, lang) {
+			t.Errorf("stale noCallerOwner entry for unregistered language %s", lang)
+		}
 	}
 }
 
@@ -1080,5 +1080,76 @@ func TestSummaryUnresolvedDiagnosticsBudgetAndAtomicRollback(t *testing.T) {
 		if total != unresPerDoc {
 			t.Fatalf("kept file %s unresolved diagnostics=%d, want %d", p, total, unresPerDoc)
 		}
+	}
+}
+
+// F26: Full-document resolution (resolve.go) and summary projection (callee.go)
+// share classifyUnresolved as a single owner across ambiguity, single
+// noncallable, candidate overflow, and missing origin without manufacturing
+// candidate rows on summary reads.
+func TestSharedUnresolvedClassificationParity(t *testing.T) {
+	overflow := workspace{
+		"pkg/caller.go": "package pkg\nfunc Caller() int { return F() }\n",
+	}
+	for i := range graph.MaxCandidates + 2 {
+		overflow[fmt.Sprintf("pkg/d%02d.go", i)] = "package pkg\nfunc F() int { return 1 }\n"
+	}
+	cases := []struct {
+		name       string
+		files      workspace
+		callerPath string
+		wantReason string
+	}{
+		{
+			name: "ambiguous_target",
+			files: workspace{
+				"pkg/a.go":      "package pkg\nfunc F() int { return 1 }\n",
+				"pkg/b.go":      "package pkg\nfunc F() int { return 2 }\n",
+				"pkg/caller.go": "package pkg\nfunc Caller() int { return F() }\n",
+			},
+			callerPath: "pkg/caller.go",
+			wantReason: "ambiguous_target",
+		},
+		{
+			name: "unknown_callable",
+			files: workspace{
+				"box.py":    "class Box:\n    pass\n",
+				"caller.py": "from box import Box\ndef g():\n    return Box()\n",
+			},
+			callerPath: "caller.py",
+			wantReason: "unknown_callable",
+		},
+		{
+			name:       "candidate_overflow",
+			files:      overflow,
+			callerPath: "pkg/caller.go",
+			wantReason: "candidate_overflow",
+		},
+		{
+			name: "origin_left_out",
+			files: oversizedCopy(workspace{
+				"lib.py":    "def f():\n    return 1\n",
+				"caller.py": "from lib import f\ndef g():\n    return f()\n",
+			}, "lib.py"),
+			callerPath: "caller.py",
+			wantReason: "origin_left_out",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			docSnap := loadSummaryOrDocSnapshot(t, tc.files, nil, false)
+			sumSnap := loadSummaryOrDocSnapshot(t, padWorkspaceTo(tc.files, len(tc.files)+32), nil, true)
+			if len(sumSnap.Tables["call_candidates"]) != 0 {
+				t.Fatalf("summary read manufactured %d call_candidates rows", len(sumSnap.Tables["call_candidates"]))
+			}
+			docReasons := resolutionReasonsByPath(t, docSnap)
+			sumReasons := resolutionReasonsByPath(t, sumSnap)
+			if !maps.Equal(docReasons[tc.callerPath], sumReasons[tc.callerPath]) {
+				t.Fatalf("%s reason mismatch on %s\ndoc: %v\nsum: %v", tc.name, tc.callerPath, docReasons[tc.callerPath], sumReasons[tc.callerPath])
+			}
+			if sumReasons[tc.callerPath][tc.wantReason] == 0 {
+				t.Fatalf("%s missing expected reason %q on %s: got %v", tc.name, tc.wantReason, tc.callerPath, sumReasons[tc.callerPath])
+			}
+		})
 	}
 }
