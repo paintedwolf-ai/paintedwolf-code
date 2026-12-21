@@ -136,7 +136,11 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	tc.Source.Roots = append([]projectroot.RootRef(nil), tc.Source.Roots...)
 	p := &ProgramPaths{boundary: boundary, context: tc, specs: facts.specs, argumentLimit: facts.argumentLimit, outputLimit: facts.outputLimit, rootParents: rootParentChains(actionRootPaths(tc))}
 	if cwd == "" {
-		cwd = "."
+		if len(tc.Source.Roots) == 0 && tc.Host.Databases != nil {
+			cwd = DatabaseDir(tc)
+		} else {
+			cwd = "."
+		}
 	}
 	if f := tc.Host.Databases; f != nil && cwd == "$"+f.Namespace() {
 		cwd = DatabaseDir(tc)

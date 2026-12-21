@@ -162,7 +162,7 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *programtest.Fixture,
 	t.Helper()
 	registryStockCLI(t, f)
 	for _, probe := range []struct{ script, want string }{
-		{`ls @db`, "peer.db\nroot.db\n"},
+		{`ls @db`, "peer.db\nrecords.db\nroot.db\n"},
 		{`stat -c '%s' @db/peer.db "$db/root.db"`, "0\n0\n"},
 		{`cd @db && stat -c '%s' root.db peer.db`, "0\n0\n"},
 		{`cd @db && sqlite3 root.db 'select 6*7'`, "42\n"},
@@ -344,14 +344,14 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	testutil.FailErr(t, "primary identity", err)
 	other, err := frame.Lookup("peer.db")
 	testutil.FailErr(t, "peer identity", err)
-	if len(listed) != 2 || primary.RootID() != candidate.RootID || other.RootID() != "peer" || !slices.Contains(listed, primary) || !slices.Contains(listed, other) {
+	if len(listed) != 3 || primary.RootID() != candidate.RootID || other.RootID() != "peer" || !slices.Contains(listed, primary) || !slices.Contains(listed, other) {
 		t.Fatal("listing drift", listed)
 	}
 	rawList, err := f.Call(t, ctx, `ls "$db"`)
 	testutil.FailErr(t, "list root entries", err)
 	var names command.ProgramOutcome
 	testutil.FailErr(t, "list names", json.Unmarshal([]byte(rawList), &names))
-	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, primary.Name}) {
+	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, workspace.RecordsName, primary.Name}) {
 		t.Fatalf("listing %s", rawList)
 	}
 	checkIdentity := func() {
