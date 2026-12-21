@@ -59,30 +59,48 @@ func TestOutputIdleHandleValidationAndPollScheduling(t *testing.T) {
 			t.Fatal("nil OutputActivity must not report satisfied")
 		}
 
-		now := time.Now()
+		t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		clock := newWW03ManualClock(t0)
+		loop.Subscriptions.SetClock(clock)
 		deps := busyWaitLoopDeps()
 		deps.OutputActivity = func(_, handle string) (bool, bool, bool, time.Time) {
 			switch handle {
-			case "recent":
-				return true, true, true, now
-			case "idle":
-				return true, true, true, now.Add(-500 * time.Millisecond)
+			case "active":
+				return true, true, true, t0
+			case "just-before":
+				return true, true, true, t0.Add(-99 * time.Millisecond)
+			case "exact":
+				return true, true, true, t0.Add(-100 * time.Millisecond)
 			default:
-				return true, false, true, now.Add(-500 * time.Millisecond)
+				return true, false, true, t0
 			}
 		}
 		loop.SetDeps(deps)
 
-		if _, ok := loop.Subscriptions.outputIdleConditionOutcome("s1", awaitstore.Condition{Kind: string(WaitTriggerOutputIdle), Handles: []string{"recent"}, IdleMS: 5000}); ok {
-			t.Fatal("recent output within idle window must not satisfy yet")
+		if _, ok := loop.Subscriptions.outputIdleConditionOutcome("s1", awaitstore.Condition{Kind: string(WaitTriggerOutputIdle), Handles: []string{"active"}, IdleMS: 100}); ok {
+			t.Fatal("0ms elapsed must not satisfy 100ms idle window")
 		}
-		gotIdle, ok := loop.Subscriptions.outputIdleConditionOutcome("s1", awaitstore.Condition{Kind: string(WaitTriggerOutputIdle), Handles: []string{"idle"}, IdleMS: 100})
+		if _, ok := loop.Subscriptions.outputIdleConditionOutcome("s1", awaitstore.Condition{Kind: string(WaitTriggerOutputIdle), Handles: []string{"just-before"}, IdleMS: 100}); ok {
+			t.Fatal("99ms elapsed must not satisfy 100ms idle window")
+		}
+		gotIdle, ok := loop.Subscriptions.outputIdleConditionOutcome("s1", awaitstore.Condition{Kind: string(WaitTriggerOutputIdle), Handles: []string{"exact"}, IdleMS: 100})
 		if !ok || gotIdle.Outcome != "idle" {
-			t.Fatalf("idle outcome = (%+v, %t), want idle", gotIdle, ok)
+			t.Fatalf("exact 100ms boundary outcome = (%+v, %t), want idle", gotIdle, ok)
 		}
 		gotEnded, ok := loop.Subscriptions.outputIdleConditionOutcome("s1", awaitstore.Condition{Kind: string(WaitTriggerOutputIdle), Handles: []string{"ended"}, IdleMS: 100})
 		if !ok || gotEnded.Outcome != "ended" {
 			t.Fatalf("ended outcome = (%+v, %t), want ended", gotEnded, ok)
+		}
+
+		// Advancing the controlled clock across the exact boundary transitions active from unsatisfied to idle.
+		clock.Advance(99 * time.Millisecond)
+		if _, ok := loop.Subscriptions.outputIdleConditionOutcome("s1", awaitstore.Condition{Kind: string(WaitTriggerOutputIdle), Handles: []string{"active"}, IdleMS: 100}); ok {
+			t.Fatal("active handle at 99ms must not satisfy 100ms idle window")
+		}
+		clock.Advance(time.Millisecond)
+		gotAfter, ok := loop.Subscriptions.outputIdleConditionOutcome("s1", awaitstore.Condition{Kind: string(WaitTriggerOutputIdle), Handles: []string{"active"}, IdleMS: 100})
+		if !ok || gotAfter.Outcome != "idle" {
+			t.Fatalf("active handle at 100ms outcome = (%+v, %t), want idle", gotAfter, ok)
 		}
 	})
 
@@ -95,18 +113,22 @@ func TestOutputIdleHandleValidationAndPollScheduling(t *testing.T) {
 			t.Fatal("nil OutputActivity must return ok=false")
 		}
 
-		now := time.Now()
+		t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		clock := newWW03ManualClock(t0)
+		loop.Subscriptions.SetClock(clock)
 		deps := busyWaitLoopDeps()
 		deps.OutputActivity = func(_, handle string) (bool, bool, bool, time.Time) {
 			switch handle {
 			case "ended":
-				return true, false, true, now
+				return true, false, true, t0
 			case "silent":
 				return true, true, false, time.Time{}
 			case "almost":
-				return true, true, true, now.Add(-98 * time.Millisecond)
+				return true, true, true, t0.Add(-98 * time.Millisecond)
+			case "mid":
+				return true, true, true, t0.Add(-77 * time.Millisecond)
 			case "far":
-				return true, true, true, now
+				return true, true, true, t0
 			default:
 				return false, false, false, time.Time{}
 			}
@@ -129,6 +151,15 @@ func TestOutputIdleHandleValidationAndPollScheduling(t *testing.T) {
 		})
 		if !ok || delay != outputIdleMaxPoll {
 			t.Fatalf("silent delay = (%v, %t), want (%v, true)", delay, ok, outputIdleMaxPoll)
+		}
+
+		// Unclamped remaining delay within [minPoll, maxPoll] is returned verbatim.
+		delay, ok = nextOutputIdleDelay(loop.Subscriptions, awaitstore.Lease{
+			SessionID:  "s1",
+			Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerOutputIdle), Handles: []string{"mid"}, IdleMS: 100}},
+		})
+		if !ok || delay != 23*time.Millisecond {
+			t.Fatalf("mid delay = (%v, %t), want (23ms, true)", delay, ok)
 		}
 
 		// Almost-idle clamps to min poll; far clamps to max poll; earliest wins.
