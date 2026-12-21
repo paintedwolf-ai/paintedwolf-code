@@ -87,22 +87,12 @@ pub(crate) fn is_transient_reqwest_error(error: &reqwest::Error) -> bool {
     }
 }
 
-/// Walks an error chain including double-boxed `BoxError` and `io::Error::get_ref()`.
-/// Returns `Some(false)` on non-retryable TLS/protocol/data errors, `Some(true)` on
-/// transient I/O errors, or `None` if no terminal or transient I/O source was found.
+/// Walks an error chain including `io::Error::get_ref()` (since `io::Error::source()`
+/// skips the immediate custom inner error). Returns `Some(false)` on non-retryable
+/// TLS/protocol/data errors, `Some(true)` on transient I/O errors, or `None` otherwise.
 fn classify_error_chain(err: &(dyn StdError + 'static)) -> Option<bool> {
     if err.downcast_ref::<rustls::Error>().is_some() {
         return Some(false);
-    }
-    if let Some(boxed) = err.downcast_ref::<Box<dyn StdError + Send + Sync>>() {
-        if let Some(decision) = classify_error_chain(boxed.as_ref()) {
-            return Some(decision);
-        }
-    }
-    if let Some(boxed) = err.downcast_ref::<Box<dyn StdError>>() {
-        if let Some(decision) = classify_error_chain(boxed.as_ref()) {
-            return Some(decision);
-        }
     }
     let mut transient_io = false;
     if let Some(io_err) = err.downcast_ref::<io::Error>() {
@@ -520,7 +510,11 @@ mod tests {
         )
         .await;
         assert!(result.is_err());
-        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            1,
+            "TLS alert must fail fast: {result:?}"
+        );
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
         server.await.unwrap();
     }
