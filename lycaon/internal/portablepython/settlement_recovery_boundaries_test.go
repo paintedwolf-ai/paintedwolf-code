@@ -37,10 +37,12 @@ func (d *countingDiskDoor) ApplyFile(_ context.Context, req pythondocuments.Publ
 	full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
 	var cur pythondocuments.DocumentRevision
 	if existing, err := os.ReadFile(full); err == nil {
+		sha := pythondocuments.SHA256Hex(existing)
 		cur = pythondocuments.DocumentRevision{
-			RootID:     req.Target.RootID,
-			Branch:     req.Target.Branch,
-			DiskSHA256: pythondocuments.SHA256Hex(existing),
+			RootID:           req.Target.RootID,
+			Branch:           req.Target.Branch,
+			DocumentRevision: "disk:" + sha,
+			DiskSHA256:       sha,
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
 		cur = pythondocuments.DocumentRevision{
