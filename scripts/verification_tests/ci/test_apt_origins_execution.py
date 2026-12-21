@@ -168,7 +168,8 @@ class AptOriginsTests(unittest.TestCase):
             "# deb http://archive.ubuntu.com/ubuntu noble main\n"
             "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu.gpg] http://azure.archive.ubuntu.com/ubuntu noble main # keep\n"
             "deb [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n")
-        # Mixed .sources: active Ubuntu stanza with inline PGP Signed-By + mixed-URI stanza + disabled Ubuntu stanza + third-party stanza.
+        # Mixed .sources: active Ubuntu stanza with inline PGP Signed-By,
+        # mixed-URI stanza, disabled Ubuntu stanza, and third-party stanza.
         mixed_sources = (
             "# Comment mentioning https://archive.ubuntu.com/ubuntu/\n"
             "Types: deb\n"
