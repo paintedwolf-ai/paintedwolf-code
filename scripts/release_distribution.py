@@ -18,12 +18,6 @@ import urllib.parse
 from release_semver import compare, parse
 from release_distribution_contract import ledger
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-
-from ci_policy.download import fetch_bytes
-
 # Cloudflare refuses Python's default urllib agent on the public release domains.
 PUBLIC_READ_HEADERS = {"Cache-Control": "no-cache, no-store", "User-Agent": "painted-wolf-release/1"}
 
@@ -52,6 +46,10 @@ def activation_manifest(manifest: dict, record: dict) -> dict:
 
 
 def storage_bytes(url: str, token: str) -> bytes:
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from ci_policy.download import fetch_bytes
     return fetch_bytes(
         url,
         max_bytes=2 * 1024 * 1024,
