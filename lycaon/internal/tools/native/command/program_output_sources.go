@@ -172,6 +172,11 @@ func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []too
 		emitted = append(emitted, out.EmittedRecordPins...)
 		existing = append(existing, out.UncreditedRecordReads...)
 	})
+	for sourceID := range creditedRecords {
+		if relName, id, ok := evidence.ParseRecordSourcePin(sourceID); ok {
+			evidence.RecordCreditedRecord(sessionID, relName, id)
+		}
+	}
 	for _, u := range existing {
 		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
 			Relation:     u.Relation,
@@ -184,11 +189,10 @@ func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []too
 	seenUncredited := map[string]bool{}
 	for _, pin := range emitted {
 		if creditedRecords[pin.SourceID] {
-			evidence.RecordCreditedRecord(sessionID, pin.Relation, pin.RecordID)
 			continue
 		}
 		reason := "cut"
-		if !inFinal[pin.SourceID] && hasStdout {
+		if len(inFinal) == 0 && hasStdout {
 			reason = "transformed"
 		}
 		seenUncredited[pin.SourceID] = true
@@ -235,11 +239,6 @@ func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []too
 			RecordID:     read.RecordID,
 			DirectQuery:  read.DirectQuery,
 		})
-	}
-	for sourceID := range creditedRecords {
-		if relName, id, ok := evidence.ParseRecordSourcePin(sourceID); ok {
-			evidence.RecordCreditedRecord(sessionID, relName, id)
-		}
 	}
 }
 

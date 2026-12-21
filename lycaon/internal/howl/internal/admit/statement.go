@@ -247,10 +247,15 @@ func (a Policy) record(p *Plan, v Action) bool {
 		// SQLite sometimes omits the schema for count(*) or EXISTS.
 		// Every graph-bearing schema is a possible origin in that case.
 		if db == "" && (a.Objects[x].Kind == schema.Graph || a.Objects[x].Kind == schema.Record) {
+			isRecordsObj := a.Objects[x].Kind == schema.Record && a.Objects[x].Records
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != "howl" && !a.Sourceless[alias] {
-					p.read(Object{alias, x}, y)
+				if alias == "temp" || alias == "howl" {
+					continue
 				}
+				if isRecordsObj != a.Sourceless[alias] {
+					continue
+				}
+				p.read(Object{alias, x}, y)
 			}
 			return true
 		}
