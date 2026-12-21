@@ -35,13 +35,27 @@ def stage_scratch(recipes, peers):
     return json.dumps({p: r for p, r in selected.items() if r})
 
 
-def tmpfs_device(device, mounts):
-    key = f"{os.major(device)}:{os.minor(device)}"
-    for line in mounts.splitlines():
-        fields, _, description = line.partition(" - ")
-        if description and fields.split()[2] == key:
-            return description.split()[0] == "tmpfs"
-    return False
+def scratch_filesystems(tmpdir):
+    """Identify Linux mounts by device, without publishing paths or running another process."""
+    try:
+        mounts = Path("/proc/self/mountinfo").read_bytes().splitlines()
+    except OSError:
+        return {}
+    devices = {}
+    for line in mounts:
+        fields, _, details = line.partition(b" - ")
+        if details:
+            devices[fields.split()[2]] = details.split()[0].decode("ascii", "replace")
+    types = {}
+    for name, path in (("tmpdir", tmpdir), ("shm", SHM)):
+        try:
+            device = os.stat(path).st_dev
+        except OSError:
+            continue
+        key = f"{os.major(device)}:{os.minor(device)}".encode()
+        if key in devices:
+            types[name] = devices[key]
+    return types
 
 
 def fallback(env, rule, workers):
@@ -51,13 +65,14 @@ def fallback(env, rule, workers):
         return "host"
     if workers * 2048 < rule["rss"] + rule["files"]:
         return "grant"
-    device = SHM.stat().st_dev
-    mounts = Path("/proc/self/mountinfo").read_text(errors="surrogateescape")
     if not env.get("TMPDIR"):
         return "no_run_directory"
-    if tmpfs_device(Path(env["TMPDIR"]).stat().st_dev, mounts):
+    types = scratch_filesystems(env["TMPDIR"])
+    if "tmpdir" not in types or "shm" not in types:
+        return "unavailable"
+    if types["tmpdir"] == "tmpfs":
         return "already_memory"
-    if not tmpfs_device(device, mounts):
+    if types["shm"] != "tmpfs":
         return "filesystem"
     space = os.statvfs(SHM)
     if space.f_flag & (os.ST_NOEXEC | os.ST_RDONLY):

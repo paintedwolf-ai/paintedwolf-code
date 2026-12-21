@@ -69,18 +69,16 @@ class GoScratchTests(unittest.TestCase):
                 self.check_default("unavailable")
 
     def test_filesystem_identity_execution_and_free_space(self):
-        device = self.disk.stat().st_dev
-        actual = f"{os.major(device)}:{os.minor(device)}"
-        shm = SimpleNamespace(stat=lambda: SimpleNamespace(st_dev=os.makedev(1, 42)))
+        types = {"tmpdir": "tmpfs", "shm": "tmpfs"}
         space = SimpleNamespace(f_flag=0, f_frsize=4096, f_bavail=524288)
-        with patch.object(sys, "platform", "linux"), patch.object(go_scratch, "SHM", shm), \
-                patch.object(Path, "read_text") as mounts, patch.object(os, "statvfs", return_value=space), \
-                patch.object(os, "ST_NOEXEC", 8, create=True):
-            mounts.return_value = f"1 1 {actual} / / rw - tmpfs tmpfs rw"
+        with patch.object(sys, "platform", "linux"), \
+                patch.object(go_scratch, "scratch_filesystems", return_value=types), \
+                patch.object(os, "statvfs", return_value=space), patch.object(os, "ST_NOEXEC", 8, create=True):
+            self.check_default("no_run_directory", TMPDIR="")
             self.check_default("already_memory")
-            mounts.return_value = "1 1 1:42 / /dev/shm rw - ext4 disk rw"
+            types.update(tmpdir="ext4", shm="ext4")
             self.check_default("filesystem")
-            mounts.return_value = "1 1 1:42 / /dev/shm rw - tmpfs tmpfs rw"
+            types["shm"] = "tmpfs"
             self.assertIsNone(go_scratch.fallback(self.env, self.rule, 2))
             space.f_bavail -= 1
             self.check_default("space")
