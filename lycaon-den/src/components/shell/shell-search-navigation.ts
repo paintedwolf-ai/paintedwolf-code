@@ -16,7 +16,7 @@ import { type SessionNavigation } from "./session-navigation.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellNavigation } from "./shell-navigation-state.ts";
 import { type AttentionStore } from "../../store/attention-store.ts";
-import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { SETTINGS_SECTION, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 import { type SettingsStore } from "../../store/settings-store.ts";
 
 type SearchNavigationDependencies = Pick<ShellScope, "shell" | "recents" | "showProjects" | "projects" | "activeProject" | "setNav">
@@ -53,8 +53,8 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
     if (!setting) return;
     routeToStage("settings", () => {
       selectSettingsSection(setting.section, {
-        general: setting.section === "general" ? setting.tab : undefined,
-        advanced: setting.section === "debug" ? setting.tab : undefined,
+        general: setting.section === SETTINGS_SECTION.GENERAL ? setting.tab : undefined,
+        advanced: setting.section === SETTINGS_SECTION.DEBUG ? setting.tab : undefined,
       });
       requestSettingReveal(setting);
       setNav("settings");
