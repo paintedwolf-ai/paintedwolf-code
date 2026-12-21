@@ -10,22 +10,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func restoreShippedCatalogRules(t *testing.T) {
-	t.Helper()
-	t.Cleanup(func() {
-		if kinds, kErr := providerkind.Load(); kErr == nil {
-			if cfg, cErr := LoadProviderConfig(); cErr == nil {
-				providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
-			}
-		}
-	})
-}
 
 // shippedPromptCache loads the provider kind catalog.
 func shippedPromptCache(t *testing.T) map[string]providerprofile.PromptCachePolicy {
@@ -108,7 +96,8 @@ func TestDeviceRulesKeepTheCatalogBridge(t *testing.T) {
 		"  - profiles: [bedrock]\n    match: [\"meta.llama\"]\n" + explicit
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	writeProvidersLocal(t, localPath, []byte(local))
-	restoreShippedCatalogRules(t)
+	prev := providerprofile.ActiveCatalogRules()
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prev) })
 	_, err = NewProviderCatalogAt(localPath)
 	testutil.FailErr(t, "load device rules", err)
 
@@ -150,7 +139,8 @@ func TestReleasedRequestMarkerRuleRendersTheSameMarkedParts(t *testing.T) {
 		},
 		Debug: modelcall.RequestDebug{SessionID: "sess-device"},
 	}
-	restoreShippedCatalogRules(t)
+	prev := providerprofile.ActiveCatalogRules()
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prev) })
 	render := func(local string, wantNotices int) []byte {
 		t.Helper()
 		_, notices, err := decodeDeviceProviderConfig([]byte(local))
