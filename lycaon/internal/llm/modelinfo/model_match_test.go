@@ -52,9 +52,9 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 		}
 	}
 
-	prev := ActiveModelIDNamespaces()
+	prev := ActiveCatalogSnapshot()
+	t.Cleanup(func() { StoreCatalogSnapshot(prev) })
 	StoreCatalogSnapshot(NewCatalogSnapshot([]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceNone, providerkind.ModelIDNamespaceVendorSlash, providerkind.ModelIDNamespaceVendorSlash}, nil, nil))
-	t.Cleanup(func() { StoreCatalogSnapshot(NewCatalogSnapshot(prev, nil, nil)) })
 	gotActive := ActiveModelIDNamespaces()
 	if !slices.Equal(gotActive, []providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash}) {
 		t.Fatalf("ActiveModelIDNamespaces = %v, want [vendor_slash]", gotActive)

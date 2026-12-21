@@ -4,13 +4,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 )
 
 func TestOllamaThinkingMetadata(t *testing.T) {
-	modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(nil, []modelinfo.ThinkingRule{{Prefixes: []string{"levels"}, Style: "effort_levels",
+	providerprofiletest.Publish(t, nil, []modelinfo.ThinkingRule{{Prefixes: []string{"levels"}, Style: "effort_levels",
 		Controls: &modelinfo.ThinkingCapabilities{State: "supported", Efforts: []string{"low", "high"}},
-	}}, nil))
-	t.Cleanup(func() { modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(nil, nil, nil)) })
+	}}, nil, nil)
 	if got := ollamaThinking(nil, "unknown"); got != nil {
 		t.Fatalf("missing capabilities became evidence: %+v", got)
 	}
