@@ -517,14 +517,13 @@ func TestDatabaseBrokerTopologyBindingAndWorkerIsolation(t *testing.T) {
 	// bound SessionID, WorkerID, LegID, SandboxID, and ReviewAssignments.
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			ProjectID:         "p",
-			SessionID:         "sess-w1",
-			WorkerJobID:       "job-w1",
-			WorkerLegID:       "leg-w1",
-			ParentSessionID:   "sess-root",
-			ReviewAssignments: map[string]bool{"rev-1": true},
+			ProjectID:       "p",
+			SessionID:       "sess-w1",
+			WorkerJobID:     "job-w1",
+			WorkerLegID:     "leg-w1",
+			ParentSessionID: "sess-root",
 		},
-		Host:   tools.InvocationHost{SessionScratchDir: "/tmp/sandbox-w1"},
+		Host:   tools.InvocationHost{SessionScratchDir: "/tmp/sandbox-w1", ReviewAssignments: map[string]bool{"rev-1": true}},
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: "/tmp/r1"}}},
 	}
 	top := buildRecordsTopology(tc)
@@ -551,8 +550,8 @@ func TestDatabaseBrokerTopologyBindingAndWorkerIsolation(t *testing.T) {
 	}
 	// Root session binds ChildSessionIDs/ChildWorkerIDs and never admits unrelated sessions.
 	rootTC := tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:       "sess-root",
+		Identity: tools.InvocationIdentity{SessionID: "sess-root"},
+		Host: tools.InvocationHost{
 			ChildSessionIDs: map[string]bool{"sess-w1": true},
 			ChildWorkerIDs:  map[string]bool{"job-w1": true},
 		},

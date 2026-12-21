@@ -359,9 +359,9 @@ func buildRecordsTopology(tc tools.ToolContext) recordrelations.Topology {
 		SandboxID:         sandboxID,
 		IsWorker:          isWorker,
 		VisibleRoots:      visibleRoots,
-		ReviewAssignments: cloneSet(tc.Identity.ReviewAssignments),
-		ChildSessions:     cloneSet(tc.Identity.ChildSessionIDs),
-		ChildWorkers:      cloneSet(tc.Identity.ChildWorkerIDs),
+		ReviewAssignments: cloneSet(tc.Host.ReviewAssignments),
+		ChildSessions:     cloneSet(tc.Host.ChildSessionIDs),
+		ChildWorkers:      cloneSet(tc.Host.ChildWorkerIDs),
 	}
 }
 
