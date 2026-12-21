@@ -3,6 +3,7 @@ package settings
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -35,5 +36,24 @@ func TestRecordsApprovalRulesValidationAndEvaluation(t *testing.T) {
 	invalid := []ApprovalRule{{Category: ApprovalCategoryRecords, Pattern: "custom_kind", Effect: ApprovalEffectDeny}}
 	if err := ValidatePolicyRules(invalid); err == nil {
 		t.Fatal("ValidatePolicyRules accepted unknown record kind")
+	}
+
+	// ruleMatches evaluates records rules against ApprovalCategoryRecords actions only.
+	recRule := ApprovalRule{Category: ApprovalCategoryRecords, Pattern: "sandbox", Effect: ApprovalEffectDeny}
+	matchAction := hitl.ProposedAction{Resources: hitl.ProposedResources{ApprovalCategory: string(ApprovalCategoryRecords), ApprovalSubject: "sandbox"}}
+	if !ruleMatches(recRule, matchAction) {
+		t.Fatal("ruleMatches did not match sandbox records action")
+	}
+	otherCat := hitl.ProposedAction{Resources: hitl.ProposedResources{ApprovalCategory: string(ApprovalCategoryTool), ApprovalSubject: "sandbox"}}
+	if ruleMatches(recRule, otherCat) {
+		t.Fatal("ruleMatches matched non-records category")
+	}
+	badKind := hitl.ProposedAction{Resources: hitl.ProposedResources{ApprovalCategory: string(ApprovalCategoryRecords), ApprovalSubject: "not_a_kind"}}
+	if ruleMatches(recRule, badKind) {
+		t.Fatal("ruleMatches matched invalid records kind")
+	}
+	otherKind := hitl.ProposedAction{Resources: hitl.ProposedResources{ApprovalCategory: string(ApprovalCategoryRecords), ApprovalSubject: "session"}}
+	if ruleMatches(recRule, otherKind) {
+		t.Fatal("ruleMatches matched different records kind")
 	}
 }
