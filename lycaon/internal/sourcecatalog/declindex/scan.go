@@ -2,7 +2,6 @@ package declindex
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -116,7 +115,6 @@ func scanBatches(
 			return commitErr
 		}
 		lastRev = rev
-		m.racy.record(store.file, verified)
 		store.markPathsCleaned(published, verifiedSeq)
 		return nil
 	}
@@ -181,7 +179,7 @@ func scanBatches(
 		}
 
 		updates, chunkScanned, cancelErr := scanChunk(
-			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, &m.racy, store.file, scanWorkers,
+			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
 		)
 		scanned += chunkScanned
 
@@ -227,8 +225,6 @@ func scanChunk(
 	maxBytes int64,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
-	racy *racyDigestCache,
-	storeFile string,
 	workers int,
 ) ([]fileUpdate, int, error) {
 	canSkipCurrent := func(f DiscoveredFile) bool {
@@ -236,10 +232,10 @@ func scanChunk(
 		if !ok || rec.parserVersion != parserVersion || rec.verifiedSeq < verifiedSeq || !declRevisionMatches(rec.revisionKey, f) {
 			return false
 		}
-		if _, isRacy := racy.lookup(storeFile, f.Path, rec.revisionKey); isRacy {
-			return false
+		if f.ContentSHA256 != "" {
+			return rec.contentSHA256 != "" && rec.contentSHA256 == f.ContentSHA256
 		}
-		return true
+		return fileMatchesPersistedDigest(osRoot, opener, f.Path, rec.revisionKey, rec.contentSHA256, stampOf, maxBytes)
 	}
 	if workers <= 1 || len(chunk) <= 1 {
 		updates := make([]fileUpdate, 0, len(chunk))
@@ -540,11 +536,7 @@ func scanOneFile(
 		}
 	}
 
-	var racyDigest *[32]byte
-	if isRacyStamp(openedStamp, time.Now().UnixNano()) {
-		sum := sha256.Sum256(data)
-		racyDigest = &sum
-	}
+	contentDigest := contentSHA256Hex(data)
 
 	ext := extractor.ExtractDeclarations(ctx, f.Path, data)
 	if ctx.Err() != nil {
@@ -566,39 +558,39 @@ func scanOneFile(
 	}
 	if !ext.Supported || len(ext.Declarations) == 0 {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateEmpty,
-			verifiedSeq: verifiedSeq,
-			writeGen:    writeGen,
-			openedInfo:  openedInfo,
-			readBytes:   int64(len(data)),
-			racyDigest:  racyDigest,
+			path:          f.Path,
+			revisionKey:   revKey,
+			contentSHA256: contentDigest,
+			state:         DeclarationStateEmpty,
+			verifiedSeq:   verifiedSeq,
+			writeGen:      writeGen,
+			openedInfo:    openedInfo,
+			readBytes:     int64(len(data)),
 		}
 	}
 	rows := buildExtractedRows(f.Path, revKey, ext.Declarations)
 	if len(rows) == 0 {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateEmpty,
-			verifiedSeq: verifiedSeq,
-			writeGen:    writeGen,
-			openedInfo:  openedInfo,
-			readBytes:   int64(len(data)),
-			racyDigest:  racyDigest,
+			path:          f.Path,
+			revisionKey:   revKey,
+			contentSHA256: contentDigest,
+			state:         DeclarationStateEmpty,
+			verifiedSeq:   verifiedSeq,
+			writeGen:      writeGen,
+			openedInfo:    openedInfo,
+			readBytes:     int64(len(data)),
 		}
 	}
 	return fileUpdate{
-		path:        f.Path,
-		revisionKey: revKey,
-		state:       DeclarationStateComplete,
-		verifiedSeq: verifiedSeq,
-		writeGen:    writeGen,
-		rows:        rows,
-		openedInfo:  openedInfo,
-		readBytes:   int64(len(data)),
-		racyDigest:  racyDigest,
+		path:          f.Path,
+		revisionKey:   revKey,
+		contentSHA256: contentDigest,
+		state:         DeclarationStateComplete,
+		verifiedSeq:   verifiedSeq,
+		writeGen:      writeGen,
+		rows:          rows,
+		openedInfo:    openedInfo,
+		readBytes:     int64(len(data)),
 	}
 }
 

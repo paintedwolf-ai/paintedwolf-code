@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -22,16 +24,16 @@ import (
 // cleanDeclIndex.DiscoverFiles in production.
 type staticCatalogMetaIndex struct {
 	instance uint64
-	revision uint64
+	revision atomic.Uint64
 	rootDir  string
 	files    []string
 }
 
 func (s *staticCatalogMetaIndex) Instance() uint64 { return s.instance }
-func (s *staticCatalogMetaIndex) Revision() uint64 { return s.revision }
+func (s *staticCatalogMetaIndex) Revision() uint64 { return s.revision.Load() }
 func (s *staticCatalogMetaIndex) Close() error     { return nil }
 func (s *staticCatalogMetaIndex) ValidateCoverage(context.Context) (uint64, uint64, bool) {
-	return s.instance, s.revision, true
+	return s.instance, s.revision.Load(), true
 }
 
 func (s *staticCatalogMetaIndex) DiscoverFiles(_ context.Context, subtree string) ([]declindex.DiscoveredFile, error) {
@@ -111,30 +113,21 @@ func rowNames(rows []declindex.DeclarationRow) []string {
 	return out
 }
 
-func newF19DeclTestFixture(t *testing.T, catalogMetaOnly bool) (
-	rootDir, target, hidden string,
-	origMod time.Time,
-	pinnedChanged *atomic.Int64,
-	ext *stubDeclExtractor,
-	query func(map[string]string) declindex.DeclarationResult,
-) {
-	t.Helper()
-	ctx := t.Context()
-	rootDir = t.TempDir()
-	storeDir := t.TempDir()
-	ext = &stubDeclExtractor{version: "f19-v1"}
+type f19DeclHarness struct {
+	rootDir         string
+	storeDir        string
+	target          string
+	hidden          string
+	origMod         time.Time
+	pinnedChanged   *atomic.Int64
+	ext             *stubDeclExtractor
+	mgr             *declindex.Manager
+	catIdx          *staticCatalogMetaIndex
+	catalogMetaOnly bool
+}
 
-	writeDeclFile(t, rootDir, "same.go", "DECL function AAAA\n")
-	writeDeclFile(t, rootDir, ".hidden.go", "DECL function HID1\n")
-	target = filepath.Join(rootDir, "same.go")
-	hidden = filepath.Join(rootDir, ".hidden.go")
-
-	origMod = time.Now().Add(-time.Hour).Truncate(time.Second)
-	testutil.FailErr(t, "age target mtime", os.Chtimes(target, origMod, origMod))
-	testutil.FailErr(t, "age hidden mtime", os.Chtimes(hidden, origMod, origMod))
-
-	pinnedChanged = &atomic.Int64{}
-	mgr := declindex.NewManager(declindex.Host{
+func newF19DeclManager(storeDir string, pinnedChanged *atomic.Int64) *declindex.Manager {
+	return declindex.NewManager(declindex.Host{
 		DirPath: func() (string, error) { return storeDir, nil },
 		StampOf: func(info os.FileInfo) declindex.FileStamp {
 			st := fileStampOf(info)
@@ -156,145 +149,263 @@ func newF19DeclTestFixture(t *testing.T, catalogMetaOnly bool) (
 			return true
 		},
 	})
-	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+}
 
+func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
+	t.Helper()
+	rootDir := t.TempDir()
+	storeDir := t.TempDir()
+	writeDeclFile(t, rootDir, "same.go", "DECL function AAAA\n")
+	writeDeclFile(t, rootDir, ".hidden.go", "DECL function HID1\n")
+	target := filepath.Join(rootDir, "same.go")
+	hidden := filepath.Join(rootDir, ".hidden.go")
+
+	origMod := time.Now().Add(-time.Hour).Truncate(time.Second)
+	testutil.FailErr(t, "age target mtime", os.Chtimes(target, origMod, origMod))
+	testutil.FailErr(t, "age hidden mtime", os.Chtimes(hidden, origMod, origMod))
+
+	pinnedChanged := &atomic.Int64{}
 	catIdx := &staticCatalogMetaIndex{
 		instance: 1,
-		revision: 1,
 		rootDir:  rootDir,
 		files:    []string{"same.go", ".hidden.go"},
 	}
-	agentScope := FileScope{Audience: AgentAudience, IncludeHidden: false}
-	query = func(drafts map[string]string) declindex.DeclarationResult {
-		t.Helper()
-		var overlay declindex.DeclarationDraftOverlay
-		if len(drafts) > 0 {
-			overlay = make(declindex.DeclarationDraftOverlay, len(drafts))
-			for k, v := range drafts {
-				overlay[k] = []byte(v)
-			}
-		}
-		q := declindex.Query{
-			ProjectID: "p1",
-			RootID:    "r1",
-			RootPath:  rootDir,
-			Scope:     toDeclScope(agentScope),
-			Drafts:    overlay,
-			Extractor: ext,
-		}
-		if catalogMetaOnly {
-			// Advance catalog revision per query to force CatalogMetaOnly
-			// reconciliation without calling InvalidateRoot.
-			catIdx.revision++
-			q.OpenCleanIndex = func(context.Context) (declindex.CleanIndex, bool) {
-				return catIdx, true
-			}
-		}
-		res, err := mgr.Enumerate(ctx, "p1:r1", q)
-		testutil.FailErr(t, "enumerate", err)
-		return res
+	catIdx.revision.Store(1)
+	h := &f19DeclHarness{
+		rootDir:         rootDir,
+		storeDir:        storeDir,
+		target:          target,
+		hidden:          hidden,
+		origMod:         origMod,
+		pinnedChanged:   pinnedChanged,
+		ext:             &stubDeclExtractor{version: "f19-v1"},
+		mgr:             newF19DeclManager(storeDir, pinnedChanged),
+		catIdx:          catIdx,
+		catalogMetaOnly: catalogMetaOnly,
 	}
-	return rootDir, target, hidden, origMod, pinnedChanged, ext, query
+	t.Cleanup(func() {
+		if h.mgr != nil {
+			testutil.FailErr(t, "drain manager", h.mgr.Drain(context.Background()))
+		}
+	})
+	return h
+}
+
+func (h *f19DeclHarness) reopenManager(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "drain old manager", h.mgr.Drain(t.Context()))
+	h.mgr = newF19DeclManager(h.storeDir, h.pinnedChanged)
+}
+
+func (h *f19DeclHarness) query(t *testing.T, drafts map[string]string) declindex.DeclarationResult {
+	t.Helper()
+	agentScope := FileScope{Audience: AgentAudience, IncludeHidden: false}
+	var overlay declindex.DeclarationDraftOverlay
+	if len(drafts) > 0 {
+		overlay = make(declindex.DeclarationDraftOverlay, len(drafts))
+		for k, v := range drafts {
+			overlay[k] = []byte(v)
+		}
+	}
+	q := declindex.Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  h.rootDir,
+		Scope:     toDeclScope(agentScope),
+		Drafts:    overlay,
+		Extractor: h.ext,
+	}
+	if h.catalogMetaOnly {
+		h.catIdx.revision.Add(1)
+		q.OpenCleanIndex = func(context.Context) (declindex.CleanIndex, bool) {
+			return h.catIdx, true
+		}
+	}
+	res, err := h.mgr.Enumerate(t.Context(), "p1:r1", q)
+	testutil.FailErr(t, "enumerate", err)
+	return res
+}
+
+func (h *f19DeclHarness) assertMatchesOracle(t *testing.T, label string, res declindex.DeclarationResult, drafts map[string]string) {
+	t.Helper()
+	agentScope := FileScope{Audience: AgentAudience, IncludeHidden: false}
+	if res.Incomplete {
+		t.Fatalf("%s incomplete: %+v", label, res)
+	}
+	if got, want := rowNames(res.Rows), oracleAuthorizedDeclarations(t, h.rootDir, agentScope, drafts); !slices.Equal(got, want) {
+		t.Fatalf("%s rows = %v, want %v", label, got, want)
+	}
+}
+
+func (h *f19DeclHarness) overwritePreservedMtime(t *testing.T, body string) {
+	t.Helper()
+	testutil.FailErr(t, "in-place overwrite", os.WriteFile(h.target, []byte(body), 0o644))
+	testutil.FailErr(t, "preserve mtime", os.Chtimes(h.target, h.origMod, h.origMod))
+}
+
+func (h *f19DeclHarness) renameReplacePreservedMtime(t *testing.T, tmpName, body string) {
+	t.Helper()
+	tmp := filepath.Join(h.rootDir, tmpName)
+	testutil.FailErr(t, "write tmp", os.WriteFile(tmp, []byte(body), 0o644))
+	testutil.FailErr(t, "chtimes tmp", os.Chtimes(tmp, h.origMod, h.origMod))
+	testutil.FailErr(t, "rename tmp", os.Rename(tmp, h.target))
 }
 
 func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
 	t.Helper()
-	rootDir, target, hidden, origMod, pinnedChanged, ext, query := newF19DeclTestFixture(t, catalogMetaOnly)
-	agentScope := FileScope{Audience: AgentAudience, IncludeHidden: false}
-	freshTick := time.Now().Add(time.Minute).UnixNano()
+	h := newF19DeclHarness(t, catalogMetaOnly)
 	agedTick := time.Now().Add(-time.Hour).UnixNano()
+	h.pinnedChanged.Store(agedTick)
 
-	// 1. Initial read matches independent oracle (pinned within racyStatWindow).
-	pinnedChanged.Store(freshTick)
-	r1 := query(nil)
-	if r1.Incomplete {
-		t.Fatalf("initial read incomplete: %+v", r1)
-	}
-	if got, want := rowNames(r1.Rows), oracleAuthorizedDeclarations(t, rootDir, agentScope, nil); !slices.Equal(got, want) {
-		t.Fatalf("initial rows = %v, want %v", got, want)
-	}
+	// 1. Initial read matches independent oracle without tree walks under catalog-only discovery.
+	r1 := h.query(t, nil)
+	h.assertMatchesOracle(t, "initial", r1, nil)
 	if catalogMetaOnly && r1.TreeWalks != 0 {
 		t.Fatalf("catalog-only initial TreeWalks = %d, want 0", r1.TreeWalks)
 	}
 
-	// 2. Unchanged second read must reuse cached declarations with 0 extractor parses.
-	callsBefore := ext.calls.Load()
-	rUnchanged := query(nil)
-	if rUnchanged.Incomplete || rUnchanged.FilesScanned != 0 || ext.calls.Load() != callsBefore || rUnchanged.FilesReused != 1 {
-		t.Fatalf("unchanged read = scanned:%d reused:%d callsDelta:%d incomplete:%v, want 0/1/0/false",
-			rUnchanged.FilesScanned, rUnchanged.FilesReused, ext.calls.Load()-callsBefore, rUnchanged.Incomplete)
+	// 2. Unchanged warm read reuses cached declarations with 0 extractor parses.
+	callsBefore := h.ext.calls.Load()
+	rUnchanged := h.query(t, nil)
+	if rUnchanged.FilesScanned != 0 || h.ext.calls.Load() != callsBefore || rUnchanged.FilesReused != 1 {
+		t.Fatalf("unchanged read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
+			rUnchanged.FilesScanned, rUnchanged.FilesReused, h.ext.calls.Load()-callsBefore)
 	}
-	if got, want := rowNames(rUnchanged.Rows), oracleAuthorizedDeclarations(t, rootDir, agentScope, nil); !slices.Equal(got, want) {
-		t.Fatalf("unchanged rows = %v, want %v", got, want)
-	}
+	h.assertMatchesOracle(t, "unchanged", rUnchanged, nil)
 
-	// 3. Same-tick in-place same-size preserved-mtime overwrite (identical size, mtime, ctime, mode, dev, ino).
-	testutil.FailErr(t, "in-place overwrite", os.WriteFile(target, []byte("DECL function BBBB\n"), 0o644))
-	testutil.FailErr(t, "preserve mtime", os.Chtimes(target, origMod, origMod))
-	r2 := query(nil)
-	if r2.Incomplete {
-		t.Fatalf("after same-tick in-place overwrite incomplete: %+v", r2)
-	}
-	if got, want := rowNames(r2.Rows), oracleAuthorizedDeclarations(t, rootDir, agentScope, nil); !slices.Equal(got, want) {
-		t.Fatalf("after same-tick in-place overwrite rows = %v, want %v", got, want)
-	}
+	// 3. Aged identical-metadata in-place overwrite (identical size, mtime, ctime, mode, dev, ino; no clock window).
+	h.overwritePreservedMtime(t, "DECL function BBBB\n")
+	r2 := h.query(t, nil)
+	h.assertMatchesOracle(t, "after aged identical-metadata in-place overwrite", r2, nil)
 	if r2.FilesScanned < 1 {
-		t.Fatalf("expected rescan after same-tick in-place overwrite, got FilesScanned=%d", r2.FilesScanned)
+		t.Fatalf("expected rescan after aged identical-metadata overwrite, got FilesScanned=%d", r2.FilesScanned)
 	}
 
-	// 4. Same-tick atomic rename replacement outside the racy window
-	// (aged Changed tick -> no racy digest; new inode with same size,
-	// preserved mtime, same ctime, same mode).
-	pinnedChanged.Store(agedTick)
-	if rAged := query(nil); rAged.Incomplete {
-		t.Fatalf("aged baseline incomplete: %+v", rAged)
+	// 4. Manager reopen after identical-stamp in-place replacement (persisted content witness survives reopen).
+	h.overwritePreservedMtime(t, "DECL function R1R1\n")
+	h.reopenManager(t)
+	rReopen := h.query(t, nil)
+	h.assertMatchesOracle(t, "after manager reopen over identical-stamp replacement", rReopen, nil)
+	if rReopen.FilesScanned < 1 {
+		t.Fatalf("expected rescan after manager reopen over replacement, got FilesScanned=%d", rReopen.FilesScanned)
 	}
-	tmp := filepath.Join(rootDir, ".tmp_f19")
-	testutil.FailErr(t, "write tmp", os.WriteFile(tmp, []byte("DECL function CCCC\n"), 0o644))
-	testutil.FailErr(t, "chtimes tmp", os.Chtimes(tmp, origMod, origMod))
-	testutil.FailErr(t, "rename tmp", os.Rename(tmp, target))
-	r3 := query(nil)
-	if r3.Incomplete || r3.FilesScanned < 1 {
-		t.Fatalf("after same-tick atomic rename incomplete=%v scanned=%d", r3.Incomplete, r3.FilesScanned)
-	}
-	if got, want := rowNames(r3.Rows), oracleAuthorizedDeclarations(t, rootDir, agentScope, nil); !slices.Equal(got, want) {
-		t.Fatalf("after same-tick atomic rename rows = %v, want %v", got, want)
+	callsBefore = h.ext.calls.Load()
+	rReopenWarm := h.query(t, nil)
+	if rReopenWarm.FilesScanned != 0 || h.ext.calls.Load() != callsBefore || rReopenWarm.FilesReused != 1 {
+		t.Fatalf("post-reopen warm read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
+			rReopenWarm.FilesScanned, rReopenWarm.FilesReused, h.ext.calls.Load()-callsBefore)
 	}
 
-	// 5. Mutating only an excluded file (.hidden.go) cannot alter authorized agent output.
-	testutil.FailErr(t, "replace excluded hidden", os.WriteFile(hidden, []byte("DECL function HID2\n"), 0o644))
-	testutil.FailErr(t, "preserve hidden mtime", os.Chtimes(hidden, origMod, origMod))
-	callsBefore = ext.calls.Load()
-	rExcluded := query(nil)
-	if rExcluded.Incomplete || rExcluded.FilesScanned != 0 || ext.calls.Load() != callsBefore {
-		t.Fatalf("excluded-only edit caused scan: scanned=%d callsDelta=%d incomplete=%v",
-			rExcluded.FilesScanned, ext.calls.Load()-callsBefore, rExcluded.Incomplete)
-	}
-	if got, want := rowNames(rExcluded.Rows), oracleAuthorizedDeclarations(t, rootDir, agentScope, nil); !slices.Equal(got, want) {
-		t.Fatalf("after excluded-only edit rows = %v, want %v", got, want)
+	// 5. Absent persisted content witness forces revalidation instead of false-fresh reuse.
+	clearPersistedDigest(t, h)
+	h.overwritePreservedMtime(t, "DECL function W1W1\n")
+	rAbsentWitness := h.query(t, nil)
+	h.assertMatchesOracle(t, "after absent content witness", rAbsentWitness, nil)
+
+	// 6. Aged same-tick atomic rename replacement (new inode, same size, preserved mtime, same ctime, same mode).
+	h.renameReplacePreservedMtime(t, ".tmp_f19", "DECL function CCCC\n")
+	r3 := h.query(t, nil)
+	h.assertMatchesOracle(t, "after same-tick atomic rename", r3, nil)
+	if r3.FilesScanned < 1 {
+		t.Fatalf("expected rescan after same-tick atomic rename, got FilesScanned=%d", r3.FilesScanned)
 	}
 
-	// 6. Draft overlay shadows disk replacement; clearing draft reveals the current disk replacement.
+	checkF19CompetingPublication(t, h)
+	checkF19IsolationDraftsAndRevocation(t, h)
+}
+
+func clearPersistedDigest(t *testing.T, h *f19DeclHarness) {
+	t.Helper()
+	store, err := h.mgr.StoreFor("p1:r1", "p1", "r1", h.rootDir)
+	testutil.FailErr(t, "store for digest clear", err)
+	dbFile := store.File()
+	h.reopenManager(t)
+	u := url.URL{Scheme: "file", Path: dbFile}
+	db, err := catalogdb.OpenCatalog(u.String() + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	testutil.FailErr(t, "open decl db to clear digest", err)
+	_, err = db.ExecContext(t.Context(), "UPDATE decl_files SET content_sha256='' WHERE path='same.go'")
+	testutil.FailErr(t, "clear content_sha256", err)
+	testutil.FailErr(t, "close decl db", db.Close())
+}
+
+// checkF19CompetingPublication deterministically interleaves an older scan
+// paused at beforePublish with a newer scan over identical-metadata live bytes,
+// verifying that the winning generation's rows and content digest remain bound
+// together and never pair stale rows with a newer digest.
+func checkF19CompetingPublication(t *testing.T, h *f19DeclHarness) {
+	t.Helper()
+	h.overwritePreservedMtime(t, "DECL function OLD1\n")
+	store, err := h.mgr.StoreFor("p1:r1", "p1", "r1", h.rootDir)
+	testutil.FailErr(t, "store for competing publication", err)
+
+	paused := make(chan struct{})
+	release := make(chan struct{})
+	var hooked atomic.Bool
+	store.SetBeforePublish(func(_ []string) {
+		if hooked.CompareAndSwap(false, true) {
+			close(paused)
+			<-release
+		}
+	})
+	t.Cleanup(func() { store.SetBeforePublish(nil) })
+
+	w1Done := make(chan declindex.DeclarationResult, 1)
+	go func() {
+		w1Done <- h.query(t, nil)
+	}()
+	<-paused
+
+	// While Writer 1 holds OLD1 at beforePublish, replace in-place with NEW2
+	// at identical full metadata and complete Writer 2.
+	h.overwritePreservedMtime(t, "DECL function NEW2\n")
+	r2 := h.query(t, nil)
+	h.assertMatchesOracle(t, "competing writer 2", r2, nil)
+
+	close(release)
+	<-w1Done
+	store.SetBeforePublish(nil)
+
+	// After both writers settle, the persisted generation must serve NEW2 with
+	// zero re-scans (proving rows and persisted content_sha256 both belong to NEW2).
+	callsBefore := h.ext.calls.Load()
+	rSettled := h.query(t, nil)
+	h.assertMatchesOracle(t, "settled after competing publication", rSettled, nil)
+	if rSettled.FilesScanned != 0 || h.ext.calls.Load() != callsBefore {
+		t.Fatalf("settled competing publication rescanned: scanned=%d callsDelta=%d",
+			rSettled.FilesScanned, h.ext.calls.Load()-callsBefore)
+	}
+
+	// A subsequent identical-metadata edit to NEW3 must still be detected.
+	h.overwritePreservedMtime(t, "DECL function NEW3\n")
+	rNext := h.query(t, nil)
+	h.assertMatchesOracle(t, "post-competing replacement", rNext, nil)
+}
+
+func checkF19IsolationDraftsAndRevocation(t *testing.T, h *f19DeclHarness) {
+	t.Helper()
+	// Mutating only an excluded file (.hidden.go) cannot alter authorized agent output.
+	testutil.FailErr(t, "replace excluded hidden", os.WriteFile(h.hidden, []byte("DECL function HID2\n"), 0o644))
+	testutil.FailErr(t, "preserve hidden mtime", os.Chtimes(h.hidden, h.origMod, h.origMod))
+	callsBefore := h.ext.calls.Load()
+	rExcluded := h.query(t, nil)
+	if rExcluded.FilesScanned != 0 || h.ext.calls.Load() != callsBefore {
+		t.Fatalf("excluded-only edit caused scan: scanned=%d callsDelta=%d",
+			rExcluded.FilesScanned, h.ext.calls.Load()-callsBefore)
+	}
+	h.assertMatchesOracle(t, "after excluded-only edit", rExcluded, nil)
+
+	// Draft overlay shadows disk replacement; clearing draft reveals current disk replacement.
 	drafts := map[string]string{"same.go": "DECL function DDDD\n"}
-	rDraft := query(drafts)
-	if got, want := rowNames(rDraft.Rows), oracleAuthorizedDeclarations(t, rootDir, agentScope, drafts); !slices.Equal(got, want) {
-		t.Fatalf("with draft rows = %v, want %v", got, want)
-	}
-	tmp2 := filepath.Join(rootDir, ".tmp_f19_2")
-	testutil.FailErr(t, "write tmp2", os.WriteFile(tmp2, []byte("DECL function EEEE\n"), 0o644))
-	testutil.FailErr(t, "chtimes tmp2", os.Chtimes(tmp2, origMod, origMod))
-	testutil.FailErr(t, "rename tmp2", os.Rename(tmp2, target))
-	rAfterDraft := query(nil)
-	if got, want := rowNames(rAfterDraft.Rows), oracleAuthorizedDeclarations(t, rootDir, agentScope, nil); !slices.Equal(got, want) {
-		t.Fatalf("after clearing draft over replacement rows = %v, want %v", got, want)
-	}
+	h.assertMatchesOracle(t, "with draft", h.query(t, drafts), drafts)
+	h.renameReplacePreservedMtime(t, ".tmp_f19_2", "DECL function EEEE\n")
+	h.assertMatchesOracle(t, "after clearing draft over replacement", h.query(t, nil), nil)
 
-	// 7. Permission revocation fails closed even when CatalogMetaOnly still carries old (size, mtime).
+	// Permission revocation fails closed even when CatalogMetaOnly still carries old (size, mtime).
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-		pinnedChanged.Store(0)
-		testutil.FailErr(t, "chmod 0000", os.Chmod(target, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(target, 0o644) })
-		rRevoked := query(nil)
+		h.pinnedChanged.Store(0)
+		testutil.FailErr(t, "chmod 0000", os.Chmod(h.target, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(h.target, 0o644) })
+		rRevoked := h.query(t, nil)
 		hasReadFailure := slices.Contains(rRevoked.IncompleteReasons, "permission_denied") ||
 			slices.Contains(rRevoked.IncompleteReasons, "parse_or_read_error")
 		if !rRevoked.Incomplete || !hasReadFailure || len(rRevoked.Rows) != 0 {
@@ -307,9 +418,9 @@ func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
 // TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration proves that
 // declaration readers observe the current authorized source generation across
 // cold root walks and warm catalog-only (CatalogMetaOnly) discovery, including
-// equal-size preserved-mtime in-place overwrites, same-tick atomic rename
-// replacements, excluded-file mutations, draft overlays, and permission
-// revocations, while keeping work counters verified separately from content.
+// aged identical-metadata in-place overwrites, manager reopens, absent content
+// witnesses, same-tick atomic rename replacements, competing publications,
+// excluded-file mutations, draft overlays, and permission revocations.
 func TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration(t *testing.T) {
 	t.Run("cold_walk", func(t *testing.T) {
 		checkF19DeclarationMode(t, false)

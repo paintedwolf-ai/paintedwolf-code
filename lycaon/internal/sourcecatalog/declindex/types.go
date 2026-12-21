@@ -198,6 +198,7 @@ type metaRecord struct {
 type fileRecord struct {
 	path          string
 	revisionKey   string
+	contentSHA256 string
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
@@ -207,27 +208,28 @@ type fileRecord struct {
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
 type fileUpdate struct {
-	path        string
-	revisionKey string
-	state       DeclarationState
-	errorMsg    string
-	verifiedSeq uint64
-	writeGen    uint64
-	rows        []DeclarationRow
+	path          string
+	revisionKey   string
+	contentSHA256 string
+	state         DeclarationState
+	errorMsg      string
+	verifiedSeq   uint64
+	writeGen      uint64
+	rows          []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64
-	// racyDigest records the SHA-256 digest of bytes read within the coarse-tick
-	// racy window so same-tick in-place replacements are detected without false re-parses.
-	racyDigest *[32]byte
 }
 
 // DiscoveredFile is one regular file discovered from a clean index or root walk.
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
+	// ContentSHA256 optionally carries a proven content digest for the file
+	// when discovery already verified bytes (empty for stat/catalog discovery).
+	ContentSHA256 string
 	// CatalogMetaOnly is true when discovered from an index (size:mtime prefix)
-	// rather than live os.Lstat (size:mtime:ctime:mode).
+	// rather than live os.Lstat (size:mtime:ctime:mode:dev:ino).
 	CatalogMetaOnly bool
 	Size            int64
 }

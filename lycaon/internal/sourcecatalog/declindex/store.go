@@ -29,7 +29,6 @@ type Manager struct {
 	stores      map[string]*Store
 	extractor   DeclarationExtractor
 	openDBCount atomic.Int64
-	racy        racyDigestCache
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.
@@ -286,7 +285,6 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
 	}
 	for _, e := range entries {
 		e.store.drainAndCloseDB()
-		m.racy.clearStore(e.store.file)
 		unlinked := false
 		for {
 			e.store.mu.Lock()
