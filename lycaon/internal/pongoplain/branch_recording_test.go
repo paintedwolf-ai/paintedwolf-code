@@ -308,6 +308,20 @@ func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
 	if len(seen) != 0 {
 		t.Fatalf("comparison/filter credited %#v when only plain string was emitted, want none", seen)
 	}
+}
+
+func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
+	toolCall := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
+	otherCall := hostsyntax.NewToolCall("read", map[string]any{"path": "a.go"}, false)
+
+	var seen []hostsyntax.Encoded
+	rec := &BranchRecorder{
+		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Encoded) {
+			seen = append([]hostsyntax.Encoded(nil), encoded...)
+		},
+	}
+	ActiveBranchRecorder.Store(rec)
+	defer ActiveBranchRecorder.Store(nil)
 
 	// ComposedText attaches provenance to its specific field:
 	// (a) literal output "composed" with an unused ComposedText credits nothing;
@@ -318,7 +332,7 @@ func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
 	testutil.FailErr(t, "compile reject-like", err)
 
 	seen = nil
-	out, err = Execute(t.Context(), rejectLikeTpl, map[string]any{
+	out, err := Execute(t.Context(), rejectLikeTpl, map[string]any{
 		"what":   "composed",
 		"unused": ComposedText("unused", toolCall, otherCall),
 	})
