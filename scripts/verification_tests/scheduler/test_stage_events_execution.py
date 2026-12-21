@@ -140,6 +140,24 @@ fi
         # The binary's deadline-bound waits give up when the wrapper asks for its pending waits.
         self.assertIn(f"LEAD {backstop.REPORT_SECONDS}\n".encode(), result.stdout)
 
+    def test_binary_and_descendants_receive_only_their_package_grant(self):
+        self.binary.write_text("""#!/bin/sh
+exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
+""")
+        for overrides, width in (({"fixture/pkg": 4}, "4"), ({"fixture/other": 4}, "1")):
+            starts = self.root / f"starts-{width}"
+            result, event = self.run_wrapper(PW_TEST_PACKAGE_WORKERS=json.dumps(overrides), PW_TEST_PACKAGE_STARTS=str(starts),
+                                             PW_TEST_WORKERS="6", GO_TEST_P="3", GOMAXPROCS="1", GOFLAGS="-p=3")
+            self.assertEqual((result.returncode, event["exit_code"]), (0, 0))
+            self.assertEqual(event["gomaxprocs"], int(width))
+            self.assertEqual(json.loads(starts.read_text()), {"package": "fixture/pkg", "workers": int(width)})
+            environment = json.loads(result.stdout)
+            self.assertEqual(environment["GOMAXPROCS"], width)
+            self.assertEqual(environment["PW_TEST_WORKERS"], width)
+            self.assertEqual(environment["GOFLAGS"], "-p=1")
+            self.assertNotIn("PW_TEST_PACKAGE_WORKERS", environment)
+            self.assertNotIn("PW_TEST_PACKAGE_STARTS", environment)
+
     def test_a_race_build_gets_a_scaled_memory_ceiling_the_binary_never_sees(self):
         ceiling = resources.budget("fixture/pkg")
         result, _ = self.run_wrapper()
