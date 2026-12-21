@@ -306,23 +306,83 @@ func typeName(e ast.Expr) string {
 	return ""
 }
 
-// rejectCodes lists the constant codes of reject literals in a file.
-func rejectCodes(f *ast.File) []string {
-	var out []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok || typeName(lit.Type) != "ToolReject" {
-			return true
+// fileStringConsts collects package-level string constants declared in f.
+func fileStringConsts(f *ast.File) map[string]string {
+	consts := map[string]string{}
+	for _, decl := range f.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
 		}
-		for _, elt := range lit.Elts {
-			if kv, ok := elt.(*ast.KeyValueExpr); ok && typeName(kv.Key) == "Code" {
-				if s, ok := stringLit(kv.Value); ok {
-					out = append(out, s)
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if i < len(vs.Values) {
+					if s, ok := stringLit(vs.Values[i]); ok {
+						consts[name.Name] = s
+					}
 				}
 			}
 		}
-		return true
-	})
+	}
+	return consts
+}
+
+// rejectCodes lists the constant codes of reject literals in a file, resolving
+// package string constants and local string assignments to the Code field.
+func rejectCodes(f *ast.File) []string {
+	consts := fileStringConsts(f)
+	resolve := func(e ast.Expr) (string, bool) {
+		if s, ok := stringLit(e); ok {
+			return s, true
+		}
+		if id, ok := ast.Unparen(e).(*ast.Ident); ok {
+			s, found := consts[id.Name]
+			return s, found
+		}
+		return "", false
+	}
+	var out []string
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		locals := map[string][]string{}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+				return true
+			}
+			if id, ok := assign.Lhs[0].(*ast.Ident); ok {
+				if s, ok := resolve(assign.Rhs[0]); ok {
+					locals[id.Name] = append(locals[id.Name], s)
+				}
+			}
+			return true
+		})
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok || typeName(lit.Type) != "ToolReject" {
+				return true
+			}
+			for _, elt := range lit.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok || typeName(kv.Key) != "Code" {
+					continue
+				}
+				if s, ok := resolve(kv.Value); ok {
+					out = append(out, s)
+				} else if id, ok := ast.Unparen(kv.Value).(*ast.Ident); ok {
+					out = append(out, locals[id.Name]...)
+				}
+			}
+			return true
+		})
+	}
 	return out
 }
 
