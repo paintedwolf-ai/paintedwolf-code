@@ -11,9 +11,10 @@ import (
 
 const feedErrorExcerptBytes = 4096
 
-// FeedStatusError retains the status and a bounded diagnostic excerpt.
+// FeedStatusError retains the status, optional Retry-After header, and a bounded diagnostic excerpt.
 type FeedStatusError struct {
 	StatusCode int
+	RetryAfter string
 	Excerpt    string
 	Err        error
 }
@@ -31,11 +32,16 @@ func (e *FeedStatusError) Error() string {
 
 func (e *FeedStatusError) Unwrap() error { return e.Err }
 
+func (e *FeedStatusError) httpRetryStatus() (int, string) {
+	return e.StatusCode, e.RetryAfter
+}
+
 func readFeedResponse(resp *http.Response, limit bytebound.Transport) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, feedErrorExcerptBytes))
 		return nil, &FeedStatusError{
 			StatusCode: resp.StatusCode,
+			RetryAfter: resp.Header.Get("Retry-After"),
 			Excerpt:    strings.TrimSpace(string(body)),
 			Err:        err,
 		}
