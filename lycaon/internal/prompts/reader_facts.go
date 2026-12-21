@@ -252,8 +252,8 @@ func resolveReaderSchemasAndToolViews(
 	offered []string,
 	externalExec bool,
 	sessionMode string,
-	catalog *extpacks.Catalog,
-) (*toolschema.Catalog, map[string]map[string]any, bool, []AgentToolArgView) {
+	catalog *extpacks.EffectiveCatalog,
+) (*toolschema.Config, map[string]map[string]any, bool, []AgentToolArgView) {
 	schemas := host.Schemas
 	if (schemas == nil || len(schemas.Tools) == 0) && catalog != nil {
 		if loadedSchemas, err := loadToolSchemaCached(catalog); err == nil && loadedSchemas != nil {
