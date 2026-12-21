@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -69,11 +70,30 @@ func remainingPromoteWork(assessment PromoteAssessment, applied []string) Promot
 	return out
 }
 
+func (s *MergeService) stackedEffectivePromotePaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]string, bool) {
+	if s == nil || task == nil {
+		return nil, false
+	}
+	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	if err != nil || !ok || len(manifest.ParentCheckpoints) == 0 {
+		return nil, false
+	}
+	plan, _, pErr := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter)
+	if pErr != nil || plan == nil {
+		return nil, false
+	}
+	return session.CheckpointManifestChangedPaths(plan.EffectiveManifest, roots), true
+}
+
 func (s *MergeService) jobPromotePaths(ctx context.Context, task *api.WorkerTask, checkpointID string) []string {
 	if s == nil || task == nil {
 		return nil
 	}
-	return normalizeMergePaths(ctx, nil, *task, s.taskRootRefs(ctx, task), checkpointID)
+	roots := s.taskRootRefs(ctx, task)
+	if paths, ok := s.stackedEffectivePromotePaths(ctx, task, roots, checkpointID); ok {
+		return paths
+	}
+	return normalizeMergePaths(ctx, nil, *task, roots, checkpointID)
 }
 
 func unionPromotePaths(groups ...[]string) []string {

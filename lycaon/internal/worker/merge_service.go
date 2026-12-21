@@ -220,13 +220,19 @@ func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID strin
 	if err != nil {
 		return nil, err
 	}
-	mergePaths := normalizeMergePaths(ctx, paths, *task, roots, checkpointID)
+	if stackedPaths, ok := s.stackedEffectivePromotePaths(ctx, task, roots, checkpointID); ok {
+		changed = stackedPaths
+	}
+	var mergePaths []string
 	if len(paths) > 0 {
-		validated, err := validatePromotePaths(task, roots, s.jobPromotePaths(ctx, task, checkpointID), mergePaths)
+		mergePaths = normalizeMergePaths(ctx, paths, *task, roots, checkpointID)
+		validated, err := validatePromotePaths(task, roots, changed, mergePaths)
 		if err != nil {
 			return nil, err
 		}
 		mergePaths = validated
+	} else {
+		mergePaths = changed
 	}
 	if len(mergePaths) == 0 {
 		sample, _ := BoundRejectPathList(changed)

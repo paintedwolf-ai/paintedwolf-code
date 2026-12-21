@@ -271,7 +271,7 @@ func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *bran
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateBegin, checkpointID, publishOperation, nil, false); err != nil {
 		return err
 	}
-	result, err := publishWithPrivateGit(ctx, view, checkpointID)
+	result, err := publishWithPrivateGit(ctx, branchRoot, view, checkpointID)
 	if err != nil {
 		_, stateErr := view.services.coordinator.RecordCheckpointFailure(view.viewID, checkpointID, adapter.ReasonBarrierFailed, err.Error())
 		return errors.Join(err, stateErr, coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateFailed, checkpointID, publishOperation, nil, false))
@@ -298,14 +298,42 @@ func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpoi
 	return WriteJobMeta(metaDir, meta)
 }
 
-func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID string) (checkpoint.PublishResult, error) {
-	git, err := privateGitSnapshot(ctx, view.services.privateGit, view.viewID, checkpointID, view.services.recovery.CheckpointStore().RootDir())
+func publishWithPrivateGit(ctx context.Context, branchRoot string, view *branchLayeredView, checkpointID string) (checkpoint.PublishResult, error) {
+	store := view.services.recovery.CheckpointStore()
+	git, err := privateGitSnapshot(ctx, view.services.privateGit, view.viewID, checkpointID, store.RootDir())
 	if err != nil {
 		return checkpoint.PublishResult{}, err
 	}
-	return view.publisher.Publish(ctx, checkpoint.PublishRequest{
+	req := checkpoint.PublishRequest{
 		CheckpointID: checkpointID, Trigger: checkpoint.TriggerWorkerCompletion, PrivateGit: git,
-	})
+	}
+	if prevCP := retainedLaneParentCheckpoint(branchRoot, store); prevCP != "" {
+		req.ParentCheckpointID = prevCP
+		req.CommitRetention = func(cCtx context.Context, cpID string, blobs, gitObjects []string) error {
+			return view.services.recovery.CommitCheckpointRetention(cCtx, view.workerID, cpID, blobs, gitObjects, []string{prevCP})
+		}
+	}
+	return view.publisher.Publish(ctx, req)
+}
+
+// retainedLaneParentCheckpoint returns the previous non-rejected checkpoint
+// published on branchRoot if it exists in store, so a subsequent round on the
+// retained lane publishes its checkpoint as a child of that checkpoint.
+func retainedLaneParentCheckpoint(branchRoot string, store *checkpoint.Store) string {
+	if store == nil {
+		return ""
+	}
+	_, prevCP, ok := BranchCheckpoint(branchRoot)
+	if !ok || prevCP == "" {
+		return ""
+	}
+	if _, err := store.LoadManifest(prevCP); err != nil {
+		return ""
+	}
+	if rec, exists, err := store.LoadPromotionRecord("tx-" + prevCP); err == nil && exists && rec.State == checkpoint.PromotionStateRejected {
+		return ""
+	}
+	return prevCP
 }
 
 func checkpointManifestExists(storeDir, checkpointID string) bool {
