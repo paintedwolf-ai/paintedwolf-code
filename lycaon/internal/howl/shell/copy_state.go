@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -235,16 +236,87 @@ var writableColumnRegistry = []WritableColumnSpec{
 }
 
 // LookupWritableColumn returns the authoritative copy-protection contract for
-// (table, column). Unknown tables or columns default to CopyDomainProtected.
+// (table, column) using the shared SQLite ASCII fold. Unknown tables or
+// columns default to CopyDomainProtected. The returned Allowed slice is a
+// defensive copy.
 func LookupWritableColumn(table, column string) WritableColumnSpec {
-	t := strings.ToLower(table)
-	c := strings.ToLower(column)
+	t := admit.Fold(table)
+	c := admit.Fold(column)
 	for _, s := range writableColumnRegistry {
 		if s.Table == t && s.Column == c {
+			s.Allowed = slices.Clone(s.Allowed)
 			return s
 		}
 	}
 	return WritableColumnSpec{Table: t, Column: c, Domain: CopyDomainProtected}
+}
+
+func cloneScalarValue(v any) any {
+	if b, ok := v.([]byte); ok {
+		return slices.Clone(b)
+	}
+	return v
+}
+
+// freezeHostRequest validates 1-to-1 key identity between req.Columns and
+// req.Payload under the shared SQLite ASCII fold, rejecting duplicate folded
+// keys or unvalidated payload entries, and returns an immutable copy with
+// freshly allocated Columns and Payload.
+func freezeHostRequest(req HostRequest) (HostRequest, bool) {
+	if req.Table == "" || len(req.Columns) == 0 || len(req.Payload) != len(req.Columns) {
+		return HostRequest{}, false
+	}
+	foldedCols := make([]string, 0, len(req.Columns))
+	seenCols := make(map[string]bool, len(req.Columns))
+	for _, col := range req.Columns {
+		if col == "" {
+			return HostRequest{}, false
+		}
+		fc := admit.Fold(col)
+		if seenCols[fc] {
+			return HostRequest{}, false
+		}
+		seenCols[fc] = true
+		foldedCols = append(foldedCols, fc)
+	}
+	frozenPayload := make(map[string]any, len(req.Payload))
+	for k, v := range req.Payload {
+		fk := admit.Fold(k)
+		if !seenCols[fk] {
+			return HostRequest{}, false
+		}
+		if _, dup := frozenPayload[fk]; dup {
+			return HostRequest{}, false
+		}
+		frozenPayload[fk] = cloneScalarValue(v)
+	}
+	if len(frozenPayload) != len(foldedCols) {
+		return HostRequest{}, false
+	}
+	return HostRequest{
+		Table:   admit.Fold(req.Table),
+		Columns: foldedCols,
+		Payload: frozenPayload,
+	}, true
+}
+
+func cloneHostRequests(reqs []HostRequest) []HostRequest {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make([]HostRequest, len(reqs))
+	for i, r := range reqs {
+		cp := HostRequest{
+			Table:   r.Table,
+			Columns: slices.Clone(r.Columns),
+			Payload: make(map[string]any, len(r.Payload)),
+		}
+		for k, v := range r.Payload {
+			cp.Payload[k] = cloneScalarValue(v)
+		}
+		out[i] = cp
+	}
+	return out
 }
 
 func validContentFreeValue(spec WritableColumnSpec, val any, isMintedID func(table, column, id string) bool) bool {
@@ -270,29 +342,23 @@ func validContentFreeValue(spec WritableColumnSpec, val any, isMintedID func(tab
 	}
 }
 
-// IsContentFreeHostRequest reports whether every written column in req belongs
-// to a non-protected domain in the authoritative WritableColumnSpecs contract
-// AND its payload value passes domain validation (closed enum membership,
-// integer type, or genuinely host-minted ID). Unknown columns default to
-// protected.
+// IsContentFreeHostRequest reports whether req has a strict 1-to-1 column-to-
+// payload mapping under the shared SQLite ASCII fold, every written column
+// belongs to a non-protected domain in the authoritative registry, and every
+// payload value passes domain validation (closed enum membership, integer type,
+// or genuinely host-minted ID). Unknown columns, duplicate folded keys,
+// Unicode lookalikes, and unvalidated payload keys default to protected.
 func IsContentFreeHostRequest(req HostRequest, isMintedID func(table, column, id string) bool) bool {
-	if len(req.Columns) == 0 {
+	frozen, ok := freezeHostRequest(req)
+	if !ok {
 		return false
 	}
-	seen := make(map[string]bool, len(req.Columns))
-	for _, col := range req.Columns {
-		spec := LookupWritableColumn(req.Table, col)
+	for _, col := range frozen.Columns {
+		spec := LookupWritableColumn(frozen.Table, col)
 		if spec.Domain == CopyDomainProtected {
 			return false
 		}
-		val, present := req.Payload[col]
-		if !present || !validContentFreeValue(spec, val, isMintedID) {
-			return false
-		}
-		seen[strings.ToLower(col)] = true
-	}
-	for k := range req.Payload {
-		if !seen[strings.ToLower(k)] {
+		if !validContentFreeValue(spec, frozen.Payload[col], isMintedID) {
 			return false
 		}
 	}

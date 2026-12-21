@@ -25,9 +25,12 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
-	// ApplyRequests settles host-owned requests staged within one SQL
-	// transaction when that transaction commits. Returning an error aborts
-	// the commit.
+	// ValidateRequests optionally validates and reserves staged host requests
+	// before SQLite commits, causing no visible host effect on failure.
+	ValidateRequests func(context.Context, []HostRequest) error
+	// ApplyRequests durably settles host-owned requests after their owning SQL
+	// transaction commits. Staging or committing host requests without an owner
+	// fails closed.
 	ApplyRequests func(context.Context, []HostRequest) error
 	// IsMintedID reports whether id is a genuinely host-minted identifier for
 	// (table, column). When nil, minted-ID columns default to protected.

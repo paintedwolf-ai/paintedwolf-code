@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -106,16 +105,26 @@ func (s *session) rollbackUncommitted(ctx context.Context) {
 }
 
 func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
+	if s.store.in.ApplyRequests == nil {
+		return fail(Admission, "host request owner unavailable")
+	}
 	if err := s.copyState.CheckHostRequest(req, s.store.in.IsMintedID, nil); err != nil {
 		return classify(RecordsCopyRefused, err)
 	}
-	if s.store.autocommit() {
-		if s.store.in.ApplyRequests != nil {
-			return s.store.in.ApplyRequests(ctx, []HostRequest{req})
-		}
-		return nil
+	frozen, ok := freezeHostRequest(req)
+	if !ok {
+		return fail(Admission, "invalid host request payload")
 	}
-	s.store.tx.requests = append(s.store.tx.requests, req)
+	if s.store.autocommit() {
+		batch := []HostRequest{frozen}
+		if s.store.in.ValidateRequests != nil {
+			if err := s.store.in.ValidateRequests(ctx, cloneHostRequests(batch)); err != nil {
+				return err
+			}
+		}
+		return s.store.in.ApplyRequests(ctx, cloneHostRequests(batch))
+	}
+	s.store.tx.requests = append(s.store.tx.requests, frozen)
 	return nil
 }
 
@@ -124,18 +133,31 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.rollbackUncommitted(ctx)
 		return classify(RecordsCopyRefused, ref)
 	}
-	reqs := slices.Clone(s.store.tx.requests)
-	if !s.store.tx.dirty {
-		if len(reqs) > 0 && s.store.in.ApplyRequests != nil {
-			if err := s.store.in.ApplyRequests(ctx, reqs); err != nil {
+	reqs := cloneHostRequests(s.store.tx.requests)
+	if len(reqs) > 0 {
+		if s.store.in.ApplyRequests == nil {
+			return fail(Admission, "host request owner unavailable")
+		}
+		if s.store.in.ValidateRequests != nil {
+			if err := s.store.in.ValidateRequests(ctx, cloneHostRequests(reqs)); err != nil {
 				return err
 			}
+		}
+	}
+	if !s.store.tx.dirty {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
+		if len(reqs) > 0 {
+			if err := s.store.in.ApplyRequests(context.WithoutCancel(ctx), cloneHostRequests(reqs)); err != nil {
+				return classify(Uncertain, err)
+			}
+		}
 		return nil
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
@@ -166,11 +188,6 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(reqs) > 0 && s.store.in.ApplyRequests != nil {
-			if err := s.store.in.ApplyRequests(ctx, reqs); err != nil {
-				return err
-			}
-		}
 		// Commit is now the point of no return. Do not obscure a successful
 		// commit with a late cancellation from the caller.
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
@@ -185,11 +202,17 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
+	var applyErr error
+	if len(reqs) > 0 {
+		if err := s.store.in.ApplyRequests(context.WithoutCancel(ctx), cloneHostRequests(reqs)); err != nil {
+			applyErr = classify(Uncertain, err)
+		}
+	}
 	s.store.releaseWriter()
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
+	return errors.Join(applyErr, s.flush(ctx), s.store.deliverIntents(ctx))
 }
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx
