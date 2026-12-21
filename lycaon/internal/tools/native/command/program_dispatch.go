@@ -229,20 +229,10 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
-	if d.run != nil && d.run.executor != nil && d.run.executor.Metadata != nil {
-		if reach, ok := d.run.executor.Metadata.ProfileRecordsReach(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-			deviceDB := native && spec.Name == "sqlite3" && d.DeviceOperand(spec, request.Argv)
-			if !recordrelations.RecordsCommandScopeAdmits(spec.Name, native, deviceDB, request.Argv.Values()) {
-				return refusedResult("COMMAND_RECORDS_NOT_AVAILABLE"), &toolrejection.ToolReject{
-					Code: "COMMAND_RECORDS_NOT_AVAILABLE",
-					Data: map[string]any{
-						"command":        spec.Name,
-						"records_kind":   string(recordrelations.RootKind),
-						"records_reader": reach.ReaderRole(),
-					},
-					NoFallback: true,
-				}
-			}
+	if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
+			reject := recordsScopeReject(spec.Name, reach.ReaderRole())
+			return d.refuseArgv(ctx, spec, request, reject, streams)
 		}
 	}
 	switch {
@@ -479,6 +469,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
+		if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+			return d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reach.ReaderRole()), streams)
+		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
 			request.Gap = gap
 			return d.invokeExternal(ctx, request, streams)
@@ -500,6 +493,11 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
+	if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		if scopeErr := checkRecordsScopePrepared(d, spec, mode, request, prepared, reach); scopeErr != nil {
+			return d.refuseArgv(ctx, spec, request, scopeErr, streams)
+		}
+	}
 	if err := checkPhysicalTargets(d.paths, prepared.Review.PathTargets); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}

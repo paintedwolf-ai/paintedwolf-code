@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -192,12 +193,16 @@ type InvocationIdentity struct {
 	ToolCallID string
 	Agent      string
 	// UserTurn attributes writes to a user-turn ordinal.
-	UserTurn         int
-	WorkerJobID      string
-	ParentSessionID  string
-	RootSessionID    string
-	HandoffSessionID string
-	HandoffAgentID   string
+	UserTurn          int
+	WorkerJobID       string
+	WorkerLegID       string
+	ParentSessionID   string
+	RootSessionID     string
+	HandoffSessionID  string
+	HandoffAgentID    string
+	ReviewAssignments map[string]bool `json:"-"`
+	ChildSessionIDs   map[string]bool `json:"-"`
+	ChildWorkerIDs    map[string]bool `json:"-"`
 }
 
 // SourceDeliveryTag is a delivery's handle and the coverage its tag states.
@@ -344,6 +349,10 @@ type InvocationHost struct {
 	RealizationWriteRoots []string
 	// RealizationSockets are AF_UNIX targets from host resources.
 	RealizationSockets []string
+	// RecordsApprovalGate evaluates per-kind records approval rules (deny/ask).
+	RecordsApprovalGate hitl.ApprovalGate `json:"-"`
+	// RecordsAdmitAsk raises an interactive approval card for an asked record kind.
+	RecordsAdmitAsk func(context.Context, recordrelations.Kind, recordrelations.Name) error `json:"-"`
 }
 
 // InvocationSocket carries socket permits.

@@ -3,14 +3,19 @@
 package toolhost
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -23,8 +28,13 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -421,5 +431,202 @@ func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
 	}
 	if got := databaseGuestRefusal(err); got != "COMMAND_RECORDS_NOT_AVAILABLE" {
 		t.Fatalf("databaseGuestRefusal = %q, want COMMAND_RECORDS_NOT_AVAILABLE", got)
+	}
+}
+
+func TestDatabaseBrokerFailClosedRuleGateAndConcreteType(t *testing.T) {
+	ctx := t.Context()
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "memory limits", err)
+	mem, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
+	budget := projectpaths.DatabaseBudget{Memory: mem}
+	parser := sourceparse.New()
+
+	baseTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "p", SessionID: f.Session, Agent: "fixture"},
+		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}}},
+	}
+
+	// 1. Missing boundary or unknown profile fails closed (never returns undecorated broker).
+	if _, err := databaseBroker(ctx, baseTC, nil, nil, mem, frame, parser, budget, "exec-1", false); !errors.Is(err, workspace.ErrUnavailable) {
+		t.Fatalf("nil boundary err = %v, want ErrUnavailable", err)
+	}
+	unknownTC := baseTC
+	unknownTC.Identity.Agent = "nonexistent-profile"
+	if _, err := databaseBroker(ctx, unknownTC, f.Boundary, nil, mem, frame, parser, budget, "exec-2", false); !errors.Is(err, workspace.ErrUnavailable) {
+		t.Fatalf("unknown profile err = %v, want ErrUnavailable", err)
+	}
+
+	// 2. Real RuleApprovalGate with records deny (sandbox) and ask (review).
+	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
+	rulesYAML := "rules:\n  - category: records\n    pattern: sandbox\n    effect: deny\n  - category: records\n    pattern: review\n    effect: ask\n"
+	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
+	store, err := settings.NewApprovalStoreAt(rulesPath)
+	testutil.FailErr(t, "approval store", err)
+	defer store.Close()
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+
+	tc := baseTC
+	tc.Host.RecordsApprovalGate = gate
+	var askPrompts atomic.Int32
+	tc.Host.RecordsAdmitAsk = func(_ context.Context, kind recordrelations.Kind, _ recordrelations.Name) error {
+		if kind == recordrelations.ReviewKind {
+			askPrompts.Add(1)
+			return nil
+		}
+		return errors.New("unexpected ask kind")
+	}
+
+	broker, err := databaseBroker(ctx, tc, f.Boundary, nil, mem, frame, parser, budget, "exec-3", false)
+	testutil.FailErr(t, "databaseBroker with RuleApprovalGate", err)
+
+	// Preserves concrete *workspace.broker type (does not strip optional interfaces such as Stager).
+	rawBroker, err := frame.StoredBroker(projectpaths.DatabaseDir(tc), false, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return nil, nil, workspace.ErrUnavailable
+	})
+	testutil.FailErr(t, "raw StoredBroker", err)
+	if reflect.TypeOf(broker) != reflect.TypeOf(rawBroker) {
+		t.Fatalf("broker concrete type = %T, want %T (wrapper stripped concrete broker interfaces)", broker, rawBroker)
+	}
+
+	lease, err := broker.Open(ctx, filepath.Join(projectpaths.DatabaseDir(tc), workspace.RecordsName), true)
+	testutil.FailErr(t, "open records lease", err)
+	defer func() { _ = lease.Close() }()
+	if lease.Reach == nil {
+		t.Fatal("records lease missing Reach")
+	}
+	if allowed, _ := lease.Reach.CanReadObject("processes", false); allowed {
+		t.Fatal("sandbox deny rule did not withhold processes")
+	}
+	if !lease.Reach.NeedsApproval(recordrelations.ReviewKind) {
+		t.Fatal("review ask rule not wired into Reach.AskKinds")
+	}
+	if err := lease.Reach.CheckAsk(ctx, recordrelations.ReviewKind, recordrelations.ReviewRuns); err != nil {
+		t.Fatalf("approved ask failed: %v", err)
+	}
+	if askPrompts.Load() != 1 {
+		t.Fatalf("ask prompts = %d, want 1", askPrompts.Load())
+	}
+}
+
+func TestDatabaseBrokerTopologyBindingAndWorkerIsolation(t *testing.T) {
+	// Worker WITHOUT a branch root must still be classified IsWorker=true with
+	// bound SessionID, WorkerID, LegID, SandboxID, and ReviewAssignments.
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			ProjectID:         "p",
+			SessionID:         "sess-w1",
+			WorkerJobID:       "job-w1",
+			WorkerLegID:       "leg-w1",
+			ParentSessionID:   "sess-root",
+			ReviewAssignments: map[string]bool{"rev-1": true},
+		},
+		Host:   tools.InvocationHost{SessionScratchDir: "/tmp/sandbox-w1"},
+		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: "/tmp/r1"}}},
+	}
+	top := buildRecordsTopology(tc)
+	if !top.IsWorker || top.SessionID != "sess-w1" || top.WorkerID != "job-w1" || top.LegID != "leg-w1" || top.SandboxID != "/tmp/sandbox-w1" || !top.ReviewAssignments["rev-1"] {
+		t.Fatalf("worker without branch root topology = %+v", top)
+	}
+	reach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: top}
+	obsMeta, _ := recordrelations.Lookup(string(recordrelations.Observations))
+	makeObs := func(h, sid, wid, leg string) []any {
+		row := make([]any, len(obsMeta.Columns))
+		row[slices.Index(obsMeta.Columns, "handle_id")] = h
+		row[slices.Index(obsMeta.Columns, "session_id")] = sid
+		row[slices.Index(obsMeta.Columns, "worker_id")] = wid
+		row[slices.Index(obsMeta.Columns, "leg_id")] = leg
+		return row
+	}
+	rows := [][]any{
+		makeObs("h-self", "sess-w1", "job-w1", "leg-w1"),
+		makeObs("h-sibling", "sess-w2", "job-w2", "leg-w2"),
+		makeObs("h-unrelated", "sess-other", "job-other", "leg-other"),
+	}
+	if got := reach.FilterRows(recordrelations.Observations, rows, ""); len(got) != 1 || got[0][0] != "h-self" {
+		t.Fatalf("worker isolation filtered = %v, want only h-self", got)
+	}
+	// Root session binds ChildSessionIDs/ChildWorkerIDs and never admits unrelated sessions.
+	rootTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID:       "sess-root",
+			ChildSessionIDs: map[string]bool{"sess-w1": true},
+			ChildWorkerIDs:  map[string]bool{"job-w1": true},
+		},
+	}
+	rootReach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: buildRecordsTopology(rootTC)}
+	if got := rootReach.FilterRows(recordrelations.Observations, rows, ""); len(got) != 1 || got[0][0] != "h-self" {
+		t.Fatalf("root lineage filtered = %v, want only child h-self", got)
+	}
+}
+
+func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	skillsDir := t.TempDir()
+	demoDir := filepath.Join(skillsDir, "demo")
+	testutil.FailErr(t, "mkdir demo skill", os.MkdirAll(demoDir, 0o700))
+	testutil.FailErr(t, "write skill", os.WriteFile(filepath.Join(demoDir, "SKILL.md"), []byte("line-one\nline-two\n"), 0o600))
+	testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(f.Dir, "outside.txt"), []byte("secret-outside\n"), 0o600))
+
+	recordsProfile := sandbox.ToolProfile{
+		ID:             "fixture",
+		Tools:          map[string]bool{"command": true, "read": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.RootKind, recordrelations.CoordinationKind, recordrelations.ReviewKind},
+		CommandScope:   recordrelations.CommandScopeRecords,
+		RootRelations:  []string{"scans"},
+	}
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{recordsProfile} })
+	defer f.Boundary.SetProfileSource(nil)
+
+	origConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		origConfigure(tc)
+		tc.Host.Databases = frame
+		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "skills-root", Label: "skills", Path: skillsDir})
+	}
+
+	// Allowed forms under command_scope: records through the real dispatcher.
+	for _, tc := range []struct {
+		script string
+		want   string
+	}{
+		{`cat @skills/demo/SKILL.md`, "line-one\nline-two\n"},
+		{`head -n 1 @skills/demo/SKILL.md`, "line-one\n"},
+		{`sed -n '1p' @skills/demo/SKILL.md`, "line-one\n"},
+		{`sed -n -e '1p' @skills/demo/SKILL.md`, "line-one\n"},
+		{`sqlite3 "$db/records.db" 'SELECT 1'`, "1\n"},
+	} {
+		got := callComposedProgram(t, f, tc.script)
+		if got.Status != 0 || got.Stdout != tc.want {
+			t.Fatalf("allowed records-scope %q: status=%d stdout=%q stderr=%q refusal=%+v", tc.script, got.Status, got.Stdout, got.Stderr, got.Refusal)
+		}
+	}
+
+	// Refused forms: non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
+	// redirects, forbidden commands, root writes, and root source tables outside root_relations.
+	for _, script := range []string{
+		`sed -n -e 1p outside.txt`,
+		`cat -n outside.txt @skills/demo/SKILL.md`,
+		`sed -n 'r outside.txt' @skills/demo/SKILL.md`,
+		`sed -n 'w out.txt' @skills/demo/SKILL.md`,
+		`sed -i 's/line/LINE/' @skills/demo/SKILL.md`,
+		`sed '1p' @skills/demo/SKILL.md`,
+		`cat < outside.txt`,
+		`cat @skills/demo/SKILL.md > out.txt`,
+		`ls .`,
+		`sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`,
+		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
+	} {
+		got := callComposedProgram(t, f, script)
+		if got.Status == 0 || got.CompletedEffects != 0 || strings.Contains(got.Stdout, "secret-outside") {
+			t.Fatalf("forbidden records-scope %q succeeded or leaked: status=%d effects=%d stdout=%q refusal=%+v", script, got.Status, got.CompletedEffects, got.Stdout, got.Refusal)
+		}
+		if got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+			t.Fatalf("forbidden records-scope %q refusal = %+v, want COMMAND_RECORDS_NOT_AVAILABLE", script, got.Refusal)
+		}
 	}
 }

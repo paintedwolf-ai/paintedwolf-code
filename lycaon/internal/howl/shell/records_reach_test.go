@@ -365,34 +365,6 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 	if cmdCalls.Load() != 0 {
 		t.Fatalf("command_results reader ran %d times, want 0", cmdCalls.Load())
 	}
-
-	// Command scope admission matrix for native commands.
-	if !recordrelations.RecordsCommandScopeAdmits("sqlite3", true, false, []string{"sqlite3", "records.db", ".tables"}) {
-		t.Fatal("records scope must admit managed sqlite3")
-	}
-	if recordrelations.RecordsCommandScopeAdmits("sqlite3", true, true, []string{"sqlite3", "/tmp/x.db", ".tables"}) {
-		t.Fatal("records scope must refuse device sqlite3")
-	}
-	for _, okCmd := range [][]string{
-		{"cat", "@skills/triage/SKILL.md"},
-		{"head", "-n", "20", "@skills/triage/SKILL.md"},
-		{"sed", "-n", "1,20p", "@skills/triage/SKILL.md"},
-	} {
-		if !recordrelations.RecordsCommandScopeAdmits(okCmd[0], true, false, okCmd) {
-			t.Errorf("records scope refused allowed skills read %v", okCmd)
-		}
-	}
-	for _, badCmd := range [][]string{
-		{"cat", "src/main.go"},
-		{"head", "@skills/../secret.txt"},
-		{"sed", "-i", "s/a/b/", "@skills/triage/SKILL.md"},
-		{"ls", "."},
-		{"rg", "secret"},
-	} {
-		if recordrelations.RecordsCommandScopeAdmits(badCmd[0], true, false, badCmd) {
-			t.Errorf("records scope admitted forbidden command %v", badCmd)
-		}
-	}
 }
 
 // Control 5: No existence leak — refusal, metadata (.tables / sqlite_schema),

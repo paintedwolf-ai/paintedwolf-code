@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -264,7 +265,120 @@ func (d *ProgramDispatcher) Redirections() (commandprogram.InputRedirection, com
 	}
 	forkPaths := d.paths.Fork()
 	in, out := d.redirections(forkPaths, d.publication.admission())
-	return d.publication.wrapInput(in, forkPaths), d.publication.wrapOutput(out, forkPaths)
+	wrappedIn := d.publication.wrapInput(in, forkPaths)
+	wrappedOut := d.publication.wrapOutput(out, forkPaths)
+	if reach, ok := recordsScopeReach(context.Background(), d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		reader := reach.ReaderRole()
+		return recordsScopedInput{inner: wrappedIn, paths: forkPaths, reader: reader}, recordsScopedOutput{reader: reader}
+	}
+	return wrappedIn, wrappedOut
+}
+
+func recordsScopeReach(ctx context.Context, d *ProgramDispatcher) (recordrelations.Reach, bool) {
+	if d == nil || d.run == nil || d.run.executor == nil || d.run.executor.Metadata == nil {
+		return recordrelations.Reach{}, false
+	}
+	return d.run.executor.Metadata.ProfileRecordsReach(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID(), recordrelations.Topology{})
+}
+
+func recordsScopeCommand(name string) bool {
+	switch name {
+	case "sqlite3", "cat", "head", "sed":
+		return true
+	default:
+		return false
+	}
+}
+
+func recordsScopeReject(cmd, reader string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: "COMMAND_RECORDS_NOT_AVAILABLE",
+		Data: map[string]any{
+			"command":        cmd,
+			"records_kind":   string(recordrelations.RootKind),
+			"records_reader": reader,
+		},
+		NoFallback: true,
+	}
+}
+
+func isAdmittedSkillPath(paths *projectpaths.ProgramPaths, raw string) bool {
+	if paths == nil || strings.TrimSpace(raw) == "" {
+		return false
+	}
+	resolved, err := paths.ResolveRead(raw)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(resolved.Root.Label, "skills") || strings.HasPrefix(strings.ToLower(resolved.DisplayPath), "@skills/") {
+		return true
+	}
+	return false
+}
+
+func checkRecordsScopePrepared(
+	d *ProgramDispatcher,
+	spec toolcontract.CommandSpecification,
+	mode string,
+	request commandprogram.OperationRequest,
+	prepared NativePrepared,
+	reach recordrelations.Reach,
+) error {
+	reader := reach.ReaderRole()
+	switch spec.Name {
+	case "sqlite3":
+		if d.DeviceOperand(spec, request.Argv) || mode != "query" {
+			return recordsScopeReject(spec.Name, reader)
+		}
+		return nil
+	case "cat", "head", "sed":
+		if spec.Name == "sed" {
+			bound, err := d.binder.Bind(spec, request.Argv)
+			if err != nil {
+				return recordsScopeReject(spec.Name, reader)
+			}
+			if len(bound.Options("-n")) == 0 || len(bound.Options("-i")) > 0 || len(bound.Options("-I")) > 0 ||
+				mode == "-i" || mode == "w-files" || mode == "w-command" {
+				return recordsScopeReject(spec.Name, reader)
+			}
+		}
+		for _, target := range prepared.Review.PathTargets {
+			if target.Write || !isAdmittedSkillPath(d.paths, target.Path.Value) {
+				return recordsScopeReject(spec.Name, reader)
+			}
+		}
+		return nil
+	default:
+		return recordsScopeReject(spec.Name, reader)
+	}
+}
+
+type recordsScopedInput struct {
+	inner  commandprogram.InputRedirection
+	paths  *projectpaths.ProgramPaths
+	reader string
+}
+
+func (r recordsScopedInput) OpenInput(ctx context.Context, dest commandprogram.InputDestination) (io.ReadCloser, error) {
+	if !isAdmittedSkillPath(r.paths, dest.Target.Value) {
+		return nil, recordsScopeReject("redirect", r.reader)
+	}
+	if r.inner == nil {
+		return nil, recordsScopeReject("redirect", r.reader)
+	}
+	return r.inner.OpenInput(ctx, dest)
+}
+
+type recordsScopedOutput struct {
+	reader string
+}
+
+func (r recordsScopedOutput) Open(context.Context, commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
+	return nil, recordsScopeReject("redirect", r.reader)
+}
+
+func (r recordsScopedOutput) CheckOutput(context.Context, commandprogram.OutputDestination) error {
+	return recordsScopeReject("redirect", r.reader)
 }
 
 // NativeBindings reports whether a program binds a name to a native owner.
