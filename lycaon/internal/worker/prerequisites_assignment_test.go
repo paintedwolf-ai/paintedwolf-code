@@ -28,9 +28,7 @@ import (
 func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	database := testdbfixture.Open(t, "events.db")
 	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-p", testdbseed.DefaultProjectID)
-	_, err := database.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'coord' WHERE id = 'child-p'`)
-	testutil.FailErr(t, "bind child session", err)
+	testdbseed.InsertChildSession(t, database, "child-p", "coord")
 	svc := NewSQLServices(database, 2)
 	q := svc.Queue
 	q.SetEventOutbox(eventoutbox.New(database, nil))
@@ -245,9 +243,7 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 		t.Run(sc.name, func(t *testing.T) {
 			database := testdbfixture.Open(t, "workers.db")
 			testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
-			testdbseed.InsertSession(t, database, "child-p", testdbseed.DefaultProjectID)
-			_, err := database.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'coord' WHERE id = 'child-p'`)
-			testutil.FailErr(t, "bind child session", err)
+			testdbseed.InsertChildSession(t, database, "child-p", "coord")
 			svc := NewSQLServices(database, 4)
 			q := svc.Queue
 			queries := db.New(database)
