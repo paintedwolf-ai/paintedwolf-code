@@ -370,7 +370,8 @@ func bindPredicateOfferIdentity(
 		reaskWhen = "a change reaches agent-policy files outside this approval or the chat is deleted"
 	case ApprovalCategoryTool, ApprovalCategoryCommand, ApprovalCategoryMCP, ApprovalCategoryPath,
 		ApprovalCategoryHost, ApprovalCategorySocketPath, ApprovalCategorySecret, ApprovalCategorySecretRedact,
-		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate, ApprovalCategoryLocalPort, legacyCategoryWriteRoot:
+		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate, ApprovalCategoryLocalPort,
+		ApprovalCategoryRecords, legacyCategoryWriteRoot:
 	}
 	return idChat, idProject, idWitness, reaskWhen
 }

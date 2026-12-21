@@ -15,10 +15,10 @@ type Relation struct {
 	Owner               string
 	ExecutionCapability ExecutionCapability
 	Evidence            Evidence
-	Untrusted    []string
-	Persistable  bool
-	Completeness Completeness
-	Requires     []Require
+	Untrusted           []string
+	Persistable         bool
+	Completeness        Completeness
+	Requires            []Require
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
@@ -34,7 +34,7 @@ func All() []Relation {
 
 // ValidOwner reports whether owner is declared by at least one compiled relation.
 func ValidOwner(owner string) bool {
-	for _, r := range compiled {
+	for _, r := range All() {
 		if r.Owner == owner {
 			return true
 		}
