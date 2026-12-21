@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
@@ -316,14 +317,27 @@ func TestPromptListingDoesNotFireRejectionRules(t *testing.T) {
 }
 
 func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.T) {
+	root := t.TempDir()
+	subRoot := filepath.Join(root, "sub", "project")
+	testutil.FailErr(t, "create secondary overlay root", os.MkdirAll(subRoot, 0o755))
+	outsideRoot := t.TempDir()
+
 	eng := NewEngine(EngineDeps{
-		Rules: staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+		ToolLister: overlayTestToolLister(),
+		Rules:      staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+			return []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, nil
+		},
+		OverlayRootPaths: func(context.Context, *api.Session) []string {
+			return []string{root, subRoot}
+		},
 	})
-	sess := &api.Session{ID: "s1"}
+	sess := &api.Session{ID: "s1", WorkspacePath: root, WorkspaceRootID: "r1"}
 
 	for _, path := range []string{
 		settingsoverlay.Rel(settingsoverlay.FormatFileName),
 		settingsoverlay.Rel(settingsoverlay.BasenameIgnores),
+		settingsoverlay.ProjectOverlayPath(root, settingsoverlay.FormatFileName),
 		"sub/project/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
 		"sub/project/" + settingsoverlay.Rel(settingsoverlay.BasenameIgnores),
 	} {
@@ -334,12 +348,31 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 		}
 	}
 
-	if err := eng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": "src/main.go"}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
-		t.Fatalf("expected ErrFormatInvalid for src/main.go, got %v", err)
+	for _, denied := range []string{
+		"src/main.go",
+		"vendor/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
+		"../other/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
+		settingsoverlay.ProjectOverlayPath(outsideRoot, settingsoverlay.FormatFileName),
+	} {
+		if err := eng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": denied}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+			t.Fatalf("expected ErrFormatInvalid for %s, got %v", denied, err)
+		}
 	}
 
 	if err := eng.EvaluateInvoke(context.Background(), sess, "read", map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
 		t.Fatalf("expected ErrFormatInvalid for read, got %v", err)
+	}
+
+	// Missing WorkspaceRoots authority must deny even when WorkspacePath is set.
+	noRootsEng := NewEngine(EngineDeps{
+		ToolLister: overlayTestToolLister(),
+		Rules:      staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+		OverlayRootPaths: func(context.Context, *api.Session) []string {
+			return []string{root}
+		},
+	})
+	if err := noRootsEng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+		t.Fatalf("expected ErrFormatInvalid when WorkspaceRoots resolver is nil, got %v", err)
 	}
 }
 

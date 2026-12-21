@@ -6,13 +6,13 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -49,6 +49,7 @@ type EngineDeps struct {
 	ProjectRootCount func(context.Context, *api.Session) int
 	ProjectChat      func(context.Context, *api.Session) bool
 	OverlayRootPaths func(context.Context, *api.Session) []string
+	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
 type engine struct {
@@ -143,30 +144,10 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	}
 	eval := facts.forTool(sess, tool, args)
 	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
-	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(tool, args) {
+	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args) {
 		return eval, outcome, nil
 	}
 	return eval, outcome, err
-}
-
-// isOverlayRemediationWrite admits a content write to the overlay files an
-// invalid format marker blocks, so the agent can repair them.
-func isOverlayRemediationWrite(tool string, args map[string]any) bool {
-	if !toolcontract.MutatesContent(tool) {
-		return false
-	}
-	rawPath, _ := args["path"].(string)
-	rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rawPath)))
-	if rel == "" {
-		return false
-	}
-	for _, name := range settingsoverlay.FormatGatedFiles() {
-		gated := settingsoverlay.Rel(name)
-		if rel == gated || strings.HasSuffix(rel, "/"+gated) {
-			return true
-		}
-	}
-	return false
 }
 
 // A turn can pin a different tool profile from the session's agent.
