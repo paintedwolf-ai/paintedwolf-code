@@ -527,17 +527,23 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 		}
 	})
 	st2, r2 := h2.openStaged(t, "crash-after-effect")
+	mustRun(t, r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'LandedBeforeCrash',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+	// Abandon Python stage without publishing; trigger crash after effect on disk before acknowledgement.
+	closeReader(t, r2)
+	testutil.FailErr(t, "abandon stage", st2.Close())
+	readyPlans, err := h2.reviews.List(t.Context())
+	testutil.FailErr(t, "list ready plan", err)
+	if len(readyPlans) != 1 || readyPlans[0].State != "ready" {
+		t.Fatalf("expected ready plan, got %+v", readyPlans)
+	}
 	func() {
 		defer func() {
 			if recover() == nil {
 				t.Fatal("expected simulated crash panic")
 			}
 		}()
-		_, _ = run(r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'LandedBeforeCrash' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+		_, _ = h2.reviews.Decide(t.Context(), readyPlans[0].Intent.PlanID, readyPlans[0].Digest, true, h2.pub)
 	}()
-	// Abandon Python stage without publishing; reopen fresh Directory/Reviews.
-	closeReader(t, r2)
-	testutil.FailErr(t, "abandon stage", st2.Close())
 	if h2.applies != 1 {
 		t.Fatalf("effect should have landed once before crash, got %d", h2.applies)
 	}
