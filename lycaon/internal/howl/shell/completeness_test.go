@@ -487,20 +487,22 @@ func runRuleMatrixMode(t *testing.T, ctx context.Context, tc ruleMatrixCase, com
 	for _, q := range queries {
 		h := graphHost(t)
 		h.records = tc.readers(inc)
-		s, err := openWorkspace(ctx, Invocation{
-			Broker: h, Budget: h, OperationID: "sd05-matrix-" + q.name,
-			AdmitWrite: func(context.Context, Write) error { return nil },
-			Stdout:     io.Discard, Stderr: io.Discard,
-		}, mainPath, false)
-		testutil.FailErr(t, "open "+q.name, err)
-		s.opts.format = format{mode: "list", sep: "|"}
-		bindRecordsTablesOnMain(t, ctx, s)
-		testutil.FailErr(t, q.name, s.script(ctx, strings.NewReader(q.sql)))
-		res := s.result
-		if res.IncompleteEvidence {
-			res.Status = 3
+		in := Invocation{
+			Args:        []string{mainPath, q.sql},
+			Broker:      h,
+			Budget:      h,
+			OperationID: "sd05-matrix-" + q.name,
+			AdmitWrite:  func(context.Context, Write) error { return nil },
+			Stdout:      io.Discard,
+			Stderr:      io.Discard,
 		}
-		_ = s.close(ctx)
+		opts, err := Parse(in.Args)
+		testutil.FailErr(t, "parse "+q.name, err)
+		s, err := openWorkspace(ctx, in, opts.Operand, opts.ReadOnly)
+		testutil.FailErr(t, "open "+q.name, err)
+		bindRecordsTablesOnMain(t, ctx, s)
+		res, err := runOpenedSession(ctx, in, s, opts)
+		testutil.FailErr(t, q.name, err)
 		if complete {
 			if res.Status != 0 || res.IncompleteEvidence || res.OutputTruncated || len(res.Coverage) != 0 {
 				t.Fatalf("%s/%s complete: status=%d partial=%v cut=%v cov=%+v", tc.rule, q.name, res.Status, res.IncompleteEvidence, res.OutputTruncated, res.Coverage)
