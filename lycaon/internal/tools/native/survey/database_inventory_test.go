@@ -294,3 +294,50 @@ func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
 		t.Fatal("expected settled quiet barrier to use indexed catalog generation")
 	}
 }
+
+func TestDatabaseInventoryDelayedEpochAdvanceRetriesOnceThenRevokes(t *testing.T) {
+	root := t.TempDir()
+	ctx := t.Context()
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+
+	// A single delayed pre-scan watcher epoch advance during an unsettled live
+	// scan triggers one bounded confirming rescan and succeeds cleanly.
+	v, _, _ := scopedSource(t, root, tc)
+	defer v.Close()
+	v.Catalog = sourcecatalog.New()
+	v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+	baseCapture := v.Capture
+	var passes int
+	v.Capture = func(c context.Context, p string) (string, func(), error) {
+		passes++
+		if passes == 1 {
+			repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
+		}
+		return baseCapture(c, p)
+	}
+	files, err := v.Files(ctx)
+	testutil.FailErr(t, "single delayed epoch advance should confirm on retry", err)
+	if len(files) != 1 || files[0].Path != "a.go" || passes != 2 {
+		t.Fatalf("files=%+v passes=%d, want [a.go] and 2 passes", files, passes)
+	}
+
+	// Continuous epoch advances across both passes still fail closed.
+	v2, _, _ := scopedSource(t, root, tc)
+	defer v2.Close()
+	v2.Catalog = sourcecatalog.New()
+	v2.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+	baseCapture2 := v2.Capture
+	v2.Capture = func(c context.Context, p string) (string, func(), error) {
+		repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
+		return baseCapture2(c, p)
+	}
+	if _, err := v2.Files(ctx); err == nil {
+		t.Fatal("expected continuous epoch advances to fail closed with ErrRevoked")
+	}
+}

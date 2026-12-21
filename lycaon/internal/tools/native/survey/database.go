@@ -101,26 +101,53 @@ func (v *DatabaseView) FilesAt(ctx context.Context, name string) ([]graph.File, 
 }
 
 func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File, error) {
+	initialScan := v.files == nil
+	for attempt := range 2 {
+		files, retry, err := v.scanOnce(ctx, selected, initialScan && attempt == 0)
+		if !retry {
+			return files, err
+		}
+		v.resetScan()
+	}
+	return nil, graph.ErrRevoked
+}
+
+func (v *DatabaseView) resetScan() {
+	for _, s := range v.files {
+		s.close()
+	}
+	v.module.close()
+	v.files = nil
+	v.loaded = false
+	v.watched = false
+	v.settled = false
+	v.narrow = nil
+	v.draftsAtPin = nil
+	v.index = nil
+	v.indexErr = nil
+}
+
+func (v *DatabaseView) scanOnce(ctx context.Context, selected string, allowDelayedEpochRetry bool) ([]graph.File, bool, error) {
 	// Resolve the profile once per admitted scan. Recheck its scope before
 	// the first open. The graph retains the original context for every
 	// delivery barrier, including when this scan supplied cached results.
 	ctx, err := v.Boundary.WithToolProfileSnapshot(ctx, v.Tools.ProfileID())
 	if err != nil {
-		return nil, graph.ErrRevoked
+		return nil, false, graph.ErrRevoked
 	}
 	if err := v.validateScope(ctx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	v.ensureScope()
 	if v.files == nil {
 		v.watched = v.settleCatalog(ctx)
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
 		drafts, blocked, err := v.drafts(ctx)
 		if err != nil {
-			return nil, graph.ErrRevoked
+			return nil, false, graph.ErrRevoked
 		}
 		v.files = map[string]databaseCapture{}
 		v.narrow = map[string]error{}
@@ -130,7 +157,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	} else if !v.watched || !repochange.Coverage(v.Root.Path).Complete || !repochange.EpochCurrent(v.Root.Path, v.epoch) {
 		// A second materialization needs affirmative continuity. Reusing an
 		// already pinned path is safe even when full watch coverage is absent.
-		return nil, graph.ErrRevoked
+		return nil, false, graph.ErrRevoked
 	}
 	drafts := map[string]tools.EditorDocumentState{}
 	if selected == "" {
@@ -212,7 +239,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		files = append(files, source.file)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if selected == "" && pinModule && !partial && err == nil {
 		for _, file := range files {
@@ -223,7 +250,10 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		}
 	}
 	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		return nil, graph.ErrRevoked
+		if allowDelayedEpochRetry && !v.watched {
+			return nil, true, nil
+		}
+		return nil, false, graph.ErrRevoked
 	}
 	if selected != "" {
 		if err != nil || partial {
@@ -231,9 +261,10 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		} else {
 			v.narrow[selected] = nil
 		}
-		return files, v.narrow[selected]
+		return files, false, v.narrow[selected]
 	}
-	return v.remember(ctx, files, err != nil || partial)
+	remembered, remErr := v.remember(ctx, files, err != nil || partial)
+	return remembered, false, remErr
 }
 
 func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorDocumentState) (databaseCapture, error) {
@@ -284,18 +315,7 @@ func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 }
 
 func (v *DatabaseView) Close() {
-	for _, s := range v.files {
-		s.close()
-	}
-	v.module.close()
-	v.files = nil
-	v.loaded = false
-	v.watched = false
-	v.settled = false
-	v.narrow = nil
-	v.draftsAtPin = nil
-	v.index = nil
-	v.indexErr = nil
+	v.resetScan()
 	v.ignored = nil
 	if v.history != nil {
 		v.history.base.Close()
