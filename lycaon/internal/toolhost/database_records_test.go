@@ -430,7 +430,7 @@ try:
         pdb.execute("SELECT count(*) FROM files").fetchall()
     raise AssertionError("narrowed guest reached peer.db")
 except sqlite3.DatabaseError as err:
-    assert type(err) is sqlite3.DatabaseError and err.args == ("COMMAND_DATABASE_STOPPED: database_execution",), repr(err)
+    assert type(err) is sqlite3.DatabaseError and err.args == ("COMMAND_DATABASE_NAME_UNKNOWN",), repr(err)
 print("narrow-ok")
 `
 	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 2 {
