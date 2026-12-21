@@ -103,7 +103,7 @@ func (s *session) parseDot(line string) (dotAction, bool, error) {
 	case ".quit":
 		return dotAction{cmd: cmd}, true, errQuit
 	case ".parameter":
-		act, err := parseParameter(s.store.c, line)
+		act, err := s.parseParameter(line)
 		return act, true, err
 	case ".tables", ".indexes", ".schema":
 		if len(fields) > 2 {
@@ -143,8 +143,8 @@ func (s *session) parseDot(line string) (dotAction, bool, error) {
 	}
 }
 
-func parseParameter(c *sql.Conn, line string) (dotAction, error) {
-	toks, _, err := sqlconn.Lex(c, line)
+func (s *session) parseParameter(line string) (dotAction, error) {
+	toks, _, err := sqlconn.Lex(s.store.c, line)
 	if err != nil {
 		return dotAction{cmd: ".parameter"}, err
 	}
