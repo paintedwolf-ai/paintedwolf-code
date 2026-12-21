@@ -29,7 +29,7 @@ func TestCairoNamedImportRenamePathsAndDecoys(t *testing.T) {
 				"src/lib.cairo":   "mod b;\nmod sub;\nmod decoy;\n",
 				"src/b.cairo":     "pub fn f() -> felt252 { 1 }\n",
 				"src/sub/m.cairo": "use crate::b::f;\nfn g() -> felt252 { f() }\nfn keep() -> felt252 { 2 }\n",
-				"src/decoy.cairo": "fn f() -> felt252 { 9 }\nfn h() -> felt252 { f() }\n",
+				"src/decoy.cairo": "// f()\nconst S: felt252 = 'f';\nfn other() -> felt252 { 9 }\nfn h() -> felt252 { other() }\n",
 			},
 			wantImport:   "use crate::b::fresh;",
 			wantCallText: "fresh()",
@@ -44,7 +44,7 @@ func TestCairoNamedImportRenamePathsAndDecoys(t *testing.T) {
 				"src/lib.cairo":   "mod b;\nmod m;\nmod decoy;\n",
 				"src/b.cairo":     "pub fn f() -> felt252 { 1 }\n",
 				"src/m.cairo":     "use super::b::f as local_f;\nfn g() -> felt252 { local_f() }\nfn keep() -> felt252 { 2 }\n",
-				"src/decoy.cairo": "fn f() -> felt252 { 9 }\nfn h() -> felt252 { f() }\n",
+				"src/decoy.cairo": "// f()\nconst S: felt252 = 'f';\nfn other() -> felt252 { 9 }\nfn h() -> felt252 { other() }\n",
 			},
 			wantImport:   "use super::b::fresh as local_f;",
 			wantCallText: "local_f()",
@@ -105,7 +105,7 @@ func TestCairoNamedImportRenamePathsAndDecoys(t *testing.T) {
 					gIDs[d[0]] = true
 				case d[1] == "keep" && d[4] == tc.caller:
 					keepIDs[d[0]] = true
-				case d[1] == "f" && d[4] == tc.decoy:
+				case d[1] == "other" && d[4] == tc.decoy:
 					decoyFIDs[d[0]] = true
 				case d[1] == "h" && d[4] == tc.decoy:
 					decoyHIDs[d[0]] = true
@@ -221,6 +221,16 @@ func TestCairoUncertainOrMalformedExportRefused(t *testing.T) {
 				"b.cairo": "pub fn f() -> felt252 { 1 }\npub fn f() -> felt252 { 2 }\n",
 				"m.cairo": "use super::b::f;\nfn g() -> felt252 { f() }\n",
 			},
+		},
+		{
+			name:         "unrelated-same-name-symbol-refused",
+			providerFile: "b.cairo",
+			files: workspace{
+				"b.cairo":     "pub fn f() -> felt252 { 1 }\n",
+				"m.cairo":     "use super::b::f;\nfn g() -> felt252 { f() }\n",
+				"decoy.cairo": "fn f() -> felt252 { 9 }\nfn h() -> felt252 { f() }\n",
+			},
+			wantReason: "unsafe_rename",
 		},
 	}
 
