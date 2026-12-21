@@ -84,12 +84,13 @@ class FreshnessEngine:
 
     def persisted_summary(self, _db_path, session):
         verify_id = self.persisted_call_id_override or self.verify_call_ids.get(session)
-        if not verify_id or self.persisted_match is None:
+        match = "different_source" if session == "conservative-display" else self.persisted_match
+        if not verify_id or match is None:
             return None
         return {
             "attempts": [
-                {"check_ref": "decoy-persisted", "tool_call_id": "decoy-persisted", "source_match": "different_source"},
-                {"check_ref": verify_id, "tool_call_id": verify_id, "source_match": self.persisted_match},
+                {"check_ref": "decoy-persisted", "tool_call_id": "decoy-persisted", "source_match": "current" if match == "different_source" else "different_source"},
+                {"check_ref": verify_id, "tool_call_id": verify_id, "source_match": match},
             ],
             "omitted_count": 0,
         }
@@ -199,20 +200,25 @@ class VerificationGateReceipts(unittest.TestCase):
     def test_stale_gate_and_display_need_independent_typed_confirmation(self):
         for prefix in ("G01-02", "G01-05", "G01-06"):
             with self.subTest(slot=prefix):
-                engine, report, recaptures = self.run_gate(prefix, stale=True, source="different_source")
+                engine, report, recaptures = self.run_gate(
+                    prefix, stale=True, source="unknown", persisted_match="different_source",
+                )
                 self.assertTrue(report["passed"])
                 self.assertTrue(report["required_gate"]["gate_refused"])
                 self.assertEqual(report["observed_codes"], ["evidence_passed:verify", "phase_gate_unmet"])
-                self.assertEqual(report["default_session_display"]["latest_source_match"], "different_source")
+                self.assertEqual(report["default_session_display"]["latest_source_match"], "unknown")
+                self.assertEqual(report["default_session_display"]["persisted_source_match"], "different_source")
                 self.assertNotIn("source_checks", report["default_session_display"])
                 self.assertEqual(recaptures[0][0], "gate.go")
                 self.assertEqual(recaptures[0][1] is None, prefix == "G01-06")
                 cancellations = [body for route, body, _ in engine.requests if route.endswith("/cancel")]
                 self.assertEqual([item["expected_revision"] for item in cancellations], [7])
-        _, mismatch, _ = self.run_gate("G01-02", stale=True, source="unknown")
+        _, mismatch, _ = self.run_gate("G01-02", stale=True, source="unknown", persisted_match="current")
         self.assertTrue(mismatch["required_gate"]["gate_refused"])
         self.assertFalse(mismatch["passed"])
-        self.assertEqual(mismatch["default_session_display"]["latest_source_match"], "unknown")
+        self.assertEqual(mismatch["default_session_display"]["persisted_source_match"], "current")
+        _, bad_pending, _ = self.run_gate("G01-02", stale=True, source="current", persisted_match="different_source")
+        self.assertFalse(bad_pending["passed"])
 
     def test_non_content_churn_and_content_edit_get_distinct_gate_and_display_results(self):
         engine, report, recaptures = self.run_gate("G01-03", stale=False, source="unknown", persisted_match="current")
