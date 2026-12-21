@@ -45,7 +45,7 @@ func (l *modelTurn) projectRequestReaderAndProcedures(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID string,
-	projection coordinatorToolProjection,
+	projection TurnTools,
 	callable []tools.ToolMeta,
 	messages []api.Message,
 ) (prompts.Reader, []string, []api.Message, error) {
