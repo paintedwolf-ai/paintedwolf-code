@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -108,7 +109,10 @@ func TestReleaseRootClosesIdleCursorsAndRespectsPathBoundaries(t *testing.T) {
 
 func TestReleaseRootClosesMultiBatchPruneCursor(t *testing.T) {
 	root := t.TempDir()
-	t.Cleanup(func() { ReleaseRoot(root) })
+	t.Cleanup(func() {
+		ReleaseRoot(root)
+		fseffect.ReleaseCachedParents(root)
+	})
 
 	before := descriptors.ObserveNative()
 	store := Store{Root: root, Dir: "tool-output", StagedTTL: time.Hour}
@@ -127,7 +131,9 @@ func TestReleaseRootClosesMultiBatchPruneCursor(t *testing.T) {
 		t.Fatal("expected multi-batch prune cursor to remain open after >batch puts")
 	}
 
+	during := descriptors.ObserveNative()
 	ReleaseRoot(root)
+	afterBlob := descriptors.ObserveNative()
 
 	storeStates.Lock()
 	_, retained := storeStates.byKey[key]
@@ -135,8 +141,14 @@ func TestReleaseRootClosesMultiBatchPruneCursor(t *testing.T) {
 	if retained {
 		t.Fatal("idle prune cursor state remained after ReleaseRoot")
 	}
-	if after := descriptors.ObserveNative(); before.Available && after.Available && after.Count > before.Count {
-		t.Fatalf("native handle count grew after ReleaseRoot: before=%d after=%d", before.Count, after.Count)
+	if during.Available && afterBlob.Available && afterBlob.Count >= during.Count {
+		t.Fatalf("ReleaseRoot did not drop native handle count: during=%d after=%d", during.Count, afterBlob.Count)
+	}
+
+	// PutContext also populates fseffect's shared parent cache; releasing both returns to baseline.
+	fseffect.ReleaseCachedParents(root)
+	if afterAll := descriptors.ObserveNative(); before.Available && afterAll.Available && afterAll.Count > before.Count {
+		t.Fatalf("native handle count grew after releasing root cursors and parent cache: before=%d after=%d", before.Count, afterAll.Count)
 	}
 }
 
