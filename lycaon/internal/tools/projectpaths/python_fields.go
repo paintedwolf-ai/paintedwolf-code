@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -40,7 +41,7 @@ func resolveVariablePythonField(tc tools.ToolContext, layout PythonLayout, raw s
 	varName, sub, ok := projectroot.ParseVariablePrefix(raw)
 	if !ok {
 		if forScript {
-			return PythonMountEntry{}, "", "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "invalid folder variable: " + raw, "tool": "python"})
+			return PythonMountEntry{}, "", "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "invalid folder variable: " + raw, "tool": "python"})
 		}
 		return PythonMountEntry{}, "", "outside", nil
 	}
@@ -57,12 +58,12 @@ func resolveVariablePythonField(tc tools.ToolContext, layout PythonLayout, raw s
 	}
 	if _, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, raw); matched && err != nil {
 		if forScript {
-			return PythonMountEntry{}, "", "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
+			return PythonMountEntry{}, "", "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": err.Error(), "tool": "python"})
 		}
 		return PythonMountEntry{}, "", "outside", nil
 	}
 	if forScript {
-		return PythonMountEntry{}, "", "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "unknown folder variable: $" + varName, "tool": "python"})
+		return PythonMountEntry{}, "", "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "unknown folder variable: $" + varName, "tool": "python"})
 	}
 	return PythonMountEntry{}, "", "outside", nil
 }
@@ -81,7 +82,7 @@ func resolveLabelPythonField(layout PythonLayout, raw string, forScript bool) (P
 		}
 	}
 	if forScript {
-		return PythonMountEntry{}, "", "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "unknown root label: " + label, "tool": "python"})
+		return PythonMountEntry{}, "", "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "unknown root label: " + label, "tool": "python"})
 	}
 	return PythonMountEntry{}, "", "outside", nil
 }

@@ -46,7 +46,7 @@ type TerminalOutcome struct {
 }
 
 var settlementSecretMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
-	return secretmatch.BuildMatcher(secretmatch.Bundled())
+	return secretmatch.BuildMatcher()
 })
 
 // ScreenDisplayText redacts URL credentials and catalog secret patterns before

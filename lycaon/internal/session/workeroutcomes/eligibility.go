@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -152,7 +152,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
 		d.BlockReason = EligibilityBlockUnknownWorkerRead
-		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 		d.SubstantiveKey = buildSubstantiveKey(req, d, known)
 		return d
 	}
@@ -160,7 +160,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
 		d.BlockReason = EligibilityBlockUnknownProgressRead
-		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 		d.SubstantiveKey = buildSubstantiveKey(req, d, false)
 		return d
 	}
@@ -172,27 +172,27 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	case d.HasUnresolvedOverlays:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockPendingOverlays
-		d.RemedyCode = guard.OverlayDispositionRequiredCode
+		d.RemedyCode = policycode.OverlayDispositionRequiredBeforeCloseout.String()
 	case d.HasAskingDecisions:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockAskingDecisions
-		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 	case d.HasActionablePrereqs:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockActionablePrerequisites
-		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 	case d.HasUnaccountedResults:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockUnaccountedResults
-		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 	case d.HasPendingDeliveries:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockPendingDeliveries
-		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 	case d.HasActiveWorkers:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockActiveWorkers
-		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 	case d.PendingProgressCount > 0:
 		if allPendingBlockedVerif && !(req.HostCycleTurn && !req.SurfaceMayFinish) {
 			d.Status = promptresult.EligibilityStatusBlockedReport
@@ -200,11 +200,11 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 			d.Status = promptresult.EligibilityStatusBlocked
 		}
 		d.BlockReason = EligibilityBlockOpenProgress
-		d.RemedyCode = guard.ProgressOpenBeforeCloseoutCode
+		d.RemedyCode = policycode.ProgressOpenBeforeCloseout.String()
 	case req.HostCycleTurn && !req.SurfaceMayFinish:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockSurfaceRequiresAction
-		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 	default:
 		d.Status = promptresult.EligibilityStatusEligible
 		d.Eligible = true

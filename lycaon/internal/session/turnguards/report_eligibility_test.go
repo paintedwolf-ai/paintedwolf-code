@@ -3,7 +3,7 @@ package turnguards
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"math"
 	"path/filepath"
 	"testing"
@@ -327,14 +327,14 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 		t.Fatalf("BeforeFinish must allow valid blocked verification closeout: blocked=%v reject=%v", blocked, reject)
 	}
 
-	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "All done.", ordinaryDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode {
-		t.Fatalf("ordinary draft on pending failed row must block with %s: blocked=%v reject=%v", guard.ProgressOpenBeforeCloseoutCode, blocked, reject)
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "All done.", ordinaryDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
+		t.Fatalf("ordinary draft on pending failed row must block with %s: blocked=%v reject=%v", policycode.ProgressOpenBeforeCloseout, blocked, reject)
 	}
-	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "All tests passed.\n[verify: project - go test ./... passed]", successDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode {
-		t.Fatalf("successful draft on pending failed row must block with %s: blocked=%v reject=%v", guard.ProgressOpenBeforeCloseoutCode, blocked, reject)
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "All tests passed.\n[verify: project - go test ./... passed]", successDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
+		t.Fatalf("successful draft on pending failed row must block with %s: blocked=%v reject=%v", policycode.ProgressOpenBeforeCloseout, blocked, reject)
 	}
-	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Full gate failed.\n[verify: blocked]", invalidBlockedDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode {
-		t.Fatalf("invalid blocked draft (missing reason) must block with %s: blocked=%v reject=%v", guard.ProgressOpenBeforeCloseoutCode, blocked, reject)
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Full gate failed.\n[verify: blocked]", invalidBlockedDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
+		t.Fatalf("invalid blocked draft (missing reason) must block with %s: blocked=%v reject=%v", policycode.ProgressOpenBeforeCloseout, blocked, reject)
 	}
 	if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary); !errors.Is(err, guidance.ErrCloseoutStopped) {
 		t.Fatalf("AssertCompletion on blocked_report pending row = %v, want ErrCloseoutStopped", err)

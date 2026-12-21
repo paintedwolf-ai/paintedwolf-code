@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -125,7 +126,7 @@ func (m *Service) BeforeFinish(
 		if decision.Inputs.Unknown != nil {
 			cause = errors.Join(cause, decision.Inputs.Unknown)
 		}
-		return guidance.NewRefusal(guard.CoordinatorHostTurnRequiresWaitCode, cause.Error()).WithCause(cause), true
+		return guidance.NewRefusal(policycode.CoordinatorHostTurnRequiresWait, cause.Error()).WithCause(cause), true
 	}
 	implState.ProgressOpenCount = decision.PendingProgressCount
 	if decision.HasUnresolvedOverlays && len(implState.PendingOverlayIDs) == 0 {
@@ -158,7 +159,7 @@ func (m *Service) BeforeFinish(
 			}
 			return nil
 		}); block {
-			if reject != nil && reject.Code() == guard.CoordinatorHostTurnRequiresWaitCode && m.closeouts != nil {
+			if reject != nil && reject.Code() == policycode.CoordinatorHostTurnRequiresWait && m.closeouts != nil {
 				root := sessiontree.RootID(ctx, m.store, sess.ID)
 				if _, retry := m.closeouts.DelayForState(sess.ID, root, closeouts.ProgressDelay, decision.SubstantiveKey, true, synthesisDelayMaxPerPrompt); !retry {
 					reject = reject.WithCause(guidance.ErrCloseoutStopped)

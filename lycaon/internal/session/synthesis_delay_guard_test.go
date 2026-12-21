@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -77,7 +76,7 @@ func (n synthesisDelayNudge) FormatNudge(ctx context.Context, code string, data 
 // hold, so other closeout rules do not decide these cases.
 func finishOpenProgress(ctx context.Context, mgr *Host, sess *api.Session, surfaceID string, invokeAllowed bool) (*guidance.Refusal, bool) {
 	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, sess, nil, "Final summary.", guidance.CloseoutDraft{}, surfaceID, true, nil, invokeAllowed)
-	if !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode {
+	if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
 		return nil, false
 	}
 	return reject, true

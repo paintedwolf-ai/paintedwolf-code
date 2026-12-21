@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -393,7 +392,7 @@ func TestFinalTurnWithNoAnswerStillEndsWithSomething(t *testing.T) {
 			if strings.TrimSpace(result.LastAssistantContent) == "" || (tc.retainedAnswer != "" && !strings.Contains(result.LastAssistantContent, tc.retainedAnswer)) {
 				t.Fatalf("delivered %q, expected retained answer %q", result.LastAssistantContent, tc.retainedAnswer)
 			}
-			if message.Grounding == nil || !message.Grounding.HostAssembled || message.Grounding.Traced || message.Grounding.HintCode != guard.CoordinatorCloseoutNoAnswerCode {
+			if message.Grounding == nil || !message.Grounding.HostAssembled || message.Grounding.Traced || message.Grounding.HintCode != policycode.CoordinatorCloseoutNoAnswer.String() {
 				t.Fatalf("not marked host assembled: %+v", message.Grounding)
 			}
 		})

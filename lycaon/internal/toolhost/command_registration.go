@@ -113,7 +113,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if (priorBound != nil && priorBound.HasCWD) || needsCWD {
 		if priorBound != nil {
 			if !priorBound.HasCWD || priorBound.CWD.Submitted != validated.Cwd {
-				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+				return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 					"reason": "cwd changed between approval and execution",
 					"tool":   "python",
 				})
@@ -134,7 +134,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		var boundScript projectpaths.PythonBoundTarget
 		if priorBound != nil {
 			if !priorBound.HasScript || priorBound.Script.Submitted != validated.Script {
-				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+				return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 					"reason": "script changed between approval and execution",
 					"tool":   "python",
 				})

@@ -51,7 +51,7 @@ func activeCredentialSecrets(files *credentialFiles, projectID string) map[strin
 
 func buildTestSecretMatcher(t *testing.T, files *credentialFiles, projectID string) *secretmatch.Matcher {
 	t.Helper()
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	matcher.SetFingerprinter(files.fp)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {

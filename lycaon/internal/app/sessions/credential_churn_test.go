@@ -42,7 +42,7 @@ import (
 func coverageCredentialRuntime(t *testing.T) (*credentialFiles, *security.Runtime) {
 	t.Helper()
 	files := credentialFilesFixture(t)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	rt := &security.Runtime{CredentialFiles: files}
 	_, err = rt.LoadMatcher(t.Context(), matcher)
