@@ -666,11 +666,11 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 	readers := &recordrelations.Readers{
 		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, error) {
 			reviewReads++
-			return []recordrelations.ReviewRunsRow{{RunID: "r1", Status: "running"}}, nil
+			return []recordrelations.ReviewRunsRow{{RunId: "r1", Phase: "review"}}, nil
 		},
 		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, error) {
 			processReads++
-			return []recordrelations.ProcessesRow{{ProcessID: "p1", Command: "sleep 1"}}, nil
+			return []recordrelations.ProcessesRow{{Pid: 42, Name: "sleep", State: "running"}}, nil
 		},
 	}
 	// 1. Mixed-kind query denied: exactly ONE card covering [review, sandbox] and ZERO backing reads.
@@ -690,7 +690,7 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 		"records.db": newRecordsLease("records", readers, deniedReach),
 	}}
 	_, err := shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "SELECT r.run_id, p.process_id FROM review_runs r JOIN processes p;"},
+		Args:   []string{"records.db", "SELECT r.run_id, p.pid FROM review_runs r JOIN processes p;"},
 		Broker: broker,
 		Budget: unlimitedBudget{},
 	})
@@ -722,12 +722,12 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 	}}
 	var out bytes.Buffer
 	res, err := shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "SELECT r.run_id, p.process_id FROM review_runs r JOIN processes p;"},
+		Args:   []string{"records.db", "SELECT r.run_id, p.pid FROM review_runs r JOIN processes p;"},
 		Stdout: &out,
 		Broker: broker2,
 		Budget: unlimitedBudget{},
 	})
-	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1|p1" {
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1|42" {
 		t.Fatalf("approved mixed query: status=%d err=%v out=%q", res.Status, err, out.String())
 	}
 	if len(approvedCalls) != 1 || !slices.Equal(approvedCalls[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) {
