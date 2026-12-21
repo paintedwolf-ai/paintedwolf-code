@@ -54,10 +54,12 @@ func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *r
 	contractcheck.FailErr(t, "seed source", os.WriteFile(filepath.Join(f.Dir, pythonFixturePath), []byte(pythonFixture), 0o600))
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{Catalog: catalog, PortablePython: svc})
 	contractcheck.FailErr(t, "new toolhost runtime", err)
+	rt.Commands.SetBackgroundRegistry(f.Background)
 	contractcheck.FailErr(t, "bind program services", rt.Commands.SetProgramServices(toolhost.ProgramServices{
 		Recorder:       f.Recorder,
 		Blobs:          f.Runtime.Blobs,
 		Projector:      f.Runtime.Projector,
+		Progress:       f.Runtime.Progress,
 		Sessions:       f.Runtime.Sessions,
 		Provenance:     f.Runtime.Provenance,
 		SourceObserver: f.Runtime.SourceObserver,
@@ -161,6 +163,9 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 		},
 	}
 	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = profile, testdbseed.DefaultProjectID, h.fixture.Session, callID
+	if exec.Role == "worker" {
+		tc.Identity.ParentSessionID = "coord-parent-" + h.fixture.Session
+	}
 	tc.Invocation.ID = parent.ID
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = h.fixture.ScratchDir, h.fixture.OutputDir
 	tc.Host.Databases = frame
@@ -181,7 +186,7 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 			return fmt.Errorf("decode command outcome: %w (%q)", uerr, raw)
 		}
 		if out.Status != 0 {
-			return fmt.Errorf("command %q exited %d: stderr=%q", exec.Command, out.Status, out.Stderr)
+			return fmt.Errorf("command %q exited %d: stderr=%q raw=%s", exec.Command, out.Status, out.Stderr, raw)
 		}
 		if exec.Command == `ls "$db"` && len(strings.Fields(out.Stdout)) != exec.VisibleCount {
 			return fmt.Errorf("ls listed %q, want %d visible databases", out.Stdout, exec.VisibleCount)
