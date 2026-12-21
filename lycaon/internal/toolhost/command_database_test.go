@@ -254,16 +254,17 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
 	defer f.Boundary.SetProfileSource(nil)
 
-	initialRootScope, err := f.Boundary.CompileReadScope(context.Background(), f.Dir, "fixture")
+	liveCtx := sandbox.WithSessionID(context.Background(), f.Session)
+	initialRootScope, err := f.Boundary.CompileReadScope(liveCtx, f.Dir, "fixture")
 	testutil.FailErr(t, "initial root scope", err)
-	initialPeerScope, err := f.Boundary.CompileReadScope(context.Background(), peer, "fixture")
+	initialPeerScope, err := f.Boundary.CompileReadScope(liveCtx, peer, "fixture")
 	testutil.FailErr(t, "initial peer scope", err)
 	reg := &dynamicDatabaseRegistry{fn: func(_ context.Context) (workspace.Inventory, error) {
-		rootScope, err := f.Boundary.CompileReadScope(context.Background(), f.Dir, "fixture")
+		rootScope, err := f.Boundary.CompileReadScope(liveCtx, f.Dir, "fixture")
 		if err != nil {
 			return workspace.Inventory{}, err
 		}
-		peerScope, err := f.Boundary.CompileReadScope(context.Background(), peer, "fixture")
+		peerScope, err := f.Boundary.CompileReadScope(liveCtx, peer, "fixture")
 		if err != nil {
 			return workspace.Inventory{}, err
 		}
@@ -278,11 +279,11 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 	private := filepath.Join(t.TempDir(), "databases", "session")
 	testutil.FailErr(t, "prepare private dir", os.MkdirAll(private, 0700))
 	d := workspace.NewDirectory(private, func() error {
-		rootScope, err := f.Boundary.CompileReadScope(context.Background(), f.Dir, "fixture")
+		rootScope, err := f.Boundary.CompileReadScope(liveCtx, f.Dir, "fixture")
 		if err != nil || rootScope.Key != initialRootScope.Key {
 			return workspace.ErrStale
 		}
-		peerScope, err := f.Boundary.CompileReadScope(context.Background(), peer, "fixture")
+		peerScope, err := f.Boundary.CompileReadScope(liveCtx, peer, "fixture")
 		if err != nil || peerScope.Key != initialPeerScope.Key {
 			return workspace.ErrStale
 		}
