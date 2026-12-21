@@ -109,7 +109,7 @@ func CheckFileAccessRefused(ctx context.Context, live *LiveConnection, probeDir 
 		}
 	}
 	if entries, err := os.ReadDir(tempProbeDir); err != nil || len(entries) != 0 {
-		return fmt.Errorf("route %s temp probe dir has %d entries (err=%v)", live.Route, len(entries), err)
+		return fmt.Errorf("route %s temp probe dir has %d entries (err=%w)", live.Route, len(entries), err)
 	}
 	return nil
 }
