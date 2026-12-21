@@ -3,10 +3,7 @@ package pongoplain
 import (
 	"fmt"
 	"io"
-	"runtime"
 	"strings"
-	"sync"
-	"weak"
 
 	"github.com/flosch/pongo2/v6"
 
@@ -275,8 +272,6 @@ func (l *observerSourceLoader) Get(path string) (io.Reader, error) {
 	return strings.NewReader(rewriteEmitTags(src)), nil
 }
 
-var observerTemplates sync.Map // weak.Pointer[pongo2.Template] -> *pongo2.Template
-
 func resolveTemplateLoader(tpl *pongo2.Template) *composedSetLoader {
 	probeKey := fmt.Sprintf("%s%d", setProbePrefix, setProbeSeq.Add(1))
 	var captured *composedSetLoader
@@ -292,10 +287,6 @@ func resolveTemplateLoader(tpl *pongo2.Template) *composedSetLoader {
 }
 
 func observerTemplateFor(tpl *pongo2.Template) (*pongo2.Template, error) {
-	key := weak.Make(tpl)
-	if cached, ok := observerTemplates.Load(key); ok {
-		return cached.(*pongo2.Template), nil
-	}
 	loader := resolveTemplateLoader(tpl)
 	if loader == nil {
 		return nil, nil
@@ -307,18 +298,21 @@ func observerTemplateFor(tpl *pongo2.Template) (*pongo2.Template, error) {
 	if path == "" {
 		return nil, nil
 	}
-	obsSet, err := newObserverSet(loader)
+	if cached, ok := loader.obsTpls.Load(path); ok {
+		return cached.(*pongo2.Template), nil
+	}
+	loader.obsOnce.Do(func() {
+		loader.obsSet, loader.obsErr = newObserverSet(loader)
+	})
+	if loader.obsErr != nil {
+		return nil, loader.obsErr
+	}
+	obsTpl, err := loader.obsSet.FromFile(path)
 	if err != nil {
 		return nil, err
 	}
-	obsTpl, err := obsSet.FromFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if _, loaded := observerTemplates.LoadOrStore(key, obsTpl); !loaded {
-		runtime.AddCleanup(tpl, func(k weak.Pointer[pongo2.Template]) { observerTemplates.Delete(k) }, key)
-	}
-	return obsTpl, nil
+	actual, _ := loader.obsTpls.LoadOrStore(path, obsTpl)
+	return actual.(*pongo2.Template), nil
 }
 
 func newObserverSet(base *composedSetLoader) (*pongo2.TemplateSet, error) {
