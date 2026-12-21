@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -31,6 +33,12 @@ func verifyFileRefusalError(err error) error {
 }
 
 func verifyMissingOrAdmissionError(err error) error {
+	// Record relations declared on records.db (such as messages) shadow internal
+	// table names on the virtual table boundary and refuse reads with ErrNoReader
+	// when no reader is bound, without exposing any internal store table.
+	if errors.Is(err, recordrelations.ErrNoReader) {
+		return nil
+	}
 	switch kind := Kind(err); kind {
 	case UnknownObject, Missing, Admission:
 		return nil

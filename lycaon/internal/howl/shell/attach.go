@@ -146,6 +146,11 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		if err != nil {
 			return err
 		}
+		records, err := schema.Records()
+		if err != nil {
+			return err
+		}
+		objects = append(objects, records...)
 		if err := s.store.createLayout(ctx, alias, objects); err != nil {
 			return err
 		}

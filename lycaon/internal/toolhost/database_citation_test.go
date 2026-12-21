@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -373,43 +374,43 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 		},
 	}
 
-	f.Runtime.Owners.Natives["sqlite3"] = command.NativeOperation{
-		Tool:        "sqlite3",
-		ClosedForms: true,
-		SelectMode:  func(context.Context, commandprogram.Fields) (string, bool) { return "query", true },
-		Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
-			args := req.Argv.Values()[1:]
-			return command.NativePrepared{
-				Mode: "query",
-				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					out := &databaseOutput{sink: streams.Output}
-					limits, err := toolcontract.CatalogProgramMemoryLimits()
-					if err != nil {
-						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
-					}
-					mem, err := toolcontract.NewProgramMemory(limits)
-					if err != nil {
-						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
-					}
-					res, err := shell.Run(ctx, shell.Invocation{
-						Args:        args,
-						Stdin:       streams.Input,
-						Stdout:      out,
-						Stderr:      io.Discard,
-						Broker:      pipelineRecordsBroker{readers: readers},
-						Budget:      projectpaths.DatabaseBudget{Memory: mem},
-						OperationID: req.Invocation.Identity.ExecutionID,
-					})
-					for _, u := range res.UncreditedRecordReads {
-						tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: u.Relation, Reason: u.Reason})
-					}
-					if err != nil {
-						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
-					}
-					return toolcontract.ProducerResult{Status: res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true}, nil
-				},
-			}, nil
-		},
+	baseOwners := f.Runtime.Owners
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := baseOwners(tc, paths, memory, spill)
+		if err != nil {
+			return owners, err
+		}
+		owners.Natives["sqlite3"] = command.NativeOperation{
+			Tool:        "sqlite3",
+			ClosedForms: true,
+			SelectMode:  func(context.Context, commandprogram.Fields) (string, bool) { return "query", true },
+			Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+				args := req.Argv.Values()[1:]
+				return command.NativePrepared{
+					Mode: "query",
+					Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+						out := &databaseOutput{sink: streams.Output}
+						res, err := shell.Run(ctx, shell.Invocation{
+							Args:        args,
+							Stdin:       streams.Input,
+							Stdout:      out,
+							Stderr:      io.Discard,
+							Broker:      pipelineRecordsBroker{readers: readers},
+							Budget:      projectpaths.DatabaseBudget{Memory: memory},
+							OperationID: req.Invocation.Identity.ExecutionID,
+						})
+						for _, u := range res.UncreditedRecordReads {
+							tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: u.Relation, Reason: u.Reason})
+						}
+						if err != nil {
+							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+						}
+						return toolcontract.ProducerResult{Status: res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true}, nil
+					},
+				}, nil
+			},
+		}
+		return owners, nil
 	}
 
 	run := func(script string) (command.ProgramOutcome, []evidence.Record) {
