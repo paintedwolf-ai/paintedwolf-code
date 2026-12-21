@@ -114,6 +114,7 @@ func TestWorkerParentDeliveryPreservesFrozenDecision(t *testing.T) {
 	testutil.FailErr(t, "persist result", err)
 	var result api.WorkerResult
 	testutil.FailErr(t, "reload result", json.Unmarshal(data, &result))
+	testdbseed.InsertWorkerJob(t, database, "job-feedback", child.ID)
 	status, err := mgr.Workers.Results.ProjectResult(t.Context(), workeroutcomes.SummaryInput{JobID: "job-feedback", ChildSessionID: child.ID, ParentSessionID: parent.ID, AgentType: "implementer"}, result)
 	testutil.FailErr(t, "project frozen result", err)
 	if status != "partial" {
@@ -158,6 +159,7 @@ func TestAppendWorkerSummaryDoesNotEchoEnvelopeInAssistantProse(t *testing.T) {
 	}); err != nil {
 		testutil.FailErr(t, "AppendMessages", err)
 	}
+	testdbseed.InsertWorkerJob(t, store.DB(), jobID, child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "done",
@@ -177,23 +179,42 @@ func TestAppendWorkerSummaryDoesNotEchoEnvelopeInAssistantProse(t *testing.T) {
 			t.Fatalf("assistant must not echo worker envelope: %q", msg.Content)
 		}
 	}
-	var finalized bool
+	var dispatchOK, finalized bool
 	for _, msg := range msgs {
-		if msg.Role != api.MessageRoleTool {
-			continue
-		}
-		if !strings.Contains(msg.Content, `<task `) || strings.Contains(msg.Content, jobID) {
-			t.Fatalf("tool body must carry the completion envelope without the job, got %q", msg.Content)
-		}
-		if msg.WorkerSummary != nil && msg.WorkerSummary.WorkerID == jobID && strings.Contains(msg.WorkerSummary.Envelope, `<task `) {
-			if msg.WorkerSummary.ChildSessionID != child.ID {
-				t.Fatalf("worker_summary child_session_id = %q want %q", msg.WorkerSummary.ChildSessionID, child.ID)
+		if msg.ID == "tool-1" {
+			if msg.Role != api.MessageRoleTool || msg.Content != enqueueJSON || msg.WorkerSummary != nil {
+				t.Fatalf("dispatch tool row mutated: %+v", msg)
 			}
-			finalized = true
+			dispatchOK = true
+		}
+		if msg.Role == api.MessageRoleUser && msg.Origin == api.MessageOriginHost && msg.WorkerSummary != nil {
+			if !strings.Contains(msg.Content, `<task `) || strings.Contains(msg.Content, jobID) {
+				t.Fatalf("summary body must carry the completion envelope without the job, got %q", msg.Content)
+			}
+			if msg.WorkerSummary.WorkerID == jobID && strings.Contains(msg.WorkerSummary.Envelope, `<task `) {
+				if msg.WorkerSummary.ChildSessionID != child.ID {
+					t.Fatalf("worker_summary child_session_id = %q want %q", msg.WorkerSummary.ChildSessionID, child.ID)
+				}
+				finalized = true
+			}
 		}
 	}
+	if !dispatchOK {
+		t.Fatal("missing immutable dispatch tool-1 row")
+	}
 	if !finalized {
-		t.Fatal("expected completion envelope on worker_summary")
+		t.Fatal("expected completion envelope on host worker_summary")
+	}
+	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	var projected *api.WorkerSummaryMeta
+	for _, msg := range page.Messages {
+		if msg.ID == "tool-1" {
+			projected = msg.WorkerSummary
+		}
+	}
+	if projected == nil || projected.WorkerID != jobID || !strings.Contains(projected.Envelope, `<task `) {
+		t.Fatalf("projected tool-1 summary = %+v want completion envelope", projected)
 	}
 }
 
@@ -218,6 +239,7 @@ func TestAppendWorkerSummaryProjectsEnvelopeToModel(t *testing.T) {
 		testutil.FailErr(t, "AppendMessages", err)
 	}
 	const finding = "urlscan API key is a test fixture, not a live secret"
+	testdbseed.InsertWorkerJob(t, store.DB(), jobID, child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        finding,
@@ -233,12 +255,12 @@ func TestAppendWorkerSummaryProjectsEnvelopeToModel(t *testing.T) {
 	projected := transcript.Project(msgs)
 	var body string
 	for _, msg := range projected {
-		if msg.Role == api.MessageRoleTool && strings.Contains(msg.Content, "<task ") {
+		if msg.Role == api.MessageRoleUser && msg.Origin == api.MessageOriginHost && strings.Contains(msg.Content, "<task ") {
 			body = msg.Content
 		}
 	}
 	if body == "" {
-		t.Fatal("no projected tool message carried the worker completion")
+		t.Fatal("no projected host worker summary message carried the worker completion")
 	}
 	if !strings.Contains(body, finding) {
 		t.Fatalf("projected worker result dropped the summary; body = %q", body)

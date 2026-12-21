@@ -159,6 +159,7 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 	}); err != nil {
 		testutil.FailErr(t, "EnsureWorkerCardProjection", err)
 	}
+	testdbseed.InsertWorkerJob(t, store.DB(), jobID, "child-1")
 	if err := mgr.Workers.Cards.Project(ctx, parent.ID, jobID,
 		workerSummaryFixture(jobID, "child-1", "path-explorer", api.WorkerSummaryStatusComplete)); err != nil {
 		testutil.FailErr(t, "ProjectWorkerCard", err)
@@ -166,6 +167,7 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
 	cards := 0
+	summaries := 0
 	for _, msg := range msgs {
 		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil {
 			cards++
@@ -175,16 +177,33 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 			if msg.ToolResult.Dispatch == nil || msg.ToolResult.Dispatch.WorkerID != jobID {
 				t.Fatalf("dispatch = %+v", msg.ToolResult.Dispatch)
 			}
+			if msg.Content != enqueueJSON || msg.WorkerSummary != nil {
+				t.Fatalf("dispatch tool card mutated: %+v", msg)
+			}
+		}
+		if msg.Role == api.MessageRoleUser && msg.Origin == api.MessageOriginHost && msg.WorkerSummary != nil {
+			summaries++
 			if !strings.Contains(msg.Content, "<task ") {
 				t.Fatalf("content = %q want the completion envelope as the model-facing body", msg.Content)
 			}
-			if msg.WorkerSummary == nil || !strings.Contains(msg.WorkerSummary.Envelope, "<task ") {
+			if !strings.Contains(msg.WorkerSummary.Envelope, "<task ") {
 				t.Fatalf("worker_summary.envelope = %v", msg.WorkerSummary)
 			}
 		}
 	}
-	if cards != 1 {
-		t.Fatalf("tool cards = %d want 1", cards)
+	if cards != 1 || summaries != 1 {
+		t.Fatalf("tool cards = %d summaries = %d want 1 each", cards, summaries)
+	}
+	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	var projected *api.WorkerSummaryMeta
+	for _, msg := range page.Messages {
+		if msg.ID == "t1" {
+			projected = msg.WorkerSummary
+		}
+	}
+	if projected == nil || !strings.Contains(projected.Envelope, "<task ") {
+		t.Fatalf("projected t1 summary = %+v want completion envelope", projected)
 	}
 }
 
@@ -197,6 +216,7 @@ func TestAppendWorkerSummaryWiresJobIDOnMeta(t *testing.T) {
 	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child session", err)
 	jobID := "550e8400-e29b-41d4-a716-446655440000"
+	testdbseed.InsertWorkerJob(t, store.DB(), jobID, child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "done",
@@ -208,24 +228,25 @@ func TestAppendWorkerSummaryWiresJobIDOnMeta(t *testing.T) {
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
-	// Recovery without dispatch history mints the enqueue-shaped task pair, then patches summary.
-	if len(msgs) != 2 || msgs[1].Role != api.MessageRoleTool || msgs[1].WorkerSummary == nil {
-		t.Fatalf("msgs = %+v want task call/result with worker_summary", msgs)
+	// Recovery without dispatch history mints the enqueue-shaped task pair, then appends the host summary.
+	if len(msgs) != 3 || msgs[1].Role != api.MessageRoleTool || msgs[1].WorkerSummary != nil ||
+		msgs[2].Role != api.MessageRoleUser || msgs[2].Origin != api.MessageOriginHost || msgs[2].WorkerSummary == nil {
+		t.Fatalf("msgs = %+v want task call/tool dispatch + host worker_summary", msgs)
 	}
-	if msgs[1].WorkerSummary.WorkerID != jobID {
-		t.Fatalf("worker_summary.job_id = %q want %q", msgs[1].WorkerSummary.WorkerID, jobID)
+	if msgs[2].WorkerSummary.WorkerID != jobID {
+		t.Fatalf("worker_summary.job_id = %q want %q", msgs[2].WorkerSummary.WorkerID, jobID)
 	}
 	if msgs[1].ToolResult == nil || msgs[1].ToolResult.Dispatch == nil || msgs[1].ToolResult.Dispatch.WorkerID != jobID {
 		t.Fatalf("tool_result.dispatch = %+v want job %q", msgs[1].ToolResult.Dispatch, jobID)
 	}
-	if !strings.Contains(msgs[1].Content, "<task ") {
-		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[1].Content)
+	if !strings.Contains(msgs[2].Content, "<task ") {
+		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[2].Content)
 	}
-	if strings.Contains(msgs[1].Content, `"status":"enqueued"`) {
-		t.Fatalf("content = %q still carries the enqueue placeholder", msgs[1].Content)
+	if strings.Contains(msgs[2].Content, `"status":"enqueued"`) {
+		t.Fatalf("content = %q still carries the enqueue placeholder", msgs[2].Content)
 	}
-	if !strings.Contains(msgs[1].WorkerSummary.Envelope, "<task ") {
-		t.Fatalf("worker_summary.envelope = %q want completion envelope", msgs[1].WorkerSummary.Envelope)
+	if !strings.Contains(msgs[2].WorkerSummary.Envelope, "<task ") {
+		t.Fatalf("worker_summary.envelope = %q want completion envelope", msgs[2].WorkerSummary.Envelope)
 	}
 }
 
@@ -248,23 +269,28 @@ func TestProjectWorkerCardPreservesDispatchJobID(t *testing.T) {
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, toolMsg); err != nil {
 		testutil.FailErr(t, "AppendMessages", err)
 	}
+	testdbseed.InsertWorkerJob(t, store.DB(), jobID, "child-1")
 	if err := mgr.Workers.Cards.Project(ctx, parent.ID, jobID,
 		workerSummaryFixture(jobID, "child-1", "implementer", api.WorkerSummaryStatusComplete)); err != nil {
 		testutil.FailErr(t, "ProjectWorkerCard", err)
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
-	if len(msgs) != 1 || msgs[0].ToolResult == nil {
+	if len(msgs) != 2 || msgs[0].ToolResult == nil || msgs[0].WorkerSummary != nil ||
+		msgs[1].Role != api.MessageRoleUser || msgs[1].Origin != api.MessageOriginHost || msgs[1].WorkerSummary == nil {
 		t.Fatalf("msgs = %+v", msgs)
 	}
 	if msgs[0].ToolResult.Dispatch == nil || msgs[0].ToolResult.Dispatch.WorkerID != jobID {
 		t.Fatalf("tool_result.dispatch = %+v want job %q", msgs[0].ToolResult.Dispatch, jobID)
 	}
-	if !strings.Contains(msgs[0].Content, "<task ") {
-		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[0].Content)
+	if msgs[0].Content != enqueueJSON {
+		t.Fatalf("dispatch content mutated: %q", msgs[0].Content)
 	}
-	if msgs[0].WorkerSummary == nil || !strings.Contains(msgs[0].WorkerSummary.Envelope, "<task ") {
-		t.Fatalf("worker_summary.envelope = %v want completion envelope", msgs[0].WorkerSummary)
+	if !strings.Contains(msgs[1].Content, "<task ") {
+		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[1].Content)
+	}
+	if !strings.Contains(msgs[1].WorkerSummary.Envelope, "<task ") {
+		t.Fatalf("worker_summary.envelope = %v want completion envelope", msgs[1].WorkerSummary)
 	}
 }
 
@@ -323,6 +349,7 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 		testutil.FailErr(t, "AppendMessages answer_decision", err)
 	}
 
+	testdbseed.InsertWorkerJob(t, store.DB(), jobID, "child-1")
 	if err := mgr.Workers.Cards.Project(ctx, parent.ID, jobID,
 		workerSummaryFixture(jobID, "child-1", "implementer", api.WorkerSummaryStatusOpen)); err != nil {
 		testutil.FailErr(t, "ProjectWorkerCard", err)
@@ -330,16 +357,18 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
-	if len(msgs) != 2 {
-		t.Fatalf("msgs = %d want task and answer_decision", len(msgs))
+	if len(msgs) != 3 {
+		t.Fatalf("msgs = %d want task, answer_decision, and host summary", len(msgs))
 	}
-	var taskRow, decision *api.Message
+	var taskRow, decision, summaryRow *api.Message
 	for i := range msgs {
-		switch msgs[i].ID {
-		case "decision-row":
+		switch {
+		case msgs[i].ID == "decision-row":
 			decision = &msgs[i]
-		case "task-row":
+		case msgs[i].ID == "task-row":
 			taskRow = &msgs[i]
+		case msgs[i].Role == api.MessageRoleUser && msgs[i].Origin == api.MessageOriginHost && msgs[i].WorkerSummary != nil:
+			summaryRow = &msgs[i]
 		}
 	}
 	if decision == nil {
@@ -351,10 +380,30 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 	if decision.WorkerSummary != nil {
 		t.Fatalf("answer_decision row must not carry worker_summary: %#v", decision.WorkerSummary)
 	}
-	if taskRow == nil || taskRow.WorkerSummary == nil || taskRow.WorkerSummary.WorkerID != jobID {
-		t.Fatalf("task row summary = %+v", taskRow)
+	if taskRow == nil || taskRow.Content != enqueueJSON || taskRow.WorkerSummary != nil {
+		t.Fatalf("task dispatch row mutated: %+v", taskRow)
 	}
-	if !strings.Contains(taskRow.Content, "<task ") {
-		t.Fatalf("task row content = %q want the completion envelope as the model-facing body", taskRow.Content)
+	if summaryRow == nil || summaryRow.WorkerSummary.WorkerID != jobID {
+		t.Fatalf("host summary row = %+v", summaryRow)
+	}
+	if !strings.Contains(summaryRow.Content, "<task ") {
+		t.Fatalf("summary row content = %q want the completion envelope as the model-facing body", summaryRow.Content)
+	}
+	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	var projectedTask, projectedDecision *api.Message
+	for i := range page.Messages {
+		switch page.Messages[i].ID {
+		case "task-row":
+			projectedTask = &page.Messages[i]
+		case "decision-row":
+			projectedDecision = &page.Messages[i]
+		}
+	}
+	if projectedDecision == nil || projectedDecision.WorkerSummary != nil {
+		t.Fatalf("projected answer_decision row must not carry worker_summary: %+v", projectedDecision)
+	}
+	if projectedTask == nil || projectedTask.WorkerSummary == nil || projectedTask.WorkerSummary.WorkerID != jobID {
+		t.Fatalf("projected task row summary = %+v", projectedTask)
 	}
 }
