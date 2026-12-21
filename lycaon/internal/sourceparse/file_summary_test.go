@@ -47,8 +47,8 @@ func TestFileSummaryCacheKeyCoversPayload(t *testing.T) {
 		return snap
 	}
 	type defKey struct {
-		name, qualified, kind, path string
-		line, col                   int64
+		id, name, kind, path string
+		line, col            int64
 	}
 	nonPadDefs := func(t *testing.T, snap relation.Snapshot) map[defKey]int {
 		t.Helper()
@@ -60,12 +60,12 @@ func TestFileSummaryCacheKeyCoversPayload(t *testing.T) {
 				continue
 			}
 			out[defKey{
-				name:      reqString(t, row, cols, "name"),
-				qualified: reqString(t, row, cols, "qualified"),
-				kind:      reqString(t, row, cols, "kind"),
-				path:      p,
-				line:      reqInt64(t, row, cols, "line"),
-				col:       reqInt64(t, row, cols, "col"),
+				id:   reqString(t, row, cols, "id"),
+				name: reqString(t, row, cols, "name"),
+				kind: reqString(t, row, cols, "kind"),
+				path: p,
+				line: reqInt64(t, row, cols, "line"),
+				col:  reqInt64(t, row, cols, "col"),
 			}]++
 		}
 		return out
