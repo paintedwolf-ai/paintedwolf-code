@@ -264,20 +264,20 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 		t.Fatal("expected unknown worker error on UnreadCoordinatorCount")
 	}
 
-	deliveredB, err := f.store.DeliveredThrough(t.Context(), f.coord, wB.WorkerID, f.coord.SessionID)
-	testutil.FailErr(t, "delivered through beta", err)
-	if deliveredB != 2 {
-		t.Fatalf("delivered through beta = %d, want 2", deliveredB)
+	readsB, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, f.coord.SessionID)
+	testutil.FailErr(t, "reads beta", err)
+	if len(readsB) != 2 {
+		t.Fatalf("reads beta = %d, want 2", len(readsB))
 	}
-	emptyRecipient, err := f.store.DeliveredThrough(t.Context(), f.coord, wB.WorkerID, " ")
-	testutil.FailErr(t, "delivered through empty recipient", err)
-	if emptyRecipient != 0 {
-		t.Fatalf("delivered through empty recipient = %d, want 0", emptyRecipient)
+	emptyReader, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, " ")
+	testutil.FailErr(t, "reads empty reader", err)
+	if len(emptyReader) != 0 {
+		t.Fatalf("reads empty reader = %d, want 0", len(emptyReader))
 	}
-	if _, err := f.store.DeliveredThrough(t.Context(), workerrecords.Actor{}, wB.WorkerID, f.coord.SessionID); err == nil {
-		t.Fatal("expected actor check error on DeliveredThrough")
+	if _, err := f.store.MessageReads(t.Context(), workerrecords.Actor{}, wB.WorkerID, f.coord.SessionID); err == nil {
+		t.Fatal("expected actor check error on MessageReads")
 	}
-	if _, err := f.store.DeliveredThrough(t.Context(), f.coord, "wkr-missing", f.coord.SessionID); err == nil {
-		t.Fatal("expected unknown worker error on DeliveredThrough")
+	if _, err := f.store.MessageReads(t.Context(), f.coord, "wkr-missing", f.coord.SessionID); err == nil {
+		t.Fatal("expected unknown worker error on MessageReads")
 	}
 }

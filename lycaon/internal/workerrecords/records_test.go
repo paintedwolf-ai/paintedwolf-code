@@ -66,7 +66,7 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 	}
 
 	coordPage, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, opts)
-	testutil.FailErr(t.Context(), "coordinator page", err)
+	testutil.FailErr(t, "coordinator page", err)
 	if len(coordPage.Messages) != 1 || !coordPage.Messages[0].NeedsReply || coordPage.Messages[0].RoundOrdinal != 1 || coordPage.Messages[0].SenderID != "child-1" {
 		t.Fatalf("coordinator page = %+v", coordPage.Messages)
 	}
