@@ -111,8 +111,8 @@ func TestTerminalClosePreservesRunningInRefusalAttribution(t *testing.T) {
 	if !runningOut.Facts.Confine.Running {
 		t.Fatal("unconfirmed close dropped Running=true from stamped confinement observation")
 	}
-	if runningOut.Facts.Confine.Destination != "blocked.example:443" {
-		t.Fatalf("unconfirmed Destination = %q, want %q", runningOut.Facts.Confine.Destination, "blocked.example:443")
+	if runningOut.Facts.Confine.Destination != "blocked.example" || runningOut.Facts.Confine.Port != 443 {
+		t.Fatalf("unconfirmed destination = %q:%d, want blocked.example:443", runningOut.Facts.Confine.Destination, runningOut.Facts.Confine.Port)
 	}
 
 	// Confirmed exit: terminal is no longer running.
@@ -133,7 +133,7 @@ func TestTerminalClosePreservesRunningInRefusalAttribution(t *testing.T) {
 	if stoppedOut.Facts.Confine.Running {
 		t.Fatal("confirmed close unexpectedly marked stamped confinement observation Running=true")
 	}
-	if stoppedOut.Facts.Confine.Destination != "blocked.example:443" {
-		t.Fatalf("confirmed Destination = %q, want %q", stoppedOut.Facts.Confine.Destination, "blocked.example:443")
+	if stoppedOut.Facts.Confine.Destination != "blocked.example" || stoppedOut.Facts.Confine.Port != 443 {
+		t.Fatalf("confirmed destination = %q:%d, want blocked.example:443", stoppedOut.Facts.Confine.Destination, stoppedOut.Facts.Confine.Port)
 	}
 }
