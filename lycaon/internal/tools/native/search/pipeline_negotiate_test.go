@@ -106,4 +106,40 @@ func TestExtractFzfPushdownSpecFollowsCanonicalPatternAndResolvedOptions(t *test
 			t.Fatalf("--header-lines=1 must leave pushdown empty: subseq=%q f1=%q prefix=%q substr=%q", subseq, f1, prefix, substr)
 		}
 	})
+
+	t.Run("with-nth declines raw pruning across argv, env, and option file", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			argv     []string
+			env      map[string]string
+			optsFile []byte
+		}{
+			{
+				name: "argv repetition",
+				argv: []string{"--with-nth=1,1", "-f", "abab"},
+			},
+			{
+				name: "argv template synthesis",
+				argv: []string{"--with-nth=TAG:{1}", "-f", "TAG:ab"},
+			},
+			{
+				name: "env with-nth",
+				argv: []string{"-f", "abab"},
+				env:  map[string]string{"FZF_DEFAULT_OPTS": "--with-nth=1,1"},
+			},
+			{
+				name:     "option file with-nth",
+				argv:     []string{"-f", "abab"},
+				env:      map[string]string{"FZF_DEFAULT_OPTS_FILE": "opts.txt"},
+				optsFile: []byte("--with-nth=1,1\n"),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				subseq, f1, prefix, substr, _, _, _ := compilePushdownSpec(t, tc.argv, tc.env, tc.optsFile)
+				if subseq != "" || f1 != "" || prefix != "" || substr != "" {
+					t.Fatalf("--with-nth must decline all raw pruning: subseq=%q f1=%q prefix=%q substr=%q", subseq, f1, prefix, substr)
+				}
+			})
+		}
+	})
 }

@@ -29,6 +29,7 @@ func TestIndexedPipelineSSOTCanonicalParityAndPruning(t *testing.T) {
 
 	var decls strings.Builder
 	decls.WriteString("package p\n\n")
+	decls.WriteString("func ab() {}\n")
 	decls.WriteString("func a_b_c() {}\n")
 	decls.WriteString("func xx_abc_yy() {}\n")
 	decls.WriteString("func AlphaTarget() {}\n")
@@ -43,8 +44,10 @@ func TestIndexedPipelineSSOTCanonicalParityAndPruning(t *testing.T) {
 	seed := func(dir string) {
 		testutil.FailErr(t, "write decls.go", os.WriteFile(filepath.Join(dir, "decls.go"), []byte(decls.String()), 0o644))
 		testutil.FailErr(t, "write space file", os.WriteFile(filepath.Join(dir, "alpha beta.go"), []byte("package p\n"), 0o644))
+		testutil.FailErr(t, "write zxq file", os.WriteFile(filepath.Join(dir, "zxq.go"), []byte("package p\n"), 0o644))
 		testutil.FailErr(t, "write fzf opts file exact", os.WriteFile(filepath.Join(dir, "fzf-exact.opts"), []byte("--exact --nth=1\n"), 0o644))
 		testutil.FailErr(t, "write fzf opts file prefix", os.WriteFile(filepath.Join(dir, "fzf-nth1.opts"), []byte("--nth=1\n"), 0o644))
+		testutil.FailErr(t, "write fzf opts file with-nth", os.WriteFile(filepath.Join(dir, "fzf-withnth.opts"), []byte("--with-nth=1,1\n"), 0o644))
 		for i := range 50 {
 			name := fmt.Sprintf("pad_%03d.go", i)
 			testutil.FailErr(t, "write pad file", os.WriteFile(filepath.Join(dir, name), []byte("package p\n"), 0o644))
@@ -167,6 +170,31 @@ func TestIndexedPipelineSSOTCanonicalParityAndPruning(t *testing.T) {
 			wantPlanMode:   "indexed_readtags_fzf",
 			wantCandidates: 1,
 			expectPruned:   true,
+		},
+		{
+			name:    "readtags with-nth=1,1 doubles field1 without raw pruning loss",
+			cmd:     `readtags --project-tags -l -e -n | fzf --with-nth=1,1 -f 'abab'`,
+			wantHit: "ab\t",
+		},
+		{
+			name:    "rg files with-nth=1,1 doubles filename without raw pruning loss",
+			cmd:     `rg --files | fzf --with-nth=1,1 -f 'zxqzxq'`,
+			wantHit: "zxq.go",
+		},
+		{
+			name:    "readtags with-nth template synthesizes literal text without raw pruning loss",
+			cmd:     `readtags --project-tags -l -e -n | fzf --with-nth='TAG:{1}' -f 'TAG:ab'`,
+			wantHit: "ab\t",
+		},
+		{
+			name:    "FZF_DEFAULT_OPTS supplies --with-nth=1,1 without raw pruning loss",
+			cmd:     `readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS='--with-nth=1,1' fzf -f 'abab'`,
+			wantHit: "ab\t",
+		},
+		{
+			name:    "FZF_DEFAULT_OPTS_FILE supplies --with-nth=1,1 without raw pruning loss",
+			cmd:     `readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS_FILE=fzf-withnth.opts fzf -f 'abab'`,
+			wantHit: "ab\t",
 		},
 	}
 

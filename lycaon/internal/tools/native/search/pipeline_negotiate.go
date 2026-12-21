@@ -32,7 +32,10 @@ func extractFzfPushdownSpec(opts *fzf.HostOptions, matcher *fzf.HostMatcher, rec
 		spec.Tail = opts.Tail
 		spec.Ansi = opts.Ansi
 	}
-	if opts == nil || matcher == nil || opts.Tail > 0 || opts.Ansi || opts.HeaderLines > 0 {
+	// Decline raw-record pruning whenever display transformation (--with-nth),
+	// --tail, --ansi, or --header-lines is active: --with-nth can reorder,
+	// repeat, or synthesize text absent from raw records.
+	if opts == nil || opts.Options == nil || matcher == nil || opts.Tail > 0 || opts.Ansi || opts.HeaderLines > 0 || opts.Options.WithNth != nil {
 		return spec
 	}
 
