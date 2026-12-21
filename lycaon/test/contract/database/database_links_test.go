@@ -66,10 +66,11 @@ func (m *approvingCheckpointManager) count() int {
 }
 
 type approvingWriteRootGate struct {
-	command.PathRefusalReviewer
 	mu       sync.Mutex
 	requests int
 }
+
+func (*approvingWriteRootGate) ReviewPathRefusals(context.Context, command.PathRefusalReview) {}
 
 func (g *approvingWriteRootGate) Authorize(_ context.Context, in command.SandboxWriteRootAsk) (command.SandboxWriteRootResult, error) {
 	g.mu.Lock()
@@ -124,7 +125,6 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
 	f.Host.Executor.Approvals.SetCheckpointManager(ctx, approver, gate)
 	f.Host.Commands.SetSandboxWriteRootGate(writeGate)
-	defer f.Host.Commands.SetSandboxWriteRootGate(nil)
 	// Ordinary writable control outside the project root proves the approval
 	// path is live and can grant ordinary writes, so protected refusals below
 	// cannot be masked by a missing approval service.
