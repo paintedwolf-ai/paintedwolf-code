@@ -687,7 +687,7 @@ mod tests {
             &test_client(),
             &format!("http://{addr}/latest.json"),
             MAX_MANIFEST_BYTES,
-            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await
@@ -733,7 +733,7 @@ mod tests {
             &test_client(),
             &format!("http://{addr}/latest.json"),
             MAX_MANIFEST_BYTES,
-            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await
@@ -770,7 +770,7 @@ mod tests {
             &test_client(),
             &format!("http://{addr}/latest.json"),
             MAX_MANIFEST_BYTES,
-            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await
@@ -798,7 +798,7 @@ mod tests {
             &test_client(),
             &format!("http://{addr}/latest.json"),
             16,
-            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await
@@ -818,7 +818,7 @@ mod tests {
                 let mut req = [0u8; 1024];
                 let _ = socket.read(&mut req).await;
                 let _ = socket
-                    .write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 3600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 999999999999999999999999999\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     .await;
             }
         });
@@ -826,7 +826,7 @@ mod tests {
             &test_client(),
             &format!("http://{addr}/latest.json"),
             MAX_MANIFEST_BYTES,
-            tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await

@@ -300,6 +300,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn oversized_retry_after_integer_stops_immediately_without_wrapping() {
+        use futures_util::FutureExt;
+
         let mut headers = HeaderMap::new();
         headers.insert(
             RETRY_AFTER,
@@ -310,15 +312,15 @@ mod tests {
 
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = attempts.clone();
-        let started = Instant::now();
-        let result: Result<(), &str> = run_with_retry(
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result: Option<Result<(), &str>> = run_with_retry(
             RetryPolicy {
                 max_attempts: 4,
                 base_delay: Duration::from_millis(5),
                 max_delay: Duration::from_millis(50),
                 jitter: false,
             },
-            started + Duration::from_secs(30),
+            deadline,
             || false,
             || "cancelled",
             move |_| {
@@ -332,25 +334,26 @@ mod tests {
                 }
             },
         )
-        .await;
-        assert_eq!(result, Err("rate-limited"));
+        .now_or_never();
+        assert_eq!(result, Some(Err("rate-limited")));
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
-        assert_eq!(Instant::now(), started);
     }
 
     #[tokio::test(start_paused = true)]
     async fn retry_after_exceeding_remaining_budget_stops_immediately() {
+        use futures_util::FutureExt;
+
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = attempts.clone();
-        let started = Instant::now();
-        let result: Result<(), &str> = run_with_retry(
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let result: Option<Result<(), &str>> = run_with_retry(
             RetryPolicy {
                 max_attempts: 4,
                 base_delay: Duration::from_millis(5),
                 max_delay: Duration::from_millis(50),
                 jitter: false,
             },
-            started + Duration::from_secs(2),
+            deadline,
             || false,
             || "cancelled",
             move |_| {
@@ -364,46 +367,54 @@ mod tests {
                 }
             },
         )
-        .await;
-        assert_eq!(result, Err("rate-limited"));
+        .now_or_never();
+        assert_eq!(result, Some(Err("rate-limited")));
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
-        assert_eq!(Instant::now(), started);
     }
 
     #[tokio::test(start_paused = true)]
     async fn retry_after_within_budget_waits_requested_delay_and_retries() {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = attempts.clone();
-        let started = Instant::now();
-        let result: Result<&str, &str> = run_with_retry(
-            RetryPolicy {
-                max_attempts: 4,
-                base_delay: Duration::from_millis(5),
-                max_delay: Duration::from_millis(50),
-                jitter: false,
-            },
-            started + Duration::from_secs(30),
-            || false,
-            || "cancelled",
-            move |attempt| {
-                let counter = counter.clone();
-                async move {
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    if attempt == 1 {
-                        Err(AttemptError::transient_with_retry_after(
-                            "rate-limited",
-                            Some(Duration::from_secs(3)),
-                        ))
-                    } else {
-                        Ok("recovered")
+        let entered_backoff = Arc::new(tokio::sync::Notify::new());
+        let signal_backoff = entered_backoff.clone();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let handle = tokio::spawn(async move {
+            run_with_retry(
+                RetryPolicy {
+                    max_attempts: 4,
+                    base_delay: Duration::from_millis(5),
+                    max_delay: Duration::from_millis(50),
+                    jitter: false,
+                },
+                deadline,
+                || false,
+                || "cancelled",
+                move |attempt| {
+                    let counter = counter.clone();
+                    let signal_backoff = signal_backoff.clone();
+                    async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        if attempt == 1 {
+                            signal_backoff.notify_one();
+                            Err(AttemptError::transient_with_retry_after(
+                                "rate-limited",
+                                Some(Duration::from_secs(3)),
+                            ))
+                        } else {
+                            Ok("recovered")
+                        }
                     }
-                }
-            },
-        )
-        .await;
-        assert_eq!(result, Ok("recovered"));
+                },
+            )
+            .await
+        });
+        entered_backoff.notified().await;
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(handle.await.unwrap(), Ok("recovered"));
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
-        assert_eq!(Instant::now() - started, Duration::from_secs(3));
     }
 
     #[tokio::test(start_paused = true)]
@@ -414,39 +425,38 @@ mod tests {
         let signal_backoff = entered_backoff.clone();
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = attempts.clone();
-        let started = Instant::now();
+        let deadline = Instant::now() + Duration::from_secs(30);
 
-        let cancel_task = tokio::spawn(async move {
-            entered_backoff.notified().await;
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            cancel_flag.store(true, Ordering::SeqCst);
+        let handle = tokio::spawn(async move {
+            run_with_retry(
+                RetryPolicy {
+                    max_attempts: 4,
+                    base_delay: Duration::from_secs(5),
+                    max_delay: Duration::from_secs(10),
+                    jitter: false,
+                },
+                deadline,
+                || cancelled.load(Ordering::SeqCst),
+                || "cancelled",
+                move |_| {
+                    let counter = counter.clone();
+                    let signal_backoff = signal_backoff.clone();
+                    async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        signal_backoff.notify_one();
+                        Err(AttemptError::transient("temporary"))
+                    }
+                },
+            )
+            .await
         });
 
-        let result: Result<(), &str> = run_with_retry(
-            RetryPolicy {
-                max_attempts: 4,
-                base_delay: Duration::from_secs(5),
-                max_delay: Duration::from_secs(10),
-                jitter: false,
-            },
-            started + Duration::from_secs(30),
-            || cancelled.load(Ordering::SeqCst),
-            || "cancelled",
-            move |_| {
-                let counter = counter.clone();
-                let signal_backoff = signal_backoff.clone();
-                async move {
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    signal_backoff.notify_one();
-                    Err(AttemptError::transient("temporary"))
-                }
-            },
-        )
-        .await;
-        cancel_task.await.unwrap();
-        assert_eq!(result, Err("cancelled"));
+        entered_backoff.notified().await;
+        tokio::time::advance(Duration::from_millis(25)).await;
+        cancel_flag.store(true, Ordering::SeqCst);
+        tokio::time::advance(CANCEL_POLL_INTERVAL).await;
+        assert_eq!(handle.await.unwrap(), Err("cancelled"));
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
-        assert!(Instant::now() - started < Duration::from_secs(1));
     }
 
     #[tokio::test]
@@ -489,7 +499,7 @@ mod tests {
                 max_delay: Duration::from_millis(20),
                 jitter: false,
             },
-            Instant::now() + Duration::from_secs(10),
+            Instant::now() + crate::test_support::NO_DEADLINE,
             || false,
             || unreachable!("not cancelled"),
             move |_| {

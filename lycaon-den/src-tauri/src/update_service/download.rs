@@ -546,7 +546,7 @@ mod tests {
             &dir,
             &format!("http://{addr}/release.tar.gz"),
             64 * 1024,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await
@@ -583,7 +583,7 @@ mod tests {
             &dir,
             &format!("http://{addr}/release.tar.gz"),
             64 * 1024,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await
@@ -617,7 +617,7 @@ mod tests {
             &dir,
             &format!("http://{addr}/release.tar.gz"),
             64 * 1024,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await
@@ -649,7 +649,7 @@ mod tests {
             &dir,
             &format!("http://{addr}/release.tar.gz"),
             16,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await
@@ -690,7 +690,7 @@ mod tests {
             &dir,
             &format!("http://{addr}/release.tar.gz"),
             64 * 1024,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
         )
         .await

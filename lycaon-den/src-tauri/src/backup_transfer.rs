@@ -806,7 +806,7 @@ mod tests {
             "secret-token",
             &target,
             &dir,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
             |_, _, _| {},
         )
@@ -853,7 +853,7 @@ mod tests {
             "secret-token",
             &target,
             &dir,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
             |_, _, _| {},
         )
@@ -892,7 +892,7 @@ mod tests {
             "secret-token",
             &target,
             &dir,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
             |_, _, _| {},
         )
