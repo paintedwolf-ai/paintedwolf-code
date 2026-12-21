@@ -142,7 +142,7 @@ func TestWatchAdmissionRejectsUnknownAndInappropriateKinds(t *testing.T) {
 
 	// 1. Live watch condition admission rejects unknown kinds and wait-only watch_match.
 	for _, bad := range []string{"", "unknown_kind", "watch_match"} {
-		if _, err := parseSingleWatchCondition("conditions[0]", bad, map[string]any{"kind": bad}, now, now.Add(time.Hour), ToolDeps{}, "sess-1", nil); err == nil {
+		if _, err := parseSingleWatchCondition("conditions[0]", bad, map[string]any{"kind": bad}, now, now.Add(time.Hour), ToolDeps{}, "sess-1"); err == nil {
 			t.Fatalf("parseSingleWatchCondition(%q) succeeded, want rejection", bad)
 		}
 	}
