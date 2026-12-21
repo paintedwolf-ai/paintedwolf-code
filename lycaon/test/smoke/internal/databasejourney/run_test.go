@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -447,4 +449,186 @@ func TestKillGroupAndReapSurfacesSignalFailureWithoutBlocking(t *testing.T) {
 	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("sidecar survived restored killAll: %v", err)
 	}
+}
+
+func TestReapTimeoutSharesSingleWaitAndForbidsResignaling(t *testing.T) {
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "sidecar.log")
+	sup := newSidecarSupervisor()
+	sup.waitTimeout = 50 * time.Millisecond
+
+	var signalCalls, waitCalls atomic.Int32
+	waitEntered := make(chan struct{})
+	releaseWait := make(chan struct{})
+
+	sup.signalGroup = func(proc *os.Process, sig syscall.Signal) error {
+		signalCalls.Add(1)
+		return signalOwnedGroupIgnoreDone(proc, sig)
+	}
+	sup.waitProcess = func(cmd *exec.Cmd) (int, error) {
+		if waitCalls.Add(1) == 1 {
+			close(waitEntered)
+		}
+		<-releaseWait
+		return waitCmdProcess(cmd)
+	}
+
+	resp := sup.handle(sidecarRequest{
+		Op:      "start",
+		Argv:    []string{"python3", "-c", "import time; time.sleep(300)"},
+		Cwd:     tmp,
+		LogPath: logPath,
+	})
+	if !resp.OK || resp.ID == 0 {
+		t.Fatalf("expected sidecar start to succeed, got %+v", resp)
+	}
+	sidecarInc, ok := osprocess.IncarnationOf(resp.PID)
+	if !ok {
+		t.Fatalf("sidecar pid %d not alive after start", resp.PID)
+	}
+	released := false
+	releaseOnce := func() {
+		if !released {
+			released = true
+			close(releaseWait)
+		}
+	}
+	t.Cleanup(func() {
+		releaseOnce()
+		sup.mu.Lock()
+		sup.waitTimeout = defaultReapTimeout
+		sup.mu.Unlock()
+		_ = sup.killAll()
+		_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
+	})
+
+	// First killAll sends SIGKILL once, publishes reapStarted, and times out
+	// while the single wait goroutine is still blocked on releaseWait.
+	if err := sup.killAll(); err == nil {
+		t.Fatal("expected reap timeout error on first killAll, got nil")
+	}
+	<-waitEntered
+	if got := signalCalls.Load(); got != 1 {
+		t.Fatalf("signalCalls after first killAll = %d, want 1", got)
+	}
+	if got := waitCalls.Load(); got != 1 {
+		t.Fatalf("waitCalls after first killAll = %d, want 1", got)
+	}
+
+	// While reaping is in flight, status, stop, and repeated killAll must never
+	// signal the PID/PGID again or start a second Wait.
+	if st := sup.handle(sidecarRequest{Op: "status", ID: resp.ID}); st.OK || st.Code != codeCleanupFailed {
+		t.Fatalf("expected cleanup_failed while reap in progress, got %+v", st)
+	}
+	if stp := sup.handle(sidecarRequest{Op: "stop", ID: resp.ID, Signal: "TERM", TimeoutMS: 50}); stp.OK || stp.Code != codeCleanupFailed {
+		t.Fatalf("expected cleanup_failed from stop while reap in progress, got %+v", stp)
+	}
+	if err := sup.killAll(); err == nil {
+		t.Fatal("expected timeout on repeated killAll while reap in progress, got nil")
+	}
+	if got := signalCalls.Load(); got != 1 {
+		t.Fatalf("signalCalls after repeated cleanup while reaping = %d, want 1", got)
+	}
+	if got := waitCalls.Load(); got != 1 {
+		t.Fatalf("waitCalls after repeated cleanup while reaping = %d, want 1", got)
+	}
+
+	// Allow the single wait goroutine to complete late; repeated cleanup and
+	// status/stop must share its completion result without resignaling.
+	sup.mu.Lock()
+	sup.waitTimeout = defaultReapTimeout
+	sup.mu.Unlock()
+	releaseOnce()
+
+	testutil.FailErr(t, "killAll after late reap completion", sup.killAll())
+	if st := sup.handle(sidecarRequest{Op: "status", ID: resp.ID}); !st.OK || !st.Exited {
+		t.Fatalf("expected status Exited after late reap completion, got %+v", st)
+	}
+	if stp := sup.handle(sidecarRequest{Op: "stop", ID: resp.ID, Signal: "KILL"}); !stp.OK || !stp.Exited {
+		t.Fatalf("expected stop Exited after late reap completion, got %+v", stp)
+	}
+	if got := signalCalls.Load(); got != 1 {
+		t.Fatalf("signalCalls after late completion = %d, want 1", got)
+	}
+	if got := waitCalls.Load(); got != 1 {
+		t.Fatalf("waitCalls after late completion = %d, want 1", got)
+	}
+	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("sidecar survived late reap completion: %v", err)
+	}
+}
+
+func TestFailedStartupSignalingRetainsOwnershipUntilLaterCleanup(t *testing.T) {
+	tmp := t.TempDir()
+	readyPath := filepath.Join(tmp, "ready.json")
+	logPath := filepath.Join(tmp, "sidecar.log")
+	sup := newSidecarSupervisor()
+
+	var sidecarInc, descendantInc osprocess.Incarnation
+	var captured bool
+	sup.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
+		pids := waitForReadyPIDs(t, readyPath, nil)
+		var ok1, ok2 bool
+		sidecarInc, ok1 = osprocess.IncarnationOf(pids.Sidecar)
+		descendantInc, ok2 = osprocess.IncarnationOf(pids.Descendant)
+		captured = ok1 && ok2
+		return osprocess.Incarnation{}, false
+	}
+
+	var firstSignalFailed atomic.Bool
+	sup.signalGroup = func(proc *os.Process, sig syscall.Signal) error {
+		if firstSignalFailed.CompareAndSwap(false, true) {
+			return syscall.EPERM
+		}
+		return signalOwnedGroupIgnoreDone(proc, sig)
+	}
+
+	resp := sup.handle(sidecarRequest{
+		Op: "start",
+		Argv: []string{
+			"python3", "-c",
+			"import json, os, subprocess, sys, time\n" +
+				"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n" +
+				"with open(sys.argv[1] + '.tmp', 'w') as f:\n" +
+				"    json.dump({'sidecar': os.getpid(), 'descendant': child.pid}, f)\n" +
+				"os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n" +
+				"time.sleep(300)\n",
+			readyPath,
+		},
+		Cwd:     tmp,
+		LogPath: logPath,
+	})
+	t.Cleanup(func() {
+		sup.mu.Lock()
+		sup.signalGroup = signalOwnedGroupIgnoreDone
+		sup.mu.Unlock()
+		_ = sup.killAll()
+		if captured {
+			_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
+			_ = osprocess.Signal(descendantInc, syscall.SIGKILL)
+		}
+	})
+
+	if !captured {
+		t.Fatal("failed to capture live sidecar and descendant incarnations")
+	}
+	if resp.OK || resp.Code != codeIncarnationFailed {
+		t.Fatalf("expected incarnation_failed rejection, got %+v", resp)
+	}
+	// Both sidecar and descendant survived the injected EPERM, so the
+	// supervisor must retain cleanup ownership in sup.procs.
+	if err := osprocess.Signal(sidecarInc, 0); err != nil {
+		t.Fatalf("sidecar died despite injected EPERM: %v", err)
+	}
+	if err := osprocess.Signal(descendantInc, 0); err != nil {
+		t.Fatalf("descendant died despite injected EPERM: %v", err)
+	}
+
+	// A subsequent killAll() (now with working signalGroup) must clean up both
+	// the retained sidecar and its live descendant.
+	testutil.FailErr(t, "killAll after failed startup signaling", sup.killAll())
+	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("retained sidecar survived killAll: %v", err)
+	}
+	assertReparentedDescendantGone(t, descendantInc, "retained descendant after failed startup signaling")
 }

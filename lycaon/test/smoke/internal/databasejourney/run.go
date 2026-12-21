@@ -82,9 +82,11 @@ type managedSidecar struct {
 	observeFailed chan struct{}
 	observeErr    atomic.Pointer[error]
 
-	reapMu   sync.Mutex
-	reaped   bool
-	exitCode int
+	reapMu      sync.Mutex
+	reapStarted bool
+	reapDone    chan struct{}
+	exitCode    int
+	reapErr     error
 }
 
 // signalOwnedGroupIgnoreDone delivers sig to the process group led by proc
@@ -106,45 +108,64 @@ func signalOwnedGroupIgnoreDone(proc *os.Process, sig syscall.Signal) error {
 	return err
 }
 
-func waitBounded(cmd *exec.Cmd, timeout time.Duration) (int, error) {
-	waitCh := make(chan error, 1)
-	go func() {
-		waitCh <- cmd.Wait()
-	}()
+func waitCmdProcess(cmd *exec.Cmd) (int, error) {
+	waitErr := cmd.Wait()
+	exitCode := -1
+	if cmd.ProcessState != nil {
+		exitCode = cmd.ProcessState.ExitCode()
+	}
+	return exitCode, ignoreExitError(waitErr)
+}
+
+func (sc *managedSidecar) awaitReap(done <-chan struct{}, timeout time.Duration) (int, error) {
+	select {
+	case <-done:
+		return sc.exitCode, sc.reapErr
+	default:
+	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
-	case waitErr := <-waitCh:
-		exitCode := -1
-		if cmd.ProcessState != nil {
-			exitCode = cmd.ProcessState.ExitCode()
-		}
-		return exitCode, ignoreExitError(waitErr)
+	case <-done:
+		return sc.exitCode, sc.reapErr
 	case <-timer.C:
-		return -1, fmt.Errorf("timed out waiting to reap pid %d", cmd.Process.Pid)
+		return -1, fmt.Errorf("timed out waiting to reap pid %d", sc.cmd.Process.Pid)
 	}
 }
 
+// killGroupAndReap signals the owned process group once, then publishes a
+// single wait state before releasing reapMu. Subsequent callers never signal
+// the PID/PGID again and never start a second Wait; they share the single
+// waiter's eventual result.
 func (sc *managedSidecar) killGroupAndReap(
 	signalFn func(*os.Process, syscall.Signal) error,
+	waitFn func(*exec.Cmd) (int, error),
 	waitTimeout time.Duration,
 ) (int, error) {
 	sc.reapMu.Lock()
-	defer sc.reapMu.Unlock()
-	if sc.reaped {
-		return sc.exitCode, nil
+	if sc.reapStarted {
+		done := sc.reapDone
+		sc.reapMu.Unlock()
+		return sc.awaitReap(done, waitTimeout)
 	}
-	// Do not block unconditionally on cmd.Wait() if signaling failed.
+	// Do not start reaping or block on cmd.Wait() if signaling failed;
+	// ownership stays intact so a later cleanup attempt can retry signaling.
 	if sigErr := signalFn(sc.cmd.Process, syscall.SIGKILL); sigErr != nil {
+		sc.reapMu.Unlock()
 		return -1, sigErr
 	}
-	exitCode, waitErr := waitBounded(sc.cmd, waitTimeout)
-	if waitErr != nil {
-		return -1, waitErr
-	}
-	sc.reaped = true
-	sc.exitCode = exitCode
-	return sc.exitCode, nil
+	done := make(chan struct{})
+	sc.reapStarted = true
+	sc.reapDone = done
+	sc.reapMu.Unlock()
+
+	go func() {
+		code, err := waitFn(sc.cmd)
+		sc.exitCode = code
+		sc.reapErr = err
+		close(done)
+	}()
+	return sc.awaitReap(done, waitTimeout)
 }
 
 type sidecarSupervisor struct {
@@ -155,6 +176,7 @@ type sidecarSupervisor struct {
 	incarnationOf func(int) (osprocess.Incarnation, bool)
 	awaitExit     func(int) error
 	signalGroup   func(*os.Process, syscall.Signal) error
+	waitProcess   func(*exec.Cmd) (int, error)
 	waitTimeout   time.Duration
 }
 
@@ -164,6 +186,7 @@ func newSidecarSupervisor() *sidecarSupervisor {
 		incarnationOf: osprocess.IncarnationOf,
 		awaitExit:     awaitLeaderExit,
 		signalGroup:   signalOwnedGroupIgnoreDone,
+		waitProcess:   waitCmdProcess,
 		waitTimeout:   defaultReapTimeout,
 	}
 }
@@ -214,14 +237,20 @@ func (s *sidecarSupervisor) start(req sidecarRequest) sidecarResponse {
 	pid := cmd.Process.Pid
 	if _, ok := s.incarnationOf(pid); !ok {
 		// Kill the entire owned process group before reaping so no descendant
-		// escapes even on persistent incarnation-observation failure.
-		sigErr := s.signalGroup(cmd.Process, syscall.SIGKILL)
-		var waitErr error
-		if sigErr == nil {
-			_, waitErr = waitBounded(cmd, s.waitTimeout)
+		// escapes even on persistent incarnation-observation failure. If cleanup
+		// fails (e.g. signal error or reap timeout), retain ownership in s.procs
+		// so a subsequent killAll() completes cleanup.
+		s.nextID++
+		sc := &managedSidecar{
+			id:            s.nextID,
+			cmd:           cmd,
+			leaderExited:  make(chan struct{}),
+			observeFailed: make(chan struct{}),
 		}
+		_, cleanupErr := sc.killGroupAndReap(s.signalGroup, s.waitProcess, s.waitTimeout)
 		detail := fmt.Sprintf("failed to capture incarnation for pid %d", pid)
-		if cleanupErr := errors.Join(sigErr, waitErr); cleanupErr != nil {
+		if cleanupErr != nil {
+			s.procs[sc.id] = sc
 			detail = fmt.Sprintf("%s (cleanup: %v)", detail, cleanupErr)
 		}
 		return sidecarResponse{Code: codeIncarnationFailed, Error: detail}
@@ -260,16 +289,24 @@ func ignoreExitError(err error) error {
 func (s *sidecarSupervisor) status(id int) sidecarResponse {
 	s.mu.Lock()
 	sc := s.procs[id]
-	signalFn, waitTimeout := s.signalGroup, s.waitTimeout
+	signalFn, waitFn, waitTimeout := s.signalGroup, s.waitProcess, s.waitTimeout
 	s.mu.Unlock()
 	if sc == nil {
 		return sidecarResponse{Code: codeUnknownSidecar, Error: fmt.Sprintf("unknown sidecar %d", id)}
 	}
 	sc.reapMu.Lock()
-	if sc.reaped {
-		code := sc.exitCode
+	if sc.reapStarted {
+		done := sc.reapDone
 		sc.reapMu.Unlock()
-		return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: code}
+		select {
+		case <-done:
+			if sc.reapErr != nil {
+				return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("cleanup sidecar %d: %v", id, sc.reapErr)}
+			}
+			return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: sc.exitCode}
+		default:
+			return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("sidecar %d reap still in progress", id)}
+		}
 	}
 	sc.reapMu.Unlock()
 
@@ -277,7 +314,7 @@ func (s *sidecarSupervisor) status(id int) sidecarResponse {
 	case <-sc.observeFailed:
 		return sidecarResponse{Code: codeObserveFailed, ID: id, Error: fmt.Sprintf("observe sidecar %d: %v", id, *sc.observeErr.Load())}
 	case <-sc.leaderExited:
-		exitCode, err := sc.killGroupAndReap(signalFn, waitTimeout)
+		exitCode, err := sc.killGroupAndReap(signalFn, waitFn, waitTimeout)
 		if err != nil {
 			return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("cleanup sidecar %d: %v", id, err)}
 		}
@@ -290,7 +327,7 @@ func (s *sidecarSupervisor) status(id int) sidecarResponse {
 func (s *sidecarSupervisor) stop(id int, sigName string, timeoutMS int) sidecarResponse {
 	s.mu.Lock()
 	sc := s.procs[id]
-	signalFn, waitTimeout := s.signalGroup, s.waitTimeout
+	signalFn, waitFn, waitTimeout := s.signalGroup, s.waitProcess, s.waitTimeout
 	s.mu.Unlock()
 	if sc == nil {
 		return sidecarResponse{Code: codeUnknownSidecar, Error: fmt.Sprintf("unknown sidecar %d", id)}
@@ -299,16 +336,16 @@ func (s *sidecarSupervisor) stop(id int, sigName string, timeoutMS int) sidecarR
 	var observeErr error
 	if sigName != "KILL" {
 		sc.reapMu.Lock()
-		alreadyReaped := sc.reaped
+		reapStarted := sc.reapStarted
 		var termErr error
-		if !alreadyReaped {
+		if !reapStarted {
 			termErr = signalFn(sc.cmd.Process, syscall.SIGTERM)
 		}
 		sc.reapMu.Unlock()
 		if termErr != nil {
 			return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("signal sidecar %d: %v", id, termErr)}
 		}
-		if !alreadyReaped && timeoutMS > 0 {
+		if !reapStarted && timeoutMS > 0 {
 			timer := time.NewTimer(time.Duration(timeoutMS) * time.Millisecond)
 			select {
 			case <-sc.leaderExited:
@@ -319,7 +356,7 @@ func (s *sidecarSupervisor) stop(id int, sigName string, timeoutMS int) sidecarR
 			case <-timer.C:
 				timedOut = true
 			}
-		} else if !alreadyReaped {
+		} else if !reapStarted {
 			select {
 			case <-sc.leaderExited:
 			case <-sc.observeFailed:
@@ -329,7 +366,7 @@ func (s *sidecarSupervisor) stop(id int, sigName string, timeoutMS int) sidecarR
 	}
 	// Always SIGKILL the still-owned process group before reaping so any
 	// TERM-ignoring descendant is terminated even if the leader exited cleanly.
-	exitCode, err := sc.killGroupAndReap(signalFn, waitTimeout)
+	exitCode, err := sc.killGroupAndReap(signalFn, waitFn, waitTimeout)
 	if err != nil {
 		return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("kill sidecar %d: %v", id, errors.Join(observeErr, err))}
 	}
@@ -342,7 +379,7 @@ func (s *sidecarSupervisor) stop(id int, sigName string, timeoutMS int) sidecarR
 func (s *sidecarSupervisor) killAll() error {
 	s.mu.Lock()
 	s.canceled = true
-	signalFn, waitTimeout := s.signalGroup, s.waitTimeout
+	signalFn, waitFn, waitTimeout := s.signalGroup, s.waitProcess, s.waitTimeout
 	list := make([]*managedSidecar, 0, len(s.procs))
 	for _, sc := range s.procs {
 		list = append(list, sc)
@@ -351,7 +388,7 @@ func (s *sidecarSupervisor) killAll() error {
 
 	var errs []error
 	for _, sc := range list {
-		if _, err := sc.killGroupAndReap(signalFn, waitTimeout); err != nil {
+		if _, err := sc.killGroupAndReap(signalFn, waitFn, waitTimeout); err != nil {
 			errs = append(errs, fmt.Errorf("kill sidecar %d: %w", sc.id, err))
 		}
 	}
