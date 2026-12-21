@@ -116,7 +116,7 @@ func TestEveryConditionKindPropertyReachesItsConsumers(t *testing.T) {
 }
 
 func TestToolAndStandingWatchesValidateRefsAndPathsAlike(t *testing.T) {
-	auth := Authority{Roots: []WatchRootGrant{{RootID: "r1", Label: "main", Path: "/tmp/main"}}}
+	auth := Authority{Roots: []WatchRootGrant{{RootID: "r1", Label: "main", Path: t.TempDir()}}}
 	refPrefixes := []string{"", "refs/", "refs/heads/", "heads/", "/refs/"}
 	refNames := []string{"", "main", "a..b", "a//b", "x.lock", "x/", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", `a\b`, "a@{0}", "release/1.0"}
 	for _, prefix := range refPrefixes {
