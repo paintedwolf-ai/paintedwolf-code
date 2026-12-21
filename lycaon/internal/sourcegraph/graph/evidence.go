@@ -16,6 +16,8 @@ type tally struct {
 }
 
 type analysis struct {
+	// prefix limits analysis to files a path LIKE prefix||'%' can match.
+	prefix         string
 	navigation     *callIndex
 	writes         pythonMutations
 	requirements   GoRequirements
@@ -56,14 +58,20 @@ func (a *analysis) files(files []File, partial bool) {
 	}
 }
 
+// exclude leaves a file out of a scoped analysis. It publishes no rows, but
+// no call may resolve as if the file could not define the module it names.
+func (a *analysis) exclude(f File) {
+	if a.missingModules == nil {
+		a.missingModules = map[namespace]bool{}
+	}
+	for _, name := range a.pythonPackages.moduleNames(f) {
+		a.missingModules[namespace{f.Lang, name}] = true
+	}
+}
+
 func (a *analysis) omit(f File, reason string) {
 	if f.Path != "" {
-		if a.missingModules == nil {
-			a.missingModules = map[namespace]bool{}
-		}
-		for _, name := range a.pythonPackages.moduleNames(f) {
-			a.missingModules[namespace{f.Lang, name}] = true
-		}
+		a.exclude(f)
 	}
 	a.omissions = append(a.omissions, omission{f, reason})
 	for _, r := range semantic {

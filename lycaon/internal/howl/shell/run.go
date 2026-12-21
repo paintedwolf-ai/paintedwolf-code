@@ -59,6 +59,7 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
+	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
 			err = s.script(ctx, in.Stdin)
@@ -92,7 +93,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	start := len(s.result.Evidence)
-	err := sqlconn.Meter(ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
 		switch admit.Fold(toks[0]) {
 		case "attach", "detach":
 			clear(s.store.evaluated)
@@ -101,7 +102,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if db, query, err := metadataQuery(toks); err != nil {
 			return err
 		} else if query != "" {
-			return s.metadata(ctx, db, query)
+			return s.withTemp(ctx, func() error { return s.metadata(ctx, db, query) })
 		}
 		before := s.module.Declarations()
 		p, err := s.store.policy.Compile(s.store.c, text, toks)
@@ -125,49 +126,12 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		defer s.module.End()
 		defer func() { s.store.tracing = nil }()
 		if len(p.Writes) != 0 {
+			// Any write may add temp pages: its own, or the evidence the
+			// host records for it.
 			clear(s.store.evaluated)
+			return s.withTemp(ctx, func() error { return s.evaluate(ctx, p) })
 		}
-		deps, err := s.dependencies(ctx, p)
-		if err != nil {
-			return err
-		}
-		if s.reader != nil && deps.incomplete() {
-			return ErrPartial
-		}
-		auto, err := s.beginWrite(ctx, p, deps)
-		if err != nil {
-			return err
-		}
-		if p.Intent != "" && deps.incomplete() {
-			return errors.New("incomplete edit selection")
-		}
-		if err := s.execute(ctx, p, deps); err != nil {
-			return err
-		}
-		if p.Persistent() && !p.DDL && p.Intent == "" {
-			s.store.tx.affected += s.changes
-		}
-		if p.Intent != "" {
-			if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-				return err
-			}
-		}
-		if p.Explain == 0 && len(p.Writes) != 0 {
-			if err := s.store.record(ctx, p, deps); err != nil {
-				return err
-			}
-		}
-		if auto {
-			if err := s.finish(ctx, "COMMIT"); err != nil {
-				return err
-			}
-		}
-		s.store.retainViews()
-		if reason := s.result.recordSources(deps); reason != "" {
-			s.result.UnresolvedCalls += s.unresolved
-			fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d incomplete_evidence=%s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
-		}
-		return nil
+		return s.evaluate(ctx, p)
 	})
 	if err == nil {
 		return s.advancePrefix("sql", text, s.result.Evidence[start:])
@@ -176,6 +140,60 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(toks, err)
 	}
 	return err
+}
+
+// evaluate runs one admitted statement and records what it wrote.
+func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
+	deps, err := s.dependencies(ctx, p)
+	if err != nil {
+		return err
+	}
+	if s.reader != nil && deps.incomplete() {
+		return ErrPartial
+	}
+	auto, err := s.beginWrite(ctx, p, deps)
+	if err != nil {
+		return err
+	}
+	if p.Intent != "" && deps.incomplete() {
+		return errors.New("incomplete edit selection")
+	}
+	if err := s.execute(ctx, p, deps); err != nil {
+		return err
+	}
+	if p.Persistent() && !p.DDL && p.Intent == "" {
+		s.store.tx.affected += s.changes
+	}
+	if p.Intent != "" {
+		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
+			return err
+		}
+	}
+	if p.Explain == 0 && len(p.Writes) != 0 {
+		if err := s.store.record(ctx, p, deps); err != nil {
+			return err
+		}
+	}
+	if auto {
+		if err := s.finish(ctx, "COMMIT"); err != nil {
+			return err
+		}
+	}
+	s.store.retainViews()
+	stmt := StatementResult{Index: s.statements}
+	if reason := s.result.recordSources(deps); reason != "" {
+		stmt.Status = 3
+		stmt.IncompleteEvidence = true
+		stmt.UnresolvedCalls = s.unresolved
+		stmt.LimitedFiles = s.limited
+		stmt.LimitedUnscoped = s.unscoped
+		s.result.UnresolvedCalls += s.unresolved
+		s.result.LimitedFiles += s.limited
+		s.result.LimitedUnscoped = s.result.LimitedUnscoped || s.unscoped
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d incomplete_evidence=%s%s\n", s.statements, reason, EvidenceNote(s.unresolved, s.limited))
+	}
+	s.result.Statements = append(s.result.Statements, stmt)
+	return nil
 }
 
 func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {

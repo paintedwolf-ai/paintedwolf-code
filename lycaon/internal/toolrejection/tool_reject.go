@@ -194,6 +194,11 @@ const GitNoRepositoryOnWriteLegCode = "GIT_NO_REPOSITORY_ON_WRITE_LEG"
 // one or more inputs on a record budget and searched every other input.
 const GrepStoppedFilesCode = "GREP_STOPPED_FILES"
 
+// DatabaseLimitedFilesCode is stated on a command whose completed database
+// statements left files out at the resource limit, only by reads a path
+// prefix narrows. The statements' results stand.
+const DatabaseLimitedFilesCode = "COMMAND_DATABASE_LIMITED_FILES"
+
 // HTTPRequestWebPageCode is stated on an http_request that delivered a remote
 // HTML document while fetch_url was on the turn's plan. The exchange stands.
 const HTTPRequestWebPageCode = "HTTP_REQUEST_WEB_PAGE"

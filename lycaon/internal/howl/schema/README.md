@@ -158,6 +158,8 @@ CREATE TABLE coverage(path TEXT NOT NULL, relation TEXT NOT NULL, complete INTEG
 CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
 ```
 
+When an incomplete read leaves files out at the resource limit, its diagnostic ends with `resource_limit_files=N`, the number of such files in the statement's scope. A statement filtered by `path LIKE 'dir/%'` analyzes only the files under dir.
+
 ## calls_by_target
 
 ```sql

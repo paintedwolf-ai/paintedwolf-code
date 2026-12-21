@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -60,14 +61,14 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							if variant.revoked {
 								return "", ""
 							}
-							return "@db/visible.db", variant.relation
+							return visibleDatabase, variant.relation
 						}
 					}
 					args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
 					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
-					if !committed && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", variant.command) {
+					if !committed && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
 						want = 1
 						if cell.Reach.Status("command") == toolreach.Loadable {
 							want++
@@ -117,7 +118,7 @@ func databaseStops() []databaseStopCase {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
+	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
 	return cases
@@ -125,9 +126,15 @@ func databaseStops() []databaseStopCase {
 
 // Reparse the actual delivered command. Quoting may change, but the recipient
 // must see exactly one read-only invocation with literal words and no redirects.
+// visibleDatabase is the database word the standing prompt teaches, from its
+// single owner.
+var visibleDatabase = workspace.QuotedOperand("db", "visible.db")
+
+// databaseDiscovery reports whether raw is one read-only inspection of the
+// visible database, spelled with the standing prompt's operand.
 func databaseDiscovery(ctx context.Context, raw any, tail string) bool {
 	text, ok := raw.(string)
-	if !ok {
+	if !ok || text != "sqlite3 -readonly "+visibleDatabase+" "+toolreach.QuoteProgram([]string{tail}) {
 		return false
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
@@ -153,14 +160,5 @@ func databaseDiscovery(ctx context.Context, raw any, tail string) bool {
 	}
 	statement := snapshot.Plan.Statements[0]
 	call, ok := statement.Command.(commandsurface.SimpleCommand)
-	want := []string{"sqlite3", "-readonly", "@db/visible.db", tail}
-	if !ok || len(call.Assignments) != 0 || statement.Negated || statement.Background || len(statement.Redirects) != 0 || len(call.Words) != len(want) {
-		return false
-	}
-	for i, word := range call.Words {
-		if value, ok := commandsurface.StaticWordText(word); !ok || value != want[i] {
-			return false
-		}
-	}
-	return true
+	return ok && len(call.Assignments) == 0 && !statement.Negated && !statement.Background && len(statement.Redirects) == 0 && len(call.Words) == 4
 }

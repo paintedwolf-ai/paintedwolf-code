@@ -2,8 +2,18 @@ package toolhost
 
 import (
 	"errors"
+
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+// Database stop codes. A stop that leaves the saved state unverified
+// (uncertain publication, a stale binding or a database that needs recovery)
+// is raised separately so it stays visible to the person.
+const (
+	DatabaseStoppedCode         = "COMMAND_DATABASE_STOPPED"
+	DatabaseStateUnverifiedCode = "COMMAND_DATABASE_STATE_UNVERIFIED"
 )
 
 // DatabaseStop attributes only this invocation. No replay or target is
@@ -17,26 +27,52 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if result.UnresolvedCalls > 0 {
 		data["database_unresolved_calls"] = result.UnresolvedCalls
 	}
+	if result.LimitedFiles > 0 {
+		data["database_limited_files"] = result.LimitedFiles
+	}
+	if result.PrefixNarrows() {
+		data["database_limited_prefix"] = true
+	}
 	if len(result.Commits) > 0 {
 		data["database_generation"] = result.Commits[len(result.Commits)-1].Generation
 	}
+	code := DatabaseStoppedCode
 	switch reason {
 	case shell.ReadOnly:
 		data["database_readonly"] = true
 	case shell.Syntax, shell.UnknownObject, shell.Unsupported:
 		data["database_invalid"] = true
+	case shell.UnknownName:
+		data["database_unknown_name"] = true
 	case shell.Uncertain:
 		data["database_uncertain"] = true
+		code = DatabaseStateUnverifiedCode
 	case shell.AlreadyPublished:
 		data["database_replay"] = true
 	case shell.Stale, shell.Missing:
 		data["database_stale"] = true
+		code = DatabaseStateUnverifiedCode
 	case shell.Recovery:
 		data["database_recovery"] = true
+		code = DatabaseStateUnverifiedCode
 	case shell.BudgetExceeded:
 		data["database_limit"] = true
-	case shell.ReviewDenied, shell.Admission, shell.Execution, shell.Interrupted:
-		// These outcomes carry only the typed cause and operation facts.
+	case shell.ReviewDenied:
+		data["database_denied"] = true
+	case shell.Admission:
+		data["database_admission"] = true
+	case shell.Execution:
+		data["database_execution"] = true
+	case shell.Interrupted:
+		data["database_interrupted"] = true
 	}
-	return &toolrejection.ToolReject{Code: "COMMAND_DATABASE_STOPPED", Data: data, NoFallback: true}
+	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// noteLimitedFiles records the files a completed invocation left out at the
+// resource limit and whether any omission came from an unscoped read.
+func noteLimitedFiles(limited *tools.DatabaseLimits, result shell.Result) {
+	if limited != nil && result.LimitedFiles > 0 {
+		limited.Add(result.LimitedFiles, result.LimitedUnscoped)
+	}
 }
