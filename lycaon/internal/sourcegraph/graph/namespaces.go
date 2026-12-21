@@ -17,6 +17,73 @@ func moduleKey(lang, module string) namespace {
 	return namespace{lang, module}
 }
 
+type goFuncSlot struct {
+	name  string
+	index int
+}
+
+// extractDocNamespaces extracts the declared package/namespace name, all
+// package/static-container exports, and Go top-level function slots for one
+// non-malformed document. Shared by full analysis and file summarization.
+func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
+	pkg := ""
+	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
+		switch d.unit.nodes[i].Kind {
+		case "package_declaration", "package_header":
+			if name, ok := declaredPackageName(d.unit.nodes, d.unit.text, i); ok {
+				pkg = name
+			}
+		case "package_clause":
+			pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(d.unit.raw(i), "package"), ";"))
+		case "package_statement":
+			if d.packageName == "" {
+				d.packageName = d.unit.name(d.unit.field(i, "name"))
+			} else {
+				d.packageName = "?"
+			}
+		case "list_lit":
+			if d.unit.file.Lang == "clojure" && d.unit.raw(d.unit.first[i]) == "ns" {
+				pkg = d.unit.name(d.unit.next[d.unit.first[i]])
+			}
+		case "namespace_definition":
+			pkg = d.unit.name(d.unit.field(i, "name"))
+		}
+	}
+	var pkgs []packageExport
+	add := func(name string, index int) {
+		if name == "" {
+			return
+		}
+		pkgs = append(pkgs, packageExport{name: name, index: index})
+	}
+	var goFns []goFuncSlot
+	if d.unit.file.Lang == "go" && pkg != "" {
+		for i := d.unit.first[0]; i > 0; i = d.unit.next[i] {
+			b, ok := d.definitions[i]
+			if !ok || d.unit.nodes[i].Kind != "function_declaration" || b.name == "init" {
+				continue
+			}
+			goFns = append(goFns, goFuncSlot{name: b.name, index: i})
+		}
+	}
+	if has("kotlin scala php clojure", d.unit.file.Lang) {
+		add(pkg, 0)
+	}
+	for i := 1; i < len(d.unit.nodes); i++ {
+		b, ok := d.definitions[i]
+		if !ok || b.kind != "class" || d.owner[i] != 0 {
+			continue
+		}
+		switch d.unit.file.Lang {
+		case "java", "scala", "c_sharp", "kotlin":
+			add(strings.TrimPrefix(pkg+"."+b.name, "."), i)
+		case "elixir":
+			add(b.name, i)
+		}
+	}
+	return pkg, pkgs, goFns
+}
+
 // Index declared packages and static containers independently of file names.
 // The index is scoped to this immutable inventory and cannot outlive a lease.
 func (a *analysis) namespaces() {
@@ -26,61 +93,17 @@ func (a *analysis) namespaces() {
 		if d.unit.malformed {
 			continue
 		}
-		pkg := ""
-		for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
-			switch d.unit.nodes[i].Kind {
-			case "package_declaration", "package_header":
-				if name, ok := declaredPackageName(d.unit.nodes, d.unit.text, i); ok {
-					pkg = name
-				}
-			case "package_clause":
-				pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(d.unit.raw(i), "package"), ";"))
-			case "package_statement":
-				if d.packageName == "" {
-					d.packageName = d.unit.name(d.unit.field(i, "name"))
-				} else {
-					d.packageName = "?"
-				}
-			case "list_lit":
-				if d.unit.file.Lang == "clojure" && d.unit.raw(d.unit.first[i]) == "ns" {
-					pkg = d.unit.name(d.unit.next[d.unit.first[i]])
-				}
-			case "namespace_definition":
-				pkg = d.unit.name(d.unit.field(i, "name"))
-			}
-		}
-		add := func(name string, index int) {
-			if name == "" {
-				return
-			}
-			k := namespace{d.unit.file.Lang, name}
-			a.packages[k] = append(a.packages[k], d.decls[index])
-		}
+		pkg, pkgs, goFns := extractDocNamespaces(d)
 		if d.unit.file.Lang == "go" && pkg != "" {
 			d.packageName = pkg
-			for i := d.unit.first[0]; i > 0; i = d.unit.next[i] {
-				b, ok := d.definitions[i]
-				if !ok || d.unit.nodes[i].Kind != "function_declaration" || b.name == "init" {
-					continue
-				}
-				key := goFunction{path.Dir(d.unit.file.Path), pkg, b.name}
-				a.goFunctions[key] = append(a.goFunctions[key], d.decls[i])
+			for _, g := range goFns {
+				key := goFunction{path.Dir(d.unit.file.Path), pkg, g.name}
+				a.goFunctions[key] = append(a.goFunctions[key], d.decls[g.index])
 			}
 		}
-		if has("kotlin scala php clojure", d.unit.file.Lang) {
-			add(pkg, 0)
-		}
-		for i := 1; i < len(d.unit.nodes); i++ {
-			b, ok := d.definitions[i]
-			if !ok || b.kind != "class" || d.owner[i] != 0 {
-				continue
-			}
-			switch d.unit.file.Lang {
-			case "java", "scala", "c_sharp", "kotlin":
-				add(strings.TrimPrefix(pkg+"."+b.name, "."), i)
-			case "elixir":
-				add(b.name, i)
-			}
+		for _, p := range pkgs {
+			k := namespace{d.unit.file.Lang, p.name}
+			a.packages[k] = append(a.packages[k], d.decls[p.index])
 		}
 	}
 }

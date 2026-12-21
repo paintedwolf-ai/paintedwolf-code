@@ -106,6 +106,26 @@ func (pk pythonPackages) moduleNames(f File) []string {
 	return []string{dotted(f, strings.TrimPrefix(f.Path, root+"/")), whole}
 }
 
+func (pk pythonPackages) importRoot(f File) string {
+	if f.Lang != "python" {
+		return ""
+	}
+	top := ""
+	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
+		if pk[dir] {
+			top = dir
+		}
+	}
+	if top == "" {
+		return ""
+	}
+	root := path.Dir(top)
+	if root == "." {
+		return ""
+	}
+	return root
+}
+
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),

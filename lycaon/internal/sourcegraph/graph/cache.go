@@ -16,15 +16,15 @@ type key struct {
 	file                     File
 }
 
-// summaryKey names a module summary: its syntax and the module name its
-// qualified names were built under.
+// summaryKey names a file summary: its syntax and the context fingerprint
+// (all module names, import root, and language options) that shaped its payload.
 type summaryKey struct {
 	key
-	module string
+	context string
 }
 
 type entry struct {
-	module  *moduleSummary
+	module  *fileSummary
 	summary *declarationSummary
 	key     key
 	data    *unit

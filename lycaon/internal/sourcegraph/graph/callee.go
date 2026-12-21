@@ -8,17 +8,26 @@ import (
 
 var _ relation.CalleeSource = (*Source)(nil)
 
+type pkgDeclEntry struct {
+	file File
+	decl summaryDecl
+}
+
 type moduleView struct {
+	root        string
 	writes      pythonMutations
 	byTarget    rows
 	projections map[string]rows
 	other       []File
-	docs        []*moduleSummary
-	exports     map[externalName]*namedPoint
-	modules     map[string]*moduleSummary
+	docs        []*fileSummary
+	byPath      map[string]*fileSummary
+	modules     map[namespace][]*fileSummary
+	pkgEntries  map[namespace][]pkgDeclEntry
+	goFuncs     map[goFunction][]pkgDeclEntry
 	omissions   []omission
 	visited     int
 	packages    pythonPackages
+	leftOut     leftOutIndex
 }
 
 func (s *Source) moduleInventory(ctx context.Context) error {
@@ -34,14 +43,19 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	if err := s.charge(ctx, int64(1024*len(s.inventory))); err != nil {
 		return err
 	}
-	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}, packages: packagesOf(s.inventory)}
+	v := &moduleView{
+		projections: map[string]rows{},
+		byPath:      map[string]*fileSummary{},
+		modules:     map[namespace][]*fileSummary{},
+		pkgEntries:  map[namespace][]pkgDeclEntry{},
+		goFuncs:     map[goFunction][]pkgDeclEntry{},
+		packages:    packagesOf(s.inventory),
+	}
 	if err := s.streamModules(ctx, v); err != nil {
 		return err
 	}
-	for _, gap := range v.omissions {
-		for _, name := range v.packages.moduleNames(gap.file) {
-			v.modules[name] = nil
-		}
+	if err := v.prepareLeftOut(ctx, s); err != nil {
+		return err
 	}
 	visited := v.visited
 	if visited < 0 {
@@ -134,45 +148,48 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		a.omit(gap.file, gap.reason)
 	}
 	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
+	s.compact.root = root
+	a.leftOut = s.compact.leftOut
+	a.leftOut.emitted = map[namespace]bool{}
 	for _, m := range s.compact.docs {
 		if err := ctx.Err(); err != nil {
 			return relation.Snapshot{}, err
 		}
 		for rel := range requested {
-			a.counts[scope{m.file.Path, rel}] = tally{count: int64(m.nodes)}
+			a.counts[scope{m.exports.file.Path, rel}] = tally{count: int64(m.sites.nodes)}
 		}
-		prefix := filePrefix(root, m.file)
+		prefix := filePrefix(root, m.exports.file)
 		if requested["definitions"] {
-			if err := s.charge(ctx, int64(512*len(m.defs))); err != nil {
+			if err := s.charge(ctx, int64(512*len(m.exports.decls))); err != nil {
 				return relation.Snapshot{}, err
 			}
-			for _, b := range m.defs {
-				a.definition(nodeID(prefix, b.index, b.node), b.name, b.qualified, b.kind, m.file, b.node)
+			for _, b := range m.exports.decls {
+				a.definition(nodeID(prefix, b.index, b.node), b.name, b.qualified, b.kind, m.exports.file, b.node)
 			}
 		}
-		if m.recovered {
-			a.omit(m.file, "parse_recovery")
+		if m.exports.recovered {
+			a.omit(m.exports.file, "parse_recovery")
 			continue
 		}
 		if !requested["calls"] {
 			continue
 		}
-		unresolved := m.unresolved
-		for _, site := range m.calls {
-			var target *namedPoint
-			targetPrefix := prefix
+		unresolved := m.sites.unresolved
+		for _, site := range m.sites.calls {
+			var target decl
+			var resolved bool
 			if site.target >= 0 {
-				target = &m.defs[site.target]
-			} else if other := s.compact.modules[site.external.target.module]; other != nil && !s.partial && site.external.eligible(m.module, s.compact.pythonModule) {
-				target = s.compact.exports[site.external.target]
-				if site.external.child && target != nil && !childFunction(target.node, target.kind) {
-					target = nil
-				}
-				if target != nil {
-					targetPrefix = filePrefix(root, other.file)
+				d := m.exports.decls[site.target]
+				target = s.compact.declFrom(m.exports.file, d)
+				resolved = target.kind == "function"
+			} else if site.deferred.kind != deferNone {
+				options, _ := bindDeferred(s.compact, a.noteLeftOut, m.exports.module, site.deferred)
+				if len(options) == 1 && options[0].kind == "function" {
+					target = options[0]
+					resolved = true
 				}
 			}
-			if target == nil || target.kind != "function" {
+			if !resolved {
 				unresolved++
 				continue
 			}
@@ -180,17 +197,17 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			if err := s.charge(ctx, 1024); err != nil {
 				return relation.Snapshot{}, err
 			}
-			owner := m.defs[site.owner]
+			owner := m.exports.decls[site.owner]
 			n := site.node
 			id := nodeID(prefix, site.index, n)
 			if site.returned == nil {
-				a.gap(m.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
+				a.gap(m.exports.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
 			}
-			a.emit("calls", owner.qualified, target.qualified, m.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), nodeID(targetPrefix, target.index, target.node), int64(n.Column), site.use, m.file.Lang)
+			a.emit("calls", owner.qualified, target.qualified, m.exports.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), target.id, int64(n.Column), site.use, m.exports.file.Lang)
 		}
 		// One row per site keeps the unresolved count without retaining sites.
 		for range unresolved {
-			a.gap(m.file, "calls", "unbounded_dispatch", "resolution", nil, nil, nil)
+			a.gap(m.exports.file, "calls", "unbounded_dispatch", "resolution", nil, nil, nil)
 		}
 	}
 	if len(s.compact.other) > 0 {

@@ -3,6 +3,7 @@ package graph
 import (
 	"container/list"
 	"context"
+	"path"
 	"strings"
 )
 
@@ -12,80 +13,204 @@ type point struct {
 	index int
 	node  Node
 }
-type namedPoint struct {
+
+type summaryDecl struct {
 	point
-	name, qualified, kind string
-	top                   bool
+	scope     int
+	name      string
+	qualified string
+	kind      string
+	exported  bool
+	static    bool
+	direct    bool
+	params    paramShape
 }
-type externalName struct{ module, name string }
+
+type packageExport struct {
+	name  string
+	index int
+}
+
+type goFuncExport struct {
+	dir, pkg, name string
+	slot           int
+}
+
+type reexportEntry struct {
+	scope   int
+	alias   string
+	invalid bool
+	module  string
+	name    string
+}
+
 type invocation struct {
 	point
 	owner, target int
-	external      pythonExternal
+	deferred      deferredRef
 	returned      any
 	use           string
 }
-type moduleSummary struct {
-	modified   []string
-	py         pythonModule
-	sites      int
-	file       File
-	module     string
-	nodes      int
-	defs       []namedPoint
-	calls      []invocation
-	unresolved int
-	recovered  bool
+
+// fileExports holds the cross-file export payload of one summarized file.
+type fileExports struct {
+	file        File
+	module      string
+	modules     []string
+	recovered   bool
+	py          pythonModule
+	modified    []string
+	packages    []packageExport
+	goFunctions []goFuncExport
+	decls       []summaryDecl
+	reexports   []reexportEntry
 }
 
-func (m *moduleSummary) bytes() int64 {
-	n := int64(768 + len(m.file.Path) + len(m.module) + cap(m.defs)*192 + cap(m.calls)*216)
-	n += int64(cap(m.modified) * 16)
-	for _, module := range m.modified {
-		n += int64(len(module))
+// fileSites holds the call-site payload needed only while binding this file's calls.
+type fileSites struct {
+	nodes      int
+	sites      int
+	calls      []invocation
+	unresolved int
+}
+
+// fileSummary is the cached language-neutral summary of one file, split into
+// exports and sites.
+type fileSummary struct {
+	context string
+	exports fileExports
+	sites   fileSites
+}
+
+func (m *fileSummary) bytes() int64 {
+	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module))
+	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288)
+	for _, mod := range m.exports.modules {
+		n += int64(len(mod))
 	}
-	for _, d := range m.defs {
-		n += int64(len(d.name) + len(d.qualified) + len(d.kind))
+	for _, mod := range m.exports.modified {
+		n += int64(len(mod))
 	}
-	for _, c := range m.calls {
-		n += int64(len(c.external.target.module) + len(c.external.target.name))
+	for _, p := range m.exports.packages {
+		n += int64(len(p.name))
+	}
+	for _, g := range m.exports.goFunctions {
+		n += int64(len(g.dir) + len(g.pkg) + len(g.name))
+	}
+	for _, d := range m.exports.decls {
+		n += int64(len(d.name) + len(d.qualified) + len(d.kind) + cap(d.params.labels)*16 + cap(d.params.literal)*16)
+		for _, l := range d.params.labels {
+			n += int64(len(l))
+		}
+		for _, t := range d.params.literal {
+			n += int64(len(t))
+		}
+	}
+	for _, r := range m.exports.reexports {
+		n += int64(len(r.alias) + len(r.module) + len(r.name))
+	}
+	for _, c := range m.sites.calls {
+		n += int64(len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
+		for _, l := range c.deferred.args.labels {
+			n += int64(len(l))
+		}
+		for _, t := range c.deferred.args.literal {
+			n += int64(len(t))
+		}
 	}
 	return n
 }
 
+func summaryContext(f File, pk pythonPackages) string {
+	names := pk.moduleNames(f)
+	parts := make([]string, 0, len(names)+3)
+	parts = append(parts, "summary-ctx/v1", f.Lang, pk.importRoot(f))
+	parts = append(parts, names...)
+	return fingerprint(parts...)
+}
+
 // Reuse ordinary declaration lowering, masks, import handling and lexical
-// lookup. Only the cross-module step waits for the complete inventory.
-func summarize(ctx context.Context, u *unit, pk pythonPackages) (*moduleSummary, error) {
+// lookup. Only the cross-file step waits for the complete inventory.
+func summarize(ctx context.Context, u *unit, pk pythonPackages) (*fileSummary, error) {
 	a := newAnalysis(rows{}, demand{})
+	a.origins = a
 	a.pythonPackages = pk
 	if err := a.index(ctx, "", u); err != nil {
 		return nil, err
 	}
 	d := a.docs[0]
-	m := &moduleSummary{file: d.unit.file, module: d.module, nodes: len(d.unit.nodes), recovered: d.unit.malformed}
+	names := pk.moduleNames(d.unit.file)
+	clonedNames := make([]string, len(names))
+	for i, name := range names {
+		clonedNames[i] = strings.Clone(name)
+	}
+	m := &fileSummary{
+		context: summaryContext(d.unit.file, pk),
+		exports: fileExports{
+			file:      d.unit.file,
+			module:    strings.Clone(d.module),
+			modules:   clonedNames,
+			recovered: d.unit.malformed,
+		},
+		sites: fileSites{nodes: len(d.unit.nodes)},
+	}
 	slots := make(map[int]int, len(d.definitions))
-	for i, n := range d.unit.nodes {
-		if b, ok := d.definitions[i]; ok {
-			slots[i] = len(m.defs)
-			m.defs = append(m.defs, namedPoint{point{i, n}, strings.Clone(b.name), strings.Clone(b.qualified), strings.Clone(b.kind), i != 0 && d.owner[i] == 0})
-		}
+	for i := range d.unit.nodes {
 		if !d.unit.malformed {
+			d.formImport(i)
 			d.loadImport(i)
 			d.slots(i)
 		}
 	}
-	m.py = d.py
-	m.modified = d.modifiedModules()
+	m.exports.py = d.py
+	m.exports.modified = d.modifiedModules()
 	if d.unit.file.Lang == "python" {
 		d.finalizePythonExports()
 	}
-	for i, b := range m.defs {
-		if b.top && !d.decls[b.index].exported {
-			m.defs[i].top = false
+	for i, n := range d.unit.nodes {
+		if dec, ok := d.decls[i]; ok {
+			slots[i] = len(m.exports.decls)
+			m.exports.decls = append(m.exports.decls, summaryDecl{
+				point:     point{i, n},
+				scope:     d.owner[i],
+				name:      strings.Clone(dec.name),
+				qualified: strings.Clone(dec.qualified),
+				kind:      strings.Clone(dec.kind),
+				exported:  dec.exported,
+				static:    dec.static,
+				direct:    dec.direct,
+				params:    dec.params,
+			})
 		}
 	}
 	if d.unit.malformed {
 		return m, nil
+	}
+	pkg, pkgs, goFns := extractDocNamespaces(d)
+	if d.unit.file.Lang == "go" && pkg != "" {
+		d.packageName = pkg
+	}
+	for _, p := range pkgs {
+		m.exports.packages = append(m.exports.packages, packageExport{name: strings.Clone(p.name), index: p.index})
+	}
+	for _, g := range goFns {
+		if slot, ok := slots[g.index]; ok {
+			m.exports.goFunctions = append(m.exports.goFunctions, goFuncExport{
+				dir:  strings.Clone(path.Dir(d.unit.file.Path)),
+				pkg:  strings.Clone(pkg),
+				name: strings.Clone(g.name),
+				slot: slot,
+			})
+		}
+	}
+	for k, imp := range d.reexports {
+		m.exports.reexports = append(m.exports.reexports, reexportEntry{
+			scope:   k.scope,
+			alias:   strings.Clone(k.name),
+			invalid: imp.invalid,
+			module:  strings.Clone(imp.module),
+			name:    strings.Clone(imp.name),
+		})
 	}
 	for i, n := range d.unit.nodes {
 		if err := ctx.Err(); err != nil {
@@ -94,34 +219,51 @@ func summarize(ctx context.Context, u *unit, pk pythonPackages) (*moduleSummary,
 		if !d.callSite(i) {
 			continue
 		}
-		m.sites++
-		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1}
-		options, _ := d.lookup(i, d.unit.target(i), &site.external)
-		if site.external.target.module != "" && site.external.target.name != "" {
-			site.external.target.module = strings.Clone(site.external.target.module)
-			site.external.target.name = strings.Clone(site.external.target.name)
-		} else if len(options) == 1 && options[0].kind == "function" && options[0].file == d.unit.file.Path {
-			site.target = slots[options[0].index]
-		} else {
-			m.unresolved++
+		m.sites.sites++
+		target := d.unit.target(i)
+		args := d.unit.args(i)
+		recv, member := d.unit.receiver(i)
+		if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, n.Kind) {
+			target = d.unit.name(recv) + "." + d.unit.name(member)
+		}
+		if recv >= 0 && d.dynamicReceiver(i, recv) {
+			m.sites.unresolved++
 			continue
 		}
+		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1}
+		options, _ := d.lookup(i, target, &site.deferred)
+		if site.deferred.kind != deferNone {
+			site.deferred.lang = strings.Clone(site.deferred.lang)
+			site.deferred.module = strings.Clone(site.deferred.module)
+			site.deferred.name = strings.Clone(site.deferred.name)
+			site.deferred.dir = strings.Clone(site.deferred.dir)
+			site.deferred.pkg = strings.Clone(site.deferred.pkg)
+			site.deferred.args = d.unit.argShape(args)
+		} else {
+			options = d.narrow(options, args)
+			if len(options) == 1 && options[0].kind == "function" && options[0].file == d.unit.file.Path {
+				site.target = slots[options[0].index]
+			} else {
+				m.sites.unresolved++
+				continue
+			}
+		}
 		site.returned, site.use = d.result(i)
-		m.calls = append(m.calls, site)
+		m.sites.calls = append(m.sites.calls, site)
 	}
 	return m, nil
 }
 
 func (c *Cache) dropModule(el *list.Element) {
 	e := c.compact.Remove(el).(*entry)
-	delete(c.modules, summaryKey{e.key, e.module.module})
+	delete(c.modules, summaryKey{e.key, e.module.context})
 	c.stats.ModuleEvicted++
 	e.drop()
 }
 
 func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
 	c := s.cache
-	sk := summaryKey{k, pk.moduleNames(k.file)[0]}
+	sk := summaryKey{k, summaryContext(k.file, pk)}
 	c.mu.Lock()
 	if c.retired[k.root] || c.closed {
 		c.mu.Unlock()
@@ -150,7 +292,7 @@ func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*en
 	if err != nil {
 		return nil, err
 	}
-	nodes, size := m.nodes, m.file.Size
+	nodes, size := m.sites.nodes, m.exports.file.Size
 	if nodes < 0 || size < 0 {
 		return nil, ErrLimit
 	}
