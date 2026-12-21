@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
@@ -223,7 +224,7 @@ func formatIdentityValue(v any) (string, bool) {
 	case float64:
 		return strconv.FormatFloat(x, 'g', -1, 64), true
 	case []byte:
-		if !utf8.Valid(x) || strings.ContainsRune(string(x), 0) {
+		if !utf8.Valid(x) || bytes.IndexByte(x, 0) >= 0 {
 			return "", false
 		}
 		return string(x), true

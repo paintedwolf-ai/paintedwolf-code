@@ -459,7 +459,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
 		sourceDeliveries:      append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
 		uncreditedRecordReads: append([]tools.UncreditedRecordRead(nil), out.UncreditedRecordReads...),
-		sourceRun:        out.SourceRun, dispatch: out.Dispatch, completion: out.Completion,
+		sourceRun:             out.SourceRun, dispatch: out.Dispatch, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
 		retrievedFrom: out.RetrievedFrom,
