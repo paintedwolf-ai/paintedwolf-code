@@ -326,7 +326,7 @@ func TestDatabaseRedirectCallsExecute(t *testing.T) {
 			seenWorker = true
 		}
 		quadrants[[2]bool{e.Save, e.Writable}] = true
-		if e.Tool == "command" && !e.AfterLoad && e.VisibleCount == 1 && spec.Mode == api.SessionModeAgent && !spec.CoordinatingReadOnly && spec.Posture == api.SessionPostureBuild && spec.Auth.Reach.RedirectPublication() && spec.Auth.Reach.ProgramMode("sqlite3", "session") {
+		if e.Role == "worker" && e.ProfileID == "implement" && e.Tool == "command" && !e.AfterLoad && e.VisibleCount == 1 && spec.Mode == api.SessionModeAgent && !spec.CoordinatingReadOnly && spec.Posture == api.SessionPostureBuild && spec.Auth.Reach.RedirectPublication() && spec.Auth.Reach.ProgramMode("sqlite3", "session") {
 			if e.Save && !e.Writable && saveOnlyCell == nil {
 				saveOnlyCell = &execs[i]
 			}
