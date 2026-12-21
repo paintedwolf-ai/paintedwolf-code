@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -12,22 +13,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -38,20 +40,20 @@ type stagedFrame struct {
 }
 
 type redirectExecHarness struct {
-	fixture *programtest.Fixture
-	runtime *toolhost.Runtime
-	frames  map[struct {
+	fixture       *programtest.Fixture
+	rtWithPython  *toolhost.Runtime
+	rtNoPython    *toolhost.Runtime
+	stockProfiles []sandbox.ToolProfile
+	noSaveProfile []sandbox.ToolProfile
+	frames        map[struct {
 		count    int
 		writable bool
 	}]stagedFrame
 	calls int
 }
 
-func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *redirectExecHarness {
+func newRedirectRuntime(t *testing.T, f *programtest.Fixture, catalog *extpacks.EffectiveCatalog, svc *portablepython.Service) *toolhost.Runtime {
 	t.Helper()
-	svc := databaseGuest(t)
-	f := programtest.New(t, programtest.Options{})
-	contractcheck.FailErr(t, "seed source", os.WriteFile(filepath.Join(f.Dir, pythonFixturePath), []byte(pythonFixture), 0o600))
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{Catalog: catalog, PortablePython: svc})
 	contractcheck.FailErr(t, "new toolhost runtime", err)
 	rt.Commands.SetBackgroundRegistry(f.Background)
@@ -64,9 +66,27 @@ func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *r
 		Provenance:     f.Runtime.Provenance,
 		SourceObserver: f.Runtime.SourceObserver,
 	}))
+	return rt
+}
+
+func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *redirectExecHarness {
+	t.Helper()
+	svc := databaseGuest(t)
+	f := programtest.New(t, programtest.Options{})
+	contractcheck.FailErr(t, "seed source", os.WriteFile(filepath.Join(f.Dir, pythonFixturePath), []byte(pythonFixture), 0o600))
+	stockProfiles, err := sandbox.LoadToolProfiles()
+	contractcheck.FailErr(t, "load stock profiles", err)
+	noSave := make([]sandbox.ToolProfile, len(stockProfiles))
+	for i, p := range stockProfiles {
+		p.DenyTools = append(slices.Clone(p.DenyTools), "write")
+		noSave[i] = p
+	}
 	return &redirectExecHarness{
-		fixture: f,
-		runtime: rt,
+		fixture:       f,
+		rtWithPython:  newRedirectRuntime(t, f, catalog, svc),
+		rtNoPython:    newRedirectRuntime(t, f, catalog, nil),
+		stockProfiles: stockProfiles,
+		noSaveProfile: noSave,
 		frames: map[struct {
 			count    int
 			writable bool
@@ -112,25 +132,36 @@ func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writabl
 	return frame, refs
 }
 
-func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecution) error {
+func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecution, spec DatabaseRedirectSpec) (string, error) {
 	t.Helper()
-	ctx := sandbox.WithSessionID(t.Context(), h.fixture.Session)
-	frame, refs := h.stageFrame(t, exec.VisibleCount, exec.Writable)
-	profile := exec.ProfileID
-	if profile == "" {
-		profile = "implement"
+	rt := h.rtNoPython
+	if exec.Python {
+		rt = h.rtWithPython
 	}
-	table, err := h.runtime.Executor.Metadata.ProgramTable(ctx, platform.ToolFilter{ProfileID: profile, SurfaceID: exec.SurfaceID})
-	if err != nil {
-		return fmt.Errorf("program table for %s/%s: %w", profile, exec.SurfaceID, err)
+	if exec.Save {
+		rt.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return h.stockProfiles })
+	} else {
+		rt.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return h.noSaveProfile })
 	}
-	reach := promptstest.StockToolReach(t, "command", "python", toolreach.LoaderTool).WithProgramTable(table)
-	callCtx := toolreach.WithRequest(ctx, reach)
+	defer rt.Boundary.SetProfileSource(nil)
+
+	offered := slices.Clone(spec.Auth.Offered)
+	if exec.AfterLoad && exec.LoadedTool != "" {
+		if !spec.Auth.Plan.Deferred(exec.LoadedTool) {
+			return "", fmt.Errorf("post-load tool %q is not deferred in frozen plan", exec.LoadedTool)
+		}
+		if !slices.Contains(offered, exec.LoadedTool) {
+			offered = append(offered, exec.LoadedTool)
+		}
+	}
+	if !slices.Contains(offered, exec.Tool) {
+		return "", fmt.Errorf("tool %q not offered in frozen cell authority (offered=%v)", exec.Tool, offered)
+	}
 
 	args := map[string]any{}
 	if exec.ArgsJSON != "" {
 		if uerr := json.Unmarshal([]byte(exec.ArgsJSON), &args); uerr != nil {
-			return fmt.Errorf("decode delivered args %q: %w", exec.ArgsJSON, uerr)
+			return "", fmt.Errorf("decode delivered args %q: %w", exec.ArgsJSON, uerr)
 		}
 	} else {
 		switch exec.Tool {
@@ -141,28 +172,42 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 		case toolreach.LoaderTool:
 			args["need"] = exec.Need
 		default:
-			return fmt.Errorf("unsupported delivered tool %q", exec.Tool)
+			return "", fmt.Errorf("unsupported delivered tool %q", exec.Tool)
 		}
 	}
 
 	h.calls++
 	callID := fmt.Sprintf("redirect-exec-%d", h.calls)
+	sessionID := h.fixture.Session
+	if exec.Tool == toolreach.LoaderTool {
+		// Isolate loader activation per cell so an earlier load never masks a missing deferred tool.
+		sessionID = fmt.Sprintf("%s-load-%d", h.fixture.Session, h.calls)
+	}
+	ctx := sandbox.WithSessionID(t.Context(), sessionID)
+	callCtx := toolreach.WithRequest(ctx, spec.Auth.Reach)
+	frame, refs := h.stageFrame(t, exec.VisibleCount, exec.Writable)
+	profile := exec.ProfileID
+	if profile == "" {
+		profile = "implement"
+	}
+
 	contract, _ := toolcontract.Lookup(exec.Tool)
 	parent, err := h.fixture.Recorder.Begin(t.Context(), invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: h.fixture.Session,
 		ToolCallID: callID, ToolName: exec.Tool, Args: args, Contract: contract,
 	})
 	if err != nil {
-		return fmt.Errorf("begin receipt: %w", err)
+		return "", fmt.Errorf("begin receipt: %w", err)
 	}
+	readOnlyTurn := spec.Mode == api.SessionModeAsk || spec.CoordinatingReadOnly || spec.Posture == api.SessionPostureVet
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{
 			Roots: refs, ActiveRootID: refs[0].ID, SourceWorkspaceKind: api.SourceWorkspaceKindProject,
-			AskMode:  exec.Mode == string(api.SessionModeAsk),
-			ReadOnly: exec.Mode == string(api.SessionModeAsk),
+			AskMode:  spec.Mode == api.SessionModeAsk,
+			ReadOnly: readOnlyTurn,
 		},
 	}
-	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = profile, testdbseed.DefaultProjectID, h.fixture.Session, callID
+	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = profile, testdbseed.DefaultProjectID, sessionID, callID
 	if exec.Role == "worker" {
 		tc.Identity.ParentSessionID = "coord-parent-" + h.fixture.Session
 	}
@@ -170,14 +215,17 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = h.fixture.ScratchDir, h.fixture.OutputDir
 	tc.Host.Databases = frame
 	tc.Turn.TurnSurfaceID = exec.SurfaceID
-	tc.Turn.TurnOfferedToolNames = []string{"command", "python", toolreach.LoaderTool}
-	if exec.Tool == toolreach.LoaderTool {
-		tc.Turn.TurnToolPlan = toolsurface.Compile([]string{toolreach.LoaderTool}, []string{exec.Need})
-	}
+	tc.Turn.TurnOfferedToolNames = offered
+	tc.Turn.TurnToolPlan = spec.Auth.Plan
 
-	raw, err := h.runtime.Executor.Invoke(callCtx, exec.Tool, args, tc)
+	return rt.Executor.Invoke(callCtx, exec.Tool, args, tc)
+}
+
+func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecution, spec DatabaseRedirectSpec) error {
+	t.Helper()
+	raw, err := h.invokeRaw(t, exec, spec)
 	if err != nil {
-		return fmt.Errorf("invoke %s(%v): %w", exec.Tool, args, err)
+		return fmt.Errorf("invoke %s(%s): %w", exec.Tool, exec.ArgsJSON, err)
 	}
 	switch exec.Tool {
 	case "command":
@@ -186,7 +234,7 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 			return fmt.Errorf("decode command outcome: %w (%q)", uerr, raw)
 		}
 		if out.Status != 0 {
-			return fmt.Errorf("command %q exited %d: stderr=%q raw=%s", exec.Command, out.Status, out.Stderr, raw)
+			return fmt.Errorf("command %q exited %d (stop=%s): stderr=%q raw=%s", exec.Command, out.Status, out.StopCode, out.Stderr, raw)
 		}
 		if exec.Command == `ls "$db"` && len(strings.Fields(out.Stdout)) != exec.VisibleCount {
 			return fmt.Errorf("ls listed %q, want %d visible databases", out.Stdout, exec.VisibleCount)
@@ -200,17 +248,39 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 			return fmt.Errorf("python module %q failed: clean=%t exit=%d stderr=%q", exec.Module, resp.CleanCompletion, resp.ExitCode, resp.Stderr)
 		}
 	case toolreach.LoaderTool:
-		if strings.TrimSpace(raw) == "" {
-			return fmt.Errorf("loader %q returned empty output", exec.Need)
+		var res turnload.RequestToolsResult
+		if uerr := json.Unmarshal([]byte(raw), &res); uerr != nil {
+			return fmt.Errorf("decode loader outcome: %w (%q)", uerr, raw)
+		}
+		if !slices.Contains(res.Loaded, exec.Need) {
+			return fmt.Errorf("loader need=%q did not load requested capability: loaded=%v already=%v", exec.Need, res.Loaded, res.AlreadyLoaded)
 		}
 	}
 	return nil
 }
 
+func assertCommandTypedStop(t *testing.T, raw string, err error, wantCodes ...string) {
+	t.Helper()
+	if err != nil {
+		if reject := toolrejection.AsToolReject(err); reject != nil && slices.Contains(wantCodes, reject.Code) {
+			return
+		}
+		if refusal, ok := guidance.RefusalFromError(err); ok && slices.Contains(wantCodes, refusal.Code()) {
+			return
+		}
+		t.Fatalf("unexpected non-typed error %v (want one of %v)", err, wantCodes)
+	}
+	var out command.ProgramOutcome
+	contractcheck.FailErr(t, "decode refused command outcome", json.Unmarshal([]byte(raw), &out))
+	if out.Status == 0 || !slices.Contains(wantCodes, out.StopCode) || out.CompletedEffects != 0 {
+		t.Fatalf("want typed stop %v with status!=0 and completed_effects=0, got status=%d stop=%q effects=%d raw=%s", wantCodes, out.Status, out.StopCode, out.CompletedEffects, raw)
+	}
+}
+
 // Every delivered database redirect call across the host-state matrix
-// (including worker grants) must execute cleanly in its corresponding staged
-// authority, binding, and destination state, while preserving no-call cells
-// and keeping ordinary output save independent of SQL write authority.
+// (including worker grants) must execute cleanly under its own frozen
+// authority, offered/deferred plan, posture, and staged rights, while
+// preserving no-call cells and keeping ordinary save independent of SQL write.
 func TestDatabaseRedirectCallsExecute(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
@@ -222,19 +292,30 @@ func TestDatabaseRedirectCallsExecute(t *testing.T) {
 		t.Fatalf("incomplete redirect matrix: cells=%d noCalls=%d distinctCalls=%d", sum.DatabaseRedirectCells, sum.DatabaseRedirectNoCalls, len(sum.DatabaseRedirectCalls))
 	}
 	var seenWorker bool
+	var saveOnlyCell, writeOnlyCell *DatabaseRedirectExecution
 	quadrants := map[[2]bool]bool{}
 	execs := slices.SortedFunc(maps.Keys(sum.DatabaseRedirectCalls), func(a, b DatabaseRedirectExecution) int {
 		return cmp.Or(
 			cmp.Compare(a.Role, b.Role), cmp.Compare(a.ProfileID, b.ProfileID), cmp.Compare(a.SurfaceID, b.SurfaceID),
-			cmp.Compare(a.Mode, b.Mode), cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.Command, b.Command),
-			cmp.Compare(a.Module, b.Module), cmp.Compare(a.Need, b.Need), cmp.Compare(a.VisibleCount, b.VisibleCount),
+			cmp.Compare(a.Mode, b.Mode), cmp.Compare(a.Posture, b.Posture), cmp.Compare(a.AuthDigest, b.AuthDigest),
+			cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.ArgsJSON, b.ArgsJSON), cmp.Compare(a.VisibleCount, b.VisibleCount),
 		)
 	})
-	for _, e := range execs {
+	for i := range execs {
+		e := execs[i]
+		spec := sum.DatabaseRedirectSpecs[e]
 		if e.Role == "worker" {
 			seenWorker = true
 		}
 		quadrants[[2]bool{e.Save, e.Writable}] = true
+		if e.Tool == "command" && !e.AfterLoad && e.VisibleCount == 1 && spec.Mode == api.SessionModeAgent && !spec.CoordinatingReadOnly && spec.Posture == api.SessionPostureBuild && spec.Auth.Reach.RedirectPublication() && spec.Auth.Reach.ProgramMode("sqlite3", "session") {
+			if e.Save && !e.Writable && saveOnlyCell == nil {
+				saveOnlyCell = &execs[i]
+			}
+			if !e.Save && e.Writable && writeOnlyCell == nil {
+				writeOnlyCell = &execs[i]
+			}
+		}
 	}
 	if !seenWorker {
 		t.Fatal("delivered redirect calls missing worker grant cells")
@@ -244,79 +325,153 @@ func TestDatabaseRedirectCallsExecute(t *testing.T) {
 			t.Fatalf("delivered redirect calls missing (save=%t, writable=%t) quadrant; got %v", q[0], q[1], quadrants)
 		}
 	}
+	if saveOnlyCell == nil || writeOnlyCell == nil {
+		t.Fatalf("matrix missing real writable-agent cells for independent save/SQL proofs: saveOnly=%v writeOnly=%v", saveOnlyCell != nil, writeOnlyCell != nil)
+	}
 
 	h := newRedirectExecHarness(t, stock.Catalog)
-	t.Logf("%d redirect cells (%d no-call) map to %d distinct executions", sum.DatabaseRedirectCells, sum.DatabaseRedirectNoCalls, len(execs))
+	t.Logf("%d redirect cells (%d no-call) map to %d distinct frozen-authority executions", sum.DatabaseRedirectCells, sum.DatabaseRedirectNoCalls, len(execs))
 	for _, e := range execs {
-		if err := h.execute(t, e); err != nil {
+		if err := h.execute(t, e, sum.DatabaseRedirectSpecs[e]); err != nil {
 			t.Fatalf("delivered call %+v (from %d cells) failed execution: %v", e, sum.DatabaseRedirectCalls[e], err)
 		}
 	}
+	verifyIndependentSaveAndSQLWrite(t, h, *saveOnlyCell, sum.DatabaseRedirectSpecs[*saveOnlyCell], *writeOnlyCell, sum.DatabaseRedirectSpecs[*writeOnlyCell])
+}
 
-	// Independent Save vs SQL write authority in the real staged runtime:
-	// 1. Read-only DB with ordinary output save (Save=true, Writable=false):
-	//    redirecting query output to a workspace file succeeds; SQL write is refused.
-	saveOnly := DatabaseRedirectExecution{ProfileID: "implement", Mode: string(api.SessionModeAgent), Tool: "command", Command: `sqlite3 -readonly "$db/visible.db" .tables > saved.txt`, VisibleCount: 1, Save: true, Writable: false}
-	if err := h.execute(t, saveOnly); err != nil {
-		t.Fatalf("save-only redirect on read-only DB failed: %v", err)
-	}
+func verifyIndependentSaveAndSQLWrite(t *testing.T, h *redirectExecHarness, saveOnly DatabaseRedirectExecution, saveSpec DatabaseRedirectSpec, writeOnly DatabaseRedirectExecution, writeSpec DatabaseRedirectSpec) {
+	t.Helper()
+	// 1. Real matrix cell with Save=true, Writable=false: ordinary > redirect writes saved.txt;
+	//    SQL write fails with typed COMMAND_DATABASE_STOPPED and leaves no table.
+	saveCmd := saveOnly
+	saveCmd.Command = `sqlite3 -readonly "$db/visible.db" .tables > saved.txt`
+	saveCmd.ArgsJSON = ""
+	contractcheck.FailErr(t, "save-only redirect on read-only DB", h.execute(t, saveCmd, saveSpec))
 	savedBytes, err := os.ReadFile(filepath.Join(h.fixture.Dir, "saved.txt"))
 	if err != nil || len(savedBytes) == 0 {
 		t.Fatalf("save-only redirect did not write saved.txt: len=%d err=%v", len(savedBytes), err)
 	}
 	sqlWriteOnRO := saveOnly
-	sqlWriteOnRO.Command = `sqlite3 "$db/visible.db" "CREATE TABLE t(x INT)"`
-	if err := h.execute(t, sqlWriteOnRO); err == nil {
-		t.Fatal("SQL write succeeded on read-only database")
+	sqlWriteOnRO.Command = `sqlite3 "$db/visible.db" "CREATE TABLE ro_blocked(x INT)"`
+	sqlWriteOnRO.ArgsJSON = ""
+	raw, err := h.invokeRaw(t, sqlWriteOnRO, saveSpec)
+	assertCommandTypedStop(t, raw, err, "COMMAND_DATABASE_STOPPED")
+	checkRO := saveOnly
+	checkRO.Command = `sqlite3 -readonly "$db/visible.db" "SELECT name FROM sqlite_master WHERE type='table' AND name='ro_blocked'"`
+	checkRO.ArgsJSON = ""
+	checkRaw, checkErr := h.invokeRaw(t, checkRO, saveSpec)
+	contractcheck.FailErr(t, "verify no table created on read-only DB", checkErr)
+	var roOut command.ProgramOutcome
+	contractcheck.FailErr(t, "decode ro check", json.Unmarshal([]byte(checkRaw), &roOut))
+	if strings.TrimSpace(roOut.Stdout) != "" {
+		t.Fatalf("denied SQL write left table on read-only DB: %q", roOut.Stdout)
 	}
 
-	// 2. Writable DB without ordinary output save (Save=false, Writable=true):
-	//    SQL write succeeds under a profile that denies ordinary file writes, while > redirect is refused.
-	profiles, err := sandbox.LoadToolProfiles()
-	contractcheck.FailErr(t, "load profiles", err)
-	profiles = append(profiles, sandbox.ToolProfile{
-		ID:             "sql_write_no_file_save",
-		Tools:          map[string]bool{"command": true},
-		DenyTools:      []string{"write"},
-		CommandEffects: toolcontract.AllCommandEffects(),
-	})
-	h.runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
-	t.Cleanup(func() { h.runtime.Boundary.SetProfileSource(nil) })
-
-	sqlWriteOnly := DatabaseRedirectExecution{ProfileID: "sql_write_no_file_save", Mode: string(api.SessionModeAgent), Tool: "command", Command: `sqlite3 "$db/visible.db" "CREATE TABLE t(x INT)"`, VisibleCount: 1, Save: false, Writable: true}
-	if err := h.execute(t, sqlWriteOnly); err != nil {
-		t.Fatalf("SQL write without file-save failed on writable DB: %v", err)
-	}
-	fileSaveDenied := sqlWriteOnly
+	// 2. Real matrix cell with Save=false, Writable=true: SQL write creates rw_ok;
+	//    ordinary > redirect fails with typed denial and creates no blocked.txt.
+	sqlWriteOK := writeOnly
+	sqlWriteOK.Command = `sqlite3 "$db/visible.db" "CREATE TABLE rw_ok(x INT)"`
+	sqlWriteOK.ArgsJSON = ""
+	contractcheck.FailErr(t, "SQL write without file-save on writable DB", h.execute(t, sqlWriteOK, writeSpec))
+	fileSaveDenied := writeOnly
 	fileSaveDenied.Command = `sqlite3 -readonly "$db/visible.db" .tables > blocked.txt`
-	if err := h.execute(t, fileSaveDenied); err == nil {
-		t.Fatal("ordinary > redirect succeeded when write owner was denied")
+	fileSaveDenied.ArgsJSON = ""
+	raw, err = h.invokeRaw(t, fileSaveDenied, writeSpec)
+	assertCommandTypedStop(t, raw, err, "COMMAND_OPERATION_NOT_ALLOWED", "TOOL_PROFILE_DENIED")
+	if _, statErr := os.Stat(filepath.Join(h.fixture.Dir, "blocked.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("denied > redirect created blocked.txt: err=%v", statErr)
 	}
 }
 
 // A syntactically admitted redirect call targeting an unavailable database
-// must fail execution rather than silently passing.
+// must fail with typed COMMAND_DATABASE_NAME_UNKNOWN.
 func TestDatabaseRedirectUnavailableTargetFailsExecution(t *testing.T) {
-	stock, err := LoadStock(t.Context())
+	ctx := t.Context()
+	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
+	sum, err := RunCartesianMatrix(ctx, stock)
+	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+
+	var base DatabaseRedirectExecution
+	var spec DatabaseRedirectSpec
+	found := false
+	for e, s := range sum.DatabaseRedirectSpecs {
+		if e.Tool == "command" && !e.AfterLoad && e.VisibleCount == 1 {
+			base, spec, found = e, s, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("no baseline command redirect cell found in matrix")
+	}
 	h := newRedirectExecHarness(t, stock.Catalog)
 	for _, tc := range []struct {
-		name string
-		exec DatabaseRedirectExecution
+		name         string
+		command      string
+		visibleCount int
 	}{
-		{
-			name: "missing-name",
-			exec: DatabaseRedirectExecution{ProfileID: "implement", Mode: string(api.SessionModeAgent), Tool: "command", Command: `sqlite3 -readonly "$db/missing.db" .tables`, VisibleCount: 1},
-		},
-		{
-			name: "zero-visible-databases",
-			exec: DatabaseRedirectExecution{ProfileID: "implement", Mode: string(api.SessionModeAgent), Tool: "command", Command: `sqlite3 -readonly "$db/visible.db" .tables`, VisibleCount: 0},
-		},
+		{"missing-name", `sqlite3 -readonly "$db/missing.db" .tables`, 1},
+		{"zero-visible-databases", `sqlite3 -readonly "$db/visible.db" .tables`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := h.execute(t, tc.exec); err == nil {
-				t.Fatalf("%s: syntactically admitted call with unavailable target unexpectedly succeeded", tc.name)
-			}
+			probe := base
+			probe.Command, probe.ArgsJSON, probe.VisibleCount = tc.command, "", tc.visibleCount
+			raw, err := h.invokeRaw(t, probe, spec)
+			assertCommandTypedStop(t, raw, err, projectpaths.DatabaseNameUnknownCode)
 		})
+	}
+}
+
+// A delivered call that gains a tool or deferred capability absent from the
+// cell's original frozen authority must fail execution.
+func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
+	ctx := t.Context()
+	stock, err := LoadStock(ctx)
+	contractcheck.FailErr(t, "LoadStock failed", err)
+	sum, err := RunCartesianMatrix(ctx, stock)
+	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	h := newRedirectExecHarness(t, stock.Catalog)
+
+	var loaderCell DatabaseRedirectExecution
+	var loaderSpec DatabaseRedirectSpec
+	var missingNeed string
+	for e, s := range sum.DatabaseRedirectSpecs {
+		if e.Tool != toolreach.LoaderTool {
+			continue
+		}
+		for _, cand := range []string{"web_search", "fetch_url", "python", "task", "write"} {
+			if !s.Auth.Plan.Deferred(cand) && !slices.Contains(s.Auth.Offered, cand) {
+				loaderCell, loaderSpec, missingNeed = e, s, cand
+				break
+			}
+		}
+		if missingNeed != "" {
+			break
+		}
+	}
+	if missingNeed == "" {
+		t.Fatal("no loader cell with an undeferred capability found in matrix")
+	}
+	escalatedLoad := loaderCell
+	escalatedLoad.Need, escalatedLoad.ArgsJSON = missingNeed, ""
+	raw, err := h.invokeRaw(t, escalatedLoad, loaderSpec)
+	assertCommandTypedStop(t, raw, err, "TOOL_REQUEST_UNMATCHED")
+
+	var noPyCell DatabaseRedirectExecution
+	var noPySpec DatabaseRedirectSpec
+	var foundNoPy bool
+	for e, s := range sum.DatabaseRedirectSpecs {
+		if !slices.Contains(s.Auth.Offered, "python") && !s.Auth.Plan.Deferred("python") {
+			noPyCell, noPySpec, foundNoPy = e, s, true
+			break
+		}
+	}
+	if !foundNoPy {
+		t.Fatal("no cell without python authority found in matrix")
+	}
+	escalatedTool := noPyCell
+	escalatedTool.Tool, escalatedTool.Module, escalatedTool.ArgsJSON, escalatedTool.AfterLoad = "python", "portablepython.help", `{"module":"portablepython.help","args":["sqlite3"]}`, false
+	if err := h.execute(t, escalatedTool, noPySpec); err == nil || !strings.Contains(err.Error(), "not offered in frozen cell authority") {
+		t.Fatalf("unoffered tool python: want frozen-authority refusal, got %v", err)
 	}
 }

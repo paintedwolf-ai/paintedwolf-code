@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
@@ -36,28 +38,47 @@ func databaseRedirects() []databaseRedirect {
 var databaseVisibleCounts = []int{0, 1, toolrejection.DatabaseVisibleCap, toolrejection.DatabaseVisibleCap + 3}
 
 // DatabaseRedirectExecution is one distinct delivered redirect call paired with
-// its staged authority, binding, and destination state.
+// its frozen authority equivalence key, binding, and destination state.
 type DatabaseRedirectExecution struct {
-	Role         string
-	ProfileID    string
-	SurfaceID    string
-	Mode         string
-	Tool         string
-	Command      string
-	Module       string
-	Need         string
-	ArgsJSON     string
-	VisibleCount int
-	Save         bool
-	Writable     bool
-	Python       bool
+	Role                 string
+	ProfileID            string
+	SurfaceID            string
+	Mode                 string
+	Posture              string
+	CoordinatingReadOnly bool
+	AuthDigest           string
+	Tool                 string
+	Command              string
+	Module               string
+	Need                 string
+	ArgsJSON             string
+	AfterLoad            bool
+	LoadedTool           string
+	VisibleCount         int
+	Save                 bool
+	Writable             bool
+	Python               bool
 }
 
-func (sum *CartesianSummary) addDatabaseRedirectCall(exec DatabaseRedirectExecution, n int) {
+// DatabaseRedirectSpec carries the frozen recipient authority and session state
+// for a DatabaseRedirectExecution key so execution never substitutes a wider
+// synthetic reach or plan.
+type DatabaseRedirectSpec struct {
+	Auth                 hoststate.TurnAuthority
+	Mode                 api.SessionMode
+	Posture              api.SessionPosture
+	CoordinatingReadOnly bool
+}
+
+func (sum *CartesianSummary) addDatabaseRedirectCall(exec DatabaseRedirectExecution, spec DatabaseRedirectSpec, n int) {
 	if sum.DatabaseRedirectCalls == nil {
 		sum.DatabaseRedirectCalls = map[DatabaseRedirectExecution]int{}
+		sum.DatabaseRedirectSpecs = map[DatabaseRedirectExecution]DatabaseRedirectSpec{}
 	}
 	sum.DatabaseRedirectCalls[exec] += n
+	if _, exists := sum.DatabaseRedirectSpecs[exec]; !exists {
+		sum.DatabaseRedirectSpecs[exec] = spec
+	}
 }
 
 // runDatabaseRedirects renders every attempted operation for every
@@ -132,6 +153,13 @@ func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harn
 	if len(obs.NextCalls) == 0 {
 		sum.DatabaseRedirectNoCalls++
 	} else {
+		spec := DatabaseRedirectSpec{
+			Auth:                 cell.Auth,
+			Mode:                 cell.Mode,
+			Posture:              cell.Posture,
+			CoordinatingReadOnly: cell.CoordinatingReadOnly,
+		}
+		loadedTools := map[string]bool{}
 		for _, call := range obs.NextCalls {
 			cmd, _ := call.Args["command"].(string)
 			mod, _ := call.Args["module"].(string)
@@ -140,21 +168,34 @@ func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harn
 			if err != nil {
 				return fmt.Errorf("%s: marshal call args: %w", label, err)
 			}
+			afterLoad := loadedTools[call.Tool]
+			loadedTool := ""
+			if afterLoad {
+				loadedTool = call.Tool
+			}
 			sum.addDatabaseRedirectCall(DatabaseRedirectExecution{
-				Role:         cell.Role,
-				ProfileID:    cell.ProfileID,
-				SurfaceID:    cell.SurfaceID,
-				Mode:         string(cell.Mode),
-				Tool:         call.Tool,
-				Command:      cmd,
-				Module:       mod,
-				Need:         need,
-				ArgsJSON:     string(rawArgs),
-				VisibleCount: visibleCount,
-				Save:         facts.Save,
-				Writable:     facts.Writable,
-				Python:       facts.Python,
-			}, 1)
+				Role:                 cell.Role,
+				ProfileID:            cell.ProfileID,
+				SurfaceID:            cell.SurfaceID,
+				Mode:                 string(cell.Mode),
+				Posture:              string(cell.Posture),
+				CoordinatingReadOnly: cell.CoordinatingReadOnly,
+				AuthDigest:           cell.Auth.Digest,
+				Tool:                 call.Tool,
+				Command:              cmd,
+				Module:               mod,
+				Need:                 need,
+				ArgsJSON:             string(rawArgs),
+				AfterLoad:            afterLoad,
+				LoadedTool:           loadedTool,
+				VisibleCount:         visibleCount,
+				Save:                 facts.Save,
+				Writable:             facts.Writable,
+				Python:               facts.Python,
+			}, spec, 1)
+			if call.Tool == toolreach.LoaderTool && need != "" {
+				loadedTools[need] = true
+			}
 		}
 	}
 	sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)

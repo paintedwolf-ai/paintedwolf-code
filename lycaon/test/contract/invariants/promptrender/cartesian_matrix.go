@@ -39,12 +39,14 @@ type CartesianSummary struct {
 	// temporary-storage claim.
 	TemporaryStorageClaims map[TemporaryStorageClaim]int
 	// DatabaseRedirectCells and DatabaseRedirectNoCalls count every database
-	// redirect cell rendered across the matrix; DatabaseRedirectCalls maps
-	// every delivered call + staged authority/binding/destination state to its
-	// cell count so every delivered call is executed.
+	// redirect cell rendered across the matrix; DatabaseRedirectCalls and
+	// DatabaseRedirectSpecs map every delivered call + frozen authority/binding/
+	// destination state to its cell count and actual TurnAuthority so every
+	// delivered call executes under its own frozen rights.
 	DatabaseRedirectCells   int
 	DatabaseRedirectNoCalls int
 	DatabaseRedirectCalls   map[DatabaseRedirectExecution]int
+	DatabaseRedirectSpecs   map[DatabaseRedirectExecution]DatabaseRedirectSpec
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -96,7 +98,7 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.DatabaseRedirectCells += part.DatabaseRedirectCells
 	sum.DatabaseRedirectNoCalls += part.DatabaseRedirectNoCalls
 	for exec, n := range part.DatabaseRedirectCalls {
-		sum.addDatabaseRedirectCall(exec, n)
+		sum.addDatabaseRedirectCall(exec, part.DatabaseRedirectSpecs[exec], n)
 	}
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
