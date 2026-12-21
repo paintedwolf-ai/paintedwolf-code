@@ -32,6 +32,24 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
+func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin) {
+	relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
+	if !ok {
+		return
+	}
+	rel, ok := recordrelations.Lookup(relName)
+	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+		return
+	}
+	out.AddEmittedRecordPin(tools.EmittedRecordPin{
+		SourceID:     pin.SourceID,
+		Relation:     relName,
+		EvidenceKind: string(rel.Evidence.Kind),
+		RecordID:     id,
+		DirectQuery:  shell.DirectRecordQuery(rel),
+	})
+}
+
 func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		spec, ok, err := commandprogram.ResolveCommand(args)
@@ -123,24 +141,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				output := &databaseOutput{
-					sink: streams.Output,
-					onRecordPin: func(pin toolcontract.SourcePin) {
-						relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
-						if !ok {
-							return
-						}
-						rel, ok := recordrelations.Lookup(relName)
-						if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
-							return
-						}
-						tc.Effects.Out.AddEmittedRecordPin(tools.EmittedRecordPin{
-							SourceID:     pin.SourceID,
-							Relation:     relName,
-							EvidenceKind: string(rel.Evidence.Kind),
-							RecordID:     id,
-							DirectQuery:  shell.DirectRecordQuery(rel),
-						})
-					},
+					sink:        streams.Output,
+					onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin) },
 				}
 				identity := tc.Identity
 				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}
