@@ -19,15 +19,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func withFastReleaseRetry(t *testing.T) {
-	t.Helper()
-	prev := releaseRetryPolicy
-	releaseRetryPolicy = func() httpclient.RetryPolicy {
-		p := httpclient.DefaultDownloadRetry()
-		p.Sleep = func(context.Context, time.Duration) error { return nil }
-		return p
-	}
-	t.Cleanup(func() { releaseRetryPolicy = prev })
+func fastReleaseRetry() httpclient.RetryPolicy {
+	p := httpclient.DefaultDownloadRetry()
+	p.Sleep = func(context.Context, time.Duration) error { return nil }
+	return p
 }
 
 func TestReleaseClientDefaultsToHTTPClientDownload(t *testing.T) {
@@ -44,12 +39,13 @@ func TestReleaseClientDefaultsToHTTPClientDownload(t *testing.T) {
 }
 
 func TestStoreReleaseArchiveRetriesTransientAndFailsFastOnTerminal(t *testing.T) {
-	withFastReleaseRetry(t)
+	t.Parallel()
 	raw := []byte("release-archive-payload-bytes")
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
 
 	t.Run("recovers from 503, 429, and short read", func(t *testing.T) {
+		t.Parallel()
 		var calls atomic.Int32
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			switch calls.Add(1) {
@@ -69,7 +65,7 @@ func TestStoreReleaseArchiveRetriesTransientAndFailsFastOnTerminal(t *testing.T)
 
 		root := t.TempDir()
 		pin := &ReleaseArtifact{URL: srv.URL + "/opengrep.tar.gz", SHA256: digest, Bytes: int64(len(raw))}
-		testutil.FailErr(t, "storeReleaseArchive recovery", storeReleaseArchive(t.Context(), root, pin, ReleaseFetchOptions{Client: srv.Client()}))
+		testutil.FailErr(t, "storeReleaseArchive recovery", storeReleaseArchiveWithPolicy(t.Context(), root, pin, ReleaseFetchOptions{Client: srv.Client()}, fastReleaseRetry()))
 		if calls.Load() != 4 {
 			t.Fatalf("calls = %d, want 4", calls.Load())
 		}
@@ -81,8 +77,10 @@ func TestStoreReleaseArchiveRetriesTransientAndFailsFastOnTerminal(t *testing.T)
 	})
 
 	t.Run("fails fast on 404, sha256 mismatch, oversized, and canceled", func(t *testing.T) {
+		t.Parallel()
 		for _, mode := range []string{"404", "sha256", "oversized", "canceled"} {
 			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
 				var calls atomic.Int32
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -104,7 +102,7 @@ func TestStoreReleaseArchiveRetriesTransientAndFailsFastOnTerminal(t *testing.T)
 
 				root := t.TempDir()
 				pin := &ReleaseArtifact{URL: srv.URL + "/opengrep.tar.gz", SHA256: digest, Bytes: int64(len(raw))}
-				err := storeReleaseArchive(ctx, root, pin, ReleaseFetchOptions{Client: srv.Client()})
+				err := storeReleaseArchiveWithPolicy(ctx, root, pin, ReleaseFetchOptions{Client: srv.Client()}, fastReleaseRetry())
 				if err == nil {
 					t.Fatalf("mode %s unexpectedly succeeded", mode)
 				}
@@ -129,7 +127,7 @@ func TestStoreReleaseArchiveRetriesTransientAndFailsFastOnTerminal(t *testing.T)
 }
 
 func TestReadAttestedDescriptorRetriesTransientFailures(t *testing.T) {
-	withFastReleaseRetry(t)
+	t.Parallel()
 	const body = `{"version":"1.0.0"}`
 	var calls atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -145,10 +143,10 @@ func TestReadAttestedDescriptorRetriesTransientFailures(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := readAttestedDescriptor(t.Context(), AttestedReleaseSelection{
+	got, err := readAttestedDescriptorWithPolicy(t.Context(), AttestedReleaseSelection{
 		Descriptor: srv.URL + "/release.json",
 		Fetch:      ReleaseFetchOptions{Client: srv.Client()},
-	})
+	}, fastReleaseRetry())
 	testutil.FailErr(t, "readAttestedDescriptor recovery", err)
 	if string(got) != body || calls.Load() != 3 {
 		t.Fatalf("got=%q calls=%d, want %q after 3 calls", got, calls.Load(), body)

@@ -19,8 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func setupBialyDownloadTest(t *testing.T, srv *httptest.Server) (Model, ModelFile, []byte) {
-	t.Helper()
+func bialyDownloadFixture() (Model, ModelFile, []byte, httpclient.RetryPolicy) {
 	payload := []byte("bialy-checkpoint-weights-0123456789")
 	sum := sha256.Sum256(payload)
 	model := Model{ID: "org/model", Revision: "rev1"}
@@ -29,23 +28,9 @@ func setupBialyDownloadTest(t *testing.T, srv *httptest.Server) (Model, ModelFil
 		Size:   int64(len(payload)),
 		SHA256: hex.EncodeToString(sum[:]),
 	}
-
-	prevEndpoint := modelEndpoint
-	prevClient := modelDownloadClient
-	prevRetry := modelDownloadRetry
-	modelEndpoint = srv.URL
-	modelDownloadClient = srv.Client
-	modelDownloadRetry = func() httpclient.RetryPolicy {
-		p := httpclient.DefaultDownloadRetry()
-		p.Sleep = func(context.Context, time.Duration) error { return nil }
-		return p
-	}
-	t.Cleanup(func() {
-		modelEndpoint = prevEndpoint
-		modelDownloadClient = prevClient
-		modelDownloadRetry = prevRetry
-	})
-	return model, file, payload
+	policy := httpclient.DefaultDownloadRetry()
+	policy.Sleep = func(context.Context, time.Duration) error { return nil }
+	return model, file, payload, policy
 }
 
 func assertNoPartialFiles(t *testing.T, dir string) {
@@ -58,8 +43,9 @@ func assertNoPartialFiles(t *testing.T, dir string) {
 }
 
 func TestFetchFileRecoversFromTransientFailures(t *testing.T) {
+	t.Parallel()
+	model, file, payload, policy := bialyDownloadFixture()
 	var calls atomic.Int32
-	var payload []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		switch calls.Add(1) {
 		case 1:
@@ -76,12 +62,10 @@ func TestFetchFileRecoversFromTransientFailures(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	model, file, data := setupBialyDownloadTest(t, srv)
-	payload = data
 	dir := t.TempDir()
 	target := filepath.Join(dir, file.Path)
 
-	testutil.FailErr(t, "fetchFile recovery", fetchFile(t.Context(), model, file, target, nil))
+	testutil.FailErr(t, "fetchFile recovery", fetchFileWith(t.Context(), srv.Client(), srv.URL, policy, model, file, target, nil))
 	if calls.Load() != 4 {
 		t.Fatalf("calls = %d, want 4", calls.Load())
 	}
@@ -94,10 +78,12 @@ func TestFetchFileRecoversFromTransientFailures(t *testing.T) {
 }
 
 func TestFetchFileFailsFastOnTerminalErrorsWithoutLeakingTempFiles(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"404", "oversized", "sha256", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			model, file, payload, policy := bialyDownloadFixture()
 			var calls atomic.Int32
-			var payload []byte
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if mode == "canceled" {
@@ -116,12 +102,10 @@ func TestFetchFileFailsFastOnTerminalErrorsWithoutLeakingTempFiles(t *testing.T)
 			}))
 			defer srv.Close()
 
-			model, file, data := setupBialyDownloadTest(t, srv)
-			payload = data
 			dir := t.TempDir()
 			target := filepath.Join(dir, file.Path)
 
-			err := fetchFile(ctx, model, file, target, nil)
+			err := fetchFileWith(ctx, srv.Client(), srv.URL, policy, model, file, target, nil)
 			if err == nil {
 				t.Fatalf("mode %s unexpectedly succeeded", mode)
 			}

@@ -122,6 +122,10 @@ func EnsureBinary(ctx context.Context, opts ResolveOptions) (ResolvedBrowser, er
 }
 
 func ensureManaged(ctx context.Context, cacheDir string) (string, error) {
+	return ensureManagedWithPolicy(ctx, cacheDir, httpclient.DefaultDownloadRetry())
+}
+
+func ensureManagedWithPolicy(ctx context.Context, cacheDir string, policy httpclient.RetryPolicy) (string, error) {
 	ensureMu.Lock()
 	defer ensureMu.Unlock()
 
@@ -151,7 +155,7 @@ func ensureManaged(ctx context.Context, cacheDir string) (string, error) {
 	zipPath := tmpZip.Name()
 	defer func() { _ = os.Remove(zipPath) }()
 
-	if err := downloadArchive(ctx, url, tmpZip); err != nil {
+	if err := downloadArchiveWithPolicy(ctx, url, tmpZip, policy); err != nil {
 		_ = tmpZip.Close()
 		return "", err
 	}
@@ -248,14 +252,15 @@ func verifyPinnedArchive(zipPath, plat string) error {
 // downloadAttempts bounds retries of a failed or stalled archive transfer.
 const downloadAttempts = httpclient.DefaultDownloadMaxAttempts
 
-// downloadRetryPolicy is replaceable in tests for deterministic zero-delay backoff.
-var downloadRetryPolicy = httpclient.DefaultDownloadRetry
-
 // downloadArchive retries transient transfer failures, each attempt from an empty file.
 func downloadArchive(ctx context.Context, url string, file *os.File) error {
+	return downloadArchiveWithPolicy(ctx, url, file, httpclient.DefaultDownloadRetry())
+}
+
+func downloadArchiveWithPolicy(ctx context.Context, url string, file *os.File, policy httpclient.RetryPolicy) error {
 	var failures []string
 	var unresolvedErr error
-	err := httpclient.DoRetry(ctx, downloadRetryPolicy(), func(attempt int) error {
+	err := httpclient.DoRetry(ctx, policy, func(attempt int) error {
 		if err := rewind(file); err != nil {
 			return err
 		}

@@ -14,8 +14,6 @@ import (
 
 const maxReleaseManifestBytes = 2 << 20
 
-var releaseRetryPolicy = httpclient.DefaultDownloadRetry
-
 func releaseClient(client *http.Client) *http.Client {
 	var selected http.Client
 	if client != nil {
@@ -93,6 +91,10 @@ func (r *releaseContextReader) Read(data []byte) (int, error) {
 }
 
 func storeReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifact, options ReleaseFetchOptions) error {
+	return storeReleaseArchiveWithPolicy(ctx, root, pin, options, httpclient.DefaultDownloadRetry())
+}
+
+func storeReleaseArchiveWithPolicy(ctx context.Context, root string, pin *ReleaseArtifact, options ReleaseFetchOptions, policy httpclient.RetryPolicy) error {
 	if options.Archive != "" {
 		file, err := openReleaseFile(options.Archive)
 		if err != nil {
@@ -104,7 +106,7 @@ func storeReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifact,
 	if options.Offline {
 		return fmt.Errorf("pinned opengrep release is unavailable in offline cache")
 	}
-	return httpclient.DoRetry(ctx, releaseRetryPolicy(), func(int) error {
+	return httpclient.DoRetry(ctx, policy, func(int) error {
 		response, err := openReleaseURL(ctx, pin.URL, options.Client)
 		if err != nil {
 			return err

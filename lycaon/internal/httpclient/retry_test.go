@@ -89,6 +89,7 @@ func TestIsTransientDownloadError(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if got := IsTransientDownloadError(tc.err); got != tc.want {
 				t.Fatalf("IsTransientDownloadError(%v) = %v, want %v", tc.err, got, tc.want)
 			}
@@ -164,6 +165,7 @@ func TestDoRetryRetryAfterHonoredOrStopsImmediately(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	t.Run("honors Retry-After within budget", func(t *testing.T) {
+		t.Parallel()
 		var sleeps []time.Duration
 		policy := RetryPolicy{
 			MaxAttempts:   4,
@@ -189,6 +191,7 @@ func TestDoRetryRetryAfterHonoredOrStopsImmediately(t *testing.T) {
 	})
 
 	t.Run("stops immediately when Retry-After exceeds remaining deadline", func(t *testing.T) {
+		t.Parallel()
 		clockNow := time.Now().Add(time.Hour)
 		ctx, cancel := context.WithDeadline(t.Context(), clockNow.Add(5*time.Second))
 		defer cancel()
@@ -214,6 +217,7 @@ func TestDoRetryRetryAfterHonoredOrStopsImmediately(t *testing.T) {
 	})
 
 	t.Run("stops immediately when Retry-After exceeds cap", func(t *testing.T) {
+		t.Parallel()
 		var slept bool
 		policy := RetryPolicy{
 			MaxAttempts:   4,
@@ -235,6 +239,7 @@ func TestDoRetryRetryAfterHonoredOrStopsImmediately(t *testing.T) {
 	})
 
 	t.Run("stops immediately when Retry-After overflows int64 duration", func(t *testing.T) {
+		t.Parallel()
 		var slept bool
 		policy := RetryPolicy{
 			MaxAttempts:   4,
@@ -287,15 +292,9 @@ func TestDoRetryHonorsContextCancellationDuringBackoff(t *testing.T) {
 
 func TestGetFeedRetriesTransientFailuresAndFailsFastOnTerminal(t *testing.T) {
 	t.Parallel()
-	fastRetry := &RetryPolicy{
-		MaxAttempts: 4,
-		BaseDelay:   time.Millisecond,
-		MaxDelay:    time.Millisecond,
-		Jitter:      func(d time.Duration) time.Duration { return 0 },
-		Sleep:       func(context.Context, time.Duration) error { return nil },
-	}
 
 	t.Run("recovers from 503, 429, and short read", func(t *testing.T) {
+		t.Parallel()
 		const payload = `{"models":[]}`
 		var calls atomic.Int32
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -321,7 +320,13 @@ func TestGetFeedRetriesTransientFailuresAndFailsFastOnTerminal(t *testing.T) {
 			transport: func(*url.URL, []netip.Addr) feedTransport {
 				return srv.Client().Transport.(*http.Transport)
 			},
-			retry: fastRetry,
+			retry: &RetryPolicy{
+				MaxAttempts: 4,
+				BaseDelay:   time.Millisecond,
+				MaxDelay:    time.Millisecond,
+				Jitter:      func(time.Duration) time.Duration { return 0 },
+				Sleep:       func(context.Context, time.Duration) error { return nil },
+			},
 		}
 		opts := FeedOptions{Class: egressclass.ModelMetadataRefresh, Timeout: 5 * time.Second, MaxBytes: 1024, UserAgent: "test"}
 		body, err := getFeed(t.Context(), srv.URL+"/api.json", opts, network)
@@ -332,8 +337,10 @@ func TestGetFeedRetriesTransientFailuresAndFailsFastOnTerminal(t *testing.T) {
 	})
 
 	t.Run("fails fast on 404 and oversized", func(t *testing.T) {
+		t.Parallel()
 		for _, mode := range []string{"404", "oversized"} {
 			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
 				var calls atomic.Int32
 				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					calls.Add(1)
@@ -352,7 +359,13 @@ func TestGetFeedRetriesTransientFailuresAndFailsFastOnTerminal(t *testing.T) {
 					transport: func(*url.URL, []netip.Addr) feedTransport {
 						return srv.Client().Transport.(*http.Transport)
 					},
-					retry: fastRetry,
+					retry: &RetryPolicy{
+						MaxAttempts: 4,
+						BaseDelay:   time.Millisecond,
+						MaxDelay:    time.Millisecond,
+						Jitter:      func(time.Duration) time.Duration { return 0 },
+						Sleep:       func(context.Context, time.Duration) error { return nil },
+					},
 				}
 				opts := FeedOptions{Class: egressclass.PricingFeedRefresh, Timeout: 5 * time.Second, MaxBytes: 16, UserAgent: "test"}
 				_, err := getFeed(t.Context(), srv.URL+"/api.json", opts, network)

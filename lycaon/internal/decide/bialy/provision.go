@@ -97,19 +97,35 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-var (
-	modelEndpoint       = egressclass.DecideModelEndpoint
-	modelDownloadClient = func() *http.Client { return httpclient.Download(egressclass.DecideModelDownload) }
-	modelDownloadRetry  = httpclient.DefaultDownloadRetry
-)
-
 // fetchFile downloads one pinned file to a sibling temporary path, verifies
 // the digest, and renames it into place; a mismatch leaves nothing behind.
 func fetchFile(ctx context.Context, model Model, f ModelFile, target string, progress Progress) error {
+	return fetchFileWith(
+		ctx,
+		httpclient.Download(egressclass.DecideModelDownload),
+		egressclass.DecideModelEndpoint,
+		httpclient.DefaultDownloadRetry(),
+		model,
+		f,
+		target,
+		progress,
+	)
+}
+
+func fetchFileWith(
+	ctx context.Context,
+	client *http.Client,
+	endpoint string,
+	policy httpclient.RetryPolicy,
+	model Model,
+	f ModelFile,
+	target string,
+	progress Progress,
+) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // G301 — model cache under the device configuration
 		return err
 	}
-	url := fmt.Sprintf("%s/%s/resolve/%s/%s", modelEndpoint, model.ID, model.Revision, f.Path)
+	url := fmt.Sprintf("%s/%s/resolve/%s/%s", endpoint, model.ID, model.Revision, f.Path)
 	tmp, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".partial-*")
 	if err != nil {
 		return err
@@ -120,10 +136,9 @@ func fetchFile(ctx context.Context, model Model, f ModelFile, target string, pro
 		_ = os.Remove(tmpPath)
 	}()
 
-	client := modelDownloadClient()
 	var gotSHA string
 	var done int64
-	if err := httpclient.DoRetry(ctx, modelDownloadRetry(), func(int) error {
+	if err := httpclient.DoRetry(ctx, policy, func(int) error {
 		if err := tmp.Truncate(0); err != nil {
 			return err
 		}

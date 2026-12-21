@@ -109,10 +109,14 @@ func selectAttestedRelease(ctx context.Context, selection AttestedReleaseSelecti
 }
 
 func readAttestedDescriptor(ctx context.Context, selection AttestedReleaseSelection) ([]byte, error) {
+	return readAttestedDescriptorWithPolicy(ctx, selection, httpclient.DefaultDownloadRetry())
+}
+
+func readAttestedDescriptorWithPolicy(ctx context.Context, selection AttestedReleaseSelection, policy httpclient.RetryPolicy) ([]byte, error) {
 	var raw []byte
 	var err error
 	if strings.Contains(selection.Descriptor, "://") {
-		err = httpclient.DoRetry(ctx, releaseRetryPolicy(), func(int) error {
+		err = httpclient.DoRetry(ctx, policy, func(int) error {
 			response, openErr := openReleaseURL(ctx, selection.Descriptor, selection.Fetch.Client)
 			if openErr != nil {
 				return openErr
