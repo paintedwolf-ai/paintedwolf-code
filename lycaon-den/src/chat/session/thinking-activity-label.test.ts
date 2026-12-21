@@ -135,7 +135,7 @@ describe("thinking-activity-label", () => {
         expect(resolveThinkingActivityLabel({
           messages,
           activities: [{
-            activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+            activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "t",
             tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers,
           }],
         })).toBe(formatThinkingLabel(row.label));
@@ -332,6 +332,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "deciding",
             status: "active",
+            role: "coordinator",
+            seq: 1,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
           },
         ],
@@ -345,6 +348,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "deciding",
             status: "active",
+            role: "coordinator",
+            seq: 1,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
             decision_trigger: "future_trigger" as never,
           },
