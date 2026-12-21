@@ -611,3 +611,79 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 		t.Fatalf("appended tool row did not preserve owning call args: %+v", tr.ToolArgs)
 	}
 }
+
+func TestCardsAppendOnlyContractAcrossRealOutcomes(t *testing.T) {
+	ctx := t.Context()
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	const (
+		jobID   = "job-append-only-real"
+		childID = "child-append-only-real"
+	)
+	testdbseed.InsertWorkerJob(t, messages.DB(), jobID, childID)
+
+	enqueue := `{"job_id":"` + jobID + `","status":"enqueued"}`
+	dispatch := api.Message{
+		ID:      "dispatch-row",
+		Role:    api.MessageRoleTool,
+		Origin:  api.MessageOriginTool,
+		Content: enqueue,
+		ToolResult: &api.ToolResult{
+			Tool:     "task",
+			Content:  enqueue,
+			Dispatch: &api.WorkerDispatch{WorkerID: jobID, AgentType: "implementer"},
+		},
+	}
+	testutil.FailErr(t, "seed dispatch row", messages.Transcript.AppendMessages(ctx, parent.ID, dispatch))
+	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
+
+	mkSummary := func(status api.WorkerSummaryStatus, text string) *api.WorkerSummaryMeta {
+		env := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+			JobID:          jobID,
+			ChildSessionID: childID,
+			AgentType:      "implementer",
+			State:          string(status),
+			Summary:        text,
+		})
+		return &api.WorkerSummaryMeta{
+			WorkerID:       jobID,
+			ChildSessionID: childID,
+			AgentType:      "implementer",
+			Status:         status,
+			Envelope:       env,
+		}
+	}
+
+	// Unkeyed nonterminal outcome must be rejected without mutating the transcript.
+	if err := cards.Project(ctx, parent.ID, jobID, mkSummary(api.WorkerSummaryStatusHeld, "waiting")); err == nil {
+		t.Fatal("expected unkeyed nonterminal held summary to fail")
+	}
+
+	// Real lifecycle: held -> needs_decision -> complete -> duplicate terminal replay.
+	testutil.FailErr(t, "project held", cards.ProjectOccurrence(ctx, parent.ID, jobID, "held:1", mkSummary(api.WorkerSummaryStatusHeld, "waiting on approval")))
+	testutil.FailErr(t, "project needs_decision", cards.ProjectOccurrence(ctx, parent.ID, jobID, "decision:1", mkSummary(api.WorkerSummaryStatusNeedsDecision, "choose option")))
+	testutil.FailErr(t, "project complete", cards.Project(ctx, parent.ID, jobID, mkSummary(api.WorkerSummaryStatusComplete, "finished work")))
+	testutil.FailErr(t, "replay complete", cards.Project(ctx, parent.ID, jobID, mkSummary(api.WorkerSummaryStatusComplete, "finished work")))
+
+	rows, err := messages.Transcript.GetMessages(ctx, parent.ID)
+	testutil.FailErr(t, "read transcript", err)
+	if len(rows) != 4 {
+		t.Fatalf("got %d rows, want 1 immutable dispatch + 3 append-only outcome rows: %+v", len(rows), rows)
+	}
+	if rows[0].ID != "dispatch-row" || rows[0].Role != api.MessageRoleTool || rows[0].Content != enqueue || rows[0].WorkerSummary != nil {
+		t.Fatalf("dispatch row mutated: %+v", rows[0])
+	}
+	wantStatuses := []api.WorkerSummaryStatus{
+		api.WorkerSummaryStatusHeld,
+		api.WorkerSummaryStatusNeedsDecision,
+		api.WorkerSummaryStatusComplete,
+	}
+	for i, want := range wantStatuses {
+		row := rows[i+1]
+		if row.Role != api.MessageRoleUser || row.Origin != api.MessageOriginHost || row.Visibility != api.MessageVisibilityInternal ||
+			row.WorkerID != jobID || row.WorkerSummary == nil || row.WorkerSummary.Status != want {
+			t.Fatalf("outcome row %d = %+v want host user internal summary with status %s", i+1, row, want)
+		}
+	}
+}
