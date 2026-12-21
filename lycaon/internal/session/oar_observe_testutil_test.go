@@ -2,11 +2,9 @@ package session_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,11 +31,7 @@ type sessionTestPolicy struct {
 }
 
 var loadSessionTestPolicy = sync.OnceValues(func() (sessionTestPolicy, error) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		return sessionTestPolicy{}, fmt.Errorf("locate session test policy")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	root := testpath.ModuleRoot()
 	loader, err := oar.NewLoader(filepath.Join(filepath.Dir(root), "schemas"))
 	if err != nil {
 		return sessionTestPolicy{}, err
@@ -329,11 +324,7 @@ func TestWorkerEnvelopeStateLiteralsAreKnown(t *testing.T) {
 		known[s] = struct{}{}
 	}
 
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	lycaonRoot := filepath.Join(filepath.Dir(thisFile), "..", "..")
+	lycaonRoot := testpath.ModuleRoot()
 	scanDirs := []string{
 		filepath.Join(lycaonRoot, "internal", "session"),
 		filepath.Join(lycaonRoot, "internal", "worker"),
