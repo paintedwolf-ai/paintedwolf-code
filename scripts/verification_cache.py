@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from verification_lifecycle.cache_lock import cache_lock, cache_root
+from verification_lifecycle.cache_lock import cache_lock, cache_root, trim_history
 from verification_resources import EXCLUSIVE, Reservation
 
 GIB = 1024 ** 3
@@ -93,12 +93,17 @@ def cache_entries(root):
 
 
 def trim(root, budget, *, now=None, unused_seconds=None):
+    if os.name == "nt":
+        return {"cache": str(root), "skipped": "unsupported platform", "removed_entries": 0, "reclaimed_bytes": 0}
     if not root.is_dir():
         return measurement(root, 0, budget)
     with cache_lock(root, exclusive=True) as held:
+        now = time.time() if now is None else now
         if held is None:
-            return {"cache": str(root), "skipped": "cache busy", "removed_entries": 0, "reclaimed_bytes": 0}
-        return evict(root, budget, time.time() if now is None else now, unused_seconds)
+            return {"cache": str(root), "skipped": "cache busy", "removed_entries": 0, "reclaimed_bytes": 0,
+                    **trim_history(root, now, busy=True)}
+        result = evict(root, budget, now, unused_seconds)
+        return {**result, **trim_history(root, now, busy=False)}
 
 
 def evict(root, budget, now, unused_seconds):

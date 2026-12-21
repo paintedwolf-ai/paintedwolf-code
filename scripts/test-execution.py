@@ -438,7 +438,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
             from verification_cache import Maintenance
             Maintenance(queue, env).admitted()
         env.update(PW_TEST_EXECUTION_ROOT=str(queue.root), PW_TEST_EXECUTION_TICKET=lease.entry["ticket"])
-        readers = leases.enter_context(stage_cache(env, name))
+        readers = leases.enter_context(stage_cache(env, name, reservation.entry))
         # The child retains admission and its reservation if its supervisor is interrupted.
         fd = fcntl.fcntl(lease.file.fileno(), fcntl.F_DUPFD, 200) if os.name != "nt" else None
         if fd is not None:
@@ -576,7 +576,11 @@ def main():
         return 0
     if args.action == "status":
         from verification_batch import status_details
-        print(json.dumps(status_details(queue), indent=2))
+        from verification_cache import SCAN_INTERVAL
+        from verification_lifecycle.cache_lock import cache_advisories
+        status = status_details(queue)
+        status["advisories"].extend(cache_advisories(queue, SCAN_INTERVAL))
+        print(json.dumps(status, indent=2))
         return 0
     if args.action == "cancel":
         from verification_cancel import cancel

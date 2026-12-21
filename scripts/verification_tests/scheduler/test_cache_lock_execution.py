@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import verification_cache as cache
-from verification_lifecycle.cache_lock import cache_lock, stage_cache
+from verification_lifecycle.cache_lock import holder_pids, report_unavailable, stage_cache
 from verification_tests import support
 
 
@@ -40,6 +40,13 @@ class CacheReaderTests(support.BatchFixture):
         self.assertEqual(self.entry.read_bytes(), b"x" * 4096)
         self.release.touch()
         self.collect(process)
+        if args[0] != "test:exclusive":
+            stages, = (self.artifacts / "verification").glob("*/stages.json")
+            stage, = json.loads(stages.read_text())
+            wait = stage["cache_lock_wait"]
+            self.assertLessEqual(stage["started_at"], wait["started_at"])
+            self.assertLessEqual(wait["started_at"], wait["finished_at"])
+            self.assertLessEqual(wait["finished_at"], stage["finished_at"])
         subprocess.run(command, env=self.env, check=True)
         self.assertFalse(self.entry.exists())
 
@@ -64,25 +71,63 @@ class CacheReaderTests(support.BatchFixture):
         with stage_cache(self.env, "gocache:trim"):
             self.assertEqual(cache.trim(self.cache, cache.Budget(), unused_seconds=0)["removed_entries"], 1)
 
+    def test_status_reports_a_persistent_reader_until_the_next_successful_trim(self):
+        maintenance = cache.Maintenance(self.queue, self.env)
+        budget = maintenance.configuration()
+        cache.trim(self.cache, budget, now=100)
+
+        def advisories():
+            command = [sys.executable, str(support.SCRIPT), "status"]
+            status = json.loads(subprocess.check_output(command, env=self.env, text=True))
+            return [row for row in status["advisories"] if row["code"] == "go_cache_busy"]
+
+        with stage_cache(self.env, "go"):
+            for i in range(4):
+                result = cache.trim(self.cache, budget, now=200 + i * cache.SCAN_INTERVAL, unused_seconds=0)
+                maintenance.record(result, budget)
+                self.assertEqual(result["last_trim_at"], 100)
+                if i < 3:
+                    self.assertEqual(advisories(), [])
+            alert, = advisories()
+            self.assertEqual(alert["skipped_since"], 200)
+            self.assertEqual(alert["last_trim_at"], 100)
+            self.assertTrue(self.entry.exists())
+        cache.trim(self.cache, budget, now=500, unused_seconds=0)
+        self.assertFalse(self.entry.exists())
+        self.assertEqual(advisories(), [])
+
 
 class CacheSharingTests(support.GoFixture):
-    def test_windows_readers_share_and_a_busy_writer_skips(self):
-        api = Mock()
-        busy = PermissionError()
-        busy.winerror = 32
-        api.CreateFile.side_effect = [busy, 41, 42, busy, 43]
-        with patch.dict(sys.modules, _winapi=api), patch.object(os, "name", "nt"), patch("time.sleep"):
-            with cache_lock(self.root, exclusive=False), cache_lock(self.root, exclusive=False):
-                with cache_lock(self.root, exclusive=True) as acquired:
-                    self.assertIsNone(acquired)
-            with cache_lock(self.root, exclusive=True) as acquired:
-                self.assertIsNotNone(acquired)
-        self.assertEqual([call.args[2] for call in api.CreateFile.call_args_list], [1, 1, 1, 0, 0])
-        self.assertEqual([call.args[0] for call in api.CloseHandle.call_args_list], [42, 41, 43])
+    def test_unsupported_platform_never_evicts(self):
+        with patch.object(os, "name", "nt"), patch.object(cache, "evict") as evict:
+            with stage_cache(os.environ, "go") as readers:
+                self.assertEqual(readers, ())
+            result = cache.trim(self.root, cache.Budget(), unused_seconds=0)
+        self.assertEqual(result["skipped"], "unsupported platform")
+        evict.assert_not_called()
 
-    def test_no_go_installation_or_disabled_cache_creates_no_lease(self):
-        with patch.object(subprocess, "check_output", side_effect=FileNotFoundError):
-            with stage_cache({}, "frontend") as descriptors:
-                self.assertEqual(descriptors, ())
-        with stage_cache({"GOCACHE": "off"}, "frontend") as descriptors:
-            self.assertEqual(descriptors, ())
+    def test_go_resolution_errors_leave_a_non_go_stage_runnable_and_log_once(self):
+        failures = [FileNotFoundError(), subprocess.CalledProcessError(1, "go"), subprocess.TimeoutExpired("go", 30)]
+        report_unavailable.cache_clear()
+        self.addCleanup(report_unavailable.cache_clear)
+        with patch.object(subprocess, "check_output", side_effect=failures), patch("builtins.print") as report:
+            for _ in failures:
+                with stage_cache({}, "frontend") as readers:
+                    self.assertEqual(readers, ())
+            self.assertEqual(report.call_count, 1)
+        with stage_cache({"GOCACHE": "off"}, "frontend") as readers:
+            self.assertEqual(readers, ())
+
+    def test_holder_diagnostics_match_only_the_locks_device_and_inode(self):
+        path = self.root / "lock"
+        path.touch()
+        info = path.stat()
+        key = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+        locks = f"1: FLOCK ADVISORY READ 71 {key} 0 EOF\n2: FLOCK ADVISORY READ 22 {key}0 0 EOF"
+        with patch.object(Path, "read_text", return_value=locks):
+            self.assertEqual(holder_pids(path), [71])
+        with patch.object(Path, "read_text", side_effect=FileNotFoundError), patch.object(subprocess, "run") as run:
+            run.return_value.stdout = "34\n72\n34\n"
+            self.assertEqual(holder_pids(path), [34, 72])
+            run.side_effect = FileNotFoundError
+            self.assertEqual(holder_pids(path), [])

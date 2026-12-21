@@ -355,7 +355,7 @@ class Executor:
             if "floor" in reservation.entry:
                 env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
-            readers = files.enter_context(stage_cache(env, reservation.entry["name"]))
+            readers = files.enter_context(stage_cache(env, reservation.entry["name"], reservation.entry))
             descriptors = (*self.custody, reservation.file.fileno(), *readers)
             if os.name != "nt":
                 temp, temp_lease = files.enter_context(operation_temp("stage"))
@@ -678,6 +678,8 @@ class Executor:
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
             result["workers"] = job["reservation"].entry["admitted_workers"]
+            if "cache_lock_wait" in job["reservation"].entry:
+                result["cache_lock_wait"] = job["reservation"].entry["cache_lock_wait"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
