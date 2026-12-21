@@ -337,6 +337,7 @@ jobs:
       - name: Compile the unsigned application
         run: |
           mkdir -p "${RUNNER_TEMP}/prepared"
+          export NODE_OPTIONS="--max-old-space-size=4096 --require=$GITHUB_WORKSPACE/.github/scripts/frontend-build-memory.cjs"
           ./task den:bundle -- --phase compile --archive "${RUNNER_TEMP}/prepared/compiled.tar"
       - name: Bind the application to its source
         env:
