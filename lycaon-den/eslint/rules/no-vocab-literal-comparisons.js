@@ -99,6 +99,8 @@ type Alias6 = Alias5;
 type IndexedSecretOrigin = ManagedSecret["origin"];
 type IndexedCapabilityState = ProviderCapabilityEvidence["state"];
 type ThinkingAlias = ThinkingCapabilityState;
+type ExcludedWorkerStatus = Exclude<WorkerStatus, "complete" | "failed">;
+type ExtractedWorkerStatus = Extract<WorkerStatus, "pending" | "running">;
 type components = { schemas: { ThinkingCapabilityState: "unknown" | "supported" | "unsupported" } };
 declare const localSchemaState: components["schemas"]["ThinkingCapabilityState"];
 declare const wireSchemaState: WireComponents["schemas"]["ThinkingCapabilityState"];
@@ -116,6 +118,8 @@ declare const secretOrigin: IndexedSecretOrigin;
 declare const capabilityEvidence: ProviderCapabilityEvidence;
 declare const indexedCapabilityState: IndexedCapabilityState;
 declare const thinkingState: ThinkingAlias;
+declare const excludedStatus: ExcludedWorkerStatus;
+declare const extractedStatus: ExtractedWorkerStatus;
 declare function returnTaskMode(): TaskScopeMode;
 declare function returnCapabilityEvidenceState(): ProviderCapabilityEvidence["state"];
 `;
@@ -127,6 +131,9 @@ export const cases = [
   { code: 'if (deepAlias === "pending") {}', errors: 1 },
   { code: 'const s1 = status; const s2 = s1; const s3 = s2; const s4 = s3; const s5 = s4; const s6 = s5; if (s6 === "running") {}', errors: 1 },
   { code: 'if (status === "pending") {} else if (status === "running") {} else if (status === "complete") {}', errors: 3 },
+  { code: 'if (mode === "read") {} else if (mode === "write") {}', errors: 2, marker: "TaskScopeMode" },
+  { code: 'if (excludedStatus === "running") {}', errors: 1, marker: "WorkerStatus" },
+  { code: 'if (extractedStatus === "pending") {} else if (extractedStatus === "running") {}', errors: 2, marker: "WorkerStatus" },
   { code: 'if (access === "read" && mode === "write") {}', errors: 2 },
   { code: 'if (equalDomainObj.a === "read") {}', errors: 1, marker: "ApprovalPathAccess" },
   { code: 'if (equalDomainObj.b === "write") {}', errors: 1, marker: "TaskScopeMode" },

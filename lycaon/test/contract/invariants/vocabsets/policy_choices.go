@@ -1,37 +1,14 @@
 package vocabsets
 
-import (
-	"fmt"
-
-	"github.com/lycaon/lycaon/test/contract/invariants"
-)
+import "github.com/lycaon/lycaon/test/contract/invariants"
 
 func scannerChoices() []invariants.Exemption {
 	const gate = "lycaon/config/runtime/scanners/gates.yaml"
-	choices := []invariants.Exemption{
+	return []invariants.Exemption{
 		{Key: copyIdentity(gate, "/gates/proactive_categories", "sequence", "ScanCategory", []string{"secret", "security"}), Reason: "Proactive gate policy is configurable independently of an empty interactive request."},
 		{Key: copyIdentity(gate, "/gates/agent_budget/prioritize", "sequence", "ScanGuidanceSeverity", []string{"error", "warning"}), Reason: "The configured order determines which hints survive the budget, independently of the severity vocabulary."},
 		{Key: copyIdentity("lycaon/internal/conditions/scan_domain.go", "proactiveCategories", "slice", "ScanCategory", []string{"secret", "security"}), Reason: "The condition fallback applies only when the host has no proactive gate configuration."},
 	}
-	// Each shipped scanner advertises its own coverage. Moving a scanner or
-	// changing a category requires rechecking the corresponding catalog row.
-	const runtime = "lycaon/config/runtime/scanners/scanners.yaml"
-	const external = "lycaon/config/packs/painted-wolf/security/host/scanner-catalog.yaml"
-	for _, catalog := range []struct {
-		file  string
-		slots []string
-	}{
-		{runtime, []string{"sca", "secret", "sast"}},
-		{external, []string{"sca", "sca", "sca", "sast", "sast", "sast", "secret", "secret"}},
-	} {
-		for index, slot := range catalog.slots {
-			choices = append(choices, invariants.Exemption{
-				Key:    copyIdentity(catalog.file, fmt.Sprintf("/scanners/%d/categories", index), "sequence", "ScanCategory", []string{slot, "security"}),
-				Reason: "The primary slot and generic security tag are coverage claims for this scanner. The catalog validates its primary category.",
-			})
-		}
-	}
-	return choices
 }
 
 func formatterPriorities() []invariants.Exemption {
@@ -68,13 +45,6 @@ func independentConfiguration() []invariants.Exemption {
 	add(platform+"tools/native-operations.yaml", "/execution_capabilities/http_request", "ConsequenceCode", "This network operation declares the capabilities it can request. Consequence codes also describe unrelated decisions.", "direct_ip", "loopback_connect")
 	add(platform+"tools/native-operations.yaml", "/execution_capabilities/http_request", "ApprovalTargetKind", "This network operation declares execution capabilities independently of reviewed approval target kinds.", "direct_ip", "loopback_connect")
 	add(platform+"tools/schemas/complete_leg.yaml", "/schema/properties/findings/items/properties/severity/enum", "FindingLevel", "Only vulnerability claims carry a severity band. A scanner finding has a separate scale with critical and informational levels.", "low", "medium", "high")
-	for _, index := range []int{4, 5, 6, 23, 24, 25, 26, 30} {
-		efforts := []string{"low", "medium", "high"}
-		if index == 30 {
-			efforts = []string{"low", "high"}
-		}
-		add(platform+"host/providers.yaml", fmt.Sprintf("/model_thinking/%d/controls/efforts", index), "FindingLevel", "Each model advertises its supported reasoning settings independently of scanner findings.", efforts...)
-	}
 	add(platform+"host/coordinator-surfaces.yaml", "/workflow_compose/floor", "tool-names", "These are minimum tools for the compose turn. Adding a registered tool should not implicitly offer it.", "ask_user", "recall", "state_start", "workflow_catalog_summaries", "workflow_compose", "workflow_compose_from_template", "workflow_persist")
 	const persona = root + "security-survey/agents/prompts/_persona-contract.yaml"
 	add(persona, "/agents/security-reviewer/delta/process/0/variants/0/tools", "tool-names", "The security reviewer can consult an existing scan when the scan tools are available.", "scan_query", "scan_summary")
@@ -84,13 +54,5 @@ func independentConfiguration() []invariants.Exemption {
 	add(root+"implement/agents/prompts/_persona-contract.yaml", "/agents/implementer/delta/process/2/variants/0/tools", "ApprovalSecretSurface", "This persona variant gates on web tool availability, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"web-research/agents/prompts/_persona-contract.yaml", "/agents/web-researcher/delta/process/0/variants/0/tools", "ApprovalSecretSurface", "This persona variant gates on web tool availability, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"web-research/host/next-steps/WEB_SEARCH_DISABLED.yaml", "/mentions", "ApprovalSecretSurface", "This next-step guidance names web tools, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
-	const exclusions = "lycaon/config/runtime/model-role-exclusions.yaml"
-	for i, providers := range [][]string{
-		{"openai", "anthropic", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"},
-		{"openai", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"},
-		{"openai", "azure"}, {"gemini", "vertex-express", "vertex"},
-	} {
-		add(exclusions, fmt.Sprintf("/rules/%d/providers", i), "provider-kinds", "This interface exclusion is scoped to providers with catalog evidence. It must not automatically exclude every provider.", providers...)
-	}
 	return rows
 }

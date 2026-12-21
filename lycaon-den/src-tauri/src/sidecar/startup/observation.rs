@@ -1,6 +1,9 @@
 //! Public metadata from an actual validated failed startup, never the startup frame.
 
-use super::{validate_startup_record, StartupKind, StartupPhase, StartupRecord};
+use super::{
+    shell_contract, validate_startup_record, StartupFailureCodes, StartupKind, StartupPhase,
+    StartupRecord,
+};
 use crate::sidecar::logging::engine_failure_message;
 use crate::sidecar::SidecarStartError;
 use serde_json::{json, Value};
@@ -9,6 +12,7 @@ use std::io::Write;
 const PREFIX: &str = "Native startup outcome: ";
 
 /// Closed set of structured startup failure codes emitted by the Go engine.
+/// Wire strings are owned by `lycaon/internal/shellcontract/contract.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EngineStartupFailureCode {
     StoreLocked,
@@ -21,7 +25,6 @@ pub(super) enum EngineStartupFailureCode {
 }
 
 impl EngineStartupFailureCode {
-    #[cfg(test)]
     pub(super) const ALL: [Self; 7] = [
         Self::StoreLocked,
         Self::CredentialVaultCustodianAbsent,
@@ -33,27 +36,29 @@ impl EngineStartupFailureCode {
     ];
 
     pub(super) fn from_wire(code: &str) -> Option<Self> {
-        match code {
-            "store_locked" => Some(Self::StoreLocked),
-            "credential_vault_custodian_absent" => Some(Self::CredentialVaultCustodianAbsent),
-            "credential_vault_custodian_unavailable" => Some(Self::CredentialVaultCustodianUnavailable),
-            "credential_vault_launcher_refused" => Some(Self::CredentialVaultLauncherRefused),
-            "credential_vault_identity_missing" => Some(Self::CredentialVaultIdentityMissing),
-            "credential_vault_corrupt" => Some(Self::CredentialVaultCorrupt),
-            "build_failed" => Some(Self::BuildFailed),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|variant| variant.as_str() == code)
     }
 
-    pub(super) const fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
+        // Exhaustive destructure + exhaustive match ensure neither contract
+        // fields nor enum variants can drift without a compile error.
+        let StartupFailureCodes {
+            store_locked,
+            credential_vault_custodian_absent,
+            credential_vault_custodian_unavailable,
+            credential_vault_launcher_refused,
+            credential_vault_identity_missing,
+            credential_vault_corrupt,
+            build_failed,
+        } = &shell_contract().startup_failure_codes;
         match self {
-            Self::StoreLocked => "store_locked",
-            Self::CredentialVaultCustodianAbsent => "credential_vault_custodian_absent",
-            Self::CredentialVaultCustodianUnavailable => "credential_vault_custodian_unavailable",
-            Self::CredentialVaultLauncherRefused => "credential_vault_launcher_refused",
-            Self::CredentialVaultIdentityMissing => "credential_vault_identity_missing",
-            Self::CredentialVaultCorrupt => "credential_vault_corrupt",
-            Self::BuildFailed => "build_failed",
+            Self::StoreLocked => store_locked,
+            Self::CredentialVaultCustodianAbsent => credential_vault_custodian_absent,
+            Self::CredentialVaultCustodianUnavailable => credential_vault_custodian_unavailable,
+            Self::CredentialVaultLauncherRefused => credential_vault_launcher_refused,
+            Self::CredentialVaultIdentityMissing => credential_vault_identity_missing,
+            Self::CredentialVaultCorrupt => credential_vault_corrupt,
+            Self::BuildFailed => build_failed,
         }
     }
 
