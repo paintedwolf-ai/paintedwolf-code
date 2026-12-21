@@ -13,9 +13,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -179,26 +179,22 @@ func (s *SettlementReceiptStore) acquireFileLock(ctx context.Context, executionI
 	if s.dir == "" {
 		return func() {}, nil
 	}
-	lockDir := filepath.Join(s.dir, ".locks")
-	if err := os.MkdirAll(lockDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create settlement lock dir: %w", err)
-	}
-	lockPath := filepath.Join(lockDir, hashKey(executionID)+".lock")
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- path is hash-derived under s.dir.
+	lockPath := filepath.Join(s.dir, ".locks", hashKey(executionID)+".lock")
+	f, err := filelock.Open(lockPath)
 	if err != nil {
 		return nil, fmt.Errorf("open settlement lock file: %w", err)
 	}
 	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() {
-				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-				_ = f.Close()
-			}, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+		locked, err := filelock.TryExclusive(f)
+		if err != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("acquire settlement file lock: %w", err)
+		}
+		if locked {
+			return func() {
+				_ = filelock.Unlock(f)
+				_ = f.Close()
+			}, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -368,6 +364,9 @@ func (s *SettlementReceiptStore) SaveOperation(opID string, res pythondocuments.
 		return nil
 	}
 	p := filepath.Join(s.dir, "ops", hashKey(opID)+".json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return fmt.Errorf("create operation ledger dir: %w", err)
+	}
 	raw, err := json.Marshal(res)
 	if err != nil {
 		return err

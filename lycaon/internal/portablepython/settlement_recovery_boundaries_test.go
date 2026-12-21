@@ -46,7 +46,7 @@ func (d *countingDiskDoor) ApplyFile(_ context.Context, req pythondocuments.Publ
 			RootID:           req.Target.RootID,
 			Branch:           req.Target.Branch,
 			DocumentRevision: pythondocuments.SHA256Hex(req.Bytes),
-			ContentSHA256:    pythondocuments.SHA256Hex(req.Bytes),
+			DiskSHA256:       pythondocuments.SHA256Hex(req.Bytes),
 		},
 		BytesWritten: int64(len(req.Bytes)),
 	}, nil
@@ -173,8 +173,8 @@ open("/workspace/b.txt", "w").write("beta")
 		if door.count("a.txt") != 1 || door.count("b.txt") != 1 {
 			t.Fatalf("expected zero duplicate writes on replay, got a=%d b=%d", door.count("a.txt"), door.count("b.txt"))
 		}
-		if resp2.DocumentEvidence == nil || len(resp2.DocumentEvidence.Publications) < 2 {
-			t.Fatalf("expected DocumentEvidence publications recorded on replay, got %+v", resp2.DocumentEvidence)
+		if resp2.DocumentEvidence == nil || len(resp2.DocumentEvidence.Publications()) < 2 {
+			t.Fatalf("expected DocumentEvidence publications recorded on replay, got %+v", resp2.DocumentEvidence.Publications())
 		}
 		if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 0 {
 			t.Fatalf("outbox not deleted after recovery: count=%d", gotOutbox)
@@ -231,8 +231,8 @@ open("/workspace/b.txt", "w").write("beta")
 		if door.count("a.txt") != 1 || door.count("b.txt") != 1 {
 			t.Fatalf("expected zero duplicate writes on file-only replay, got a=%d b=%d", door.count("a.txt"), door.count("b.txt"))
 		}
-		if resp2.DocumentEvidence == nil || len(resp2.DocumentEvidence.Publications) < 2 {
-			t.Fatalf("expected DocumentEvidence publications on file-only replay, got %+v", resp2.DocumentEvidence)
+		if resp2.DocumentEvidence == nil || len(resp2.DocumentEvidence.Publications()) < 2 {
+			t.Fatalf("expected DocumentEvidence publications on file-only replay, got %+v", resp2.DocumentEvidence.Publications())
 		}
 	})
 
