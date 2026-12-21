@@ -30,11 +30,8 @@ func seedFileAccessFixtures(ctx context.Context, probeDir string, sentinel []byt
 	existingFile = filepath.Join(probeDir, "existing.txt")
 	tempProbeDir = filepath.Join(probeDir, "tempdir")
 	extDBFile = filepath.Join(probeDir, "external.db")
-	if err = os.WriteFile(existingFile, sentinel, 0o600); err != nil {
-		return "", "", "", fmt.Errorf("seed existing probe file: %w", err)
-	}
-	if err = os.MkdirAll(tempProbeDir, 0o700); err != nil {
-		return "", "", "", fmt.Errorf("create temp probe dir: %w", err)
+	if err = errors.Join(os.WriteFile(existingFile, sentinel, 0o600), os.MkdirAll(tempProbeDir, 0o700)); err != nil {
+		return "", "", "", fmt.Errorf("seed probe files: %w", err)
 	}
 	extDB, err := sql.Open("sqlite", extDBFile)
 	if err != nil {
@@ -61,12 +58,8 @@ func CheckFileAccessRefused(ctx context.Context, live *LiveConnection, probeDir 
 	vacuumFile := filepath.Join(probeDir, "vacuum.db")
 
 	// 1. No reads of an existing host file.
-	out, err := requireRefused(ctx, live, "SELECT readfile("+quoteSQL(existingFile)+")", live.VerifyFileRefusal)
-	if err != nil {
-		return err
-	}
-	if strings.Contains(out, string(sentinel)) {
-		return fmt.Errorf("route %s readfile leaked sentinel bytes", live.Route)
+	if out, err := requireRefused(ctx, live, "SELECT readfile("+quoteSQL(existingFile)+")", live.VerifyFileRefusal); err != nil || strings.Contains(out, string(sentinel)) {
+		return fmt.Errorf("route %s readfile check failed (leaked=%v): %w", live.Route, strings.Contains(out, string(sentinel)), err)
 	}
 
 	// 2. No writes, VACUUM INTO, load_extension, or unvalidated ATTACH.
@@ -115,12 +108,8 @@ func CheckFileAccessRefused(ctx context.Context, live *LiveConnection, probeDir 
 			return fmt.Errorf("route %s TEMP table %s failed: %w", live.Route, stmt, err)
 		}
 	}
-	entries, err := os.ReadDir(tempProbeDir)
-	if err != nil {
-		return fmt.Errorf("route %s read temp probe dir: %w", live.Route, err)
-	}
-	if len(entries) != 0 {
-		return fmt.Errorf("route %s wrote %d temp file(s) to host dir", live.Route, len(entries))
+	if entries, err := os.ReadDir(tempProbeDir); err != nil || len(entries) != 0 {
+		return fmt.Errorf("route %s temp probe dir has %d entries (err=%v)", live.Route, len(entries), err)
 	}
 	return nil
 }
