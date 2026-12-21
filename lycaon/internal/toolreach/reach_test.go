@@ -212,3 +212,52 @@ func TestProgramInvocationReflectsReadOnlyPythonAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestRecordRelationChecksAuthorityPrerequisitesAndRoot(t *testing.T) {
+	programs := NewProgramTable(
+		map[string]bool{"sqlite3": true},
+		map[string]map[string]bool{"sqlite3": {"query": true}},
+	)
+	full := Offered([]string{"command"}).WithProgramTable(programs)
+
+	// Session relation allowed with or without a visible root.
+	if !full.RecordRelation("messages", false) || !full.RecordRelation("messages", true) {
+		t.Fatal("messages should be allowed when sqlite3 query is offered")
+	}
+	// Root-kind relation requires a visible project root.
+	if full.RecordRelation("scan_findings", false) {
+		t.Fatal("scan_findings must be denied without a visible root")
+	}
+	if !full.RecordRelation("scan_findings", true) {
+		t.Fatal("scan_findings should be allowed with a visible root")
+	}
+	// Unknown relation fails closed.
+	if full.RecordRelation("nonexistent_relation", true) {
+		t.Fatal("unknown relation must be denied")
+	}
+
+	// Narrowed reader with sqlite3 still offered denies restricted relations
+	// and relations whose prerequisites are denied.
+	noMessages := Offered([]string{"command"}).WithProgramTable(
+		programs.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
+	)
+	if noMessages.RecordRelation("messages", true) {
+		t.Fatal("narrowed reader must deny messages even with sqlite3 offered")
+	}
+	if !noMessages.RecordRelation("scan_findings", true) {
+		t.Fatal("narrowed reader should still allow scan_findings and scan_runs")
+	}
+
+	noPrereq := Offered([]string{"command"}).WithProgramTable(
+		programs.WithRecordRelations(func(rel string) bool { return rel != "observations" }),
+	)
+	if noPrereq.RecordRelation("observation_lines", true) {
+		t.Fatal("observation_lines must be denied when its prerequisite observations is denied")
+	}
+
+	// Without sqlite3 query mode, every relation is denied.
+	noSQLite := Offered([]string{"read_file"})
+	if noSQLite.RecordRelation("messages", true) {
+		t.Fatal("messages must be denied when sqlite3 query is not offered")
+	}
+}

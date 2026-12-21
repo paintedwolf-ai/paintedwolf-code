@@ -81,35 +81,52 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		EvidenceKind: "recall",
 		Reason:       "transformed",
 		DirectQuery:  directQuery,
+		ProgramID:    "prog-1",
+		Turn:         1,
 	})
+	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
 
 	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	authCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(programs))
+	narrowedCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(
+		programs.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
+	))
 
 	eval := guidance.VerdictGroundingEval{
 		Code:             guidance.VerdictCitationUngroundedCode,
-		UngroundedSample: []string{"recall#1"},
+		UngroundedSample: []string{"command#1"},
 	}
-	attachVerdictUncredited(authCtx, sessID, &eval)
+	attachVerdictUncredited(authCtx, sessID, 1, true, &eval)
 	if eval.UncreditedReason != "transformed" || eval.UncreditedQuery != directQuery {
 		t.Fatalf("authorized verdict eval = %+v want transformed + directQuery", eval)
 	}
 
-	unauth := guidance.VerdictGroundingEval{
+	narrowed := guidance.VerdictGroundingEval{
 		Code:             guidance.VerdictCitationUngroundedCode,
-		UngroundedSample: []string{"recall#1"},
+		UngroundedSample: []string{"command#1"},
 	}
-	attachVerdictUncredited(context.Background(), sessID, &unauth)
-	if unauth.UncreditedReason != "transformed" || unauth.UncreditedQuery != "" {
-		t.Fatalf("unauthorized verdict eval = %+v want empty query", unauth)
+	attachVerdictUncredited(narrowedCtx, sessID, 1, true, &narrowed)
+	if narrowed.UncreditedReason != "transformed" || narrowed.UncreditedQuery != "" {
+		t.Fatalf("narrowed verdict eval = %+v want empty query", narrowed)
 	}
 
-	unrelated := guidance.VerdictGroundingEval{
-		Code:             guidance.VerdictCitationUngroundedCode,
-		UngroundedSample: []string{"read#9"},
+	for _, h := range []string{"command#999999", "recall#99", "read#9"} {
+		unrelated := guidance.VerdictGroundingEval{
+			Code:             guidance.VerdictCitationUngroundedCode,
+			UngroundedSample: []string{h},
+		}
+		attachVerdictUncredited(authCtx, sessID, 1, true, &unrelated)
+		if unrelated.UncreditedReason != "" || unrelated.UncreditedQuery != "" {
+			t.Fatalf("unrelated %s verdict eval = %+v want omitted", h, unrelated)
+		}
 	}
-	attachVerdictUncredited(authCtx, sessID, &unrelated)
-	if unrelated.UncreditedReason != "" || unrelated.UncreditedQuery != "" {
-		t.Fatalf("unrelated verdict eval = %+v want omitted", unrelated)
+
+	laterTurn := guidance.VerdictGroundingEval{
+		Code:             guidance.VerdictCitationUngroundedCode,
+		UngroundedSample: []string{"command#1"},
+	}
+	attachVerdictUncredited(authCtx, sessID, 2, true, &laterTurn)
+	if laterTurn.UncreditedReason != "" || laterTurn.UncreditedQuery != "" {
+		t.Fatalf("later turn verdict eval = %+v want omitted", laterTurn)
 	}
 }

@@ -55,7 +55,8 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 			return observation, nil
 		}
 	}
-	verdict, err := guard.EvaluateCoordinatorCloseoutGrounding(ctx, l.Deps.EvidenceLedger, sess, history, surfaceID, draft, l.Context.citationRoots(ctx, sess))
+	roots := l.Context.citationRoots(ctx, sess)
+	verdict, err := guard.EvaluateCoordinatorCloseoutGrounding(ctx, l.Deps.EvidenceLedger, sess, history, surfaceID, draft, roots)
 	if err != nil {
 		return observation, err
 	}
@@ -73,7 +74,7 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		if len(offenders) == 0 {
 			offenders = verdict.UnobservedHandles
 		}
-		verdict.HintData = attachUncreditedCitationFacts(sess.ID, offenders, reach, verdict.HintData)
+		verdict.HintData = attachUncreditedCitationFacts(sess.ID, currentUserTurn(sess, history), offenders, reach, roots.HasVisibleRoot(), verdict.HintData)
 	}
 	guard.PublishCloseoutGrounding(gc, surfaceID, draft, verdict)
 	if closeoutHasCitationIssues(gc) {
@@ -86,12 +87,19 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 	return observation, nil
 }
 
+func currentUserTurn(sess *api.Session, history []api.Message) int {
+	if sess != nil && sess.CurrentTurn > 0 {
+		return sess.CurrentTurn
+	}
+	return api.UserTurnOrdinal(history)
+}
+
 // attachUncreditedCitationFacts scopes an uncredited record read reason and
 // authorized direct query onto rejection hint data when an unambiguous
 // association exists.
-func attachUncreditedCitationFacts(sessionID string, offenders []string, reach toolreach.Request, data map[string]any) map[string]any {
-	resolved, ok := evidence.ResolveUncreditedCitation(sessionID, offenders, func(string) bool {
-		return reach.ProgramMode("sqlite3", "query")
+func attachUncreditedCitationFacts(sessionID string, currentTurn int, offenders []string, reach toolreach.Request, hasVisibleRoot bool, data map[string]any) map[string]any {
+	resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, offenders, func(relation string) bool {
+		return reach.RecordRelation(relation, hasVisibleRoot)
 	})
 	if !ok {
 		return data

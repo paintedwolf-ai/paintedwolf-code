@@ -192,3 +192,33 @@ func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {
 		t.Fatalf("raw secret leaked into durable source preview: %q", preview)
 	}
 }
+
+func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
+	pin := tools.EmittedRecordPin{SourceID: "record:messages/m1", Relation: "messages", RecordID: "m1"}
+
+	if got := reasonForEmittedRecordPin(pin, map[string]bool{pin.SourceID: true}, nil); got != "cut" {
+		t.Fatalf("inFinal pin = %q want cut", got)
+	}
+	pinRedirect := pin
+	pinRedirect.Sink = tools.RecordSinkRedirected
+	if got := reasonForEmittedRecordPin(pinRedirect, nil, nil); got != "cut" {
+		t.Fatalf("redirected pin = %q want cut", got)
+	}
+	pinStdout := pin
+	pinStdout.Sink = tools.RecordSinkStdout
+	if got := reasonForEmittedRecordPin(pinStdout, nil, nil); got != "cut" {
+		t.Fatalf("stdout pin = %q want cut", got)
+	}
+	pinPiped := pin
+	pinPiped.Sink = tools.RecordSinkPiped
+	if got := reasonForEmittedRecordPin(pinPiped, nil, map[string]string{pin.SourceID: "transformed"}); got != "transformed" {
+		t.Fatalf("piped transformed pin = %q want transformed", got)
+	}
+	// When cause cannot be established (unknown sink or piped with no settled disposition), omit reason.
+	if got := reasonForEmittedRecordPin(pin, nil, nil); got != "" {
+		t.Fatalf("unknown sink pin = %q want empty", got)
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, nil); got != "" {
+		t.Fatalf("piped pin with no settled disposition = %q want empty", got)
+	}
+}
