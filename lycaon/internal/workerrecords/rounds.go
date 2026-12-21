@@ -30,6 +30,12 @@ type Round struct {
 	// Brief is the worker's standing brief when the round was admitted, after
 	// any change the admission made; empty when none was recorded.
 	Brief string `json:"brief,omitempty"`
+	// StartedBy names what caused this round to start: dispatch, instruction, or continuation.
+	StartedBy RoundStartedBy `json:"started_by,omitempty"`
+	// NextRound is the round ordinal admitted in this round's settlement; zero when none was.
+	NextRound int64 `json:"next_round,omitempty"`
+	// NextRefused is why a next round called for at settlement was not admitted.
+	NextRefused string `json:"next_refused,omitempty"`
 }
 
 func roundFromRow(r db.WorkerRounds) Round {
@@ -38,6 +44,7 @@ func roundFromRow(r db.WorkerRounds) Round {
 		InstructionFirstSeq: r.InstructionFirstSeq.Int64, InstructionLastSeq: r.InstructionLastSeq.Int64,
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
 		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		StartedBy: RoundStartedBy(r.StartedBy), NextRound: r.NextRound.Int64, NextRefused: r.NextRefused,
 	}
 }
 
@@ -194,6 +201,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		InstructionFirstSeq: nullInt(firstSeq), InstructionLastSeq: nullInt(lastSeq),
 		ExecutionTarget: spec.ExecutionTarget, ReviewSubjectJson: string(spec.ReviewSubject),
 		OperationID: opID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
+		StartedBy: string(spec.StartedBy),
 	}); err != nil {
 		return RoundReceipt{}, err
 	}
@@ -286,6 +294,7 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -373,6 +382,7 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -468,6 +478,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 		})
 		round.ResultID = r.ResultID
 		out.LatestRound = &round

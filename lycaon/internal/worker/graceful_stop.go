@@ -46,6 +46,7 @@ func (e *LocalWorkerExecutor) completeGracefulStop(
 	result := api.WorkerResult{
 		Status:         "canceled",
 		HintCode:       outcome.HintCode,
+		Provenance:     outcome.Provenance,
 		PolicyFeedback: outcome.PolicyFeedback,
 		Grounding:      outcome.Grounding,
 		Response:       "canceled",

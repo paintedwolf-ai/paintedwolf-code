@@ -4948,6 +4948,12 @@ CREATE TABLE worker_rounds (
     checkpoint_id TEXT NOT NULL DEFAULT '',
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
+    -- What caused this round to start: dispatch, instruction, or continuation.
+    started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN ('dispatch', 'instruction', 'continuation')),
+    -- The round ordinal admitted in this round's settlement; NULL when none was admitted.
+    next_round INTEGER,
+    -- Why a next round called for at settlement was not admitted; '' when none was refused.
+    next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('', 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_denied')),
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),

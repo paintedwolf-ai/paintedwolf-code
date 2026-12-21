@@ -12,6 +12,7 @@ components:
       - retry
       - human_request
       - closeout
+      - continuation
     WorkerResult:
       x-go-generate: true
       type: object
@@ -34,6 +35,9 @@ components:
           type: string
         hint_code:
           type: string
+        provenance:
+          type: string
+          description: Host-recorded origin of the result.
         policy_feedback:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerPolicyFeedback
@@ -728,6 +732,22 @@ components:
       - applied
       - queued
       - not_applied
+    WorkerRoundStartedBy:
+      type: string
+      enum:
+      - dispatch
+      - instruction
+      - continuation
+    WorkerRoundNextRefused:
+      type: string
+      enum:
+      - spend_limit
+      - workflow_stopped
+      - approval_withdrawn
+      - results_waiting
+      - result_unsealed
+      - write_overlap
+      - coordination_denied
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -768,6 +788,15 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        started_by:
+          $ref: worker.yaml#/components/schemas/WorkerRoundStartedBy
+        next_round:
+          type: integer
+          minimum: 2
+          description: The round ordinal admitted in this round's settlement. Absent when none was admitted.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerResult

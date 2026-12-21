@@ -47,6 +47,9 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
+	if completion.NextJobID != "" {
+		q.changes.byID(ctx, completion.NextJobID)
+	}
 	if !completion.Suspended {
 		q.notifyRoundSettled(ctx, task)
 	}

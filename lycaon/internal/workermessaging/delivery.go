@@ -141,7 +141,16 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (inject.Wo
 	if err != nil || !ok {
 		return inject.WorkerRoundFrame{}, false, err
 	}
-	out := inject.WorkerRoundFrame{Ordinal: frame.Ordinal, Charter: frame.Charter, Workspace: frame.Workspace, PriorChange: frame.PriorChange, EarlierResults: frame.EarlierResults}
+	out := inject.WorkerRoundFrame{
+		Ordinal:         frame.Ordinal,
+		StartedBy:       string(frame.StartedBy),
+		Charter:         frame.Charter,
+		Workspace:       frame.Workspace,
+		PriorChange:     frame.PriorChange,
+		EarlierResults:  frame.EarlierResults,
+		DeliveredResult: frame.DeliveredResult,
+		PriorLegStatus:  frame.PriorLegStatus,
+	}
 	for _, m := range frame.Instructions {
 		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})
 	}

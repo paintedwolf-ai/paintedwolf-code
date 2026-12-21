@@ -41,6 +41,24 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, text string) (*pr
 	return resp, err
 }
 
+func (m *Service) PromptWorkerContinuation(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
+	ctx, unlockDispatch := m.LockDispatch(ctx, id)
+	defer unlockDispatch()
+	jobID = strings.TrimSpace(jobID)
+	in := promptinput.Input{Text: text, WorkerJobID: jobID}
+	if strings.TrimSpace(text) != "" {
+		in.HostSignal = &promptinput.HostSignal{
+			Kind: api.MessageKindWorkerContinuation,
+			ID:   "worker_continuation:" + jobID,
+		}
+	}
+	resp, err := m.Input(ctx, id, in)
+	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
+		return nil, errors.Join(err, drainErr)
+	}
+	return resp, err
+}
+
 func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID string, winner awaitstore.Condition, onAdmitted func() error) (*promptresult.Result, error) {
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner),
