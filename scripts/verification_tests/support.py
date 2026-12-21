@@ -19,12 +19,24 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 
 
-@unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
-class BatchFixture(unittest.TestCase):
+class GoFixture(unittest.TestCase):
+    """A private queue must never maintain the enclosing verification run's caches."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="verification-fixture-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.host_temp = self.root / "host-temp"
+        self.host_temp.mkdir()
+        self.enterContext(unittest.mock.patch.dict(os.environ,
+            GOCACHE=str(self.root / "go-cache"), GOMODCACHE=str(self.root / "go-mod"),
+            GOTMPDIR=str(self.host_temp), PW_HOST_TMPDIR=str(self.host_temp)))
+
+
+@unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
+class BatchFixture(GoFixture):
+    def setUp(self):
+        super().setUp()
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.scripts = self.repo / "scripts"
@@ -139,7 +151,7 @@ sys.exit(code)
         self.env = {**host, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
                     "PW_ARTIFACT_ROOT": str(self.artifacts),
                     "PW_LOCK_ROOT": str(self.root / "locks"),
-                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache"),
+                    "XDG_CACHE_HOME": str(self.root / "user-cache"),
                     "PW_TEST_SNAPSHOT_ROOT": str(self.root / "snapshots"), "FIXTURE_CALLS": str(self.calls),
                     "FIXTURE_HOLD": str(self.hold), "FIXTURE_RELEASE": str(self.release),
                     "PATH": str(self.tools) + os.pathsep + os.environ["PATH"]}

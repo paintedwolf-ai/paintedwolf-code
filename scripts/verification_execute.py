@@ -24,6 +24,7 @@ from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
+from verification_lifecycle.cache_lock import stage_cache
 from verification_state import read_json, read_state, write_json
 
 if os.name != "nt":
@@ -203,17 +204,18 @@ def direct_packages(stage):
 def direct(names, cli, custody):
     """Execute the catalog for nested or exclusive invocations, honouring the same selection."""
     for stage in expand(names, cli):
-        if stage["kind"] == "task":
-            command = task_command(stage)
-        else:
-            packages = direct_packages(stage)
-            if not packages:
-                continue
-            command = digest_command(stage, packages)
-            if stage["exclude"]:
-                index = command.index("--name")
-                command[index:index] = ["--exclude-pkg", stage["exclude"]]
-        code = run_direct(command, custody)
+        with stage_cache(os.environ, stage["name"]) as readers:
+            if stage["kind"] == "task":
+                command = task_command(stage)
+            else:
+                packages = direct_packages(stage)
+                if not packages:
+                    continue
+                command = digest_command(stage, packages)
+                if stage["exclude"]:
+                    index = command.index("--name")
+                    command[index:index] = ["--exclude-pkg", stage["exclude"]]
+            code = run_direct(command, (*custody, *readers))
         if code:
             return code
     return 0
@@ -353,7 +355,8 @@ class Executor:
             if "floor" in reservation.entry:
                 env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
-            descriptors = (*self.custody, reservation.file.fileno())
+            readers = files.enter_context(stage_cache(env, reservation.entry["name"]))
+            descriptors = (*self.custody, reservation.file.fileno(), *readers)
             if os.name != "nt":
                 temp, temp_lease = files.enter_context(operation_temp("stage"))
                 env = temp_environment(env, temp)

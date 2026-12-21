@@ -17,6 +17,7 @@ import time
 import uuid
 
 from verification_advisories import admission_notice
+from verification_lifecycle.cache_lock import stage_cache
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import user_cache_base
 from verification_history import record_duration
@@ -418,6 +419,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
     with Lease(queue, name, ceiling, {"kind": "invocation"}) as lease, \
             Reservation(queue, lock_file, lease.entry["ticket"], name, spec, ceiling,
                         order_of(lease.entry)) as reservation, \
+            contextlib.ExitStack() as leases, \
             (operation_temp("run") if os.name != "nt" else contextlib.nullcontext((None, None))) as (temp, temp_lease):
         workers = reservation.entry["workers"]
         with queue.locked():
@@ -433,10 +435,10 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
             progress.unlink(missing_ok=True)
             env["PW_TEST_STAGE_PROGRESS"] = str(progress)
         if "*" in reservation.entry["locks"]:
-            # Cache eviction needs every other operation drained, which only exclusive admission ensures.
             from verification_cache import Maintenance
             Maintenance(queue, env).admitted()
         env.update(PW_TEST_EXECUTION_ROOT=str(queue.root), PW_TEST_EXECUTION_TICKET=lease.entry["ticket"])
+        readers = leases.enter_context(stage_cache(env, name))
         # The child retains admission and its reservation if its supervisor is interrupted.
         fd = fcntl.fcntl(lease.file.fileno(), fcntl.F_DUPFD, 200) if os.name != "nt" else None
         if fd is not None:
@@ -445,7 +447,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
             with queue.locked():
                 lease.entry["lease_fd"] = fd
                 lease.write()
-        process_options = ({"pass_fds": (fd, reservation.file.fileno(), temp_lease), "start_new_session": True}
+        process_options = ({"pass_fds": (fd, reservation.file.fileno(), temp_lease, *readers), "start_new_session": True}
                            if fd is not None else {})
         child = None
         cleanup_blocked = False
