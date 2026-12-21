@@ -222,24 +222,24 @@ func assertPythonOutsideReadRouteSelection(t *testing.T) {
 	cmdWithCat := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command", "read"}).WithPrograms(func(name string) bool {
 		return name == "cat"
 	}))
-	if got := pythonOutsideReadRoute(cmdWithCat); got != "command" {
-		t.Fatalf("command+cat route = %q, want command", got)
+	if got := pythonOutsideReadRoute(cmdWithCat); got != oar.PythonOutsideReadRouteCommand {
+		t.Fatalf("command+cat route = %q, want %q", got, oar.PythonOutsideReadRouteCommand)
 	}
 
 	cmdWithoutCat := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command", "read"}).WithPrograms(func(name string) bool {
 		return name == "python3"
 	}))
-	if got := pythonOutsideReadRoute(cmdWithoutCat); got != "read" {
-		t.Fatalf("command without cat + read route = %q, want read", got)
+	if got := pythonOutsideReadRoute(cmdWithoutCat); got != oar.PythonOutsideReadRouteRead {
+		t.Fatalf("command without cat + read route = %q, want %q", got, oar.PythonOutsideReadRouteRead)
 	}
 
 	readOnly := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"read"}))
-	if got := pythonOutsideReadRoute(readOnly); got != "read" {
-		t.Fatalf("read route = %q, want read", got)
+	if got := pythonOutsideReadRoute(readOnly); got != oar.PythonOutsideReadRouteRead {
+		t.Fatalf("read route = %q, want %q", got, oar.PythonOutsideReadRouteRead)
 	}
 
 	attachOnly := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"python"}))
-	if got := pythonOutsideReadRoute(attachOnly); got != "attach" {
-		t.Fatalf("attach route = %q, want attach", got)
+	if got := pythonOutsideReadRoute(attachOnly); got != oar.PythonOutsideReadRouteAttach {
+		t.Fatalf("attach route = %q, want %q", got, oar.PythonOutsideReadRouteAttach)
 	}
 }
