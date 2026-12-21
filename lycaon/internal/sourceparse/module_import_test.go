@@ -218,149 +218,152 @@ func TestOmittedSiblingModuleLeavesMemberCallsUnresolved(t *testing.T) {
 	}
 }
 
+type lexicalModulePathCase struct {
+	name, lang, targetPath string
+	files                  workspace
+	expectResolved         bool
+}
+
+var rustCairoLexicalPathCases = []lexicalModulePathCase{
+	{
+		name: "rust/super-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+		files: workspace{
+			"src/lib.rs":     "mod b;\nmod sub;\n",
+			"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+			"b.rs":           "pub fn f() -> i32 { 2 }\n",
+			"other/b.rs":     "pub fn f() -> i32 { 3 }\n",
+			"src/sub/mod.rs": "use super::b::f;\nfn g() -> i32 { f() }\n",
+		},
+	},
+	{
+		name: "rust/crate-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+		files: workspace{
+			"src/lib.rs":     "mod b;\nmod sub;\n",
+			"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+			"b.rs":           "pub fn f() -> i32 { 2 }\n",
+			"other/b.rs":     "pub fn f() -> i32 { 3 }\n",
+			"src/sub/mod.rs": "use crate::b::f;\nfn g() -> i32 { f() }\n",
+		},
+	},
+	{
+		name: "rust/super-module-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+		files: workspace{
+			"src/lib.rs":     "mod b;\nmod sub;\n",
+			"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+			"b.rs":           "pub fn f() -> i32 { 2 }\n",
+			"src/sub/mod.rs": "use super::b;\nfn g() -> i32 { b::f() }\n",
+		},
+	},
+	{
+		name: "rust/super-cannot-escape-crate-root", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
+		files: workspace{
+			"src/lib.rs":     "mod b;\nmod sub;\n",
+			"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+			"b.rs":           "pub fn f() -> i32 { 2 }\n",
+			"src/sub/mod.rs": "use super::super::b::f;\nfn g() -> i32 { f() }\n",
+		},
+	},
+	{
+		name: "cairo/super-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
+		files: workspace{
+			"src/lib.cairo":     "mod b;\nmod sub;\n",
+			"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
+			"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
+			"src/sub/mod.cairo": "use super::b::f;\nfn g() -> felt252 { f() }\n",
+		},
+	},
+	{
+		name: "cairo/crate-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
+		files: workspace{
+			"src/lib.cairo":     "mod b;\nmod sub;\n",
+			"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
+			"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
+			"src/sub/mod.cairo": "use crate::b::f;\nfn g() -> felt252 { f() }\n",
+		},
+	},
+	{
+		name: "cairo/super-module-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
+		files: workspace{
+			"src/lib.cairo":     "mod b;\nmod sub;\n",
+			"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
+			"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
+			"src/sub/mod.cairo": "use super::b;\nfn g() -> felt252 { b::f() }\n",
+		},
+	},
+	{
+		name: "cairo/super-cannot-escape-crate-root", lang: "cairo", targetPath: "src/b.cairo", expectResolved: false,
+		files: workspace{
+			"src/lib.cairo":     "mod b;\nmod sub;\n",
+			"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
+			"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
+			"src/sub/mod.cairo": "use super::super::b::f;\nfn g() -> felt252 { f() }\n",
+		},
+	},
+	{
+		name: "rust/inline-mod-in-src-lib-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+		files: workspace{
+			"src/lib.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
+			"src/b.rs":     "pub fn f() -> i32 { 1 }\n",
+			"b.rs":         "pub fn f() -> i32 { 2 }\n",
+			"src/lib/b.rs": "pub fn f() -> i32 { 3 }\n",
+		},
+	},
+	{
+		name: "rust/inline-mod-in-src-main-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+		files: workspace{
+			"src/main.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
+			"src/b.rs":      "pub fn f() -> i32 { 1 }\n",
+			"b.rs":          "pub fn f() -> i32 { 2 }\n",
+			"src/main/b.rs": "pub fn f() -> i32 { 3 }\n",
+		},
+	},
+	{
+		name: "rust/inline-mod-in-root-lib-rs", lang: "rust", targetPath: "b.rs", expectResolved: true,
+		files: workspace{
+			"lib.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
+			"b.rs":     "pub fn f() -> i32 { 1 }\n",
+			"lib/b.rs": "pub fn f() -> i32 { 2 }\n",
+		},
+	},
+	{
+		name: "rust/inline-mod-in-src-lib-cannot-escape", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
+		files: workspace{
+			"src/lib.rs": "mod b;\nmod inner { use super::super::b::f; fn g() -> i32 { f() } }\n",
+			"src/b.rs":   "pub fn f() -> i32 { 1 }\n",
+			"b.rs":       "pub fn f() -> i32 { 2 }\n",
+		},
+	},
+	{
+		name: "rust/top-level-super-in-src-lib-rejected", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
+		files: workspace{
+			"src/lib.rs": "use super::b::f;\nfn g() -> i32 { f() }\n",
+			"src/b.rs":   "pub fn f() -> i32 { 1 }\n",
+			"b.rs":       "pub fn f() -> i32 { 2 }\n",
+		},
+	},
+	{
+		name: "cairo/inline-mod-in-src-lib-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
+		files: workspace{
+			"src/lib.cairo":   "mod b;\nmod inner { use super::b::f; fn g() -> felt252 { f() } }\n",
+			"src/b.cairo":     "pub fn f() -> felt252 { 1 }\n",
+			"b.cairo":         "pub fn f() -> felt252 { 2 }\n",
+			"src/lib/b.cairo": "pub fn f() -> felt252 { 3 }\n",
+		},
+	},
+	{
+		name: "cairo/inline-mod-in-src-lib-cannot-escape", lang: "cairo", targetPath: "src/b.cairo", expectResolved: false,
+		files: workspace{
+			"src/lib.cairo": "mod b;\nmod inner { use super::super::b::f; fn g() -> felt252 { f() } }\n",
+			"src/b.cairo":   "pub fn f() -> felt252 { 1 }\n",
+			"b.cairo":       "pub fn f() -> felt252 { 2 }\n",
+		},
+	},
+}
+
 func TestRustAndCairoLexicalModulePaths(t *testing.T) {
-	// Verify crate:: and super:: from src/sub/mod.{rs,cairo} resolve to src/b.{rs,cairo},
-	// never to a same-named decoy outside the crate root, and cannot escape past src/.
-	cases := []struct {
-		name, lang, targetPath string
-		files                  workspace
-		expectResolved         bool
-	}{
-		{
-			name: "rust/super-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
-			files: workspace{
-				"src/lib.rs":     "mod b;\nmod sub;\n",
-				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
-				"b.rs":           "pub fn f() -> i32 { 2 }\n",
-				"other/b.rs":     "pub fn f() -> i32 { 3 }\n",
-				"src/sub/mod.rs": "use super::b::f;\nfn g() -> i32 { f() }\n",
-			},
-		},
-		{
-			name: "rust/crate-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
-			files: workspace{
-				"src/lib.rs":     "mod b;\nmod sub;\n",
-				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
-				"b.rs":           "pub fn f() -> i32 { 2 }\n",
-				"other/b.rs":     "pub fn f() -> i32 { 3 }\n",
-				"src/sub/mod.rs": "use crate::b::f;\nfn g() -> i32 { f() }\n",
-			},
-		},
-		{
-			name: "rust/super-module-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
-			files: workspace{
-				"src/lib.rs":     "mod b;\nmod sub;\n",
-				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
-				"b.rs":           "pub fn f() -> i32 { 2 }\n",
-				"src/sub/mod.rs": "use super::b;\nfn g() -> i32 { b::f() }\n",
-			},
-		},
-		{
-			name: "rust/super-cannot-escape-crate-root", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
-			files: workspace{
-				"src/lib.rs":     "mod b;\nmod sub;\n",
-				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
-				"b.rs":           "pub fn f() -> i32 { 2 }\n",
-				"src/sub/mod.rs": "use super::super::b::f;\nfn g() -> i32 { f() }\n",
-			},
-		},
-		{
-			name: "cairo/super-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
-			files: workspace{
-				"src/lib.cairo":     "mod b;\nmod sub;\n",
-				"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
-				"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
-				"src/sub/mod.cairo": "use super::b::f;\nfn g() -> felt252 { f() }\n",
-			},
-		},
-		{
-			name: "cairo/crate-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
-			files: workspace{
-				"src/lib.cairo":     "mod b;\nmod sub;\n",
-				"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
-				"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
-				"src/sub/mod.cairo": "use crate::b::f;\nfn g() -> felt252 { f() }\n",
-			},
-		},
-		{
-			name: "cairo/super-module-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
-			files: workspace{
-				"src/lib.cairo":     "mod b;\nmod sub;\n",
-				"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
-				"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
-				"src/sub/mod.cairo": "use super::b;\nfn g() -> felt252 { b::f() }\n",
-			},
-		},
-		{
-			name: "cairo/super-cannot-escape-crate-root", lang: "cairo", targetPath: "src/b.cairo", expectResolved: false,
-			files: workspace{
-				"src/lib.cairo":     "mod b;\nmod sub;\n",
-				"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
-				"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
-				"src/sub/mod.cairo": "use super::super::b::f;\nfn g() -> felt252 { f() }\n",
-			},
-		},
-		{
-			name: "rust/inline-mod-in-src-lib-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
-			files: workspace{
-				"src/lib.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
-				"src/b.rs":     "pub fn f() -> i32 { 1 }\n",
-				"b.rs":         "pub fn f() -> i32 { 2 }\n",
-				"src/lib/b.rs": "pub fn f() -> i32 { 3 }\n",
-			},
-		},
-		{
-			name: "rust/inline-mod-in-src-main-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
-			files: workspace{
-				"src/main.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
-				"src/b.rs":      "pub fn f() -> i32 { 1 }\n",
-				"b.rs":          "pub fn f() -> i32 { 2 }\n",
-				"src/main/b.rs": "pub fn f() -> i32 { 3 }\n",
-			},
-		},
-		{
-			name: "rust/inline-mod-in-root-lib-rs", lang: "rust", targetPath: "b.rs", expectResolved: true,
-			files: workspace{
-				"lib.rs":   "mod b;\nmod inner { use super::b::f; fn g() -> i32 { f() } }\n",
-				"b.rs":     "pub fn f() -> i32 { 1 }\n",
-				"lib/b.rs": "pub fn f() -> i32 { 2 }\n",
-			},
-		},
-		{
-			name: "rust/inline-mod-in-src-lib-cannot-escape", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
-			files: workspace{
-				"src/lib.rs": "mod b;\nmod inner { use super::super::b::f; fn g() -> i32 { f() } }\n",
-				"src/b.rs":   "pub fn f() -> i32 { 1 }\n",
-				"b.rs":       "pub fn f() -> i32 { 2 }\n",
-			},
-		},
-		{
-			name: "rust/top-level-super-in-src-lib-rejected", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
-			files: workspace{
-				"src/lib.rs": "use super::b::f;\nfn g() -> i32 { f() }\n",
-				"src/b.rs":   "pub fn f() -> i32 { 1 }\n",
-				"b.rs":       "pub fn f() -> i32 { 2 }\n",
-			},
-		},
-		{
-			name: "cairo/inline-mod-in-src-lib-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
-			files: workspace{
-				"src/lib.cairo":   "mod b;\nmod inner { use super::b::f; fn g() -> felt252 { f() } }\n",
-				"src/b.cairo":     "pub fn f() -> felt252 { 1 }\n",
-				"b.cairo":         "pub fn f() -> felt252 { 2 }\n",
-				"src/lib/b.cairo": "pub fn f() -> felt252 { 3 }\n",
-			},
-		},
-		{
-			name: "cairo/inline-mod-in-src-lib-cannot-escape", lang: "cairo", targetPath: "src/b.cairo", expectResolved: false,
-			files: workspace{
-				"src/lib.cairo": "mod b;\nmod inner { use super::super::b::f; fn g() -> felt252 { f() } }\n",
-				"src/b.cairo":   "pub fn f() -> felt252 { 1 }\n",
-				"b.cairo":       "pub fn f() -> felt252 { 2 }\n",
-			},
-		},
-	}
-	for _, tc := range cases {
+	// Verify crate:: and super:: from mod files and crate entry inline modules
+	// resolve to the crate-local target, never to decoys outside the crate root.
+	for _, tc := range rustCairoLexicalPathCases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tc.files.inspect(t, graph.NewCacheWithBudget(nil), New())
 			var wantID, decoyID, gID any
@@ -463,106 +466,106 @@ type namedRenameFixture struct {
 	cairoRecovery          bool
 }
 
-func TestRenameThroughResolvedNamedImports(t *testing.T) {
-	// Required rename coverage is derived directly from grammar.ImportForms:
-	// every catalogued named-import form that binds must have a fixture here.
-	fixtures := map[string]namedRenameFixture{
-		"javascript": {
-			provider: "lib/b.js", providerText: "export function f() { return 1 }\n",
-			caller: "lib/m.js", callerText: "import { f } from './b.js';\nexport function g() { return f() }\nexport function keep() { return 2 }\n",
-		},
-		"typescript": {
-			provider: "lib/b.ts", providerText: "export function f(): number { return 1 }\n",
-			caller: "lib/m.ts", callerText: "import { f } from './b.js';\nexport function g(): number { return f() }\nexport function keep(): number { return 2 }\n",
-		},
-		"python": {
-			provider: "b.py", providerText: "def f():\n    return 1\n",
-			caller: "m.py", callerText: "from b import f\ndef g():\n    return f()\ndef keep():\n    return 2\n",
-		},
-		"dart": {
-			provider: "b.dart", providerText: "int f() => 1;\n",
-			caller: "m.dart", callerText: "import 'b.dart' show f;\nint g() => f();\nint keep() => 2;\n",
-		},
-		"clojure": {
-			provider: "b.clj", providerText: "(ns b)\n(defn f [] 1)\n",
-			caller: "m.clj", callerText: "(ns m (:require [b :refer [f]]))\n(defn g [] (f))\n(defn keep [] 2)\n",
-		},
-		"elixir": {
-			provider: "b.ex", providerText: "defmodule B do\n  def f(), do: 1\nend\n",
-			caller: "m.ex", callerText: "defmodule M do\n  import B, only: [f: 0]\n  def g(), do: f()\n  def keep(), do: 2\nend\n",
-		},
-		"java": {
-			provider: "pkg/B.java", providerText: "package pkg; public class B { public static int f() { return 1; } }\n",
-			caller: "M.java", callerText: "import static pkg.B.f; class M { static int g() { return f(); } static int keep() { return 2; } }\n",
-		},
-		"kotlin": {
-			provider: "pkg/B.kt", providerText: "package pkg\nfun f() = 1\n",
-			caller: "M.kt", callerText: "import pkg.f\nfun g() = f()\nfun keep() = 2\n",
-		},
-		"php": {
-			provider: "b.php", providerText: "<?php namespace B; function f(){return 1;}\n",
-			caller: "m.php", callerText: "<?php namespace M; use function B\\f; function g(){return f();} function keep(){return 2;}\n",
-		},
-		"scala": {
-			provider: "pkg/B.scala", providerText: "package pkg\nobject B { def f() = 1 }\n",
-			caller: "M.scala", callerText: "import pkg.B.{f}\nobject M { def g() = f()\n def keep() = 2 }\n",
-		},
-		"groovy": {
-			provider: "pkg/B.groovy", providerText: "package pkg\nclass B { static int f() { 1 } }\n",
-			caller: "M.groovy", callerText: "import static pkg.B.f\nclass M { static int g() { f() }\n static int keep() { 2 } }\n",
-		},
-		"cpp": {
-			provider: "b.cpp", providerText: "namespace B { int f() { return 1; } }\n",
-			caller: "m.cpp", callerText: "using B::f;\nint g() { return f(); }\nint keep() { return 2; }\n",
-		},
-		"swift": {
-			provider: "B/b.swift", providerText: "public func f() -> Int { 1 }\n",
-			caller: "m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
-		},
-		"julia": {
-			provider: "b.jl", providerText: "module B\nf() = 1\nend\n",
-			caller: "m.jl", callerText: "using .B: f\ng() = f()\nkeep() = 2\n",
-		},
-		"perl": {
-			provider: "B.pm", providerText: "package B;\nsub f { return 1; }\n",
-			caller: "m.pl", callerText: "use B qw(f);\nsub g { return f(); }\nsub keep { return 2; }\n",
-		},
-		"scheme": {
-			provider: "b.scm", providerText: "(define-library (b) (export f) (begin (define (f) 1)))\n",
-			caller: "m.scm", callerText: "(import (only (b) f))\n(define (g) (f))\n(define (keep) 2)\n",
-			exportMarker: "(export fresh)",
-		},
-		"commonlisp": {
-			provider: "b.lisp", providerText: "(defpackage :b (:export #:f))\n(in-package :b)\n(defun f () 1)\n",
-			caller: "m.lisp", callerText: "(defpackage :m (:import-from :b #:f))\n(in-package :m)\n(defun g () (f))\n(defun keep () 2)\n",
-			exportMarker: "(:export #:fresh)",
-		},
-		"solidity": {
-			provider: "b.sol", providerText: "pragma solidity ^0.8.0;\nfunction f() pure returns (uint) { return 1; }\n",
-			caller: "m.sol", callerText: "pragma solidity ^0.8.0;\nimport {f} from \"./b.sol\";\ncontract M { function g() public pure returns (uint) { return f(); } function keep() public pure returns (uint) { return 2; } }\n",
-		},
-		"move": {
-			provider: "b.move", providerText: "module 0x1::b { public fun f(): u8 { 1 } }\n",
-			caller: "m.move", callerText: "module 0x1::m { use 0x1::b::f; fun g(): u8 { f() } fun keep(): u8 { 2 } }\n",
-		},
-		"hack": {
-			provider: "b.hack", providerText: "<?hh\nnamespace B;\nfunction f(): int { return 1; }\n",
-			caller: "m.hack", callerText: "<?hh\nnamespace M;\nuse function B\\f;\nfunction g(): int { return f(); }\nfunction keep(): int { return 2; }\n",
-		},
-		"rust": {
-			provider: "b.rs", providerText: "pub fn f() -> i32 { 1 }\n",
-			caller: "m.rs", callerText: "use crate::b::f;\nfn g() -> i32 { f() }\nfn keep() -> i32 { 2 }\n",
-		},
-		"cairo": {
-			// The pinned Cairo grammar does not parse `pub` natively, so any
-			// exported Cairo function requires RecoveredPublic -> visibility_recovery,
-			// which Preview must refuse as incomplete_source.
-			provider: "b.cairo", providerText: "pub fn f() -> felt252 { 1 }\n",
-			caller: "m.cairo", callerText: "use super::b::f;\nfn g() -> felt252 { f() }\nfn keep() -> felt252 { 2 }\n",
-			cairoRecovery: true,
-		},
-	}
+// Required rename coverage is derived directly from grammar.ImportForms:
+// every catalogued named-import form that binds must have a fixture here.
+var namedRenameFixtures = map[string]namedRenameFixture{
+	"javascript": {
+		provider: "lib/b.js", providerText: "export function f() { return 1 }\n",
+		caller: "lib/m.js", callerText: "import { f } from './b.js';\nexport function g() { return f() }\nexport function keep() { return 2 }\n",
+	},
+	"typescript": {
+		provider: "lib/b.ts", providerText: "export function f(): number { return 1 }\n",
+		caller: "lib/m.ts", callerText: "import { f } from './b.js';\nexport function g(): number { return f() }\nexport function keep(): number { return 2 }\n",
+	},
+	"python": {
+		provider: "b.py", providerText: "def f():\n    return 1\n",
+		caller: "m.py", callerText: "from b import f\ndef g():\n    return f()\ndef keep():\n    return 2\n",
+	},
+	"dart": {
+		provider: "b.dart", providerText: "int f() => 1;\n",
+		caller: "m.dart", callerText: "import 'b.dart' show f;\nint g() => f();\nint keep() => 2;\n",
+	},
+	"clojure": {
+		provider: "b.clj", providerText: "(ns b)\n(defn f [] 1)\n",
+		caller: "m.clj", callerText: "(ns m (:require [b :refer [f]]))\n(defn g [] (f))\n(defn keep [] 2)\n",
+	},
+	"elixir": {
+		provider: "b.ex", providerText: "defmodule B do\n  def f(), do: 1\nend\n",
+		caller: "m.ex", callerText: "defmodule M do\n  import B, only: [f: 0]\n  def g(), do: f()\n  def keep(), do: 2\nend\n",
+	},
+	"java": {
+		provider: "pkg/B.java", providerText: "package pkg; public class B { public static int f() { return 1; } }\n",
+		caller: "M.java", callerText: "import static pkg.B.f; class M { static int g() { return f(); } static int keep() { return 2; } }\n",
+	},
+	"kotlin": {
+		provider: "pkg/B.kt", providerText: "package pkg\nfun f() = 1\n",
+		caller: "M.kt", callerText: "import pkg.f\nfun g() = f()\nfun keep() = 2\n",
+	},
+	"php": {
+		provider: "b.php", providerText: "<?php namespace B; function f(){return 1;}\n",
+		caller: "m.php", callerText: "<?php namespace M; use function B\\f; function g(){return f();} function keep(){return 2;}\n",
+	},
+	"scala": {
+		provider: "pkg/B.scala", providerText: "package pkg\nobject B { def f() = 1 }\n",
+		caller: "M.scala", callerText: "import pkg.B.{f}\nobject M { def g() = f()\n def keep() = 2 }\n",
+	},
+	"groovy": {
+		provider: "pkg/B.groovy", providerText: "package pkg\nclass B { static int f() { 1 } }\n",
+		caller: "M.groovy", callerText: "import static pkg.B.f\nclass M { static int g() { f() }\n static int keep() { 2 } }\n",
+	},
+	"cpp": {
+		provider: "b.cpp", providerText: "namespace B { int f() { return 1; } }\n",
+		caller: "m.cpp", callerText: "using B::f;\nint g() { return f(); }\nint keep() { return 2; }\n",
+	},
+	"swift": {
+		provider: "B/b.swift", providerText: "public func f() -> Int { 1 }\n",
+		caller: "m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
+	},
+	"julia": {
+		provider: "b.jl", providerText: "module B\nf() = 1\nend\n",
+		caller: "m.jl", callerText: "using .B: f\ng() = f()\nkeep() = 2\n",
+	},
+	"perl": {
+		provider: "B.pm", providerText: "package B;\nsub f { return 1; }\n",
+		caller: "m.pl", callerText: "use B qw(f);\nsub g { return f(); }\nsub keep { return 2; }\n",
+	},
+	"scheme": {
+		provider: "b.scm", providerText: "(define-library (b) (export f) (begin (define (f) 1)))\n",
+		caller: "m.scm", callerText: "(import (only (b) f))\n(define (g) (f))\n(define (keep) 2)\n",
+		exportMarker: "(export fresh)",
+	},
+	"commonlisp": {
+		provider: "b.lisp", providerText: "(defpackage :b (:export #:f))\n(in-package :b)\n(defun f () 1)\n",
+		caller: "m.lisp", callerText: "(defpackage :m (:import-from :b #:f))\n(in-package :m)\n(defun g () (f))\n(defun keep () 2)\n",
+		exportMarker: "(:export #:fresh)",
+	},
+	"solidity": {
+		provider: "b.sol", providerText: "pragma solidity ^0.8.0;\nfunction f() pure returns (uint) { return 1; }\n",
+		caller: "m.sol", callerText: "pragma solidity ^0.8.0;\nimport {f} from \"./b.sol\";\ncontract M { function g() public pure returns (uint) { return f(); } function keep() public pure returns (uint) { return 2; } }\n",
+	},
+	"move": {
+		provider: "b.move", providerText: "module 0x1::b { public fun f(): u8 { 1 } }\n",
+		caller: "m.move", callerText: "module 0x1::m { use 0x1::b::f; fun g(): u8 { f() } fun keep(): u8 { 2 } }\n",
+	},
+	"hack": {
+		provider: "b.hack", providerText: "<?hh\nnamespace B;\nfunction f(): int { return 1; }\n",
+		caller: "m.hack", callerText: "<?hh\nnamespace M;\nuse function B\\f;\nfunction g(): int { return f(); }\nfunction keep(): int { return 2; }\n",
+	},
+	"rust": {
+		provider: "b.rs", providerText: "pub fn f() -> i32 { 1 }\n",
+		caller: "m.rs", callerText: "use crate::b::f;\nfn g() -> i32 { f() }\nfn keep() -> i32 { 2 }\n",
+	},
+	"cairo": {
+		// The pinned Cairo grammar does not parse `pub` natively, so any
+		// exported Cairo function requires RecoveredPublic -> visibility_recovery,
+		// which Preview must refuse as incomplete_source.
+		provider: "b.cairo", providerText: "pub fn f() -> felt252 { 1 }\n",
+		caller: "m.cairo", callerText: "use super::b::f;\nfn g() -> felt252 { f() }\nfn keep() -> felt252 { 2 }\n",
+		cairoRecovery: true,
+	},
+}
 
+func TestRenameThroughResolvedNamedImports(t *testing.T) {
 	// Drive required coverage directly from the single import catalog.
 	boundCount := 0
 	for _, m := range grammar.ImportForms {
@@ -570,7 +573,7 @@ func TestRenameThroughResolvedNamedImports(t *testing.T) {
 			continue
 		}
 		boundCount++
-		tc, ok := fixtures[m.Lang]
+		tc, ok := namedRenameFixtures[m.Lang]
 		if !ok {
 			t.Fatalf("missing rename fixture for catalog-bound named import %s", m.Lang)
 		}
