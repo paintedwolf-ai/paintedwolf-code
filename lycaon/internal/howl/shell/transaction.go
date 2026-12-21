@@ -90,10 +90,29 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
+func (s *session) rollbackUncommitted(ctx context.Context) {
+	if s == nil || s.store.c == nil {
+		return
+	}
+	if !s.store.autocommit() {
+		_, _ = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	}
+	s.discard(0)
+	s.store.releaseWriter()
+	s.store.tx = transaction{}
+}
+
 func (s *session) finish(ctx context.Context, sql string) error {
+	if ref, refused := s.copyState.Refused(); refused {
+		s.rollbackUncommitted(ctx)
+		return classify(RecordsCopyRefused, ref)
+	}
 	if !s.store.tx.dirty {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
+		}
+		if err := s.copyState.CommitRequests(); err != nil {
+			return classify(RecordsCopyRefused, err)
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
@@ -141,6 +160,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
+	_ = s.copyState.CommitRequests()
 	s.store.releaseWriter()
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
@@ -196,6 +216,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		tx.marks = tx.marks[:index]
 	case "ROLLBACK":
 		s.discard(0)
+		s.copyState.DiscardStagedRequests()
 		s.store.releaseWriter()
 		*tx = transaction{}
 	case "BEGIN":

@@ -145,6 +145,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return gate.Admit(ctx, w)
 				}
 				result, err := shell.Run(ctx, in)
+				if result.Untrusted {
+					command.MarkUntrustedOutput(ctx)
+				}
 				gate.Finish(ctx, result, err)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
 				if n := len(result.Commits); n != 0 {

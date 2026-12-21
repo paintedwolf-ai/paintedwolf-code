@@ -66,6 +66,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if variant.required != "" {
 						cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
 					}
+					if variant.kind == shell.RecordsCopyRefused {
+						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
+					}
 					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: cause}, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
 					rejection.Data["database_relation"] = "hidden_table"
@@ -170,7 +173,7 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.RecordsReadOnly} {
+	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.RecordsReadOnly, shell.RecordsCopyRefused} {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
 	capped := make([]string, toolrejection.DatabaseVisibleCap)

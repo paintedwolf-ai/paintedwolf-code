@@ -90,6 +90,16 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = "COMMAND_RECORDS_NOT_AVAILABLE"
+	case shell.RecordsCopyRefused:
+		if copyErr, ok := shell.RecordsCopy(err); ok {
+			if len(copyErr.Relations) > 0 {
+				data["records_read"] = copyErr.Relations
+			}
+			if copyErr.Target != "" {
+				data["records_save_target"] = copyErr.Target
+			}
+		}
+		code = "COMMAND_RECORDS_COPY_REFUSED"
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }
