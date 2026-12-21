@@ -13,6 +13,17 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
+func finalizeRunResult(stderr io.Writer, result Result, err error) (Result, error) {
+	if err != nil {
+		result.Status = 1
+		err = &diagnostic{err}
+		fmt.Fprintf(stderr, "sqlite3: %.512s\n", err.Error())
+	} else if result.Partial() {
+		result.Status = 3
+	}
+	return result, err
+}
+
 // Run executes one broker-bound invocation. Status 3 preserves incomplete
 // evidence and prior commits. Any failure rolls back only the open unit.
 func Run(ctx context.Context, in Invocation) (result Result, err error) {
@@ -22,23 +33,27 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	if in.Stderr == nil {
 		in.Stderr = io.Discard
 	}
-	defer func() {
-		if err != nil {
-			result.Status = 1
-			err = &diagnostic{err}
-			fmt.Fprintf(in.Stderr, "sqlite3: %.512s\n", err.Error())
-		} else if result.Partial() {
-			result.Status = 3
-		}
-	}()
 	opts, err := Parse(in.Args)
 	if err != nil {
-		return result, classify(Unsupported, err)
+		return finalizeRunResult(in.Stderr, result, classify(Unsupported, err))
 	}
 	s, err := openWorkspace(ctx, in, opts.Operand, opts.ReadOnly)
 	if err != nil {
-		return result, err
+		return finalizeRunResult(in.Stderr, result, err)
 	}
+	return runOpenedSession(ctx, in, s, opts)
+}
+
+func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Options) (result Result, err error) {
+	if in.Stdout == nil {
+		in.Stdout = io.Discard
+	}
+	if in.Stderr == nil {
+		in.Stderr = io.Discard
+	}
+	defer func() {
+		result, err = finalizeRunResult(in.Stderr, result, err)
+	}()
 	defer func() {
 		closeErr := s.close(ctx)
 		if closeErr != nil {
