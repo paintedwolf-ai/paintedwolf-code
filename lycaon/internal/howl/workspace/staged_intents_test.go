@@ -1089,8 +1089,8 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 			// Inject a real SQLite trigger that aborts ONLY the terminal save of the apply_requests receipt.
 			testutil.FailErr(t, "install abort trigger", h2.reviews.access(t.Context(), true, func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(),
-					"CREATE TRIGGER fail_apply_terminal BEFORE UPDATE ON reviews WHEN NEW.plan != ? AND NEW.state IN ('applied','failed','refused','partial') BEGIN SELECT RAISE(ABORT, 'simulated_terminal_save_failure'); END",
-					ps[0].Intent.PlanID)
+					fmt.Sprintf("CREATE TRIGGER fail_apply_terminal BEFORE UPDATE ON reviews WHEN NEW.plan != '%s' AND NEW.state IN ('applied','failed','refused','partial') BEGIN SELECT RAISE(ABORT, 'simulated_terminal_save_failure'); END",
+						strings.ReplaceAll(ps[0].Intent.PlanID, "'", "''")))
 				return err
 			}))
 			st3, r3 := h2.openStaged(t, "save-fail-apply-"+tc.name)
