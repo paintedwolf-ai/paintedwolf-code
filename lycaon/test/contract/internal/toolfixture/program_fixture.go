@@ -21,9 +21,10 @@ import (
 // ProgramFixture runs public command programs against the real native owners,
 // profile policy, SQL receipts and captured output. Callers supply their roots.
 type ProgramFixture struct {
-	Host  *toolhost.Runtime
-	Seed  *programtest.Fixture
-	calls int
+	Host      *toolhost.Runtime
+	Seed      *programtest.Fixture
+	Configure func(*tools.ToolContext)
+	calls     int
 }
 
 func NewProgramFixture(t *testing.T) *ProgramFixture {
@@ -93,5 +94,8 @@ func (f *ProgramFixture) InvokeToolContext(t testing.TB, ctx context.Context, to
 	tc.Invocation.ID = parent.ID
 	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = f.Seed.ScratchDir, f.Seed.OutputDir
+	if f.Configure != nil {
+		f.Configure(&tc)
+	}
 	return f.Host.Executor.Invoke(ctx, tool, args, tc)
 }

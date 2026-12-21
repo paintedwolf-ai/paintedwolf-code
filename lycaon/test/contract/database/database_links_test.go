@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -64,6 +65,35 @@ func (m *approvingCheckpointManager) count() int {
 	return m.requests
 }
 
+type approvingWriteRootGate struct {
+	command.PathRefusalReviewer
+	mu       sync.Mutex
+	requests int
+}
+
+func (g *approvingWriteRootGate) Authorize(_ context.Context, in command.SandboxWriteRootAsk) (command.SandboxWriteRootResult, error) {
+	g.mu.Lock()
+	g.requests++
+	g.mu.Unlock()
+	return command.SandboxWriteRootResult{
+		Authorized: true,
+		Access:     &pathgrant.Path{Path: in.ProposedWriteRoot, Access: pathgrant.AccessWrite},
+	}, nil
+}
+
+func (*approvingWriteRootGate) AuthorizeRead(_ context.Context, _ command.SandboxReadPathAsk) (command.SandboxReadPathResult, error) {
+	return command.SandboxReadPathResult{Authorized: true}, nil
+}
+
+func (*approvingWriteRootGate) SessionReadPaths(context.Context, string, string) []string  { return nil }
+func (*approvingWriteRootGate) SessionWriteRoots(context.Context, string, string) []string { return nil }
+
+func (g *approvingWriteRootGate) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.requests
+}
+
 func TestDatabaseLinkAdmission(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	ctx := t.Context()
@@ -90,8 +120,11 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 	}
 	gate := new(observedDatabaseGate)
 	approver := new(approvingCheckpointManager)
+	writeGate := new(approvingWriteRootGate)
 	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
 	f.Host.Executor.Approvals.SetCheckpointManager(ctx, approver, gate)
+	f.Host.Commands.SetSandboxWriteRootGate(writeGate)
+	defer f.Host.Commands.SetSandboxWriteRootGate(nil)
 	// Ordinary writable control outside the project root proves the approval
 	// path is live and can grant ordinary writes, so protected refusals below
 	// cannot be masked by a missing approval service.
@@ -102,7 +135,7 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 	if data, err := os.ReadFile(outsideTarget); err != nil || string(data) != "approved" {
 		t.Fatalf("ordinary outside-root write control content=%q err=%v", data, err)
 	}
-	if approver.count() == 0 {
+	if writeGate.count() == 0 && approver.count() == 0 {
 		t.Fatal("ordinary outside-root write control bypassed approval path")
 	}
 	// A missing ordinary path retains device ownership. The external program

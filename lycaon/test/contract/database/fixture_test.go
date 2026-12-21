@@ -38,7 +38,6 @@ type databaseFixture struct {
 	Dir            string
 	ScratchDir     string
 	OutputDir      string
-	Configure      func(*tools.ToolContext)
 	defaultProfile sandbox.ToolProfile
 }
 
@@ -110,9 +109,6 @@ func (f *databaseFixture) Invoke(t testing.TB, ctx context.Context, tool string,
 			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}},
 			ActiveRootID: "r1",
 		},
-	}
-	if f.Configure != nil {
-		f.Configure(&tc)
 	}
 	return f.ProgramFixture.InvokeToolContext(t, ctx, tool, args, tc)
 }
