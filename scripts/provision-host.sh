@@ -26,7 +26,23 @@ else
 		exit 1
 	fi
 	echo "==> Installing Homebrew"
-	/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+	brew_installer="$(mktemp "${TMPDIR:-/tmp}/homebrew-install.XXXXXX.sh")"
+	brew_dl_helper=""
+	if [[ -n "${BASH_SOURCE[0]:-}" && -f "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/download.sh" ]]; then
+		brew_dl_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/download.sh"
+	fi
+	if [[ -n "${brew_dl_helper}" ]]; then
+		bash "${brew_dl_helper}" --connect-timeout 20 --max-time 120 \
+			--url https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh \
+			--output "${brew_installer}"
+	else
+		curl -fsSL --connect-timeout 20 --speed-time 30 --speed-limit 1024 --max-time 120 \
+			-o "${brew_installer}" https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
+	fi
+	brew_rc=0
+	/bin/bash "${brew_installer}" || brew_rc=$?
+	rm -f "${brew_installer}"
+	(( brew_rc == 0 )) || exit "${brew_rc}"
 fi
 
 eval "$(/opt/homebrew/bin/brew shellenv zsh)"
