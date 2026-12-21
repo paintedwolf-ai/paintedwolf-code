@@ -161,8 +161,12 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
 		t.Fatalf("clean-row control: exit=%d untrusted=%v stderr=%q", respCleanRow.ExitCode, respCleanRow.Untrusted, respCleanRow.Stderr)
 	}
 
-	// 4. Caught exception after reading non-persistable messages: guest catches
-	// sqlite3.Error and exits 0, yet CopyState refusal surfaces typed facts.
+	// 4. Guest refusal projection: after the guest reads non-persistable messages
+	// into the shared CopyState, a latched refusal surfaces CleanCompletion=false,
+	// CopyRefused{Relations:[messages], Target:notes}, and StopRecordsCopyRefused
+	// even if the guest exits 0. Single-invocation real writable connection +
+	// caught refusal + independent next invocation remains joint PW02–03 evidence
+	// once OpenStaged composes on the writable guest path.
 	cs := shell.NewCopyState()
 	caughtCopy := `import os, sqlite3
 from pathlib import Path

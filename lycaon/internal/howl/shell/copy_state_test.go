@@ -31,12 +31,13 @@ type copyBudget struct{}
 func (copyBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
 type copyFixtureBroker struct {
-	mu      sync.Mutex
-	rootID  string
-	recID   string
-	dbPath  string
-	readers *recordrelations.Readers
-	newDB   bool
+	mu          sync.Mutex
+	rootID      string
+	recID       string
+	dbPath      string
+	readers     *recordrelations.Readers
+	newDB       bool
+	failPublish bool
 }
 
 func newCopyFixtureBroker(t *testing.T, rootID, recID string, readers *recordrelations.Readers) *copyFixtureBroker {
@@ -79,6 +80,12 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 		New:           isNew,
 		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
 		Publish: func(_ context.Context, _ int64, commit func() error) error {
+			b.mu.Lock()
+			fail := b.failPublish
+			b.mu.Unlock()
+			if fail {
+				return errors.New("injected publish failure before commit")
+			}
 			return commit()
 		},
 		Initialized: func(context.Context) error {
@@ -454,13 +461,18 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 	var mu sync.Mutex
 	var applied []string
 	var failNext bool
-	apply := func(_ context.Context, reqs []HostRequest) error {
+	validate := func(_ context.Context, _ []HostRequest) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if failNext {
 			failNext = false
-			return errors.New("injected settlement failure")
+			return errors.New("injected pre-commit validation failure")
 		}
+		return nil
+	}
+	apply := func(_ context.Context, reqs []HostRequest) error {
+		mu.Lock()
+		defer mu.Unlock()
 		for _, r := range reqs {
 			applied = append(applied, r.Payload["label"].(string))
 		}
@@ -470,7 +482,7 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 	cs := NewCopyState()
 	connA, err := OpenSession(t.Context(), Invocation{
 		Args: []string{"root.db"}, Broker: brokerA, Budget: copyBudget{}, OperationID: "f25-A",
-		CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: apply,
+		CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }, ValidateRequests: validate, ApplyRequests: apply,
 	}, false)
 	if err != nil {
 		t.Fatalf("open A: %v", err)
@@ -479,7 +491,7 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 
 	connB, err := OpenSession(t.Context(), Invocation{
 		Args: []string{"root.db"}, Broker: brokerB, Budget: copyBudget{}, OperationID: "f25-B",
-		CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: apply,
+		CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }, ValidateRequests: validate, ApplyRequests: apply,
 	}, false)
 	if err != nil {
 		t.Fatalf("open B: %v", err)
@@ -537,7 +549,8 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 		t.Fatalf("after A COMMIT, applied=%v, want [B1 A1]", applied)
 	}
 
-	// 4. ApplyRequests failure aborts commit and never drops the error.
+	// 4. ValidateRequests failure aborts commit before SQLite commits and never
+	// invokes ApplyRequests.
 	if _, err := connA.Execute("BEGIN", Parameters{}); err != nil {
 		t.Fatalf("A BEGIN fail: %v", err)
 	}
@@ -549,7 +562,7 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 	}
 	failNext = true
 	if _, err := connA.Execute("COMMIT", Parameters{}); err == nil {
-		t.Fatal("COMMIT succeeded despite ApplyRequests error")
+		t.Fatal("COMMIT succeeded despite ValidateRequests error")
 	}
 	_, _ = connA.Execute("ROLLBACK", Parameters{})
 	_, out, err := runSQL(t, brokerA, nil, "check-abort", "root.db", "SELECT count(*) FROM notes")
@@ -557,7 +570,7 @@ func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
 		t.Fatalf("aborted commit left rows in notes: out=%q err=%v", out, err)
 	}
 	if !slices.Equal(applied, []string{"B1", "A1"}) {
-		t.Fatalf("failed settlement mutated applied=%v", applied)
+		t.Fatalf("failed validation mutated applied=%v", applied)
 	}
 }
 
@@ -845,5 +858,220 @@ func TestSavedCopyPersistabilityCatalogInvariant(t *testing.T) {
 		} else if hostErr != nil {
 			t.Errorf("%s (persistable=true) shared_findings write refused: %v", name, hostErr)
 		}
+	}
+}
+
+// TestD236HostRequestIdentityAndFreezing verifies 1-to-1 SQLite ASCII fold
+// identity, rejection of duplicate folded keys and Unicode lookalikes,
+// defensive enum slice cloning, and immutable post-staging request freezing.
+func TestD236HostRequestIdentityAndFreezing(t *testing.T) {
+	minted := func(_, _, id string) bool { return id == "minted-1" }
+
+	// 1. Duplicate folded keys in payload across every non-protected registry column.
+	for _, spec := range writableColumnRegistry {
+		if spec.Domain == CopyDomainProtected {
+			continue
+		}
+		var validVal any
+		switch spec.Domain {
+		case CopyDomainClosedEnum:
+			validVal = spec.Allowed[0]
+		case CopyDomainInteger:
+			validVal = int64(1)
+		case CopyDomainMintedID:
+			validVal = "minted-1"
+		}
+		cs := NewCopyState()
+		cs.RecordRead("messages")
+		dup := HostRequest{
+			Table:   spec.Table,
+			Columns: []string{spec.Column},
+			Payload: map[string]any{
+				spec.Column:                  validVal,
+				strings.ToUpper(spec.Column): "smuggled arbitrary text",
+			},
+		}
+		if err := cs.CheckHostRequest(dup, minted, nil); Kind(err) != RecordsCopyRefused {
+			t.Errorf("%s.%s duplicate folded key: err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+		}
+	}
+
+	// 2. Unicode lookalike identifiers (Kelvin U+212A) must NOT fold to ASCII SQLite names.
+	for _, lookalike := range []HostRequest{
+		{Table: "plan_chec\u212as", Columns: []string{"state"}, Payload: map[string]any{"state": "passed"}},
+		{Table: "result_acknowledgements", Columns: []string{"tas\u212a_id"}, Payload: map[string]any{"tas\u212a_id": "minted-1"}},
+	} {
+		cs := NewCopyState()
+		cs.RecordRead("messages")
+		if err := cs.CheckHostRequest(lookalike, minted, nil); Kind(err) != RecordsCopyRefused {
+			t.Errorf("unicode lookalike %s.%v: err=%v, want RecordsCopyRefused", lookalike.Table, lookalike.Columns, err)
+		}
+	}
+
+	// 3. LookupWritableColumn must return a defensive copy of Allowed.
+	spec := LookupWritableColumn("plan", "state")
+	if len(spec.Allowed) == 0 {
+		t.Fatal("plan.state Allowed empty")
+	}
+	spec.Allowed[0] = "tampered-enum"
+	csEnum := NewCopyState()
+	csEnum.RecordRead("messages")
+	tampered := HostRequest{Table: "plan", Columns: []string{"state"}, Payload: map[string]any{"state": "tampered-enum"}}
+	if err := csEnum.CheckHostRequest(tampered, minted, nil); Kind(err) != RecordsCopyRefused {
+		t.Fatalf("mutating LookupWritableColumn.Allowed admitted tampered value: err=%v", err)
+	}
+
+	// 4. Post-staging caller mutation of Columns and Payload must not alter the settled request.
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	var settled []HostRequest
+	cs := NewCopyState()
+	cs.RecordRead("messages")
+	conn, err := OpenSession(t.Context(), Invocation{
+		Args:          []string{"root.db"},
+		Broker:        broker,
+		Budget:        copyBudget{},
+		OperationID:   "d236-freeze",
+		CopyState:     cs,
+		AdmitWrite:    func(context.Context, Write) error { return nil },
+		IsMintedID:    minted,
+		ApplyRequests: func(_ context.Context, reqs []HostRequest) error { settled = append(settled, reqs...); return nil },
+	}, false)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("BEGIN: %v", err)
+	}
+	cols := []string{"state"}
+	payload := map[string]any{"state": "done"}
+	if err := conn.StageHostRequest(HostRequest{Table: "plan", Columns: cols, Payload: payload}); err != nil {
+		t.Fatalf("stage valid content-free request: %v", err)
+	}
+	// Caller mutates original slice and map after staging.
+	cols[0] = "label"
+	payload["state"] = "tampered-after-stage"
+	payload["label"] = "leaked-secret"
+	if _, err := conn.Execute("COMMIT", Parameters{}); err != nil {
+		t.Fatalf("COMMIT: %v", err)
+	}
+	if len(settled) != 1 || !slices.Equal(settled[0].Columns, []string{"state"}) || settled[0].Payload["state"] != "done" || len(settled[0].Payload) != 1 {
+		t.Fatalf("post-staging mutation leaked into settled request: %+v", settled)
+	}
+}
+
+// TestD236DurableSettlementBoundary verifies fail-closed settlement without an
+// owner, no visible host actions when publication fails between preparation and
+// commit or on rollback, preservation of prior commits, and no duplicate
+// application on OperationID retry.
+func TestD236DurableSettlementBoundary(t *testing.T) {
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	if _, _, err := runSQL(t, broker, nil, "seed-d236", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	// 1. Fail closed when ApplyRequests owner is nil.
+	connNoOwner, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d236-no-owner",
+		AdmitWrite: func(context.Context, Write) error { return nil },
+	}, false)
+	if err != nil {
+		t.Fatalf("open no-owner: %v", err)
+	}
+	if err := connNoOwner.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "orphan"}}); Kind(err) != Admission {
+		t.Fatalf("StageHostRequest without owner: kind=%q err=%v, want Admission", Kind(err), err)
+	}
+	_ = connNoOwner.Close()
+
+	// 2. Prior commit stands; failure between ValidateRequests and SQLite commit
+	// (Publish fails) leaves zero visible ApplyRequests calls and zero new rows.
+	var applied []string
+	var validated int
+	apply := func(_ context.Context, reqs []HostRequest) error {
+		for _, r := range reqs {
+			applied = append(applied, r.Payload["label"].(string))
+		}
+		return nil
+	}
+	validate := func(_ context.Context, _ []HostRequest) error {
+		validated++
+		return nil
+	}
+
+	conn1, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d236-op-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ValidateRequests: validate, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open conn1: %v", err)
+	}
+	if _, err := conn1.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("BEGIN 1: %v", err)
+	}
+	if _, err := conn1.Execute("INSERT INTO notes VALUES ('committed-1')", Parameters{}); err != nil {
+		t.Fatalf("INSERT 1: %v", err)
+	}
+	if err := conn1.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "committed-req"}}); err != nil {
+		t.Fatalf("stage 1: %v", err)
+	}
+	if _, err := conn1.Execute("COMMIT", Parameters{}); err != nil {
+		t.Fatalf("COMMIT 1: %v", err)
+	}
+	_ = conn1.Close()
+	if !slices.Equal(applied, []string{"committed-req"}) {
+		t.Fatalf("after commit 1, applied=%v, want [committed-req]", applied)
+	}
+
+	// Failure between ValidateRequests and SQLite commit via broker Publish error.
+	conn2, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d236-op-2",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ValidateRequests: validate, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open conn2: %v", err)
+	}
+	if _, err := conn2.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("BEGIN 2: %v", err)
+	}
+	if _, err := conn2.Execute("INSERT INTO notes VALUES ('uncommitted-2')", Parameters{}); err != nil {
+		t.Fatalf("INSERT 2: %v", err)
+	}
+	if err := conn2.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "must-not-apply"}}); err != nil {
+		t.Fatalf("stage 2: %v", err)
+	}
+	broker.failPublish = true
+	if _, err := conn2.Execute("COMMIT", Parameters{}); err == nil {
+		t.Fatal("COMMIT 2 succeeded despite broker Publish error")
+	}
+	broker.failPublish = false
+	_, _ = conn2.Execute("ROLLBACK", Parameters{})
+	_ = conn2.Close()
+
+	if validated < 2 {
+		t.Fatalf("expected ValidateRequests to run before Publish failure, validated=%d", validated)
+	}
+	if !slices.Equal(applied, []string{"committed-req"}) {
+		t.Fatalf("ApplyRequests ran despite failed SQLite commit: applied=%v", applied)
+	}
+	_, out, err := runSQL(t, broker, nil, "check-rows-d236", "root.db", "SELECT count(*) FROM notes")
+	if err != nil || strings.TrimSpace(out) != "1" {
+		t.Fatalf("notes count after failed commit = %q (err=%v), want 1", out, err)
+	}
+
+	// 3. Retry of already-committed OperationID ("d236-op-1") must not duplicate ApplyRequests.
+	connRetry, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d236-op-1",
+		AdmitWrite: func(context.Context, Write) error { return nil }, ValidateRequests: validate, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open retry: %v", err)
+	}
+	_, retryErr := connRetry.Execute("INSERT INTO notes VALUES ('retry-dup')", Parameters{})
+	if retryErr == nil {
+		t.Fatal("retry of committed OperationID unexpectedly succeeded")
+	}
+	_ = connRetry.Close()
+	if !slices.Equal(applied, []string{"committed-req"}) {
+		t.Fatalf("retry duplicated ApplyRequests: applied=%v", applied)
 	}
 }
