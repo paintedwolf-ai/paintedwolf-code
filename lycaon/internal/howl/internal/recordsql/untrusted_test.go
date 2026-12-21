@@ -78,11 +78,15 @@ func TestUntrustedMarkingRequiresUntrustedRowAndReadColumn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("query %q: %v", tc.query, err)
 			}
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var v any
 				if err := rows.Scan(&v); err != nil {
 					t.Fatalf("scan: %v", err)
 				}
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatalf("rows: %v", err)
 			}
 			if err := rows.Close(); err != nil {
 				t.Fatalf("close: %v", err)
