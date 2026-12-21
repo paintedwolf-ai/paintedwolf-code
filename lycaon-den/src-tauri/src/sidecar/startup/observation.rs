@@ -1,6 +1,9 @@
 //! Public metadata from an actual validated failed startup, never the startup frame.
 
-use super::{shell_contract, validate_startup_record, StartupKind, StartupPhase, StartupRecord};
+use super::{
+    shell_contract, validate_startup_record, StartupFailureCodes, StartupKind, StartupPhase,
+    StartupRecord,
+};
 use crate::sidecar::logging::engine_failure_message;
 use crate::sidecar::SidecarStartError;
 use serde_json::{json, Value};
@@ -22,7 +25,6 @@ pub(super) enum EngineStartupFailureCode {
 }
 
 impl EngineStartupFailureCode {
-    #[cfg(test)]
     pub(super) const ALL: [Self; 7] = [
         Self::StoreLocked,
         Self::CredentialVaultCustodianAbsent,
@@ -34,38 +36,29 @@ impl EngineStartupFailureCode {
     ];
 
     pub(super) fn from_wire(code: &str) -> Option<Self> {
-        let codes = &shell_contract().startup_failure_codes;
-        if code == codes.store_locked {
-            Some(Self::StoreLocked)
-        } else if code == codes.credential_vault_custodian_absent {
-            Some(Self::CredentialVaultCustodianAbsent)
-        } else if code == codes.credential_vault_custodian_unavailable {
-            Some(Self::CredentialVaultCustodianUnavailable)
-        } else if code == codes.credential_vault_launcher_refused {
-            Some(Self::CredentialVaultLauncherRefused)
-        } else if code == codes.credential_vault_identity_missing {
-            Some(Self::CredentialVaultIdentityMissing)
-        } else if code == codes.credential_vault_corrupt {
-            Some(Self::CredentialVaultCorrupt)
-        } else if code == codes.build_failed {
-            Some(Self::BuildFailed)
-        } else {
-            None
-        }
+        Self::ALL.into_iter().find(|variant| variant.as_str() == code)
     }
 
     pub(super) fn as_str(self) -> &'static str {
-        let codes = &shell_contract().startup_failure_codes;
+        // Exhaustive destructure + exhaustive match ensure neither contract
+        // fields nor enum variants can drift without a compile error.
+        let StartupFailureCodes {
+            store_locked,
+            credential_vault_custodian_absent,
+            credential_vault_custodian_unavailable,
+            credential_vault_launcher_refused,
+            credential_vault_identity_missing,
+            credential_vault_corrupt,
+            build_failed,
+        } = &shell_contract().startup_failure_codes;
         match self {
-            Self::StoreLocked => &codes.store_locked,
-            Self::CredentialVaultCustodianAbsent => &codes.credential_vault_custodian_absent,
-            Self::CredentialVaultCustodianUnavailable => {
-                &codes.credential_vault_custodian_unavailable
-            }
-            Self::CredentialVaultLauncherRefused => &codes.credential_vault_launcher_refused,
-            Self::CredentialVaultIdentityMissing => &codes.credential_vault_identity_missing,
-            Self::CredentialVaultCorrupt => &codes.credential_vault_corrupt,
-            Self::BuildFailed => &codes.build_failed,
+            Self::StoreLocked => store_locked,
+            Self::CredentialVaultCustodianAbsent => credential_vault_custodian_absent,
+            Self::CredentialVaultCustodianUnavailable => credential_vault_custodian_unavailable,
+            Self::CredentialVaultLauncherRefused => credential_vault_launcher_refused,
+            Self::CredentialVaultIdentityMissing => credential_vault_identity_missing,
+            Self::CredentialVaultCorrupt => credential_vault_corrupt,
+            Self::BuildFailed => build_failed,
         }
     }
 

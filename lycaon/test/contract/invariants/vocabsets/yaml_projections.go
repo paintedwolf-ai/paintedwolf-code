@@ -130,12 +130,25 @@ type selectorPath struct{ file, key string }
 // structured action mapping can emit.
 func detectionPairs(r *invariants.Run, sets []LiteralSet) []string {
 	const semantics = securityHost + "detection-action-semantics.yaml"
+	var doc struct {
+		Mappings []struct {
+			ID string `yaml:"id"`
+		} `yaml:"mappings"`
+	}
+	if err := yaml.Unmarshal(r.Bytes(semantics), &doc); err != nil {
+		r.Fatalf("transfer semantics: %v", err)
+	}
+	index := slices.IndexFunc(doc.Mappings, func(m struct {
+		ID string `yaml:"id"`
+	}) bool {
+		return m.ID == "structured-ownership-transfer"
+	})
 	const managed = "/detection/selection_managed_endpoint/CommandLine|contains"
 	const cluster = detectorRules + "search-cluster/rules/"
 	var issues []string
 	for _, pair := range [][2]selectorPath{
 		{{cluster + "cluster-wipe.yml", managed}, {cluster + "index-delete.yml", managed}},
-		{{semantics, "/mappings/structured-ownership-transfer/target_scopes"}, {detectorRules + "structured-action-outcomes/rules/ownership-transfer.yml", "/detection/selection_scope/TargetScope"}},
+		{{semantics, fmt.Sprintf("/mappings/%d/target_scopes", index)}, {detectorRules + "structured-action-outcomes/rules/ownership-transfer.yml", "/detection/selection_scope/TargetScope"}},
 	} {
 		var first, second *LiteralSet
 		for i := range sets {

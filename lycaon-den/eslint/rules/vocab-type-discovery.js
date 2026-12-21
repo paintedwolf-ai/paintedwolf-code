@@ -270,17 +270,20 @@ export function namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, nod
     if (refSym) {
       const found = namedGeneratedUnionInSymbol(checker, registry, denSrcRoot, refSym, visitedSymbols);
       if (found) return found;
-      const refName = refSym.getName();
-      if (
-        (refName === "Exclude" || refName === "Extract") &&
-        node.typeArguments &&
-        node.typeArguments.length === 2
-      ) {
+    }
+    if (node.typeArguments && node.typeArguments.length > 0) {
+      const resolvedLiterals = extractStringLiteralValues(checker.getTypeFromTypeNode(node));
+      if (resolvedLiterals) {
+        for (const arg of node.typeArguments) {
+          const found = namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, arg, visitedSymbols);
+          if (found && resolvedLiterals.every((lit) => found.members.has(lit))) {
+            return found;
+          }
+        }
+      }
+      if (node.typeArguments.length === 1) {
         return namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node.typeArguments[0], visitedSymbols);
       }
-    }
-    if (node.typeArguments && node.typeArguments.length === 1) {
-      return namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node.typeArguments[0], visitedSymbols);
     }
   }
   if (ts.isIndexedAccessTypeNode(node)) {
@@ -318,10 +321,16 @@ function unwrapTSExpr(expr) {
   return current;
 }
 
-function isClosedStringOrUnion(type) {
+function extractStringLiteralValues(type) {
   const nonNullable = type.getNonNullableType();
-  if (nonNullable.isStringLiteral() && nonNullable.value !== "") return true;
-  return extractClosedStringUnion(nonNullable) !== undefined;
+  if (nonNullable.isStringLiteral() && nonNullable.value !== "") {
+    return [nonNullable.value];
+  }
+  return extractClosedStringUnion(nonNullable);
+}
+
+function isClosedStringOrUnion(type) {
+  return extractStringLiteralValues(type) !== undefined;
 }
 
 function extractClosedStringUnion(type) {
