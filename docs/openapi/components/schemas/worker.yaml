@@ -877,6 +877,11 @@ components:
           $ref: worker.yaml#/components/schemas/WorkerState
         reason:
           $ref: worker.yaml#/components/schemas/WorkerStateReason
+        results_ahead:
+          x-go-pointer: true
+          type: integer
+          minimum: 0
+          description: Maximum unhandled results the worker may deliver before automatic continuation stops.
         rounds:
           type: array
           items:
@@ -891,6 +896,30 @@ components:
         before_round:
           type: integer
           minimum: 0
+    WorkerStopResponse:
+      x-go-generate: true
+      type: object
+      required:
+      - worker_id
+      - worker_name
+      additionalProperties: false
+      properties:
+        worker_id:
+          type: string
+          format: uuid
+          description: Durable worker record identity.
+        worker_name:
+          type: string
+          description: Canonical worker name on the session roster.
+        job_id:
+          type: string
+          format: uuid
+          description: Active round job identity stopped, when one was unsettled.
+        status:
+          $ref: worker.yaml#/components/schemas/WorkerStatus
+        withdrawn:
+          type: boolean
+          description: True when a planned or waiting worker was withdrawn and closed.
     WorkerPromoteResolutionAction:
       type: string
       description: |

@@ -97,7 +97,7 @@ describe("WorkerHistorySection", () => {
             round_ordinal: 1,
             body: "Queued note before start.",
             delivered: false,
-            instruction_status: "not_applied",
+            instruction_status: "queued",
             created_at: "2026-11-15T01:00:00Z",
           },
         ],
@@ -164,7 +164,7 @@ describe("WorkerHistorySection", () => {
       .getAllByTestId("worker-history-message")
       .map((el) => Number(el.getAttribute("data-message-seq")));
     expect(seqOrder).toEqual([1, 2, 3]);
-    expect(screen.getByText("Not applied")).toBeTruthy();
+    expect(screen.getByText("Queued")).toBeTruthy();
     expect(screen.getByText("Shelved · superseded by round 2")).toBeTruthy();
     expect(screen.queryByTestId("worker-history-load-more")).toBeNull();
   });
@@ -301,5 +301,52 @@ describe("WorkerHistorySection", () => {
     await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
     expect(reveal).toHaveBeenCalledWith(700 - (62 + 32));
     expect(target.classList.contains("den-worker-history-item--highlight")).toBe(true);
+  });
+
+  it("renders continuation labels, next_round/next_refused history stability, and results_ahead including zero", async () => {
+    const getWorkerHistory = vi.fn().mockResolvedValue({
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "closed",
+      results_ahead: 0,
+      messages: [],
+      rounds: [
+        {
+          ordinal: 1,
+          worker_id: "job-1",
+          status: "complete",
+          started_by: "dispatch",
+          next_round: 2,
+          result_handle: "00000000-0000-4000-8000-0000000000b1",
+          result_disposition: "open",
+          created_at: "2026-11-15T01:01:00Z",
+        },
+        {
+          ordinal: 2,
+          worker_id: "job-2",
+          status: "complete",
+          started_by: "continuation",
+          next_refused: "results_waiting",
+          result_handle: "00000000-0000-4000-8000-0000000000b2",
+          result_disposition: "open",
+          created_at: "2026-11-15T01:05:00Z",
+        },
+      ],
+    } satisfies WorkerHistoryResponse);
+
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(2));
+    expect(screen.getByTestId("worker-results-ahead").textContent).toBe("Results ahead: 0");
+
+    const startedBadges = screen.getAllByTestId("worker-round-started-by");
+    expect(startedBadges).toHaveLength(1);
+    expect(startedBadges[0]?.textContent).toBe("Continuation");
+
+    // History stays true (Continued in round 2 / Stopped: results waiting) even while worker state is closed (I27).
+    const nextBadges = screen.getAllByTestId("worker-round-next").map((el) => el.textContent);
+    expect(nextBadges).toEqual(["Continued in round 2", "Stopped: results waiting"]);
   });
 });

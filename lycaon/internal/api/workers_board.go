@@ -1,18 +1,23 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/board"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,6 +58,61 @@ func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpio.WriteJSON(w, http.StatusAccepted, task)
+}
+
+func (s *Workers) handleWorkerStop(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if s.database == nil || s.workerOps == nil || s.workerOps.Reader.Records == nil || s.workerCancel == nil {
+		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
+		return
+	}
+	row, err := db.New(s.database).GetWorker(r.Context(), id)
+	if db.IsNoRows(err) {
+		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
+		return
+	}
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	actor := workerrecords.Actor{SessionID: row.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: row.SessionID}
+	stop, err := s.workerOps.Stop(r.Context(), actor, workerrecords.Op{ID: "person-stop:" + uuid.NewString()}, row.Name, "", func(ctx context.Context, jobID string) error {
+		if _, cErr := s.workerCancel.CancelJob(ctx, jobID, ""); cErr != nil {
+			var reject *toolrejection.ToolReject
+			if errors.As(cErr, &reject) && reject.Code == worker.WorkerCancelTerminalCode {
+				// The active job finished just before immediate cancel; the stop request
+				// on the worker row already prevents any continuation round.
+				return nil
+			}
+			return cErr
+		}
+		return nil
+	})
+	if err != nil {
+		var refusal *workerops.Refusal
+		if errors.As(err, &refusal) {
+			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotCancelable, "the worker can no longer be canceled")
+			return
+		}
+		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
+			return
+		}
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	resp := wire.WorkerStopResponse{
+		WorkerID:   row.ID,
+		WorkerName: stop.Worker,
+		JobID:      stop.JobID,
+		Withdrawn:  stop.Withdrawn,
+	}
+	if stop.JobID != "" && s.workers != nil {
+		if task, ok := s.workers.Get(stop.JobID); ok && task != nil {
+			resp.Status = task.Status
+		}
+	}
+	httpio.WriteJSON(w, http.StatusAccepted, resp)
 }
 
 func (s *Workers) handleGetBoard(w http.ResponseWriter, r *http.Request) {

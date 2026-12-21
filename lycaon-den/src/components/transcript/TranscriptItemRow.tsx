@@ -238,7 +238,7 @@ export function TranscriptItemRow(props: {
           return (
             <Show when={content() !== undefined}>
             <UserBubble
-              attribution={fromCoordinator() ? "Coordinator" : undefined}
+              attribution={fromCoordinator() ? (props.workerRounds?.assignmentAttribution(wire()?.worker_id) ?? "Coordinator") : undefined}
               content={content() ?? ""}
               pending={pending()}
               contentParts={fromCoordinator() ? undefined : wire()?.content_parts}

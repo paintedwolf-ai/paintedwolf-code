@@ -353,6 +353,9 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	if byName["reader"].WorkspaceState != "shared" || byName["reader"].WorkspaceLabel != "shared read view" {
 		t.Fatalf("reader workspace = %+v", byName["reader"])
 	}
+	if byName["reader"].ResultsAhead == nil || *byName["reader"].ResultsAhead != int(workerrecords.DefaultResultsAhead) {
+		t.Fatalf("reader results_ahead = %v, want %d", byName["reader"].ResultsAhead, workerrecords.DefaultResultsAhead)
+	}
 	if byName["prep-writer"].WorkspaceState != "preparing" || byName["prep-writer"].WorkspaceLabel != "preparing workspace" {
 		t.Fatalf("prep-writer workspace = %+v", byName["prep-writer"])
 	}

@@ -64,6 +64,7 @@ var sessionRecipes = map[string]successRecipe{
 
 	"listWorkers":      {seed: sessionSeedWorkers},
 	"cancelWorker":     {prepare: sessionPrepareCancelWorker},
+	"stopWorker":       {prepare: sessionPrepareStopWorker},
 	"getWorkerChanges": {prepare: sessionPrepareWorkerChanges},
 	"getWorkerHistory": {prepare: sessionPrepareWorkerHistory},
 
@@ -645,6 +646,45 @@ func sessionPrepareCancelWorker(ctx context.Context, s *conformanceSweep, _ *con
 		return successInputs{}, err
 	}
 	return successInputs{params: map[string]string{"id": id}}, nil
+}
+
+func sessionPrepareStopWorker(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	chat, err := sessionWorkflowChat(ctx, s)
+	if err != nil {
+		return successInputs{}, err
+	}
+	parent, err := s.host.Store.Sessions.Get(ctx, chat)
+	if err != nil {
+		return successInputs{}, err
+	}
+	child, err := s.host.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer"})
+	if err != nil {
+		return successInputs{}, err
+	}
+	coordinator := workerrecords.Actor{SessionID: chat, Role: workerrecords.RoleCoordinator, PrincipalID: chat}
+	created, err := s.host.Workers.Records.CreateWorker(ctx, coordinator, workerrecords.Op{ID: uuid.NewString()}, workerrecords.WorkerSpec{
+		Name:           "stop-" + uuid.NewString()[:8],
+		AgentType:      "implementer",
+		ScopeMode:      "read",
+		Charter:        wire.WorkerTaskCharter{Goal: "conformance stop"},
+		ChildSessionID: child.ID,
+	})
+	if err != nil {
+		return successInputs{}, err
+	}
+	jobID, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+		ProjectID: s.fixture.project.ID, ParentSessionID: chat, ChildSessionID: child.ID, AgentType: "implementer",
+		ExecutionTarget: wire.ExecutionTargetLocal, Prompt: "conformance stop", Brief: "conformance stop",
+	})
+	if err != nil {
+		return successInputs{}, err
+	}
+	if _, err := s.host.Workers.Records.AdmitRound(ctx, coordinator, workerrecords.Op{ID: uuid.NewString()}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: jobID, ExecutionTarget: "local",
+	}); err != nil {
+		return successInputs{}, err
+	}
+	return successInputs{params: map[string]string{"id": created.WorkerID}}, nil
 }
 
 // sessionPrepareRestoreWorkspace binds a worker branch on its own chat, as a

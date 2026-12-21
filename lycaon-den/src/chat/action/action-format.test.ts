@@ -7,7 +7,6 @@ describe("action-format worker facts and outcomes", () => {
     ["started", "Started"],
     ["applied", "Applied"],
     ["queued", "Queued"],
-    ["not_applied", "Not applied"],
     ["complete", "Finished"],
     ["partial", "Partly finished"],
     ["failed", "Failed"],

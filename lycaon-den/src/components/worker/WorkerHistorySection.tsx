@@ -23,6 +23,8 @@ import {
   workerHistorySenderLabel,
   workerInstructionStatusLabel,
   workerRoundDisposition,
+  workerRoundNextLabel,
+  workerRoundStartedByLabel,
   type WorkerHistoryFocusTarget,
 } from "../../chat/worker/worker-history-model.ts";
 import { workerHistorySubject } from "../../chat/worker/worker-identity.ts";
@@ -50,6 +52,7 @@ export function WorkerHistorySection(props: {
 }) {
   const [rounds, setRounds] = createSignal<WorkerHistoryRound[]>([]);
   const [messages, setMessages] = createSignal<WorkerHistoryMessage[]>([]);
+  const [historyResultsAhead, setHistoryResultsAhead] = createSignal<number | undefined>();
   const [before, setBefore] = createSignal<number | undefined>();
   const [beforeRound, setBeforeRound] = createSignal<number | undefined>();
   const [loading, setLoading] = createSignal(false);
@@ -65,6 +68,8 @@ export function WorkerHistorySection(props: {
   const workerTarget = () => workerHistorySubject(props.worker());
   const unreadCount = () =>
     boardWorkerForTask(props.board?.(), props.worker())?.unread_message_count ?? 0;
+  const resultsAhead = () =>
+    historyResultsAhead() ?? boardWorkerForTask(props.board?.(), props.worker())?.results_ahead;
 
   const refreshKey = createMemo(() => {
     const row = props.worker();
@@ -98,6 +103,7 @@ export function WorkerHistorySection(props: {
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
+      setHistoryResultsAhead(undefined);
       setMessages([]);
       setBefore(undefined);
       setBeforeRound(undefined);
@@ -114,6 +120,7 @@ export function WorkerHistorySection(props: {
       .then((page) => {
         if (controller.signal.aborted) return;
         props.onBriefChange?.(page.brief);
+        setHistoryResultsAhead(page.results_ahead);
         setRounds((prev) => {
           const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
           props.onRoundsChange?.(next);
@@ -220,6 +227,13 @@ export function WorkerHistorySection(props: {
         }}
         onSelect={props.onSelect}
       >
+      <Show when={resultsAhead() !== undefined}>
+        <div class="den-worker-history-meta">
+          <span class="den-worker-fact-badge" data-testid="worker-results-ahead">
+            Results ahead: {resultsAhead()}
+          </span>
+        </div>
+      </Show>
       <Show when={hasMoreEarlier()}>
         <button
           type="button"
@@ -254,10 +268,10 @@ export function WorkerHistorySection(props: {
                       <Show when={(msg.round_ordinal ?? 0) > 0}>
                         <span class="den-worker-fact-badge">Round {msg.round_ordinal}</span>
                       </Show>
-                      <Show when={msg.instruction_status} keyed>
-                        {(status) => (
+                      <Show when={msg.instruction_status ? workerInstructionStatusLabel(msg.instruction_status) : undefined} keyed>
+                        {(label) => (
                           <span class="den-worker-fact-badge" data-testid="worker-instruction-status">
-                            {workerInstructionStatusLabel(status)}
+                            {label}
                           </span>
                         )}
                       </Show>
@@ -282,6 +296,8 @@ export function WorkerHistorySection(props: {
               <For each={rounds()}>
                 {(round) => {
                   const disp = () => workerRoundDisposition(round);
+                  const startedByLabel = () => workerRoundStartedByLabel(round.started_by);
+                  const nextLabel = () => workerRoundNextLabel(round);
                   const canToggleEarlier = () =>
                     Boolean(round.result_handle && round.result_handle !== props.worker().result_handle);
                   const summaryText = () =>
@@ -291,9 +307,17 @@ export function WorkerHistorySection(props: {
                       class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `round:${round.worker_id}` }]}
                       data-testid="worker-history-round"
                       data-round-job-id={round.worker_id}
+                      data-started-by={round.started_by}
                     >
                       <div class="den-worker-history-meta">
                         <span class="den-worker-history-sender">Round {round.ordinal}</span>
+                        <Show when={startedByLabel()} keyed>
+                          {(label) => (
+                            <span class="den-worker-fact-badge" data-testid="worker-round-started-by">
+                              {label}
+                            </span>
+                          )}
+                        </Show>
                         <Show when={round.status}>
                           {(st) => <span class="den-worker-fact-badge">{formatSentenceCase(st())}</span>}
                         </Show>
@@ -305,6 +329,18 @@ export function WorkerHistorySection(props: {
                               data-disposition={d.disposition}
                             >
                               {d.label}
+                            </span>
+                          )}
+                        </Show>
+                        <Show when={nextLabel()} keyed>
+                          {(label) => (
+                            <span
+                              class="den-worker-fact-badge"
+                              data-testid="worker-round-next"
+                              data-next-round={round.next_round}
+                              data-next-refused={round.next_refused}
+                            >
+                              {label}
                             </span>
                           )}
                         </Show>

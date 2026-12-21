@@ -263,6 +263,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 		}
 		messages = append(messages, projectHistoryMessage(m, round, hasRound, coordDelivered, workerDelivered))
 	}
+	resultsAhead := int(page.Worker.ResultsAhead)
 	return wire.WorkerHistoryResponse{
 		WorkerID:       page.Worker.ID,
 		Name:           page.Worker.Name,
@@ -271,6 +272,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 		ChildSessionID: page.Worker.ChildSessionID,
 		State:          wire.WorkerState(page.State.State),
 		Reason:         wire.WorkerStateReason(page.State.Reason),
+		ResultsAhead:   &resultsAhead,
 		Rounds:         rounds,
 		Messages:       messages,
 		Before:         int(page.Before),

@@ -519,6 +519,26 @@ describe("ChatView surface", () => {
     expect(cancelWorker).toHaveBeenCalledWith("worker-1");
   });
 
+  it("stops live workers via worker-addressed stopWorker when worker_record_id is present", () => {
+    const cancelWorker = vi.fn(async () => undefined);
+    const stopWorker = vi.fn(async () => ({ worker_id: "rec-42", worker_name: "scout" }));
+    const { store } = mountChat({ client: { cancelWorker, stopWorker } });
+    store.actions.setWorkers([
+      {
+        id: "job-42",
+        worker_record_id: "rec-42",
+        worker_name: "scout",
+        label: "scout",
+        agent_type: "implementer",
+        status: "running",
+        created_at: "2026-12-01T00:00:00Z",
+      },
+    ]);
+    chatTabRailBindings()?.onCancelWorker("job-42");
+    expect(stopWorker).toHaveBeenCalledWith("rec-42");
+    expect(cancelWorker).not.toHaveBeenCalled();
+  });
+
   it("attaches dropped files and in-app references to the composer", async () => {
     const uploadAttachment = vi.fn(async (_projectId: string, filename: string) => ({
       blob_id: "a".repeat(64), filename, mime: "text/plain", kind: "text", bytes: 5,

@@ -3,6 +3,8 @@ import type {
   WorkerHistoryRound,
   WorkerInstructionStatus,
   WorkerMessageSenderRole,
+  WorkerRoundNextRefused,
+  WorkerRoundStartedBy,
 } from "../../api/types.ts";
 import {
   workerDispositionPresentation,
@@ -33,15 +35,47 @@ export function workerHistorySenderLabel(role: WorkerMessageSenderRole): string 
   }
 }
 
-export function workerInstructionStatusLabel(status: WorkerInstructionStatus): string {
+export function workerInstructionStatusLabel(status: WorkerInstructionStatus): string | undefined {
   switch (status) {
     case "applied":
       return "Applied";
     case "queued":
       return "Queued";
-    case "not_applied":
-      return "Not applied";
+    default:
+      return undefined;
   }
+}
+
+export function workerRoundStartedByLabel(
+  startedBy: WorkerRoundStartedBy | undefined,
+): string | undefined {
+  return startedBy === "continuation" ? "Continuation" : undefined;
+}
+
+const NEXT_REFUSED_LABELS: Readonly<Record<WorkerRoundNextRefused, string>> = {
+  spend_limit: "Stopped: spend limit reached",
+  workflow_stopped: "Stopped: workflow stopped",
+  approval_withdrawn: "Stopped: approval withdrawn",
+  results_waiting: "Stopped: results waiting",
+  result_unsealed: "Stopped: result unsealed",
+  write_overlap: "Stopped: write overlap",
+  coordination_denied: "Stopped: coordination denied",
+};
+
+export function workerRoundNextRefusedLabel(reason: WorkerRoundNextRefused): string {
+  return NEXT_REFUSED_LABELS[reason];
+}
+
+export function workerRoundNextLabel(
+  round: Pick<WorkerHistoryRound, "next_round" | "next_refused">,
+): string | undefined {
+  if (round.next_round != null && round.next_round >= 2) {
+    return `Continued in round ${round.next_round}`;
+  }
+  if (round.next_refused) {
+    return workerRoundNextRefusedLabel(round.next_refused);
+  }
+  return undefined;
 }
 
 export function mergeWorkerHistoryMessages(

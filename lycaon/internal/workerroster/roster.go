@@ -46,6 +46,7 @@ type Row struct {
 	ParkedUntilAt      string
 	ShelveReason       string
 	UnreadMessageCount int
+	ResultsAhead       int
 	// About is what the worker is on: its latest instruction, else its brief.
 	About string
 	// Question is the pending decision a worker in asking waits on.
@@ -115,6 +116,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 	}
 	out := make([]api.BoardWorker, 0, len(rows))
 	for _, row := range rows {
+		resultsAhead := row.ResultsAhead
 		w := api.BoardWorker{
 			WorkerID: row.WorkerID, ChildSessionID: row.ChildSessionID,
 			LatestJobID: row.LatestJobID, Round: row.Round,
@@ -125,7 +127,8 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 			About: row.About, Question: row.Question,
 			ParkedReason: row.ParkedReason, ParkedUntilAt: row.ParkedUntilAt,
 			ShelveReason: row.ShelveReason, UnreadMessageCount: row.UnreadMessageCount,
-			ReadPaths: row.Read.Shown, ReadOmitted: row.Read.Omitted,
+			ResultsAhead: &resultsAhead,
+			ReadPaths:    row.Read.Shown, ReadOmitted: row.Read.Omitted,
 			ChangedPaths: row.Changed.Shown, ChangedOmitted: row.Changed.Omitted,
 		}
 		if row.Result != nil {
@@ -222,6 +225,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		StateLabel:     stateLabel(snap.View.State, snap.View.Reason),
 		WorkspaceLabel: workspaceLabel(wsState),
 		UpdatedAt:      latestActivityAt(snap),
+		ResultsAhead:   int(w.ResultsAhead),
 	}
 	if latest, has := snap.Latest(); has {
 		row.LatestJobID = latest.JobID

@@ -1,4 +1,10 @@
-import type { CitationGrounding, WorkerHistoryMessage, WorkerHistoryRound } from "../../api/types.ts";
+import type {
+  CitationGrounding,
+  WorkerHistoryMessage,
+  WorkerHistoryRound,
+  WorkerRoundStartedBy,
+} from "../../api/types.ts";
+import { workerRoundNextLabel } from "./worker-history-model.ts";
 
 /**
  * A worker's rounds joined to the rows of its child session by job ID
@@ -8,6 +14,12 @@ import type { CitationGrounding, WorkerHistoryMessage, WorkerHistoryRound } from
 export type WorkerRoundJoin = {
   /** What the coordinator gave the round the job ran: its instruction, else the brief it was admitted with. */
   assignmentText: (jobId: string | undefined) => string | undefined;
+  /** How the round was started (`dispatch`, `instruction`, or `continuation`). */
+  roundStartedBy: (jobId: string | undefined) => WorkerRoundStartedBy | undefined;
+  /** Row attribution label derived from `started_by`. */
+  assignmentAttribution: (jobId: string | undefined) => string;
+  /** Settled continuation or refusal label derived from `next_round` / `next_refused`. */
+  roundNextLabel: (jobId: string | undefined) => string | undefined;
   /** The round's audited evidence, for an answer row that carries none of its own. */
   roundGrounding: (jobId: string | undefined) => CitationGrounding | undefined;
 };
@@ -45,6 +57,20 @@ export function workerRoundJoin(input: {
       if (!round) return undefined;
       if (round.instruction_first_seq != null) return instruction(round);
       return round.brief?.trim() || undefined;
+    },
+    roundStartedBy(jobId) {
+      const id = jobId?.trim();
+      return id ? roundByJob.get(id)?.started_by : undefined;
+    },
+    assignmentAttribution(jobId) {
+      const id = jobId?.trim();
+      const round = id ? roundByJob.get(id) : undefined;
+      return round?.started_by === "continuation" ? "Continuation" : "Coordinator";
+    },
+    roundNextLabel(jobId) {
+      const id = jobId?.trim();
+      const round = id ? roundByJob.get(id) : undefined;
+      return round ? workerRoundNextLabel(round) : undefined;
     },
     roundGrounding(jobId) {
       const id = jobId?.trim();

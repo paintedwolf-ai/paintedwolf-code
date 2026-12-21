@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -77,7 +78,8 @@ func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
 			Sessions: mgr,
 		},
 		Workflow: WorkflowDependencies{
-			Workers: queue,
+			Workers:      queue,
+			WorkerCancel: &worker.CancelService{Queue: queue},
 		},
 	})
 
@@ -482,5 +484,175 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	}
 	if hist.Rounds[1].WorkerSummary == nil || hist.Rounds[1].WorkerSummary.Envelope != "Round 2 host-pair summary." || hist.Rounds[1].WorkerSummary.Status != wire.WorkerSummaryStatusPartial {
 		t.Fatalf("round 2 worker_summary = %+v", hist.Rounds[1].WorkerSummary)
+	}
+}
+
+// Invariants I12 & I27: wire projects started_by, next_round, next_refused, and
+// results_ahead (including zero) faithfully from stored records, and settled
+// round history stays true after the worker completes, stops, or closes.
+func TestWorkerHistoryWireMatchesStoreAndStaysTrueAfterClose(t *testing.T) {
+	ctx := t.Context()
+	env := newWorkerHistoryTestEnv(t)
+	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
+
+	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "op-create-i12"}, workerrecords.WorkerSpec{
+		Name:           "runner",
+		AgentType:      "implementer",
+		ScopeMode:      "write",
+		Charter:        wire.WorkerTaskCharter{Goal: "Deliver in parts"},
+		ChildSessionID: env.childID,
+	})
+	testutil.FailErr(t, "create worker", err)
+	_, err = env.records.SetResultsAhead(ctx, coord, workerrecords.Op{ID: "op-ahead-zero"}, created.WorkerID, 0)
+	testutil.FailErr(t, "set results_ahead=0", err)
+
+	enqueue := func(jobID string, status wire.WorkerStatus) {
+		t.Helper()
+		_, err := env.queue.Enqueue(ctx, wire.WorkerTask{
+			ID: jobID, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
+			AgentType: "implementer", Status: status, ExecutionTarget: wire.ExecutionTargetLocal,
+			Prompt: "work " + jobID, Brief: "Deliver in parts",
+		})
+		testutil.FailErr(t, "enqueue "+jobID, err)
+	}
+	settle := func(jobID string, nextRound sql.NullInt64, nextRefused string) {
+		t.Helper()
+		now := timelayout.Format(time.Now().UTC())
+		resID := uuid.NewString()
+		_, err := env.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resID, jobID, now)
+		testutil.FailErr(t, "insert result", err)
+		_, err = db.New(env.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+			SettledAt:   db.NullString(now),
+			NextRound:   nextRound,
+			NextRefused: nextRefused,
+			JobID:       jobID,
+		})
+		testutil.FailErr(t, "settle round", err)
+	}
+
+	job1, job2, job3 := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	enqueue(job1, wire.WorkerStatusComplete)
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-r1"}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: job1, StartedBy: workerrecords.StartedByDispatch, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit r1", err)
+	settle(job1, sql.NullInt64{Int64: 2, Valid: true}, "")
+
+	enqueue(job2, wire.WorkerStatusComplete)
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-r2"}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: job2, StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit r2", err)
+	settle(job2, sql.NullInt64{}, string(wire.WorkerRoundNextRefusedResultsWaiting))
+
+	enqueue(job3, wire.WorkerStatusComplete)
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-r3"}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: job3, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "Finish up",
+	})
+	testutil.FailErr(t, "admit r3", err)
+	settle(job3, sql.NullInt64{}, "")
+
+	checkHistory := func(wantState wire.WorkerState) {
+		t.Helper()
+		rec, page := env.getHistory(t, url.Values{
+			"project_id": {env.projectID},
+			"session_id": {env.sessionID},
+			"worker":     {"runner"},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+		if page.State != wantState {
+			t.Fatalf("state = %q, want %q", page.State, wantState)
+		}
+		if page.ResultsAhead == nil || *page.ResultsAhead != 0 {
+			t.Fatalf("results_ahead = %v, want 0", page.ResultsAhead)
+		}
+		if len(page.Rounds) != 3 {
+			t.Fatalf("rounds = %d, want 3", len(page.Rounds))
+		}
+		if page.Rounds[0].StartedBy != wire.WorkerRoundStartedByDispatch || page.Rounds[0].NextRound != 2 || page.Rounds[0].NextRefused != "" {
+			t.Fatalf("round 1 = %+v", page.Rounds[0])
+		}
+		if page.Rounds[1].StartedBy != wire.WorkerRoundStartedByContinuation || page.Rounds[1].NextRound != 0 || page.Rounds[1].NextRefused != wire.WorkerRoundNextRefusedResultsWaiting {
+			t.Fatalf("round 2 = %+v", page.Rounds[1])
+		}
+		if page.Rounds[2].StartedBy != wire.WorkerRoundStartedByInstruction || page.Rounds[2].NextRound != 0 || page.Rounds[2].NextRefused != "" {
+			t.Fatalf("round 3 = %+v", page.Rounds[2])
+		}
+	}
+
+	// While delivered, history matches store.
+	checkHistory(wire.WorkerStateDelivered)
+
+	// After the worker is closed, settled round history (next_round, next_refused) stays true (I27).
+	_, err = env.records.Close(ctx, coord, workerrecords.Op{ID: "op-close-i27"}, created.WorkerID, "done")
+	testutil.FailErr(t, "close worker", err)
+	checkHistory(wire.WorkerStateClosed)
+}
+
+// Invariant I36: a person's stop addresses the durable worker record, records
+// stop_requested_at on the worker row, and immediately cancels the active round.
+func TestStopWorkerEndpointAddressesWorkerAndPreventsContinuation(t *testing.T) {
+	ctx := t.Context()
+	env := newWorkerHistoryTestEnv(t)
+	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
+
+	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "op-create-i36"}, workerrecords.WorkerSpec{
+		Name:           "stopper",
+		AgentType:      "implementer",
+		ScopeMode:      "read",
+		Charter:        wire.WorkerTaskCharter{Goal: "Long task"},
+		ChildSessionID: env.childID,
+	})
+	testutil.FailErr(t, "create worker", err)
+
+	job1 := uuid.NewString()
+	_, err = env.queue.Enqueue(ctx, wire.WorkerTask{
+		ID: job1, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
+		AgentType: "implementer", Status: wire.WorkerStatusPending, ExecutionTarget: wire.ExecutionTargetLocal,
+		Prompt: "round 1", Brief: "Long task",
+	})
+	testutil.FailErr(t, "enqueue job1", err)
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-i36-1"}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: job1, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round 1", err)
+
+	postStop := func(workerID string) *httptest.ResponseRecorder {
+		req := newAuthedRequest(http.MethodPost, "/v1/workers/"+workerID+"/stop", nil)
+		rec := httptest.NewRecorder()
+		env.srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Unknown worker returns 404.
+	if rec := postStop(uuid.NewString()); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown worker stop status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+
+	// Live worker stop returns 202, sets stop_requested_at, and cancels the active job.
+	rec := postStop(created.WorkerID)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("live worker stop status = %d, want 202: %s", rec.Code, rec.Body.String())
+	}
+	var stopResp wire.WorkerStopResponse
+	testutil.FailErr(t, "decode stop response", json.Unmarshal(rec.Body.Bytes(), &stopResp))
+	if stopResp.WorkerID != created.WorkerID || stopResp.WorkerName != "stopper" || stopResp.JobID != job1 {
+		t.Fatalf("stop response = %+v", stopResp)
+	}
+	wRow, err := db.New(env.sqlDB).GetWorker(ctx, created.WorkerID)
+	testutil.FailErr(t, "get worker row", err)
+	if !wRow.StopRequestedAt.Valid {
+		t.Fatalf("stop_requested_at not set on worker row after POST /v1/workers/{id}/stop")
+	}
+	task, ok := env.queue.Get(job1)
+	if !ok || task.Status != wire.WorkerStatusCanceled {
+		t.Fatalf("job1 status = %v (ok=%v), want canceled", task, ok)
+	}
+
+	// Stopping again after no active round returns 409 conflict.
+	if rec := postStop(created.WorkerID); rec.Code != http.StatusConflict {
+		t.Fatalf("already-stopped worker status = %d, want 409: %s", rec.Code, rec.Body.String())
 	}
 }

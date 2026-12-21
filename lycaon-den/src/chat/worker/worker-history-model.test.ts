@@ -6,6 +6,9 @@ import {
   workerHistorySenderLabel,
   workerInstructionStatusLabel,
   workerRoundDisposition,
+  workerRoundNextLabel,
+  workerRoundNextRefusedLabel,
+  workerRoundStartedByLabel,
 } from "./worker-history-model.ts";
 
 describe("worker-history-model", () => {
@@ -17,7 +20,22 @@ describe("worker-history-model", () => {
     expect(workerHistorySenderLabel("host")).toBe("Host");
     expect(workerInstructionStatusLabel("applied")).toBe("Applied");
     expect(workerInstructionStatusLabel("queued")).toBe("Queued");
-    expect(workerInstructionStatusLabel("not_applied")).toBe("Not applied");
+    expect(workerInstructionStatusLabel("not_applied")).toBeUndefined();
+
+    expect(workerRoundStartedByLabel("continuation")).toBe("Continuation");
+    expect(workerRoundStartedByLabel("dispatch")).toBeUndefined();
+    expect(workerRoundStartedByLabel("instruction")).toBeUndefined();
+    expect(workerRoundStartedByLabel(undefined)).toBeUndefined();
+
+    expect(workerRoundNextLabel({ next_round: 2 })).toBe("Continued in round 2");
+    expect(workerRoundNextLabel({ next_refused: "results_waiting" })).toBe("Stopped: results waiting");
+    expect(workerRoundNextLabel({})).toBeUndefined();
+    expect(workerRoundNextRefusedLabel("spend_limit")).toBe("Stopped: spend limit reached");
+    expect(workerRoundNextRefusedLabel("workflow_stopped")).toBe("Stopped: workflow stopped");
+    expect(workerRoundNextRefusedLabel("approval_withdrawn")).toBe("Stopped: approval withdrawn");
+    expect(workerRoundNextRefusedLabel("result_unsealed")).toBe("Stopped: result unsealed");
+    expect(workerRoundNextRefusedLabel("write_overlap")).toBe("Stopped: write overlap");
+    expect(workerRoundNextRefusedLabel("coordination_denied")).toBe("Stopped: coordination denied");
 
     expect(
       workerRoundDisposition(

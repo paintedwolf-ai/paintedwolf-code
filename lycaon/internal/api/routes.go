@@ -136,6 +136,7 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationListWorkers, s.Routes.Workers.handleListWorkers)
 		s.registerV1Operation(r, operationGetWorkerHistory, s.Routes.Workers.handleWorkerHistory)
 		s.registerV1Operation(r, operationCancelWorker, s.Routes.Workers.handleWorkerCancel)
+		s.registerV1Operation(r, operationStopWorker, s.Routes.Workers.handleWorkerStop)
 		s.registerV1Operation(r, operationGetWorkerChanges, s.Sources.History.HandleGetWorkerChanges)
 
 		s.registerV1Operation(r, operationGetBoard, s.Routes.Workers.handleGetBoard)
