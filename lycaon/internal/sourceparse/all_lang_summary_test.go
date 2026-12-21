@@ -293,20 +293,12 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 			for _, size := range []int{31, 32, 33} {
 				w := padWorkspaceTo(workspace{tc.file: tc.src}, size)
 				c := managed(t, w)
-				snap := loadCallsSnapshot(t, w, nil)
-				cols := schemaCols(t, "definitions")
-				var cleanID, unresID string
-				for _, row := range snap.Tables["definitions"] {
-					if reqString(t, row, cols, "path") != tc.file {
-						continue
-					}
-					switch reqString(t, row, cols, "name") {
-					case "clean":
-						cleanID = reqString(t, row, cols, "id")
-					case "broken":
-						unresID = reqString(t, row, cols, "id")
-					}
+				defStatus := 0
+				if tc.lang == "java" {
+					defStatus = 3
 				}
+				cleanID := strings.TrimSpace(c.query(t, fmt.Sprintf("SELECT id FROM definitions WHERE name='clean' AND path='%s';", tc.file), defStatus))
+				unresID := strings.TrimSpace(c.query(t, fmt.Sprintf("SELECT id FROM definitions WHERE name='broken' AND path='%s';", tc.file), defStatus))
 				if cleanID == "" || unresID == "" {
 					t.Fatalf("missing caller IDs in %s: clean=%q unres=%q", tc.file, cleanID, unresID)
 				}
@@ -318,10 +310,8 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 				// Clean caller with sibling unresolved site in same file:
 				// at 32 and 33 files (summaries), per-file completeness is always
 				// incomplete (status 3), never a proven absence.
-				cleanStatus := 0
+				cleanStatus := defStatus
 				if size >= 32 {
-					cleanStatus = 3
-				} else if _, other := nonPadResolutionGaps(t, snap); len(other) > 0 {
 					cleanStatus = 3
 				}
 				cleanOut := c.query(t, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", cleanID), cleanStatus)

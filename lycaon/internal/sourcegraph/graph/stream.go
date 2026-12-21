@@ -22,6 +22,7 @@ func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var pending []pendingSummary
 	var scratch int64
+	workers := MaxWorkers
 	defer func() {
 		cancel()
 		for _, job := range pending {
@@ -30,17 +31,13 @@ func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 			}
 		}
 	}()
-	receive := func() error {
-		job := pending[0]
-		pending = pending[1:]
-		scratch -= job.scratch
-		r := <-job.result
+	accept := func(f File, r acquired) error {
 		if r.err != nil {
 			switch {
 			case errors.Is(r.err, ErrLimit):
-				v.omissions = append(v.omissions, omission{job.file, "resource_limit"})
+				v.omissions = append(v.omissions, omission{f, "resource_limit"})
 			case errors.Is(r.err, errParse), errors.Is(r.err, ErrSyntax):
-				v.omissions = append(v.omissions, omission{job.file, "parse_error"})
+				v.omissions = append(v.omissions, omission{f, "parse_error"})
 			default:
 				return r.err
 			}
@@ -49,12 +46,58 @@ func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 		if err := s.includeFile(ctx, v, r.e); err != nil {
 			s.cache.unpin(r.e)
 			if errors.Is(err, ErrLimit) {
-				v.omissions = append(v.omissions, omission{job.file, "resource_limit"})
+				v.omissions = append(v.omissions, omission{f, "resource_limit"})
 				return nil
 			}
 			return err
 		}
 		return nil
+	}
+	receive := func() error {
+		job := pending[0]
+		pending = pending[1:]
+		scratch -= job.scratch
+		r := <-job.result
+		if errors.Is(r.err, ErrLimit) && workers > 1 {
+			// Concurrent parses may have temporarily crowded a tight invocation
+			// budget. Drain in-flight work, switch to sequential mode, and retry
+			// each ErrLimit file in path order so kept files are deterministic.
+			workers = 1
+			rest := pending
+			pending = nil
+			scratch = 0
+			buffered := make([]acquired, len(rest))
+			for i, p := range rest {
+				buffered[i] = <-p.result
+			}
+			retryOne := func(f File, got acquired) error {
+				if errors.Is(got.err, ErrLimit) {
+					e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages)
+					got = acquired{e, err}
+				}
+				return accept(f, got)
+			}
+			if err := retryOne(job.file, r); err != nil {
+				for _, b := range buffered {
+					if b.e != nil {
+						s.cache.unpin(b.e)
+					}
+				}
+				return err
+			}
+			for i, p := range rest {
+				if err := retryOne(p.file, buffered[i]); err != nil {
+					for _, b := range buffered[i+1:] {
+						if b.e != nil {
+							s.cache.unpin(b.e)
+						}
+					}
+					return err
+				}
+			}
+			return nil
+		}
+		return accept(job.file, r)
 	}
 	for ord, f := range s.inventory {
 		if err := s.checkpoint(ctx, ord); err != nil {
@@ -69,10 +112,17 @@ func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 			continue
 		}
 		cost := parseBytes(f.Size)
-		for len(pending) > 0 && (len(pending) >= MaxWorkers || scratch+cost > 20<<20) {
+		for len(pending) > 0 && (len(pending) >= workers || scratch+cost > 20<<20) {
 			if err := receive(); err != nil {
 				return err
 			}
+		}
+		if workers == 1 {
+			e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages)
+			if err := accept(f, acquired{e, err}); err != nil {
+				return err
+			}
+			continue
 		}
 		scratch += cost
 		job := pendingSummary{f, cost, make(chan acquired, 1)}

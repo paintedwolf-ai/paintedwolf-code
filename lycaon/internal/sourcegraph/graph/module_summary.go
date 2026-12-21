@@ -287,6 +287,14 @@ func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*en
 		e.refs++
 		c.stats.ModuleHits++
 		c.mu.Unlock()
+		if s.transient != nil {
+			release, err := s.transient.Reserve(ctx, k.root, scratchBytes(k.file.Size, e.module.sites.nodes))
+			if err != nil {
+				c.unpin(e)
+				return nil, err
+			}
+			release()
+		}
 		return e, nil
 	}
 	c.mu.Unlock()

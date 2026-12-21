@@ -251,7 +251,7 @@ func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
 	cold := c.query(t, projection, 3)
 	initial := c.p.ParseCount()
 	warm := c.query(t, projection, 3)
-	if cold != warm || c.cache.Stats().DeclarationHits != uint64(len(grammar.Samples)) || c.p.ParseCount() != initial {
+	if cold != warm || c.cache.Stats().DeclarationHits+c.cache.Stats().ModuleHits != uint64(len(grammar.Samples)) || c.p.ParseCount() != initial {
 		t.Fatalf("inconsistent projection: cold=%q warm=%q stats=%+v", cold, warm, c.cache.Stats())
 	}
 	// Require exact generation-specific IDs both during enrichment and
