@@ -1,8 +1,6 @@
 package worker
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,25 +101,26 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	}
 }
 
+type assignmentRoundSpec struct {
+	mode       api.TaskScopeMode
+	status     api.WorkerStatus
+	resStatus  string
+	merge      api.WorkerMergeStatus
+	settled    bool
+	checkpoint string
+	changeDisp string // "", "shelved", "landed", "rejected"
+}
+
 // Invariant I11: across generated producer histories, every reader
 // (NextPendingWorkerJob, ClaimWorkerJob, PrerequisitePending,
 // WorkerPrerequisiteStates, and ListBlockedWorkerPrerequisites) agrees with
 // api.WorkerAssignmentReady and api.WorkerAssignmentState.
 func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) {
-	type roundSpec struct {
-		mode       api.TaskScopeMode
-		status     api.WorkerStatus
-		resStatus  string
-		merge      api.WorkerMergeStatus
-		settled    bool
-		checkpoint string
-		changeDisp string // "", "shelved", "landed", "rejected"
-	}
 	type scenario struct {
 		name      string
 		jobOnly   bool
 		closed    bool
-		rounds    []roundSpec
+		rounds    []assignmentRoundSpec
 		wantBlock string // "", "failed", "rejected", "closed"
 	}
 
@@ -152,7 +151,7 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 					scenarios = append(scenarios, scenario{
 						name:    fmt.Sprintf("job-only/%s/%s/%s/%s", mode, status, resStatus, merge),
 						jobOnly: true,
-						rounds: []roundSpec{{
+						rounds: []assignmentRoundSpec{{
 							mode: mode, status: status, resStatus: resStatus, merge: merge, settled: true,
 						}},
 						wantBlock: wantBlock,
@@ -201,7 +200,7 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 	for _, e := range earlierOptions {
 		for _, f := range finalOptions {
 			for _, closed := range []bool{false, true} {
-				rounds := []roundSpec{
+				rounds := []assignmentRoundSpec{
 					{mode: api.TaskScopeModeWrite, status: api.WorkerStatusComplete, resStatus: e.resStatus, merge: e.merge, settled: true, checkpoint: e.checkpoint, changeDisp: e.disp},
 					{mode: api.TaskScopeModeWrite, status: f.status, resStatus: f.resStatus, merge: f.merge, settled: f.settled, checkpoint: f.checkpoint, changeDisp: f.disp},
 				}
@@ -233,7 +232,7 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 		}
 		scenarios = append(scenarios, scenario{
 			name: fmt.Sprintf("read-multi/r2-settled=%v", r2Settled),
-			rounds: []roundSpec{
+			rounds: []assignmentRoundSpec{
 				{mode: api.TaskScopeModeRead, status: api.WorkerStatusComplete, resStatus: "complete", settled: true},
 				{mode: api.TaskScopeModeRead, status: r2Status, resStatus: r2Res, settled: r2Settled},
 			},
@@ -392,15 +391,7 @@ func TestStackedDependentStaysPinnedToNamedRoundAfterProducerLaterRounds(t *test
 	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package round1\n")
 }
 
-func expectedFacts(rounds []struct {
-	mode       api.TaskScopeMode
-	status     api.WorkerStatus
-	resStatus  string
-	merge      api.WorkerMergeStatus
-	settled    bool
-	checkpoint string
-	changeDisp string
-}) api.WorkerAssignmentFacts {
+func expectedFacts(rounds []assignmentRoundSpec) api.WorkerAssignmentFacts {
 	last := rounds[len(rounds)-1]
 	var res *api.WorkerResult
 	if last.resStatus != "" {
@@ -431,7 +422,7 @@ func expectedFacts(rounds []struct {
 	}
 }
 
-func seedProducerWorker(t *testing.T, database *sql.DB, sessionID, childSessionID, name, scopeMode, now string) string {
+func seedProducerWorker(t *testing.T, database *db.Store, sessionID, childSessionID, name, scopeMode, now string) string {
 	t.Helper()
 	id := "worker-" + name
 	_, err := database.ExecContext(t.Context(), `
@@ -444,7 +435,7 @@ func seedProducerWorker(t *testing.T, database *sql.DB, sessionID, childSessionI
 	return id
 }
 
-func seedRoundRow(t *testing.T, database *sql.DB, workerID string, ordinal int, jobID, now string, settled bool, checkpointID string) {
+func seedRoundRow(t *testing.T, database *db.Store, workerID string, ordinal int, jobID, now string, settled bool, checkpointID string) {
 	t.Helper()
 	var settledAt any
 	if settled {
@@ -458,7 +449,7 @@ func seedRoundRow(t *testing.T, database *sql.DB, workerID string, ordinal int, 
 	testutil.FailErr(t, "insert worker round", err)
 }
 
-func seedResultRow(t *testing.T, database *sql.DB, resultID, jobID, status, now string) {
+func seedResultRow(t *testing.T, database *db.Store, resultID, jobID, status, now string) {
 	t.Helper()
 	_, err := database.ExecContext(t.Context(), `
 		INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, ?, ?)`,
@@ -466,7 +457,7 @@ func seedResultRow(t *testing.T, database *sql.DB, resultID, jobID, status, now 
 	testutil.FailErr(t, "insert worker result", err)
 }
 
-func setJobState(t *testing.T, database *sql.DB, jobID string, status api.WorkerStatus, resStatus string, merge api.WorkerMergeStatus, now string) {
+func setJobState(t *testing.T, database *db.Store, jobID string, status api.WorkerStatus, resStatus string, merge api.WorkerMergeStatus, now string) {
 	t.Helper()
 	var resJSON any
 	if resStatus != "" {
