@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createRoot, createSignal, flush } from "solid-js";
 import { changedLimitsFields, createLimitsDraft } from "./limits-model.ts";

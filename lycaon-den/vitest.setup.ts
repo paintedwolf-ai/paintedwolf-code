@@ -1,51 +1,15 @@
-import { afterEach, beforeEach, vi } from "vitest";
-import { configure } from "@solidjs/testing-library";
+import { afterEach, beforeEach } from "vitest";
 import { isAllowlistedConsoleNoise } from "./src/test/console-trap.ts";
 import { seedStockFrame } from "./src/contributions/stock-frame-test.ts";
 import { setContributionRetrySleepForTest } from "./src/contributions/contribution-store.ts";
-import { VITEST_ASYNC_TIMEOUT_MS } from "./src/test/vitest-timeouts.ts";
 import { resetSurfaceQueriesForTests } from "./src/ui/surface-query.ts";
 import { testHostInfo } from "./src/platform/connection/host-identity-test.ts";
 import { resetHostIdentityForTest } from "./src/platform/connection/host-identity.ts";
 import { setPreflightReport } from "./src/platform/persistence/preflight-report.ts";
 
-configure({ asyncUtilTimeout: VITEST_ASYNC_TIMEOUT_MS });
-
-/** Supply zero geometry for editor range measurements. */
-if (typeof Range !== "undefined") {
-  const emptyRect = (): DOMRect =>
-    ({
-      x: 0,
-      y: 0,
-      left: 0,
-      top: 0,
-      right: 0,
-      bottom: 0,
-      width: 0,
-      height: 0,
-      toJSON: () => ({}),
-    }) as DOMRect;
-  if (typeof Range.prototype.getClientRects !== "function") {
-    Range.prototype.getClientRects = function getClientRects() {
-      return [] as unknown as DOMRectList;
-    };
-  }
-  if (typeof Range.prototype.getBoundingClientRect !== "function") {
-    Range.prototype.getBoundingClientRect = function getBoundingClientRect() {
-      return emptyRect();
-    };
-  }
-}
-
-/** Supply deterministic canvas text measurements. */
-if (typeof HTMLCanvasElement !== "undefined") {
-  HTMLCanvasElement.prototype.getContext = vi.fn(
-    () =>
-      ({
-        measureText: vi.fn(() => ({ width: 100 })),
-        font: "",
-      }) as unknown as CanvasRenderingContext2D,
-  ) as typeof HTMLCanvasElement.prototype.getContext;
+// Model files can opt into jsdom independently of the project default.
+if (typeof document !== "undefined") {
+  await import("./vitest.dom.setup.ts");
 }
 
 /** Install isolated storage for persistence tests. */
@@ -119,24 +83,6 @@ beforeEach(() => {
     },
   });
 });
-
-/** ResizeObserver is absent in the test DOM. */
-if (typeof globalThis.ResizeObserver === "undefined") {
-  globalThis.ResizeObserver = class ResizeObserver {
-    constructor(_cb: ResizeObserverCallback) {}
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as typeof ResizeObserver;
-}
-
-/** Supply reveal behavior absent from the test DOM. */
-if (
-  typeof Element !== "undefined" &&
-  typeof Element.prototype.scrollIntoView !== "function"
-) {
-  Element.prototype.scrollIntoView = function scrollIntoView() {};
-}
 
 /** Fail tests on unexpected console errors or warnings. */
 const trappedConsoleErrors: unknown[][] = [];

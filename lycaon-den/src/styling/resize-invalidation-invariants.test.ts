@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { readSourceText } from "../test/stylesheet-source.ts";
 import { describe, expect, it } from "vitest";
 import {

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 /** Main-workspace placement and peer-window boundaries. */
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
