@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,9 +20,7 @@ import (
 
 func setCutoffRules(t *testing.T, rules []modelinfo.CutoffRule) {
 	t.Helper()
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	providerprofile.PublishCatalogRules(nil, nil, rules, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
+	providerprofiletest.Publish(t, nil, nil, rules, nil)
 }
 
 func TestResolveModelCutoffExactAndLongestPrefixWins(t *testing.T) {
