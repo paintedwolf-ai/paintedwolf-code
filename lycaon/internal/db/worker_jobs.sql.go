@@ -118,6 +118,17 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
         OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN ('complete', 'failed', 'canceled')
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
+  )
   AND (CAST(?8 AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
         WHERE active.status = 'running' AND active.execution_target = worker_jobs.execution_target) < ?8)
@@ -2016,6 +2027,17 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
       AND (upstream.status != 'complete'
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
         OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN ('complete', 'failed', 'canceled')
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
   )
   AND worker_jobs.execution_target = ?2
   AND (?3 = '' OR worker_jobs.project_id = ?3)

@@ -126,6 +126,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	deps.Workflows.Manager.Fanout.PlannedWorkKnown = r.Plan.HasPlannedWorker
 	deps.Sessions.Manager.Coordinator.Guards.SetPlanCloseout(r.Plan)
 	r.Queue.SetRoundDeliveryHooks(r.roundCriteriaOutcomes, r.NotifySettledPlanCloseout)
+	worker.SetSettlementContinuation(r.Queue, r.Records, r.checkSettlementAdmission)
 
 	if err := r.configureWorkflow(deps); err != nil {
 		return err

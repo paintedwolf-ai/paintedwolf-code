@@ -221,8 +221,8 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err != nil {
 		return Receipt{}, err
 	}
-	start, err := s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
-		JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+	start, err := s.Reader.Records.AdmitRound(ctx, actor, op, w.ID, workerrecords.RoundSpec{
+		JobID: jobID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 		ReviewSubject: reviewSubject(snap),
 	})
 	if err != nil {
@@ -257,8 +257,8 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		return Receipt{}, false, err
 	}
 	switch kind {
-	case "start_round":
-		var start workerrecords.RoundStartReceipt
+	case "admit_round":
+		var start workerrecords.RoundReceipt
 		if err := json.Unmarshal(raw, &start); err != nil {
 			return Receipt{}, false, err
 		}

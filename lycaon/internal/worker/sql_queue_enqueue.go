@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -131,15 +132,48 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 	q.mu.Lock()
 	maxRunning := q.maxRunning
 	q.mu.Unlock()
-	task, err := q.store.ClaimNext(ctx, req, maxRunning, q)
-	if err != nil {
-		return nil, err
+	for {
+		task, err := q.store.ClaimNext(ctx, req, maxRunning, q)
+		if err != nil {
+			return nil, err
+		}
+		if task == nil {
+			return nil, fmt.Errorf("worker queue: claim returned no task")
+		}
+		if task.SpawnReason == api.SpawnReasonCloseout && q.store.settlementCheck != nil {
+			refusal, checkErr := recheckContinuationAdmission(ctx, q.store, task)
+			if checkErr != nil {
+				_, _ = q.Retry(ctx, task, checkErr)
+				return nil, checkErr
+			}
+			if refusal != workerstate.RefusalNone {
+				_, _ = q.Fail(ctx, task, fmt.Errorf("continuation round refused at claim: %s", refusal))
+				continue
+			}
+		}
+		q.changes.board(ctx, *task, task.ProjectID)
+		return task, nil
 	}
-	if task == nil {
-		return nil, fmt.Errorf("worker queue: claim returned no task")
+}
+
+func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *api.WorkerTask) (workerstate.NextRefusal, error) {
+	if store == nil || store.records == nil {
+		return workerstate.RefusalNone, nil
 	}
-	q.changes.board(ctx, *task, task.ProjectID)
-	return task, nil
+	round, ok, err := store.records.RoundByJob(ctx, task.ID)
+	if err != nil || !ok {
+		return workerstate.RefusalNone, err
+	}
+	scope := task.EffectiveScope()
+	return store.settlementCheck(ctx, SettlementAdmissionRequest{
+		ParentSessionID: task.ParentSessionID,
+		ChildSessionID:  task.ChildSessionID,
+		ProjectID:       task.ProjectID,
+		WorkerID:        round.WorkerID,
+		ScopeMode:       string(scope.Mode),
+		WritePaths:      append([]string(nil), scope.Paths...),
+		WorkflowRunID:   task.WorkflowRunID,
+	})
 }
 
 // Cancel aborts or settles a canceled worker.

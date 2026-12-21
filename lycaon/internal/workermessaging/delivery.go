@@ -155,11 +155,14 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 	}
 	out := assembly.WorkerRoundDelivery{
 		Frame: inject.WorkerRoundFrame{
-			Ordinal:        frame.Ordinal,
-			Charter:        frame.Charter,
-			Workspace:      frame.Workspace,
-			PriorChange:    frame.PriorChange,
-			EarlierResults: frame.EarlierResults,
+			Ordinal:         frame.Ordinal,
+			StartedBy:       string(frame.StartedBy),
+			Charter:         frame.Charter,
+			Workspace:       frame.Workspace,
+			PriorChange:     frame.PriorChange,
+			EarlierResults:  frame.EarlierResults,
+			DeliveredResult: frame.DeliveredResult,
+			PriorLegStatus:  frame.PriorLegStatus,
 		},
 	}
 	for _, m := range frame.Instructions {

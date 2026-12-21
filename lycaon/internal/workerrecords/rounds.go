@@ -30,6 +30,12 @@ type Round struct {
 	// Brief is the worker's standing brief when the round was admitted, after
 	// any change the admission made; empty when none was recorded.
 	Brief string `json:"brief,omitempty"`
+	// StartedBy names what caused this round to start: dispatch, instruction, or continuation.
+	StartedBy RoundStartedBy `json:"started_by,omitempty"`
+	// NextRound is the round ordinal admitted in this round's settlement; zero when none was.
+	NextRound int64 `json:"next_round,omitempty"`
+	// NextRefused is why a next round called for at settlement was not admitted.
+	NextRefused string `json:"next_refused,omitempty"`
 }
 
 func roundFromRow(r db.WorkerRounds) Round {
@@ -38,85 +44,246 @@ func roundFromRow(r db.WorkerRounds) Round {
 		InstructionFirstSeq: r.InstructionFirstSeq.Int64, InstructionLastSeq: r.InstructionLastSeq.Int64,
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
 		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		StartedBy: RoundStartedBy(r.StartedBy), NextRound: r.NextRound.Int64, NextRefused: r.NextRefused,
 	}
 }
 
-// RoundSpec admits a round on a job. The instruction range names the
-// coordinator messages the round starts with.
+// RoundStartedBy names what caused a round to start.
+type RoundStartedBy string
+
+const (
+	StartedByDispatch     RoundStartedBy = "dispatch"
+	StartedByInstruction  RoundStartedBy = "instruction"
+	StartedByContinuation RoundStartedBy = "continuation"
+)
+
+func (b RoundStartedBy) valid() bool {
+	return b == StartedByDispatch || b == StartedByInstruction || b == StartedByContinuation
+}
+
+// RoundSpec admits a round on a job. When Instruction is non-empty, admission
+// writes that coordinator message and binds it as the round's starting
+// instruction range. A non-empty Goal replaces the worker's charter; a
+// non-empty AgentType and ScopeMode change the worker's profile and child
+// session agent together.
 type RoundSpec struct {
 	JobID               string          `json:"job_id"`
+	StartedBy           RoundStartedBy  `json:"started_by,omitempty"`
 	InstructionFirstSeq int64           `json:"instruction_first_seq,omitempty"`
 	InstructionLastSeq  int64           `json:"instruction_last_seq,omitempty"`
 	ExecutionTarget     string          `json:"execution_target"`
 	ReviewSubject       json.RawMessage `json:"review_subject,omitempty"`
+	Instruction         string          `json:"instruction,omitempty"`
+	Goal                string          `json:"goal,omitempty"`
+	AgentType           string          `json:"agent_type,omitempty"`
+	ScopeMode           string          `json:"scope_mode,omitempty"`
 }
 
-// RoundReceipt names an admitted round.
+// RoundReceipt names an admitted round and, when admission wrote a starting
+// coordinator instruction, its sequence number.
 type RoundReceipt struct {
-	WorkerID string `json:"worker_id"`
-	Ordinal  int64  `json:"ordinal"`
-	JobID    string `json:"job_id"`
+	WorkerID       string `json:"worker_id"`
+	Ordinal        int64  `json:"ordinal"`
+	JobID          string `json:"job_id"`
+	InstructionSeq int64  `json:"instruction_seq,omitempty"`
 }
 
-// AdmitRound records a new round. A worker has at most one unsettled round,
-// and its job must belong to the worker's sessions.
-func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
+func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
 	spec.JobID = strings.TrimSpace(spec.JobID)
-	if spec.JobID == "" || (spec.ExecutionTarget != "local" && spec.ExecutionTarget != "runner") ||
-		(spec.InstructionFirstSeq == 0) != (spec.InstructionLastSeq == 0) || spec.InstructionLastSeq < spec.InstructionFirstSeq ||
+	spec.Instruction = strings.TrimSpace(spec.Instruction)
+	spec.Goal = strings.TrimSpace(spec.Goal)
+	spec.AgentType = strings.TrimSpace(spec.AgentType)
+	if spec.StartedBy == "" {
+		if spec.Instruction != "" {
+			spec.StartedBy = StartedByInstruction
+		} else {
+			spec.StartedBy = StartedByDispatch
+		}
+	}
+	if !spec.StartedBy.valid() || spec.JobID == "" || (spec.ExecutionTarget != "local" && spec.ExecutionTarget != "runner") ||
 		(len(spec.ReviewSubject) > 0 && !json.Valid(spec.ReviewSubject)) {
-		return RoundReceipt{}, ErrInvalidRound
+		return RoundSpec{}, ErrInvalidRound
+	}
+	if (spec.AgentType == "") != (spec.ScopeMode == "") || (spec.ScopeMode != "" && spec.ScopeMode != "read" && spec.ScopeMode != "write") {
+		return RoundSpec{}, ErrInvalidProfile
+	}
+	if spec.Instruction != "" {
+		if spec.StartedBy != StartedByInstruction || role == RoleHost || spec.InstructionFirstSeq != 0 || spec.InstructionLastSeq != 0 {
+			return RoundSpec{}, ErrInvalidRound
+		}
+	} else if (spec.InstructionFirstSeq == 0) != (spec.InstructionLastSeq == 0) || spec.InstructionLastSeq < spec.InstructionFirstSeq {
+		return RoundSpec{}, ErrInvalidRound
+	}
+	if (spec.StartedBy == StartedByContinuation || role == RoleHost) && (spec.Goal != "" || spec.AgentType != "") {
+		return RoundSpec{}, ErrInvalidRound
+	}
+	return spec, nil
+}
+
+// AdmitRound records a new round in its own operation transaction. A worker
+// has at most one unsettled round, and its job must belong to the worker's
+// sessions.
+func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
+	spec, err := normalizeRoundSpec(spec, actor.Role)
+	if err != nil {
+		return RoundReceipt{}, err
 	}
 	return run(ctx, s, actor, op, "admit_round", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (RoundReceipt, error) {
-		w, err := coordinatorWorker(ctx, q, actor, workerID)
+		return s.admitRoundWithQueries(ctx, q, actor, op.ID, workerID, spec)
+	})
+}
+
+// AdmitRoundTx records a new round inside a caller-owned transaction. It is
+// shared by coordinator dispatch, instruct_worker, and host settlement.
+func (s *Store) AdmitRoundTx(ctx context.Context, tx *sql.Tx, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
+	if err := actor.check(); err != nil {
+		return RoundReceipt{}, err
+	}
+	opID = strings.TrimSpace(opID)
+	if opID == "" {
+		return RoundReceipt{}, ErrOperationRequired
+	}
+	spec, err := normalizeRoundSpec(spec, actor.Role)
+	if err != nil {
+		return RoundReceipt{}, err
+	}
+	return s.admitRoundWithQueries(ctx, s.q.WithTx(tx), actor, opID, workerID, spec)
+}
+
+func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
+	w, err := admissionWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return RoundReceipt{}, err
+	}
+	if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
+		return RoundReceipt{}, ErrRoundUnsettled
+	} else if !db.IsNoRows(err) {
+		return RoundReceipt{}, err
+	}
+	job, err := q.GetWorkerJobBinding(ctx, spec.JobID)
+	if db.IsNoRows(err) {
+		return RoundReceipt{}, ErrJobBinding
+	}
+	if err != nil {
+		return RoundReceipt{}, err
+	}
+	if job.ParentSessionID != w.SessionID || (job.ChildSessionID != "" && w.ChildSessionID.Valid && job.ChildSessionID != w.ChildSessionID.String) {
+		return RoundReceipt{}, ErrJobBinding
+	}
+	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
+		return RoundReceipt{}, ErrJobBinding
+	} else if !db.IsNoRows(err) {
+		return RoundReceipt{}, err
+	}
+	if spec.Instruction == "" && spec.InstructionLastSeq >= w.NextMessageSeq {
+		return RoundReceipt{}, ErrInvalidRound
+	}
+	now := s.stamp()
+	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
+	if err != nil {
+		return RoundReceipt{}, err
+	}
+	firstSeq, lastSeq := spec.InstructionFirstSeq, spec.InstructionLastSeq
+	var seq int64
+	if spec.Instruction != "" {
+		seq, err = q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
 		if err != nil {
 			return RoundReceipt{}, err
 		}
-		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
-			return RoundReceipt{}, ErrRoundUnsettled
-		} else if !db.IsNoRows(err) {
-			return RoundReceipt{}, err
-		}
-		job, err := q.GetWorkerJobBinding(ctx, spec.JobID)
-		if db.IsNoRows(err) {
-			return RoundReceipt{}, ErrJobBinding
-		}
-		if err != nil {
-			return RoundReceipt{}, err
-		}
-		if job.ParentSessionID != w.SessionID || (job.ChildSessionID != "" && w.ChildSessionID.Valid && job.ChildSessionID != w.ChildSessionID.String) {
-			return RoundReceipt{}, ErrJobBinding
-		}
-		if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
-			return RoundReceipt{}, ErrJobBinding
-		} else if !db.IsNoRows(err) {
-			return RoundReceipt{}, err
-		}
-		if spec.InstructionLastSeq >= w.NextMessageSeq {
-			return RoundReceipt{}, ErrInvalidRound
-		}
-		now := s.stamp()
-		ordinal, err := q.AllocateWorkerRoundOrdinal(ctx, db.AllocateWorkerRoundOrdinalParams{UpdatedAt: now, ID: w.ID})
-		if err != nil {
-			return RoundReceipt{}, err
-		}
-		if err := q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
-			WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID,
-			InstructionFirstSeq: nullInt(spec.InstructionFirstSeq), InstructionLastSeq: nullInt(spec.InstructionLastSeq),
-			ExecutionTarget: spec.ExecutionTarget, ReviewSubjectJson: string(spec.ReviewSubject),
-			OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(w.CharterJson).Goal,
+		firstSeq, lastSeq = seq, seq
+	}
+	ordinal, err := q.AllocateWorkerRoundOrdinal(ctx, db.AllocateWorkerRoundOrdinalParams{UpdatedAt: now, ID: w.ID})
+	if err != nil {
+		return RoundReceipt{}, err
+	}
+	if err := q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
+		WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID,
+		InstructionFirstSeq: nullInt(firstSeq), InstructionLastSeq: nullInt(lastSeq),
+		ExecutionTarget: spec.ExecutionTarget, ReviewSubjectJson: string(spec.ReviewSubject),
+		OperationID: opID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
+		StartedBy: string(spec.StartedBy),
+	}); err != nil {
+		return RoundReceipt{}, err
+	}
+	if spec.Instruction != "" {
+		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
+			ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
+			RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: spec.Instruction,
+			OperationID: opID, CreatedAt: now,
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
-		if spec.InstructionFirstSeq > 0 {
-			if err := q.InsertWorkerRoundOpeningsRange(ctx, db.InsertWorkerRoundOpeningsRangeParams{
-				Round: ordinal, WorkerID: w.ID, FirstSeq: spec.InstructionFirstSeq, LastSeq: spec.InstructionLastSeq,
-			}); err != nil {
-				return RoundReceipt{}, err
-			}
+		if err := q.InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
+			WorkerID: w.ID, Round: ordinal, Seq: seq,
+		}); err != nil {
+			return RoundReceipt{}, err
 		}
-		return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID}, nil
-	})
+	} else if spec.InstructionFirstSeq > 0 {
+		if err := q.InsertWorkerRoundOpeningsRange(ctx, db.InsertWorkerRoundOpeningsRangeParams{
+			Round: ordinal, WorkerID: w.ID, FirstSeq: spec.InstructionFirstSeq, LastSeq: spec.InstructionLastSeq,
+		}); err != nil {
+			return RoundReceipt{}, err
+		}
+	}
+	return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq}, nil
+}
+
+func admissionWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
+	if actor.Role == RoleHost {
+		w, err := q.GetWorker(ctx, strings.TrimSpace(workerID))
+		if db.IsNoRows(err) {
+			return db.Workers{}, ErrWorkerNotFound
+		}
+		if err != nil {
+			return db.Workers{}, err
+		}
+		if w.SessionID != actor.SessionID {
+			return db.Workers{}, ErrWorkerNotFound
+		}
+		if w.ClosedAt.Valid {
+			return db.Workers{}, ErrWorkerClosed
+		}
+		return w, nil
+	}
+	return coordinatorWorker(ctx, q, actor, workerID)
+}
+
+func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, spec RoundSpec, now string) (string, error) {
+	charterJSON := w.CharterJson
+	if spec.Goal == "" && spec.AgentType == "" {
+		return charterJSON, nil
+	}
+	agent, mode := w.AgentType, w.ScopeMode
+	if spec.AgentType != "" {
+		agent, mode = spec.AgentType, spec.ScopeMode
+	}
+	if spec.Goal != "" {
+		var err error
+		charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: spec.Goal})
+		if err != nil {
+			return "", err
+		}
+	}
+	if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{
+		AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID,
+	}); err != nil {
+		return "", err
+	}
+	if spec.AgentType != "" && spec.AgentType != w.AgentType {
+		if !w.ChildSessionID.Valid {
+			return "", ErrJobBinding
+		}
+		n, err := q.UpdateWorkerChildSessionAgent(ctx, db.UpdateWorkerChildSessionAgentParams{
+			AgentType: nullString(agent), UpdatedAt: now, ID: w.ChildSessionID.String, ParentSessionID: nullString(w.SessionID),
+		})
+		if err != nil {
+			return "", err
+		}
+		if n != 1 {
+			return "", ErrJobBinding
+		}
+	}
+	return charterJSON, nil
 }
 
 // Rounds lists a worker's rounds in order.
@@ -138,133 +305,12 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
 	}
 	return out, nil
-}
-
-// RoundStart starts a stopped worker's next round on an enqueued job with the
-// instruction that starts it. A non-empty Goal replaces the worker's charter
-// with a charter of that goal;
-// a non-empty AgentType changes the worker's agent and scope mode, and the
-// child session's agent with them, so every reader of either sees the new
-// agent from the round's first call.
-type RoundStart struct {
-	JobID           string          `json:"job_id"`
-	ExecutionTarget string          `json:"execution_target"`
-	ReviewSubject   json.RawMessage `json:"review_subject,omitempty"`
-	Instruction     string          `json:"instruction"`
-	Goal            string          `json:"goal,omitempty"`
-	AgentType       string          `json:"agent_type,omitempty"`
-	ScopeMode       string          `json:"scope_mode,omitempty"`
-}
-
-// RoundStartReceipt names the round and its starting instruction.
-type RoundStartReceipt struct {
-	RoundReceipt
-	InstructionSeq int64 `json:"instruction_seq"`
-}
-
-// StartRound admits the round, records its starting instruction as the
-// round's instruction range, and applies any goal or agent change, in one
-// transaction.
-func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID string, start RoundStart) (RoundStartReceipt, error) {
-	start.JobID = strings.TrimSpace(start.JobID)
-	start.Instruction = strings.TrimSpace(start.Instruction)
-	start.Goal = strings.TrimSpace(start.Goal)
-	start.AgentType = strings.TrimSpace(start.AgentType)
-	if start.JobID == "" || start.Instruction == "" || (start.ExecutionTarget != "local" && start.ExecutionTarget != "runner") ||
-		(len(start.ReviewSubject) > 0 && !json.Valid(start.ReviewSubject)) {
-		return RoundStartReceipt{}, ErrInvalidRound
-	}
-	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != "read" && start.ScopeMode != "write") {
-		return RoundStartReceipt{}, ErrInvalidProfile
-	}
-	return run(ctx, s, actor, op, "start_round", []any{workerID, start}, func(q *db.Queries, _ *sql.Tx) (RoundStartReceipt, error) {
-		w, err := coordinatorWorker(ctx, q, actor, workerID)
-		if err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
-			return RoundStartReceipt{}, ErrRoundUnsettled
-		} else if !db.IsNoRows(err) {
-			return RoundStartReceipt{}, err
-		}
-		job, err := q.GetWorkerJobBinding(ctx, start.JobID)
-		if db.IsNoRows(err) {
-			return RoundStartReceipt{}, ErrJobBinding
-		}
-		if err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if job.ParentSessionID != w.SessionID || !w.ChildSessionID.Valid || (job.ChildSessionID != "" && job.ChildSessionID != w.ChildSessionID.String) {
-			return RoundStartReceipt{}, ErrJobBinding
-		}
-		if _, err := q.GetWorkerRoundByJob(ctx, start.JobID); err == nil {
-			return RoundStartReceipt{}, ErrJobBinding
-		} else if !db.IsNoRows(err) {
-			return RoundStartReceipt{}, err
-		}
-		now := s.stamp()
-		charterJSON := w.CharterJson
-		if start.Goal != "" || start.AgentType != "" {
-			agent, mode := w.AgentType, w.ScopeMode
-			if start.AgentType != "" {
-				agent, mode = start.AgentType, start.ScopeMode
-			}
-			if start.Goal != "" {
-				charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: start.Goal})
-				if err != nil {
-					return RoundStartReceipt{}, err
-				}
-			}
-			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID}); err != nil {
-				return RoundStartReceipt{}, err
-			}
-			if start.AgentType != "" && start.AgentType != w.AgentType {
-				n, err := q.UpdateWorkerChildSessionAgent(ctx, db.UpdateWorkerChildSessionAgentParams{
-					AgentType: nullString(agent), UpdatedAt: now, ID: w.ChildSessionID.String, ParentSessionID: nullString(w.SessionID),
-				})
-				if err != nil {
-					return RoundStartReceipt{}, err
-				}
-				if n != 1 {
-					return RoundStartReceipt{}, ErrJobBinding
-				}
-			}
-		}
-		seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
-		if err != nil {
-			return RoundStartReceipt{}, err
-		}
-		ordinal, err := q.AllocateWorkerRoundOrdinal(ctx, db.AllocateWorkerRoundOrdinalParams{UpdatedAt: now, ID: w.ID})
-		if err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if err := q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
-			WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID,
-			InstructionFirstSeq: nullInt(seq), InstructionLastSeq: nullInt(seq),
-			ExecutionTarget: start.ExecutionTarget, ReviewSubjectJson: string(start.ReviewSubject),
-			OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
-		}); err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
-			ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
-			RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: start.Instruction,
-			OperationID: op.ID, CreatedAt: now,
-		}); err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if err := q.InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
-			WorkerID: w.ID, Round: ordinal, Seq: seq,
-		}); err != nil {
-			return RoundStartReceipt{}, err
-		}
-		return RoundStartReceipt{RoundReceipt: RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID}, InstructionSeq: seq}, nil
-	})
 }
 
 // RoundByJob finds the round a job runs, for the host paths that run and
@@ -347,6 +393,7 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -378,6 +425,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 	})
 	round.ResultID = r.ResultID
 	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}
@@ -442,6 +490,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 		})
 		round.ResultID = r.ResultID
 		out.LatestRound = &round

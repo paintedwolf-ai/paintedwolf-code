@@ -30,7 +30,11 @@ func (q *SQLQueue) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 }
 
 func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	return q.store.MarkOutcomeDelivered(ctx, jobID)
+	if err := q.store.MarkOutcomeDelivered(ctx, jobID); err != nil {
+		return err
+	}
+	q.NotifyRunnable()
+	return nil
 }
 
 // ListBySession returns tasks for a project scoped to a coordinator session.
