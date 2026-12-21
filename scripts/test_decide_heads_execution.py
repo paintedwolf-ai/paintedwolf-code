@@ -55,6 +55,8 @@ class DecisionReleaseTests(unittest.TestCase):
         self.calls = self.root / "requests"
         (scripts / "artifact-paths.sh").write_text('export PW_BIN_DIR="$PWD/bin"\n')
         (scripts / "lint-go.sh").write_text("exit 0\n")
+        (scripts / "workflow_lint").mkdir()
+        (scripts / "workflow_lint" / "__main__.py").write_text("import sys\nsys.exit(0)\n")
         (scripts / "generation").mkdir()
         for name in ("generation/run.sh", "gitengine-ensure.sh", "ocrengine-fetch.sh", "licenses-notices.sh"):
             (scripts / name).write_text("exit 0\n")

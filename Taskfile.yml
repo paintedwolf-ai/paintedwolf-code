@@ -147,11 +147,6 @@ tasks:
 
   gitengine:fetch:
     desc: Download and SHA-256-verify the pinned Git toolchain into engine-root/gitengine
-    sources:
-      - lycaon/config/gitengine/pin.yaml
-      - '{{.SCRIPTS_DIR}}/gitengine-fetch.sh'
-    generates:
-      - lycaon-den/src-tauri/engine-root/gitengine/VERSION
     cmds:
       - bash {{.SCRIPTS_DIR}}/gitengine-fetch.sh
 
