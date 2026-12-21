@@ -44,16 +44,16 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *programtes
 	summarizeTool := &surveytools.SummarizeTool{Boundary: b, Caps: summarizeCaps, Catalog: catalog}
 	surveyRepo := &survey.RepoTool{Boundary: b, Caps: survey.DefaultCaps(), SourceCatalog: catalog}
 	owners, err := (programOwnerTools{
-		http:      http,
-		boundary:  b,
-		summarize: summarizeTool,
-		repo:      surveyRepo,
-		catalog:   catalog,
+		http:         http,
+		boundary:     b,
+		summarize:    summarizeTool,
+		repo:         surveyRepo,
+		catalog:      catalog,
 		git:          git.NewManager(),
 		registry:     f.Runtime.Registry,
 		approvalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources()),
 		reviews:      f.Runtime.Executor.Approvals,
-		operations:   mutation.Operations{
+		operations: mutation.Operations{
 			Write:   &native.WriteTool{Boundary: b},
 			Delete:  &native.DeleteTool{Boundary: b},
 			Move:    &native.MoveTool{Boundary: b},

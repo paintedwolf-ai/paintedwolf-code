@@ -51,7 +51,7 @@ type programOwnerTools struct {
 	privateGit *privategit.Manager
 	registry   *tools.DefaultRegistry
 	// spills wraps each program's textutil spill storage when set.
-	spills       func(textutil.SpillStorage) textutil.SpillStorage
+	spills          func(textutil.SpillStorage) textutil.SpillStorage
 	startSSH        func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 	approvalGate    hitl.ApprovalGate
 	reviews         *toolexecution.Approvals
