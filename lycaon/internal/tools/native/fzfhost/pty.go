@@ -128,7 +128,12 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		sum := sha256.Sum256(optFileBytes)
 		if hex.EncodeToString(sum[:]) != cfg.ExpectedOptRev {
 			runCancel()
-			return nil, errors.New("fzf option file revision changed before dispatch")
+			return nil, &RefusalError{
+				Code:   "FZF_OPTS_FILE_REFUSED",
+				Effect: "option-file",
+				Reason: "revision_changed",
+				Detail: "fzf option file revision changed before dispatch",
+			}
 		}
 	}
 
@@ -158,6 +163,35 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 	}
 	if rows == 0 {
 		rows = int(lycexec.DefaultPTYRows)
+	}
+
+	if addr, ok := classified.Options.ListenAddress(); ok {
+		if err := auth.AuthorizeListen(runCtx, addr, classified.Options.ListenUnsafe); err != nil {
+			runCancel()
+			if cfg.OnRefusal != nil {
+				cfg.OnRefusal("listen", "not_granted", err)
+			}
+			if closeErr := temps.Close(); closeErr != nil {
+				return nil, errors.Join(err, closeErr)
+			}
+			return nil, err
+		}
+		if !addr.IsLocal() && env["FZF_API_KEY"] == "" {
+			ref := &RefusalError{
+				Code:   "FZF_LISTEN_REFUSED",
+				Effect: "listen",
+				Reason: "api_key_required",
+				Detail: "FZF_API_KEY is required to allow remote access",
+			}
+			runCancel()
+			if cfg.OnRefusal != nil {
+				cfg.OnRefusal("listen", ref.Reason, ref)
+			}
+			if closeErr := temps.Close(); closeErr != nil {
+				return nil, errors.Join(ref, closeErr)
+			}
+			return nil, ref
+		}
 	}
 
 	sess, err := fzf.NewHostSession(runCtx, classified.Options, cols, rows, cfg.Input, env, callbacks)
@@ -370,10 +404,16 @@ func runTmuxPopupHelper(
 	}
 	tmuxPath, lookErr := lookupHelper("tmux", env)
 	if lookErr != nil {
-		if hostAuth != nil {
-			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: "FZF_POPUP_REFUSED", Reason: "tmux_helper_missing"})
+		ref := &RefusalError{
+			Code:   "FZF_POPUP_REFUSED",
+			Effect: "popup",
+			Reason: "tmux_helper_missing",
+			Detail: lookErr.Error(),
 		}
-		return nil, 2, fmt.Errorf("fzf --tmux requires installed tmux helper: %w", lookErr)
+		if hostAuth != nil {
+			hostAuth.recordReceipt(ChildReceipt{Kind: "popup", Refused: true, RefusalCode: ref.Code, Reason: ref.Reason})
+		}
+		return nil, 2, ref
 	}
 	popupArgs := buildTmuxPopupArgs(tmuxSpec, cfg.Argv)
 	start := time.Now()

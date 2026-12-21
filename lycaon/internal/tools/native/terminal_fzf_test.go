@@ -253,7 +253,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 		"command": "fzf",
 		"env":     map[string]any{"FZF_DEFAULT_OPTS_FILE": "/etc/passwd"},
 	}, tctx)
-	if reject := toolrejection.AsToolReject(err); reject == nil && !strings.Contains(err.Error(), "FZF_OPTS_FILE_REFUSED") {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_OPTS_FILE_REFUSED" {
 		t.Fatalf("outside-root FZF_DEFAULT_OPTS_FILE = %v, want FZF_OPTS_FILE_REFUSED", err)
 	}
 

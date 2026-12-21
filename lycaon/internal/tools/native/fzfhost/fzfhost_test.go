@@ -114,16 +114,19 @@ func TestFzfHostBindActionsAllowedAndDenied(t *testing.T) {
 	dir := t.TempDir()
 
 	auth := NewDefaultAuthorizer(PolicyConfig{
-		AllowedRoot:     dir,
-		AllowExec:       true,
-		AllowedCommands: []string{"mock-preview", "mock-reload", "mock-transform", "mock-exec"},
-		DeniedCommands:  []string{"forbidden-cmd"},
+		AllowedRoot: dir,
+		AllowExec:   true,
 	})
 
+	type refusalRecord struct {
+		kind   string
+		reason string
+		err    error
+	}
 	var executed []string
 	var tempFileSeen string
 	var mu sync.Mutex
-	var refusals []string
+	var refusals []refusalRecord
 
 	execFn := func(_ context.Context, kind string, command string, env map[string]string) ([]byte, []byte, int, error) {
 		mu.Lock()
@@ -171,7 +174,7 @@ func TestFzfHostBindActionsAllowedAndDenied(t *testing.T) {
 		ExecCommand: execFn,
 		OnRefusal: func(kind, reason string, err error) {
 			mu.Lock()
-			refusals = append(refusals, kind+":"+reason)
+			refusals = append(refusals, refusalRecord{kind: kind, reason: reason, err: err})
 			mu.Unlock()
 		},
 	})
@@ -179,8 +182,8 @@ func TestFzfHostBindActionsAllowedAndDenied(t *testing.T) {
 	outCh := drainReader(p)
 
 	// Trigger reload-sync (Ctrl-R), transform-query (Ctrl-T), select-all via trigger (Ctrl-P),
-	// execute-silent with {+f} temp file (Ctrl-X), and denied command (Ctrl-B).
-	_, err = p.Write([]byte{0x12, 0x14, 0x10, 0x18, 0x02})
+	// and execute-silent with {+f} temp file (Ctrl-X) while exec is granted.
+	_, err = p.Write([]byte{0x12, 0x14, 0x10, 0x18})
 	testutil.FailErr(t, "write bind keys", err)
 
 	state := p.Session().State()
@@ -194,7 +197,8 @@ func TestFzfHostBindActionsAllowedAndDenied(t *testing.T) {
 	// Verify temp file created for {+f} was cleaned up immediately after execute-silent.
 	mu.Lock()
 	seenTemp := tempFileSeen
-	refusalCopy := append([]string(nil), refusals...)
+	executedBeforeRevoke := len(executed)
+	refusalsBeforeRevoke := len(refusals)
 	mu.Unlock()
 	if seenTemp == "" {
 		t.Fatalf("expected {+f} temp file to be passed to mock-exec")
@@ -202,18 +206,41 @@ func TestFzfHostBindActionsAllowedAndDenied(t *testing.T) {
 	if _, statErr := os.Stat(seenTemp); !os.IsNotExist(statErr) {
 		t.Fatalf("expected {+f} temp file %q to be cleaned up, stat err=%v", seenTemp, statErr)
 	}
-	if len(refusalCopy) == 0 || !strings.Contains(strings.Join(refusalCopy, ","), "execute:exec_denied") {
-		t.Fatalf("expected denied ctrl-b command refusal, got %v", refusalCopy)
+	if refusalsBeforeRevoke != 0 {
+		t.Fatalf("unexpected refusals before revocation: %v", refusalsBeforeRevoke)
 	}
 
-	// Revoke exec mid-session and verify subsequent reload-sync is refused.
+	// Revoke exec mid-session and verify subsequent execute-silent and reload-sync are refused
+	// with structured FZF_EXEC_REFUSED without dispatching to execFn.
 	auth.Update(func(cfg *PolicyConfig) { cfg.AllowExec = false })
-	_, _ = p.Write([]byte{0x12}) // Ctrl-R again -> now refused!
+	_, err = p.Write([]byte{0x02, 0x12}) // Ctrl-B and Ctrl-R -> both refused
+	testutil.FailErr(t, "write post-revoke keys", err)
+
 	mu.Lock()
-	refusalAfterRevoke := strings.Join(refusals, ",")
+	executedAfterRevoke := append([]string(nil), executed...)
+	refusalCopy := append([]refusalRecord(nil), refusals...)
 	mu.Unlock()
-	if !strings.Contains(refusalAfterRevoke, "reload:exec_denied") {
-		t.Fatalf("expected reload refusal after mid-session revocation, got %s", refusalAfterRevoke)
+	if len(executedAfterRevoke) != executedBeforeRevoke {
+		t.Fatalf("exec dispatched after revocation: before=%d after=%v", executedBeforeRevoke, executedAfterRevoke)
+	}
+	var sawExecuteRefusal, sawReloadRefusal bool
+	for _, rec := range refusalCopy {
+		var ref *RefusalError
+		if !errors.As(rec.err, &ref) {
+			t.Fatalf("refusal %+v is not *RefusalError", rec)
+		}
+		if ref.Code != "FZF_EXEC_REFUSED" || ref.Reason != "exec_not_granted" {
+			t.Fatalf("refusal = %+v, want FZF_EXEC_REFUSED/exec_not_granted", ref)
+		}
+		switch rec.kind {
+		case "execute":
+			sawExecuteRefusal = true
+		case "reload":
+			sawReloadRefusal = true
+		}
+	}
+	if !sawExecuteRefusal || !sawReloadRefusal {
+		t.Fatalf("expected structured execute and reload refusals after revoke, got %+v", refusalCopy)
 	}
 
 	_ = p.Close()
@@ -241,39 +268,64 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 		}
 	})
 
-	t.Run("clipboard helper refused without clipboard grant", func(t *testing.T) {
+	t.Run("clipboard write requires explicit grant and sink", func(t *testing.T) {
 		auth := NewDefaultAuthorizer(PolicyConfig{
 			AllowedRoot:    dir,
 			AllowExec:      true,
 			AllowClipboard: false,
 		})
-		var refused atomic.Bool
-		p, err := StartSession(context.Background(), SessionConfig{
-			Argv:       []string{"fzf", "--bind", "ctrl-y:execute-silent(pbcopy {})"},
-			Cwd:        dir,
-			Input:      strings.NewReader("secret-item\n"),
-			Authorizer: auth,
-			ExecCommand: func(context.Context, string, string, map[string]string) ([]byte, []byte, int, error) {
-				t.Fatal("pbcopy must not execute without clipboard grant")
-				return nil, nil, 0, nil
+		var sinkCalls atomic.Int32
+		var copied string
+		cbs := buildHostCallbacks(context.Background(), dir, nil, nil, SessionConfig{
+			WriteClipboard: func(_ context.Context, text string) error {
+				sinkCalls.Add(1)
+				copied = text
+				return nil
 			},
-			OnRefusal: func(kind, reason string, err error) {
-				if strings.Contains(err.Error(), "FZF_CLIPBOARD_REFUSED") {
-					refused.Store(true)
-				}
-			},
-		})
-		testutil.FailErr(t, "start clipboard session", err)
-		outCh := drainReader(p)
-		_, _ = p.Write([]byte{0x19}) // Ctrl-Y
-		if !refused.Load() {
-			t.Fatal("expected FZF_CLIPBOARD_REFUSED on pbcopy without clipboard grant")
+		}, nil, auth, nil, lookupInEnvPath)
+
+		err := cbs.WriteClipboard(context.Background(), "secret-item")
+		var ref *RefusalError
+		if !errors.As(err, &ref) || ref.Code != "FZF_CLIPBOARD_REFUSED" || ref.Effect != "clipboard" || ref.Reason != "clipboard_not_granted" {
+			t.Fatalf("ungranted clipboard err = %v, want FZF_CLIPBOARD_REFUSED/clipboard_not_granted", err)
 		}
-		_ = p.Close()
-		<-outCh
+		if sinkCalls.Load() != 0 {
+			t.Fatalf("clipboard sink dispatched without grant: calls=%d", sinkCalls.Load())
+		}
+
+		// Granted without sink still refuses cleanly.
+		auth.Update(func(cfg *PolicyConfig) { cfg.AllowClipboard = true })
+		noSinkCbs := buildHostCallbacks(context.Background(), dir, nil, nil, SessionConfig{}, nil, auth, nil, lookupInEnvPath)
+		err = noSinkCbs.WriteClipboard(context.Background(), "secret-item")
+		ref = nil
+		if !errors.As(err, &ref) || ref.Code != "FZF_CLIPBOARD_REFUSED" || ref.Effect != "clipboard" || ref.Reason != "no_clipboard_sink" {
+			t.Fatalf("missing clipboard sink err = %v, want FZF_CLIPBOARD_REFUSED/no_clipboard_sink", err)
+		}
+
+		// Granted with explicit sink dispatches once.
+		testutil.FailErr(t, "granted clipboard write", cbs.WriteClipboard(context.Background(), "copied-item"))
+		if sinkCalls.Load() != 1 || copied != "copied-item" {
+			t.Fatalf("clipboard sink calls=%d copied=%q, want 1 and %q", sinkCalls.Load(), copied, "copied-item")
+		}
+
+		// Revoking grant blocks subsequent writes without dispatching.
+		auth.Update(func(cfg *PolicyConfig) { cfg.AllowClipboard = false })
+		err = cbs.WriteClipboard(context.Background(), "after-revoke")
+		ref = nil
+		if !errors.As(err, &ref) || ref.Code != "FZF_CLIPBOARD_REFUSED" || ref.Effect != "clipboard" || ref.Reason != "clipboard_not_granted" {
+			t.Fatalf("revoked clipboard err = %v, want FZF_CLIPBOARD_REFUSED/clipboard_not_granted", err)
+		}
+		if sinkCalls.Load() != 1 {
+			t.Fatalf("clipboard sink dispatched after revocation: calls=%d", sinkCalls.Load())
+		}
 	})
 
 	t.Run("popup refused without grant and reports missing tmux when granted", func(t *testing.T) {
+		var popupCalls atomic.Int32
+		popupSpy := func(context.Context, string, []string, map[string]string) ([]byte, int, error) {
+			popupCalls.Add(1)
+			return nil, 0, nil
+		}
 		_, err := StartSession(context.Background(), SessionConfig{
 			Argv: []string{"fzf", "--tmux"},
 			Cwd:  dir,
@@ -281,10 +333,11 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 				AllowedRoot: dir,
 				AllowPopup:  false,
 			}),
+			popupRunner: popupSpy,
 		})
 		var ref *RefusalError
-		if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" {
-			t.Fatalf("denied --tmux err = %v, want FZF_POPUP_REFUSED", err)
+		if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Effect != "popup" || ref.Reason != "popup_not_granted" {
+			t.Fatalf("denied --tmux err = %v, want FZF_POPUP_REFUSED/popup_not_granted", err)
 		}
 
 		_, err = StartSession(context.Background(), SessionConfig{
@@ -295,9 +348,29 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 				AllowedRoot: dir,
 				AllowPopup:  true,
 			}),
+			popupRunner: popupSpy,
 		})
-		if err == nil || !strings.Contains(err.Error(), "tmux") {
-			t.Fatalf("missing tmux helper err = %v, want missing tmux diagnostic", err)
+		ref = nil
+		if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Effect != "popup" || ref.Reason != "tmux_session_missing" {
+			t.Fatalf("missing TMUX env err = %v, want FZF_POPUP_REFUSED/tmux_session_missing", err)
+		}
+
+		_, err = StartSession(context.Background(), SessionConfig{
+			Argv: []string{"fzf", "--tmux"},
+			Cwd:  dir,
+			Env:  map[string]string{"PATH": "", "TMUX": "/tmp/tmux-1000/default,1,0"},
+			Authorizer: NewDefaultAuthorizer(PolicyConfig{
+				AllowedRoot: dir,
+				AllowPopup:  true,
+			}),
+			popupRunner: popupSpy,
+		})
+		ref = nil
+		if !errors.As(err, &ref) || ref.Code != "FZF_POPUP_REFUSED" || ref.Effect != "popup" || ref.Reason != "tmux_helper_missing" {
+			t.Fatalf("missing tmux helper err = %v, want FZF_POPUP_REFUSED/tmux_helper_missing", err)
+		}
+		if popupCalls.Load() != 0 {
+			t.Fatalf("popupRunner dispatched on refusal: calls=%d", popupCalls.Load())
 		}
 	})
 }
@@ -334,8 +407,9 @@ func TestFzfHostEffectsListenAuthAndRevocation(t *testing.T) {
 			}),
 			Input: strings.NewReader("a\nb\n"),
 		})
-		if err == nil || !strings.Contains(err.Error(), "FZF_API_KEY") {
-			t.Fatalf("remote listen without invocation FZF_API_KEY err = %v, want FZF_API_KEY error", err)
+		ref = nil
+		if !errors.As(err, &ref) || ref.Code != "FZF_LISTEN_REFUSED" || ref.Effect != "listen" || ref.Reason != "api_key_required" {
+			t.Fatalf("remote listen without invocation FZF_API_KEY err = %v, want FZF_LISTEN_REFUSED/api_key_required", err)
 		}
 
 		// Admitted --listen-unsafe with API key and dynamic revocation.
@@ -439,8 +513,9 @@ func TestFzfHostOptionFileRevisionAndAmbientIsolation(t *testing.T) {
 		ExpectedOptRev: "0000000000000000000000000000000000000000000000000000000000000000",
 		Input:          strings.NewReader("one\n"),
 	})
-	if err == nil || !strings.Contains(err.Error(), "revision changed") {
-		t.Fatalf("expected revision mismatch error, got %v", err)
+	var revRef *RefusalError
+	if !errors.As(err, &revRef) || revRef.Code != "FZF_OPTS_FILE_REFUSED" || revRef.Effect != "option-file" || revRef.Reason != "revision_changed" {
+		t.Fatalf("expected FZF_OPTS_FILE_REFUSED/revision_changed, got %v", err)
 	}
 }
 

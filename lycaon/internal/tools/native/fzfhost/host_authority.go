@@ -269,15 +269,6 @@ func (h *HostAuthority) AuthorizeCommand(ctx context.Context, kind string, comma
 	if trimmed == "" {
 		return &RefusalError{Code: "FZF_EFFECT_REFUSED", Effect: kind, Reason: "empty_command"}
 	}
-	if isClipboardHelperCommand(trimmed) && (!h.cfg.AllowClipboard || h.cfg.ClipboardSink == nil) {
-		h.recordReceipt(ChildReceipt{Kind: kind, Refused: true, RefusalCode: "FZF_CLIPBOARD_REFUSED", Reason: "clipboard_not_granted"})
-		return &RefusalError{
-			Code:   "FZF_CLIPBOARD_REFUSED",
-			Effect: "clipboard",
-			Reason: "clipboard_not_granted",
-			Detail: "clipboard helper requires explicit clipboard grant and sink",
-		}
-	}
 	if h.cfg.AllowExec != nil {
 		if err := h.cfg.AllowExec(ctx, kind, trimmed); err != nil {
 			code, reason := structuredReceiptOutcome(err)
@@ -417,8 +408,11 @@ func (h *HostAuthority) AuthorizeClipboard(ctx context.Context) error {
 	if err := h.CheckCurrentAuthority(ctx); err != nil {
 		return err
 	}
-	if !h.cfg.AllowClipboard || h.cfg.ClipboardSink == nil {
+	if !h.cfg.AllowClipboard {
 		return &RefusalError{Code: "FZF_CLIPBOARD_REFUSED", Effect: "clipboard", Reason: "clipboard_not_granted"}
+	}
+	if h.cfg.ClipboardSink == nil {
+		return &RefusalError{Code: "FZF_CLIPBOARD_REFUSED", Effect: "clipboard", Reason: "no_clipboard_sink"}
 	}
 	return nil
 }
