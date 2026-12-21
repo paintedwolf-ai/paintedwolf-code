@@ -450,64 +450,11 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 		Target:      CanonicalTargetKey(req.Target),
 		InputDigest: WriteInputDigest(req),
 	}
-	// Check if a prior durable record already pinned this operation's owner.
-	s.mu.RLock()
-	ops := s.ops
-	s.mu.RUnlock()
-	if req.OperationID != "" && ops != nil {
-		if prior, ok, err := ops.LoadOperation(req.OperationID); err != nil {
-			return PublishResult{}, err
-		} else if ok {
-			if err := prior.VerifyMatch(want); err != nil {
-				return PublishResult{}, err
-			}
-			if prior.Owner == OperationOwnerDisk {
-				want.Owner = OperationOwnerDisk
-				if s.door == nil {
-					return PublishResult{}, ErrMutationDoorUnavailable
-				}
-				if _, aware := s.door.(OperationAwareDoor); aware {
-					return s.door.ApplyFile(ctx, req)
-				}
-				return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-					markEffectStarted()
-					return s.door.ApplyFile(ctx, req)
-				})
-			}
-			if prior.Owner == OperationOwnerEditor && prior.Status == OperationPending {
-				if s.editor == nil {
-					return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
-				}
-				draft, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
-				if capErr != nil {
-					return PublishResult{}, capErr
-				}
-				if !open || (prior.DocumentID != "" && draft.DocumentID != prior.DocumentID) {
-					return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
-				}
-				want.Owner = OperationOwnerEditor
-				want.DocumentID = draft.DocumentID
-				return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-					markEffectStarted()
-					rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, req.BaseRevision, req.Bytes)
-					if err != nil {
-						var conflictErr *RevisionConflictError
-						if errors.As(err, &conflictErr) {
-							c := conflictErr.Conflict
-							return PublishResult{Conflict: &c}, err
-						}
-						return PublishResult{}, err
-					}
-					if !handled {
-						return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
-					}
-					return PublishResult{
-						CommittedRevision: rev,
-						BytesWritten:      int64(len(req.Bytes)),
-					}, nil
-				})
-			}
-		}
+	if res, handled, err := s.resumePriorWrite(ctx, req, want, rel); handled {
+		return res, err
+	}
+	if stagedDocID := req.BaseRevision.DocumentID; stagedDocID != "" {
+		return s.publishPinnedEditorWrite(ctx, want, req, rel, stagedDocID)
 	}
 	if s.editor != nil {
 		draft, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
@@ -515,32 +462,162 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, capErr
 		}
 		if open {
-			want.Owner = OperationOwnerEditor
-			want.DocumentID = draft.DocumentID
-			return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-				markEffectStarted()
-				rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, req.BaseRevision, req.Bytes)
-				if err != nil {
-					var conflictErr *RevisionConflictError
-					if errors.As(err, &conflictErr) {
-						c := conflictErr.Conflict
-						return PublishResult{Conflict: &c}, err
-					}
-					return PublishResult{}, err
-				}
-				if handled {
-					return PublishResult{
-						CommittedRevision: rev,
-						BytesWritten:      int64(len(req.Bytes)),
-					}, nil
-				}
-				if s.door == nil {
-					return PublishResult{}, ErrMutationDoorUnavailable
-				}
-				return s.door.ApplyFile(ctx, req)
-			})
+			return s.dispatchEditorWrite(ctx, want, req, rel, draft.DocumentID, false)
 		}
 	}
+	return s.dispatchDiskWrite(ctx, want, req)
+}
+
+func (s *HostDocumentStore) resumePriorWrite(
+	ctx context.Context,
+	req PublishWriteRequest,
+	want OperationRecord,
+	rel string,
+) (PublishResult, bool, error) {
+	s.mu.RLock()
+	ops := s.ops
+	s.mu.RUnlock()
+	if req.OperationID == "" || ops == nil {
+		return PublishResult{}, false, nil
+	}
+	prior, ok, err := ops.LoadOperation(req.OperationID)
+	if err != nil {
+		return PublishResult{}, true, err
+	}
+	if !ok {
+		return PublishResult{}, false, nil
+	}
+	if err := prior.VerifyMatch(want); err != nil {
+		return PublishResult{}, true, err
+	}
+	switch prior.Status {
+	case OperationCommitted:
+		return prior.Result, true, nil
+	case OperationRejected:
+		if prior.Result.Conflict != nil {
+			return prior.Result, true, &RevisionConflictError{Conflict: *prior.Result.Conflict}
+		}
+		return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+	case OperationNotApplied:
+		return PublishResult{}, false, nil
+	case OperationPending:
+		if prior.Owner == OperationOwnerDisk {
+			res, err := s.dispatchDiskWrite(ctx, want, req)
+			return res, true, err
+		}
+		if prior.Owner == OperationOwnerEditor {
+			pinnedDocID := prior.DocumentID
+			if req.BaseRevision.DocumentID != "" && pinnedDocID != "" && req.BaseRevision.DocumentID != pinnedDocID {
+				return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+			}
+			if s.editor == nil {
+				return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+			}
+			draft, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
+			if capErr != nil {
+				return PublishResult{}, true, capErr
+			}
+			if !open || (pinnedDocID != "" && draft.DocumentID != pinnedDocID) {
+				return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+			}
+			if pinnedDocID == "" {
+				pinnedDocID = draft.DocumentID
+			}
+			res, err := s.dispatchEditorWrite(ctx, want, req, rel, pinnedDocID, true)
+			return res, true, err
+		}
+		return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+	default:
+		return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+	}
+}
+
+func (s *HostDocumentStore) publishPinnedEditorWrite(
+	ctx context.Context,
+	want OperationRecord,
+	req PublishWriteRequest,
+	rel, stagedDocID string,
+) (PublishResult, error) {
+	want.Owner = OperationOwnerEditor
+	want.DocumentID = stagedDocID
+	if s.editor == nil {
+		return s.rejectEditorUnavailable(ctx, want, req, "absent")
+	}
+	draft, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
+	if capErr != nil {
+		return PublishResult{}, capErr
+	}
+	if !open {
+		return s.rejectEditorUnavailable(ctx, want, req, "absent")
+	}
+	if draft.DocumentID != stagedDocID {
+		actual := draft.DocumentID + ":" + draft.Revision
+		return s.rejectEditorUnavailable(ctx, want, req, actual)
+	}
+	return s.dispatchEditorWrite(ctx, want, req, rel, stagedDocID, false)
+}
+
+func (s *HostDocumentStore) rejectEditorUnavailable(
+	ctx context.Context,
+	want OperationRecord,
+	req PublishWriteRequest,
+	actualRev string,
+) (PublishResult, error) {
+	c := pythonruntime.RevisionConflict{
+		Target:           req.Target,
+		ExpectedRevision: req.BaseRevision.Identity(),
+		ActualRevision:   actualRev,
+	}
+	return s.runOp(ctx, want, func(func()) (PublishResult, error) {
+		return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}
+	})
+}
+
+func (s *HostDocumentStore) dispatchEditorWrite(
+	ctx context.Context,
+	want OperationRecord,
+	req PublishWriteRequest,
+	rel, pinnedDocID string,
+	pendingReplay bool,
+) (PublishResult, error) {
+	want.Owner = OperationOwnerEditor
+	want.DocumentID = pinnedDocID
+	pinnedBase := req.BaseRevision
+	pinnedBase.DocumentID = pinnedDocID
+	return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
+		markEffectStarted()
+		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, pinnedBase, req.Bytes)
+		if err != nil {
+			var conflictErr *RevisionConflictError
+			if errors.As(err, &conflictErr) {
+				c := conflictErr.Conflict
+				return PublishResult{Conflict: &c}, err
+			}
+			return PublishResult{}, err
+		}
+		if !handled {
+			if pendingReplay {
+				return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+			}
+			c := pythonruntime.RevisionConflict{
+				Target:           req.Target,
+				ExpectedRevision: pinnedBase.Identity(),
+				ActualRevision:   "editor_unavailable",
+			}
+			return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}
+		}
+		return PublishResult{
+			CommittedRevision: rev,
+			BytesWritten:      int64(len(req.Bytes)),
+		}, nil
+	})
+}
+
+func (s *HostDocumentStore) dispatchDiskWrite(
+	ctx context.Context,
+	want OperationRecord,
+	req PublishWriteRequest,
+) (PublishResult, error) {
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}

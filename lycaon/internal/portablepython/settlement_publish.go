@@ -832,6 +832,9 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 		pending.OverlayPending = false
 		pending.OverlayMutations = nil
 		pending.Reason = "file_conflict"
+		if report != nil && len(report.Published) > 0 {
+			pending.RestoreAvailable = true
+		}
 		saveErr := saveIfStore(f.receipts, pending)
 		f.decision = &pending
 		return report, errors.Join(pubErr, saveErr)

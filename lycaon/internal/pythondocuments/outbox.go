@@ -376,7 +376,20 @@ func (a *OverlayAdapter) PublishSingleMutation(ctx context.Context, m StagedFile
 			report.Conflicts = append(report.Conflicts, c)
 			report.PartialFailure = err
 			report.PartialFailureError = err.Error()
-			a.recordPublication(m.ParentOperationID, sm, m.BaseRevision, nil, 0, &c, false)
+			var committed *DocumentRevision
+			if res.CommittedRevision.Identity() != "" {
+				cr := res.CommittedRevision
+				committed = &cr
+				report.Published = append(report.Published, pythonruntime.PublishedChange{
+					Target:            m.Target,
+					Operation:         m.Operation,
+					PreviousTarget:    m.Source,
+					BaseRevision:      m.BaseRevision.Identity(),
+					CommittedRevision: res.CommittedRevision.Identity(),
+					BytesWritten:      res.BytesWritten,
+				})
+			}
+			a.recordPublication(m.ParentOperationID, sm, m.BaseRevision, committed, res.BytesWritten, &c, committed != nil)
 			return report, err
 		}
 		report.CleanCompletion = false
@@ -460,6 +473,16 @@ func PublishMutations(ctx context.Context, store DocumentStore, mutations []Stag
 			if conflict == nil && errors.As(err, &conflictErr) {
 				c := conflictErr.Conflict
 				conflict = &c
+			}
+			if res.CommittedRevision.Identity() != "" {
+				report.Published = append(report.Published, pythonruntime.PublishedChange{
+					Target:            m.Target,
+					Operation:         m.Operation,
+					PreviousTarget:    m.Source,
+					BaseRevision:      m.BaseRevision.Identity(),
+					CommittedRevision: res.CommittedRevision.Identity(),
+					BytesWritten:      res.BytesWritten,
+				})
 			}
 			if conflict != nil {
 				report.Conflicts = append(report.Conflicts, *conflict)

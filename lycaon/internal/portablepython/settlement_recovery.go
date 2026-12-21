@@ -248,7 +248,7 @@ func RetryPendingOverlay(
 		dec.OverlayMutations = nil
 		dec.OutboxCleanupPending = outboxID != ""
 		dec.Reason = "file_conflict"
-		if len(dec.RootOutcomes) > 0 {
+		if len(dec.RootOutcomes) > 0 || (report != nil && len(report.Published) > 0) {
 			dec.RestoreAvailable = true
 			for i := range dec.RootOutcomes {
 				if dec.RootOutcomes[i].Outcome == DatabasePublished {
@@ -470,7 +470,10 @@ func replayOrReconcileSettlement(
 			prior = reconciled
 		}
 		if recErr != nil {
-			return nil, recErr
+			var conflictErr *pythondocuments.RevisionConflictError
+			if !(prior.Decision == DatabasePartialSettlement && errors.As(recErr, &conflictErr)) {
+				return nil, recErr
+			}
 		}
 	} else if prior.OverlayPending {
 		var dbBroker shell.Broker

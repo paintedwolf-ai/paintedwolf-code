@@ -3,6 +3,7 @@ package editordoc
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -46,5 +47,24 @@ func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *
 	if replay.Document.Revision != res2.Document.Revision || replay.Document.Draft != res2.Document.Draft {
 		t.Fatalf("replay altered current-document contract: got rev=%d draft=%q, want rev=%d draft=%q",
 			replay.Document.Revision, replay.Document.Draft, res2.Document.Revision, res2.Document.Draft)
+	}
+
+	// Retained (unsaved) draft edit has no editor_mutations row and resolves via editor_replica_updates.
+	typed, err := f.service.ReplaceSnapshot(t.Context(), res2.Document.ID, f.project.ID, SnapshotReplacement{
+		DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: res2.Document.Revision},
+		Content:         "package a\n\nfunc First() {}\nfunc Second() {}\n// unsaved\n",
+		EOL:             "lf",
+	})
+	testutil.FailErr(t, "type unsaved draft", err)
+	edit3 := agentEdit(typed, "package a\n\nfunc First() {}\nfunc Second() {}\n// unsaved\nfunc Draft() {}\n")
+	edit3.RetainDraft = true
+	edit3.ReviewedRevision = typed.Revision
+	edit3.Pin = &ExecutionPin{Revision: typed.Revision, DiskSHA256: typed.BaseSHA256}
+	res3, err := f.service.ApplyAgentEdit(t.Context(), edit3)
+	testutil.FailErr(t, "apply retained edit3", err)
+	replay3, err := f.service.ApplyAgentEdit(t.Context(), edit3)
+	testutil.FailErr(t, "replay retained edit3", err)
+	if !replay3.Replayed || replay3.CommittedRevision != res3.CommittedRevision {
+		t.Fatalf("retained replay got Replayed=%t rev=%d, want true/%d", replay3.Replayed, replay3.CommittedRevision, res3.CommittedRevision)
 	}
 }

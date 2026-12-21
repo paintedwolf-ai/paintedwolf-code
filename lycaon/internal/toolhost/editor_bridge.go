@@ -81,6 +81,9 @@ func (b *editorDocumentsBridge) PublishDraft(
 	if !ok {
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
+	if pinnedID := strings.TrimSpace(baseRev.DocumentID); pinnedID != "" && doc.ID != pinnedID {
+		return pythondocuments.DocumentRevision{}, false, nil
+	}
 
 	expectedRev := doc.Revision
 	if raw := strings.TrimSpace(baseRev.DocumentRevision); raw != "" {
