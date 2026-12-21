@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 e1b2a0737d00d39efca516c67dbd488e8b71dce1599c28fb60c88428b3cfd456
+DDL SHA-256 6e64af8a3bfdc9964efc32c28dd1597ace34b6bc277a0c6be641e2967973e085
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -503,4 +503,16 @@ CREATE TABLE listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, addr
 
 ```sql
 CREATE TABLE system_info(os TEXT NOT NULL, arch TEXT NOT NULL, os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL, memory_bytes INTEGER NOT NULL);
+```
+
+## records.command_results
+
+```sql
+CREATE TABLE command_results(rerun_key TEXT NOT NULL PRIMARY KEY, command TEXT NOT NULL, exit_status INTEGER, stdout_digest TEXT, stderr_digest TEXT, run_outcome TEXT, runs INTEGER NOT NULL, observed_at TEXT);
+```
+
+## records.endpoint_readiness
+
+```sql
+CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, method TEXT NOT NULL, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
 ```

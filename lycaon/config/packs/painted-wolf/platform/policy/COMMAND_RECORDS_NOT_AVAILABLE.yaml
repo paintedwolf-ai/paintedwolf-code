@@ -11,9 +11,9 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: Requested host records are not available in this session
 what: >-
-  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %} and did not run.
+  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.
 cause: >-
-  {% if paintedwolf.records_kind == "session" %}These records hold session history or execution state outside this session's reach.{% elif paintedwolf.records_kind == "sandbox" %}These records hold details of this session's sandbox, which are withheld from this session.{% elif paintedwolf.records_kind == "root" %}These records hold facts about a project root that are outside this session's reach.{% elif paintedwolf.records_kind == "coordination" %}These records hold coordination state that is withheld from this session.{% elif paintedwolf.records_kind == "review" %}These records hold review assignments that are withheld from this session.{% else %}These host records are withheld from this session.{% endif %}
+  This session's profile, approval rules, or topology withhold these host records from this request.
 why: >-
   This statement did not run.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
