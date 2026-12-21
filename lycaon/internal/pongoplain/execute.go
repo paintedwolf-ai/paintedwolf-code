@@ -34,10 +34,11 @@ type executionState struct {
 	unobserved     bool
 	scopedRecorder *BranchRecorder
 	// provActive marks the provenance observer pass; emitted records sealed
-	// hostsyntax.Encoded values actually emitted by {{ expr }} / firstof.
+	// hostsyntax.Encoded values with exact byte spans [Start, End) in obsBuf.
 	provActive  bool
 	plainPublic pongo2.Context
-	emitted     []hostsyntax.Encoded
+	obsBuf      *bytes.Buffer
+	emitted     []EmittedValue
 }
 
 // ObservingOutput reports whether a render on ctx has an active output observer.
@@ -169,7 +170,7 @@ func executeWithHook(
 	out = writer.buf.String()
 	if rec != nil && rec.ObserveOutput != nil {
 		name, _ := templateName(tpl)
-		var emitted []hostsyntax.Encoded
+		var emitted []EmittedValue
 		if hasProv {
 			if obsTpl, obsErr := observerTemplateFor(tpl); obsErr == nil && obsTpl != nil {
 				obsState := &executionState{
@@ -185,6 +186,7 @@ func executeWithHook(
 				}
 				obsCtx[execStateKey] = obsState
 				obsWriter := &boundedWriter{state: obsState}
+				obsState.obsBuf = &obsWriter.buf
 				if obsExecErr := obsTpl.ExecuteWriterUnbuffered(obsCtx, obsWriter); obsExecErr == nil && obsWriter.buf.String() == out {
 					emitted = obsState.emitted
 				}
@@ -278,7 +280,7 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, an
 			}
 			if b.collectProv && text != "" {
 				b.hasProv = true
-				return val, provValue{text: text, values: []hostsyntax.Encoded{typed}}, nil
+				return val, provValue{text: text, spans: []EmittedValue{{Start: 0, End: len(text), Value: typed}}}, nil
 			}
 			return val, text, nil
 		case ComposedValue:
@@ -286,7 +288,7 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, an
 			if err != nil {
 				return reflect.Value{}, nil, err
 			}
-			if b.collectProv && typed.text != "" && len(typed.values) > 0 {
+			if b.collectProv && typed.text != "" && len(typed.spans) > 0 {
 				b.hasProv = true
 				return val, provValue(typed), nil
 			}

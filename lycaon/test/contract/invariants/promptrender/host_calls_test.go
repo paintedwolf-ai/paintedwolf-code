@@ -89,10 +89,10 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 			t.Errorf("tool %s unselected branch: violations = %v, want single 'neither authored whole nor host-built'", tool, gotUnselected)
 		}
 
-		// Negative: matching ComposedText suppressed by template guard (cause == what) must not credit plain what.
+		// Negative: matching ComposedSpans suppressed by template guard (cause == what) must not credit plain what.
 		gotSuppressed := runTemplate(t, suppressedTpl, map[string]any{
 			"what":  sealed.String(),
-			"cause": pongoplain.ComposedText(sealed.String(), sealed),
+			"cause": pongoplain.ComposedSpans(sealed.String(), pongoplain.EmittedValue{Start: 0, End: len(sealed.String()), Value: sealed}),
 		})
 		if len(gotSuppressed) != 1 || !strings.Contains(gotSuppressed[0], "neither authored whole nor host-built") {
 			t.Errorf("tool %s suppressed composed field: violations = %v, want single 'neither authored whole nor host-built'", tool, gotSuppressed)
@@ -146,6 +146,97 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 		outlineShape := hostsyntax.NewCallShape(tool + `({outline: UNQUOTED})`)
 		if gotOutline := runTemplate(t, tpl, map[string]any{"call": outlineShape}); len(gotOutline) != 0 {
 			t.Errorf("tool %s CallShape outline: violations = %v, want none", tool, gotOutline)
+		}
+	}
+}
+
+// Decision 965: provenance credit is strictly per-occurrence (never reused
+// across separate occurrences in the same render, including across composed
+// fields), while valid repeated host emissions are accepted.
+func TestRenderedCallAuditPerOccurrenceProvenance(t *testing.T) {
+	s, err := LoadStock(t.Context())
+	testutil.FailErr(t, "LoadStock", err)
+
+	tools := slices.Sorted(maps.Keys(s.Schemas.Tools))
+	if len(tools) == 0 {
+		t.Fatal("stock schema catalog has no tools")
+	}
+
+	pairTpl, err := pongoplain.Compile("{{ first }} {{ second }}")
+	testutil.FailErr(t, "compile pair template", err)
+	singleTpl, err := pongoplain.Compile("{{ body }}")
+	testutil.FailErr(t, "compile single template", err)
+
+	runTemplate := func(t *testing.T, tmpl *pongo2.Template, values map[string]any) []string {
+		t.Helper()
+		tracker := hoststate.NewCoverageTracker()
+		audit := newRenderedCallAudit(nil, s.Names.KnownName, stockCallSchemas(s))
+		tracker.ObserveOutputs(audit.observe)
+		ctx := tracker.TemplateRecordingContext(t.Context())
+		restore := tracker.Install()
+		defer restore()
+
+		_, err := pongoplain.Execute(ctx, tmpl, values)
+		testutil.FailErr(t, "execute template", err)
+		return audit.violations()
+	}
+
+	for _, tool := range tools {
+		if !s.Names.KnownName(tool) {
+			continue
+		}
+		sealed := hostsyntax.NewToolCall(tool, nil, true)
+		plain := sealed.String()
+
+		// Mixed origins in either order: one sealed emission must not credit a plain duplicate.
+		gotSealedFirst := runTemplate(t, pairTpl, map[string]any{"first": sealed, "second": plain})
+		if len(gotSealedFirst) != 1 || !strings.Contains(gotSealedFirst[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s {{ sealed }} {{ plain }}: violations = %v, want single 'neither authored whole nor host-built'", tool, gotSealedFirst)
+		}
+		gotPlainFirst := runTemplate(t, pairTpl, map[string]any{"first": plain, "second": sealed})
+		if len(gotPlainFirst) != 1 || !strings.Contains(gotPlainFirst[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s {{ plain }} {{ sealed }}: violations = %v, want single 'neither authored whole nor host-built'", tool, gotPlainFirst)
+		}
+
+		// Valid repeated host emissions are accepted.
+		if gotBothSealed := runTemplate(t, pairTpl, map[string]any{"first": sealed, "second": sealed}); len(gotBothSealed) != 0 {
+			t.Errorf("tool %s {{ sealed }} {{ sealed }}: violations = %v, want none", tool, gotBothSealed)
+		}
+
+		// Mixed origins across composition (both orders within a composed field and across two fields).
+		compSealedFirst := pongoplain.ComposedSpans(
+			plain+" "+plain,
+			pongoplain.EmittedValue{Start: 0, End: len(plain), Value: sealed},
+		)
+		if got := runTemplate(t, singleTpl, map[string]any{"body": compSealedFirst}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s composed sealed+plain: violations = %v, want single 'neither authored whole nor host-built'", tool, got)
+		}
+		compPlainFirst := pongoplain.ComposedSpans(
+			plain+" "+plain,
+			pongoplain.EmittedValue{Start: len(plain) + 1, End: len(plain)*2 + 1, Value: sealed},
+		)
+		if got := runTemplate(t, singleTpl, map[string]any{"body": compPlainFirst}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s composed plain+sealed: violations = %v, want single 'neither authored whole nor host-built'", tool, got)
+		}
+		compOnly := pongoplain.ComposedSpans(plain, pongoplain.EmittedValue{Start: 0, End: len(plain), Value: sealed})
+		if got := runTemplate(t, pairTpl, map[string]any{"first": compOnly, "second": plain}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s composed field + plain field: violations = %v, want single 'neither authored whole nor host-built'", tool, got)
+		}
+		if got := runTemplate(t, pairTpl, map[string]any{"first": plain, "second": compOnly}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s plain field + composed field: violations = %v, want single 'neither authored whole nor host-built'", tool, got)
+		}
+
+		// Valid repeated composed emissions are accepted.
+		compBoth := pongoplain.ComposedSpans(
+			plain+" "+plain,
+			pongoplain.EmittedValue{Start: 0, End: len(plain), Value: sealed},
+			pongoplain.EmittedValue{Start: len(plain) + 1, End: len(plain)*2 + 1, Value: sealed},
+		)
+		if got := runTemplate(t, singleTpl, map[string]any{"body": compBoth}); len(got) != 0 {
+			t.Errorf("tool %s composed repeated sealed: violations = %v, want none", tool, got)
+		}
+		if got := runTemplate(t, pairTpl, map[string]any{"first": compOnly, "second": compOnly}); len(got) != 0 {
+			t.Errorf("tool %s two composed sealed fields: violations = %v, want none", tool, got)
 		}
 	}
 }

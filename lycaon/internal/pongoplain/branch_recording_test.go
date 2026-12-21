@@ -205,10 +205,15 @@ func TestObserveOutputCapturesSealedHostsyntaxValues(t *testing.T) {
 	tpl, err := Compile("{{ call }} | {{ nested.Nested }} | {{ list.0 }} | {{ map.py }} | {{ json }} | {{ plain }}")
 	testutil.FailErr(t, "compile", err)
 
-	var seen []hostsyntax.Encoded
+	var seen []EmittedValue
 	rec := &BranchRecorder{
-		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Encoded) {
-			seen = append(seen, encoded...)
+		ObserveOutput: func(_ string, out string, emitted []EmittedValue) {
+			for _, ev := range emitted {
+				if out[ev.Start:ev.End] != ev.Value.String() {
+					t.Errorf("emitted span [%d:%d]=%q != %q", ev.Start, ev.End, out[ev.Start:ev.End], ev.Value.String())
+				}
+			}
+			seen = append(seen, emitted...)
 		},
 	}
 	ActiveBranchRecorder.Store(rec)
@@ -228,8 +233,12 @@ func TestObserveOutputCapturesSealedHostsyntaxValues(t *testing.T) {
 	if len(seen) != len(want) {
 		t.Fatalf("captured %d sealed values (%#v), want %d (plain string must not be captured)", len(seen), seen, len(want))
 	}
+	var gotVals []hostsyntax.Encoded
+	for _, ev := range seen {
+		gotVals = append(gotVals, ev.Value)
+	}
 	for _, w := range want {
-		if !slices.Contains(seen, w) {
+		if !slices.Contains(gotVals, w) {
 			t.Errorf("missing sealed value %T (%s) in ObserveOutput encoded slice", w, w.String())
 		}
 	}
@@ -246,10 +255,10 @@ func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
 	tpl, err := Compile("{% if use_sealed %}{{ sealed }}{% else %}{{ plain }}{% endif %}{% if guarded %} ok{% endif %}")
 	testutil.FailErr(t, "compile", err)
 
-	var seen []hostsyntax.Encoded
+	var seen []EmittedValue
 	rec := &BranchRecorder{
-		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Encoded) {
-			seen = append([]hostsyntax.Encoded(nil), encoded...)
+		ObserveOutput: func(_ string, _ string, emitted []EmittedValue) {
+			seen = append([]EmittedValue(nil), emitted...)
 		},
 	}
 	ActiveBranchRecorder.Store(rec)
@@ -288,7 +297,7 @@ func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
 	if out != toolCall.String()+" ok" {
 		t.Fatalf("unexpected output: %q", out)
 	}
-	if len(seen) != 1 || seen[0] != toolCall {
+	if len(seen) != 1 || seen[0].Value != toolCall || out[seen[0].Start:seen[0].End] != toolCall.String() {
 		t.Fatalf("selected branch emitted %#v, want [%v]", seen, toolCall)
 	}
 
@@ -314,27 +323,27 @@ func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
 	toolCall := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
 	otherCall := hostsyntax.NewToolCall("read", map[string]any{"path": "a.go"}, false)
 
-	var seen []hostsyntax.Encoded
+	var seen []EmittedValue
 	rec := &BranchRecorder{
-		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Encoded) {
-			seen = append([]hostsyntax.Encoded(nil), encoded...)
+		ObserveOutput: func(_ string, _ string, emitted []EmittedValue) {
+			seen = append([]EmittedValue(nil), emitted...)
 		},
 	}
 	ActiveBranchRecorder.Store(rec)
 	defer ActiveBranchRecorder.Store(nil)
 
-	// ComposedText attaches provenance to its specific field:
-	// (a) literal output "composed" with an unused ComposedText credits nothing;
+	// ComposedSpans attaches provenance to its specific field and byte spans:
+	// (a) literal output "composed" with an unused ComposedSpans credits nothing;
 	// (b) a suppressed field (cause == what) credits nothing even when what has
 	//     the same text as a plain string;
-	// (c) when cause != what, the template emits cause and credits only cause's value.
+	// (c) when cause != what, the template emits cause and credits only cause's span.
 	rejectLikeTpl, err := Compile("{{ what }}{% if cause and cause != what %} | {{ cause }}{% endif %}")
 	testutil.FailErr(t, "compile reject-like", err)
 
 	seen = nil
 	out, err := Execute(t.Context(), rejectLikeTpl, map[string]any{
 		"what":   "composed",
-		"unused": ComposedText("unused", toolCall, otherCall),
+		"unused": ComposedSpans(toolCall.String(), EmittedValue{Start: 0, End: len(toolCall.String()), Value: toolCall}),
 	})
 	testutil.FailErr(t, "execute literal composed", err)
 	if out != "composed" || len(seen) != 0 {
@@ -344,7 +353,7 @@ func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
 	seen = nil
 	out, err = Execute(t.Context(), rejectLikeTpl, map[string]any{
 		"what":  toolCall.String(),
-		"cause": ComposedText(toolCall.String(), toolCall),
+		"cause": ComposedSpans(toolCall.String(), EmittedValue{Start: 0, End: len(toolCall.String()), Value: toolCall}),
 	})
 	testutil.FailErr(t, "execute suppressed composed", err)
 	if out != toolCall.String() || len(seen) != 0 {
@@ -352,12 +361,13 @@ func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
 	}
 
 	seen = nil
+	causeText := "Run " + toolCall.String()
 	out, err = Execute(t.Context(), rejectLikeTpl, map[string]any{
 		"what":  "Blocked.",
-		"cause": ComposedText("Run "+toolCall.String(), toolCall),
+		"cause": ComposedSpans(causeText, EmittedValue{Start: 4, End: len(causeText), Value: toolCall}),
 	})
 	testutil.FailErr(t, "execute emitted composed", err)
-	if out != "Blocked. | Run "+toolCall.String() || len(seen) != 1 || seen[0] != hostsyntax.Encoded(toolCall) {
+	if out != "Blocked. | "+causeText || len(seen) != 1 || seen[0].Value != hostsyntax.Encoded(toolCall) || out[seen[0].Start:seen[0].End] != toolCall.String() {
 		t.Fatalf("emitted composed field output = %q, seen = %#v, want [%v]", out, seen, toolCall)
 	}
 
@@ -401,7 +411,7 @@ func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
 		"sealed": toolCall,
 	})
 	testutil.FailErr(t, "execute default select", err)
-	if out != toolCall.String() || len(seen) != 1 || seen[0] != hostsyntax.Encoded(toolCall) {
+	if out != toolCall.String() || len(seen) != 1 || seen[0].Value != hostsyntax.Encoded(toolCall) || out[seen[0].Start:seen[0].End] != toolCall.String() {
 		t.Fatalf("default select output = %q, seen = %#v, want [%v]", out, seen, toolCall)
 	}
 
@@ -425,7 +435,7 @@ func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
 		"calls": []any{toolCall, otherCall},
 	})
 	testutil.FailErr(t, "execute join", err)
-	if out != toolCall.String()+", "+otherCall.String() || len(seen) != 2 {
-		t.Fatalf("join output = %q, seen = %#v, want 2 calls", out, seen)
+	if out != toolCall.String()+", "+otherCall.String() || len(seen) != 2 || out[seen[0].Start:seen[0].End] != toolCall.String() || out[seen[1].Start:seen[1].End] != otherCall.String() {
+		t.Fatalf("join output = %q, seen = %#v, want 2 calls with exact spans", out, seen)
 	}
 }

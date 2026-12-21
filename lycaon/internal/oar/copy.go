@@ -29,7 +29,7 @@ func RenderRuleCopy(r *Rule, facts map[string]any) map[string]string {
 	return out
 }
 
-func renderRuleCopy(r *Rule, facts map[string]any, trackBindings bool) (map[string]string, map[string][]string) {
+func renderRuleCopy(r *Rule, facts map[string]any, trackBindings bool) (map[string]string, map[string][]oarcore.EmittedBinding) {
 	if r == nil {
 		return map[string]string{}, nil
 	}
@@ -48,9 +48,9 @@ func renderRuleCopy(r *Rule, facts map[string]any, trackBindings bool) (map[stri
 		return out, nil
 	}
 	out := map[string]string{}
-	var emitted map[string][]string
+	var emitted map[string][]oarcore.EmittedBinding
 	if trackBindings {
-		emitted = map[string][]string{}
+		emitted = map[string][]oarcore.EmittedBinding{}
 	}
 	for _, field := range copyFields(r.Copy) {
 		if strings.TrimSpace(field.text) == "" {
