@@ -215,8 +215,8 @@ func RenderUnifiedRejectBlock(ctx context.Context, code string, entry HintEntry,
 	if pongoplain.ObservingOutput(ctx) {
 		facts := oarcopy.FactsFromData(data)
 		renderTracked := func(tmpl string) any {
-			raw, trimmed, lead, bindings := renderFieldTemplateWithBindings(tmpl, facts)
-			return composedField(trimmed, lead, resolveEmittedDataValues(raw, bindings, data))
+			trimmed, lead, bindings := renderFieldTemplateWithBindings(tmpl, facts)
+			return composedField(trimmed, lead, resolveEmittedDataValues(bindings, data))
 		}
 		what = renderTracked(view.What)
 		cause = renderTracked(view.Cause)
@@ -254,12 +254,12 @@ func renderFieldTemplate(tmpl string, ctx map[string]any) string {
 	return strings.TrimSpace(oarcore.RenderCopy(tmpl, oarcopy.FactsFromData(ctx)))
 }
 
-func renderFieldTemplateWithBindings(tmpl string, facts map[string]any) (string, string, int, []oarcore.EmittedBinding) {
+func renderFieldTemplateWithBindings(tmpl string, facts map[string]any) (string, int, []oarcore.EmittedBinding) {
 	tmpl = strings.TrimSpace(tmpl)
 	if tmpl == "" {
-		return tmpl, tmpl, 0, nil
+		return tmpl, 0, nil
 	}
 	rendered, bindings := oarcore.RenderCopyWithBindings(tmpl, facts)
 	trimmed, lead := trimSpaceOffset(rendered)
-	return rendered, trimmed, lead, bindings
+	return trimmed, lead, bindings
 }

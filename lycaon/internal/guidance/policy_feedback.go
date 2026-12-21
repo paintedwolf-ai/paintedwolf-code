@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/pongoplain"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -120,8 +119,9 @@ func composedField(text string, lead int, spans []pongoplain.EmittedValue) any {
 }
 
 // resolveEmittedDataValues maps interpolated copy bindings back to their
-// sealed hostsyntax.Encoded values and exact byte spans in rendered.
-func resolveEmittedDataValues(rendered string, bindings []oarcore.EmittedBinding, data map[string]any) []pongoplain.EmittedValue {
+// sealed hostsyntax.Encoded values using only the exact byte spans produced by
+// the formatter. When provenance is unavailable for a binding, none is invented.
+func resolveEmittedDataValues(bindings []oarcore.EmittedBinding, data map[string]any) []pongoplain.EmittedValue {
 	if len(bindings) == 0 || len(data) == 0 {
 		return nil
 	}
@@ -132,52 +132,29 @@ func resolveEmittedDataValues(rendered string, bindings []oarcore.EmittedBinding
 		if !ok && bare != b.Name {
 			raw, ok = data[bare]
 		}
-		if ok {
-			out = appendEncodedSpans(out, rendered, b.Start, b.End, raw)
+		if !ok {
+			continue
 		}
-		if bare == "next_steps" {
-			if nextCalls, hasNext := data[api.ToolFeedbackNextCalls]; hasNext {
-				out = appendEncodedSpans(out, rendered, b.Start, b.End, nextCalls)
-			}
-		}
+		out = appendEncodedSpans(out, b, raw)
 	}
 	return out
 }
 
-func appendEncodedSpans(out []pongoplain.EmittedValue, rendered string, start, end int, raw any) []pongoplain.EmittedValue {
+func appendEncodedSpans(out []pongoplain.EmittedValue, b oarcore.EmittedBinding, raw any) []pongoplain.EmittedValue {
 	switch typed := raw.(type) {
 	case hostsyntax.Encoded:
-		return append(out, pongoplain.EmittedValue{Start: start, End: end, Value: typed})
-	case []hostsyntax.Shell:
-		pos := start
-		for i, item := range typed {
-			if i > 0 {
-				pos += 2 // ", " join separator
-			}
-			itemLen := len(item.String())
-			if itemLen > 0 && pos+itemLen <= end {
-				out = append(out, pongoplain.EmittedValue{Start: pos, End: pos + itemLen, Value: item})
-			}
-			pos += itemLen
+		if b.End > b.Start {
+			return append(out, pongoplain.EmittedValue{Start: b.Start, End: b.End, Value: typed})
 		}
-	case []toolreach.Call:
-		if start < 0 || end > len(rendered) || start >= end {
+	case []hostsyntax.Shell:
+		if len(b.Elements) != len(typed) {
 			return out
 		}
-		cursor := start
-		for _, call := range typed {
-			enc := call.Text()
-			needle := enc.String()
-			if needle == "" {
-				continue
+		for i, item := range typed {
+			el := b.Elements[i]
+			if el.End > el.Start {
+				out = append(out, pongoplain.EmittedValue{Start: el.Start, End: el.End, Value: item})
 			}
-			idx := strings.Index(rendered[cursor:end], needle)
-			if idx < 0 {
-				continue
-			}
-			s := cursor + idx
-			out = append(out, pongoplain.EmittedValue{Start: s, End: s + len(needle), Value: enc})
-			cursor = s + len(needle)
 		}
 	}
 	return out

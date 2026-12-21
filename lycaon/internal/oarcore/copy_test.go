@@ -156,7 +156,27 @@ func TestRenderCopyWithBindingsRecordsOnlyTakenBranches(t *testing.T) {
 	if got != "b" {
 		t.Fatalf("render = %q, want %q", got, "b")
 	}
-	if len(bindings) != 1 || bindings[0] != (EmittedBinding{Name: "call_b", Start: 0, End: 1}) {
+	if len(bindings) != 1 || bindings[0].Name != "call_b" || bindings[0].Start != 0 || bindings[0].End != 1 || len(bindings[0].Elements) != 0 {
 		t.Fatalf("bindings = %#v, want [{Name:call_b Start:0 End:1}]", bindings)
+	}
+
+	// Multibyte UTF-8 prefix, conditional composition, and slice element spans.
+	multiTmpl := "⚠️ {% if show %}{{ plain }} — {{ shells }}{% endif %}"
+	multiGot, multiBindings := RenderCopyWithBindings(multiTmpl, map[string]any{
+		"show":   true,
+		"plain":  "git status",
+		"shells": []string{"git status", "git diff"},
+	})
+	if len(multiBindings) != 2 {
+		t.Fatalf("multiBindings = %#v, want 2", multiBindings)
+	}
+	if multiGot[multiBindings[0].Start:multiBindings[0].End] != "git status" {
+		t.Fatalf("plain span = %q, want %q", multiGot[multiBindings[0].Start:multiBindings[0].End], "git status")
+	}
+	shellsBind := multiBindings[1]
+	if len(shellsBind.Elements) != 2 ||
+		multiGot[shellsBind.Elements[0].Start:shellsBind.Elements[0].End] != "git status" ||
+		multiGot[shellsBind.Elements[1].Start:shellsBind.Elements[1].End] != "git diff" {
+		t.Fatalf("shells elements = %#v in %q", shellsBind.Elements, multiGot)
 	}
 }
