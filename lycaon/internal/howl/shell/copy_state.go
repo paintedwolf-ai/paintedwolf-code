@@ -234,17 +234,6 @@ var writableColumnRegistry = []WritableColumnSpec{
 	{Table: "shared_findings", Column: "ref", Domain: CopyDomainProtected},
 }
 
-// WritableColumnSpecs returns a copy of the authoritative writable-column
-// contract for host-owned requests.
-func WritableColumnSpecs() []WritableColumnSpec {
-	out := make([]WritableColumnSpec, len(writableColumnRegistry))
-	for i, s := range writableColumnRegistry {
-		s.Allowed = slices.Clone(s.Allowed)
-		out[i] = s
-	}
-	return out
-}
-
 // LookupWritableColumn returns the authoritative copy-protection contract for
 // (table, column). Unknown tables or columns default to CopyDomainProtected.
 func LookupWritableColumn(table, column string) WritableColumnSpec {
