@@ -16,10 +16,23 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func withFastDownloadRetry(t *testing.T) {
+	t.Helper()
+	prev := downloadRetryPolicy
+	downloadRetryPolicy = func() httpclient.RetryPolicy {
+		p := httpclient.DefaultDownloadRetry()
+		p.Sleep = func(context.Context, time.Duration) error { return nil }
+		return p
+	}
+	t.Cleanup(func() { downloadRetryPolicy = prev })
+}
 
 // pinFixtureHash binds archive verification to the test fixture.
 func pinFixtureHash(t *testing.T, plat string, zipBytes []byte) {
@@ -76,6 +89,7 @@ func TestEnsureManagedDownloads(t *testing.T) {
 
 // A transfer that fails mid-archive is retried from an empty file.
 func TestEnsureManagedRetriesAFailedTransfer(t *testing.T) {
+	withFastDownloadRetry(t)
 	plat, err := cftPlatform()
 	if err != nil {
 		t.Skip(err)
@@ -108,6 +122,7 @@ func TestEnsureManagedRetriesAFailedTransfer(t *testing.T) {
 
 // A provision whose every attempt fails is refused with its cause, after the bounded retries.
 func TestEnsureBinaryRefusesAProvisionThatFailsEveryAttempt(t *testing.T) {
+	withFastDownloadRetry(t)
 	if _, err := cftPlatform(); err != nil {
 		t.Skip(err)
 	}
@@ -458,4 +473,59 @@ func TestManagedRootRequiresAnExplicitCacheDir(t *testing.T) {
 	if ManagedBinary("") != "" {
 		t.Fatal("ManagedBinary(\"\") resolved a binary without a named cache")
 	}
+}
+
+func TestEnsureManagedRetriesTransientStatusesAndFailsFastOn404(t *testing.T) {
+	withFastDownloadRetry(t)
+	plat, err := cftPlatform()
+	if err != nil {
+		t.Skip(err)
+	}
+
+	t.Run("recovers from 503 and 429", func(t *testing.T) {
+		zipBytes := buildFakeHeadlessZip(t)
+		pinFixtureHash(t, plat, zipBytes)
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			switch requests.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case 2:
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(http.StatusTooManyRequests)
+			default:
+				_, _ = w.Write(zipBytes)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		prev := chromeForTestingBase
+		chromeForTestingBase = srv.URL + "/chrome-for-testing-public"
+		t.Cleanup(func() { chromeForTestingBase = prev })
+		t.Setenv(EnvBrowserBin, "")
+		t.Setenv(EnvBrowserSkipDownload, "0")
+
+		path, err := ensureManaged(context.Background(), t.TempDir())
+		testutil.FailErr(t, "ensureManaged recovery", err)
+		if !isExecutable(path) || requests.Load() != 3 {
+			t.Fatalf("provisioned %s after %d requests, want 3", path, requests.Load())
+		}
+	})
+
+	t.Run("fails fast on 404", func(t *testing.T) {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		t.Cleanup(srv.Close)
+		prev := chromeForTestingBase
+		chromeForTestingBase = srv.URL + "/chrome-for-testing-public"
+		t.Cleanup(func() { chromeForTestingBase = prev })
+		t.Setenv(EnvBrowserBin, "")
+		t.Setenv(EnvBrowserSkipDownload, "0")
+
+		if _, err := ensureManaged(context.Background(), t.TempDir()); err == nil || requests.Load() != 1 {
+			t.Fatalf("ensureManaged = %v after %d requests, want 404 fail-fast on attempt 1", err, requests.Load())
+		}
+	})
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/httpclient"
 )
 
 // AttestedReleaseSelection authenticates new trust roots; normal builds use the reviewed manifest.
@@ -108,23 +109,33 @@ func selectAttestedRelease(ctx context.Context, selection AttestedReleaseSelecti
 }
 
 func readAttestedDescriptor(ctx context.Context, selection AttestedReleaseSelection) ([]byte, error) {
-	var reader io.ReadCloser
+	var raw []byte
+	var err error
 	if strings.Contains(selection.Descriptor, "://") {
-		response, err := openReleaseURL(ctx, selection.Descriptor, selection.Fetch.Client)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = response.Body.Close() }()
-		reader = response.Body
+		err = httpclient.DoRetry(ctx, releaseRetryPolicy(), func(int) error {
+			response, openErr := openReleaseURL(ctx, selection.Descriptor, selection.Fetch.Client)
+			if openErr != nil {
+				return openErr
+			}
+			defer func() { _ = response.Body.Close() }()
+			body, readErr := io.ReadAll(io.LimitReader(&releaseContextReader{ctx: ctx, reader: response.Body}, maxReleaseManifestBytes+1))
+			if readErr != nil {
+				return readErr
+			}
+			if response.ContentLength >= 0 && int64(len(body)) < response.ContentLength && len(body) <= maxReleaseManifestBytes {
+				return io.ErrUnexpectedEOF
+			}
+			raw = body
+			return nil
+		})
 	} else {
-		file, err := openReleaseFile(selection.Descriptor)
-		if err != nil {
-			return nil, err
+		file, openErr := openReleaseFile(selection.Descriptor)
+		if openErr != nil {
+			return nil, openErr
 		}
 		defer func() { _ = file.Close() }()
-		reader = file
+		raw, err = io.ReadAll(io.LimitReader(&releaseContextReader{ctx: ctx, reader: file}, maxReleaseManifestBytes+1))
 	}
-	raw, err := io.ReadAll(io.LimitReader(&releaseContextReader{ctx: ctx, reader: reader}, maxReleaseManifestBytes+1))
 	if err != nil {
 		return nil, err
 	}
