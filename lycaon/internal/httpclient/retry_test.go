@@ -231,19 +231,24 @@ func TestDoRetryHonorsContextCancellationDuringBackoff(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	entered := make(chan struct{})
 	policy := RetryPolicy{
 		MaxAttempts: 4,
-		BaseDelay:   time.Minute,
-		MaxDelay:    time.Minute,
+		BaseDelay:   time.Hour,
+		MaxDelay:    time.Hour,
 		Jitter:      func(d time.Duration) time.Duration { return d },
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			close(entered)
+			return sleepWithContext(ctx, d)
+		},
 	}
+	go func() {
+		<-entered
+		cancel()
+	}()
 	calls := 0
 	err := DoRetry(ctx, policy, func(int) error {
 		calls++
-		go func() {
-			time.Sleep(10 * time.Millisecond)
-			cancel()
-		}()
 		return &HTTPStatusError{StatusCode: http.StatusServiceUnavailable}
 	})
 	if !errors.Is(err, context.Canceled) || calls != 1 {
