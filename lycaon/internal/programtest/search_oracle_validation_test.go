@@ -1,0 +1,233 @@
+package programtest
+
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func loadFrozenSuite(t *testing.T) (FzfInventory, ReadtagsInventory, UpstreamOracleSuite, AcceptanceMatrix) {
+	t.Helper()
+	fzfInv, err := LoadFzfInventory()
+	testutil.FailErr(t, "load fzf inventory", err)
+	rtInv, err := LoadReadtagsInventory()
+	testutil.FailErr(t, "load readtags inventory", err)
+	oracles, err := LoadUpstreamOracles()
+	testutil.FailErr(t, "load upstream oracles", err)
+	matrix, err := LoadAcceptanceMatrix()
+	testutil.FailErr(t, "load acceptance matrix", err)
+	return fzfInv, rtInv, oracles, matrix
+}
+
+func cloneOraclesWithArgv(oracles UpstreamOracleSuite, id string, argv []string) UpstreamOracleSuite {
+	cp := oracles
+	cp.Oracles = append([]UpstreamOracleCase(nil), oracles.Oracles...)
+	for i := range cp.Oracles {
+		if cp.Oracles[i].ID == id {
+			cp.Oracles[i].Argv = append([]string(nil), argv...)
+			break
+		}
+	}
+	return cp
+}
+
+func TestValidateInventoryCoverageRejectsSameCountSubstitutions(t *testing.T) {
+	fzfInv, rtInv, oracles, matrix := loadFrozenSuite(t)
+
+	t.Run("fzf_action_same_count_substitution", func(t *testing.T) {
+		mutFzf := fzfInv
+		mutFzf.Actions = append([]FzfActionEntry(nil), fzfInv.Actions...)
+		mutFzf.Actions[0].Canonical = "bogus-action"
+		mutFzf.Actions[0].Spellings = []string{"bogus-action"}
+		mutOracles := cloneOraclesWithArgv(oracles, mutFzf.Actions[0].FixtureID, []string{"--bind", "ctrl-a:bogus-action", "-f", "crsbr"})
+		if err := ValidateInventoryCoverage(mutFzf, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected ValidateInventoryCoverage to reject same-count fzf action substitution")
+		}
+	})
+
+	t.Run("fzf_action_alias_same_count_substitution", func(t *testing.T) {
+		mutFzf := fzfInv
+		mutFzf.Actions = append([]FzfActionEntry(nil), fzfInv.Actions...)
+		idx := -1
+		for i, a := range mutFzf.Actions {
+			if len(a.Spellings) > 1 {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			t.Fatal("expected at least one fzf action with an alias")
+		}
+		mutFzf.Actions[idx].Spellings = []string{mutFzf.Actions[idx].Canonical, "bogus-alias"}
+		mutOracles := cloneOraclesWithArgv(oracles, mutFzf.Actions[idx].FixtureID, []string{
+			"--bind", "ctrl-a:" + mutFzf.Actions[idx].Canonical + ",ctrl-b:bogus-alias", "-f", "crsbr",
+		})
+		if err := ValidateInventoryCoverage(mutFzf, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected ValidateInventoryCoverage to reject same-count fzf action alias substitution")
+		}
+	})
+
+	t.Run("fzf_flag_same_count_substitution", func(t *testing.T) {
+		mutFzf := fzfInv
+		mutFzf.Flags = append([]CompatibilityFlagEntry(nil), fzfInv.Flags...)
+		mutFzf.Flags[0].Canonical = "--bogus-flag"
+		mutFzf.Flags[0].Spellings = []string{"--bogus-flag"}
+		mutOracles := cloneOraclesWithArgv(oracles, mutFzf.Flags[0].FixtureID, []string{"--bogus-flag", "-f", "crsbr"})
+		if err := ValidateInventoryCoverage(mutFzf, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected ValidateInventoryCoverage to reject same-count fzf flag substitution")
+		}
+	})
+
+	t.Run("readtags_option_same_count_substitution", func(t *testing.T) {
+		mutRT := rtInv
+		mutRT.Options = append([]CompatibilityFlagEntry(nil), rtInv.Options...)
+		mutRT.Options[0].Canonical = "--bogus-opt"
+		mutRT.Options[0].Spellings = []string{"--bogus-opt"}
+		mutOracles := cloneOraclesWithArgv(oracles, mutRT.Options[0].FixtureID, []string{"--bogus-opt"})
+		if err := ValidateInventoryCoverage(fzfInv, mutRT, mutOracles, matrix); err == nil {
+			t.Fatal("expected ValidateInventoryCoverage to reject same-count readtags option substitution")
+		}
+	})
+
+	t.Run("readtags_dsl_same_count_substitution", func(t *testing.T) {
+		mutRT := rtInv
+		mutRT.DSLTerms = make(map[string][]ReadtagsDSLTerm, len(rtInv.DSLTerms))
+		for k, v := range rtInv.DSLTerms {
+			mutRT.DSLTerms[k] = append([]ReadtagsDSLTerm(nil), v...)
+		}
+		mutRT.DSLTerms["filter"][2].Term = "bogus-op?"
+		mutOracles := cloneOraclesWithArgv(oracles, mutRT.DSLTerms["filter"][2].FixtureID, []string{"-Q", "(bogus-op? #f)", "-ne", "-l"})
+		if err := ValidateInventoryCoverage(fzfInv, mutRT, mutOracles, matrix); err == nil {
+			t.Fatal("expected ValidateInventoryCoverage to reject same-count readtags DSL term substitution")
+		}
+	})
+}
+
+func TestValidateInventoryCoverageRejectsSpellingsInUnrelatedData(t *testing.T) {
+	fzfInv, rtInv, oracles, matrix := loadFrozenSuite(t)
+
+	findFzfFlag := func(canonical string) CompatibilityFlagEntry {
+		for _, f := range fzfInv.Flags {
+			if f.Canonical == canonical {
+				return f
+			}
+		}
+		t.Fatalf("missing fzf flag %s", canonical)
+		return CompatibilityFlagEntry{}
+	}
+	findFzfAction := func(canonical string) FzfActionEntry {
+		for _, a := range fzfInv.Actions {
+			if a.Canonical == canonical {
+				return a
+			}
+		}
+		t.Fatalf("missing fzf action %s", canonical)
+		return FzfActionEntry{}
+	}
+	findRTOpt := func(canonical string) CompatibilityFlagEntry {
+		for _, o := range rtInv.Options {
+			if o.Canonical == canonical {
+				return o
+			}
+		}
+		t.Fatalf("missing readtags option %s", canonical)
+		return CompatibilityFlagEntry{}
+	}
+	findRTDSL := func(kind, term string) ReadtagsDSLTerm {
+		for _, d := range rtInv.DSLTerms[kind] {
+			if d.Term == term {
+				return d
+			}
+		}
+		t.Fatalf("missing readtags DSL term %s:%s", kind, term)
+		return ReadtagsDSLTerm{}
+	}
+
+	t.Run("fzf_flag_only_in_filter_value", func(t *testing.T) {
+		f := findFzfFlag("--exact")
+		mutOracles := cloneOraclesWithArgv(oracles, f.FixtureID, []string{"-f", "--exact"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when fzf flag appears only as -f value")
+		}
+	})
+
+	t.Run("fzf_flag_only_after_double_dash", func(t *testing.T) {
+		f := findFzfFlag("--exact")
+		mutOracles := cloneOraclesWithArgv(oracles, f.FixtureID, []string{"-f", "x", "--", "--exact"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when fzf flag appears only after --")
+		}
+	})
+
+	t.Run("fzf_action_only_in_filter_query", func(t *testing.T) {
+		a := findFzfAction("ignore")
+		mutOracles := cloneOraclesWithArgv(oracles, a.FixtureID, []string{"--bind", "ctrl-a:abort", "-f", "ignore"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when fzf action spelling appears only in -f query")
+		}
+	})
+
+	t.Run("fzf_action_only_inside_another_action_arg", func(t *testing.T) {
+		a := findFzfAction("ignore")
+		mutOracles := cloneOraclesWithArgv(oracles, a.FixtureID, []string{"--bind", "ctrl-a:print(ignore)", "-f", "crsbr"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when fzf action spelling appears only inside another action payload")
+		}
+	})
+
+	t.Run("fzf_action_alias_missing_from_bind", func(t *testing.T) {
+		a := findFzfAction("clear-multi")
+		mutOracles := cloneOraclesWithArgv(oracles, a.FixtureID, []string{"--bind", "ctrl-a:clear-multi", "-f", "clear-selection"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when fzf action alias appears only in -f query, not --bind")
+		}
+	})
+
+	t.Run("readtags_option_only_in_filter_value", func(t *testing.T) {
+		opt := findRTOpt("--list")
+		mutOracles := cloneOraclesWithArgv(oracles, opt.FixtureID, []string{"-Q", "--list", "-D"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when readtags option appears only as -Q value")
+		}
+	})
+
+	t.Run("readtags_option_only_after_dash_separator", func(t *testing.T) {
+		opt := findRTOpt("--list")
+		mutOracles := cloneOraclesWithArgv(oracles, opt.FixtureID, []string{"-", "--list"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when readtags option appears only after - separator")
+		}
+	})
+
+	t.Run("readtags_dsl_insensitive_regex_only_as_bare_slash_i", func(t *testing.T) {
+		d := findRTDSL("filter", "#/PATTERN/i")
+		mutOracles := cloneOraclesWithArgv(oracles, d.FixtureID, []string{"-Q", `(eq? $name "/i")`, "-ne", "-l"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when #/PATTERN/i appears only as bare /i in a string literal")
+		}
+	})
+
+	t.Run("readtags_dsl_operator_only_in_string_literal", func(t *testing.T) {
+		d := findRTDSL("filter", "null?")
+		mutOracles := cloneOraclesWithArgv(oracles, d.FixtureID, []string{"-Q", `(eq? $name "null?")`, "-ne", "-l"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when readtags DSL operator appears only in a string literal")
+		}
+	})
+
+	t.Run("readtags_dsl_begin_not_credited_by_begin0", func(t *testing.T) {
+		d := findRTDSL("filter", "begin")
+		mutOracles := cloneOraclesWithArgv(oracles, d.FixtureID, []string{"-Q", "(begin0 #t #t)", "-ne", "-l"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when begin0 is used to stand in for begin")
+		}
+	})
+
+	t.Run("readtags_dsl_sorter_term_only_in_filter_option", func(t *testing.T) {
+		d := findRTDSL("sorter", "null?")
+		mutOracles := cloneOraclesWithArgv(oracles, d.FixtureID, []string{"-Q", "(null? #f)", "-ne", "-l"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when a sorter DSL term appears only in -Q filter")
+		}
+	})
+}
