@@ -27,6 +27,10 @@ type composedSetLoader struct {
 	sources     sync.Map // path -> string
 	rootOnce    sync.Once
 	rootPath    string
+	obsOnce     sync.Once
+	obsSet      *pongo2.TemplateSet
+	obsErr      error
+	obsTpls     sync.Map // path -> *pongo2.Template
 }
 
 func (l *composedSetLoader) firstPath() string {
