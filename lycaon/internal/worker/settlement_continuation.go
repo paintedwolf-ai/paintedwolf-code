@@ -99,16 +99,17 @@ func ParseContinuationEntryFacts(raw, fallbackBrief string) ContinuationEntryFac
 func RenderWorkerContinuationEntry(
 	ctx context.Context,
 	renderer *prompts.InjectRenderer,
+	reader prompts.Reader,
 	sessionID string,
 	facts ContinuationEntryFacts,
 ) (string, error) {
 	if renderer == nil {
 		return "", fmt.Errorf("inject renderer not configured")
 	}
-	block, err := anchor.RenderInform(ctx, anchor.InjectWorkerContinuation, anchor.MatchContext{
+	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerContinuation, anchor.MatchContext{
 		Surface:   "worker",
 		SessionID: sessionID,
-	}, renderer, facts.ToMap())
+	}, renderer, reader, facts.ToMap())
 	if err != nil {
 		return "", err
 	}
@@ -284,7 +285,7 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID
 		RunnerID:        settled.RunnerID,
 		AgentType:       settled.AgentType,
 		Status:          api.WorkerStatusPending,
-		SpawnReason:     api.SpawnReasonContinuation,
+		SpawnReason:     api.SpawnReasonCloseout,
 		Brief:           settled.Brief,
 		Prompt:          MarshalContinuationEntryFacts(ContinuationEntryFacts{Brief: settled.Brief, DeliveredResult: deliveredResultID}),
 		Files:           append([]string(nil), settled.Files...),

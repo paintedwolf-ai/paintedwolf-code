@@ -140,7 +140,7 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 		if task == nil {
 			return nil, fmt.Errorf("worker queue: claim returned no task")
 		}
-		if task.SpawnReason == api.SpawnReasonContinuation && q.store.settlementCheck != nil {
+		if task.SpawnReason == api.SpawnReasonCloseout && q.store.settlementCheck != nil {
 			refusal, checkErr := q.recheckContinuationAdmission(ctx, task)
 			if checkErr != nil {
 				_, _ = q.Retry(ctx, task, checkErr)

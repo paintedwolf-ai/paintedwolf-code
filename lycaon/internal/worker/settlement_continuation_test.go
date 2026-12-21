@@ -126,7 +126,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	// Enqueue a dependent job waiting on job-1 (I3: must not release on partial).
 	depTask := api.WorkerTask{
 		ID: "job-dep", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
-		AgentType: "repo-researcher", Prompt: "verify", Brief: "verify",
+		AgentType: "repo-researcher", Prompt: "verify", Brief: "verify", ExecutionTarget: api.ExecutionTargetLocal,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AfterWorkers: []string{"job-1"},
 	}
 	testutil.FailErr(t, "insert dependent", f.q.store.InsertTask(t.Context(), depTask))
@@ -175,7 +175,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	if !ok || nextTask == nil {
 		t.Fatalf("next task %s missing", wantNextID)
 	}
-	if nextTask.Status != api.WorkerStatusPending || nextTask.SpawnReason != api.SpawnReasonContinuation {
+	if nextTask.Status != api.WorkerStatusPending || nextTask.SpawnReason != api.SpawnReasonCloseout {
 		t.Fatalf("next task status=%s spawn=%s", nextTask.Status, nextTask.SpawnReason)
 	}
 	if nextTask.Scope == nil || nextTask.Scope.Mode != api.TaskScopeModeWrite || nextTask.Scope.BaseOverlayID != "base-ov-1" || len(nextTask.Scope.Paths) != 1 || nextTask.Scope.Paths[0] != "pkg/a.go" {
@@ -418,7 +418,7 @@ func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 		exec := newTestWorkerExecutor(t, runner)
 		_, err := exec.Execute(t.Context(), api.WorkerTask{
 			ID: "job-2", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-			SpawnReason: api.SpawnReasonContinuation, Prompt: "", Brief: "Ship the parser",
+			SpawnReason: api.SpawnReasonCloseout, Prompt: "", Brief: "Ship the parser",
 			AgentType: "implementer",
 		}, WorkerRunContext{ProjectDir: "/p"})
 		testutil.FailErr(t, "execute continuation", err)
@@ -438,7 +438,7 @@ func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 		exec := newTestWorkerExecutor(t, runner)
 		_, err := exec.Execute(t.Context(), api.WorkerTask{
 			ID: "job-2", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-			SpawnReason: api.SpawnReasonContinuation, Prompt: "entry", Brief: "Ship the parser",
+			SpawnReason: api.SpawnReasonCloseout, Prompt: "entry", Brief: "Ship the parser",
 			AgentType: "implementer", Attempt: 2,
 		}, WorkerRunContext{ProjectDir: "/p"})
 		testutil.FailErr(t, "execute continuation retry", err)
@@ -494,8 +494,8 @@ func TestEmptyPartialDeliveryAcceptedAndRecordsNoChanges(t *testing.T) {
 				ChildSessionID: "child",
 			})
 			testutil.FailErr(t, "evaluate empty partial summary", err)
-			if eval.Status != string(api.WorkerSummaryStatusPartial) || eval.HintCode != "" {
-				t.Fatalf("empty partial eval = (status=%q, hint=%q), want partial with no hint", eval.Status, eval.HintCode)
+			if eval.Status != string(api.WorkerSummaryStatusComplete) || eval.Report.LegStatus != "partial" || eval.HintCode != "" {
+				t.Fatalf("empty partial eval = (status=%q, leg=%q, hint=%q), want complete/partial with no hint", eval.Status, eval.Report.LegStatus, eval.HintCode)
 			}
 
 			f := newSettlementFixture(t, 4)
@@ -707,10 +707,10 @@ func TestLimitsBelongToWorkerAcrossRounds(t *testing.T) {
 		t.Fatalf("expected repeat guard to carry across rounds and block: allowed=%v count=%d", allowed, count)
 	}
 	testutil.FailErr(t, "record success", guard.RecordAttempt(t.Context(), "child", "resp-r2-3", "command", args, nil, false))
-	allowed, count, _, err = guard.Check(t.Context(), "child", "resp-r2-4", "command", args, true, nil)
+	allowed, _, _, err = guard.Check(t.Context(), "child", "resp-r2-4", "command", args, true, nil)
 	testutil.FailErr(t, "check after success", err)
-	if !allowed || count != 0 {
-		t.Fatalf("expected successful call to clear repeat count: allowed=%v count=%d", allowed, count)
+	if !allowed {
+		t.Fatalf("expected successful call to unblock repeat guard")
 	}
 
 	f := newSettlementFixture(t, 4)

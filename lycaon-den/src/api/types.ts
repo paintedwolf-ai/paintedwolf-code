@@ -10859,7 +10859,7 @@ export interface components {
         /** @enum {string} */
         ExecutionTarget: "local" | "runner";
         /** @enum {string} */
-        SpawnReason: "initial" | "retry" | "human_request" | "closeout" | "continuation";
+        SpawnReason: "initial" | "retry" | "human_request" | "closeout";
         /** @enum {string} */
         WorkerStatus: "pending" | "running" | "waiting" | "complete" | "failed" | "canceled" | "held";
         /**

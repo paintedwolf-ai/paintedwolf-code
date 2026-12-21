@@ -123,11 +123,15 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if agentType == "" {
 		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing agent_type")}
 	}
-	isContinuation := task.SpawnReason == api.SpawnReasonContinuation
+	preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
+	if err != nil {
+		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
+	}
+	isContinuation := task.SpawnReason == api.SpawnReasonCloseout
 	var prompt string
 	if isContinuation {
 		facts := ParseContinuationEntryFacts(task.Prompt, task.Brief)
-		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, parentID, facts)
+		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID, facts)
 		if err != nil {
 			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)
 		}
@@ -140,10 +144,6 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		var touchPaths []string
 		if e.TouchPaths != nil {
 			touchPaths = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
-		}
-		preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
-		if err != nil {
-			return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 		}
 		builtPrompt, err := BuildWorkerPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
 		if err != nil {
@@ -386,7 +386,7 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 
 func normalizeWorkerInstructions(task *api.WorkerTask) error {
 	task.Prompt = strings.TrimSpace(task.Prompt)
-	if task.Prompt == "" && task.SpawnReason != api.SpawnReasonContinuation {
+	if task.Prompt == "" && task.SpawnReason != api.SpawnReasonCloseout {
 		return fmt.Errorf("worker prompt required")
 	}
 	task.Brief = strings.TrimSpace(task.Brief)
