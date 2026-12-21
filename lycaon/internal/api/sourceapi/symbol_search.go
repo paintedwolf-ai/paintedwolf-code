@@ -162,10 +162,6 @@ func (e *SymbolExecutor) settleFederatedProgress(ctx context.Context, legTimedOu
 	}
 }
 
-func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPlanLeg, filter search.SymbolFilter, target symbolProject, allocation search.SymbolAllocation) symbolProjectResult {
-	return e.searchProjectSlice(ctx, leg, filter, target, allocation, false)
-}
-
 func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.SymbolPlanLeg, filter search.SymbolFilter, target symbolProject, allocation search.SymbolAllocation, deferCompletedReset bool) symbolProjectResult {
 	p, err := e.registry.Get(ctx, target.id)
 	if err != nil {
