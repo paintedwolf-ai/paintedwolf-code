@@ -194,7 +194,7 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 	if cards != 1 || summaries != 1 {
 		t.Fatalf("tool cards = %d summaries = %d want 1 each", cards, summaries)
 	}
-	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, parent.ID, api.TranscriptPageQuery{Limit: 10})
 	testutil.FailErr(t, "GetTranscriptPage", err)
 	var projected *api.WorkerSummaryMeta
 	for _, msg := range page.Messages {
@@ -389,7 +389,7 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 	if !strings.Contains(summaryRow.Content, "<task ") {
 		t.Fatalf("summary row content = %q want the completion envelope as the model-facing body", summaryRow.Content)
 	}
-	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, parent.ID, api.TranscriptPageQuery{Limit: 10})
 	testutil.FailErr(t, "GetTranscriptPage", err)
 	var projectedTask, projectedDecision *api.Message
 	for i := range page.Messages {

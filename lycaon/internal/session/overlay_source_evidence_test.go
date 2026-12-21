@@ -431,7 +431,7 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 			if len(afterRetry) != 3 || afterRetry[1].ID != projected[1].ID || afterRetry[2].ID != projected[2].ID {
 				t.Fatalf("retry duplicated repaired tool or summary row: before=%+v after=%+v", projected, afterRetry)
 			}
-			page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+			page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, parent.ID, api.TranscriptPageQuery{Limit: 10})
 			testutil.FailErr(t, "read transcript page", err)
 			var cardSummary *api.WorkerSummaryMeta
 			for _, msg := range page.Messages {

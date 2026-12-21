@@ -129,7 +129,7 @@ func TestImplementModeWorkerSummaryUsesCompletionEnvelope(t *testing.T) {
 	if strings.Contains(toolEnvelope, jobID) || !strings.Contains(toolEnvelope, `state="complete"`) {
 		t.Fatalf("tool envelope = %q", toolEnvelope)
 	}
-	page, err := mgr.Transcript.GetTranscriptPage(ctx, sess.ID, "", 10, false)
+	page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, sess.ID, wire.TranscriptPageQuery{Limit: 10})
 	testutil.FailErr(t, "GetTranscriptPage", err)
 	var projectedSummary *wire.WorkerSummaryMeta
 	for _, msg := range page.Messages {
@@ -195,7 +195,7 @@ func TestAppendWorkerSummaryFinalizesEnqueuedTaskTool(t *testing.T) {
 	if strings.Contains(envelope, "job-9") || !strings.Contains(envelope, `state="complete"`) {
 		t.Fatalf("worker_summary.envelope = %q want a complete envelope without the job", envelope)
 	}
-	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, parent.ID, wire.TranscriptPageQuery{Limit: 10})
 	testutil.FailErr(t, "GetTranscriptPage", err)
 	var projected *wire.WorkerSummaryMeta
 	for _, msg := range page.Messages {

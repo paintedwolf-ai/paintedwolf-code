@@ -99,7 +99,7 @@ func TestAppendWorkerSummarySQLStoreToolEnvelope(t *testing.T) {
 	if !strings.Contains(msgs[2].WorkerSummary.Envelope, `<task`) {
 		t.Fatalf("tool envelope = %v", msgs[2].WorkerSummary)
 	}
-	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, parent.ID, api.TranscriptPageQuery{Limit: 10})
 	testutil.FailErr(t, "GetTranscriptPage", err)
 	var projected *api.WorkerSummaryMeta
 	for _, msg := range page.Messages {
