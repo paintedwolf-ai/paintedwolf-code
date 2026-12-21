@@ -455,8 +455,16 @@ while True: time.sleep(.1)
         scripts = self.root / "scripts"
         (scripts / "harness").mkdir(parents=True)
         (scripts / "e2e").mkdir()
-        for name in ("den-harness.sh", "harness/lib.sh"):
+        from verification_tests.support import stage_fixture_gitengine
+        for name in ("den-harness.sh", "harness/lib.sh", "gitengine-fetch.sh", "sha256.sh"):
             shutil.copy2(SCRIPT.parent / name, scripts / name)
+        stage_fixture_gitengine(self.root)
+        node_bin = self.root / "lycaon-den" / "node_modules" / ".bin"
+        node_bin.mkdir(parents=True)
+        for name in ("vite", "playwright"):
+            tool = node_bin / name
+            tool.write_text(f"#!/bin/sh\necho '{name} 1.0.0'\n")
+            tool.chmod(0o700)
         (scripts / "e2e/env.sh").write_text(":\n")
         with (scripts / "harness/lib.sh").open("a") as lib:
             lib.write('\n_harness_seed_project() { :; }\nharness_banner() { :; }\n')
