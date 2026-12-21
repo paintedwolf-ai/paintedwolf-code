@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -114,11 +114,7 @@ func Load(t *testing.T) Fixture {
 
 func fixtureRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "testdata", "coordinator", fixtureDirName)
+	return filepath.Join(testpath.ModuleRoot(), "testdata", "coordinator", fixtureDirName)
 }
 
 func loadProgress(t *testing.T, root, name string) progress.Snapshot {
