@@ -635,7 +635,7 @@ function providerRetryNote(
   const count = retry.maxAttempts && retry.maxAttempts > 0
     ? `${retry.attempt}/${retry.maxAttempts}`
     : `${retry.attempt}`;
-  if (retry.reason === LLM_RETRY_REASON.HOLD || retry.reason === LLM_RETRY_REASON.COOLDOWN) {
+  if (retry.reason === LLM_RETRY_REASON.COOLDOWN) {
     return THINKING_BUSY_VERB;
   }
   if (retry.reason === LLM_RETRY_REASON.SILENT) {
