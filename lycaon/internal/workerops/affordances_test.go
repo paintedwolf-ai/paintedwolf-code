@@ -470,7 +470,11 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 		})
 	}
 
-	// Withdraw/close the worker: SessionAffordances omits closed workers from ObservedRounds.
+	// Settle the waiting round and close the worker: SessionAffordances omits closed workers from ObservedRounds.
+	_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+		SettledAt: db.NullString(now()), JobID: "job-wait",
+	})
+	testutil.FailErr(t, "settle job-wait", err)
 	_, err = f.records.Close(ctx, f.coord, op("close-surveyor"), f.workerID, "withdrawn")
 	testutil.FailErr(t, "close surveyor", err)
 	aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{})
