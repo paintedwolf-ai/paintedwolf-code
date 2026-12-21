@@ -388,12 +388,12 @@ func (b *serveBuilder) wireMCP() error {
 		return err
 	} else {
 		var capturePrimer captureprojection.ManagedSecretPrimer
-		if b.security.Capabilities != nil {
-			capturePrimer = b.security.Capabilities.RememberProjectValues
+		if capabilities := b.security.Capabilities(); capabilities != nil {
+			capturePrimer = capabilities.RememberProjectValues
 		}
 		captureProjector := captureprojection.New(matcher, capturePrimer)
-		if b.security.Capabilities != nil {
-			captureProjector.SetManagedSecretGeneration(b.security.Capabilities.ScreeningGeneration)
+		if capabilities := b.security.Capabilities(); capabilities != nil {
+			captureProjector.SetManagedSecretGeneration(capabilities.ScreeningGeneration)
 		}
 		if b.interactions.Processes != nil {
 			b.interactions.Processes.Output.SetCaptureProjector(captureProjector)
@@ -432,7 +432,7 @@ func (b *serveBuilder) wireMCP() error {
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
 		if b.providers.Service != nil && b.providers.Service.Registry != nil {
 			screen := llm.NewModelSecretScreen(matcher, b.security.Ask(b.execution.Host.Executor.Secrets, b.execution.Host.Authority.ApprovalsDisabled))
-			if b.security.Capabilities != nil {
+			if capabilities := b.security.Capabilities(); capabilities != nil {
 				screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
 					return b.security.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
 						ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
@@ -442,7 +442,7 @@ func (b *serveBuilder) wireMCP() error {
 					return b.security.ModelScreeningValuesIfCurrent(ctx, projectID, rootSessionID)
 				})
 				screen.SetManagedSecretAdopter(func(ctx context.Context, req llm.ManagedSecretAdoptRequest) (string, error) {
-					put, putErr := b.security.Capabilities.Put(ctx, secretcap.PutRequest{
+					put, putErr := capabilities.Put(ctx, secretcap.PutRequest{
 						ProjectID: req.ProjectID, ChatSessionID: req.RootSessionID, SessionID: req.SessionID,
 						OperationID: req.OperationID, Name: req.Name, Purpose: req.Purpose,
 						Scope: secretcap.ScopeChat, Origin: secretcap.OriginDetected, Value: req.Value,

@@ -2,9 +2,13 @@ package security
 
 import (
 	"bytes"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -53,7 +57,76 @@ func TestCapabilityBootstrapRegistersScreenedDurableSecretsOnce(t *testing.T) {
 	}
 	service := authority.service
 	testutil.FailErr(t, "repeat capability bootstrap", runtime.BuildCapabilities(registry, authority))
-	if authority.calls != 1 || runtime.Capabilities != service {
+	if authority.calls != 1 || runtime.Capabilities() != service {
 		t.Fatal("repeat bootstrap replaced the live secret resolver")
+	}
+}
+
+func TestBuildCapabilitiesIsRaceFreeWithConcurrentLogScreening(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	database := testdbfixture.Open(t, "capabilities-race.db")
+	testdbseed.InsertSession(t, database, "root-1", testdbseed.DefaultProjectID)
+	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x42}, 32))
+	testutil.FailErr(t, "create secret fingerprinter", err)
+	runtime := New(t.Context(), database, nil, nil, nil)
+	runtime.Fingerprinter = fp
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build matcher", err)
+	matcher.SetFingerprinter(fp)
+	runtime.InstallEvidence(t.Context(), matcher, fp)
+	t.Cleanup(runtime.ReleaseRedactors)
+
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	stopWorker := func() { stopOnce.Do(func() { close(stop) }) }
+	started := make(chan struct{})
+	var startedOnce sync.Once
+	var reads atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			_ = observability.RedactCaptureText("diagnostic line")
+			reads.Add(1)
+			startedOnce.Do(func() { close(started) })
+			select {
+			case <-stop:
+				return
+			default:
+			}
+		}
+	}()
+	defer func() {
+		stopWorker()
+		wg.Wait()
+	}()
+	<-started
+	registry, authority := tools.NewDefaultRegistry(), &capabilityAuthority{}
+	testutil.FailErr(t, "bootstrap secret capabilities", runtime.BuildCapabilities(registry, authority))
+	afterPublish := reads.Load()
+	testutil.WaitFor(t, "post-publication screening read", func() bool {
+		return reads.Load() > afterPublish
+	})
+	stopWorker()
+	wg.Wait()
+	capabilities := runtime.Capabilities()
+	if capabilities == nil {
+		t.Fatal("expected capabilities service to be published")
+	}
+	const raw = "orchard-concurrent-screen-synthetic-7a2e"
+	_, err = capabilities.Put(t.Context(), secretcap.PutRequest{
+		ProjectID:   testdbseed.DefaultProjectID,
+		OperationID: "post-publish-screen",
+		Name:        "Post-publish token",
+		Purpose:     "verify screening after publication",
+		Scope:       secretcap.ScopeProject,
+		Origin:      secretcap.OriginFileMarked,
+		PersonID:    testdbseed.OwnerID(t, database),
+		Value:       raw,
+	})
+	testutil.FailErr(t, "store controlled managed secret", err)
+	if redacted := observability.RedactCaptureText("diagnostic token=" + raw); strings.Contains(redacted, raw) {
+		t.Fatalf("published capabilities did not screen controlled value: %q", redacted)
 	}
 }
