@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -48,7 +49,7 @@ func makeRecordPin(relation, identity string, rowBytes []byte) toolcontract.Sour
 }
 
 func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
-	f := programtest.NewFixture(t)
+	f := programtest.New(t, programtest.Options{})
 	ctx := t.Context()
 	sessions := store.NewSQL(f.Database)
 	sessions.SetDataDir(t.TempDir())
@@ -164,17 +165,14 @@ func TestSevenCitationRejectionsRenderUncreditedReason(t *testing.T) {
 	}
 
 	// Verify all 7 policies declare the 4 scenarios in the stock pack.
-	fsys, err := configlayout.DefaultPackFS()
-	testutil.FailErr(t, "load pack fs", err)
-	rules, err := oar.LoadRulesFromFS(fsys)
+	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
+	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
+	testutil.FailErr(t, "oar loader", err)
+	rules, err := loader.LoadEffectivePolicy()
 	testutil.FailErr(t, "load oar rules", err)
-	byID := map[string]oar.Rule{}
-	for _, r := range rules {
-		byID[r.ID] = r
-	}
 
 	for _, code := range codes {
-		rule, ok := byID[code]
+		rule, ok := rules.Get(code)
 		if !ok {
 			t.Fatalf("missing policy rule %s", code)
 		}
@@ -187,25 +185,25 @@ func TestSevenCitationRejectionsRenderUncreditedReason(t *testing.T) {
 			if !scenarioIDs[wantScenario] {
 				t.Errorf("policy %s missing scenario %s", code, wantScenario)
 			}
-			body := formatter.Format(code, map[string]any{
+			body, ok := formatter.Format(code, map[string]any{
 				"offender_count":             1,
 				"offenders_omitted":          0,
 				"offenders_sample":           "recall#1",
 				"review_ungrounded_sample":   []string{"recall#1"},
 				"citation_uncredited_reason": r.value,
 			})
-			if !strings.Contains(body, r.want) {
-				t.Errorf("policy %s reason=%s rendered without %q: %s", code, r.value, r.want, body)
+			if !ok || !strings.Contains(body, r.want) {
+				t.Errorf("policy %s reason=%s rendered without %q: ok=%v body=%s", code, r.value, r.want, ok, body)
 			}
 		}
-		emptyBody := formatter.Format(code, map[string]any{
+		emptyBody, ok := formatter.Format(code, map[string]any{
 			"offender_count":           1,
 			"offenders_omitted":        0,
 			"offenders_sample":         "recall#1",
 			"review_ungrounded_sample": []string{"recall#1"},
 		})
-		if strings.Contains(emptyBody, "without earning evidence credit") {
-			t.Errorf("policy %s leaked uncredited reason when empty: %s", code, emptyBody)
+		if !ok || strings.Contains(emptyBody, "without earning evidence credit") {
+			t.Errorf("policy %s leaked uncredited reason when empty: ok=%v body=%s", code, ok, emptyBody)
 		}
 	}
 }
@@ -243,10 +241,10 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 	testutil.FailErr(t, "write parity file", os.WriteFile(filepath.Join(f.Dir, "rows.txt"), []byte(row1+row2), 0o600))
 
 	readers := &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([][]any, error) {
-			return [][]any{
-				{"sess-1", "m1", int64(1), "assistant", "first recall line", int64(1), "2026-12-20T00:00:00Z"},
-				{"sess-1", "M2", int64(2), "assistant", "second recall line", int64(2), "2026-12-20T00:01:00Z"},
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first recall line"},
+				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second recall line"},
 			}, nil
 		},
 	}

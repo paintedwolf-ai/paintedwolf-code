@@ -108,7 +108,7 @@ func TestUnreadReportFencePrecedesArtifactEmbed(t *testing.T) {
 	if len(read.Unread) == 0 {
 		t.Fatal("fixture must contain an unread report member")
 	}
-	observed, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: "session"}, nil, "coordinator_security_synthesis", read, true)
+	observed, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: "session"}, nil, "coordinator_security_synthesis", read, true, "")
 	testutil.FailErr(t, "observe unread fence with embed", err)
 	if observed.facts.Rejection.RejectObservation != guidance.ReportDocumentObservation(guidance.ReportFenceUnreadableCode) {
 		t.Fatalf("unread fence was masked by embed: %s", observed.facts.Rejection.RejectObservation)
