@@ -169,7 +169,6 @@ func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName
 	return nil
 }
 
-<<<<<<<
 func (e *engine) EvaluateNativeOperation(ctx context.Context, sess *api.Session, bound toolcontract.BoundOperation, args map[string]any) error {
 	if e == nil || sess == nil || e.deps.Rules == nil {
 		return nil
@@ -194,7 +193,8 @@ func (e *engine) EvaluateNativeOperation(ctx context.Context, sess *api.Session,
 		return e.rejectRuleOutcome(ctx, sess, evalCtx.ToolName, args, evalCtx, *outcome)
 	}
 	return nil
-=======
+}
+
 func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool {
 	if e == nil || sess == nil {
 		return false
@@ -229,7 +229,6 @@ func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, p
 		return false
 	}
 	return e.IsOperationVisible(ctx, sess, "write")
->>>>>>>
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.
