@@ -33,7 +33,7 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 						if !ok || sel.Sel.Name != "RequestAssembly" {
 							continue
 						}
-						if isZeroRequestFrameState(pkg.TypesInfo, assign.Rhs[i], pkgPath) {
+						if isZeroRequestFrameState(pkg.Info, assign.Rhs[i], pkgPath) {
 							r.ReportAt(assign.Pos(), "RequestAssembly overwritten with zero requestframe.State; call RequestAssembly.ClearProjection() to preserve Role")
 						}
 					}
@@ -65,8 +65,8 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 					if !ok || (bin.Op != token.EQL && bin.Op != token.NEQ) {
 						return true
 					}
-					if isConstRef(pkg.TypesInfo, bin.X, pkgPath, "ContinuationSourceReference") ||
-						isConstRef(pkg.TypesInfo, bin.Y, pkgPath, "ContinuationSourceReference") {
+					if isConstRef(pkg.Info, bin.X, pkgPath, "ContinuationSourceReference") ||
+						isConstRef(pkg.Info, bin.Y, pkgPath, "ContinuationSourceReference") {
 						if !r.Exempt(f.Rel) {
 							r.ReportAt(bin.Pos(), "direct comparison against ContinuationSourceReference; use ContinuationSource.IsPendingReference()")
 						}
