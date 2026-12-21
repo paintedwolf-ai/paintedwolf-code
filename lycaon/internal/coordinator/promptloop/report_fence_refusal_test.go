@@ -137,10 +137,10 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	readMatch := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed [recall#1].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
 	obsMatch, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: sessID}, nil, "implement_investigate", readMatch, false, authReach)
 	testutil.FailErr(t, "observe closeout with recall#1", err)
-	if obsMatch.facts == nil || obsMatch.facts.Rejection.RejectData == nil {
+	if obsMatch.facts == nil || obsMatch.facts.RejectData == nil {
 		t.Fatalf("missing reject data: %+v", obsMatch.facts)
 	}
-	data := obsMatch.facts.Rejection.RejectData[guidance.InvestHandleNotObservedCode]
+	data := obsMatch.facts.RejectData[guidance.InvestHandleNotObservedCode]
 	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != directQuery {
 		t.Fatalf("associated reject data = %+v, want aggregated + directQuery", data)
 	}
@@ -149,7 +149,7 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	readUnrelated := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed [read#9].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
 	obsUnrelated, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: sessID}, nil, "implement_investigate", readUnrelated, false, authReach)
 	testutil.FailErr(t, "observe closeout with read#9", err)
-	unrelatedData := obsUnrelated.facts.Rejection.RejectData[guidance.InvestHandleNotObservedCode]
+	unrelatedData := obsUnrelated.facts.RejectData[guidance.InvestHandleNotObservedCode]
 	if _, hasReason := unrelatedData["citation_uncredited_reason"]; hasReason {
 		t.Fatalf("unrelated read#9 should omit citation_uncredited_reason: %+v", unrelatedData)
 	}
