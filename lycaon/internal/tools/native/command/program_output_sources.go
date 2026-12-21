@@ -150,7 +150,7 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 				commitRecordDelivery(ctx, r.Recorder, r.sessionResources(run.tc.Identity.SessionID), run, observer, programID, ref, responseID, lines, creditedRecords)
 				continue
 			}
-			r.commitSourceDelivery(ctx, run, observer, programID, ref, responseID, lines)
+			commitSourceDelivery(ctx, r.Recorder, r.sessionResources(run.tc.Identity.SessionID), run, observer, programID, ref, responseID, lines)
 		}
 		_ = proj.Close()
 	}
@@ -230,7 +230,7 @@ func groupNumberedDeliveries(mappings []toolcontract.StreamSourceMapping) [][]to
 }
 
 // commitSourceDelivery records one delivered window as one observation.
-func (r *ProgramRuntime) commitSourceDelivery(ctx context.Context, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine) {
+func commitSourceDelivery(ctx context.Context, recorder *invocation.SQLRecorder, admission invocation.ProgramFeedbackAdmission, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine) {
 	first, last := lines[0].Mapping, lines[len(lines)-1].Mapping
 	var deliveredBytes int
 	for _, line := range lines {
@@ -261,7 +261,7 @@ func (r *ProgramRuntime) commitSourceDelivery(ctx context.Context, run *programR
 			delivery.NumberedLines = append(delivery.NumberedLines, line.Mapping)
 		}
 	}
-	settlement, commitErr := r.Recorder.CommitProgramSourceDelivery(ctx, delivery, observer, r.sessionResources(run.tc.Identity.SessionID))
+	settlement, commitErr := recorder.CommitProgramSourceDelivery(ctx, delivery, observer, admission)
 	if commitErr == nil {
 		tagDelivery(run, settlement.SourceOwnerReference, relPath, obs)
 		recordDeliveredRead(run, first.Source, obs)
