@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import email.utils
+import errno
 import hashlib
 import http.client
 from pathlib import Path
@@ -17,17 +18,47 @@ import urllib.parse
 import urllib.request
 
 RETRYABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
-_NON_RETRYABLE_OS_ERRORS = (ssl.SSLError, FileNotFoundError, PermissionError, IsADirectoryError)
+_CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+_RETRYABLE_ERRNOS = frozenset(
+    code
+    for name in (
+        "ECONNRESET",
+        "ECONNABORTED",
+        "EPIPE",
+        "ETIMEDOUT",
+        "ENETUNREACH",
+        "EHOSTUNREACH",
+        "ECONNREFUSED",
+        "EAGAIN",
+        "EWOULDBLOCK",
+    )
+    if (code := getattr(errno, name, None)) is not None
+)
 _RETRYABLE_DIRECT_ERRORS = (
     http.client.IncompleteRead,
     http.client.RemoteDisconnected,
     http.client.BadStatusLine,
     ConnectionResetError,
     ConnectionAbortedError,
+    ConnectionRefusedError,
     BrokenPipeError,
     TimeoutError,
     socket.timeout,
 )
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    port = parsed.port
+    if port is None:
+        port = 443 if scheme == "https" else (80 if scheme == "http" else None)
+    return scheme, host, port
+
+
+def _has_credential_headers(headers: dict[str, str] | None) -> bool:
+    return bool(headers) and any(key.lower() in _CREDENTIAL_HEADERS for key in headers)
 
 
 class _PolicyRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -43,7 +74,15 @@ class _PolicyRedirectHandler(urllib.request.HTTPRedirectHandler):
             parsed = urllib.parse.urlsplit(newurl)
             if parsed.scheme != "https" or not parsed.hostname:
                 raise ValueError("download redirect requires HTTPS")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and _origin(req.full_url) != _origin(newurl):
+            for header in list(redirected.headers):
+                if header.lower() in _CREDENTIAL_HEADERS:
+                    del redirected.headers[header]
+            for header in list(redirected.unredirected_hdrs):
+                if header.lower() in _CREDENTIAL_HEADERS:
+                    del redirected.unredirected_hdrs[header]
+        return redirected
 
 
 def _validate_url(url: str, *, https_only: bool) -> None:
@@ -53,7 +92,7 @@ def _validate_url(url: str, *, https_only: bool) -> None:
             raise ValueError("download requires an HTTPS URL")
 
 
-def _retry_after_seconds(headers) -> float | None:
+def _retry_after_seconds(headers, *, now=None) -> float | None:
     if headers is None:
         return None
     raw = headers.get("Retry-After")
@@ -70,49 +109,64 @@ def _retry_after_seconds(headers) -> float | None:
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=dt.timezone.utc)
-    return max(0.0, (when - dt.datetime.now(dt.timezone.utc)).total_seconds())
+    current = now() if now is not None else dt.datetime.now(dt.timezone.utc)
+    return max(0.0, (when - current).total_seconds())
 
 
 def _is_retryable(error: BaseException) -> bool:
     if isinstance(error, urllib.error.HTTPError):
         return error.code in RETRYABLE_HTTP_STATUS
     if isinstance(error, urllib.error.URLError):
-        reason = error.reason
-        if isinstance(reason, _NON_RETRYABLE_OS_ERRORS):
-            return False
-        return isinstance(reason, (_RETRYABLE_DIRECT_ERRORS, ConnectionError, socket.gaierror, OSError))
-    if isinstance(error, _NON_RETRYABLE_OS_ERRORS):
+        return isinstance(error.reason, BaseException) and _is_retryable(error.reason)
+    if isinstance(error, ssl.SSLError):
         return False
-    return isinstance(error, _RETRYABLE_DIRECT_ERRORS)
+    if isinstance(error, socket.gaierror):
+        return error.errno == socket.EAI_AGAIN
+    if isinstance(error, _RETRYABLE_DIRECT_ERRORS):
+        return True
+    if isinstance(error, OSError):
+        return error.errno in _RETRYABLE_ERRNOS
+    return False
+
+
+def _set_response_timeout(response, timeout: float) -> None:
+    fp = getattr(response, "fp", None)
+    raw = getattr(fp, "raw", None)
+    sock = getattr(raw, "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        sock.settimeout(timeout)
 
 
 def _open_response(url: str, *, headers, no_redirect: bool, https_only: bool, timeout: float, opener):
     target = urllib.request.Request(url, headers=headers) if headers else url
     if opener is not None:
         return opener.open(target, timeout=timeout)
-    if no_redirect or https_only:
+    if no_redirect or https_only or _has_credential_headers(headers):
         handler = _PolicyRedirectHandler(no_redirect=no_redirect, https_only=https_only)
         return urllib.request.build_opener(handler).open(target, timeout=timeout)
     return urllib.request.urlopen(target, timeout=timeout)
 
 
-def _read_body(response, write_chunk, *, max_bytes: int | None, chunk_size: int, deadline: float, monotonic) -> tuple[int, str]:
+def _read_body(
+    response,
+    write_chunk,
+    *,
+    max_bytes: int | None,
+    chunk_size: int,
+    socket_timeout: float,
+    deadline: float,
+    monotonic,
+) -> tuple[int, str]:
     digest = hashlib.sha256()
     total = 0
     while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("download exceeded total timeout")
+        _set_response_timeout(response, min(socket_timeout, remaining))
+        chunk = response.read(chunk_size)
         if monotonic() > deadline:
             raise TimeoutError("download exceeded total timeout")
-        try:
-            chunk = response.read(chunk_size)
-        except TypeError:
-            chunk = response.read()
-            if chunk:
-                total += len(chunk)
-                if max_bytes is not None and total > max_bytes:
-                    raise ValueError("download exceeds its size bound")
-                digest.update(chunk)
-                write_chunk(chunk)
-            break
         if not chunk:
             break
         total += len(chunk)
@@ -141,6 +195,7 @@ def _run_with_retries(
     opener=None,
     sleep=time.sleep,
     monotonic=time.monotonic,
+    now=None,
     jitter=None,
     on_response=None,
 ):
@@ -173,7 +228,7 @@ def _run_with_retries(
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise
-            retry_after = _retry_after_seconds(error.headers) if isinstance(error, urllib.error.HTTPError) else None
+            retry_after = _retry_after_seconds(error.headers, now=now) if isinstance(error, urllib.error.HTTPError) else None
             if retry_after is not None:
                 if retry_after > remaining:
                     raise
@@ -205,6 +260,7 @@ def download_file(
     opener=None,
     sleep=time.sleep,
     monotonic=time.monotonic,
+    now=None,
     jitter=None,
     on_response=None,
 ) -> Path:
@@ -222,6 +278,7 @@ def download_file(
                     output.write,
                     max_bytes=max_bytes,
                     chunk_size=chunk_size,
+                    socket_timeout=socket_timeout,
                     deadline=deadline,
                     monotonic=monotonic,
                 )
@@ -247,6 +304,7 @@ def download_file(
         opener=opener,
         sleep=sleep,
         monotonic=monotonic,
+        now=now,
         jitter=jitter,
         on_response=on_response,
     )
@@ -269,6 +327,7 @@ def fetch_bytes(
     opener=None,
     sleep=time.sleep,
     monotonic=time.monotonic,
+    now=None,
     jitter=None,
     on_response=None,
 ) -> bytes:
@@ -281,6 +340,7 @@ def fetch_bytes(
             chunks.append,
             max_bytes=max_bytes,
             chunk_size=chunk_size,
+            socket_timeout=socket_timeout,
             deadline=deadline,
             monotonic=monotonic,
         )
@@ -302,6 +362,7 @@ def fetch_bytes(
         opener=opener,
         sleep=sleep,
         monotonic=monotonic,
+        now=now,
         jitter=jitter,
         on_response=on_response,
     )
@@ -323,6 +384,7 @@ def stream_digest(
     opener=None,
     sleep=time.sleep,
     monotonic=time.monotonic,
+    now=None,
     jitter=None,
     on_response=None,
 ) -> tuple[int, str]:
@@ -332,6 +394,7 @@ def stream_digest(
             lambda _chunk: None,
             max_bytes=max_bytes,
             chunk_size=chunk_size,
+            socket_timeout=socket_timeout,
             deadline=deadline,
             monotonic=monotonic,
         )
@@ -350,6 +413,7 @@ def stream_digest(
         opener=opener,
         sleep=sleep,
         monotonic=monotonic,
+        now=now,
         jitter=jitter,
         on_response=on_response,
     )
