@@ -125,9 +125,20 @@ func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 			}
 			continue
 		}
-		if len(pending) == 0 {
+		if len(pending) == 0 && len(entries) == 0 {
 			if e, ok, err := s.readSummaryHit(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages); ok || err != nil {
-				if err := record(f, acquired{e, err}); err != nil {
+				if err != nil {
+					if err := record(f, acquired{e, err}); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := s.includeFile(ctx, v, e); err != nil {
+					s.cache.unpin(e)
+					if errors.Is(err, ErrLimit) {
+						v.omissions = append(v.omissions, omission{f, "resource_limit"})
+						continue
+					}
 					return err
 				}
 				continue
@@ -147,9 +158,6 @@ func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 		}
 	}
 	for i, e := range entries {
-		if err := s.checkpoint(ctx, i); err != nil {
-			return err
-		}
 		entries[i] = nil
 		if err := s.includeFile(ctx, v, e); err != nil {
 			s.cache.unpin(e)
