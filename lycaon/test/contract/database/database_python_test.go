@@ -80,7 +80,7 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 	effects, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	profile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
-	defer f.Boundary.SetProfileSource(nil)
+	defer f.ResetProfile()
 	offered := []string{"command", "python"}
 	plan := toolsurface.Compile(offered, nil)
 	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})

@@ -187,7 +187,7 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *databaseFixture, hom
 	// in this empty view before staging the independent write journey.
 	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), ReadGlobs: []string{".", "{self}/**", "{job}/**", "source.go"}}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
-	defer f.Boundary.SetProfileSource(nil)
+	defer f.ResetProfile()
 	out := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT path FROM files WHERE lang='go'"`)
 	if out.Status != 0 || out.CompletedEffects != 0 || out.Stdout != "source.go\n" {
 		t.Fatalf("templated read scope: %+v", out)
@@ -445,7 +445,7 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 	if err := beforeMove.Guard(ctx, []string{peerEntry.Key}, func() error { t.Fatal("revived peer"); return nil }); err == nil {
 		t.Fatal("old frame regained a lost checkout")
 	}
-	f.Boundary.SetProfileSource(nil)
+	f.ResetProfile()
 }
 
 type databaseReviewJourney struct {

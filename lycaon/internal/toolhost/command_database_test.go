@@ -254,12 +254,12 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
 	defer f.Boundary.SetProfileSource(nil)
 
-	reg := &dynamicDatabaseRegistry{fn: func(ctx context.Context) (workspace.Inventory, error) {
-		rootScope, err := f.Boundary.CompileReadScope(ctx, f.Dir, "fixture")
+	reg := &dynamicDatabaseRegistry{fn: func(_ context.Context) (workspace.Inventory, error) {
+		rootScope, err := f.Boundary.CompileReadScope(context.Background(), f.Dir, "fixture")
 		if err != nil {
 			return workspace.Inventory{}, err
 		}
-		peerScope, err := f.Boundary.CompileReadScope(ctx, peer, "fixture")
+		peerScope, err := f.Boundary.CompileReadScope(context.Background(), peer, "fixture")
 		if err != nil {
 			return workspace.Inventory{}, err
 		}

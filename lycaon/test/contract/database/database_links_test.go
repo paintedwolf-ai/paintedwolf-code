@@ -128,7 +128,8 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 					} else {
 						testutil.FailErr(t, "settlement", json.Unmarshal([]byte(raw), &out))
 						t.Logf("%s status=%d stop=%s children=%d", probe.name, out.Status, out.StopCode, out.ExecutedChildren)
-						if out.Status == 0 || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 || out.StopCode != "COMMAND_OPERAND_INVALID" && out.StopCode != "SURVEY_PATH_ESCAPE" {
+						allowedStop := out.StopCode == "COMMAND_OPERAND_INVALID" || out.StopCode == "SURVEY_PATH_ESCAPE" || (probe.name == "write" && out.StopCode == "SANDBOX_APPROVAL_UNAVAILABLE")
+						if out.Status == 0 || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 || !allowedStop {
 							t.Errorf("%s unexpected outcome status=%d stop=%s", probe.name, out.Status, out.StopCode)
 						}
 					}

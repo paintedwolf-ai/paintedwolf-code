@@ -9,7 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -35,20 +37,32 @@ func (r *databaseRegistry) WithInventory(_ context.Context, fn func(workspace.In
 // for black-box database integration contracts.
 type databaseFixture struct {
 	*toolfixture.ProgramFixture
-	Boundary   *sandbox.Boundary
-	Database   *db.Store
-	Recorder   *invocation.SQLRecorder
-	Session    string
-	Dir        string
-	ScratchDir string
-	OutputDir  string
-	Configure  func(*tools.ToolContext)
-	calls      int
+	Boundary       *sandbox.Boundary
+	Database       *db.Store
+	Recorder       *invocation.SQLRecorder
+	Session        string
+	Dir            string
+	ScratchDir     string
+	OutputDir      string
+	Configure      func(*tools.ToolContext)
+	defaultProfile sandbox.ToolProfile
+	calls          int
 }
 
 func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFixture {
 	t.Helper()
 	pf := toolfixture.NewProgramFixture(t)
+	for _, name := range toolsEnabled {
+		if name == "http_request" {
+			testutil.FailErr(t, "register HTTP owner", pf.Host.RegisterHTTP(httpaction.Deps{Boundary: pf.Host.Boundary}))
+			testutil.FailErr(t, "recompose contract command services", pf.Host.Commands.SetProgramServices(toolhost.ProgramServices{
+				Recorder: pf.Seed.Recorder, Blobs: pf.Seed.Runtime.Blobs, Projector: pf.Seed.Runtime.Projector,
+				Progress: pf.Seed.Runtime.Progress, Sessions: pf.Seed.Runtime.Sessions,
+				Provenance: pf.Seed.Runtime.Provenance, SourceObserver: pf.Seed.Runtime.SourceObserver,
+				Clock: programtest.NewManualClock(),
+			}))
+		}
+	}
 	classes, err := toolcontract.NewCommandEffects(
 		toolcontract.CommandReadOnly,
 		toolcontract.CommandMutation,
@@ -73,11 +87,7 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFi
 		WaitConditions: []string{"process_done"},
 		CommandEffects: classes,
 	}
-	pf.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-		return []sandbox.ToolProfile{profile}
-	})
-	pf.Host.Executor.Metadata.SetPolicy(toolprofiles.NewProfilePolicyEngine(pf.Host.Boundary))
-	return &databaseFixture{
+	f := &databaseFixture{
 		ProgramFixture: pf,
 		Boundary:       pf.Host.Boundary,
 		Database:       pf.Seed.Database,
@@ -86,7 +96,18 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFi
 		Dir:            pf.Seed.Dir,
 		ScratchDir:     pf.Seed.ScratchDir,
 		OutputDir:      pf.Seed.OutputDir,
+		defaultProfile: profile,
 	}
+	f.ResetProfile()
+	pf.Host.Executor.Metadata.SetPolicy(toolprofiles.NewProfilePolicyEngine(pf.Host.Boundary))
+	return f
+}
+
+func (f *databaseFixture) ResetProfile() {
+	profile := f.defaultProfile
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{profile}
+	})
 }
 
 func (f *databaseFixture) Call(t testing.TB, ctx context.Context, source string) (string, error) {
