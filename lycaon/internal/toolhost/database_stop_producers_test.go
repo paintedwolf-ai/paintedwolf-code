@@ -766,6 +766,14 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT 1'`); got.Status != 0 || cpMgr.cards.Load() != beforeOrdinary {
 		t.Fatalf("ordinary read prompted or failed: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
 	}
+	// Unreachable demand after .quit or past MaxStatements produces zero checkpoint cards through the real command route.
+	if got := callComposedProgram(t, f, "sqlite3 \"$db/records.db\" '.quit\nSELECT COUNT(*) FROM review_runs'"); got.Status != 0 || cpMgr.cards.Load() != beforeOrdinary {
+		t.Fatalf("unreachable after .quit prompted or failed: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
+	}
+	overLimitSQL := strings.Repeat("SELECT 1;", shell.MaxStatements) + "SELECT COUNT(*) FROM review_runs;"
+	if got := callComposedProgram(t, f, fmt.Sprintf("sqlite3 \"$db/records.db\" '%s'", overLimitSQL)); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
+		t.Fatalf("statement 129 ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
+	}
 
 	// Sequential SQL statements in one command call combine demand into ONE card (denied, then approved).
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {

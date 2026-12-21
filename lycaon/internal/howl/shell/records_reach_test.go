@@ -780,3 +780,102 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 		t.Fatalf("sequential approved: status=%d err=%v out=%q calls=%v", res.Status, err, out.String(), seqApproved)
 	}
 }
+
+// TestRecordsAskPreflightBoundedToExecutableScript verifies that records ask
+// preflight honors .quit, MaxStatements, and stdin byte budgets so unreachable
+// or over-budget statements never trigger approval prompts or reader access,
+// contrasting reachable statements.
+func TestRecordsAskPreflightBoundedToExecutableScript(t *testing.T) {
+	var reviewReads, processReads int
+	readers := &recordrelations.Readers{
+		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, error) {
+			reviewReads++
+			return []recordrelations.ReviewRunsRow{{RunId: "r1"}}, nil
+		},
+		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, error) {
+			processReads++
+			return []recordrelations.ProcessesRow{{Pid: 42}}, nil
+		},
+	}
+	newAskBroker := func(calls *[][]recordrelations.Kind) *reachBrokerStub {
+		reach := &recordrelations.Reach{
+			Kinds: recordrelations.AllKinds(),
+			AskKinds: map[recordrelations.Kind]bool{
+				recordrelations.ReviewKind:  true,
+				recordrelations.SandboxKind: true,
+			},
+			AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+				*calls = append(*calls, slices.Clone(kinds))
+				return nil
+			},
+		}
+		return &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", readers, reach)}}
+	}
+
+	// 1. .quit before ask query: zero prompts, zero reader calls.
+	var calls [][]recordrelations.Kind
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader(".quit\nSELECT run_id FROM review_runs;\n"),
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("unreachable after .quit: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
+	}
+
+	// 2. Contrast: reachable query before .quit prompts ONLY for review, never for unreachable sandbox after .quit.
+	calls = nil
+	var out bytes.Buffer
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader("SELECT run_id FROM review_runs;\n.quit\nSELECT pid FROM processes;\n"),
+		Stdout: &out,
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1" || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 || processReads != 0 {
+		t.Fatalf("reachable before .quit: status=%d err=%v out=%q calls=%v reads=(%d,%d)", res.Status, err, out.String(), calls, reviewReads, processReads)
+	}
+
+	// 3. Statement 129 (> MaxStatements) ask: BudgetExceeded with ZERO prompts and ZERO reader calls.
+	calls = nil
+	reviewReads = 0
+	overLimit := strings.Repeat("SELECT 1;\n", shell.MaxStatements) + "SELECT run_id FROM review_runs;\n"
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", overLimit},
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.BudgetExceeded || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("statement 129 ask: err=%v (kind %q) calls=%v reads=%d", err, shell.Kind(err), calls, reviewReads)
+	}
+
+	// 4. Contrast: statement 128 (== MaxStatements) IS reachable and prompts once.
+	calls = nil
+	reviewReads = 0
+	atLimit := strings.Repeat("SELECT 1;\n", shell.MaxStatements-1) + "SELECT run_id FROM review_runs;\n"
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", atLimit},
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
+		t.Fatalf("statement 128 reachable ask: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
+	}
+
+	// 5. Stdin overflow (> MaxSQL*MaxStatements bytes) with ask query in prefix:
+	// BudgetExceeded immediately with ZERO prompts and ZERO executed prefix statements.
+	calls = nil
+	reviewReads = 0
+	overflow := "SELECT run_id FROM review_runs;\n" + strings.Repeat("-- pad\n", (65536*shell.MaxStatements)/7+16)
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader(overflow),
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.BudgetExceeded || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("stdin overflow: err=%v (kind %q) calls=%v reads=%d", err, shell.Kind(err), calls, reviewReads)
+	}
+}

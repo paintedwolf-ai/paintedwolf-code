@@ -61,7 +61,10 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 			if s.records != nil && s.records.HasAnyAsk() {
 				var buf []byte
 				buf, err = io.ReadAll(io.LimitReader(in.Stdin, int64(sqlconn.MaxSQL*MaxStatements)+1))
-				if err == nil && len(buf) <= sqlconn.MaxSQL*MaxStatements {
+				if err == nil && len(buf) > sqlconn.MaxSQL*MaxStatements {
+					err = fail(BudgetExceeded, "script exceeds input limit")
+				}
+				if err == nil {
 					err = s.precheckRecordsAsk(ctx, []string{string(buf)})
 				}
 				if err == nil {
@@ -229,39 +232,107 @@ func (s *session) collectRecordsAsk(p *admit.Plan, order *[]*recordrelations.Rea
 	}
 }
 
-// precheckRecordsAsk combines known ask demand across every plannable SQL
-// statement in one invocation before statement 1 executes, so sequential
-// statements share a single approval decision with zero reader effects before
-// approval.
+var errPreflightStop = errors.New("preflight stop")
+
+// precheckRecordsAsk combines known ask demand across reachable, bounded
+// statements in one invocation before statement 1 executes. It enforces the
+// same stop semantics (.quit), statement budget (MaxStatements), byte limits,
+// lease validation, cancellation, and statement meter as execution so
+// unreachable or over-budget statements never trigger approval prompts.
 func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) error {
 	if s == nil || s.records == nil || !s.records.HasAnyAsk() {
 		return nil
 	}
 	var order []*recordrelations.Reach
 	groups := map[*recordrelations.Reach]*recordsAskGroup{}
+	planned := 0
+	sawTempDDL := false
+	stopped := false
 	for _, script := range scripts {
-		_ = s.scanStatements(ctx, strings.NewReader(script), func(text string, toks []string) error {
-			if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
+		if stopped {
+			break
+		}
+		err := s.scanScript(ctx, strings.NewReader(script),
+			func(line string) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if len(line) > sqlconn.MaxSQL {
+					return errPreflightStop
+				}
+				fields := strings.Fields(line)
+				if len(fields) == 0 {
+					return nil
+				}
+				planned++
+				if planned > MaxStatements {
+					return errPreflightStop
+				}
+				if err := s.store.leases["main"].Validate(ctx); err != nil {
+					return err
+				}
+				if fields[0] == ".quit" {
+					return errPreflightStop
+				}
 				return nil
-			}
-			switch admit.Fold(toks[0]) {
-			case "attach", "detach":
+			},
+			func(text string, toks []string) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
+					return nil
+				}
+				planned++
+				if planned > MaxStatements {
+					return errPreflightStop
+				}
+				if err := s.store.leases["main"].Validate(ctx); err != nil {
+					return err
+				}
+				first := admit.Fold(toks[0])
+				if first == "attach" || first == "detach" {
+					return nil
+				}
+				if first == "create" {
+					sawTempDDL = true
+				}
+				if _, query, err := metadataQuery(toks); err != nil || query != "" {
+					return nil
+				}
+				var p *admit.Plan
+				compileErr := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(context.Context) error {
+					before := s.module.Declarations()
+					var err error
+					p, err = s.store.policy.Compile(s.store.c, text, toks)
+					if err == nil && before != s.module.Declarations() {
+						p, err = s.store.policy.Compile(s.store.c, text, toks)
+					}
+					return err
+				})
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if compileErr != nil {
+					if !sawTempDDL {
+						return errPreflightStop
+					}
+					return nil
+				}
+				s.collectRecordsAsk(p, &order, groups)
 				return nil
+			},
+		)
+		if errors.Is(err, errPreflightStop) {
+			stopped = true
+			continue
+		}
+		if err != nil {
+			if ctx.Err() != nil || Kind(err) == BudgetExceeded || Kind(err) == Stale {
+				return err
 			}
-			if _, query, err := metadataQuery(toks); err != nil || query != "" {
-				return nil
-			}
-			before := s.module.Declarations()
-			p, err := s.store.policy.Compile(s.store.c, text, toks)
-			if err == nil && before != s.module.Declarations() {
-				p, err = s.store.policy.Compile(s.store.c, text, toks)
-			}
-			if err != nil {
-				return nil
-			}
-			s.collectRecordsAsk(p, &order, groups)
-			return nil
-		})
+			stopped = true
+		}
 	}
 	for _, reach := range order {
 		g := groups[reach]
