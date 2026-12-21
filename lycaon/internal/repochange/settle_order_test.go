@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"go/constant"
+	"go/types"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/tools/go/packages"
 )
 
 // TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges is a
@@ -543,47 +543,58 @@ func TestSettleStatusDistinguishesHealthyUnorderedFromStreamInterruption(t *test
 	})
 }
 
-// TestSettleStatusCountCoversAllDeclaredStatuses verifies that SettleStatusCount
-// remains the exclusive upper bound of every SettleStatus constant declared in
-// platform_watcher.go, so cross-package domain guards automatically cover any
-// newly added SettleStatus value.
+// TestSettleStatusCountCoversAllDeclaredStatuses discovers every typed
+// SettleStatus constant across all production files in internal/repochange via
+// go/packages + go/types and verifies that [0, SettleStatusCount) covers the
+// exact set of declared values with no gaps or out-of-range statuses.
 func TestSettleStatusCountCoversAllDeclaredStatuses(t *testing.T) {
 	t.Parallel()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "platform_watcher.go", nil, 0)
-	testutil.FailErr(t, "parse platform_watcher.go", err)
-	var declared []string
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
+	pkgs, err := packages.Load(&packages.Config{
+		Mode: packages.NeedTypes | packages.NeedTypesInfo,
+	}, ".")
+	testutil.FailErr(t, "load repochange package types", err)
+	if len(pkgs) != 1 {
+		t.Fatalf("loaded %d packages for '.', want 1", len(pkgs))
+	}
+	if len(pkgs[0].Errors) > 0 {
+		t.Fatalf("package load errors: %v", pkgs[0].Errors)
+	}
+	scope := pkgs[0].Types.Scope()
+	statusObj := scope.Lookup("SettleStatus")
+	if statusObj == nil {
+		t.Fatal("SettleStatus type not found in repochange package scope")
+	}
+	statusType := statusObj.Type()
+
+	declared := map[int64][]string{}
+	var violations []string
+	for _, name := range scope.Names() {
+		if name == "SettleStatusCount" {
 			continue
 		}
-		inSettleBlock := false
-		for _, spec := range gen.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			if ident, ok := vs.Type.(*ast.Ident); ok && ident.Name == "SettleStatus" {
-				inSettleBlock = true
-			} else if vs.Type != nil {
-				inSettleBlock = false
-			}
-			if !inSettleBlock {
-				continue
-			}
-			for _, name := range vs.Names {
-				declared = append(declared, name.Name)
-			}
+		c, ok := scope.Lookup(name).(*types.Const)
+		if !ok || !types.Identical(c.Type(), statusType) {
+			continue
+		}
+		val, exact := constant.Int64Val(c.Val())
+		if !exact {
+			violations = append(violations, fmt.Sprintf("%s: non-int64 constant value %v", name, c.Val()))
+			continue
+		}
+		declared[val] = append(declared[val], name)
+		if val < 0 || val >= int64(SettleStatusCount) {
+			violations = append(violations, fmt.Sprintf("%s = %d is outside [0, SettleStatusCount=%d)", name, val, SettleStatusCount))
 		}
 	}
 	if len(declared) < 2 {
-		t.Fatalf("failed to discover SettleStatus constants in platform_watcher.go: got %v", declared)
+		t.Fatalf("incomplete SettleStatus constant discovery: found %d value(s): %v", len(declared), declared)
 	}
-	if last := declared[len(declared)-1]; last != "SettleStatusCount" {
-		t.Fatalf("SettleStatusCount must be the final constant in the SettleStatus iota block, got %v", declared)
+	for v := int64(0); v < int64(SettleStatusCount); v++ {
+		if len(declared[v]) == 0 {
+			violations = append(violations, fmt.Sprintf("SettleStatus(%d) has no declared typed constant in internal/repochange", v))
+		}
 	}
-	if got, want := int(SettleStatusCount), len(declared)-1; got != want {
-		t.Fatalf("SettleStatusCount = %d, want %d for declared constants %v", got, want, declared)
+	if len(violations) > 0 {
+		t.Fatalf("SettleStatus domain coverage violations:\n%s", strings.Join(violations, "\n"))
 	}
 }

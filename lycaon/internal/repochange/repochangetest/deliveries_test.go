@@ -2,6 +2,7 @@ package repochangetest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -95,12 +96,35 @@ type deadlineTB struct {
 	ctx      context.Context
 	deadline time.Time
 	fatal    string
+	fatalErr error
 }
 
 func (d *deadlineTB) Helper()                           {}
 func (d *deadlineTB) Context() context.Context          { return d.ctx }
 func (d *deadlineTB) Deadline() (time.Time, bool)       { return d.deadline, !d.deadline.IsZero() }
 func (d *deadlineTB) Fatalf(format string, args ...any) { d.fatal = fmt.Sprintf(format, args...) }
+func (d *deadlineTB) Fatal(args ...any) {
+	if len(args) == 1 {
+		if err, ok := args[0].(error); ok {
+			d.fatalErr = err
+		}
+	}
+	d.fatal = fmt.Sprint(args...)
+}
+
+func requireFixtureAwaitError(t *testing.T, err, wantCause error, wantRoot string, wantMissing []string) {
+	t.Helper()
+	if !errors.Is(err, wantCause) {
+		t.Fatalf("await error = %v, want cause %v", err, wantCause)
+	}
+	var awaitErr *fixtureAwaitError
+	if !errors.As(err, &awaitErr) {
+		t.Fatalf("await error = %T (%v), want *fixtureAwaitError", err, err)
+	}
+	if awaitErr.root != wantRoot || !slices.Equal(awaitErr.missing, wantMissing) {
+		t.Fatalf("await error = (root=%q missing=%v), want (root=%q missing=%v)", awaitErr.root, awaitErr.missing, wantRoot, wantMissing)
+	}
+}
 
 func TestFixtureAwaitReportsMissingPathsAtTheTestDeadline(t *testing.T) {
 	root := t.TempDir()
@@ -110,10 +134,7 @@ func TestFixtureAwaitReportsMissingPathsAtTheTestDeadline(t *testing.T) {
 	deliver(t, root, 0, content("late"))
 	tb := &deadlineTB{TB: t, ctx: t.Context(), deadline: time.Unix(0, 0)}
 	f.Await(tb)
-	want := fmt.Sprintf("watcher did not deliver fixture writes under %s before the test ended: [late/one.go]", d.root)
-	if tb.fatal != want {
-		t.Fatalf("report = %q, want %q", tb.fatal, want)
-	}
+	requireFixtureAwaitError(t, tb.fatalErr, errFixtureAwaitDeadline, d.root, []string{"late/one.go"})
 }
 
 func TestFixtureAwaitFailsOnceASettledWatchMissedAPath(t *testing.T) {
@@ -127,20 +148,18 @@ func TestFixtureAwaitFailsOnceASettledWatchMissedAPath(t *testing.T) {
 	f := d.Begin()
 	f.want = append(f.want, "never.go")
 	tb := &deadlineTB{TB: t, ctx: t.Context()}
-	want := fmt.Sprintf("watcher settled without delivering fixture writes under %s: [never.go]", d.root)
+	wantCause := errFixtureSettledWithoutDelivery
 	switch status := settle(t.Context(), tb, d.root); status {
 	case repochange.SettleQuiet:
 	case repochange.SettleUnproven:
 		// Without a delivery proof only the test deadline ends the wait.
 		tb.deadline = time.Unix(0, 0)
-		want = fmt.Sprintf("watcher did not deliver fixture writes under %s before the test ended: [never.go]", d.root)
+		wantCause = errFixtureAwaitDeadline
 	default:
 		t.Fatalf("settle %q: %v", root, status)
 	}
 	f.Await(tb)
-	if tb.fatal != want {
-		t.Fatalf("report = %q, want %q", tb.fatal, want)
-	}
+	requireFixtureAwaitError(t, tb.fatalErr, wantCause, d.root, []string{"never.go"})
 }
 
 func TestFixtureAwaitRejectsInterruptedStream(t *testing.T) {
@@ -148,13 +167,15 @@ func TestFixtureAwaitRejectsInterruptedStream(t *testing.T) {
 	d := RecordDeliveries(t, root)
 	f := d.Begin()
 	f.want = append(f.want, "never.go")
+	// Use an unbounded live context to prove interruption fails immediately
+	// without waiting for a deadline.
 	tb := &deadlineTB{TB: t, ctx: t.Context()}
-	f.awaitWith(tb, func(context.Context, testing.TB, string) repochange.SettleStatus {
+	err := f.awaitErr(tb, func(context.Context, testing.TB, string) repochange.SettleStatus {
 		return repochange.SettleInterrupted
 	})
-	want := fmt.Sprintf("watcher stream interrupted before delivering fixture writes under %s: [never.go]", d.root)
-	if tb.fatal != want {
-		t.Fatalf("report = %q, want %q", tb.fatal, want)
+	requireFixtureAwaitError(t, err, errFixtureStreamInterrupted, d.root, []string{"never.go"})
+	if err.Error() == "" {
+		t.Fatal("interrupted fixture await error has empty diagnostic message")
 	}
 }
 
