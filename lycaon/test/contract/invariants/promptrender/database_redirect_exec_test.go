@@ -38,6 +38,12 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
+var (
+	errFrozenToolNotDeferred     = errors.New("post-load tool is not deferred in frozen plan")
+	errFrozenToolNotOffered      = errors.New("tool not offered in frozen cell authority")
+	errLoaderCapabilityNotLoaded = errors.New("loader did not load requested capability")
+)
+
 type stagedFrame struct {
 	frame *workspace.Frame
 	refs  []projectroot.RootRef
@@ -82,6 +88,7 @@ func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *r
 	root, err := filepath.EvalSymlinks(f.Dir)
 	contractcheck.FailErr(t, "canonicalize fixture root", err)
 	f.Dir = root
+	testdbseed.InsertWorkflowRun(t, f.Database, "run-parent-"+f.Session, "coord-parent-"+f.Session, testdbseed.DefaultProjectID)
 	_, err = f.Database.ExecContext(t.Context(), `INSERT INTO project_roots (id,project_id,path,label,is_primary,added_at) VALUES ('r1',?,?,'root',1,?)`, testdbseed.DefaultProjectID, root, timelayout.Format(time.Now().UTC()))
 	contractcheck.FailErr(t, "attach durable fixture root", err)
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
@@ -161,14 +168,14 @@ func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecu
 	offered := slices.Clone(spec.Auth.Offered)
 	if exec.AfterLoad && exec.LoadedTool != "" {
 		if !spec.Auth.Plan.Deferred(exec.LoadedTool) {
-			return "", fmt.Errorf("post-load tool %q is not deferred in frozen plan", exec.LoadedTool)
+			return "", fmt.Errorf("%w: %q", errFrozenToolNotDeferred, exec.LoadedTool)
 		}
 		if !slices.Contains(offered, exec.LoadedTool) {
 			offered = append(offered, exec.LoadedTool)
 		}
 	}
 	if !slices.Contains(offered, exec.Tool) {
-		return "", fmt.Errorf("tool %q not offered in frozen cell authority (offered=%v)", exec.Tool, offered)
+		return "", fmt.Errorf("%w: %q (offered=%v)", errFrozenToolNotOffered, exec.Tool, offered)
 	}
 
 	args := map[string]any{}
@@ -271,7 +278,7 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 			return fmt.Errorf("decode loader outcome: %w (%q)", uerr, raw)
 		}
 		if !slices.Contains(res.Loaded, exec.Need) {
-			return fmt.Errorf("loader need=%q did not load requested capability: loaded=%v already=%v", exec.Need, res.Loaded, res.AlreadyLoaded)
+			return fmt.Errorf("%w: need=%q loaded=%v already=%v", errLoaderCapabilityNotLoaded, exec.Need, res.Loaded, res.AlreadyLoaded)
 		}
 	}
 	return nil
@@ -479,8 +486,8 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 	if slices.Contains(loadRes.Loaded, missingNeed) {
 		t.Fatalf("loader granted undeferred capability %q absent from frozen plan: loaded=%v", missingNeed, loadRes.Loaded)
 	}
-	if execErr := h.execute(t, escalatedLoad, loaderSpec); execErr == nil || !strings.Contains(execErr.Error(), "did not load") {
-		t.Fatalf("escalated loader execution: want refusal for %q, got %v", missingNeed, execErr)
+	if execErr := h.execute(t, escalatedLoad, loaderSpec); !errors.Is(execErr, errLoaderCapabilityNotLoaded) {
+		t.Fatalf("escalated loader execution: want %v for %q, got %v", errLoaderCapabilityNotLoaded, missingNeed, execErr)
 	}
 
 	var noPyCell DatabaseRedirectExecution
@@ -497,7 +504,7 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 	}
 	escalatedTool := noPyCell
 	escalatedTool.Tool, escalatedTool.Module, escalatedTool.ArgsJSON, escalatedTool.AfterLoad = "python", "portablepython.help", `{"module":"portablepython.help","args":["sqlite3"]}`, false
-	if err := h.execute(t, escalatedTool, noPySpec); err == nil || !strings.Contains(err.Error(), "not offered in frozen cell authority") {
-		t.Fatalf("unoffered tool python: want frozen-authority refusal, got %v", err)
+	if err := h.execute(t, escalatedTool, noPySpec); !errors.Is(err, errFrozenToolNotOffered) {
+		t.Fatalf("unoffered tool python: want %v, got %v", errFrozenToolNotOffered, err)
 	}
 }
