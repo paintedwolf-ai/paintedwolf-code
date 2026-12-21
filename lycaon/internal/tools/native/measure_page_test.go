@@ -83,27 +83,3 @@ func TestMeasurePageToolRejectsLiveIDWithNavigationTarget(t *testing.T) {
 		t.Fatalf("got %#v want CAPTURE_TARGET_INVALID", err)
 	}
 }
-eResp); err != nil {
-		testutil.FailErr(t, "unmarshal JSON document", err)
-	}
-	if composeResp.Summary.Scope != wire.WorkflowScopeSession {
-		t.Fatalf("scope = %q", composeResp.Summary.Scope)
-	}
-	if strings.TrimSpace(composeResp.EffectiveSummary.CoordinatorBrief) == "" {
-		t.Fatal("expected coordinator_brief")
-	}
-
-	req = AuthedRequest(t, http.MethodGet, "/v1/workflows?session_id="+sess.ID, nil)
-	w = httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("catalog status = %d body = %s", w.Code, w.Body.String())
-	}
-	var listed wire.WorkflowListResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
-		testutil.FailErr(t, "unmarshal JSON document", err)
-	}
-	catalog := listed.Workflows
-	found := false
-	for _, item := range catalog {
-		if it
