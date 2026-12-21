@@ -16,10 +16,10 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verification_lifecycle import custody  # noqa: E402
+from verification_lifecycle import custody, go_scratch  # noqa: E402
 from ci_policy.resources import Monitor, budget, runtime_environment  # noqa: E402
 
-CONTROL_ENV = ("PW_TEST_STAGE_EVENTS", "PW_TEST_RACE", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
+CONTROL_ENV = (go_scratch.POLICY, "PW_TEST_STAGE_EVENTS", "PW_TEST_RACE", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
                "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_PACKAGE_WORKERS", "PW_TEST_PACKAGE_STARTS")
 # Every process a package starts inherits this entry unless it clears its environment.
 OWNER_ENV = "PW_TEST_PACKAGE_OWNER"
@@ -229,11 +229,13 @@ def main():
         finally:
             scan["seconds"] = round(time.monotonic() - scan_started, 3)
 
-    with tempfile.NamedTemporaryFile(prefix="package-child-", dir=environment["PW_TEST_SCRATCH_ROOT"]) as owner:
+    scratch = go_scratch.binary_scratch(environment, package, child_environment, race)
+    with scratch as (binary_env, placement), tempfile.NamedTemporaryFile(
+            prefix="package-child-", dir=environment["PW_TEST_SCRATCH_ROOT"]) as owner:
         if starts:
             emit(starts, {"package": package, "workers": workers})
         status, output, forked, resource_limit, leaked, memory = execute(
-            binary, arguments, {**runtime_environment(child_environment, heap_limit), OWNER_ENV: entry.partition("=")[2]},
+            binary, arguments, {**runtime_environment(binary_env, heap_limit), OWNER_ENV: entry.partition("=")[2]},
             owner, fork_observable(), settle, limit)
     elapsed = time.monotonic() - started
     code = os.waitstatus_to_exitcode(status)
@@ -252,6 +254,7 @@ def main():
     event = {"package": package, "exit_code": code, "elapsed": round(elapsed, 3), "forked": forked}
     if "PW_TEST_PACKAGE_WORKERS" in environment:
         event["gomaxprocs"] = int(child_environment["GOMAXPROCS"])
+    event["scratch"] = placement
     if scan:
         event["child_scan_seconds"] = scan["seconds"]
     if memory:

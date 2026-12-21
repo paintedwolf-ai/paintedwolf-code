@@ -117,6 +117,22 @@ fi
                       f"stdout: {result.stdout.decode(errors='replace')}\nstderr: {result.stderr.decode(errors='replace')}")
         return result, events["fixture/pkg"]
 
+    def test_fallback_preserves_both_run_directories_and_reaches_the_failure_receipt(self):
+        self.binary.write_text("""#!/bin/sh
+exec python3 -c 'import json, os, sys; print(json.dumps(dict(os.environ))); sys.exit(1)'
+""")
+        rule = {"files": 2048, "rss": 512}
+        result, event = self.run_wrapper(
+            TMPDIR=str(self.scratch), GOTMPDIR=str(self.scratch), GOMAXPROCS="1", GO_TEST_PARALLEL="1",
+            PW_TEST_PACKAGE_SCRATCH=json.dumps({"fixture/pkg": rule}))
+        self.assertEqual(result.returncode, 1)
+        env = json.loads(result.stdout)
+        self.assertNotIn("PW_TEST_PACKAGE_SCRATCH", env)
+        self.assertEqual((env["TMPDIR"], env["GOTMPDIR"]), (str(self.scratch),) * 2)
+        failed = StageEvents(self.events, self.root / "raw").failures()["fixture/pkg"]
+        self.assertEqual(failed["scratch"], event["scratch"])
+        self.assertEqual(failed["scratch"]["reason"], "grant" if sys.platform == "linux" else "platform")
+
     def test_outside_a_stage_the_binary_runs_unchanged(self):
         result = subprocess.run([sys.executable, str(WRAPPER), str(self.binary)], cwd=self.package,
                                 env={"PATH": os.environ["PATH"]}, capture_output=True)
