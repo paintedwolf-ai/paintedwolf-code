@@ -330,6 +330,64 @@ class ShellDownloadResilienceTests(unittest.TestCase):
             self.assertFalse(dest.exists())
             self.assertEqual(_dir_entries(dest_dir), [])
 
+    def test_no_location_rejects_3xx_redirect_without_publishing(self) -> None:
+        def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:
+            body = b"redirect body must not be published"
+            req.send_response(302)
+            req.send_header("Location", "/elsewhere.bin")
+            req.send_header("Content-Length", str(len(body)))
+            req.send_header("Connection", "close")
+            req.end_headers()
+            req.wfile.write(body)
+
+        with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
+            dest_dir = Path(tmp) / "out"
+            dest = dest_dir / "redirect.bin"
+            res = _run_download(
+                ["--no-location", "--retry-delay", "0", "--url", server.url, "--output", str(dest)]
+            )
+            self.assertEqual(res.returncode, 22)
+            self.assertEqual(len(server.requests), 1)
+            self.assertIn("HTTP 302", res.stderr)
+            self.assertFalse(dest.exists())
+            self.assertEqual(_dir_entries(dest_dir), [])
+
+    def test_https_enforces_https_only_redirect_proto(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            args_log = root / "curl-args.log"
+            stub_curl = stub_bin / "curl"
+            stub_curl.write_text(
+                "#!/usr/bin/env bash\n"
+                f'printf "%s\\n" "$@" > "{args_log}"\n'
+                'out=""\n'
+                'while [[ $# -gt 0 ]]; do\n'
+                '  case "$1" in\n'
+                '    -o|--output) out="$2"; shift 2 ;;\n'
+                '    *) shift ;;\n'
+                '  esac\n'
+                'done\n'
+                'printf "ok-bytes" > "${out}"\n'
+                'printf "200"\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            stub_curl.chmod(stub_curl.stat().st_mode | stat.S_IXUSR)
+            dest_dir = root / "out"
+            dest = dest_dir / "secure.bin"
+            res = _run_download(
+                ["--retry-delay", "0", "--url", "https://example.invalid/file.bin", "--output", str(dest)],
+                env_overrides={"PATH": f"{stub_bin}:{os.environ.get('PATH', '')}"},
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual(dest.read_bytes(), b"ok-bytes")
+            argv = args_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--proto-redir", argv)
+            proto_idx = argv.index("--proto-redir")
+            self.assertEqual(argv[proto_idx + 1], "=https")
+
 
 if __name__ == "__main__":
     unittest.main()

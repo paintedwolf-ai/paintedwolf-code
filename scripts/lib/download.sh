@@ -308,10 +308,11 @@ _dl_main() {
       fi
     fi
 
-    local out_dir out_base target_label
+    local out_dir out_base target_label url_lower
     out_dir="$(dirname "${output}")"
     out_base="$(basename "${output}")"
     target_label="$(_dl_safe_target "${url}" "${out_base}")"
+    url_lower="$(printf '%s' "${url}" | tr '[:upper:]' '[:lower:]')"
     mkdir -p "${out_dir}"
 
     local _dl_tmp_file="" _dl_hdr_file="" _dl_code_file="" _dl_child_pid=""
@@ -379,6 +380,11 @@ _dl_main() {
       if [[ "${follow_redirects}" == "1" ]]; then
         curl_args+=(--location)
       fi
+      if [[ "${url_lower}" == https://* ]]; then
+        curl_args+=(--proto-redir '=https')
+      elif [[ "${url_lower}" == http://* ]]; then
+        curl_args+=(--proto-redir '=http,https')
+      fi
       if (( speed_time > 0 )); then
         curl_args+=(--speed-time "${speed_time}" --speed-limit "${speed_limit}")
       fi
@@ -404,6 +410,12 @@ _dl_main() {
       fi
 
       if (( curl_rc == 0 )); then
+        if [[ "${url_lower}" == http://* || "${url_lower}" == https://* ]]; then
+          if [[ ! "${http_code}" =~ ^2[0-9][0-9]$ ]]; then
+            echo "download: terminal failure (HTTP ${http_code:-unknown}) for ${target_label}; not retrying" >&2
+            exit 22
+          fi
+        fi
         if [[ -n "${max_filesize}" ]]; then
           local actual_bytes
           actual_bytes="$(_dl_file_size "${_dl_tmp_file}")"

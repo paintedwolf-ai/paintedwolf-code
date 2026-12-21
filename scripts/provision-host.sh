@@ -26,23 +26,45 @@ else
 		exit 1
 	fi
 	echo "==> Installing Homebrew"
-	brew_installer="$(mktemp "${TMPDIR:-/tmp}/homebrew-install.XXXXXX.sh")"
-	brew_dl_helper=""
-	if [[ -n "${BASH_SOURCE[0]:-}" && -f "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/download.sh" ]]; then
-		brew_dl_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/download.sh"
-	fi
-	if [[ -n "${brew_dl_helper}" ]]; then
-		bash "${brew_dl_helper}" --connect-timeout 20 --max-time 120 \
-			--url https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh \
-			--output "${brew_installer}"
-	else
-		curl -fsSL --connect-timeout 20 --speed-time 30 --speed-limit 1024 --max-time 120 \
-			-o "${brew_installer}" https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
-	fi
-	brew_rc=0
-	/bin/bash "${brew_installer}" || brew_rc=$?
-	rm -f "${brew_installer}"
-	(( brew_rc == 0 )) || exit "${brew_rc}"
+	install_homebrew() {
+		local brew_url="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+		local brew_dir brew_installer brew_dl_helper attempt
+		brew_dir="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-install.XXXXXX")"
+		trap 'rm -rf "${brew_dir}"' RETURN
+		brew_installer="${brew_dir}/install.sh"
+		brew_dl_helper=""
+		if [[ -n "${BASH_SOURCE[0]:-}" && -f "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/download.sh" ]]; then
+			brew_dl_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/download.sh"
+		fi
+		if [[ -n "${brew_dl_helper}" ]]; then
+			bash "${brew_dl_helper}" --connect-timeout 20 --max-time 120 \
+				--url "${brew_url}" --output "${brew_installer}" || return 1
+		else
+			# Standalone bootstrap fallback (e.g. bash -s): bounded transient-only retries
+			# into a temp file verified complete before execution.
+			local fetched=0 http_code="" curl_rc=0
+			for attempt in 1 2 3 4; do
+				: > "${brew_installer}"
+				curl_rc=0
+				http_code="$(curl -fsSL --proto-redir '=https' \
+					--connect-timeout 20 --speed-time 30 --speed-limit 1024 --max-time 120 \
+					-w '%{http_code}' -o "${brew_installer}" "${brew_url}")" || curl_rc=$?
+				if (( curl_rc == 0 )) && [[ "${http_code}" =~ ^2[0-9][0-9]$ && -s "${brew_installer}" ]]; then
+					fetched=1
+					break
+				fi
+				case "${curl_rc}:${http_code}" in
+					22:408|22:429|22:500|22:502|22:503|22:504|6:*|7:*|18:*|28:*|52:*|55:*|56:*|92:*) ;;
+					*) return "${curl_rc:-1}" ;;
+				esac
+				(( attempt < 4 )) && sleep $(( 1 << (attempt - 1) ))
+			done
+			(( fetched == 1 )) || return "${curl_rc:-1}"
+		fi
+		[[ -s "${brew_installer}" ]] || { echo "error: downloaded Homebrew installer is empty" >&2; return 1; }
+		/bin/bash "${brew_installer}"
+	}
+	install_homebrew
 fi
 
 eval "$(/opt/homebrew/bin/brew shellenv zsh)"
