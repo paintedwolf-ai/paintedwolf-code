@@ -161,7 +161,7 @@ func (r *RuleBranchRecorder) record(ruleID, branchID string, stepIndex int, take
 // observeRuleCondition records the atoms of a guarded branch's condition, each
 // evaluated on its own against the facts the occurrence published. compiled is
 // the rule's own checked condition, or nil for a step guard compiled here.
-func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source string, compiled *oarcore.Rule, holder *evalHolder, gc *GuardContext, decision bool) {
+func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source string, compiled *oarcore.Rule, holder *evalHolder, gc *GuardContext, facts map[string]any, decision bool) {
 	if rec == nil || !rec.ObserveConditions || ruleID == "" || (gc != nil && gc.FromScenario) {
 		return
 	}
@@ -175,7 +175,7 @@ func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source stri
 		}
 	}
 	holder.set(gc)
-	values, err := compiled.EvaluateAtoms(activation(gc), specObservationFuncs(holder))
+	values, err := compiled.EvaluateAtoms(facts, specObservationFuncs(holder))
 	if err != nil {
 		return
 	}

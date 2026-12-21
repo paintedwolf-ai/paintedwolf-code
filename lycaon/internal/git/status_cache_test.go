@@ -14,6 +14,7 @@ import (
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -57,7 +58,7 @@ func initControlledNotifyRepo(t *testing.T) string {
 	if !sourcescope.ObservedOnDemand(dir) {
 		t.Fatalf("fixture repo %q was not isolated as on-demand", dir)
 	}
-	if got := repochange.SettleRootStatus(t.Context(), dir, 5*time.Second); got != repochange.SettleUnwatched {
+	if got := repochangetest.SettleRootStatus(t, dir); got != repochange.SettleUnwatched {
 		t.Fatalf("SettleRootStatus(%q) = %v, want SettleUnwatched", dir, got)
 	}
 	return dir

@@ -34,7 +34,8 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 	if !PlatformBarrierOrdered {
 		wantStatus = SettleUnproven
 	}
-	if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantStatus {
+	waitCtx, maxWait := settleTestBudget(t)
+	if got := r.SettleStatus(waitCtx, root, maxWait); got != wantStatus {
 		t.Fatalf("initial SettleStatus = %v, want %v", got, wantStatus)
 	}
 
@@ -73,7 +74,7 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 				live = append(live[:idx], live[idx+1:]...)
 			}
 		}
-		if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantStatus {
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != wantStatus {
 			t.Fatalf("step %d: SettleStatus = %v, want %v", step, got, wantStatus)
 		}
 	}
@@ -217,7 +218,8 @@ func TestSettleSlowObserverCannotHoldCanceledSettle(t *testing.T) {
 				if !PlatformBarrierOrdered {
 					wantInitial = SettleUnproven
 				}
-				if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantInitial {
+				waitCtx, maxWait := settleTestBudget(t)
+				if got := r.SettleStatus(waitCtx, root, maxWait); got != wantInitial {
 					t.Fatalf("initial settle = %v, want %v", got, wantInitial)
 				}
 			}

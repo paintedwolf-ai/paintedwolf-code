@@ -79,7 +79,8 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 // flushStatus drains events up to "now" from the platform watcher through the
 // worktree loop into the debouncer. Even when the platform barrier reports
 // SettleUnproven, syncCh and stream-error checks still run within ctx so
-// blocked loops, shutdown, and cancellation fail closed.
+// blocked loops, shutdown, and cancellation fail closed, and stream errors or
+// faults report SettleInterrupted rather than healthy unordered delivery.
 func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 	if w == nil {
 		return SettleQuiet
@@ -108,18 +109,18 @@ func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 	}
 	select {
 	case status := <-ack:
-		if status != SettleQuiet {
-			return status
+		if status == SettleUnsettled {
+			return SettleUnsettled
 		}
 		w.mu.Lock()
 		closed := w.closed
-		interrupted := w.faulted || w.streamErrors != errorsBefore
+		interrupted := status == SettleInterrupted || w.faulted || w.streamErrors != errorsBefore
 		w.mu.Unlock()
 		if closed {
 			return SettleUnsettled
 		}
 		if interrupted {
-			return SettleUnproven
+			return SettleInterrupted
 		}
 		return flushResult
 	case <-w.done:
@@ -145,7 +146,7 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 				return SettleUnsettled
 			}
 			w.handleWatcherError(ctx, err)
-			status = SettleUnproven
+			status = SettleInterrupted
 		case _, ok := <-w.watcher.ResyncChannel():
 			if !ok {
 				return SettleUnsettled
