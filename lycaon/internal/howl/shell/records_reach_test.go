@@ -71,7 +71,7 @@ type staticSource struct {
 }
 
 func (s staticSource) Load(_ context.Context, tables []string) (relation.Snapshot, error) {
-	out := relation.Snapshot{Tables: map[string][][]any{}}
+	out := relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}
 	for _, t := range tables {
 		if r, ok := s.rows[t]; ok {
 			out.Tables[t] = r
