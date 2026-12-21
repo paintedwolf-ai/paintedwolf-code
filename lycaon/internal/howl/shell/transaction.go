@@ -106,7 +106,7 @@ func (s *session) rollbackUncommitted(ctx context.Context) {
 }
 
 func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
-	if err := s.copyState.CheckHostRequest(req.Table, req.Columns, nil); err != nil {
+	if err := s.copyState.CheckHostRequest(req, s.store.in.IsMintedID, nil); err != nil {
 		return classify(RecordsCopyRefused, err)
 	}
 	if s.store.autocommit() {

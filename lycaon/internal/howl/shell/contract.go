@@ -29,6 +29,9 @@ type Invocation struct {
 	// transaction when that transaction commits. Returning an error aborts
 	// the commit.
 	ApplyRequests func(context.Context, []HostRequest) error
+	// IsMintedID reports whether id is a genuinely host-minted identifier for
+	// (table, column). When nil, minted-ID columns default to protected.
+	IsMintedID func(table, column, id string) bool
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState

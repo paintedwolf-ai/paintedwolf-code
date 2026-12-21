@@ -190,73 +190,140 @@ func (cs *CopyState) CheckWrite(target string, extraNonPersistable []string) err
 	return err
 }
 
-var (
-	contentFreePlanCols = map[string]bool{
-		"state":    true,
-		"position": true,
-		"plan_id":  true,
-	}
-	contentFreePlanCheckCols = map[string]bool{
-		"state":         true,
-		"position":      true,
-		"plan_id":       true,
-		"kind":          true,
-		"artifact_kind": true,
-		"minimum":       true,
-		"maximum":       true,
-	}
+// CopyColumnDomain classifies whether a writable host column can carry
+// arbitrary copyable text or is restricted to a host-validated closed domain.
+// Unknown tables and unknown columns always default to CopyDomainProtected.
+type CopyColumnDomain int
+
+const (
+	CopyDomainProtected CopyColumnDomain = iota
+	CopyDomainClosedEnum
+	CopyDomainInteger
+	CopyDomainMintedID
 )
 
-// IsContentFreeHostWrite reports whether writing only columns of table carries
-// no copyable content: result_acknowledgements.task_id and the closed-value,
-// integer, and ID columns of plan and plan_checks. All text columns (such as
-// plan.label, plan_checks text predicates, and shared_findings summary/body/ref)
-// and all root tables are persistent copies.
-func IsContentFreeHostWrite(table string, columns []string) bool {
-	if len(columns) == 0 {
-		return false
+// WritableColumnSpec is the single authoritative contract for each writable
+// host-request column's copy-protection domain and value rules.
+type WritableColumnSpec struct {
+	Table   string
+	Column  string
+	Domain  CopyColumnDomain
+	Allowed []string
+}
+
+var writableColumnRegistry = []WritableColumnSpec{
+	// result_acknowledgements
+	{Table: "result_acknowledgements", Column: "task_id", Domain: CopyDomainMintedID},
+	// plan
+	{Table: "plan", Column: "plan_id", Domain: CopyDomainMintedID},
+	{Table: "plan", Column: "position", Domain: CopyDomainInteger},
+	{Table: "plan", Column: "state", Domain: CopyDomainClosedEnum, Allowed: []string{"pending", "in_progress", "done", "skipped", "blocked"}},
+	{Table: "plan", Column: "label", Domain: CopyDomainProtected},
+	// plan_checks
+	{Table: "plan_checks", Column: "plan_id", Domain: CopyDomainMintedID},
+	{Table: "plan_checks", Column: "position", Domain: CopyDomainInteger},
+	{Table: "plan_checks", Column: "state", Domain: CopyDomainClosedEnum, Allowed: []string{"pending", "passed", "failed", "skipped"}},
+	{Table: "plan_checks", Column: "kind", Domain: CopyDomainClosedEnum, Allowed: []string{"command", "test", "build", "lint", "artifact"}},
+	{Table: "plan_checks", Column: "artifact_kind", Domain: CopyDomainClosedEnum, Allowed: []string{"file", "diff", "plan", "receipt"}},
+	{Table: "plan_checks", Column: "minimum", Domain: CopyDomainInteger},
+	{Table: "plan_checks", Column: "maximum", Domain: CopyDomainInteger},
+	{Table: "plan_checks", Column: "selector", Domain: CopyDomainProtected},
+	// shared_findings (all content-bearing fields are protected)
+	{Table: "shared_findings", Column: "summary", Domain: CopyDomainProtected},
+	{Table: "shared_findings", Column: "body", Domain: CopyDomainProtected},
+	{Table: "shared_findings", Column: "ref", Domain: CopyDomainProtected},
+}
+
+// WritableColumnSpecs returns a copy of the authoritative writable-column
+// contract for host-owned requests.
+func WritableColumnSpecs() []WritableColumnSpec {
+	out := make([]WritableColumnSpec, len(writableColumnRegistry))
+	for i, s := range writableColumnRegistry {
+		s.Allowed = slices.Clone(s.Allowed)
+		out[i] = s
 	}
-	switch strings.ToLower(table) {
-	case "result_acknowledgements":
-		for _, c := range columns {
-			if strings.ToLower(c) != "task_id" {
-				return false
-			}
+	return out
+}
+
+// LookupWritableColumn returns the authoritative copy-protection contract for
+// (table, column). Unknown tables or columns default to CopyDomainProtected.
+func LookupWritableColumn(table, column string) WritableColumnSpec {
+	t := strings.ToLower(table)
+	c := strings.ToLower(column)
+	for _, s := range writableColumnRegistry {
+		if s.Table == t && s.Column == c {
+			return s
 		}
-		return true
-	case "plan":
-		for _, c := range columns {
-			if !contentFreePlanCols[strings.ToLower(c)] {
-				return false
-			}
+	}
+	return WritableColumnSpec{Table: t, Column: c, Domain: CopyDomainProtected}
+}
+
+func validContentFreeValue(spec WritableColumnSpec, val any, isMintedID func(table, column, id string) bool) bool {
+	switch spec.Domain {
+	case CopyDomainClosedEnum:
+		s, ok := val.(string)
+		return ok && slices.Contains(spec.Allowed, s)
+	case CopyDomainInteger:
+		switch val.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			return true
+		default:
+			return false
 		}
-		return true
-	case "plan_checks":
-		for _, c := range columns {
-			if !contentFreePlanCheckCols[strings.ToLower(c)] {
-				return false
-			}
+	case CopyDomainMintedID:
+		id, ok := val.(string)
+		if !ok || id == "" || isMintedID == nil {
+			return false
 		}
-		return true
+		return isMintedID(spec.Table, spec.Column, id)
 	default:
 		return false
 	}
 }
 
+// IsContentFreeHostRequest reports whether every written column in req belongs
+// to a non-protected domain in the authoritative WritableColumnSpecs contract
+// AND its payload value passes domain validation (closed enum membership,
+// integer type, or genuinely host-minted ID). Unknown columns default to
+// protected.
+func IsContentFreeHostRequest(req HostRequest, isMintedID func(table, column, id string) bool) bool {
+	if len(req.Columns) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(req.Columns))
+	for _, col := range req.Columns {
+		spec := LookupWritableColumn(req.Table, col)
+		if spec.Domain == CopyDomainProtected {
+			return false
+		}
+		val, present := req.Payload[col]
+		if !present || !validContentFreeValue(spec, val, isMintedID) {
+			return false
+		}
+		seen[strings.ToLower(col)] = true
+	}
+	for k := range req.Payload {
+		if !seen[strings.ToLower(k)] {
+			return false
+		}
+	}
+	return true
+}
+
 // CheckHostRequest enforces the saved-copy rule for a host request write
-// (plan, plan_checks, result_acknowledgements, shared_findings). Content-free
-// writes are permitted after a protected read unless a refusal has already
-// latched; content-carrying writes (including shared_findings.summary, body,
-// or ref) are refused and discard all uncommitted work.
-func (cs *CopyState) CheckHostRequest(table string, columns []string, extraNonPersistable []string) error {
+// using the authoritative WritableColumnSpecs contract and value/ID
+// validation. Content-free writes whose values validate are permitted after a
+// protected read unless a refusal has already latched; protected, unknown, or
+// invalid writes are refused and discard all uncommitted work.
+func (cs *CopyState) CheckHostRequest(req HostRequest, isMintedID func(table, column, id string) bool, extraNonPersistable []string) error {
 	if cs == nil {
 		return nil
 	}
-	if IsContentFreeHostWrite(table, columns) {
+	if IsContentFreeHostRequest(req, isMintedID) {
 		if ref, ok := cs.Refused(); ok {
 			return ref
 		}
 		return nil
 	}
-	return cs.CheckWrite(table, extraNonPersistable)
+	return cs.CheckWrite(req.Table, extraNonPersistable)
 }

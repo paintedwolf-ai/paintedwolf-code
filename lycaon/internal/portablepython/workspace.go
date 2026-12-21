@@ -36,6 +36,28 @@ type WorkspaceUsage struct {
 	Requests, Statements, Rows, Partial, Bytes, Refused int
 }
 
+// ResolveNamespacePath is the single exact namespace boundary resolver for
+// managed guest database requests (list, stat, and protected). It enforces a
+// component boundary so adjacent names like @db2 never match namespace db.
+func (d Databases) ResolveNamespacePath(raw string) (isDir bool, entry string, inNamespace bool) {
+	prefix := "@" + d.Namespace
+	if raw == prefix {
+		return true, "", true
+	}
+	rest, ok := strings.CutPrefix(raw, prefix+"/")
+	if !ok {
+		return false, "", false
+	}
+	if rest != "" && !strings.Contains(rest, "/") {
+		for _, existing := range d.Order {
+			if workspace.Name(existing).Matches(rest) {
+				return false, existing, true
+			}
+		}
+	}
+	return false, "", true
+}
+
 // The namespace and basenames are supplied by the captured root frame, and a
 // name resolves as it does for command. The guest cannot change these bindings
 // by modifying its environment.
