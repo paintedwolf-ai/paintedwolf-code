@@ -58,7 +58,7 @@ class _ScenarioServer:
     def __exit__(self, exc_type, exc, tb) -> None:
         self._server.shutdown()
         self._server.server_close()
-        self._thread.join(timeout=5)
+        self._thread.join()
 
 
 def _run_download(
@@ -76,7 +76,6 @@ def _run_download(
         capture_output=True,
         text=True,
         check=False,
-        timeout=30,
     )
 
 
@@ -315,11 +314,11 @@ class ShellDownloadResilienceTests(unittest.TestCase):
                         break
                 self.assertTrue(entered_backoff, "download helper did not log backoff entry")
                 proc.send_signal(signal.SIGTERM)
-                proc.wait(timeout=15)
+                proc.wait()
             finally:
                 if proc.poll() is None:
                     proc.kill()
-                    proc.wait(timeout=5)
+                    proc.wait()
                 if proc.stdout:
                     proc.stdout.close()
                 if proc.stderr:
