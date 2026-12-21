@@ -3,6 +3,7 @@ package repochangetest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -151,6 +152,10 @@ func AwaitDeliveryHeld(t testing.TB, entered <-chan struct{}, release func()) {
 	}
 }
 
+// ErrDeliveryHoldTimeout reports that a blocked delivery observer did not enter
+// before the await timeout elapsed.
+var ErrDeliveryHoldTimeout = errors.New("blocked delivery observer did not enter")
+
 func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release func(), timeout time.Duration) error {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -161,7 +166,7 @@ func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release fun
 		if release != nil {
 			release()
 		}
-		return fmt.Errorf("blocked delivery observer did not enter within %s", timeout)
+		return fmt.Errorf("%w within %s", ErrDeliveryHoldTimeout, timeout)
 	case <-ctx.Done():
 		if release != nil {
 			release()
