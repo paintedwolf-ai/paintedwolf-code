@@ -639,7 +639,12 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	return s.executeToolInvocation(ctx, req, execID)
 }
 
-func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+func resolveEvidenceSinks(req ToolRequest) (
+	pythonadmission.EvidenceSink,
+	*pythonadmission.MemoryEvidenceStore,
+	pythondocuments.EvidenceSink,
+	*pythondocuments.EvidenceLog,
+) {
 	var memAdm *pythonadmission.MemoryEvidenceStore
 	admEvidence := req.Admission.AdmissionEvidence
 	if admEvidence == nil {
@@ -652,6 +657,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		memDoc = pythondocuments.NewEvidenceLog()
 		docEvidence = memDoc
 	}
+	return admEvidence, memAdm, docEvidence, memDoc
+}
+
+func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+	admEvidence, memAdm, docEvidence, memDoc := resolveEvidenceSinks(req)
 
 	// Apply production default limits whenever any limit field is unset.
 	limits := applyDefaultLimits(req.Limits)
