@@ -128,16 +128,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
 				execution := request.Invocation.Identity.ExecutionID
-				if tc.Host.RecordsApprovalGate == nil && getGate != nil {
-					tc.Host.RecordsApprovalGate = getGate()
-				}
-				if tc.Host.RecordsAdmitAsk == nil && getReviews != nil {
-					if rev := getReviews(); rev != nil {
-						tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
-							return rev.ApproveRecordsKinds(ctx, tc, kinds, rels)
-						}
-					}
-				}
+				bindRecordsAuthority(&tc, getGate, getReviews)
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
 				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
@@ -276,6 +267,20 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, workspace.ErrUnavailable
 	}
 	return withReach.WithReach(&reach), nil
+}
+
+func bindRecordsAuthority(tc *tools.ToolContext, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals) {
+	if tc.Host.RecordsApprovalGate == nil && getGate != nil {
+		tc.Host.RecordsApprovalGate = getGate()
+	}
+	if tc.Host.RecordsAdmitAsk == nil && getReviews != nil {
+		if rev := getReviews(); rev != nil {
+			snapshot := *tc
+			tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
+				return rev.ApproveRecordsKinds(ctx, snapshot, kinds, rels)
+			}
+		}
+	}
 }
 
 func evaluateRecordsApprovalRules(ctx context.Context, tc tools.ToolContext) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, error) {

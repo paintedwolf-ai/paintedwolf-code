@@ -675,6 +675,21 @@ type recordsTestCheckpointMgr struct {
 	lastSub string
 }
 
+func (m *recordsTestCheckpointMgr) checkpointResponse() *hitl.CheckpointResponse {
+	if m.approve.Load() {
+		return &hitl.CheckpointResponse{
+			CheckpointID: "cp-records-1",
+			Status:       hitl.DecisionStatusApproved,
+			Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_records_once"},
+		}
+	}
+	return &hitl.CheckpointResponse{
+		CheckpointID: "cp-records-1",
+		Status:       hitl.DecisionStatusRejected,
+		Result:       &hitl.DecisionResult{Approved: false},
+	}
+}
+
 func (m *recordsTestCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.cards.Add(1)
 	if req.ApprovalPlan != nil {
@@ -684,18 +699,11 @@ func (m *recordsTestCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl
 		}
 		m.lastSub = strings.Join(labels, ",")
 	}
-	if m.approve.Load() {
-		return &hitl.CheckpointResponse{
-			CheckpointID: "cp-records-1",
-			Status:       hitl.DecisionStatusApproved,
-			Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_records_once"},
-		}, nil
-	}
-	return &hitl.CheckpointResponse{
-		CheckpointID: "cp-records-1",
-		Status:       hitl.DecisionStatusRejected,
-		Result:       &hitl.DecisionResult{Approved: false},
-	}, nil
+	return m.checkpointResponse(), nil
+}
+
+func (m *recordsTestCheckpointMgr) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
+	return m.checkpointResponse(), nil
 }
 
 func (m *recordsTestCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
