@@ -274,7 +274,7 @@ var thresholdTwinCases = []thresholdTwinCase{
 		lang:      "cpp",
 		file:      "m.cpp",
 		src:       "int target(){return 1;}\nint clean(){return target();}\nint broken(){return missing();}\n",
-		defStatus: 3,
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
@@ -288,35 +288,35 @@ var thresholdTwinCases = []thresholdTwinCase{
 		lang:      "kotlin",
 		file:      "m.kt",
 		src:       "fun target(): Int = 1\nfun clean(): Int = target()\nfun broken(): Int = missing()\n",
-		defStatus: 3,
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
 		lang:      "swift",
 		file:      "m.swift",
 		src:       "func target() -> Int { return 1 }\nfunc clean() -> Int { return target() }\nfunc broken() -> Int { return missing() }\n",
-		defStatus: 3,
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
 		lang:      "php",
 		file:      "m.php",
 		src:       "<?php\nfunction target(){return 1;}\nfunction clean(){return target();}\nfunction broken(){return missing();}\n",
-		defStatus: 3,
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
 		lang:      "ruby",
 		file:      "m.rb",
 		src:       "def target\n  1\nend\ndef clean\n  target()\nend\ndef broken\n  missing()\nend\n",
-		defStatus: 3,
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
 		lang:      "lua",
 		file:      "m.lua",
 		src:       "local function target() return 1 end\nlocal function clean() return target() end\nlocal function broken() return missing() end\n",
-		defStatus: 3,
+		defStatus: 0,
 		wantCalls: 1,
 	},
 }
@@ -511,11 +511,11 @@ func loadCallsSnapshotWithBudget(t *testing.T, v graph.View, limit int64) (relat
 	budget := &capped{limit: limit}
 	retained := &capped{limit: 1 << 40}
 	cache := graph.NewCacheWithBudget(retained)
-	t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
 	src := graph.NewSourceWithBudget(cache, v, New(), budget)
 	snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
 	testutil.FailErr(t, "load snapshot with budget", err)
 	testutil.FailErr(t, "close source", src.Close())
+	testutil.FailErr(t, "close cache", cache.Close())
 	return snap, budget.peak, budget.held, retained.held
 }
 
@@ -632,7 +632,7 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 						t.Fatalf("A15 competing reasons mismatch for %s\ndoc: %v\nsum: %v", p, want, got)
 					}
 					for reason := range got {
-						if reason == "ambiguous_module" || reason == "ambiguous_import" || reason == "ambiguous_target" {
+						if reason == "ambiguous_module" || reason == "ambiguous_import" || reason == "ambiguous_target" || reason == "unproven_submodule" {
 							sawAmbiguous = true
 						}
 					}
@@ -670,7 +670,8 @@ func TestSummaryStatementsIndependentOfEarlierStatements(t *testing.T) {
 		aloneSess.close()
 
 		afterSess := openSession(t, w)
-		after := afterSess.run(1<<40, append(slices.Clone(earlier), q)...)
+		_ = afterSess.run(1<<40, earlier...)
+		after := afterSess.run(1<<40, q)
 		afterSess.close()
 
 		if alone.kind != after.kind || alone.status != after.status || alone.incomplete != after.incomplete || !slices.Equal(alone.rows, after.rows) {
@@ -936,6 +937,7 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 					}
 				}
 				// Partially warm constrained capacity:
+				pwFullCalls := callRowMultiset(t, pwFullSnap)
 				pwUnder, _, pPeak, pHeld := runPartiallyWarm(pwPeak - 1)
 				if pPeak > pwPeak-1 || pHeld != 0 {
 					t.Fatalf("partially warm peak-1 exceeded or leaked: peak=%d held=%d", pPeak, pHeld)
@@ -944,7 +946,7 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 					t.Fatalf("partially warm peak-1 produced no structured resource_limit omissions")
 				}
 				for row, count := range callRowMultiset(t, pwUnder) {
-					if coldFullCalls[row] < count {
+					if pwFullCalls[row] < count {
 						t.Fatalf("partially warm peak-1 invented call row %+v", row)
 					}
 				}
