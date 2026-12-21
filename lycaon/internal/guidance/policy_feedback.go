@@ -6,8 +6,10 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -117,42 +119,65 @@ func composedField(text string, lead int, spans []pongoplain.EmittedValue) any {
 	return pongoplain.ComposedSpans(text, shifted...)
 }
 
-// resolveEmittedDataValues maps binding names actually interpolated into a
-// copy field back to their sealed hostsyntax.Encoded values in data.
-func resolveEmittedDataValues(bindings []string, data map[string]any) []hostsyntax.Encoded {
+// resolveEmittedDataValues maps interpolated copy bindings back to their
+// sealed hostsyntax.Encoded values and exact byte spans in rendered.
+func resolveEmittedDataValues(rendered string, bindings []oarcore.EmittedBinding, data map[string]any) []pongoplain.EmittedValue {
 	if len(bindings) == 0 || len(data) == 0 {
 		return nil
 	}
-	var out []hostsyntax.Encoded
-	for _, name := range bindings {
-		bare := strings.TrimPrefix(strings.TrimSpace(name), oarcopy.HostFactNamespace+".")
-		raw, ok := data[name]
-		if !ok && bare != name {
+	var out []pongoplain.EmittedValue
+	for _, b := range bindings {
+		bare := strings.TrimPrefix(strings.TrimSpace(b.Name), oarcopy.HostFactNamespace+".")
+		raw, ok := data[b.Name]
+		if !ok && bare != b.Name {
 			raw, ok = data[bare]
 		}
 		if ok {
-			out = appendEncodedValue(out, raw)
+			out = appendEncodedSpans(out, rendered, b.Start, b.End, raw)
 		}
 		if bare == "next_steps" {
 			if nextCalls, hasNext := data[api.ToolFeedbackNextCalls]; hasNext {
-				out = appendEncodedValue(out, nextCalls)
+				out = appendEncodedSpans(out, rendered, b.Start, b.End, nextCalls)
 			}
 		}
 	}
 	return out
 }
 
-func appendEncodedValue(out []hostsyntax.Encoded, raw any) []hostsyntax.Encoded {
+func appendEncodedSpans(out []pongoplain.EmittedValue, rendered string, start, end int, raw any) []pongoplain.EmittedValue {
 	switch typed := raw.(type) {
 	case hostsyntax.Encoded:
-		return append(out, typed)
+		return append(out, pongoplain.EmittedValue{Start: start, End: end, Value: typed})
 	case []hostsyntax.Shell:
-		for _, item := range typed {
-			out = append(out, item)
+		pos := start
+		for i, item := range typed {
+			if i > 0 {
+				pos += 2 // ", " join separator
+			}
+			itemLen := len(item.String())
+			if itemLen > 0 && pos+itemLen <= end {
+				out = append(out, pongoplain.EmittedValue{Start: pos, End: pos + itemLen, Value: item})
+			}
+			pos += itemLen
 		}
 	case []toolreach.Call:
+		if start < 0 || end > len(rendered) || start >= end {
+			return out
+		}
+		cursor := start
 		for _, call := range typed {
-			out = append(out, call.Text())
+			enc := call.Text()
+			needle := enc.String()
+			if needle == "" {
+				continue
+			}
+			idx := strings.Index(rendered[cursor:end], needle)
+			if idx < 0 {
+				continue
+			}
+			s := cursor + idx
+			out = append(out, pongoplain.EmittedValue{Start: s, End: s + len(needle), Value: enc})
+			cursor = s + len(needle)
 		}
 	}
 	return out
