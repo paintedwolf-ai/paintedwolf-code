@@ -115,7 +115,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		previews := map[string]shell.Previews{}
 		var closers []*workspace.Reviews
 		for rootName, entry := range entries {
-			rev, revErr := databaseReviews(tc, entry, broker, revisions, writable[rootName])
+			rev, revErr := databaseReviews(tc, entry, broker, revisions, writable[rootName], "python")
 			if revErr != nil {
 				for _, c := range closers {
 					c.Close()

@@ -42,6 +42,12 @@ func (q *queue) Catalog(ctx context.Context, rootID string) (map[string][][]any,
 
 func TestIntentPublication(t *testing.T) {
 	h := graphHost(t)
+	h.facts["files"] = [][]any{{"a.py", "python", "digest-a"}}
+	h.facts["definitions"] = [][]any{{"x", "x", "x", "function", "a.py", int64(1), int64(1), "python"}}
+	h.facts["calls"] = append(h.facts["calls"],
+		[]any{"x", "b", "a.py", int64(3), int64(0), "a", "x", "b", int64(1), "discarded", "python"},
+		[]any{"x", "e", "a.py", int64(4), int64(0), "d", "x", "e", int64(1), "discarded", "python"},
+	)
 	q := &queue{plans: map[string]relation.Intent{}}
 	original := relation.Origin{SessionID: "session", Agent: "worker", Turn: 2, MessageID: "message", ToolCallID: "call"}
 	origin := original

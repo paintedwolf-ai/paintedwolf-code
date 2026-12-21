@@ -24,6 +24,7 @@ type Review struct {
 	Preview               relation.Preview
 	Bases                 []string
 	Digest, State, Reason string
+	MovedSources          []string `json:",omitempty"`
 	JournalIDs            []string
 }
 type Propose func(context.Context, relation.Intent) (relation.Preview, []string, error)
@@ -33,6 +34,7 @@ type Reviews struct {
 	entry   Entry
 	propose Propose
 	publish Publish
+	observe ObservePublication
 	budget  relation.Budget
 	release []func()
 }
@@ -44,6 +46,17 @@ func (r *Reviews) WithPublish(p Publish) *Reviews {
 	}
 	return r
 }
+
+// WithObserve configures durable source-journal observation for crash recovery.
+func (r *Reviews) WithObserve(o ObservePublication) *Reviews {
+	if r != nil {
+		r.observe = o
+	}
+	return r
+}
+
+func (r *Reviews) CanPreview() bool { return r != nil && r.propose != nil }
+func (r *Reviews) CanApply() bool   { return r != nil && r.propose != nil && r.publish != nil }
 
 var _ shell.Previews = (*Reviews)(nil)
 
@@ -110,6 +123,9 @@ func (f *Frame) ledgerAccess(ctx context.Context, keys []string, write bool, fn 
 }
 
 func target(in relation.Intent) string {
+	if in.Apply != nil {
+		return opaque("apply", in.Apply.PlanID, in.PlanID)
+	}
 	if in.Rename != nil {
 		return opaque("rename", in.Rename.DefinitionID)
 	}
@@ -128,18 +144,23 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 	if err != nil {
 		return Review{}, err
 	}
-	result := Review{Intent: in, State: "refused", Reason: p.Reason}
+	result := Review{Intent: in, State: "refused", Reason: p.Reason, MovedSources: slices.Clone(p.MovedSources)}
 	if p.Reason != "" {
-		if p.Reason == "stale_snapshot" && len(in.SourceDigests) > 0 {
-			result.Reason = "stale_source:" + strings.Join(slices.Sorted(maps.Keys(in.SourceDigests)), ",")
+		if len(result.MovedSources) > 0 {
+			result.Reason = "stale_source:" + strings.Join(result.MovedSources, ",")
 		}
 		return result, nil
 	}
 	if len(in.SourceDigests) > 0 {
+		movedSet := map[string]bool{}
 		for _, h := range p.Hunks {
 			if want, ok := in.SourceDigests[h.Path]; ok && want != "" && want != h.Digest {
-				return Review{Intent: in, State: "refused", Reason: "stale_source:" + h.Path}, nil
+				movedSet[h.Path] = true
 			}
+		}
+		if len(movedSet) > 0 {
+			moved := slices.Sorted(maps.Keys(movedSet))
+			return Review{Intent: in, State: "refused", Reason: "stale_source:" + strings.Join(moved, ","), MovedSources: moved}, nil
 		}
 	}
 	if p.Digest == "" || len(p.Hunks) == 0 || len(p.Hunks) > 4096 {
@@ -209,10 +230,10 @@ func (r *Reviews) get(ctx context.Context, id string) (Review, error) {
 	return review, err
 }
 
-func (r *Reviews) applyCommitted(ctx context.Context, planID, digest string) error {
+func (r *Reviews) applyCommitted(ctx context.Context, planID, digest string) (Review, error) {
 	applied, err := r.Decide(ctx, planID, digest, true, r.publish)
 	if err == nil && applied.State == "applied" {
-		return nil
+		return applied, nil
 	}
 	state := applied.State
 	if state == "" {
@@ -222,7 +243,90 @@ func (r *Reviews) applyCommitted(ctx context.Context, planID, digest string) err
 	if reason == "" && err != nil {
 		reason = err.Error()
 	}
-	return &shell.IntentOutcomeError{PlanID: planID, State: state, Reason: reason, Err: err}
+	return applied, &shell.IntentOutcomeError{PlanID: planID, State: state, Reason: reason, MovedSources: applied.MovedSources, Err: err}
+}
+
+func (r *Reviews) reconcileApplying(ctx context.Context, planID, digest string) (Review, error) {
+	if r.observe == nil {
+		return Review{State: "partial", Reason: "inspect_source_ledger"}, &shell.IntentOutcomeError{PlanID: planID, State: "partial", Reason: "inspect_source_ledger"}
+	}
+	rec, err := r.Reconcile(ctx, planID, digest, r.observe)
+	if err != nil {
+		return rec, err
+	}
+	if rec.State == "applied" {
+		return rec, nil
+	}
+	return rec, &shell.IntentOutcomeError{PlanID: planID, State: rec.State, Reason: rec.Reason}
+}
+
+func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
+	if r.propose == nil {
+		return ErrUnavailable
+	}
+	if prior, err := r.get(ctx, in.PlanID); err == nil && prior.State != "pending" {
+		switch prior.State {
+		case "applied":
+			return nil
+		case "applying":
+			rec, err := r.reconcileApplying(ctx, in.Apply.PlanID, in.Apply.Digest)
+			if rec.State == "applied" || rec.State == "partial" || rec.State == "failed" {
+				_ = r.save(ctx, Review{Intent: in, State: rec.State, Reason: rec.Reason}, "applying")
+			}
+			return err
+		default:
+			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: prior.State, Reason: prior.Reason, MovedSources: prior.MovedSources}
+		}
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if r.publish == nil || in.Apply.PlanID == "" || in.Apply.Digest == "" {
+		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: "refused", Reason: "apply_unavailable", Err: ErrUnavailable}
+	}
+	if err := r.insertPending(ctx, in); err != nil {
+		return err
+	}
+	targetPlan, err := r.get(ctx, in.Apply.PlanID)
+	if err != nil || targetPlan.Digest != in.Apply.Digest {
+		rec := Review{Intent: in, State: "refused", Reason: "invalid_plan"}
+		_ = r.save(ctx, rec, "pending")
+		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: rec.State, Reason: rec.Reason, Err: ErrUnavailable}
+	}
+	if targetPlan.State != "ready" {
+		rec := Review{Intent: in, State: "refused", Reason: "plan_already_" + targetPlan.State}
+		_ = r.save(ctx, rec, "pending")
+		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: rec.State, Reason: rec.Reason, Err: ErrStale}
+	}
+	if err := r.save(ctx, Review{Intent: in, State: "applying"}, "pending"); err != nil {
+		return err
+	}
+	applied, applyErr := r.applyCommitted(ctx, in.Apply.PlanID, in.Apply.Digest)
+	state, reason := applied.State, applied.Reason
+	if applyErr == nil {
+		state, reason = "applied", ""
+	} else if state == "" {
+		state = "failed"
+		if reason == "" {
+			reason = applyErr.Error()
+		}
+	}
+	_ = r.save(ctx, Review{Intent: in, State: state, Reason: reason, MovedSources: applied.MovedSources}, "applying")
+	return applyErr
+}
+
+func (r *Reviews) insertPending(ctx context.Context, in relation.Intent) error {
+	pending, err := json.Marshal(Review{Intent: in})
+	if err != nil {
+		return err
+	}
+	return r.access(ctx, true, func(tx *sql.Tx) error {
+		count, size, _, err := reviewUsage(ctx, tx, in.PlanID)
+		if err != nil || count >= maxReviews || size+len(pending) > maxReviewBytes {
+			return shell.ErrQuota
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,'pending',?,0) ON CONFLICT(plan) DO NOTHING", in.RootID, r.entry.root.Authority, in.PlanID, target(in), pending)
+		return err
+	})
 }
 
 func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
@@ -234,45 +338,34 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 		return ErrUnavailable
 	}
 	if in.Apply != nil {
-		if r.publish == nil || in.Apply.PlanID == "" || in.Apply.Digest == "" {
-			return &shell.IntentOutcomeError{PlanID: in.Apply.PlanID, State: "refused", Reason: "apply_unavailable", Err: ErrUnavailable}
-		}
-		return r.applyCommitted(ctx, in.Apply.PlanID, in.Apply.Digest)
+		return r.enqueueApply(ctx, in)
 	}
 	if r.propose == nil {
 		return ErrUnavailable
+	}
+	if !in.PreviewOnly && r.publish == nil {
+		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: "refused", Reason: "apply_unavailable", Err: ErrUnavailable}
 	}
 	if prior, err := r.get(ctx, in.PlanID); err == nil && prior.State != "pending" {
 		switch prior.State {
 		case "applied":
 			return nil
+		case "applying":
+			_, err := r.reconcileApplying(ctx, in.PlanID, prior.Digest)
+			return err
 		case "ready":
-			if !in.PreviewOnly && r.publish != nil {
-				return r.applyCommitted(ctx, in.PlanID, prior.Digest)
+			if !in.PreviewOnly {
+				_, err := r.applyCommitted(ctx, in.PlanID, prior.Digest)
+				return err
 			}
 			return nil
 		default:
-			if r.publish != nil {
-				return &shell.IntentOutcomeError{PlanID: in.PlanID, State: prior.State, Reason: prior.Reason}
-			}
-			return nil
+			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: prior.State, Reason: prior.Reason, MovedSources: prior.MovedSources}
 		}
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	pending, err := json.Marshal(Review{Intent: in})
-	if err != nil {
-		return err
-	}
-	err = r.access(ctx, true, func(tx *sql.Tx) error {
-		count, size, _, err := reviewUsage(ctx, tx, in.PlanID)
-		if err != nil || count >= maxReviews || size+len(pending) > maxReviewBytes {
-			return shell.ErrQuota
-		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,'pending',?,0) ON CONFLICT(plan) DO NOTHING", in.RootID, r.entry.root.Authority, in.PlanID, target(in), pending)
-		return err
-	})
-	if err != nil {
+	if err := r.insertPending(ctx, in); err != nil {
 		return err
 	}
 	review, err := r.proposal(ctx, in)
@@ -286,13 +379,11 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 		return err
 	}
 	if review.State == "refused" || review.State == "failed" {
-		if r.publish != nil {
-			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: review.State, Reason: review.Reason}
-		}
-		return nil
+		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: review.State, Reason: review.Reason, MovedSources: review.MovedSources}
 	}
-	if !in.PreviewOnly && r.publish != nil && review.State == "ready" {
-		return r.applyCommitted(ctx, in.PlanID, review.Digest)
+	if !in.PreviewOnly && review.State == "ready" {
+		_, err := r.applyCommitted(ctx, in.PlanID, review.Digest)
+		return err
 	}
 	return nil
 }

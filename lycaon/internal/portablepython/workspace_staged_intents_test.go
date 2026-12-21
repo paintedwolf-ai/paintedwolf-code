@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
+	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -57,15 +59,7 @@ func (v *diskGraphView) Files(_ context.Context) ([]graph.File, error) {
 			return err
 		}
 		sum := sha256.Sum256(raw)
-		lang := ""
-		switch filepath.Ext(rel) {
-		case ".go":
-			lang = "go"
-		case ".py":
-			lang = "python"
-		case ".js":
-			lang = "javascript"
-		}
+		lang := filekind.LanguageForPath(rel)
 		out = append(out, graph.File{Path: filepath.ToSlash(rel), Lang: lang, Digest: hex.EncodeToString(sum[:]), Size: int64(len(raw))})
 		return nil
 	})
@@ -188,76 +182,124 @@ func (b stagedOnlyBroker) Open(ctx context.Context, operand string, readonly boo
 	return b.Broker.Open(ctx, operand, true)
 }
 
-func TestPythonAndShellRefactorParityMultiLanguage(t *testing.T) {
-	cases := []struct {
-		name      string
-		files     map[string]string
-		renameSQL string
-		checkFile string
-		wantSub   string
-	}{
-		{
-			name:      "python_rename",
-			files:     map[string]string{"lib.py": "def old():\n    return 1\n", "app.py": "from lib import old as h\ndef run():\n    return h()\n"},
-			renameSQL: "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'fresh' FROM definitions d CROSS JOIN snapshot s WHERE d.qualified_name='lib.old'",
-			checkFile: "lib.py",
-			wantSub:   "def fresh():",
-		},
-		{
-			name:      "go_rename",
-			files:     map[string]string{"main.go": "package app\nfunc old() int { return 1 }\nfunc run() int { return old() }\n"},
-			renameSQL: "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'fresh' FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'",
-			checkFile: "main.go",
-			wantSub:   "func fresh()",
-		},
-		{
-			name:      "js_rename",
-			files:     map[string]string{"app.js": "function old() { return 1; }\nfunction run() { return old(); }\n"},
-			renameSQL: "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'fresh' FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'",
-			checkFile: "app.js",
-			wantSub:   "function fresh()",
-		},
+func runRouteSQL(t *testing.T, fx *refactorFixture, route, opID, sqlText string) error {
+	t.Helper()
+	if route == "shell" {
+		var out bytes.Buffer
+		_, err := shell.Run(t.Context(), shell.Invocation{
+			Args: []string{fx.operand, sqlText}, Broker: fx.broker, Budget: fx.budget,
+			Origin: relation.Origin{SessionID: "s1", Agent: "coordinator", Turn: 1}, OperationID: opID,
+			Previews: fx.reviews, AdmitWrite: func(context.Context, shell.Write) error { return nil },
+			Stdout: &out, Stderr: io.Discard,
+		})
+		return err
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			sh := newRefactorFixture(t, tc.files)
-			var out bytes.Buffer
-			_, err := shell.Run(t.Context(), shell.Invocation{
-				Args: []string{sh.operand, tc.renameSQL}, Broker: sh.broker, Budget: sh.budget,
-				Origin: relation.Origin{SessionID: "s1", Agent: "coordinator", Turn: 1}, OperationID: "sh-" + tc.name,
-				Previews: sh.reviews, AdmitWrite: func(context.Context, shell.Write) error { return nil },
-				Stdout: &out, Stderr: io.Discard,
-			})
-			testutil.FailErr(t, "shell rename", err)
+	st, err := fx.broker.(shell.Stager).Stage(t.Context(), fx.operand)
+	testutil.FailErr(t, "stage", err)
+	r, err := shell.OpenStaged(t.Context(), shell.Invocation{
+		Args: []string{fx.operand}, Broker: stagedOnlyBroker{Broker: fx.broker, stage: st}, Budget: fx.budget,
+		Origin: relation.Origin{SessionID: "s1", Agent: "coordinator", Turn: 1}, OperationID: opID,
+		Previews: fx.reviews,
+	})
+	testutil.FailErr(t, "open staged", err)
+	c, runErr := r.Execute(sqlText, shell.Parameters{})
+	if c != nil {
+		testutil.FailErr(t, "close cursor", c.Close())
+	}
+	testutil.FailErr(t, "close reader", r.Close())
+	ch, chErr := st.Changes()
+	testutil.FailErr(t, "staged changes", chErr)
+	testutil.FailErr(t, "close stage", st.Close())
+	if !ch.Empty() {
+		t.Fatalf("staged changeset non-empty after %s: %+v", opID, ch)
+	}
+	return runErr
+}
 
-			py := newRefactorFixture(t, tc.files)
-			st, err := py.broker.(shell.Stager).Stage(t.Context(), py.operand)
-			testutil.FailErr(t, "stage", err)
-			r, err := shell.OpenStaged(t.Context(), shell.Invocation{
-				Args: []string{py.operand}, Broker: stagedOnlyBroker{Broker: py.broker, stage: st}, Budget: py.budget,
-				Origin: relation.Origin{SessionID: "s1", Agent: "coordinator", Turn: 1}, OperationID: "py-" + tc.name,
-				Previews: py.reviews,
-			})
-			testutil.FailErr(t, "open staged", err)
-			c, err := r.Execute(tc.renameSQL, shell.Parameters{})
-			testutil.FailErr(t, "staged rename", err)
-			testutil.FailErr(t, "close cursor", c.Close())
-			testutil.FailErr(t, "close reader", r.Close())
-			ch, err := st.Changes()
-			testutil.FailErr(t, "staged changes", err)
-			testutil.FailErr(t, "close stage", st.Close())
-			if !ch.Empty() {
-				t.Fatalf("staged changeset non-empty after rename: %+v", ch)
+func TestPythonAndShellRefactorParityMultiLanguage(t *testing.T) {
+	// Discover every supported (language, operation) pair from the real
+	// EditCapabilities catalog and exercise grammar.Editable across all of them.
+	probe := newRefactorFixture(t, map[string]string{"probe.go": "package p\nfunc old(){}\n"})
+	lease, err := probe.broker.Open(t.Context(), probe.operand, true)
+	testutil.FailErr(t, "open probe", err)
+	caps, err := lease.Source.(relation.Planner).EditCapabilities(t.Context())
+	testutil.FailErr(t, "edit capabilities", err)
+	testutil.FailErr(t, "close probe", lease.Close())
+
+	const (
+		renameSQL0   = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'fresh' FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'"
+		renameSQL1   = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'fresh',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'"
+		retargetSQL0 = "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='other'"
+		retargetSQL1 = "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id,preview) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id,1 FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='other'"
+		conflictSQL  = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'other' FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'"
+	)
+
+	tested := 0
+	for _, row := range caps {
+		lang, op, support := row[0].(string), row[2].(string), row[3].(string)
+		if (op != "rename" && op != "retarget") || (support != "supported" && support != "partial") {
+			continue
+		}
+		tc, ok := grammar.Editable[lang]
+		if !ok {
+			t.Fatalf("missing grammar.Editable fixture for supported %s/%s", lang, op)
+		}
+		tested++
+		t.Run(lang+"/"+op, func(t *testing.T) {
+			files := map[string]string{tc.Path: tc.Source}
+			sql0, sql1 := renameSQL0, renameSQL1
+			if op == "retarget" {
+				sql0, sql1 = retargetSQL0, retargetSQL1
+			}
+			// Mode A: preview=0 (default apply at commit) on both routes.
+			sh0, py0 := newRefactorFixture(t, files), newRefactorFixture(t, files)
+			testutil.FailErr(t, "shell preview=0", runRouteSQL(t, sh0, "shell", "sh0-"+lang+"-"+op, sql0))
+			testutil.FailErr(t, "python preview=0", runRouteSQL(t, py0, "python", "py0-"+lang+"-"+op, sql0))
+			shPlans0, err := sh0.reviews.List(t.Context())
+			testutil.FailErr(t, "sh0 plans", err)
+			pyPlans0, err := py0.reviews.List(t.Context())
+			testutil.FailErr(t, "py0 plans", err)
+			if len(shPlans0) != 1 || len(pyPlans0) != 1 || shPlans0[0].State != "applied" || pyPlans0[0].State != "applied" || !slices.Equal(shPlans0[0].Preview.Hunks, pyPlans0[0].Preview.Hunks) {
+				t.Fatalf("preview=0 plan/hunk parity mismatch:\nshell=%+v\npython=%+v", shPlans0, pyPlans0)
+			}
+			shBody0, _ := os.ReadFile(filepath.Join(sh0.rootDir, tc.Path))
+			pyBody0, _ := os.ReadFile(filepath.Join(py0.rootDir, tc.Path))
+			if string(shBody0) != string(pyBody0) || string(pyBody0) == tc.Source {
+				t.Fatalf("preview=0 file parity mismatch:\nshell=%q\npython=%q", shBody0, pyBody0)
 			}
 
-			shFile, err := os.ReadFile(filepath.Join(sh.rootDir, tc.checkFile))
-			testutil.FailErr(t, "read shell file", err)
-			pyFile, err := os.ReadFile(filepath.Join(py.rootDir, tc.checkFile))
-			testutil.FailErr(t, "read python file", err)
-			if string(shFile) != string(pyFile) || !strings.Contains(string(pyFile), tc.wantSub) {
-				t.Fatalf("parity mismatch:\nshell:\n%s\npython:\n%s", shFile, pyFile)
+			// Mode B: preview=1 then explicit apply_requests on both routes.
+			sh1, py1 := newRefactorFixture(t, files), newRefactorFixture(t, files)
+			testutil.FailErr(t, "shell preview=1", runRouteSQL(t, sh1, "shell", "sh1-"+lang+"-"+op, sql1))
+			testutil.FailErr(t, "python preview=1", runRouteSQL(t, py1, "python", "py1-"+lang+"-"+op, sql1))
+			shPlans1, err := sh1.reviews.List(t.Context())
+			testutil.FailErr(t, "sh1 plans", err)
+			pyPlans1, err := py1.reviews.List(t.Context())
+			testutil.FailErr(t, "py1 plans", err)
+			if len(shPlans1) != 1 || len(pyPlans1) != 1 || shPlans1[0].State != "ready" || pyPlans1[0].State != "ready" || !slices.Equal(shPlans1[0].Preview.Hunks, pyPlans1[0].Preview.Hunks) {
+				t.Fatalf("preview=1 plan/hunk parity mismatch:\nshell=%+v\npython=%+v", shPlans1, pyPlans1)
+			}
+			testutil.FailErr(t, "shell apply_requests", runRouteSQL(t, sh1, "shell", "sha-"+lang+"-"+op, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", shPlans1[0].Intent.PlanID, shPlans1[0].Digest)))
+			testutil.FailErr(t, "python apply_requests", runRouteSQL(t, py1, "python", "pya-"+lang+"-"+op, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", pyPlans1[0].Intent.PlanID, pyPlans1[0].Digest)))
+			shBody1, _ := os.ReadFile(filepath.Join(sh1.rootDir, tc.Path))
+			pyBody1, _ := os.ReadFile(filepath.Join(py1.rootDir, tc.Path))
+			if string(shBody1) != string(pyBody1) || string(pyBody1) != string(pyBody0) {
+				t.Fatalf("preview=1+apply file parity mismatch:\nshell=%q\npython=%q\nwant=%q", shBody1, pyBody1, pyBody0)
+			}
+
+			// Mode C: conflicting rename produces matching typed refusal on both routes.
+			if op == "rename" {
+				shC, pyC := newRefactorFixture(t, files), newRefactorFixture(t, files)
+				shErr := runRouteSQL(t, shC, "shell", "shc-"+lang, conflictSQL)
+				pyErr := runRouteSQL(t, pyC, "python", "pyc-"+lang, conflictSQL)
+				if shErr == nil || pyErr == nil || shell.Kind(shErr) != shell.Kind(pyErr) {
+					t.Fatalf("conflict outcome parity mismatch: shell=%v (%s) python=%v (%s)", shErr, shell.Kind(shErr), pyErr, shell.Kind(pyErr))
+				}
 			}
 		})
+	}
+	if tested < 70 {
+		t.Fatalf("expected full supported language*operation catalog (>=70 pairs), tested %d", tested)
 	}
 }
 
@@ -295,27 +337,35 @@ conn.rollback()
 assert "def old():" in open("main.py").read()
 assert conn.execute("SELECT count(*) FROM howl.edit_plans").fetchone()[0] == 0
 
-# 2. Insert rename then commit: next read immediately sees renamed file.
+# 2. Caught failure on unmatched request does not poison connection.
+caught = False
+try:
+    conn.execute("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'nobody' FROM definitions d CROSS JOIN snapshot s WHERE d.name='does_not_exist'")
+except sqlite3.Error:
+    caught = True
+assert caught, "unmatched request must raise sqlite3.Error"
+
+# 3. Explicit transaction commit: next read immediately sees renamed file.
 conn.execute("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'committed_fn' FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'")
 assert "def old():" in open("main.py").read()
 conn.commit()
 after = open("main.py").read()
 assert "def committed_fn():" in after and "return committed_fn()" in after, after
 
-# 3. Reconnect to observe updated graph, preview=1 prepares ready plan without mutating disk; apply_requests applies it at commit.
+# 4. Autocommit mode (isolation_level=None): preview=1 then apply_requests.
 conn.close()
-conn = sqlite3.connect(path)
-conn.execute("INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'final_fn',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='committed_fn'")
-conn.commit()
+ac = sqlite3.connect(path, isolation_level=None)
+ac.execute("INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'previewed_fn',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='committed_fn'")
 assert "def committed_fn():" in open("main.py").read()
-row = conn.execute("SELECT plan_id, digest FROM howl.edit_plans WHERE state='ready'").fetchone()
+row = ac.execute("SELECT plan_id, digest FROM howl.edit_plans WHERE state='ready'").fetchone()
 assert row is not None and row[0] and row[1], row
-conn.execute("INSERT INTO apply_requests(plan_id,digest) VALUES(?,?)", (row[0], row[1]))
-conn.commit()
-final_text = open("main.py").read()
-assert "def final_fn():" in final_text and "return final_fn()" in final_text, final_text
-conn.close()
-print("ok")
+ac.execute("INSERT INTO apply_requests(plan_id,digest) VALUES(?,?)", (row[0], row[1]))
+after_apply = open("main.py").read()
+assert "def previewed_fn():" in after_apply and "return previewed_fn()" in after_apply, after_apply
+
+# 5. Uncaught failure after committed request: unclean settlement leaves committed rename applied.
+ac.close()
+raise RuntimeError("unclean exit after committed rename")
 `, dbs.Namespace, fx.entry.Name)
 
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
@@ -329,8 +379,13 @@ print("ok")
 		Databases: func(context.Context, string) (portablepython.Databases, error) { return dbs, nil },
 	})
 	testutil.FailErr(t, "execute guest program", err)
-	if resp.ExitCode != 0 || resp.Stdout != "ok\n" {
-		t.Fatalf("guest failed: exit=%d stdout=%q stderr=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
+	if resp.ExitCode == 0 || !strings.Contains(resp.Stderr, "unclean exit after committed rename") {
+		t.Fatalf("expected uncaught guest exception after committed rename: exit=%d stdout=%q stderr=%q", resp.ExitCode, resp.Stdout, resp.Stderr)
+	}
+	finalBody, err := os.ReadFile(filepath.Join(fx.rootDir, "main.py"))
+	testutil.FailErr(t, "read final file", err)
+	if !strings.Contains(string(finalBody), "def previewed_fn():") || !strings.Contains(string(finalBody), "return previewed_fn()") {
+		t.Fatalf("unclean settlement undid committed request: %q", finalBody)
 	}
 	if resp.Databases != nil {
 		t.Fatalf("requests must not produce staged database settlement outcome: %+v", resp.Databases)

@@ -65,6 +65,7 @@ func classify(kind ErrorKind, err error) error {
 // ordinary refused write while outbox delivery clears the delivered row.
 type IntentOutcomeError struct {
 	PlanID, State, Reason string
+	MovedSources          []string
 	Err                   error
 }
 

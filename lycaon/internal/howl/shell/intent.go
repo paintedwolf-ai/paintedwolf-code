@@ -22,25 +22,36 @@ func validPreviewFlag(v any) (bool, bool) {
 	return n == 1, ok && (n == 0 || n == 1)
 }
 
-func lookupSourceDigests(ctx context.Context, lease *Lease, table string, ids []string) map[string]string {
+type previewAuthority interface {
+	CanPreview() bool
+	CanApply() bool
+}
+
+func lookupSourceDigests(ctx context.Context, lease *Lease, snapshotID, table string, ids []string) (map[string]string, error) {
 	if len(ids) == 0 || lease == nil || lease.Source == nil {
-		return nil
+		return nil, fail(Admission, "missing source lease")
 	}
+	var tables []string
 	var targetTable string
 	var idCol, pathCol int
 	switch table {
 	case "rename_requests":
+		tables = []string{"files", "definitions", "calls", "refs"}
 		targetTable, idCol, pathCol = "definitions", 0, 4
 	case "retarget_requests":
+		tables = []string{"files", "calls"}
 		targetTable, idCol, pathCol = "calls", 5, 2
 	default:
-		return nil
+		return nil, fail(Admission, "unknown request")
 	}
-	snap, err := lease.Source.Load(ctx, []string{"files", targetTable})
+	snap, err := lease.Source.Load(ctx, tables)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	wanted := map[string]bool{}
+	if snap.ID == "" || snap.ID != snapshotID {
+		return nil, fail(Stale, "stale source snapshot")
+	}
+	wanted := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		wanted[id] = true
 	}
@@ -55,6 +66,7 @@ func lookupSourceDigests(ctx context.Context, lease *Lease, table string, ids []
 		}
 	}
 	digests := map[string]string{}
+	matched := map[string]bool{}
 	for _, row := range snap.Tables[targetTable] {
 		if len(row) <= idCol || len(row) <= pathCol {
 			continue
@@ -66,13 +78,38 @@ func lookupSourceDigests(ctx context.Context, lease *Lease, table string, ids []
 		if p, _ := row[pathCol].(string); p != "" {
 			if d := fileDigests[p]; d != "" {
 				digests[p] = d
+				matched[id] = true
 			}
 		}
 	}
-	if len(digests) == 0 {
-		return nil
+	if len(matched) != len(wanted) {
+		return nil, fail(Admission, "incomplete source evidence")
 	}
-	return digests
+	if table == "rename_requests" {
+		for _, row := range snap.Tables["calls"] {
+			if len(row) > 7 {
+				if calleeID, _ := row[7].(string); wanted[calleeID] {
+					if p, _ := row[2].(string); p != "" {
+						if d := fileDigests[p]; d != "" {
+							digests[p] = d
+						}
+					}
+				}
+			}
+		}
+		for _, row := range snap.Tables["refs"] {
+			if len(row) > 4 {
+				if targetID, _ := row[2].(string); wanted[targetID] {
+					if p, _ := row[4].(string); p != "" {
+						if d := fileDigests[p]; d != "" {
+							digests[p] = d
+						}
+					}
+				}
+			}
+		}
+	}
+	return digests, nil
 }
 
 // Requests are a statement-local collection point. Only the typed outbox is
@@ -81,6 +118,7 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	if s.store.in.Previews == nil {
 		return fail(Admission, "preview service unavailable")
 	}
+	auth, hasAuth := s.store.in.Previews.(previewAuthority)
 	base := relation.Intent{
 		Origin:           s.store.in.Origin,
 		RootID:           s.store.leases["main"].RootID,
@@ -90,11 +128,17 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		SourceGeneration: s.store.generations["main"],
 	}
 	if table == "apply_requests" {
+		if hasAuth && !auth.CanApply() {
+			return fail(Admission, "edit application not authorized")
+		}
 		intents, err := collectApplyIntents(ctx, s.store.c, base)
 		if err != nil {
 			return err
 		}
 		return s.enqueueOutbox(ctx, "apply_requests", intents, deps)
+	}
+	if hasAuth && !auth.CanPreview() {
+		return fail(Admission, "edit requests not authorized")
 	}
 	for _, src := range deps {
 		if src.Root != base.RootID || src.Reason != "" {
@@ -118,6 +162,13 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	intents, err := collectEditIntents(ctx, s.store.c, s.store.leases["main"], table, len(s.store.policy.Objects[table].Columns), base)
 	if err != nil {
 		return err
+	}
+	if hasAuth && !auth.CanApply() {
+		for _, intent := range intents {
+			if !intent.PreviewOnly {
+				return fail(Admission, "edit application not authorized")
+			}
+		}
 	}
 	return s.enqueueOutbox(ctx, table, intents, deps)
 }
@@ -217,7 +268,11 @@ func collectRenameIntents(ctx context.Context, rows *sql.Rows, lease *Lease, bas
 		return nil, fail(Admission, "no_target_matched")
 	}
 	for i := range intents {
-		intents[i].SourceDigests = lookupSourceDigests(ctx, lease, "rename_requests", []string{intents[i].Rename.DefinitionID})
+		digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "rename_requests", []string{intents[i].Rename.DefinitionID})
+		if err != nil {
+			return nil, err
+		}
+		intents[i].SourceDigests = digests
 	}
 	return intents, nil
 }
@@ -269,7 +324,11 @@ func collectRetargetIntents(ctx context.Context, rows *sql.Rows, lease *Lease, b
 	item.Row = 1
 	item.PreviewOnly = previewFlag
 	item.Retarget = retargets
-	item.SourceDigests = lookupSourceDigests(ctx, lease, "retarget_requests", siteIDs)
+	digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "retarget_requests", siteIDs)
+	if err != nil {
+		return nil, err
+	}
+	item.SourceDigests = digests
 	return []relation.Intent{item}, nil
 }
 

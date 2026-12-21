@@ -64,6 +64,7 @@ type Planner interface {
 type Preview struct {
 	Digest, Reason string
 	Hunks          []Hunk
+	MovedSources   []string `json:",omitempty"`
 }
 type Hunk struct {
 	Path, EvidenceID, Replacement, Original, Digest string

@@ -39,6 +39,9 @@ func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 			if err != nil {
 				return err
 			}
+			if item.Intent.Apply != nil {
+				continue
+			}
 			items = append(items, item)
 		}
 		return rows.Err()

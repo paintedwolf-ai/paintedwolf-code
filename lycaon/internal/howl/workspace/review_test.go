@@ -58,7 +58,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	reviews, err := f.Reviews(key, reviewBudget{}, proposal)
 	testutil.FailErr(t, "reviews", err)
 	newIntent := func(name string) relation.Intent {
-		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: 1, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: name}}
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: 1, SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: "x", NewName: name}}
 		id, _, err := in.Outbox()
 		testutil.FailErr(t, "encode", err)
 		in.PlanID = id
