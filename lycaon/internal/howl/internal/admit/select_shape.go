@@ -314,7 +314,7 @@ func parseTableFactor(toks []string, i int, tables map[string]TableRef, nullable
 		end := matchingParen(toks, i)
 		inner := toks[i+1 : end]
 		before := snapshotSchemaCounts(tables)
-		plain, agg := true, false
+		var plain, agg bool
 		if len(inner) > 0 && Fold(inner[0]) == "select" {
 			plain, agg = classifySelectCore(inner, tables, nullable)
 		} else if len(inner) > 0 && (Fold(inner[0]) == "with" || Fold(inner[0]) == "values") {
@@ -480,9 +480,10 @@ func isJoinStart(toks []string, i int) bool {
 func matchingParen(toks []string, open int) int {
 	depth := 0
 	for i := open; i < len(toks); i++ {
-		if toks[i] == "(" {
+		switch toks[i] {
+		case "(":
 			depth++
-		} else if toks[i] == ")" {
+		case ")":
 			depth--
 			if depth == 0 {
 				return i

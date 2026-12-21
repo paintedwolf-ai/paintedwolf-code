@@ -11,16 +11,18 @@ func tokenizeForTest(sql string) []string {
 	return strings.Fields(replacer.Replace(sql))
 }
 
+type selectShapeCase struct {
+	name       string
+	sql        string
+	plain      bool
+	aggregated bool
+	table      string
+	wantCount  int
+	wantNull   bool
+}
+
 func TestClassifySelectShape(t *testing.T) {
-	cases := []struct {
-		name       string
-		sql        string
-		plain      bool
-		aggregated bool
-		table      string
-		wantCount  int
-		wantNull   bool
-	}{
+	cases := []selectShapeCase{
 		{
 			name:      "plain select single relation",
 			sql:       "SELECT message_id, body FROM messages WHERE message_id = 'm1'",
@@ -121,6 +123,13 @@ func TestClassifySelectShape(t *testing.T) {
 			table:     "messages",
 			wantCount: 1,
 		},
+	}
+
+	runSelectShapeCases(t, cases)
+}
+
+func TestClassifySelectDerivedAndSchemaOrigin(t *testing.T) {
+	cases := []selectShapeCase{
 		{
 			name:       "derived grouped subquery rejected as aggregated",
 			sql:        "SELECT message_id, body FROM (SELECT message_id, body FROM messages GROUP BY message_id)",
@@ -185,6 +194,11 @@ func TestClassifySelectShape(t *testing.T) {
 		},
 	}
 
+	runSelectShapeCases(t, cases)
+}
+
+func runSelectShapeCases(t *testing.T, cases []selectShapeCase) {
+	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			shape := ClassifySelect(&Plan{SQL: tc.sql, Tokens: tokenizeForTest(tc.sql)})
