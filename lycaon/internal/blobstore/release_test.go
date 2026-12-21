@@ -1,12 +1,17 @@
 package blobstore
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/bytebound"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -15,12 +20,16 @@ func TestReleaseRootClosesIdleCursorsAndRespectsPathBoundaries(t *testing.T) {
 	root := filepath.Join(base, "store")
 	nested := filepath.Join(root, "projects", "p1")
 	sibling := filepath.Join(base, "store-other")
-	for _, dir := range []string{root, nested, sibling} {
+	trailingSpace := filepath.Join(base, "store ")
+	for _, dir := range []string{root, nested, sibling, trailingSpace} {
 		testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o755))
 	}
+	link := filepath.Join(base, "store-link")
+	testutil.FailErr(t, "symlink", os.Symlink(root, link))
 	t.Cleanup(func() {
 		ReleaseRoot(root)
 		ReleaseRoot(sibling)
+		ReleaseRoot(trailingSpace)
 	})
 
 	attachIdleCursor := func(store Store) (key string, contentDir, stagingDir *os.File) {
@@ -40,17 +49,22 @@ func TestReleaseRootClosesIdleCursorsAndRespectsPathBoundaries(t *testing.T) {
 	rootStore := Store{Root: root, Dir: "tool-output"}
 	nestedStore := Store{Root: nested, Dir: "model-content"}
 	siblingStore := Store{Root: sibling, Dir: "tool-output"}
+	spaceStore := Store{Root: trailingSpace, Dir: "tool-output"}
 
 	rootKey, rootContent, rootStaging := attachIdleCursor(rootStore)
 	nestedKey, nestedContent, nestedStaging := attachIdleCursor(nestedStore)
 	siblingKey, siblingContent, siblingStaging := attachIdleCursor(siblingStore)
+	spaceKey, spaceContent, spaceStaging := attachIdleCursor(spaceStore)
 
-	ReleaseRoot(root)
+	// Releasing through the symlink alias must match root and nested,
+	// while protecting both the sibling prefix and whitespace-distinct directory.
+	ReleaseRoot(link)
 
 	storeStates.Lock()
 	_, rootRetained := storeStates.byKey[rootKey]
 	_, nestedRetained := storeStates.byKey[nestedKey]
 	_, siblingRetained := storeStates.byKey[siblingKey]
+	_, spaceRetained := storeStates.byKey[spaceKey]
 	storeStates.Unlock()
 
 	if rootRetained || nestedRetained {
@@ -58,6 +72,9 @@ func TestReleaseRootClosesIdleCursorsAndRespectsPathBoundaries(t *testing.T) {
 	}
 	if !siblingRetained {
 		t.Fatal("sibling prefix root state was unexpectedly released")
+	}
+	if !spaceRetained {
+		t.Fatal("whitespace-distinct root state was unexpectedly released")
 	}
 	for name, f := range map[string]*os.File{
 		"root content":   rootContent,
@@ -69,11 +86,15 @@ func TestReleaseRootClosesIdleCursorsAndRespectsPathBoundaries(t *testing.T) {
 			t.Fatalf("%s cursor stat err = %v, want os.ErrClosed", name, err)
 		}
 	}
-	if _, err := siblingContent.Stat(); err != nil {
-		t.Fatalf("sibling content cursor unexpectedly closed: %v", err)
-	}
-	if _, err := siblingStaging.Stat(); err != nil {
-		t.Fatalf("sibling staging cursor unexpectedly closed: %v", err)
+	for name, f := range map[string]*os.File{
+		"sibling content": siblingContent,
+		"sibling staging": siblingStaging,
+		"space content":   spaceContent,
+		"space staging":   spaceStaging,
+	} {
+		if _, err := f.Stat(); err != nil {
+			t.Fatalf("%s cursor unexpectedly closed: %v", name, err)
+		}
 	}
 
 	// Repeated reopen on the same root acquires a clean fresh state.
@@ -83,6 +104,40 @@ func TestReleaseRootClosesIdleCursorsAndRespectsPathBoundaries(t *testing.T) {
 		t.Fatal("reopened store state unexpectedly carried stale cursors")
 	}
 	release()
+}
+
+func TestReleaseRootClosesMultiBatchPruneCursor(t *testing.T) {
+	root := t.TempDir()
+	t.Cleanup(func() { ReleaseRoot(root) })
+
+	before := descriptors.ObserveNative()
+	store := Store{Root: root, Dir: "tool-output", StagedTTL: time.Hour}
+	for i := range expiredPruneBatch + 2 {
+		name := fmt.Sprintf("blob-%03d.txt", i)
+		_, err := store.PutContext(t.Context(), name, bytes.NewReader([]byte(name)), bytebound.Materialization(1024))
+		testutil.FailErr(t, "put blob", err)
+	}
+
+	key := filepath.Clean(store.Root) + "\x00" + store.Dir
+	storeStates.Lock()
+	state := storeStates.byKey[key]
+	hasCursor := state != nil && state.contentPrune.dir != nil
+	storeStates.Unlock()
+	if !hasCursor {
+		t.Fatal("expected multi-batch prune cursor to remain open after >batch puts")
+	}
+
+	ReleaseRoot(root)
+
+	storeStates.Lock()
+	_, retained := storeStates.byKey[key]
+	storeStates.Unlock()
+	if retained {
+		t.Fatal("idle prune cursor state remained after ReleaseRoot")
+	}
+	if after := descriptors.ObserveNative(); before.Available && after.Available && after.Count > before.Count {
+		t.Fatalf("native handle count grew after ReleaseRoot: before=%d after=%d", before.Count, after.Count)
+	}
 }
 
 func TestReleaseRootPreservesActiveUsersAndPruneProgress(t *testing.T) {

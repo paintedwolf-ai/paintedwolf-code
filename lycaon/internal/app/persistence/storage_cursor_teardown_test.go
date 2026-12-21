@@ -14,84 +14,96 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-type orderedTrackedResource struct {
-	name    string
-	order   int
-	cleanup func(context.Context) error
+type registryLifetime struct {
+	registry *resourcelifecycle.Registry
+	scope    resourcelifecycle.Scope
 }
 
-type recordingResources struct {
-	tracked  []orderedTrackedResource
-	executed []string
+func (l *registryLifetime) Track(name string, order int, cleanup func(context.Context) error) {
+	_ = l.registry.Track(l.scope, name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
+		return cleanup(ctx)
+	})
 }
 
-func (r *recordingResources) Track(name string, order int, cleanup func(context.Context) error) {
-	r.tracked = append(r.tracked, orderedTrackedResource{name: name, order: order, cleanup: cleanup})
+func (l *registryLifetime) SetDB(database *db.Store) {
+	l.Track("database", 130, database.Shutdown)
 }
 
-func (r *recordingResources) SetDB(database *db.Store) {
-	r.Track("database", 130, database.Shutdown)
-}
-
-func (r *recordingResources) release(t *testing.T) {
-	t.Helper()
-	slices.SortStableFunc(r.tracked, func(a, b orderedTrackedResource) int { return a.order - b.order })
-	for _, resource := range r.tracked {
-		testutil.FailErr(t, "release "+resource.name, resource.cleanup(context.Background()))
-		r.executed = append(r.executed, resource.name)
-	}
-}
-
-func TestRuntimeTeardownReleasesStorageCursorsBeforeInstanceLockAndReopens(t *testing.T) {
+func TestRuntimeTeardownReleasesNativeHandlesAcrossReopenAndDistinctStores(t *testing.T) {
 	ctx := t.Context()
-	storeDir := t.TempDir()
-	dbPath := filepath.Join(storeDir, "store.db")
-
-	openExerciseAndClose := func(iteration int) {
+	// Warm runtime baseline before measuring native handle delta.
+	exerciseStore := func(storeDir string, iteration int) {
+		dbPath := filepath.Join(storeDir, "store.db")
+		reg := resourcelifecycle.NewRegistry()
+		lifetime := &registryLifetime{registry: reg, scope: resourcelifecycle.DeviceScope()}
 		rt := &Runtime{}
-		resources := &recordingResources{}
-		testutil.FailErr(t, "open runtime", rt.Open(ctx, dbPath, nil, slog.Default(), resources))
+		testutil.FailErr(t, "open runtime", rt.Open(ctx, dbPath, nil, slog.Default(), lifetime))
 
-		// Populate >128 blobs in tool-output so blobstore retains a multi-batch prune cursor.
-		blobs := blobstore.Store{Root: rt.Directory, Dir: "tool-output", StagedTTL: time.Hour}
-		for i := range 130 {
-			name := fmt.Sprintf("iter-%d-blob-%03d.txt", iteration, i)
-			_, err := blobs.PutContext(ctx, name, bytes.NewReader([]byte(name)), bytebound.Materialization(1024))
-			testutil.FailErr(t, "put blob", err)
-		}
-
-		// Write beneath projects/p1/model-content/ab so fseffect caches the shard parent directory.
-		projRoot := filepath.Join(rt.Directory, "projects", "p1")
-		testutil.FailErr(t, "mkdir project", os.MkdirAll(projRoot, 0o755))
-		f, err := fseffect.OpenWrite(fseffect.Location{Root: projRoot, Rel: fmt.Sprintf("model-content/ab/obj-%d", iteration)}, false, 0o600)
-		testutil.FailErr(t, "open write under project", err)
-		_, err = f.Write([]byte("payload"))
-		testutil.FailErr(t, "write payload", err)
-		testutil.FailErr(t, "close payload", f.Close())
-
-		resources.release(t)
-
+		tracked := reg.Tracked(lifetime.scope)
 		indexOf := func(name string) int {
-			idx := slices.Index(resources.executed, name)
+			idx := slices.Index(tracked, name)
 			if idx < 0 {
-				t.Fatalf("missing executed cleanup %q in %v", name, resources.executed)
+				t.Fatalf("missing tracked cleanup %q in %v", name, tracked)
 			}
 			return idx
 		}
-		dbIdx := indexOf("database")
-		blobIdx := indexOf("blobstore-cursors")
-		fsIdx := indexOf("fseffect-parent-cache")
-		lockIdx := indexOf("instance-lock")
-		if !(dbIdx < blobIdx && blobIdx < fsIdx && fsIdx < lockIdx) {
-			t.Fatalf("unexpected teardown execution order: %v", resources.executed)
+		if !(indexOf("database") < indexOf("blobstore-cursors") &&
+			indexOf("blobstore-cursors") < indexOf("fseffect-parent-cache") &&
+			indexOf("fseffect-parent-cache") < indexOf("instance-lock")) {
+			t.Fatalf("unexpected tracked cleanup order: %v", tracked)
 		}
+
+		blobs := blobstore.Store{Root: rt.Directory, Dir: "tool-output", StagedTTL: time.Hour}
+		_, err := blobs.PutContext(ctx, fmt.Sprintf("stream-%d.txt", iteration), bytes.NewReader([]byte("tool output")), bytebound.Materialization(1024))
+		testutil.FailErr(t, "put tool-output blob", err)
+
+		projRoot := filepath.Join(rt.Directory, "projects", "00000000-0000-4000-8000-000000000001")
+		testutil.FailErr(t, "mkdir project root", os.MkdirAll(projRoot, 0o755))
+		f, err := fseffect.OpenWrite(fseffect.Location{
+			Root: projRoot,
+			Rel:  fmt.Sprintf("model-content/%02x/obj-%d", iteration%256, iteration),
+		}, false, 0o600)
+		testutil.FailErr(t, "open write under project", err)
+		_, err = f.Write([]byte("model content payload"))
+		testutil.FailErr(t, "write payload", err)
+		testutil.FailErr(t, "close payload", f.Close())
+
+		testutil.FailErr(t, "dispose runtime resources", reg.Dispose(ctx, lifetime.scope))
 	}
 
-	// Exercise real open -> cursor/cache retention -> teardown -> reopen twice.
-	openExerciseAndClose(1)
-	openExerciseAndClose(2)
+	// Prime one-time runtime initialization (DB/web-index/lock) without populating
+	// fseffect's parent cache so a no-op teardown callback would show +1 handle.
+	primeReg := resourcelifecycle.NewRegistry()
+	primeLifetime := &registryLifetime{registry: primeReg, scope: resourcelifecycle.DeviceScope()}
+	primeRT := &Runtime{}
+	testutil.FailErr(t, "open prime runtime", primeRT.Open(ctx, filepath.Join(t.TempDir(), "store.db"), nil, slog.Default(), primeLifetime))
+	testutil.FailErr(t, "dispose prime runtime", primeReg.Dispose(ctx, primeLifetime.scope))
+
+	before := descriptors.ObserveNative()
+	if !before.Available {
+		t.Skip("native handle observation unavailable on this host")
+	}
+
+	// Reopen the same store repeatedly and also cycle distinct store roots.
+	reopenDir := t.TempDir()
+	for i := 1; i <= 3; i++ {
+		exerciseStore(reopenDir, i)
+	}
+	for i := 4; i <= 6; i++ {
+		exerciseStore(t.TempDir(), i)
+	}
+
+	after := descriptors.ObserveNative()
+	if !after.Available {
+		t.Fatal("native handle observation became unavailable")
+	}
+	if after.Count > before.Count {
+		t.Fatalf("native handles leaked across runtime teardown/reopen: before=%d after=%d", before.Count, after.Count)
+	}
 }
