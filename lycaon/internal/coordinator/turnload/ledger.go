@@ -79,10 +79,9 @@ type sessionLoads struct {
 	// tool event ranks skills against; empty after a restart.
 	request string
 	// toolEvent names the loadable tool that claimed this turn's skill read.
-	toolEvent           string
-	restored            bool
-	restoreOrderPending bool
-	surfaceKnown        bool
+	toolEvent    string
+	restored     bool
+	surfaceKnown bool
 	immediate           map[string]bool
 	loadable            map[string]bool
 	authorized          map[string]bool
@@ -514,7 +513,6 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	}
 	requested, used := replayLoads(history)
 	standing := make(map[string]Load, len(recorded.Tools))
-	offered := make([]string, 0, len(recorded.Tools))
 	for _, load := range recorded.Tools {
 		name := strings.TrimSpace(load.Tool)
 		if name == "" || (load.Source != SourcePredicted && load.Source != SourceRequested && load.Source != SourceCompanion && load.Source != SourceFallback) {
@@ -522,14 +520,13 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 		}
 		load.Tool = name
 		standing[name] = load
-		offered = append(offered, name)
 		if load.Source == SourceRequested {
 			if _, ok := requested[name]; !ok {
 				requested[name] = load.Need
 			}
 		}
 	}
-	restoreOrderPending := true
+	var offered []string
 	if len(recorded.Offered) > 0 {
 		offered = make([]string, 0, len(recorded.Offered))
 		seen := make(map[string]bool, len(recorded.Offered))
@@ -541,13 +538,11 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 			seen[name] = true
 			offered = append(offered, name)
 		}
-		restoreOrderPending = false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
 	s.restored = true
-	s.restoreOrderPending = restoreOrderPending
 	s.surfaceKnown = false
 	s.immediate = map[string]bool{}
 	s.loadable = map[string]bool{}
