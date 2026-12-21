@@ -21,7 +21,7 @@ var guidanceEmission = []invariants.Invariant{{
 		invariants.Func("internal/guidance", "FormatCoordinatorNudge"),
 	},
 	Check: func(r *invariants.Run) {
-		scan := r.GuidanceEmission()
+		scan := invariants.GuidanceEmissionOf(r.Corpus)
 		for _, site := range scan.QueuePendingTextSites {
 			r.Report("%s: QueuePendingText; queue a registered hint through the coordinator nudge", site)
 		}

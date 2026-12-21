@@ -1,5 +1,6 @@
 """GitHub operations never execute the combined branch with coordinator credentials."""
 from ci_policy.github import api, pages
+from .selection import HOLDS
 
 
 def graphql(repository, query):
@@ -84,7 +85,7 @@ def checks(repository, sha):
 
 
 def blocked(pull):
-    return any(label['name'] == 'no-combine' for label in pull.get('labels', []))
+    return any(label['name'] in HOLDS for label in pull.get('labels', []))
 
 
 def withdraw(repository, row):
