@@ -128,7 +128,8 @@ func TestRejectConflictingRouting(t *testing.T) {
 func TestCairoModuleBoundary(t *testing.T) {
 	parser := New()
 	modules := []struct{ path, text, kind, target string }{
-		{"a.cairo", "fn f() -> felt252 { 1 }\n", "function_definition", "fn f() -> felt252 { 1 }"},
+		{"a.cairo", "fn f() -> felt252 { 1 }\n", "function_item", "fn f() -> felt252 { 1 }"},
+		{"pub.cairo", "pub fn f() -> felt252 { 1 }\n", "visibility_modifier", "pub"},
 		{"b.cairo", "use a::f;\nfn g() -> felt252 { f() }\n", "scoped_identifier", "a::f"},
 	}
 	for _, m := range modules {

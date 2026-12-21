@@ -125,9 +125,6 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		a.counts[scope{u.file.Path, rel}] = tally{count: int64(n)}
 	}
 
-	if u.recoveredPublic {
-		a.omit(u.file, "visibility_recovery")
-	}
 	if u.malformed {
 		a.omit(u.file, "parse_recovery")
 	}

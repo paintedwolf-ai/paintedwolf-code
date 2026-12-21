@@ -48,7 +48,7 @@ func (r DeclarationReader) declarations(e *entry, file File, module string) *dec
 // Attach the compact declaration projection to the syntax lease. A cache
 // miss, parse recovery or failed optional admission always uses full lowering.
 func (c *Cache) remember(ctx context.Context, e *entry, d *document) {
-	if d.unit.malformed || d.unit.recoveredPublic || len(d.definitions) == 0 {
+	if d.unit.malformed || len(d.definitions) == 0 {
 		return
 	}
 	c.mu.Lock()

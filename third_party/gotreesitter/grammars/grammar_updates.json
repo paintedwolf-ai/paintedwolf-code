@@ -213,12 +213,12 @@
     },
     {
       "name": "cairo",
-      "repo_url": "https://github.com/amaanq/tree-sitter-cairo",
+      "repo_url": "https://github.com/starkware-libs/tree-sitter-cairo",
       "old_ref": "6238f609bea233040fe927858156dee5515a0745",
-      "new_ref": "6238f609bea233040fe927858156dee5515a0745",
+      "new_ref": "638b096f276196e0e201970f39f665c2e4613b0d",
       "subdir": "src",
-      "status": "unchanged",
-      "applied": false
+      "status": "updated",
+      "applied": true
     },
     {
       "name": "capnp",
