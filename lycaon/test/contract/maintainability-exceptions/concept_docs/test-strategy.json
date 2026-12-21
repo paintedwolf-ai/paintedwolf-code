@@ -1,6 +1,0 @@
-{
-  "category": "concept_docs",
-  "artifact": "docs/test-strategy.md",
-  "cap": 2800,
-  "reason": "Keep verification scheduling, coverage, and maintainability policy in one reference hub rather than splitting it across separate docs."
-}
