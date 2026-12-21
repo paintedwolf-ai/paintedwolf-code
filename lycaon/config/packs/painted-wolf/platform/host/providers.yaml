@@ -240,16 +240,16 @@ model_prompt_cache:
   # Sonnet 4.5, Sonnet 4, Opus 4 and the 3.x models are no longer listed there;
   # they keep the minimums that page gave while it listed them.
   - profiles: [anthropic]
-    match: ["claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    prefixes: ["claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
     min_prefix_tokens: 512
   - profiles: [anthropic]
-    match: ["claude-opus-4-6", "claude-opus-4-5", "claude-haiku-4-5"]
+    prefixes: ["claude-opus-4-6", "claude-opus-4-5", "claude-haiku-4-5"]
     min_prefix_tokens: 4096
   - profiles: [anthropic]
-    match: ["claude-opus-4-7", "claude-mythos-preview", "claude-3-5-haiku", "claude-3-haiku"]
+    prefixes: ["claude-opus-4-7", "claude-mythos-preview", "claude-3-5-haiku", "claude-3-haiku"]
     min_prefix_tokens: 2048
   - profiles: [anthropic]
-    match:
+    prefixes:
       - claude-opus-4-8
       - claude-sonnet-5
       - claude-sonnet-4-6
@@ -310,19 +310,19 @@ model_prompt_cache:
   # 4 and Opus 4 and 4.1 are no longer in that table and keep the Claude API
   # minimums.
   - profiles: [bedrock]
-    match: ["anthropic.claude-fable-5", "anthropic.claude-mythos-5", "anthropic.claude-opus-5", "anthropic.claude-sonnet-5-5", "anthropic.claude-haiku-5-5"]
+    prefixes: ["anthropic.claude-fable-5", "anthropic.claude-mythos-5", "anthropic.claude-opus-5", "anthropic.claude-sonnet-5-5", "anthropic.claude-haiku-5-5"]
     mode: explicit_breakpoints
     lifetime: {standing: 1h, history: 5m}
     bridge: *claude_bridge
     min_prefix_tokens: 512
   - profiles: [bedrock]
-    match: ["anthropic.claude-opus-4-7", "anthropic.claude-opus-4-6", "anthropic.claude-opus-4-5", "anthropic.claude-haiku-4-5"]
+    prefixes: ["anthropic.claude-opus-4-7", "anthropic.claude-opus-4-6", "anthropic.claude-opus-4-5", "anthropic.claude-haiku-4-5"]
     mode: explicit_breakpoints
     lifetime: {standing: 1h, history: 5m}
     bridge: *claude_bridge
     min_prefix_tokens: 4096
   - profiles: [bedrock]
-    match:
+    prefixes:
       - anthropic.claude-opus-4-8
       - anthropic.claude-sonnet-5
       - anthropic.claude-sonnet-4-6

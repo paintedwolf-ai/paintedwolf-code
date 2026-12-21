@@ -263,7 +263,7 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 			"timeout_ms": 60000,
 		})
 		testutil.FailErr(t, "wait prerequisite", err)
-		if res.Status != awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction) {
+		if res.Status != string(workeroutcomes.WaitInterruptPrerequisiteAction) {
 			t.Fatalf("status=%q, want %q", res.Status, workeroutcomes.WaitInterruptPrerequisiteAction)
 		}
 		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction) {

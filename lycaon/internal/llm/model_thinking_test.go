@@ -17,8 +17,9 @@ import (
 
 func withThinkingRules(t *testing.T, rules []modelinfo.ThinkingRule) {
 	t.Helper()
+	prevCatalog := providerprofile.ActiveCatalogRules()
 	providerprofile.PublishCatalogRules(nil, rules, nil, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 }
 
 func bundledThinkingRules(t *testing.T) []modelinfo.ThinkingRule {
@@ -320,7 +321,7 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 			}
 		}
 	}
-	providerprofile.PublishCatalogRules(nil, nil, nil, nil)
+	providerprofile.PublishCatalogSnapshot(nil)
 }
 
 func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) {
@@ -380,13 +381,14 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	testutil.FailErr(t, "load bundled provider config", err)
 	windows, err := modelinfo.LoadModelContextWindows()
 	testutil.FailErr(t, "load bundled context windows", err)
+	prevCatalog := providerprofile.ActiveCatalogRules()
 	providerprofile.PublishCatalogRules(
 		nil,
 		cfg.ModelThinking,
 		[]modelinfo.CutoffRule{{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"}},
 		cfg.ModelPromptCache,
 	)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 
 	foreignIDs := []string{
 		"accounts/fireworks/models/kimi-k2p7-code",

@@ -46,11 +46,13 @@ func loadShippedCatalog(t *testing.T) shippedProviderCatalog {
 	var cat shippedProviderCatalog
 	testutil.FailErr(t, "parse providers catalog", yaml.Unmarshal(data, &cat))
 	testutil.FailErr(t, "validate shipped prompt cache catalog", providerprofile.ValidatePromptCache(cat.Profiles, cat.Rules))
+	prev := providerprofile.ActiveCatalogRules()
 	kinds, err := providerkind.Load()
 	testutil.FailErr(t, "load provider kinds", err)
 	cfg, err := llm.LoadProviderConfig()
 	testutil.FailErr(t, "load provider config", err)
 	providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prev) })
 	return cat
 }
 

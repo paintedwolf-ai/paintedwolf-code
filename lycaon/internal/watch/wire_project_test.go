@@ -142,7 +142,7 @@ func TestWatchAdmissionRejectsUnknownAndInappropriateKinds(t *testing.T) {
 
 	// 1. Live watch condition admission rejects unknown kinds and wait-only watch_match.
 	for _, bad := range []string{"", "unknown_kind", "watch_match"} {
-		if _, err := parseSingleWatchCondition("conditions[0]", bad, map[string]any{"kind": bad}, now, now.Add(time.Hour), ToolDeps{}, "sess-1", nil); err == nil {
+		if _, err := parseSingleWatchCondition("conditions[0]", bad, map[string]any{"kind": bad}, now, now.Add(time.Hour), ToolDeps{}, "sess-1"); err == nil {
 			t.Fatalf("parseSingleWatchCondition(%q) succeeded, want rejection", bad)
 		}
 	}
@@ -166,8 +166,7 @@ func TestWatchAdmissionRejectsUnknownAndInappropriateKinds(t *testing.T) {
 	// 3. Standing watch gate admission rejects unknown and non-source-backed gate kinds projected via GateFromWire.
 	engine := &StandingEngine{}
 	engine.SetCallbacks(StandingCallbacks{
-		ProjectDefaults: func(_ context.Context, _ []string) (string, string, string) { return "", "", "" }
-		},
+		ProjectDefaults: func(_ context.Context, _ []string) (string, string, string) { return "", "", "" },
 	})
 	validTimer := ConditionFromWire(wire.WatchCondition{Kind: "timer", EveryMinutes: int64Ptr(15)})
 	for _, badGate := range []wire.WatchGateKind{"", "unknown_gate", "timer", "process_output", "http_ready", "next_worker_done"} {
