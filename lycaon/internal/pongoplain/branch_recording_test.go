@@ -299,7 +299,7 @@ func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
 	testutil.FailErr(t, "compile plain", err)
 	_, err = Execute(ctx, plainTpl, map[string]any{"text": "composed"})
 	testutil.FailErr(t, "execute composed", err)
-	if len(seen) != 2 || !slices.Contains(seen, toolCall) || !slices.Contains(seen, otherCall) {
+	if len(seen) != 2 || !slices.Contains(seen, hostsyntax.Encoded(toolCall)) || !slices.Contains(seen, hostsyntax.Encoded(otherCall)) {
 		t.Fatalf("WithEmittedValues emitted %#v, want both calls", seen)
 	}
 }
