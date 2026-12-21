@@ -158,7 +158,6 @@ func protectSavedDatabase(t *testing.T, f *programtest.Fixture, dir string) func
 	return assertSame
 }
 
-
 type freshnessRoutes struct {
 	f      *programtest.Fixture
 	ctx    context.Context
