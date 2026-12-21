@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -112,7 +113,13 @@ func TestParseRetryAfter(t *testing.T) {
 	if d, ok := ParseRetryAfter(past, now); !ok || d != 0 {
 		t.Fatalf("past date = (%v, %v), want (0s, true)", d, ok)
 	}
-	for _, bad := range []string{"", "   ", "-1", "not-a-date"} {
+	if d, ok := ParseRetryAfter("9999999999999", now); !ok || d != time.Duration(math.MaxInt64) {
+		t.Fatalf("overflow delta-seconds = (%v, %v), want (MaxInt64, true)", d, ok)
+	}
+	if d, ok := ParseRetryAfter("99999999999999999999999", now); !ok || d != time.Duration(math.MaxInt64) {
+		t.Fatalf("huge delta-seconds = (%v, %v), want (MaxInt64, true)", d, ok)
+	}
+	for _, bad := range []string{"", "   ", "-1", "-99999999999999999999999", "not-a-date"} {
 		if _, ok := ParseRetryAfter(bad, now); ok {
 			t.Fatalf("ParseRetryAfter(%q) succeeded, want false", bad)
 		}
@@ -223,6 +230,27 @@ func TestDoRetryRetryAfterHonoredOrStopsImmediately(t *testing.T) {
 		})
 		if err == nil || calls != 1 || slept {
 			t.Fatalf("err=%v calls=%d slept=%v, want immediate stop without sleep", err, calls, slept)
+		}
+	})
+
+	t.Run("stops immediately when Retry-After overflows int64 duration", func(t *testing.T) {
+		var slept bool
+		policy := RetryPolicy{
+			MaxAttempts:   4,
+			MaxRetryAfter: 30 * time.Second,
+			Now:           func() time.Time { return now },
+			Sleep: func(context.Context, time.Duration) error {
+				slept = true
+				return nil
+			},
+		}
+		calls := 0
+		err := DoRetry(t.Context(), policy, func(int) error {
+			calls++
+			return &HTTPStatusError{StatusCode: http.StatusTooManyRequests, RetryAfter: "9999999999999"}
+		})
+		if err == nil || calls != 1 || slept {
+			t.Fatalf("err=%v calls=%d slept=%v, want immediate stop on oversized Retry-After", err, calls, slept)
 		}
 	})
 }

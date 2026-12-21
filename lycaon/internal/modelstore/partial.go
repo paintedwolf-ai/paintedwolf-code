@@ -141,7 +141,10 @@ func (s *Store) fillPartialAttempt(ctx context.Context, source modelBucket, a Ar
 	if err != nil {
 		return err
 	}
-	if n != missing {
+	if n < missing {
+		return fmt.Errorf("modelstore: received %d of %d bytes: %w", n, missing, io.ErrUnexpectedEOF)
+	}
+	if n > missing {
 		return fmt.Errorf("modelstore: received %d of %d bytes", n, missing)
 	}
 	return nil

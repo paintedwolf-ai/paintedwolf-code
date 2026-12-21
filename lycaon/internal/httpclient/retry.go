@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -134,16 +135,24 @@ func isPermanentTLSError(err error) bool {
 }
 
 // ParseRetryAfter parses an RFC 9110 Retry-After header (delta-seconds or HTTP-date).
+// Positive integer delays that exceed time.Duration range saturate to math.MaxInt64
+// so callers stop immediately rather than overflowing to a negative duration.
 func ParseRetryAfter(value string, now time.Time) (time.Duration, bool) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return 0, false
 	}
+	const maxDurationSeconds = math.MaxInt64 / int64(time.Second)
 	if secs, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
 		if secs < 0 {
 			return 0, false
 		}
+		if secs > maxDurationSeconds {
+			return time.Duration(math.MaxInt64), true
+		}
 		return time.Duration(secs) * time.Second, true
+	} else if errors.Is(err, strconv.ErrRange) && trimmed[0] != '-' {
+		return time.Duration(math.MaxInt64), true
 	}
 	if when, err := http.ParseTime(trimmed); err == nil {
 		d := when.Sub(now)
