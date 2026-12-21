@@ -4390,7 +4390,7 @@ export interface paths {
         head?: never;
         /**
          * Apply model-policy slot assignments
-         * @description Omitted slots stay stored. A present key, including an empty ref, is the assignment.
+         * @description Omitted slots stay stored. A present key, including an empty ref, is the assignment. An empty project worker pool inherits device workers and their selection. Rejected role assignments include role, provider_id, model and reject_code in error details. The message explains the failure. Discovery outages retain provider_catalog_unavailable and are retryable.
          */
         patch: operations["updateModelPolicySettings"];
         trace?: never;
