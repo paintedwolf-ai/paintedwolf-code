@@ -506,6 +506,11 @@ func (e *hostEffects) quiesce(ctx context.Context) error {
 	return fmt.Errorf("quiesce: host did not converge within %d passes for %s (last_data_version=%d)", settlePasses, e.projectDir, version)
 }
 
+var (
+	errWatcherInterrupted = errors.New("watcher stream interrupted")
+	errWatcherUnsettled   = errors.New("watcher settle failed")
+)
+
 func (e *hostEffects) drainWatcher(ctx context.Context, pass int) error {
 	settle := e.settleWatcher
 	if settle == nil {
@@ -515,9 +520,9 @@ func (e *hostEffects) drainWatcher(ctx context.Context, pass int) error {
 	case repochange.SettleQuiet, repochange.SettleUnwatched, repochange.SettleUnproven:
 		return nil
 	case repochange.SettleInterrupted:
-		return fmt.Errorf("quiesce: watcher stream interrupted for %s on pass %d/%d", e.projectDir, pass+1, settlePasses)
+		return fmt.Errorf("quiesce: %w for %s on pass %d/%d", errWatcherInterrupted, e.projectDir, pass+1, settlePasses)
 	default:
-		return fmt.Errorf("quiesce: watcher settle failed (%v) for %s on pass %d/%d", status, e.projectDir, pass+1, settlePasses)
+		return fmt.Errorf("quiesce: %w (%v) for %s on pass %d/%d", errWatcherUnsettled, status, e.projectDir, pass+1, settlePasses)
 	}
 }
 
@@ -813,15 +818,15 @@ func TestConformanceEffectsRejectInterruptedWatcherAndAllowHealthyUnordered(t *t
 	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
 		return repochange.SettleInterrupted
 	}
-	if _, err := effects.mark(ctx); err == nil || !strings.Contains(err.Error(), "interrupted") {
-		t.Fatalf("mark with SettleInterrupted = %v, want interrupted error", err)
+	if _, err := effects.mark(ctx); !errors.Is(err, errWatcherInterrupted) {
+		t.Fatalf("mark with SettleInterrupted = %v, want %v", err, errWatcherInterrupted)
 	}
 
 	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
 		return repochange.SettleUnsettled
 	}
-	if _, err := effects.mark(ctx); err == nil {
-		t.Fatal("mark with SettleUnsettled succeeded, want error")
+	if _, err := effects.mark(ctx); !errors.Is(err, errWatcherUnsettled) {
+		t.Fatalf("mark with SettleUnsettled = %v, want %v", err, errWatcherUnsettled)
 	}
 
 	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
