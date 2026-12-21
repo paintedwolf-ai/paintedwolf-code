@@ -25,6 +25,11 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check:   identityKeysRefuseEmptyParts,
 	},
 	{
+		Name:    "binding-identities-refuse-unknown-providers",
+		Anchors: []invariants.Anchor{invariants.Decl("internal/tools", "ToolMeta.BindingIdentity")},
+		Check:   bindingIdentitiesRefuseUnknownProviders,
+	},
+	{
 		Name:    "security-overlays-only-tighten",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + securityOverlayDir)},
 		Exempt: []invariants.Exemption{

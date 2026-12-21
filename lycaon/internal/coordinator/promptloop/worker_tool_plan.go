@@ -106,7 +106,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	frame inject.CoordinatorTurnFrame,
 	st *promptLoopTurnState,
 ) (TurnTools, error) {
-	return l.coordinatorToolsForTurnWithLoaded(ctx, sess, profileID, history, iterIndex, maxIter, frame, st, l.activeDeferredTools(sess))
+	return l.coordinatorToolsForTurnWithLoaded(ctx, sess, profileID, history, iterIndex, maxIter, frame, st, l.activeDeferredTools)
 }
 
 func (l *promptContext) coordinatorToolsForTurnWithLoaded(
@@ -117,7 +117,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	iterIndex, maxIter int,
 	frame inject.CoordinatorTurnFrame,
 	st *promptLoopTurnState,
-	activated map[string]bool,
+	loadStanding func(*api.Session) map[string]bool,
 ) (TurnTools, error) {
 	if l == nil {
 		return TurnTools{ProfileID: profileID}, nil
@@ -150,6 +150,11 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	if l.Deps.ReconcileStandingTools != nil {
 		l.Deps.ReconcileStandingTools(ctx, sess, all)
 	}
+	var activated map[string]bool
+	if loadStanding != nil {
+		activated = loadStanding(sess)
+	}
+	out.loadedTools = activated
 	if frame.Machine.Compiled() {
 		all = tools.HideSkillsReadWhenEmpty(all, frame.Machine.SkillCount)
 	}

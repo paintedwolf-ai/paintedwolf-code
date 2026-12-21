@@ -116,13 +116,14 @@ func TestEveryConditionKindPropertyReachesItsConsumers(t *testing.T) {
 }
 
 func TestToolAndStandingWatchesValidateRefsAndPathsAlike(t *testing.T) {
+	auth := Authority{Roots: []WatchRootGrant{{RootID: "r1", Label: "main", Path: t.TempDir()}}}
 	refPrefixes := []string{"", "refs/", "refs/heads/", "heads/", "/refs/"}
 	refNames := []string{"", "main", "a..b", "a//b", "x.lock", "x/", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", `a\b`, "a@{0}", "release/1.0"}
 	for _, prefix := range refPrefixes {
 		for _, name := range refNames {
 			ref := prefix + name
 			_, toolErr := parseGitRefCondition("c", map[string]any{"root": "main", "ref": ref})
-			_, standingErr := validateStandingCondition("c", awaitstore.Condition{Kind: "git_ref", Root: "main", Ref: ref}, Authority{}, "UTC", nil, time.Time{})
+			_, standingErr := validateStandingCondition("c", awaitstore.Condition{Kind: "git_ref", Root: "main", Ref: ref}, auth, "UTC", nil, time.Time{})
 			if (toolErr == nil) != (standingErr == nil) {
 				t.Errorf("ref %q: tool accepts %v, standing accepts %v", ref, toolErr == nil, standingErr == nil)
 			}
@@ -137,7 +138,7 @@ func TestToolAndStandingWatchesValidateRefsAndPathsAlike(t *testing.T) {
 				continue
 			}
 			_, toolErr := parseFileChangeCondition("c", map[string]any{"root": "main", "path": rel})
-			_, standingErr := validateStandingCondition("c", awaitstore.Condition{Kind: "file_change", Root: "main", Path: rel}, Authority{}, "UTC", nil, time.Time{})
+			_, standingErr := validateStandingCondition("c", awaitstore.Condition{Kind: "file_change", Root: "main", Path: rel}, auth, "UTC", nil, time.Time{})
 			if (toolErr == nil) != (standingErr == nil) {
 				t.Errorf("path %q: tool accepts %v, standing accepts %v", rel, toolErr == nil, standingErr == nil)
 			}

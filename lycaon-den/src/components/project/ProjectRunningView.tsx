@@ -2,7 +2,6 @@ import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
 import type { LycaonClient } from "../../api/client.ts";
 import type { StandingWatch } from "../../api/types.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
-import { isSidecarDisconnected } from "../../platform/connection/sidecar-status.ts";
 import {
   openRunningStage, type OpenRunningRequest,
 } from "../../platform/navigation/open-running.ts";
@@ -100,8 +99,6 @@ function ActivityStage(props: Props) {
   const reveal = (key: string) => queueMicrotask(() => {
     if (viewport?.isConnected && !editor()) revealActivityRow(viewport, key);
   });
-
-  const isDisconnected = () => isSidecarDisconnected(props.appStore.state.sidecarStatus);
 
   createEffect(client, backend => {
     ensureProjectBackgroundHydrated(backend, projectId);

@@ -163,9 +163,7 @@ func reconcileInitialProcessClaims(s *Store, ctx context.Context, reg Registrati
 				decision.ExistingReceiptID, reg.WatchID, m.OccurrenceID); err != nil {
 				slog.WarnContext(ctx, "mark initial watch match delivered", "watch_id", reg.WatchID, "err", err)
 			}
-			if _, err := s.db.ExecContext(ctx, `UPDATE watch_registrations
-				SET slot_released = CASE WHEN state = 'terminal' AND NOT EXISTS(SELECT 1 FROM watch_matches WHERE watch_id=watch_registrations.watch_id AND reservation_state IN ('pending','reserved')) THEN 1 ELSE slot_released END
-				WHERE watch_id = ?`, reg.WatchID); err != nil {
+			if _, err := s.db.ExecContext(ctx, releaseTerminalInitialWatchSlotSQL, reg.WatchID); err != nil {
 				slog.WarnContext(ctx, "release terminal initial watch slot", "watch_id", reg.WatchID, "err", err)
 			}
 			if receipt.PendingMatches > 0 {

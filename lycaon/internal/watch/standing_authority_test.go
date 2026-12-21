@@ -119,7 +119,7 @@ func TestStandingReplacementRequiresReviewedDisabledBasis(t *testing.T) {
 	ctx := t.Context()
 	sw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}}})
 	testutil.FailErr(t, "create", err)
-	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Replace", Prompt: "summarize", Replaces: sw.WatchID}, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}}})
+	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Replace", Prompt: "summarize", Replaces: sw.WatchID}, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}}})
 	testutil.FailErr(t, "proposal", err)
 	_, err = h.db.ExecContext(ctx, `UPDATE watch_registrations SET state='disabled' WHERE watch_id=?`, sw.WatchID)
 	testutil.FailErr(t, "disable", err)
@@ -189,7 +189,7 @@ func TestStandingRevokedDuringCaptureAndWake(t *testing.T) {
 	auth, err := ProjectAuthority(ctx, h.db, h.projectID)
 	testutil.FailErr(t, "source grants", err)
 	conditions[0].Root = h.rootID
-	owner := Owner{ProjectID: h.projectID, SessionID: "chat-1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"}
 	agent, err := h.store.Register(ctx, RegisterRequest{Owner: owner, Conditions: conditions, Delivery: DeliveryWake, Repeat: true, Authority: auth})
 	testutil.FailErr(t, "register wake", err)
 	testutil.FailErr(t, "change file", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("review change"), 0600))

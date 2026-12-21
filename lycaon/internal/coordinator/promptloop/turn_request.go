@@ -163,22 +163,20 @@ func (l *modelTurn) buildTurnRequest(
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true
 	}
-	activated := l.Context.activeDeferredTools(sess)
-	candidate, prefit, err := l.buildTurnCandidate(ctx, sess, sessionID, history, baseMessages, profileID, iterIndex, maxIter, hostTurn, frameValue, st, activated)
+	candidate, prefit, err := l.buildTurnCandidate(ctx, sess, sessionID, history, baseMessages, profileID, iterIndex, maxIter, hostTurn, frameValue, st, l.Context.activeDeferredTools)
 	if err != nil {
 		return coordinatorTurnRequest{}, err
 	}
 	if l.Deps.PreviewFitRequest != nil && candidate.toolUse != modelcall.ToolUseForbidden &&
 		candidate.toolPlan.Immediate("request_tools") && l.Context.Deps.RequiredLoadedTools != nil {
 		required := l.Context.requiredDeferredTools(sess)
-		if hasOptionalToolsBeyond(activated, required) {
+		if hasOptionalToolsBeyond(candidate.projection.loadedTools, required) {
 			if fitErr := l.Deps.PreviewFitRequest(ctx, sess, history, prefit); fitErr != nil {
 				var tooSmall *failure.ProviderContextTooSmallError
 				if errors.As(fitErr, &tooSmall) {
 					slog.InfoContext(ctx, "optional preloaded tools exceeded context budget; rebuilding with required tool projection",
 						"session_id", sessionID, "prompt_tokens", tooSmall.PromptTokens, "max_context", tooSmall.MaxContext)
-					activated = required
-					candidate, prefit, err = l.buildTurnCandidate(ctx, sess, sessionID, history, baseMessages, profileID, iterIndex, maxIter, hostTurn, frameValue, st, activated)
+					candidate, prefit, err = l.buildTurnCandidate(ctx, sess, sessionID, history, baseMessages, profileID, iterIndex, maxIter, hostTurn, frameValue, st, l.Context.requiredDeferredTools)
 					if err != nil {
 						return coordinatorTurnRequest{}, err
 					}
@@ -236,11 +234,11 @@ func (l *modelTurn) buildTurnCandidate(
 	hostTurn bool,
 	frameValue inject.CoordinatorTurnFrame,
 	st *promptLoopTurnState,
-	activated map[string]bool,
+	loadStanding func(*api.Session) map[string]bool,
 ) (turnCandidate, modelcall.CompletionRequest, error) {
 	toolCtx, toolSpan := observability.BeginBlockingPhase(ctx, observability.PhaseToolProjection, observability.PhaseOwner{}, nil)
 	projection, err := l.Context.coordinatorToolsForTurnWithLoaded(
-		toolCtx, sess, profileID, history, iterIndex, maxIter, frameValue, st, activated,
+		toolCtx, sess, profileID, history, iterIndex, maxIter, frameValue, st, loadStanding,
 	)
 	toolSpan.End(err)
 	if err != nil {
@@ -303,7 +301,7 @@ func (l *modelTurn) buildTurnCandidate(
 			ProducerKind:      producerKind,
 			CommandGuidance:   l.buildCommandGuidanceDebug(ctx, sess, reader, frameValue),
 			ReaderFingerprint:    reader.Fingerprint(),
-			LoadedTools:          sortedToolSetKeys(activated),
+			LoadedTools:          sortedToolSetKeys(projection.loadedTools),
 			CloseoutObservations: frameValue.CloseoutObservations,
 		},
 	}

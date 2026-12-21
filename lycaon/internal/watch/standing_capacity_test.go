@@ -18,7 +18,7 @@ func TestSamplerCapacityTransfersAtomicallyAcrossKeepEditAndResume(t *testing.T)
 	h := newStandingHarness(t, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC))
 	file := awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watched.txt"}
 	pair := []awaitstore.Condition{file, {Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"}}
-	owner := watch.Owner{SessionID: "chat-1", ProjectID: h.projectID}
+	owner := watch.Owner{Kind: watch.OwnerSession, SessionID: "chat-1", ProjectID: h.projectID}
 	auth := watch.Authority{ProjectDir: h.rootDir, Roots: []watch.WatchRootGrant{{RootID: h.rootID, Label: "repo", Path: h.rootDir}}}
 	registerFile := func() watch.RegisterReceipt {
 		t.Helper()
@@ -37,7 +37,7 @@ func TestSamplerCapacityTransfersAtomicallyAcrossKeepEditAndResume(t *testing.T)
 	for slots := watch.MaxSamplerSubscribers - 1; slots > 0; slots -= api.AgentWatchConditionsMaxItems {
 		session := fmt.Sprintf("fill-%d", slots)
 		testdbseed.InsertSession(t, h.db, session, h.projectID)
-		req := watch.RegisterRequest{Owner: watch.Owner{ProjectID: h.projectID, SessionID: session}, Repeat: true, Authority: watch.Authority{LoopbackGranted: true}}
+		req := watch.RegisterRequest{Owner: watch.Owner{Kind: watch.OwnerSession, ProjectID: h.projectID, SessionID: session}, Repeat: true, Authority: watch.Authority{LoopbackGranted: true}}
 		for n := range min(slots, api.AgentWatchConditionsMaxItems) {
 			port := uint16(5000 + n)
 			req.Authority.LoopbackPorts = append(req.Authority.LoopbackPorts, port)

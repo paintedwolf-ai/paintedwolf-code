@@ -87,7 +87,7 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	nextRev := current.Revision + 1
-	if _, err := tx.ExecContext(ctx, "UPDATE watch_runs SET config_generation=?,execution_json=CASE WHEN execution_json IS NULL THEN NULL ELSE json_set(execution_json,'$.revision',?) END WHERE watch_id=? AND config_generation=? AND status IN ('pending','queued') AND run_key LIKE 'manual:%'", nextRev, nextRev, watchID, current.Revision); err != nil {
+	if _, err := tx.ExecContext(ctx, rebindManualRunsOnResumeSQL, nextRev, nextRev, watchID, current.Revision); err != nil {
 		return StandingWatch{}, err
 	}
 	if _, err := tx.ExecContext(ctx,

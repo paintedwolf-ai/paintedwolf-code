@@ -128,22 +128,32 @@ func hasTrailingStructuredRemedy(history []api.Message, st *promptLoopTurnState)
 		if (msg.Role == api.MessageRoleAssistant && !api.IsAgentNoteMessage(msg)) || api.IsUserIntentMessage(msg) {
 			break
 		}
-		if msg.Origin == api.MessageOriginHost {
-			switch msg.Kind {
-			case api.MessageKindHostKick,
-				api.MessageKindHostNudge,
-				api.MessageKindCoordinatorGuidance,
-				api.MessageKindCloseoutBlocked:
-				return true
-			default:
-			}
-		}
-		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil &&
-			msg.ToolResult.Outcome == api.ToolResultOutcomeRejected {
+		if isHostStructuredRemedy(msg) || isRejectedToolResult(msg) {
 			return true
 		}
 	}
 	return false
+}
+
+func isHostStructuredRemedy(msg api.Message) bool {
+	if msg.Origin != api.MessageOriginHost {
+		return false
+	}
+	switch msg.Kind {
+	case api.MessageKindHostKick,
+		api.MessageKindHostNudge,
+		api.MessageKindCoordinatorGuidance,
+		api.MessageKindCloseoutBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+func isRejectedToolResult(msg api.Message) bool {
+	return msg.Role == api.MessageRoleTool &&
+		msg.ToolResult != nil &&
+		msg.ToolResult.Outcome == api.ToolResultOutcomeRejected
 }
 
 // insertCompletionCue places the trusted hint with current progress guidance

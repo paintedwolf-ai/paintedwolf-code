@@ -197,7 +197,7 @@ func TestGateFailureDoesNotStrandDeadlines(t *testing.T) {
 	testutil.FailErr(t, "break gate", os.WriteFile(ref, []byte("ref: ../outside\n"), 0600))
 	h.clock.Advance(time.Minute)
 	healthy := createProgressWatch(t, h, "Healthy", nil)
-	owner := Owner{ProjectID: h.projectID, SessionID: "chat-1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"}
 	register := func(c awaitstore.Condition, expiry time.Duration) RegisterReceipt {
 		r, err := h.store.Register(ctx, RegisterRequest{Owner: owner, ExpiresAt: h.clock.Now().Add(expiry), Conditions: []awaitstore.Condition{c}})
 		testutil.FailErr(t, "register", err)

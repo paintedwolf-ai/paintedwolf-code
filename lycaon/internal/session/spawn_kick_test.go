@@ -307,6 +307,7 @@ func TestMergeWorkerUntrustedIntoParent(t *testing.T) {
 		testutil.FailErr(t, "upsert child url", err)
 	}
 
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-web-1", child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "research done",
@@ -349,6 +350,7 @@ func TestMergeWorkerUntrustedIntoParentUsesChildEvidenceNotAgentName(t *testing.
 		testutil.FailErr(t, "upsert child url", err)
 	}
 
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-custom", child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Status:  string(api.WorkerSummaryStatusComplete),
 		Summary: "done", JobID: "job-custom", ChildSessionID: child.ID, AgentType: "custom-all-tools",
@@ -363,6 +365,7 @@ func TestMergeWorkerUntrustedIntoParentUsesChildEvidenceNotAgentName(t *testing.
 	testutil.FailErr(t, "create clean parent", err)
 	cleanChild, err := store.Sessions.CreateChild(ctx, cleanParent, api.SpawnChildRequest{AgentType: orchestration.ProfileWebResearcher})
 	testutil.FailErr(t, "create clean child", err)
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-clean", cleanChild.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, cleanParent.ID, workeroutcomes.SummaryInput{
 		Status:  string(api.WorkerSummaryStatusComplete),
 		Summary: "done", JobID: "job-clean", ChildSessionID: cleanChild.ID, AgentType: orchestration.ProfileWebResearcher,

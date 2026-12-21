@@ -182,7 +182,7 @@ func TestBlockedWakeDoesNotBlockDeadlines(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s := h.store
-	o := Owner{SessionID: "chat-1", ProjectID: h.projectID}
+	o := Owner{Kind: OwnerSession, SessionID: "chat-1", ProjectID: h.projectID}
 	createProgressWatch(t, h, "Probe", nil, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watched.txt"})
 	scheduled := createProgressWatch(t, h, "Timer", nil)
 	started, drained := make(chan error, 1), make(chan struct{})

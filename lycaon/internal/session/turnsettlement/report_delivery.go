@@ -30,12 +30,11 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 				if msg.Role != api.MessageRoleAssistant || api.IsAgentNoteMessage(msg) {
 					continue
 				}
-				if msg.ID != entry.closeoutID || msg.Kind != api.MessageKindCompletionReport ||
-					msg.DraftStatus != api.DraftStatusCommitted || msg.CompletionReport == nil ||
-					len(msg.CompletionReport.Defects) != 0 || msg.WorkflowRunID != admitted.RunID || msg.CompletionReport.Phase != phase {
+				report, ok := committedReportForPhase(msg, entry.closeoutID, admitted.RunID, phase)
+				if !ok {
 					return false, nil
 				}
-				current := checks.CheckReportEligibility(ctx, sess, history, msg.CompletionReport.SurfaceID, admitted.TurnTools)
+				current := checks.CheckReportEligibility(ctx, sess, history, report.SurfaceID, admitted.TurnTools)
 				if current == nil || current.Status == promptresult.EligibilityStatusUnknown {
 					return false, errors.New("report eligibility unavailable")
 				}
@@ -53,6 +52,18 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 			return false, nil
 		})
 	}
+}
+
+func committedReportForPhase(msg api.Message, closeoutID, runID, phase string) (*api.CompletionReportMeta, bool) {
+	if msg.ID != closeoutID || msg.Kind != api.MessageKindCompletionReport ||
+		msg.DraftStatus != api.DraftStatusCommitted || msg.WorkflowRunID != runID {
+		return nil, false
+	}
+	report := msg.CompletionReport
+	if report == nil || len(report.Defects) != 0 || report.Phase != phase {
+		return nil, false
+	}
+	return report, true
 }
 
 func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry deferredTurnSettlement, facts loopwake.TurnSettlementFacts) loopwake.UserTurnContinuation {

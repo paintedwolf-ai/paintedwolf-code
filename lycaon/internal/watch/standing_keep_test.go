@@ -23,7 +23,7 @@ func TestStandingKeepReviewAndReplay(t *testing.T) {
 	testutil.FailErr(t, "basis", err)
 	propose := func(name string) string {
 		t.Helper()
-		r, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{ProjectID: h.projectID, SessionID: "chat-1"},
+		r, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"},
 			Standing: &StandingDraft{Name: name, Prompt: "Summarize", Replaces: basis.WatchID}, Repeat: true,
 			Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 1800000}},
 		})
@@ -67,7 +67,7 @@ func TestStandingKeepSingleZoneAndCompetingEnd(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
 	ctx := t.Context()
 	source := func(name string) string {
-		reg, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{ProjectID: h.projectID, SessionID: "chat-1"},
+		reg, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"},
 			Standing:   &StandingDraft{Name: name, Prompt: "Summarize"},
 			Conditions: []awaitstore.Condition{{Kind: "timer", At: "2026-11-25T09:00", TimeZone: "Asia/Tokyo"}, {Kind: "timer", At: "2026-11-25T12:00", TimeZone: "Europe/Paris"}},
 		})
@@ -161,7 +161,7 @@ func TestStandingKeptDelayPreservesLaterFoldInstant(t *testing.T) {
 	now := time.Date(2026, 11, 1, 8, 0, 15, 0, time.UTC)
 	h := newWW07StandingHarness(t, now)
 	source, err := h.store.Register(ctx, RegisterRequest{
-		Owner:      Owner{SessionID: "chat-1", ProjectID: h.projectID},
+		Owner:      Owner{Kind: OwnerSession, SessionID: "chat-1", ProjectID: h.projectID},
 		Standing:   &StandingDraft{Name: "Fold", Prompt: "Check"},
 		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: (89 * time.Minute).Milliseconds()}},
 	})
@@ -215,7 +215,7 @@ func TestWH05StandingWatchTimerAfterLastFolderDetach(t *testing.T) {
 	testutil.FailErr(t, "switch to existing target", err)
 	_, err = h.engine.Resume(ctx, h.ownerID, h.projectID, sw.WatchID, repaired.Revision)
 	testutil.FailErr(t, "resume without folders", err)
-	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Earlier", Prompt: "Check"}, Repeat: true, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 1800000}}})
+	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Earlier", Prompt: "Check"}, Repeat: true, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 1800000}}})
 	testutil.FailErr(t, "timer proposal", err)
 	_, _, err = h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", source.Handle, StandingWatchInput{}, 0)
 	unavailable(err)
