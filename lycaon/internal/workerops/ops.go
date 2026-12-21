@@ -206,18 +206,12 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		if err != nil {
 			return Receipt{}, err
 		}
-		jobID := m.JobID
-		if jobID == "" {
-			if latest, ok := snap.Latest(); ok {
-				jobID = latest.JobID
-			}
-		}
-		if snap.Facts.Latest != nil && snap.Facts.Latest.Parked && jobID != "" {
-			if err := s.WakeParked(ctx, jobID); err != nil {
+		if snap.Facts.Latest != nil && snap.Facts.Latest.Parked && m.JobID != "" {
+			if err := s.WakeParked(ctx, m.JobID); err != nil {
 				return Receipt{}, err
 			}
 		}
-		return Receipt{Worker: w.Name, Outcome: OutcomeQueued, State: view.State, Round: m.RoundOrdinal, JobID: jobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
+		return Receipt{Worker: w.Name, Outcome: OutcomeQueued, State: view.State, Round: m.RoundOrdinal, JobID: m.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
 	}
 	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
 	if err != nil {
@@ -290,13 +284,6 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
 		receipt := Receipt{Worker: name, Outcome: OutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, JobID: m.JobID, AgentType: snap.Worker.AgentType, InstructionSeq: m.Seq}
-		if receipt.JobID == "" {
-			for _, r := range snap.Rounds {
-				if r.Ordinal == m.RoundOrdinal {
-					receipt.JobID = r.JobID
-				}
-			}
-		}
 		return receipt, true, nil
 	}
 	return Receipt{}, false, workerrecords.ErrOperationConflict

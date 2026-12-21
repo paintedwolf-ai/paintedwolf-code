@@ -118,4 +118,18 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 	if replay != first {
 		t.Fatalf("replay = %+v, want %+v", replay, first)
 	}
+
+	// Reusing either operation ID against a different worker is refused.
+	_, err = f.records.CreateWorker(t.Context(), f.coord, op("create-other"), workerrecords.WorkerSpec{
+		Name: "other", AgentType: "repo-researcher", ScopeMode: "read",
+	})
+	testutil.FailErr(t, "create other worker", err)
+	for _, reusedOp := range []string{"instruct-atomic", "start-round-2"} {
+		_, err = f.svc.Instruct(t.Context(), f.coord, op(reusedOp), workerops.Instruction{
+			Worker: "other", Instructions: "cross-worker reuse",
+		}, f.enqueue("unused"))
+		if !errors.Is(err, workerrecords.ErrOperationConflict) {
+			t.Fatalf("reused %s on other worker = %v, want ErrOperationConflict", reusedOp, err)
+		}
+	}
 }
