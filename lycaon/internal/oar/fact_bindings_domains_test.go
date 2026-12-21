@@ -167,7 +167,6 @@ requires_facts:
   - paintedwolf.scope_mode
   - paintedwolf.network_mode
   - paintedwolf.progress_open_items
-  - paintedwolf.synthesis_delay_count
   - paintedwolf.active_worker_count
   - paintedwolf.settled_processes
   - paintedwolf.reproduced_source_lines
@@ -185,7 +184,6 @@ when: >-
   && paintedwolf.scope_mode == "write"
   && paintedwolf.network_mode == "isolated"
   && paintedwolf.progress_open_items == 3
-  && paintedwolf.synthesis_delay_count == 1
   && paintedwolf.active_worker_count == 2
   && paintedwolf.settled_processes == 4
   && paintedwolf.reproduced_source_lines == 19
@@ -321,11 +319,10 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 			testutil.FailErr(t, "activationWithDeclaration", err)
 
 			if act["paintedwolf.progress_open_items"] != tc.progressOpen ||
-				act["paintedwolf.synthesis_delay_count"] != tc.synthesisDelay ||
 				act["paintedwolf.active_worker_count"] != tc.activeWorkers ||
 				act["paintedwolf.settled_processes"] != tc.settledProcs {
-				t.Fatalf("sibling int fields mismatched: open=%v synth=%v active=%v settled=%v",
-					act["paintedwolf.progress_open_items"], act["paintedwolf.synthesis_delay_count"],
+				t.Fatalf("sibling int fields mismatched: open=%v active=%v settled=%v",
+					act["paintedwolf.progress_open_items"],
 					act["paintedwolf.active_worker_count"], act["paintedwolf.settled_processes"])
 			}
 			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) ||

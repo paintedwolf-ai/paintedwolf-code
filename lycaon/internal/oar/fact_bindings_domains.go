@@ -142,10 +142,24 @@ func invocationDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) int64 { return gc.Invocation.PythonOutsideAttempts }),
 		bindScalar(NewFactKey[string]("paintedwolf.python_outside_read_route", oarcore.TypeString), srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Invocation.PythonOutsideReadRoute }),
-		bindScalar(NewFactKey[bool]("paintedwolf.python_outside_route_command", oarcore.TypeBool), srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.PythonOutsideReadRoute == "command" }),
-		bindScalar(NewFactKey[bool]("paintedwolf.python_outside_route_read", oarcore.TypeBool), srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.PythonOutsideReadRoute == "read" }),
+		bindOptionalScalar(NewFactKey[bool]("paintedwolf.python_outside_route_command", oarcore.TypeBool), srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
+			func(gc *GuardContext) (bool, bool) {
+				switch gc.Invocation.PythonOutsideReadRoute {
+				case "command", "read", "attach":
+					return gc.Invocation.PythonOutsideReadRoute == "command", true
+				default:
+					return false, false
+				}
+			}),
+		bindOptionalScalar(NewFactKey[bool]("paintedwolf.python_outside_route_read", oarcore.TypeBool), srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
+			func(gc *GuardContext) (bool, bool) {
+				switch gc.Invocation.PythonOutsideReadRoute {
+				case "command", "read", "attach":
+					return gc.Invocation.PythonOutsideReadRoute == "read", true
+				default:
+					return false, false
+				}
+			}),
 		bindScalar(KeyReceivingToolSummarize, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Invocation.Tool == "summarize" }),
 		bindScalar(KeyNativeOperation, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
