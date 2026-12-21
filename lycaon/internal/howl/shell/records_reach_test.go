@@ -79,6 +79,8 @@ func (s staticSource) Load(_ context.Context, tables []string) (relation.Snapsho
 	}
 	if s.incomplete {
 		out.Tables["coverage"] = [][]any{{"root", "definitions", int64(0), int64(1), int64(1)}}
+	} else {
+		out.Tables["coverage"] = [][]any{{"root", "definitions", int64(1), int64(1), int64(0)}}
 	}
 	return out, nil
 }
