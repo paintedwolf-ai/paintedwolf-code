@@ -7,13 +7,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/pkg/testcorpus"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/odvcencio/gotreesitter"
 )
 
 func extractTSSets(r *invariants.Run) []LiteralSet {
-	var files []testcorpus.File
+	var files []invariants.TreeFile
 	for _, root := range denRoots {
 		for _, file := range r.Tree(root, ".ts", ".tsx") {
 			file.Rel = path.Join(root, file.Rel)

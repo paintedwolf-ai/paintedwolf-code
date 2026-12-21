@@ -9,4 +9,4 @@ import (
 )
 
 // Family is the sql-schema rule table.
-var Family = invariants.Family{Name: "sql-schema", NeedsTypes: true, Invariants: slices.Concat(queryRules, schemaRules)}
+var Family = invariants.Family{Name: "sql-schema", Invariants: slices.Concat(queryRules, schemaRules)}

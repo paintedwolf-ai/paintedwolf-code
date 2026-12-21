@@ -9,7 +9,7 @@ import (
 )
 
 // Family is the fail-closed rule table.
-var Family = invariants.Family{Name: "fail-closed", NeedsTypes: true, Invariants: []invariants.Invariant{
+var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Invariant{
 	{
 		Name:    "restrictive-vocabularies-decide-on-effective-values",
 		Anchors: []invariants.Anchor{invariants.Dir(vocabDir)},

@@ -16,7 +16,6 @@ const (
 // Family is the provider-boundary invariant table.
 var Family = invariants.Family{
 	Name:       "provider-boundary",
-	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
 		{
 			Name: "model-and-provider-identity-stays-in-adapters",

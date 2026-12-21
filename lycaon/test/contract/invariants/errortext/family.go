@@ -7,7 +7,6 @@ import "github.com/lycaon/lycaon/test/contract/invariants"
 // Family is the error-text discriminator rule table.
 var Family = invariants.Family{
 	Name:       "error-text",
-	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
 		{
 			Name: "go-error-text-not-discriminator",

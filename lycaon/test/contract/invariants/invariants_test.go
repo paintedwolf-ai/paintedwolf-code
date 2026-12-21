@@ -60,13 +60,29 @@ func TestInvariants(t *testing.T) {
 			}
 		})
 	}
+	typedFamilies := map[string]bool{
+		"closure":            true,
+		"enum-closure":       true,
+		"error-text":         true,
+		"fail-closed":        true,
+		"forbidden-calls":    true,
+		"message-classifier": true,
+		"outbox-closure":     true,
+		"provider-boundary":  true,
+		"rendered-surface":   true,
+		"spec-sync":          true,
+		"sql-schema":         true,
+		"untyped-boundary":   true,
+		"vocab-sets":         true,
+		"vocab-type":         true,
+	}
 	for _, family := range families {
-		if family.NeedsTypes {
+		if typedFamilies[family.Name] {
 			runFamily(family)
 		}
 	}
 	for _, family := range families {
-		if !family.NeedsTypes {
+		if !typedFamilies[family.Name] {
 			runFamily(family)
 		}
 	}

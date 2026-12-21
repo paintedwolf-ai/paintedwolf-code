@@ -27,7 +27,6 @@ func literalSetAnchors() []invariants.Anchor {
 // Python, and YAML configuration.
 var Family = invariants.Family{
 	Name:       "vocab-sets",
-	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
 		{Name: "policy-selectors-follow-tool-schemas", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")}, Check: policySelectorsFollowSchemas},
 		{

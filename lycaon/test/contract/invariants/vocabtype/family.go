@@ -5,7 +5,6 @@ import "github.com/lycaon/lycaon/test/contract/invariants"
 // Family is the vocabulary-type invariant rule table.
 var Family = invariants.Family{
 	Name:       "vocab-type",
-	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
 		{
 			Name: "vocab-values-use-declared-constants",
