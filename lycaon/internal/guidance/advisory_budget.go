@@ -275,9 +275,11 @@ func BoundRetentionDetail(fullText string, maxBytes int) (string, bool) {
 }
 
 // AdvisoryDeliveryMeta binds an optional post-invoke warning delivery to the
-// current session, revision, occurrence, output namespace, and shared budget.
+// current session, turn, caller, revision, occurrence, output namespace, and shared budget.
 type AdvisoryDeliveryMeta struct {
 	SessionID         string
+	TurnID            string
+	CallerID          string
 	ProjectID         string
 	ToolName          string
 	ToolCallID        string
@@ -290,6 +292,25 @@ type AdvisoryDeliveryMeta struct {
 }
 
 type advisoryDeliveryMetaKey struct{}
+type turnIDContextKey struct{}
+
+// WithTurnID attaches the active coordinator turn ID to ctx so nested tool
+// execution and post-invoke policy evaluation share the real turn identity.
+func WithTurnID(ctx context.Context, turnID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, turnIDContextKey{}, strings.TrimSpace(turnID))
+}
+
+// TurnIDFromContext extracts the active coordinator turn ID from ctx.
+func TurnIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(turnIDContextKey{}).(string)
+	return strings.TrimSpace(id)
+}
 
 // WithAdvisoryDeliveryMeta attaches per-invocation advisory delivery metadata.
 func WithAdvisoryDeliveryMeta(ctx context.Context, meta AdvisoryDeliveryMeta) context.Context {
