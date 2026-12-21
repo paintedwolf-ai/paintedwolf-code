@@ -101,19 +101,19 @@ func concurrentRunLimit(reg tools.ToolRegistry, run []api.ToolCall) int {
 }
 
 type toolCallOutcome struct {
-	advanced           bool
-	index              int
-	toolName           string
-	toolArgs           map[string]any
-	toolMsg            api.Message
-	taskCommitted      bool
-	handleEligible     bool
+	advanced              bool
+	index                 int
+	toolName              string
+	toolArgs              map[string]any
+	toolMsg               api.Message
+	taskCommitted         bool
+	handleEligible        bool
 	deliveries            []tools.SourceDeliveryTag
 	uncreditedRecordReads []tools.UncreditedRecordRead
-	taskMessageID      string
-	committed          bool
-	persistedStored    []api.Message
-	persistedTransient []*api.Message
+	taskMessageID         string
+	committed             bool
+	persistedStored       []api.Message
+	persistedTransient    []*api.Message
 	// err is a failure that produced no durable result.
 	err error
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
@@ -484,18 +484,18 @@ func (l *toolBatch) runConcurrentToolBatch(
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, taskAllowlist, assistantMessageID, runCtx, proseTurn)
 			outcomes[i] = toolCallOutcome{
-				index:             i,
-				advanced:          out.advanced,
-				toolName:          out.toolName,
-				toolArgs:          call.Args,
-				toolMsg:           out.toolMsg,
-				taskCommitted:     out.taskCommitted,
-				handleEligible:    out.handleEligible,
+				index:                 i,
+				advanced:              out.advanced,
+				toolName:              out.toolName,
+				toolArgs:              call.Args,
+				toolMsg:               out.toolMsg,
+				taskCommitted:         out.taskCommitted,
+				handleEligible:        out.handleEligible,
 				deliveries:            out.deliveries,
 				uncreditedRecordReads: out.uncreditedRecordReads,
-				taskMessageID:     out.toolMsg.ID,
-				endTurn:           out.endTurn,
-				planItemCompleted: out.planItemCompleted,
+				taskMessageID:         out.toolMsg.ID,
+				endTurn:               out.endTurn,
+				planItemCompleted:     out.planItemCompleted,
 			}
 			l.appendParallelResult(ctx, commit, &outcomes[i])
 		}(idx, tc)
@@ -576,7 +576,7 @@ type singleToolOutcome struct {
 	// deliveries states what each source read covered, for the row's tags.
 	deliveries            []tools.SourceDeliveryTag
 	uncreditedRecordReads []tools.UncreditedRecordRead
-	breakToolLoop bool
+	breakToolLoop         bool
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
 	planItemCompleted bool
@@ -663,15 +663,15 @@ func (l *toolBatch) executeOneToolCall(
 		toolMsg.ToolResult.Invocation = run.receipt
 	}
 	return singleToolOutcome{
-		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
-		toolName:          tc.Name,
-		toolMsg:           toolMsg,
-		completion:        run.captures.completion,
-		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
-		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
+		advanced:              toolWorkflowAdvanced(tc.Name, run.facts),
+		toolName:              tc.Name,
+		toolMsg:               toolMsg,
+		completion:            run.captures.completion,
+		taskCommitted:         taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
+		handleEligible:        sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:            run.captures.sourceDeliveries,
 		uncreditedRecordReads: run.captures.uncreditedRecordReads,
-		planItemCompleted: run.captures.planItemCompleted,
+		planItemCompleted:     run.captures.planItemCompleted,
 	}
 }
 

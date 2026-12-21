@@ -34,8 +34,10 @@ func (o *databaseOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func (o *databaseOutput) stopped() bool { return o.marker != nil }
+
 func (o *databaseOutput) RecordSourceMapping(m toolcontract.StreamSourceMapping) error {
-	if o.marker != nil {
+	if o.stopped() {
 		return nil
 	}
 	if recorder, ok := o.sink.(commandprogram.SourceMappingRecorder); ok {

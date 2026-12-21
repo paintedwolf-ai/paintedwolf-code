@@ -361,9 +361,10 @@ func isJoinStart(toks []string, i int) bool {
 func matchingParen(toks []string, open int) int {
 	depth := 0
 	for i := open; i < len(toks); i++ {
-		if toks[i] == "(" {
+		switch toks[i] {
+		case "(":
 			depth++
-		} else if toks[i] == ")" {
+		case ")":
 			depth--
 			if depth == 0 {
 				return i
