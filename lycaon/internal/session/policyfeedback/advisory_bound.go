@@ -535,29 +535,12 @@ func renderBoundedAdvisory(
 	return tryWithPointer("")
 }
 
-func canReadOutputFile(reach toolreach.Request) bool {
-	if !reach.Known() {
-		return false
-	}
-	if reach.Status("read") == toolreach.Callable || reach.Status("python") == toolreach.Callable {
-		return true
-	}
-	if reach.Status("command") == toolreach.Callable {
-		for _, prog := range []string{"cat", "head", "tail", "sed", "grep", "read", "python"} {
-			if reach.Program(prog) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func canRecallHandle(reach toolreach.Request) bool {
 	return reach.Known() && reach.Status("recall") == toolreach.Callable && reach.AcceptsField("recall", "query")
 }
 
 func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult) (longPtr, shortPtr string) {
-	canReadFile := canReadOutputFile(reach)
+	canReadFile := reach.CanReadOutputFile()
 	canRecall := canRecallHandle(reach)
 
 	prefix := "Full detail"

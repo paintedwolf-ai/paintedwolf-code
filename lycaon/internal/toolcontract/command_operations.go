@@ -71,6 +71,30 @@ func ProgramResultTool(name string) bool {
 	return name == "command" || name == "verify" || CommandFormTool(name)
 }
 
+// historicalCommandFormTools records formerly released tool-and-command-form
+// tools that produced CommandProgram receipts before retirement. Routine tools
+// that merely have "command" as a retirement successor (for example read, find,
+// edit, replace_lines, jq_edit) never ran as command-form programs and are
+// intentionally excluded.
+var historicalCommandFormTools = map[string]bool{
+	"code_rewrite": true,
+	"summarize":    true,
+	"survey_repo":  true,
+}
+
+// HistoricalCommandFormTool reports whether name is a retired tool whose
+// released disposition was tool-and-command-form (so persisted sessions may
+// still hold bound CommandProgram receipts for it).
+func HistoricalCommandFormTool(name string) bool {
+	return historicalCommandFormTools[name] && RetiredToCommand(name) && !IsCommandOperation(name)
+}
+
+// ProgramResultProvenanceTool reports whether persisted or live tool results
+// for name may carry bound CommandProgram provenance.
+func ProgramResultProvenanceTool(name string) bool {
+	return ProgramResultTool(name) || HistoricalCommandFormTool(name)
+}
+
 // RetiredCommandForms returns the native forms that replaced a retired tool, and
 // whether name is one. A retired tool may have no direct form.
 func RetiredCommandForms(name string) ([]string, bool) {

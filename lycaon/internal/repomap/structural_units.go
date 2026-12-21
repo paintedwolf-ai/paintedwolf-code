@@ -138,7 +138,7 @@ func extractStructuralUnits(
 			}
 		}
 
-		if shouldEmitStructuralUnit(isRoot, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
+		if shouldEmitStructuralUnit(isRoot, lang, node, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
 			unit := StructuralUnit{
 				Kind:      kind,
 				FirstLine: firstLine,
@@ -187,7 +187,37 @@ func extractStructuralUnits(
 	return normalizeStructuralUnits(units), embedded
 }
 
-func shouldEmitStructuralUnit(isRoot bool, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
+// grammarCommentKinds enumerates exact CST node kinds that grammars emit for
+// comments when not already marked IsExtra by the grammar's extras table.
+var grammarCommentKinds = map[string]bool{
+	"comment":               true,
+	"line_comment":          true,
+	"block_comment":         true,
+	"doc_comment":           true,
+	"html_comment":          true,
+	"multiline_comment":     true,
+	"single_line_comment":   true,
+	"delimited_comment":     true,
+	"block_comment_content": true,
+	"comment_content":       true,
+	"directive_comment":     true,
+	"shebang_line":          true,
+	"hash_bang_line":        true,
+}
+
+// isCommentNode classifies comment/extra syntax consistently for structural units
+// and callable header/body hashing using grammar facts rather than substring matching.
+func isCommentNode(lang *gotreesitter.Language, node *gotreesitter.Node) bool {
+	if node == nil {
+		return false
+	}
+	if node.IsExtra() {
+		return true
+	}
+	return grammarCommentKinds[node.Type(lang)]
+}
+
+func shouldEmitStructuralUnit(isRoot bool, lang *gotreesitter.Language, node *gotreesitter.Node, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
 	if isRoot && genericFileRoots[kind] {
 		return false
 	}
@@ -201,7 +231,7 @@ func shouldEmitStructuralUnit(isRoot bool, kind string, namedChildren int, first
 	if namedChildren == 0 || lastLine <= firstLine {
 		return false
 	}
-	if strings.Contains(kind, "comment") {
+	if isCommentNode(lang, node) {
 		return false
 	}
 	return true
@@ -302,12 +332,13 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		child := elem.NamedChild(i)
 		ct := child.Type(hostLang)
 		if ct == "start_tag" && elemKind == "script_element" {
-			tagText := strings.ToLower(child.Text(src))
-			if strings.Contains(tagText, `lang="ts"`) || strings.Contains(tagText, `lang='ts'`) ||
-				strings.Contains(tagText, `lang="typescript"`) || strings.Contains(tagText, `lang='typescript'`) {
-				embLangName = "typescript"
-			} else if strings.Contains(tagText, `lang="tsx"`) || strings.Contains(tagText, `lang='tsx'`) {
-				embLangName = "tsx"
+			if langVal, ok := startTagAttributeValue(hostLang, child, src, "lang"); ok {
+				switch strings.ToLower(langVal) {
+				case "ts", "typescript":
+					embLangName = "typescript"
+				case "tsx":
+					embLangName = "tsx"
+				}
 			}
 		}
 		if ct == "raw_text" {
@@ -378,4 +409,44 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		out.callables = append(out.callables, mapped)
 	}
 	return out
+}
+
+// startTagAttributeValue reads an exact attribute name and its unquoted value
+// from an HTML/Vue start_tag CST node instead of matching substrings over raw text.
+func startTagAttributeValue(lang *gotreesitter.Language, startTag *gotreesitter.Node, src []byte, wantName string) (string, bool) {
+	if startTag == nil {
+		return "", false
+	}
+	for i := 0; i < int(startTag.NamedChildCount()); i++ {
+		attr := startTag.NamedChild(i)
+		if attr == nil || attr.Type(lang) != "attribute" {
+			continue
+		}
+		var name, val string
+		var hasVal bool
+		for j := 0; j < int(attr.NamedChildCount()); j++ {
+			part := attr.NamedChild(j)
+			if part == nil {
+				continue
+			}
+			switch part.Type(lang) {
+			case "attribute_name":
+				name = strings.TrimSpace(part.Text(src))
+			case "attribute_value":
+				val = strings.TrimSpace(part.Text(src))
+				hasVal = true
+			case "quoted_attribute_value":
+				raw := strings.TrimSpace(part.Text(src))
+				if len(raw) >= 2 && ((raw[0] == '"' && raw[len(raw)-1] == '"') || (raw[0] == '\'' && raw[len(raw)-1] == '\'')) {
+					raw = raw[1 : len(raw)-1]
+				}
+				val = strings.TrimSpace(raw)
+				hasVal = true
+			}
+		}
+		if strings.EqualFold(name, wantName) && hasVal {
+			return val, true
+		}
+	}
+	return "", false
 }

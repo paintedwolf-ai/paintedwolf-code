@@ -37,7 +37,7 @@ func pointerReaches() map[string]toolreach.Request {
 func TestAdvisoryPointersNameOnlyReachableCompleteLocations(t *testing.T) {
 	const path, handle = "@output/advisories/a.txt", "advisory#3"
 	for name, reach := range pointerReaches() {
-		canFile, canRecall := canReadOutputFile(reach), canRecallHandle(reach)
+		canFile, canRecall := reach.CanReadOutputFile(), canRecallHandle(reach)
 		for _, out := range []string{"", path} {
 			for _, h := range []string{"", handle} {
 				hasFile, hasRecall := canFile && out != "", canRecall && h != ""

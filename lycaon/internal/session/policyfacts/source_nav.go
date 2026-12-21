@@ -37,10 +37,8 @@ func (m *Service) observeSourceNavigation(
 	if svc == nil {
 		return sourcenav.PendingNote{}, false
 	}
-	disabled := m.disabledSourceNavPolicies(ctx, sess.ID)
-	if disabled[sourcenav.PolicyReadContext] &&
-		disabled[sourcenav.PolicyWriteCalls] &&
-		disabled[sourcenav.PolicyAreaContext] {
+	enabled := m.effectiveSourceNavPolicies(ctx, sess.ID)
+	if len(enabled) == 0 {
 		return sourcenav.PendingNote{}, false
 	}
 	meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
@@ -61,8 +59,8 @@ func (m *Service) observeSourceNavigation(
 		SessionOutputDir: strings.TrimSpace(meta.SessionOutputDir),
 		TurnID:           turnID,
 		CallerID:         callerID,
-		Observation:      obs,
-		DisabledPolicies: disabled,
+		Observation:     obs,
+		EnabledPolicies: enabled,
 	})
 	if !ok {
 		return sourcenav.PendingNote{}, false
@@ -83,43 +81,55 @@ func firstNonEmptyTrimmed(values ...string) string {
 	return ""
 }
 
-func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, delivered string) {
+func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, output, delivered string) {
 	if m == nil || m.sourceNav == nil {
 		return
 	}
 	linesDelivered := !deliveredFacts.ContentReplaced && deliveredFacts.Succeeded()
-	noteDelivered := linesDelivered && pending.HasNote() &&
-		deliveredFacts.HasCode(pending.Note.Policy) &&
-		deliveredFacts.RenderedCode(pending.Note.Policy) && (pending.Note.Pointer == "" || strings.Contains(delivered, pending.Note.Pointer))
+	noteDelivered := linesDelivered && m.noteLinkDelivered(pending, deliveredFacts, output, delivered)
 	m.sourceNav.Settle(pending, linesDelivered, noteDelivered)
 }
 
-// AllSourceNavDisabled reports whether every optional SOURCE_* policy is
-// disabled for the session's effective rule set.
-func (m *Service) AllSourceNavDisabled(ctx context.Context, sessionID string) bool {
-	disabled := m.disabledSourceNavPolicies(ctx, sessionID)
-	return disabled[sourcenav.PolicyReadContext] &&
-		disabled[sourcenav.PolicyWriteCalls] &&
-		disabled[sourcenav.PolicyAreaContext]
+func (m *Service) noteLinkDelivered(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, output, delivered string) bool {
+	if !pending.HasNote() || !deliveredFacts.HasCode(pending.Note.Policy) || !deliveredFacts.RenderedCode(pending.Note.Policy) {
+		return false
+	}
+	if pending.Note.Pointer == "" {
+		return true
+	}
+	if !strings.HasPrefix(delivered, output) {
+		return false
+	}
+	emittedNote := delivered[len(output):]
+	return strings.Contains(emittedNote, pending.Note.Pointer)
 }
 
-func (m *Service) disabledSourceNavPolicies(ctx context.Context, sessionID string) map[string]bool {
-	out := map[string]bool{
-		sourcenav.PolicyReadContext: true,
-		sourcenav.PolicyWriteCalls:  true,
-		sourcenav.PolicyAreaContext: true,
-	}
+// AllSourceNavDisabled reports whether every optional source-navigation policy
+// is absent or disabled for the session's effective rule set.
+func (m *Service) AllSourceNavDisabled(ctx context.Context, sessionID string) bool {
+	return len(m.effectiveSourceNavPolicies(ctx, sessionID)) == 0
+}
+
+// effectiveSourceNavPolicies returns the enabled policy IDs whose effective OAR
+// rule declares guidance.SourceNavigationNoteEmit. Missing or disabled rules
+// are omitted so evaluation fails closed.
+func (m *Service) effectiveSourceNavPolicies(ctx context.Context, sessionID string) map[string]bool {
 	if m == nil || m.Pipeline == nil {
-		return out
+		return nil
 	}
 	rules := m.Pipeline.EffectiveRules(ctx, sessionID)
 	if rules == nil {
-		return out
+		return nil
 	}
+	var out map[string]bool
 	for _, rule := range rules.All() {
-		if _, tracked := out[rule.ID]; tracked && !rule.Disabled {
-			out[rule.ID] = false
+		if strings.TrimSpace(rule.Emit) != guidance.SourceNavigationNoteEmit || rule.Disabled {
+			continue
 		}
+		if out == nil {
+			out = make(map[string]bool)
+		}
+		out[rule.ID] = true
 	}
 	return out
 }

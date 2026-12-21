@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
@@ -145,6 +146,7 @@ func waitTriggersAgree(r *invariants.Run) {
 		}
 	}
 	r.Diff("wait condition kinds vs loopwake triggers", schema, host)
+	r.Diff("wait condition kinds vs sandbox profile conditions", schema, sandbox.SupportedWaitConditions())
 	block := waitLabelsTS.FindStringSubmatch(r.Text(waitLabelsPath))
 	if block == nil {
 		r.Fatalf("WAIT_CONDITION_LABELS not found in %s", waitLabelsPath)

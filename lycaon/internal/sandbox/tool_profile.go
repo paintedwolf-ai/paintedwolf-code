@@ -2,10 +2,13 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"gopkg.in/yaml.v3"
 )
 
@@ -186,10 +189,51 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	}, nil
 }
 
-var supportedWaitConditions = map[string]struct{}{
-	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"scan_done": {}, "process_done": {}, "output_idle": {}, "watch_match": {},
-	"http_ready": {}, "port_ready": {},
+// internalWaitTriggers are host-only triggers excluded from tool-profile wait_conditions.
+var internalWaitTriggers = map[string]bool{
+	"timer":        true,
+	"program_done": true,
+}
+
+// loadSupportedWaitConditions derives allowed profile wait_conditions from the
+// public wait tool schema vocabulary, preserving internal-only exclusions.
+var loadSupportedWaitConditions = sync.OnceValue(func() map[string]struct{} {
+	out := map[string]struct{}{}
+	cfg, err := toolschema.LoadBundled()
+	if err != nil {
+		return out
+	}
+	meta, ok := cfg.ToolMeta("wait")
+	if !ok {
+		return out
+	}
+	props, _ := meta.ArgsSchema["properties"].(map[string]any)
+	conds, _ := props["conditions"].(map[string]any)
+	items, _ := conds["items"].(map[string]any)
+	itemProps, _ := items["properties"].(map[string]any)
+	kindProp, _ := itemProps["kind"].(map[string]any)
+	rawEnum, _ := kindProp["enum"].([]any)
+	for _, entry := range rawEnum {
+		name, ok := entry.(string)
+		name = strings.TrimSpace(name)
+		if !ok || name == "" || internalWaitTriggers[name] {
+			continue
+		}
+		out[name] = struct{}{}
+	}
+	return out
+})
+
+// SupportedWaitConditions returns the sorted public wait condition kinds
+// accepted by tool-profile validation.
+func SupportedWaitConditions() []string {
+	supported := loadSupportedWaitConditions()
+	out := make([]string, 0, len(supported))
+	for k := range supported {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 var supportedWatchConditions = map[string]struct{}{
@@ -203,10 +247,11 @@ func validateWaitConditions(profileID string, tools map[string]bool, conditions 
 	if len(conditions) > 0 && !tools["wait"] {
 		return fmt.Errorf("profile %q declares wait_conditions without the wait tool", profileID)
 	}
+	supported := loadSupportedWaitConditions()
 	seen := make(map[string]struct{}, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
-		if _, ok := supportedWaitConditions[condition]; !ok {
+		if _, ok := supported[condition]; !ok {
 			return fmt.Errorf("profile %q has unknown wait condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {

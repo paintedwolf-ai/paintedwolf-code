@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/argdiag"
@@ -575,9 +576,11 @@ func TestApplySaveAsProjectionGating(t *testing.T) {
 
 	frameWithScratch := inject.CoordinatorTurnFrame{}
 	frameWithScratch.Machine.Surface.SessionScratchDir = "/tmp/scratch-session"
+	catReaderTable := toolreach.TableFromPrograms(func(name string) bool { return name == "cat" })
+	restrictedNoReaderTable := toolreach.TableFromPrograms(func(name string) bool { return name == "echo" })
 
 	turn := makeTurn(true, false)
-	applySaveAsProjection(&turn, &api.Session{Mode: api.SessionModeAgent}, frameWithScratch, false, true)
+	applySaveAsProjection(&turn, &api.Session{Mode: api.SessionModeAgent}, frameWithScratch, catReaderTable, false, true)
 	if !hasSaveAs(turn.Metas[0].ArgsSchema) || !hasSaveAs(turn.Metas[1].ArgsSchema) {
 		t.Fatalf("expected save_as projected on recall and fetch_url")
 	}
@@ -588,39 +591,45 @@ func TestApplySaveAsProjectionGating(t *testing.T) {
 		t.Fatalf("deferred web_search missing save_as projection")
 	}
 
+	restrictedTurn := makeTurn(true, false)
+	applySaveAsProjection(&restrictedTurn, &api.Session{Mode: api.SessionModeAgent}, frameWithScratch, restrictedNoReaderTable, false, true)
+	if hasSaveAs(restrictedTurn.Metas[0].ArgsSchema) || hasSaveAs(restrictedTurn.DeferredSchemas["web_search"]) {
+		t.Fatalf("callable command without an admitted file reader must withhold save_as")
+	}
+
 	nilSess := makeTurn(true, false)
-	applySaveAsProjection(&nilSess, nil, frameWithScratch, false, true)
+	applySaveAsProjection(&nilSess, nil, frameWithScratch, catReaderTable, false, true)
 	if hasSaveAs(nilSess.Metas[0].ArgsSchema) || hasSaveAs(nilSess.DeferredSchemas["web_search"]) {
 		t.Fatalf("nil session must withhold save_as")
 	}
 
 	askTurn := makeTurn(true, false)
-	applySaveAsProjection(&askTurn, &api.Session{Mode: api.SessionModeAsk}, frameWithScratch, false, true)
+	applySaveAsProjection(&askTurn, &api.Session{Mode: api.SessionModeAsk}, frameWithScratch, catReaderTable, false, true)
 	if hasSaveAs(askTurn.Metas[0].ArgsSchema) || hasSaveAs(askTurn.DeferredSchemas["web_search"]) {
 		t.Fatalf("Ask mode must withhold save_as")
 	}
 
 	roWorker := makeTurn(true, false)
-	applySaveAsProjection(&roWorker, &api.Session{Mode: api.SessionModeAgent, ParentSessionID: "parent-1"}, frameWithScratch, true, true)
+	applySaveAsProjection(&roWorker, &api.Session{Mode: api.SessionModeAgent, ParentSessionID: "parent-1"}, frameWithScratch, catReaderTable, true, true)
 	if hasSaveAs(roWorker.Metas[0].ArgsSchema) || hasSaveAs(roWorker.DeferredSchemas["web_search"]) {
 		t.Fatalf("read-only worker must withhold save_as")
 	}
 
 	deferredOnly := makeTurn(false, true)
-	applySaveAsProjection(&deferredOnly, &api.Session{Mode: api.SessionModeAgent}, frameWithScratch, false, true)
+	applySaveAsProjection(&deferredOnly, &api.Session{Mode: api.SessionModeAgent}, frameWithScratch, catReaderTable, false, true)
 	if hasSaveAs(deferredOnly.Metas[0].ArgsSchema) || hasSaveAs(deferredOnly.DeferredSchemas["web_search"]) {
 		t.Fatalf("deferred-only reader must not satisfy callable reader requirement")
 	}
 
 	deferredOnly.Metas = append(deferredOnly.Metas, tools.ToolMeta{Name: "command", ArgsSchema: makeSchema()})
 	delete(deferredOnly.DeferredSchemas, "command")
-	applySaveAsProjection(&deferredOnly, &api.Session{Mode: api.SessionModeAgent}, frameWithScratch, false, true)
+	applySaveAsProjection(&deferredOnly, &api.Session{Mode: api.SessionModeAgent}, frameWithScratch, catReaderTable, false, true)
 	if !hasSaveAs(deferredOnly.Metas[0].ArgsSchema) || !hasSaveAs(deferredOnly.DeferredSchemas["web_search"]) {
 		t.Fatalf("expected save_as projected after valid reader activation")
 	}
 
 	noScratch := makeTurn(true, false)
-	applySaveAsProjection(&noScratch, &api.Session{Mode: api.SessionModeAgent}, inject.CoordinatorTurnFrame{}, false, true)
+	applySaveAsProjection(&noScratch, &api.Session{Mode: api.SessionModeAgent}, inject.CoordinatorTurnFrame{}, catReaderTable, false, true)
 	if hasSaveAs(noScratch.Metas[0].ArgsSchema) {
 		t.Fatalf("missing scratch must withhold save_as")
 	}
@@ -664,7 +673,10 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 		},
 		writeVisible: false,
 	}
-	pcDenied := &promptContext{Deps: ContextDeps{Policy: deniedPolicy}}
+	catReach := func(context.Context, string, string) *toolreach.ProgramTable {
+		return toolreach.TableFromPrograms(func(name string) bool { return name == "cat" })
+	}
+	pcDenied := &promptContext{Deps: ContextDeps{Policy: deniedPolicy, ProgramReach: catReach}}
 	turnDenied, err := pcDenied.coordinatorToolsForTurn(context.Background(), workerSess, "reviewer", nil, 0, 10, frame, &promptLoopTurnState{})
 	if err != nil {
 		t.Fatalf("coordinatorToolsForTurn (denied writes): %v", err)
@@ -708,7 +720,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 		},
 		writeVisible: true,
 	}
-	pcWritable := &promptContext{Deps: ContextDeps{Policy: writablePolicy}}
+	pcWritable := &promptContext{Deps: ContextDeps{Policy: writablePolicy, ProgramReach: catReach}}
 	roState := &promptLoopTurnState{}
 	roState.roundReadOnly = true
 	turnRO, err := pcWritable.coordinatorToolsForTurn(context.Background(), workerSess, "implementer", nil, 0, 10, frame, roState)

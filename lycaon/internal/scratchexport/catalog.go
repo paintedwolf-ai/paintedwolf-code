@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"slices"
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -111,11 +111,12 @@ func ProjectDeferredSchemas(schemas map[string]map[string]any, elig ProjectionEl
 	return out
 }
 
-// HasEffectiveReader reports whether any callable tool name in callableNames
-// provides an effective command or Python reader for scratch files.
-// Deferred tool names must NOT be passed here.
-func HasEffectiveReader(callableNames []string) bool {
-	return slices.Contains(callableNames, "command") || slices.Contains(callableNames, "python")
+// HasEffectiveReader reports whether the frozen turn request admits an
+// effective scratch file reader (Portable Python or a callable command with an
+// admitted catalog file-reading operation). Deferred or restricted tools never
+// satisfy this predicate.
+func HasEffectiveReader(reach toolreach.Request) bool {
+	return reach.CanReadScratchFile()
 }
 
 // SavedSummary is the compact model-facing saved metadata returned inline on

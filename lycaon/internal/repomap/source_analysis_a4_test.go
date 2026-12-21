@@ -1131,6 +1131,48 @@ func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 	}
 }
 
+func TestEmbeddedScriptLangAttributeUsesASTNotSubstrings(t *testing.T) {
+	// Spaced `lang = "ts"` must be recognized as TypeScript (TS type alias + typed function).
+	spacedTS := `<template><div/></template>
+<script lang = "ts">
+type UserId = string;
+function computeScore(id: UserId): number {
+  return id.length;
+}
+</script>
+`
+	outSpaced := repomap.TagsFromBytes(t.Context(), "Comp.vue", []byte(spacedTS))
+	foundType := false
+	foundFunc := false
+	for _, d := range outSpaced.Definitions {
+		if d.Name == "UserId" {
+			foundType = true
+		}
+		if d.Name == "computeScore" {
+			foundFunc = true
+		}
+	}
+	if !foundType || !foundFunc {
+		t.Fatalf("spaced lang = \"ts\" should parse as TypeScript; defs=%+v", outSpaced.Definitions)
+	}
+
+	// `data-lang="ts"` must NOT match `lang="ts"`; it must remain JavaScript (so TS `type UserId = string` is not a valid JS type def).
+	dataLang := `<template><div/></template>
+<script data-lang="ts">
+type UserId = string;
+function plainJs(x) {
+  return x + 1;
+}
+</script>
+`
+	outDataLang := repomap.TagsFromBytes(t.Context(), "Comp.vue", []byte(dataLang))
+	for _, d := range outDataLang.Definitions {
+		if d.Name == "UserId" {
+			t.Fatalf("data-lang=\"ts\" was misclassified as TypeScript; defs=%+v", outDataLang.Definitions)
+		}
+	}
+}
+
 func registeredFileForms(lang string) []string {
 	norm := strings.ToLower(strings.TrimSpace(lang))
 	if norm == "" {

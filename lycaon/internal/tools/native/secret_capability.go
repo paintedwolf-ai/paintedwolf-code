@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -79,19 +81,32 @@ func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 		}
 		return "Use the reference token in a supported outbound tool field; the host resolves it only after policy and approval checks."
 	}
+	offered := reach.OfferedNames()
+	slices.Sort(offered)
 	var varTools []string
-	for _, name := range []string{"command", "verify"} {
-		if reach.Status(name) == toolreach.Callable {
-			varTools = append(varTools, name)
-		}
-	}
-	hasTerminalOpen := reach.Status("terminal_open") == toolreach.Callable
-	hasTerminalSend := reach.Status("terminal_send") == toolreach.Callable
+	hasTerminalOpen := false
+	hasTerminalSend := false
 	hasArgTool := false
-	for _, name := range []string{"edit", "write", "replace_lines", "jq_edit", "http_request"} {
-		if reach.Status(name) == toolreach.Callable {
+	for _, name := range offered {
+		if reach.Status(name) != toolreach.Callable {
+			continue
+		}
+		c, ok := toolcontract.Lookup(name)
+		if !ok {
+			continue
+		}
+		switch c.SecretReferenceSurface {
+		case toolcontract.SecretSurfaceCommand:
+			varTools = append(varTools, name)
+		case toolcontract.SecretSurfaceTerminal:
+			switch name {
+			case "terminal_open":
+				hasTerminalOpen = true
+			case "terminal_send":
+				hasTerminalSend = true
+			}
+		case toolcontract.SecretSurfaceFile, toolcontract.SecretSurfaceHTTPRequest, toolcontract.SecretSurfaceMCP:
 			hasArgTool = true
-			break
 		}
 	}
 	var parts []string

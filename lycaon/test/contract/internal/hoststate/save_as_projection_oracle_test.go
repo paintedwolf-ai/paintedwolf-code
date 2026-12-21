@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/scratchexport"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -88,7 +89,8 @@ func TestFreezeTurnAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T) {
 	routingState.TurnProfile.SurfaceID = "implement_routing"
 	routingAuth, err := hoststate.FreezeTurnAuthority(ctx, routingState)
 	contractcheck.FailErr(t, "coordinator implement_routing", err)
-	if !scratchexport.HasEffectiveReader(routingAuth.Offered) {
+	routingReach := toolreach.Freeze(routingAuth.Offered, routingAuth.Plan).WithProgramTable(routingAuth.ProgramTable)
+	if !scratchexport.HasEffectiveReader(routingReach) {
 		t.Fatalf("expected implement_routing coordinator to have a callable reader, offered=%v", routingAuth.Offered)
 	}
 	assertSaveAsOnEligibleSchemas(t, "coord/implement_routing/all", false, routingAuth.Schemas, routingAuth.PostLoadSchemas)
@@ -153,7 +155,8 @@ func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T)
 	roWorker.ToolProfile = "explore_readonly"
 	roAuth, err := hoststate.FreezeWorkerAuthority(ctx, roWorker)
 	contractcheck.FailErr(t, "worker explore_readonly", err)
-	if !scratchexport.HasEffectiveReader(roAuth.Offered) {
+	roReach := toolreach.Freeze(roAuth.Offered, roAuth.Plan).WithProgramTable(roAuth.ProgramTable)
+	if !scratchexport.HasEffectiveReader(roReach) {
 		t.Fatalf("expected explore_readonly worker to have a callable reader, offered=%v", roAuth.Offered)
 	}
 	assertSaveAsOnEligibleSchemas(t, "worker/explore_readonly/all", false, roAuth.Schemas, roAuth.PostLoadSchemas)
@@ -164,7 +167,8 @@ func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T)
 	noReaderWorker.ToolProfile = "web_research"
 	noReaderAuth, err := hoststate.FreezeWorkerAuthority(ctx, noReaderWorker)
 	contractcheck.FailErr(t, "worker web_research no-reader", err)
-	if scratchexport.HasEffectiveReader(noReaderAuth.Offered) {
+	noReaderReach := toolreach.Freeze(noReaderAuth.Offered, noReaderAuth.Plan).WithProgramTable(noReaderAuth.ProgramTable)
+	if scratchexport.HasEffectiveReader(noReaderReach) {
 		t.Fatalf("expected web_research worker to have no callable reader, offered=%v", noReaderAuth.Offered)
 	}
 	assertSaveAsOnEligibleSchemas(t, "worker/web_research/all", false, noReaderAuth.Schemas, noReaderAuth.PostLoadSchemas)

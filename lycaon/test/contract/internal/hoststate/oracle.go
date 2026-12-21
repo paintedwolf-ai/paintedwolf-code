@@ -641,6 +641,14 @@ func buildCoordinatorTurnInputs(
 	deps := promptloop.ContextDeps{
 		Tools:  bundle.reg,
 		Policy: policy,
+		ProgramReach: func(pCtx context.Context, profileID, surfaceID string) *toolreach.ProgramTable {
+			table, _ := bundle.programTable(pCtx, platform.ToolFilter{
+				ProfileID:        profileID,
+				SurfaceID:        surfaceID,
+				ProjectRootCount: state.RootCount,
+			})
+			return table
+		},
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 			return state.ImplementState
 		},

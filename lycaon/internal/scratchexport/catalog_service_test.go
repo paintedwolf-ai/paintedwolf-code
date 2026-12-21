@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 // For every tool in the bundled catalog and every turn eligibility, live and
@@ -54,8 +56,28 @@ func TestProjectSchemaFollowsCatalogProducersOverEveryEligibility(t *testing.T) 
 	if declared == 0 {
 		t.Fatal("bundled catalog declares no save_as producer")
 	}
-	if !HasEffectiveReader([]string{"command"}) || !HasEffectiveReader([]string{"python"}) || HasEffectiveReader([]string{"read", "recall"}) {
-		t.Fatal("effective readers are command and python only")
+	// Absent, deferred, restricted (command without admitted file reader), and usable readers.
+	if HasEffectiveReader(toolreach.Request{}) {
+		t.Fatal("unknown request must not satisfy HasEffectiveReader")
+	}
+	if HasEffectiveReader(toolreach.Offered([]string{"read", "recall"})) {
+		t.Fatal("read/recall must not satisfy HasEffectiveReader")
+	}
+	deferredCmd := toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"command", "python"})).
+		WithPrograms(func(name string) bool { return name == "cat" })
+	if HasEffectiveReader(deferredCmd) {
+		t.Fatal("deferred command/python must not satisfy HasEffectiveReader")
+	}
+	restrictedCmd := toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "echo" })
+	if HasEffectiveReader(restrictedCmd) {
+		t.Fatal("callable command without admitted file reader must not satisfy HasEffectiveReader")
+	}
+	if HasEffectiveReader(toolreach.Offered([]string{"command"})) {
+		t.Fatal("callable command with nil program table must not satisfy HasEffectiveReader")
+	}
+	usableCmd := toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" })
+	if !HasEffectiveReader(usableCmd) || !HasEffectiveReader(toolreach.Offered([]string{"python"})) {
+		t.Fatal("usable command reader or callable python must satisfy HasEffectiveReader")
 	}
 }
 

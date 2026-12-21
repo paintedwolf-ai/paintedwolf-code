@@ -53,18 +53,20 @@ type Request struct {
 }
 
 // LegacyDeniedTools returns the legacy tool identities whose explicit profile
-// denial must also block this managed secret write.
-func (r *Request) LegacyDeniedTools() []string {
+// denial must also block this managed secret write, and whether the typed
+// (Kind, Command) operation is a supported managed-write variant. Unsupported
+// variants return (nil, false) so callers fail closed.
+func (r *Request) LegacyDeniedTools() ([]string, bool) {
 	if r == nil {
-		return nil
+		return nil, false
 	}
-	switch r.Command {
-	case "sed":
-		return []string{"write", "edit"}
-	case "yq":
-		return []string{"write", "jq_edit"}
+	switch {
+	case r.Kind == KindGuardedLineReplace && r.Command == "sed":
+		return []string{"write", "edit"}, true
+	case r.Kind == KindScalarAssign && r.Command == "yq":
+		return []string{"write", "jq_edit"}, true
 	default:
-		return []string{"write"}
+		return nil, false
 	}
 }
 
@@ -115,12 +117,16 @@ func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
 	for _, op := range ops {
 		ids = append(ids, op.ID)
 	}
+	legacyDenied, ok := r.LegacyDeniedTools()
+	if !ok {
+		return nil
+	}
 	return &tools.FileSecretWriteRequest{
 		Command:           r.Command,
 		TargetDisplayPath: r.Target,
 		ReferenceIDs:      ids,
 		LineOriented:      r.LineOriented(),
-		LegacyDeniedTools: r.LegacyDeniedTools(),
+		LegacyDeniedTools: legacyDenied,
 	}
 }
 

@@ -1,31 +1,59 @@
 package contract
 
 import (
+	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/releasecontract"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// Branch mutations and process tools require branch attachment.
+type branchToolFacts struct {
+	retiredNonCommandOp bool
+	mutatesOrExecs      bool
+	rootIndependent     bool
+}
+
+func validateWorkerBranchMembership(catalog map[string]struct{}, facts map[string]branchToolFacts) []string {
+	var errs []string
+	for name, f := range facts {
+		_, inCatalog := catalog[name]
+		if f.retiredNonCommandOp && inCatalog {
+			errs = append(errs, "retired non-command-operation "+name+" must not require worker branch")
+		}
+		if !f.retiredNonCommandOp && !f.rootIndependent && f.mutatesOrExecs && !inCatalog {
+			errs = append(errs, "mutating/exec tool "+name+" missing from requires_worker_branch")
+		}
+		if !f.mutatesOrExecs && inCatalog {
+			errs = append(errs, "non-mutating read-only tool "+name+" must not require worker branch")
+		}
+	}
+	slices.Sort(errs)
+	return errs
+}
+
+// Branch mutations and process tools require branch attachment, derived from
+// actual retirement dispositions and mutation/process contracts rather than
+// partial name lists or name-prefix heuristics.
 func TestWorkerBranchCatalogCoversWriteAndExecDoors(t *testing.T) {
 	t.Parallel()
 	catalog := map[string]struct{}{}
 	for _, name := range workerBranchCatalog(t) {
 		catalog[name] = struct{}{}
 	}
-	required := map[string]struct{}{
-		"write": {}, "restore_version": {},
-		"delete": {}, "mkdir": {}, "copy": {}, "move": {}, "chmod": {}, "chown": {},
-		"extract_archive": {}, "git_commit": {}, "git_restore": {},
-		"command": {}, "verify": {}, "terminal_open": {},
-	}
+	rawRetirements, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), "schemas", "agent-public-retirements.json"))
+	contractcheck.FailErr(t, "read retirements", err)
+	retiredNames, err := releasecontract.RetiredToolNames(rawRetirements)
+	contractcheck.FailErr(t, "parse retired tools", err)
+
+	// Explicit historic fixtures retained independently of catalog iteration.
 	for _, retired := range []string{"edit", "replace_lines", "code_rewrite"} {
 		if _, ok := catalog[retired]; ok {
 			t.Errorf("requires_worker_branch still includes retired %q", retired)
@@ -34,18 +62,68 @@ func TestWorkerBranchCatalogCoversWriteAndExecDoors(t *testing.T) {
 			t.Errorf("codegen RequiresWorkerBranch(%q)=true, want false", retired)
 		}
 	}
-	for name := range required {
-		if _, ok := catalog[name]; !ok {
-			t.Errorf("requires_worker_branch missing %q", name)
+	for _, required := range []string{"write", "restore_version", "command", "verify", "terminal_open"} {
+		if _, ok := catalog[required]; !ok {
+			t.Errorf("requires_worker_branch missing %q", required)
 		}
-		if !tools.RequiresWorkerBranch(name) {
-			t.Errorf("codegen RequiresWorkerBranch(%q)=false", name)
+		if !tools.RequiresWorkerBranch(required) {
+			t.Errorf("codegen RequiresWorkerBranch(%q)=false", required)
 		}
 	}
-	for name := range catalog {
-		if strings.HasPrefix(name, "list_") || name == "read" || name == "grep" || name == "find" {
-			t.Errorf("survey tool %q must not require worker branch", name)
+
+	// Authoritative retirement disposition check: every retired tool that is NOT
+	// an active command-backed operation must be absent from requires_worker_branch.
+	for _, retired := range retiredNames {
+		if toolcontract.IsCommandOperation(retired) {
+			continue
 		}
+		if _, ok := catalog[retired]; ok {
+			t.Errorf("requires_worker_branch includes retired non-command-operation %q", retired)
+		}
+		if tools.RequiresWorkerBranch(retired) {
+			t.Errorf("codegen RequiresWorkerBranch(%q)=true for retired non-command-operation", retired)
+		}
+	}
+
+	// Authoritative contract check: every tool in requires_worker_branch must
+	// actually mutate paths/content or spawn processes (never a pure read-only tool),
+	// and codegen RequiresWorkerBranch must agree with the manifest.
+	for name := range catalog {
+		if !tools.RequiresWorkerBranch(name) {
+			t.Errorf("codegen RequiresWorkerBranch(%q)=false, want true", name)
+		}
+		c, ok := toolcontract.Lookup(name)
+		if !ok {
+			t.Errorf("requires_worker_branch entry %q has no toolcontract", name)
+			continue
+		}
+		mutatesOrExecs := toolcontract.MutatesPath(name) || toolcontract.MutatesContent(name) || c.SpawnsProcess || c.Lifecycle != toolcontract.LifecycleReadOnly
+		if !mutatesOrExecs {
+			t.Errorf("read-only non-mutating tool %q must not require worker branch", name)
+		}
+	}
+
+	// Synthetic membership checks: future mutating member, extra read-only entry,
+	// retired entry, and misleading `list_`-prefixed mutating tool name.
+	synthFacts := map[string]branchToolFacts{
+		"list_and_delete": {mutatesOrExecs: true},  // misleading list_ prefix, actually mutates -> MUST be required
+		"future_writer":   {mutatesOrExecs: true},  // missing future member -> MUST be flagged
+		"survey_only":     {mutatesOrExecs: false}, // extra read-only tool -> MUST be flagged
+		"retired_legacy":  {retiredNonCommandOp: true},
+	}
+	synthCatalog := map[string]struct{}{
+		"list_and_delete": {},
+		"survey_only":     {},
+		"retired_legacy":  {},
+	}
+	gotErrs := validateWorkerBranchMembership(synthCatalog, synthFacts)
+	wantErrs := []string{
+		"mutating/exec tool future_writer missing from requires_worker_branch",
+		"non-mutating read-only tool survey_only must not require worker branch",
+		"retired non-command-operation retired_legacy must not require worker branch",
+	}
+	if !slices.Equal(gotErrs, wantErrs) {
+		t.Fatalf("synthetic membership validation = %v, want %v", gotErrs, wantErrs)
 	}
 }
 

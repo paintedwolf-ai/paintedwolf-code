@@ -11,17 +11,8 @@ type CommandResultProvenance struct {
 	program    api.CommandProgramReceipt
 }
 
-// historicalCommandFormTools records retired command-backed tools so persisted
-// receipts remain readable after their active command-form dispositions are
-// removed.
-var historicalCommandFormTools = map[string]bool{
-	"summarize":    true,
-	"survey_repo":  true,
-	"code_rewrite": true,
-}
-
 func commandResultTool(tool string) bool {
-	return tool == "command" || toolcontract.CommandFormTool(tool) || historicalCommandFormTools[tool]
+	return toolcontract.ProgramResultProvenanceTool(tool)
 }
 
 func commandReceiptBound(result *api.ToolResult) bool {

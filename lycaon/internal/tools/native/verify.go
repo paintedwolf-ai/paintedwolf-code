@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -115,13 +116,15 @@ func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw 
 	return tools.PublishSingleJSONResponse(ctx, tc, saveAs, raw, origin, meta)
 }
 
+// isUnsettledLifecycleState classifies non-empty lifecycle states using the
+// authoritative terminal-state table so any unknown in-flight state fails
+// closed as unsettled rather than being published as complete.
 func isUnsettledLifecycleState(s string) bool {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "parked", "held", "running", "background", "pending":
-		return true
-	default:
+	norm := strings.ToLower(strings.TrimSpace(s))
+	if norm == "" {
 		return false
 	}
+	return !cmddiag.IsTerminalState(norm)
 }
 
 // UnsettledVerifyLifecycle reports whether a verify response represents an

@@ -113,13 +113,17 @@ func selectResolver(deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolv
 		for _, op := range rr.Operands {
 			ids = append(ids, op.ID)
 		}
+		legacyDenied, ok := req.LegacyDeniedTools()
+		if !ok {
+			return nil, outsideSinkReject(req.Command, "command", "managed_write")
+		}
 		return tc.Effects.ResolveFileSecretWrite(ctx, tc, tools.FileSecretWriteRequest{
 			Command:           rr.Command,
 			TargetDisplayPath: rr.TargetDisplayPath,
 			TargetAbsPath:     rr.TargetAbsPath,
 			ReferenceIDs:      ids,
 			LineOriented:      rr.LineOriented,
-			LegacyDeniedTools: req.LegacyDeniedTools(),
+			LegacyDeniedTools: legacyDenied,
 		})
 	})
 }
@@ -130,6 +134,9 @@ func selectResolver(deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolv
 func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *Request) (Result, error) {
 	if req == nil {
 		return Result{}, errors.New("managed file write request is required")
+	}
+	if _, ok := req.LegacyDeniedTools(); !ok {
+		return Result{}, outsideSinkReject(req.Command, "command", "managed_write")
 	}
 	if deps.Write == nil || deps.Paths == nil || deps.Pins == nil {
 		return Result{}, toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{

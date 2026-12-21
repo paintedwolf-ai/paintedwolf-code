@@ -2,21 +2,6 @@ package filekind
 
 import "strings"
 
-// nonCallableLanguages are supported declarative, markup, schema, or query
-// grammars that do not define user-authored callables.
-var nonCallableLanguages = map[string]bool{
-	"dockerfile": true,
-	"hcl":        true,
-	"html":       true,
-	"json":       true,
-	"markdown":   true,
-	"promql":     true,
-	"proto":      true,
-	"vue":        true,
-	"xml":        true,
-	"yaml":       true,
-}
-
 // caseInsensitiveLanguages fold callable identifier case per grammar rules.
 var caseInsensitiveLanguages = map[string]bool{
 	"apex":       true,
@@ -42,12 +27,8 @@ func IsNavigationSupported(lang string) bool {
 	if _, ok := supportedDialects[norm]; ok {
 		return true
 	}
-	for _, supported := range supportedLanguages {
-		if supported == norm {
-			return true
-		}
-	}
-	return false
+	_, ok := supportedLanguageByName[norm]
+	return ok
 }
 
 // LanguageFamily returns the interoperating language family for reach matching.
@@ -68,13 +49,15 @@ func LanguageFamily(lang string) string {
 }
 
 // IsCallableLanguage reports whether lang's grammar expresses callable
-// declarations and call sites for reach analysis.
+// declarations and call sites for reach analysis. Unknown or undeclared
+// grammars fail closed (false).
 func IsCallableLanguage(lang string) bool {
 	norm := strings.ToLower(strings.TrimSpace(lang))
-	if !IsNavigationSupported(norm) {
-		return false
+	if parent, ok := supportedDialects[norm]; ok {
+		norm = parent
 	}
-	return !nonCallableLanguages[norm]
+	spec, ok := supportedLanguageByName[norm]
+	return ok && spec.callable
 }
 
 // NormalizeIdentifier applies grammar-native case and quoting rules for

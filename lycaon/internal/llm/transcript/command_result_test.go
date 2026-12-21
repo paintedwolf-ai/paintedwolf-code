@@ -199,7 +199,7 @@ func TestCommandProjectionKeepsOnlyModelMetadataAndStripsTerminalSequences(t *te
 
 func TestCommandProvenanceRetainsHistoricalFormToolsAndRejectsSwappedIdentities(t *testing.T) {
 	status := 0
-	for _, tool := range []string{"summarize", "survey_repo"} {
+	for _, tool := range []string{"summarize", "survey_repo", "code_rewrite", "verify"} {
 		result := &api.ToolResult{
 			Tool:       tool,
 			ToolCallID: "call-" + tool,
@@ -259,5 +259,46 @@ func TestCommandProvenanceRetainsHistoricalFormToolsAndRejectsSwappedIdentities(
 		if prov := CommandProvenance(result); prov != nil {
 			t.Fatalf("CommandProvenance(result=%q, inv=%q) = %+v, want nil for swapped identity", pair[0], pair[1], prov)
 		}
+	}
+
+	// Retired tools that merely have "command" as a successor (not prior
+	// tool-and-command-form programs) must NOT be trusted for CommandProvenance.
+	for _, nonCommandBacked := range []string{"read", "edit", "replace_lines", "jq_edit", "find"} {
+		result := &api.ToolResult{
+			Tool:       nonCommandBacked,
+			ToolCallID: "call-" + nonCommandBacked,
+			Outcome:    api.ToolResultOutcomeCompleted,
+			Invocation: &api.InvocationReceipt{
+				ID:         "inv-" + nonCommandBacked,
+				Tool:       nonCommandBacked,
+				ToolCallID: "call-" + nonCommandBacked,
+				Invoked:    true,
+			},
+			CommandProgram: &api.CommandProgramReceipt{
+				ID:              "prog-" + nonCommandBacked,
+				ParentReceiptID: "inv-" + nonCommandBacked,
+				State:           "completed",
+				StatusCode:      &status,
+			},
+		}
+		if prov := CommandProvenance(result); prov != nil {
+			t.Fatalf("CommandProvenance(%q) = %+v, want nil for non-command-backed retired tool", nonCommandBacked, prov)
+		}
+	}
+
+	// Behavioral witness: verify retains CommandProvenance (ProgramResultTool),
+	// while stream-fence projection remains scoped strictly to "command".
+	verifyMsg := commandResultMessage(t, map[string]any{"program_id": "program", "state": "completed", "status": 0, "stdout": "ok\n"})
+	verifyMsg.ToolResult.Tool = "verify"
+	verifyMsg.ToolResult.Invocation.Tool = "verify"
+	verifyMsg.ToolResult.CommandProgram.State = "completed"
+	verifyMsg.ToolResult.CommandProgram.StatusCode = &status
+	if CommandProvenance(verifyMsg.ToolResult) == nil {
+		t.Fatal("verify must retain bound CommandProvenance per ProgramResultTool")
+	}
+	inParts := []api.MessageContentPart{{Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, Content: verifyMsg.Content}}
+	outParts := projectCommandResult(verifyMsg, inParts)
+	if len(outParts) != 1 || outParts[0].Source != "" {
+		t.Fatalf("verify should not split into command stream fences, got %+v", outParts)
 	}
 }

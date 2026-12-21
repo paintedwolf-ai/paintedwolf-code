@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -151,13 +153,60 @@ func (r Request) Program(name string) bool {
 	return r.Status(ProgramTool) != Absent && r.programs != nil && r.programs(name)
 }
 
-// CommandReadsFiles reports whether a callable command offers a file reader.
+type fileReaderCommandMode struct {
+	command string
+	mode    string
+}
+
+var loadCatalogFileReaderModes = sync.OnceValue(func() []fileReaderCommandMode {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		return nil
+	}
+	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	if err != nil {
+		return nil
+	}
+	// Derive file-content reader commands from the catalog's own file-reading
+	// operation dispositions (read, grep, jq) plus stream-reading commands that
+	// declare a pure read-only mode requiring file reads.
+	readerOps := map[string]bool{"read": true, "grep": true, "jq": true}
+	readerCommands := map[string]bool{"sed": true}
+	for _, disp := range catalog.Tools {
+		if !readerOps[disp.Tool] {
+			continue
+		}
+		for _, form := range disp.CommandForms {
+			readerCommands[form] = true
+		}
+	}
+	var out []fileReaderCommandMode
+	for _, spec := range catalog.Commands {
+		if !readerCommands[spec.Name] {
+			continue
+		}
+		for _, eff := range spec.Effects {
+			if !slices.Contains(eff.Requires, "read") {
+				continue
+			}
+			compiled, err := eff.CommandEffects(nil)
+			if err != nil || compiled != readOnly {
+				continue
+			}
+			out = append(out, fileReaderCommandMode{command: spec.Name, mode: eff.Mode})
+		}
+	}
+	return out
+})
+
+// CommandReadsFiles reports whether a callable command admits at least one
+// catalog-derived file-reading operation in its read-only mode.
 func (r Request) CommandReadsFiles() bool {
 	if r.Status(ProgramTool) != Callable {
 		return false
 	}
-	for _, reader := range []string{"cat", "head", "tail", "sed", "grep", "read", "python"} {
-		if r.Program(reader) {
+	for _, reader := range loadCatalogFileReaderModes() {
+		if r.ProgramMode(reader.command, reader.mode) {
 			return true
 		}
 	}
@@ -452,6 +501,20 @@ func (reach Request) CanReadOutputFile() bool {
 		return false
 	}
 	if reach.Status("read") == Callable || reach.Status("python") == Callable {
+		return true
+	}
+	return reach.CommandReadsFiles()
+}
+
+// CanReadScratchFile reports whether an offered reader can read session scratch
+// files (via Portable Python's scratch mount or a callable command with an
+// admitted catalog file-reading operation). Scratch readability stays distinct
+// from output-file reach and scratch write authority.
+func (reach Request) CanReadScratchFile() bool {
+	if !reach.Known() {
+		return false
+	}
+	if reach.Status("python") == Callable {
 		return true
 	}
 	return reach.CommandReadsFiles()

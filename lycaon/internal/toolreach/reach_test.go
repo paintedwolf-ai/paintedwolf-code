@@ -212,3 +212,58 @@ func TestProgramInvocationReflectsReadOnlyPythonAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *testing.T) {
+	// Absent and deferred readers reach neither output nor scratch files.
+	if (Request{}).CanReadOutputFile() || (Request{}).CanReadScratchFile() {
+		t.Fatal("unknown request must not read output or scratch files")
+	}
+	deferred := Freeze([]string{LoaderTool}, toolsurface.Compile([]string{LoaderTool}, []string{ProgramTool, "python"})).
+		WithPrograms(func(name string) bool { return name == "cat" })
+	if deferred.CommandReadsFiles() || deferred.CanReadOutputFile() || deferred.CanReadScratchFile() {
+		t.Fatal("deferred command/python must not satisfy immediate reader capability")
+	}
+
+	// Callable command with no admitted file reader (or only mutating sed -i mode) fails closed.
+	restricted := Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "echo" || name == "pwd" })
+	if restricted.CommandReadsFiles() || restricted.CanReadOutputFile() || restricted.CanReadScratchFile() {
+		t.Fatal("callable command with only non-reader programs must not read files")
+	}
+	sedMutateOnly := Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+		map[string]bool{"sed": true},
+		map[string]map[string]bool{"sed": {"-i": true}},
+	))
+	if sedMutateOnly.CommandReadsFiles() || sedMutateOnly.CanReadOutputFile() || sedMutateOnly.CanReadScratchFile() {
+		t.Fatal("sed with only mutating -i mode must not satisfy read-only file reader")
+	}
+
+	// Catalog-derived readers (e.g. nl, rg, yq query, sed stream-script) satisfy both output and scratch.
+	for _, tc := range []struct {
+		name string
+		req  Request
+	}{
+		{"nl", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "nl" })},
+		{"rg", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "rg" })},
+		{"yq-query", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"yq": true},
+			map[string]map[string]bool{"yq": {"query": true}},
+		))},
+		{"sed-stream", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"sed": true},
+			map[string]map[string]bool{"sed": {"stream-script": true}},
+		))},
+		{"python", Offered([]string{"python"})},
+	} {
+		if !tc.req.CanReadOutputFile() || !tc.req.CanReadScratchFile() {
+			t.Fatalf("%s: expected both CanReadOutputFile and CanReadScratchFile to be true", tc.name)
+		}
+	}
+
+	// Legacy callable "read" (if explicitly offered in a custom surface) can read output files,
+	// but does not read @scratch files (which require command or python).
+	legacyRead := Offered([]string{"read"})
+	if !legacyRead.CanReadOutputFile() || legacyRead.CanReadScratchFile() {
+		t.Fatalf("legacy read: CanReadOutputFile=%t CanReadScratchFile=%t, want true/false",
+			legacyRead.CanReadOutputFile(), legacyRead.CanReadScratchFile())
+	}
+}

@@ -8,17 +8,18 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // applySaveAsProjection projects or withholds the optional save_as property
 // uniformly across offered and deferred tool schemas for both coordinator and
-// worker turns. It uses ONLY real callable readers (never deferred names),
-// requires an explicit non-nil Agent-mode session, and requires explicit
-// turn write authority (never inferring write authority from a command or
-// python reader alone).
-func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.CoordinatorTurnFrame, readOnly, writeAllowed bool) {
+// worker turns. It uses ONLY the frozen turn toolreach.Request (never deferred
+// names or a bare "command" name without an admitted file reader), requires an
+// explicit non-nil Agent-mode session, and requires explicit turn write
+// authority (never inferring write authority from a command or python reader).
+func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.CoordinatorTurnFrame, programs *toolreach.ProgramTable, readOnly, writeAllowed bool) {
 	if out == nil {
 		return
 	}
@@ -26,6 +27,7 @@ func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.Coord
 	for _, meta := range out.Metas {
 		callableNames = append(callableNames, meta.Name)
 	}
+	reach := toolreach.Freeze(callableNames, out.Plan).WithProgramTable(programs)
 	canWriteScratch := sess != nil &&
 		sess.Mode == api.SessionModeAgent &&
 		!readOnly &&
@@ -33,7 +35,7 @@ func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.Coord
 
 	elig := scratchexport.ProjectionEligibility{
 		SessionScratchAccessible: strings.TrimSpace(frame.Machine.Surface.SessionScratchDir) != "",
-		HasReader:                scratchexport.HasEffectiveReader(callableNames),
+		HasReader:                scratchexport.HasEffectiveReader(reach),
 		CanWriteScratch:          canWriteScratch,
 	}
 	for i := range out.Metas {

@@ -43,6 +43,8 @@ type ContextDeps struct {
 	ActivateAgentWorkflow func(ctx context.Context, sessionID string) error
 	RefreshRoundMachine   func(context.Context, *api.Session, string) inject.Machine
 	Policy                toolpolicy.Engine
+	// ProgramReach freezes which native programs and modes a model turn admits.
+	ProgramReach          func(ctx context.Context, profileID, surfaceID string) *toolreach.ProgramTable
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	// OrchestrateCounts resolves lightweight worker/result counts without enumerating overlay paths.

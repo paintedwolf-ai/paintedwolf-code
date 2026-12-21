@@ -76,8 +76,16 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 			ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
 		})
 		deps := promptloop.ContextDeps{
-			Tools:            bundle.reg,
-			Policy:           policy,
+			Tools:  bundle.reg,
+			Policy: policy,
+			ProgramReach: func(pCtx context.Context, profileID, surfaceID string) *toolreach.ProgramTable {
+				table, _ := bundle.programTable(pCtx, platform.ToolFilter{
+					ProfileID:        profileID,
+					SurfaceID:        surfaceID,
+					ProjectRootCount: state.RootCount,
+				})
+				return table
+			},
 			LoadedTools:      func(string) map[string]bool { return maps.Clone(state.Loaded) },
 			ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
 			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
