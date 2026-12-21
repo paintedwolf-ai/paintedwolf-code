@@ -1,6 +1,7 @@
 package sourceparse
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"strings"
@@ -54,10 +55,18 @@ func nonPadDefinitionMultiset(t *testing.T, snap relation.Snapshot) map[fullDefR
 	return out
 }
 
-func nonPadUnresolvedCounts(t *testing.T, snap relation.Snapshot) map[string]int {
+type gapKey struct {
+	path, reason string
+}
+
+// nonPadResolutionGaps separates unresolved call sites (diagnostics with
+// stage="resolution", relation="calls", and reason!="unknown_result_use") from
+// non-unresolved resolution gaps on resolved calls (such as "unknown_result_use").
+func nonPadResolutionGaps(t *testing.T, snap relation.Snapshot) (unresolved map[string]int, otherGaps map[gapKey]int) {
 	t.Helper()
 	cols := schemaCols(t, "diagnostics")
-	out := map[string]int{}
+	unresolved = map[string]int{}
+	otherGaps = map[gapKey]int{}
 	for _, row := range snap.Tables["diagnostics"] {
 		if reqString(t, row, cols, "stage") != "resolution" || optString(t, row, cols, "relation") != "calls" {
 			continue
@@ -66,9 +75,14 @@ func nonPadUnresolvedCounts(t *testing.T, snap relation.Snapshot) map[string]int
 		if p == "" || strings.HasPrefix(p, "pad_") {
 			continue
 		}
-		out[p]++
+		reason := reqString(t, row, cols, "reason")
+		if reason == "unknown_result_use" || reason == "partial_provider" {
+			otherGaps[gapKey{path: p, reason: reason}]++
+			continue
+		}
+		unresolved[p]++
 	}
-	return out
+	return unresolved, otherGaps
 }
 
 func pad32Python(w workspace) workspace {
@@ -103,8 +117,13 @@ func TestPythonSummaryFullRowParityAcrossFixturesAndSamples(t *testing.T) {
 		if docDefs, sumDefs := nonPadDefinitionMultiset(t, docSnap), nonPadDefinitionMultiset(t, sumSnap); !maps.Equal(docDefs, sumDefs) {
 			t.Fatalf("%s definitions mismatch\ndoc: %v\nsum: %v", label, docDefs, sumDefs)
 		}
-		if docUnres, sumUnres := nonPadUnresolvedCounts(t, docSnap), nonPadUnresolvedCounts(t, sumSnap); !maps.Equal(docUnres, sumUnres) {
+		docUnres, docOther := nonPadResolutionGaps(t, docSnap)
+		sumUnres, sumOther := nonPadResolutionGaps(t, sumSnap)
+		if !maps.Equal(docUnres, sumUnres) {
 			t.Fatalf("%s unresolved counts mismatch\ndoc: %v\nsum: %v", label, docUnres, sumUnres)
+		}
+		if !maps.Equal(docOther, sumOther) {
+			t.Fatalf("%s other resolution gaps mismatch\ndoc: %v\nsum: %v", label, docOther, sumOther)
 		}
 		sqlCalls := "SELECT caller,callee,path,line,returned,site_id,caller_id,callee_id,col,result_use,lang FROM calls ORDER BY 1,2,3,4,6;"
 		if docOut, sumOut := managed(t, base).query(t, sqlCalls, wantStatus), managed(t, padded).query(t, sqlCalls, wantStatus); docOut != sumOut {
@@ -152,8 +171,9 @@ func TestPythonSummaryFullRowParityAcrossFixturesAndSamples(t *testing.T) {
 		t.Run("sample/"+s.Path, func(t *testing.T) {
 			w := workspace{s.Path: s.Text}
 			docSnap := loadCallsSnapshot(t, w, nil)
+			unres, other := nonPadResolutionGaps(t, docSnap)
 			wantStatus := 0
-			if len(nonPadUnresolvedCounts(t, docSnap)) > 0 {
+			if len(unres) > 0 || len(other) > 0 {
 				wantStatus = 3
 			}
 			checkParity(t, "sample/"+s.Path, w, wantStatus)
@@ -164,12 +184,83 @@ func TestPythonSummaryFullRowParityAcrossFixturesAndSamples(t *testing.T) {
 				"dir_b/" + s.Path: s.Text,
 			}
 			docSnap := loadCallsSnapshot(t, w, nil)
+			unres, other := nonPadResolutionGaps(t, docSnap)
 			wantStatus := 0
-			if len(nonPadUnresolvedCounts(t, docSnap)) > 0 {
+			if len(unres) > 0 || len(other) > 0 {
 				wantStatus = 3
 			}
 			checkParity(t, "paired_sample/"+s.Path, w, wantStatus)
 		})
+	}
+}
+
+type unknownResultUseParser struct {
+	base       graph.Parser
+	targetPath string
+}
+
+func (p unknownResultUseParser) Version() string { return p.base.Version() + "-unknown-use" }
+func (p unknownResultUseParser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syntax, error) {
+	if f.Path != p.targetPath {
+		return p.base.Parse(ctx, f, src)
+	}
+	// Root "expression" with a single "call" child exercises d.result(i) -> (nil, "unknown")
+	// while the nested function_definition binds f in module scope so the call resolves.
+	return graph.Syntax{
+		Nodes: []graph.Node{
+			{Kind: "expression", Parent: -1, Start: 0, End: len(src), Line: 1, Column: 1},
+			{Kind: "call", Parent: 0, Start: 0, End: 10, Line: 1, Column: 1},
+			{Kind: "identifier", Field: "function", Parent: 1, Start: 0, End: 1, Line: 1, Column: 1},
+			{Kind: "argument_list", Field: "arguments", Parent: 1, Start: 1, End: 10, Line: 1, Column: 2},
+			{Kind: "function_definition", Parent: 3, Start: 2, End: 9, Line: 1, Column: 3},
+			{Kind: "identifier", Field: "name", Parent: 4, Start: 6, End: 7, Line: 1, Column: 7},
+		},
+	}, nil
+}
+
+// Discriminating case: a resolved call whose result use is unknown emits a
+// resolution gap ("unknown_result_use") without counting as an unresolved call
+// site, while a sibling unresolved call counts as unresolved and not as
+// unknown_result_use. Both live documents and fileSummary must agree on calls,
+// definitions, unresolved counts, and other resolution gaps separately.
+func TestPythonSummaryDistinguishesUnresolvedFromUnknownResultUse(t *testing.T) {
+	base := workspace{
+		"unknown_use.py": "f(def f())\n",
+		"unresolved.py":  "def g():\n    return missing()\n",
+	}
+	padded := pad32Python(base)
+	parser := unknownResultUseParser{base: New(), targetPath: "unknown_use.py"}
+
+	load := func(w workspace) relation.Snapshot {
+		cache := graph.NewCacheWithBudget(nil)
+		t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
+		src := graph.NewSourceWithBudget(cache, w, parser, nil)
+		t.Cleanup(func() { testutil.FailErr(t, "close source", src.Close()) })
+		snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+		testutil.FailErr(t, "load snapshot", err)
+		return snap
+	}
+
+	docSnap := load(base)
+	sumSnap := load(padded)
+	if docCalls, sumCalls := callRowMultiset(t, docSnap), callRowMultiset(t, sumSnap); !maps.Equal(docCalls, sumCalls) {
+		t.Fatalf("calls mismatch\ndoc: %v\nsum: %v", docCalls, sumCalls)
+	}
+	if len(callRowMultiset(t, docSnap)) != 1 {
+		t.Fatalf("expected 1 resolved call in unknown_use.py, got %v", callRowMultiset(t, docSnap))
+	}
+	if docDefs, sumDefs := nonPadDefinitionMultiset(t, docSnap), nonPadDefinitionMultiset(t, sumSnap); !maps.Equal(docDefs, sumDefs) {
+		t.Fatalf("definitions mismatch\ndoc: %v\nsum: %v", docDefs, sumDefs)
+	}
+	docUnres, docOther := nonPadResolutionGaps(t, docSnap)
+	sumUnres, sumOther := nonPadResolutionGaps(t, sumSnap)
+	wantUnres := map[string]int{"unresolved.py": 1}
+	wantOther := map[gapKey]int{{path: "unknown_use.py", reason: "unknown_result_use"}: 1}
+	if !maps.Equal(docUnres, wantUnres) || !maps.Equal(sumUnres, wantUnres) {
+		t.Fatalf("unresolved counts mismatch\nwant: %v\ndoc:  %v\nsum:  %v", wantUnres, docUnres, sumUnres)
+	}
+	if !maps.Equal(docOther, wantOther) || !maps.Equal(sumOther, wantOther) {
+		t.Fatalf("other resolution gaps mismatch\nwant: %v\ndoc:  %v\nsum:  %v", wantOther, docOther, sumOther)
 	}
 }
 
@@ -207,14 +298,17 @@ func TestFileSummaryCacheKeyCoversPayload(t *testing.T) {
 		if !maps.Equal(fullDefs, freshDefs) || !maps.Equal(fullDefs, sharedDefs) {
 			t.Fatalf("%s definitions mismatch\nfull:   %v\nfresh:  %v\nshared: %v", label, fullDefs, freshDefs, sharedDefs)
 		}
-		fullUnres := nonPadUnresolvedCounts(t, fullSnap)
-		freshUnres := nonPadUnresolvedCounts(t, freshSnap)
-		sharedUnres := nonPadUnresolvedCounts(t, sharedSnap)
+		fullUnres, fullOther := nonPadResolutionGaps(t, fullSnap)
+		freshUnres, freshOther := nonPadResolutionGaps(t, freshSnap)
+		sharedUnres, sharedOther := nonPadResolutionGaps(t, sharedSnap)
 		if !maps.Equal(fullUnres, freshUnres) || !maps.Equal(fullUnres, sharedUnres) {
 			t.Fatalf("%s unresolved counts mismatch\nfull:   %v\nfresh:  %v\nshared: %v", label, fullUnres, freshUnres, sharedUnres)
 		}
+		if !maps.Equal(fullOther, freshOther) || !maps.Equal(fullOther, sharedOther) {
+			t.Fatalf("%s other resolution gaps mismatch\nfull:   %v\nfresh:  %v\nshared: %v", label, fullOther, freshOther, sharedOther)
+		}
 		wantStatus := 0
-		if len(fullUnres) > 0 {
+		if len(fullUnres) > 0 || len(fullOther) > 0 {
 			wantStatus = 3
 		}
 		sqlQ := "SELECT caller,callee,path,line,col,site_id,caller_id,callee_id FROM calls ORDER BY 1,2,3,4,5,6,7,8;"

@@ -43,6 +43,16 @@ func (m memView) Read(_ context.Context, f graph.File) ([]byte, error) {
 	return []byte(m[f.Path]), nil
 }
 
+type versionedMemView struct {
+	memView
+	rootID string
+	snapID string
+}
+
+func (v versionedMemView) Identity() graph.Identity {
+	return graph.Identity{RootID: v.rootID, Label: "sample", SnapshotID: v.snapID, Visibility: "owner"}
+}
+
 // Measure the actual fileSummary retained bytes (including structs, slice backing
 // arrays, parameter/argument shapes, and strings) against fileSummary.bytes() for
 // every supported grammar sample.
@@ -186,13 +196,9 @@ func TestNonPythonSummaryPayloadsMatchFullAnalysis(t *testing.T) {
 	p := sourceparse.New()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			files, err := tc.files.Files(t.Context())
-			testutil.FailErr(t, "list files", err)
-			contents := make(map[string][]byte, len(files))
-			for _, f := range files {
-				contents[f.Path] = []byte(tc.files[f.Path])
-			}
-			sumOut, err := graph.SummarizeAndBindForTest(t.Context(), p, files, contents)
+			sumCache := graph.NewCacheWithBudget(nil)
+			defer func() { testutil.FailErr(t, "close summary cache", sumCache.Close()) }()
+			sumOut, err := graph.SummarizeAndBindForTest(t.Context(), sumCache, tc.files, p)
 			testutil.FailErr(t, "summarize and bind", err)
 			if tc.wantDeferredExact >= 0 && sumOut.DeferredCount != tc.wantDeferredExact {
 				t.Fatalf("DeferredCount=%d, want %d", sumOut.DeferredCount, tc.wantDeferredExact)
@@ -201,64 +207,351 @@ func TestNonPythonSummaryPayloadsMatchFullAnalysis(t *testing.T) {
 				t.Fatalf("DeferredCount=%d, want >= %d", sumOut.DeferredCount, tc.wantDeferredMin)
 			}
 
-			cache := graph.NewCacheWithBudget(nil)
-			defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
-			src := graph.NewSourceWithBudget(cache, tc.files, p, nil)
-			defer func() { testutil.FailErr(t, "close source", src.Close()) }()
-			fullSnap, err := src.Load(t.Context(), []string{"calls", "definitions", "unresolved_calls"})
-			testutil.FailErr(t, "load full", err)
+			compareSummaryWithFull(t, tc.name, p, tc.files, sumOut)
+		})
+	}
+}
 
-			fullCalls := map[graph.SummaryCallRow]int{}
-			for _, row := range fullSnap.Tables["calls"] {
-				r := graph.SummaryCallRow{
-					Caller:    row[0].(string),
-					Callee:    row[1].(string),
-					Path:      row[2].(string),
-					Line:      row[3].(int64),
-					Col:       row[8].(int64),
-					ResultUse: row[9].(string),
-					Lang:      row[10].(string),
+func compareSummaryWithFull(t *testing.T, label string, p graph.Parser, v graph.View, sumOut graph.SummaryBindOut) {
+	t.Helper()
+	cache := graph.NewCacheWithBudget(nil)
+	defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
+	src := graph.NewSourceWithBudget(cache, v, p, nil)
+	defer func() { testutil.FailErr(t, "close source", src.Close()) }()
+	fullSnap, err := src.Load(t.Context(), []string{"calls", "definitions", "unresolved_calls"})
+	testutil.FailErr(t, "load full", err)
+
+	fullCalls := map[graph.SummaryCallRow]int{}
+	for _, row := range fullSnap.Tables["calls"] {
+		r := graph.SummaryCallRow{
+			Caller:    row[0].(string),
+			Callee:    row[1].(string),
+			Path:      row[2].(string),
+			Line:      row[3].(int64),
+			SiteID:    row[5].(string),
+			CallerID:  row[6].(string),
+			CalleeID:  row[7].(string),
+			Col:       row[8].(int64),
+			ResultUse: row[9].(string),
+			Lang:      row[10].(string),
+		}
+		if ret, ok := row[4].(int64); ok {
+			r.ReturnedSet = true
+			r.Returned = ret
+		}
+		fullCalls[r]++
+	}
+	sumCalls := map[graph.SummaryCallRow]int{}
+	for _, r := range sumOut.Calls {
+		sumCalls[r]++
+	}
+	if !maps.Equal(fullCalls, sumCalls) {
+		t.Fatalf("%s calls mismatch\nfull: %+v\nsum:  %+v", label, fullCalls, sumCalls)
+	}
+
+	fullDefs := map[graph.SummaryDefRow]int{}
+	for _, row := range fullSnap.Tables["definitions"] {
+		fullDefs[graph.SummaryDefRow{
+			ID:            row[0].(string),
+			Name:          row[1].(string),
+			QualifiedName: row[2].(string),
+			Kind:          row[3].(string),
+			Path:          row[4].(string),
+			Line:          row[5].(int64),
+			Col:           row[6].(int64),
+			Lang:          row[7].(string),
+		}]++
+	}
+	sumDefs := map[graph.SummaryDefRow]int{}
+	for _, d := range sumOut.Defs {
+		sumDefs[d]++
+	}
+	if !maps.Equal(fullDefs, sumDefs) {
+		t.Fatalf("%s definitions mismatch\nfull: %+v\nsum:  %+v", label, fullDefs, sumDefs)
+	}
+
+	fullUnres := map[string]int{}
+	for _, row := range fullSnap.Tables["unresolved_calls"] {
+		fullUnres[row[3].(string)]++
+	}
+	if !maps.Equal(fullUnres, sumOut.Unresolved) {
+		t.Fatalf("%s unresolved counts mismatch\nfull: %+v\nsum:  %+v", label, fullUnres, sumOut.Unresolved)
+	}
+}
+
+// A16: Exercise actual Cache.readSummary reuse for re-export and overload
+// variations without changing production eligibility. Unchanged files must hit
+// the summary cache (verified by ModuleHits/ModuleMisses deltas) while changed
+// surrounding declarations re-bind to updated target identities, matching fresh
+// summary and full analysis on every call/definition field and bound identity.
+func TestNonPythonSummaryCacheReuseForReexportAndOverload(t *testing.T) {
+	p := sourceparse.New()
+
+	type step struct {
+		snapID         string
+		files          memView
+		wantHitDelta   uint64
+		wantMissDelta  uint64
+		wantCallCount  int
+		wantCalleePath string
+	}
+	cases := []struct {
+		name              string
+		steps             []step
+		wantIDChangeSteps [2]int // indices of two steps whose bound CalleeID must differ
+	}{
+		{
+			name: "js_reexport_reuse_and_rebind",
+			steps: []step{
+				{
+					snapID: "1",
+					files: memView{
+						"real.js":   "export function run() { return 1 }\n",
+						"index.js":  "export { run } from './real.js';\n",
+						"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
+					},
+					wantHitDelta:   0,
+					wantMissDelta:  3,
+					wantCallCount:  1,
+					wantCalleePath: "caller.js",
+				},
+				{
+					// caller.js and index.js are unchanged (must hit readSummary cache);
+					// real.js shifts run() to line 2 so bound CalleeID changes.
+					snapID: "2",
+					files: memView{
+						"real.js":   "export function helper() { return 0 }\nexport function run() { return 2 }\n",
+						"index.js":  "export { run } from './real.js';\n",
+						"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
+					},
+					wantHitDelta:   2,
+					wantMissDelta:  1,
+					wantCallCount:  1,
+					wantCalleePath: "caller.js",
+				},
+				{
+					// caller.js and index.js still unchanged (hit cache); real.js drops run().
+					snapID: "3",
+					files: memView{
+						"real.js":   "export function other() { return 3 }\n",
+						"index.js":  "export { run } from './real.js';\n",
+						"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
+					},
+					wantHitDelta:  2,
+					wantMissDelta: 1,
+					wantCallCount: 0,
+				},
+			},
+			wantIDChangeSteps: [2]int{0, 1},
+		},
+		{
+			name: "java_static_overload_reuse_and_rebind",
+			steps: []step{
+				{
+					snapID: "1",
+					files: memView{
+						"pkg/B.java": "package pkg;\npublic class B { public static int f() { return 1; } }\n",
+						"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+					},
+					wantHitDelta:   0,
+					wantMissDelta:  2,
+					wantCallCount:  1,
+					wantCalleePath: "A.java",
+				},
+				{
+					// A.java unchanged (must hit readSummary cache); pkg/B.java adds a
+					// competing overload so reused deferred call becomes unresolved.
+					snapID: "2",
+					files: memView{
+						"pkg/B.java": "package pkg;\npublic class B {\n  public static int f() { return 1; }\n  public static int f(int x) { return x; }\n}\n",
+						"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+					},
+					wantHitDelta:  1,
+					wantMissDelta: 1,
+					wantCallCount: 0,
+				},
+				{
+					// A.java unchanged (hits cache); pkg/B.java keeps a single overload on a new line.
+					snapID: "3",
+					files: memView{
+						"pkg/B.java": "package pkg;\npublic class B {\n  public static int pad() { return 0; }\n  public static int f() { return 2; }\n}\n",
+						"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+					},
+					wantHitDelta:   1,
+					wantMissDelta:  1,
+					wantCallCount:  1,
+					wantCalleePath: "A.java",
+				},
+			},
+			wantIDChangeSteps: [2]int{0, 2},
+		},
+		{
+			name: "ql_overload_reuse_with_surrounding_change",
+			steps: []step{
+				{
+					snapID: "1",
+					files: memView{
+						"a.ql":     "predicate f(int x) { x = 1 }\npredicate f(int x, int y) { x = y }\npredicate g() { f(1) }\n",
+						"other.ql": "predicate h() { 1 = 1 }\n",
+					},
+					wantHitDelta:   0,
+					wantMissDelta:  2,
+					wantCallCount:  1,
+					wantCalleePath: "a.ql",
+				},
+				{
+					// a.ql unchanged (hits readSummary cache) while surrounding file changes.
+					snapID: "2",
+					files: memView{
+						"a.ql":     "predicate f(int x) { x = 1 }\npredicate f(int x, int y) { x = y }\npredicate g() { f(1) }\n",
+						"other.ql": "predicate h2() { 2 = 2 }\n",
+					},
+					wantHitDelta:   1,
+					wantMissDelta:  1,
+					wantCallCount:  1,
+					wantCalleePath: "a.ql",
+				},
+				{
+					// other.ql unchanged (hits cache); a.ql reverses overload order so CalleeID changes.
+					snapID: "3",
+					files: memView{
+						"a.ql":     "predicate f(int x, int y) { x = y }\npredicate f(int x) { x = 1 }\npredicate g() { f(1) }\n",
+						"other.ql": "predicate h2() { 2 = 2 }\n",
+					},
+					wantHitDelta:   1,
+					wantMissDelta:  1,
+					wantCallCount:  1,
+					wantCalleePath: "a.ql",
+				},
+			},
+			wantIDChangeSteps: [2]int{0, 2},
+		},
+		{
+			name: "swift_overload_reuse_with_surrounding_change",
+			steps: []step{
+				{
+					snapID: "1",
+					files: memView{
+						"a.swift":     "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
+						"other.swift": "func h() -> Int { 1 }\n",
+					},
+					wantHitDelta:   0,
+					wantMissDelta:  2,
+					wantCallCount:  1,
+					wantCalleePath: "a.swift",
+				},
+				{
+					snapID: "2",
+					files: memView{
+						"a.swift":     "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
+						"other.swift": "func h2() -> Int { 2 }\n",
+					},
+					wantHitDelta:   1,
+					wantMissDelta:  1,
+					wantCallCount:  1,
+					wantCalleePath: "a.swift",
+				},
+				{
+					snapID: "3",
+					files: memView{
+						"a.swift":     "func f(other x: Int) -> Int { x }\nfunc f(label x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
+						"other.swift": "func h2() -> Int { 2 }\n",
+					},
+					wantHitDelta:   1,
+					wantMissDelta:  1,
+					wantCallCount:  1,
+					wantCalleePath: "a.swift",
+				},
+			},
+			wantIDChangeSteps: [2]int{0, 2},
+		},
+		{
+			name: "cpp_overload_reuse_with_surrounding_change",
+			steps: []step{
+				{
+					snapID: "1",
+					files: memView{
+						"a.cpp":     "namespace A {\nint f(int x) { return x; }\nint f(double x) { return 0; }\n}\nint g() { return A::f(1); }\n",
+						"other.cpp": "int h() { return 1; }\n",
+					},
+					wantHitDelta:   0,
+					wantMissDelta:  2,
+					wantCallCount:  1,
+					wantCalleePath: "a.cpp",
+				},
+				{
+					snapID: "2",
+					files: memView{
+						"a.cpp":     "namespace A {\nint f(int x) { return x; }\nint f(double x) { return 0; }\n}\nint g() { return A::f(1); }\n",
+						"other.cpp": "int h2() { return 2; }\n",
+					},
+					wantHitDelta:   1,
+					wantMissDelta:  1,
+					wantCallCount:  1,
+					wantCalleePath: "a.cpp",
+				},
+				{
+					snapID: "3",
+					files: memView{
+						"a.cpp":     "namespace A {\nint f(double x) { return 0; }\nint f(int x) { return x; }\n}\nint g() { return A::f(1); }\n",
+						"other.cpp": "int h2() { return 2; }\n",
+					},
+					wantHitDelta:   1,
+					wantMissDelta:  1,
+					wantCallCount:  1,
+					wantCalleePath: "a.cpp",
+				},
+			},
+			wantIDChangeSteps: [2]int{0, 2},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			warmCache := graph.NewCacheWithBudget(nil)
+			defer func() { testutil.FailErr(t, "close warm cache", warmCache.Close()) }()
+			rootID := "reuse-" + tc.name
+			calleeIDs := make([]string, len(tc.steps))
+			for i, st := range tc.steps {
+				v := versionedMemView{memView: st.files, rootID: rootID, snapID: st.snapID}
+
+				// Fresh summary cache for this snapshot.
+				freshCache := graph.NewCacheWithBudget(nil)
+				freshOut, err := graph.SummarizeAndBindForTest(t.Context(), freshCache, v, p)
+				testutil.FailErr(t, "fresh summarize", err)
+				testutil.FailErr(t, "close fresh cache", freshCache.Close())
+
+				// Warm shared cache across snapshots: guard against silent rebuilds.
+				before := warmCache.Stats()
+				warmOut, err := graph.SummarizeAndBindForTest(t.Context(), warmCache, v, p)
+				testutil.FailErr(t, "warm summarize", err)
+				after := warmCache.Stats()
+				gotHits := after.ModuleHits - before.ModuleHits
+				gotMisses := after.ModuleMisses - before.ModuleMisses
+				if gotHits != st.wantHitDelta || gotMisses != st.wantMissDelta {
+					t.Fatalf("step %d (%s): ModuleHits delta=%d (want %d), ModuleMisses delta=%d (want %d)",
+						i, st.snapID, gotHits, st.wantHitDelta, gotMisses, st.wantMissDelta)
 				}
-				if ret, ok := row[4].(int64); ok {
-					r.ReturnedSet = true
-					r.Returned = ret
+				if len(warmOut.Calls) != st.wantCallCount {
+					t.Fatalf("step %d: got %d calls, want %d (%+v)", i, len(warmOut.Calls), st.wantCallCount, warmOut.Calls)
 				}
-				fullCalls[r]++
+				if st.wantCallCount > 0 {
+					for _, c := range warmOut.Calls {
+						if c.Path == st.wantCalleePath {
+							calleeIDs[i] = c.CalleeID
+						}
+					}
+					if calleeIDs[i] == "" {
+						t.Fatalf("step %d: missing bound CalleeID for %s", i, st.wantCalleePath)
+					}
+				}
+				// Compare fresh and warm against full analysis (including bound identities).
+				compareSummaryWithFull(t, fmt.Sprintf("%s/step%d/fresh", tc.name, i), p, v, freshOut)
+				compareSummaryWithFull(t, fmt.Sprintf("%s/step%d/warm", tc.name, i), p, v, warmOut)
 			}
-			sumCalls := map[graph.SummaryCallRow]int{}
-			for _, r := range sumOut.Calls {
-				sumCalls[r]++
-			}
-			if !maps.Equal(fullCalls, sumCalls) {
-				t.Fatalf("calls mismatch\nfull: %+v\nsum:  %+v", fullCalls, sumCalls)
-			}
-
-			fullDefs := map[graph.SummaryDefRow]int{}
-			for _, row := range fullSnap.Tables["definitions"] {
-				fullDefs[graph.SummaryDefRow{
-					Name:          row[1].(string),
-					QualifiedName: row[2].(string),
-					Kind:          row[3].(string),
-					Path:          row[4].(string),
-					Line:          row[5].(int64),
-					Col:           row[6].(int64),
-					Lang:          row[7].(string),
-				}]++
-			}
-			sumDefs := map[graph.SummaryDefRow]int{}
-			for _, d := range sumOut.Defs {
-				sumDefs[d]++
-			}
-			if !maps.Equal(fullDefs, sumDefs) {
-				t.Fatalf("definitions mismatch\nfull: %+v\nsum:  %+v", fullDefs, sumDefs)
-			}
-
-			fullUnres := map[string]int{}
-			for _, row := range fullSnap.Tables["unresolved_calls"] {
-				fullUnres[row[3].(string)]++
-			}
-			if !maps.Equal(fullUnres, sumOut.Unresolved) {
-				t.Fatalf("unresolved counts mismatch\nfull: %+v\nsum:  %+v", fullUnres, sumOut.Unresolved)
+			a, b := tc.wantIDChangeSteps[0], tc.wantIDChangeSteps[1]
+			if calleeIDs[a] == "" || calleeIDs[b] == "" || calleeIDs[a] == calleeIDs[b] {
+				t.Fatalf("expected bound CalleeID to change between step %d (%q) and step %d (%q)", a, calleeIDs[a], b, calleeIDs[b])
 			}
 		})
 	}

@@ -82,24 +82,27 @@ func SummaryContextForTest(f File, inventory []File) string {
 	return summaryContext(f, packagesOf(inventory))
 }
 
-// SummaryCallRow captures a call row emitted from fileSummary binding.
+// SummaryCallRow captures a call row emitted from fileSummary binding,
+// including bound site, caller, and callee identities.
 type SummaryCallRow struct {
-	Caller, Callee, Path string
-	Line, Col            int64
-	ReturnedSet          bool
-	Returned             int64
-	ResultUse, Lang      string
+	Caller, Callee, Path       string
+	Line, Col                  int64
+	ReturnedSet                bool
+	Returned                   int64
+	SiteID, CallerID, CalleeID string
+	ResultUse, Lang            string
 }
 
-// SummaryDefRow captures a definition row emitted from fileSummary exports.
+// SummaryDefRow captures a definition row emitted from fileSummary exports,
+// including its bound declaration identity.
 type SummaryDefRow struct {
-	Name, QualifiedName, Kind, Path string
-	Line, Col                       int64
-	Lang                            string
+	ID, Name, QualifiedName, Kind, Path string
+	Line, Col                           int64
+	Lang                                string
 }
 
 // SummaryBindOut holds the bound rows and counts from summarizing and binding a
-// workspace directly through fileSummary + moduleView without altering production
+// workspace through Cache.readSummary + moduleView without altering production
 // canProject/streamModules eligibility.
 type SummaryBindOut struct {
 	Calls         []SummaryCallRow
@@ -108,14 +111,21 @@ type SummaryBindOut struct {
 	DeferredCount int
 }
 
-// SummarizeAndBindForTest exercises fileSummary + moduleView + bindDeferred
+// SummarizeAndBindForTest exercises Cache.readSummary + moduleView + bindDeferred
 // directly for any language without enabling production non-Python streaming.
-func SummarizeAndBindForTest(ctx context.Context, p Parser, files []File, contents map[string][]byte) (SummaryBindOut, error) {
+func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Parser) (SummaryBindOut, error) {
+	files, err := view.Files(ctx)
+	if err != nil {
+		return SummaryBindOut{}, err
+	}
 	sorted := slices.Clone(files)
 	slices.SortFunc(sorted, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
 	pk := packagesOf(sorted)
+	id := view.Identity()
+	s := NewSourceWithBudget(cache, view, p, nil)
+	defer func() { _ = s.Close() }()
 	v := &moduleView{
-		root:       "test-summary-root",
+		root:       id.RootID,
 		byPath:     map[string]*fileSummary{},
 		modules:    map[namespace][]*fileSummary{},
 		pkgEntries: map[namespace][]pkgDeclEntry{},
@@ -123,25 +133,25 @@ func SummarizeAndBindForTest(ctx context.Context, p Parser, files []File, conten
 		packages:   pk,
 	}
 	v.leftOut.init(false, nil)
+	pinned := make([]*entry, 0, len(sorted))
+	defer func() {
+		for _, e := range pinned {
+			cache.unpin(e)
+		}
+	}()
 	for _, f := range sorted {
-		src := contents[f.Path]
-		syn, err := p.Parse(ctx, f, src)
+		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: f}
+		e, err := s.readSummary(ctx, k, pk)
 		if err != nil {
 			return SummaryBindOut{}, err
 		}
-		u, err := compact(f, src, syn)
-		if err != nil {
-			return SummaryBindOut{}, err
-		}
-		m, err := summarize(ctx, u, pk)
-		if err != nil {
-			return SummaryBindOut{}, err
-		}
+		pinned = append(pinned, e)
+		m := e.module
 		v.docs = append(v.docs, m)
 		v.byPath[f.Path] = m
 		for _, name := range m.exports.modules {
-			k := moduleKey(f.Lang, name)
-			v.modules[k] = append(v.modules[k], m)
+			mk := moduleKey(f.Lang, name)
+			v.modules[mk] = append(v.modules[mk], m)
 		}
 		v.writes.include(m.exports.modified)
 		if !m.exports.recovered {
@@ -151,14 +161,14 @@ func SummarizeAndBindForTest(ctx context.Context, p Parser, files []File, conten
 			}
 			for _, pe := range m.exports.packages {
 				if slot, ok := slotByIdx[pe.index]; ok {
-					k := namespace{f.Lang, pe.name}
-					v.pkgEntries[k] = append(v.pkgEntries[k], pkgDeclEntry{file: f, decl: m.exports.decls[slot]})
+					nk := namespace{f.Lang, pe.name}
+					v.pkgEntries[nk] = append(v.pkgEntries[nk], pkgDeclEntry{file: f, decl: m.exports.decls[slot]})
 				}
 			}
 			for _, g := range m.exports.goFunctions {
 				if g.slot >= 0 && g.slot < len(m.exports.decls) {
-					k := goFunction{g.dir, g.pkg, g.name}
-					v.goFuncs[k] = append(v.goFuncs[k], pkgDeclEntry{file: f, decl: m.exports.decls[g.slot]})
+					gk := goFunction{g.dir, g.pkg, g.name}
+					v.goFuncs[gk] = append(v.goFuncs[gk], pkgDeclEntry{file: f, decl: m.exports.decls[g.slot]})
 				}
 			}
 		}
@@ -166,8 +176,10 @@ func SummarizeAndBindForTest(ctx context.Context, p Parser, files []File, conten
 	out := SummaryBindOut{Unresolved: map[string]int{}}
 	note := func(string, string) {}
 	for _, m := range v.docs {
+		prefix := nodePrefix(id.RootID, m.exports.file)
 		for _, b := range m.exports.decls {
 			out.Defs = append(out.Defs, SummaryDefRow{
+				ID:            nodeID(prefix, b.index, b.node),
 				Name:          b.name,
 				QualifiedName: b.qualified,
 				Kind:          b.kind,
@@ -206,6 +218,9 @@ func SummarizeAndBindForTest(ctx context.Context, p Parser, files []File, conten
 				Path:      m.exports.file.Path,
 				Line:      int64(site.node.Line),
 				Col:       int64(site.node.Column),
+				SiteID:    nodeID(prefix, site.index, site.node),
+				CallerID:  nodeID(prefix, owner.index, owner.node),
+				CalleeID:  target.id,
 				ResultUse: site.use,
 				Lang:      m.exports.file.Lang,
 			}
