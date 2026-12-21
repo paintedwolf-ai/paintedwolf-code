@@ -2,15 +2,21 @@ package workeroutcomes_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -309,32 +315,25 @@ func TestCompletionOwedReturnsFalseForContinuingPart(t *testing.T) {
 	}
 }
 
-type blockingFinalizePipeline struct{}
-
-func (blockingFinalizePipeline) AnchorEnforced(string) bool { return true }
-func (blockingFinalizePipeline) EvaluateBlock(context.Context, string, *oar.GuardContext) (*oar.PipelineResult, error) {
-	return &oar.PipelineResult{Decision: &oarcore.Decision{Code: "DELIVERY_BLOCKED", Effect: oarcore.EffectBlock}}, nil
-}
-
-type noopSessionFacts struct{}
-
-func (noopSessionFacts) FillSessionFacts(context.Context, *oar.GuardContext, *api.Session, string, map[string]any) {
-}
-
-type blockingPolicyFeedback struct{}
-
-func (blockingPolicyFeedback) RenderResult(context.Context, string, *oar.PipelineResult) (*guidance.Refusal, bool, error) {
-	return &guidance.Refusal{Code: "DELIVERY_BLOCKED", Body: "rewritten by delivery rule"}, true, nil
-}
-
 // Delivery rules rewrite worker content but preserve host next_round and next_refused.
 func TestDeliveryPolicyPreservesNextRoundAndNextRefused(t *testing.T) {
+	testutil.FailErr(t, "install anchor catalogue", anchorcatalog.InstallBundled())
+	dir := t.TempDir()
+	document := "spec_version: '1.0'\nid: DELIVERY_POLICY\nkind: policy\non: agent.finalize\nselector: {}\nrequires_facts: [paintedwolf.content_length, paintedwolf.principal]\nwhen: paintedwolf.content_length > 0 && paintedwolf.principal == \"person\"\neffect: block\non_fire: [increment_counter]\n"
+	testutil.FailErr(t, "write delivery policy", os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(document), 0o600))
+	loader, err := oar.NewLoader("")
+	testutil.FailErr(t, "create loader", err)
+	rules, err := loader.LoadDir(extpacks.OnDisk(dir))
+	testutil.FailErr(t, "load finalization policy", err)
+	pipeline := oar.NewGuardPipeline(rules, loader, nil)
+	pipeline.EnableAnchor(oar.AnchorWorkerFinalize)
 	dp := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{
-		Pipeline: blockingFinalizePipeline{},
-		Facts:    noopSessionFacts{},
-		Feedback: blockingPolicyFeedback{},
+		Pipeline: pipeline,
+		Facts:    policyfacts.New(nil),
+		Feedback: policyfeedback.New(),
 	})
-	res, err := dp.Evaluate(context.Background(), workercompletion.WorkerCompletionEnvelope{
+	ctx := people.WithCaller(t.Context(), people.Person{ID: "person", Role: api.PersonRoleOwner})
+	res, err := dp.Evaluate(ctx, workercompletion.WorkerCompletionEnvelope{
 		Worker:         "impl",
 		JobID:          "job-1",
 		ChildSessionID: "child-1",
@@ -344,9 +343,7 @@ func TestDeliveryPolicyPreservesNextRoundAndNextRefused(t *testing.T) {
 		NextRefused:    string(api.WorkerRoundNextRefusedResultsWaiting),
 		Summary:        "raw worker prose",
 	})
-	if err != nil {
-		t.Fatalf("Evaluate: %v", err)
-	}
+	testutil.FailErr(t, "evaluate worker delivery", err)
 	if !res.Blocked {
 		t.Fatal("expected blocked delivery result")
 	}
@@ -364,6 +361,5 @@ func TestDeliveryPolicyPreservesNextRoundAndNextRefused(t *testing.T) {
 	if parsed.NextRound != 2 || parsed.NextRefused != string(api.WorkerRoundNextRefusedResultsWaiting) {
 		t.Fatalf("parsed next facts = (%d, %q), want (2, %q)", parsed.NextRound, parsed.NextRefused, api.WorkerRoundNextRefusedResultsWaiting)
 	}
-	// Verify surface.ImplementSessionState integration with BatchReadyForSynthesis.
 	_ = surface.ImplementSessionState{}
 }
