@@ -240,10 +240,9 @@ func (e *Approvals) ApproveRecordsKinds(
 			Tool:    tool,
 			Command: strings.Join(relLabels, ", "),
 			Impact:  "Reads host record relations for the approved kinds in this call only",
-			Gate:    api.ApprovalGatePolicy,
-			Cited:   []api.ApprovalGate{api.ApprovalGatePolicy},
+			Gate:    api.GateUserRule,
 		},
-		[]api.ApprovalGate{api.ApprovalGatePolicy},
+		[]api.ApprovalGate{api.GateUserRule},
 		[]hitl.ApprovalOption{option},
 		hitl.FaceContext{},
 	)
