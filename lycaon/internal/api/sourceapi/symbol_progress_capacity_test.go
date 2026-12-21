@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -18,6 +19,11 @@ import (
 )
 
 func TestSymbolFederationDoesNotCycleBeyondRetainedProjectCapacity(t *testing.T) {
+	// Preparing symbolProgressLimit+1 unwatched projects under -race can exceed
+	// sourcecatalog's incompleteCoverageTTL; freeze the catalog clock across the
+	// capacity check so prepared projects do not expire mid-setup.
+	now := time.Now()
+	t.Cleanup(sourcecatalog.Process().SetClock(func() time.Time { return now }))
 	e, first, leg := symbolProgressFixture(t, 49)
 	projects := []*project.Project{first}
 	for range symbolProgressLimit {

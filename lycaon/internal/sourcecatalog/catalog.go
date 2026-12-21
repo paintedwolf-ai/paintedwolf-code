@@ -120,6 +120,25 @@ func (c *Catalog) SetScopes(scopes ScopeProvider) func(context.Context) error {
 	}
 }
 
+// SetClock replaces the catalog clock and returns a restore function.
+func (c *Catalog) SetClock(now func() time.Time) func() {
+	if c == nil {
+		return func() {}
+	}
+	if now == nil {
+		now = time.Now
+	}
+	c.mu.Lock()
+	prev := c.now
+	c.now = now
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		c.now = prev
+		c.mu.Unlock()
+	}
+}
+
 func New() *Catalog {
 	catalog := &Catalog{
 		records:     make(map[string]*record),
