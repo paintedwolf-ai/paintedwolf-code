@@ -1133,6 +1133,8 @@ components:
       $ref: components/schemas/search.yaml#/components/schemas/SearchInterpretation
     SearchScopeMode:
       $ref: components/schemas/search.yaml#/components/schemas/SearchScopeMode
+    SearchParseErrorKind:
+      $ref: components/schemas/search.yaml#/components/schemas/SearchParseErrorKind
     SearchExportFormat:
       $ref: components/schemas/search.yaml#/components/schemas/SearchExportFormat
     SearchExportRequest:

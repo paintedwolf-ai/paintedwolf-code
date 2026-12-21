@@ -8278,6 +8278,11 @@ export interface components {
         };
         /** @enum {string} */
         SearchScopeMode: "global" | "current" | "slug";
+        /**
+         * @description Typed parse-error taxonomy returned by the search query compiler and consumed by Den's query linter.
+         * @enum {string}
+         */
+        SearchParseErrorKind: "syntax" | "empty_value" | "invalid_value";
         /** @enum {string} */
         SearchExportFormat: "jsonl" | "csv" | "sarif";
         /** @description Carries the same match flags as SearchRequest so an export reproduces exactly what the search view showed. */
@@ -34930,6 +34935,7 @@ export type SearchIssueReason = components["schemas"]["SearchIssueReason"];
 export type SearchIssue = components["schemas"]["SearchIssue"];
 export type SearchInterpretation = components["schemas"]["SearchInterpretation"];
 export type SearchScopeMode = components["schemas"]["SearchScopeMode"];
+export type SearchParseErrorKind = components["schemas"]["SearchParseErrorKind"];
 export type SearchExportFormat = components["schemas"]["SearchExportFormat"];
 export type SearchExportRequest = components["schemas"]["SearchExportRequest"];
 export type ScanIgnoredFinding = components["schemas"]["ScanIgnoredFinding"];

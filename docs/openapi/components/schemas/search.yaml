@@ -56,6 +56,8 @@ components:
           description: Root-relative globs that exclude a path (wins over include)
     SearchHitKind:
       $ref: './search-hit-kind.generated.yaml#/components/schemas/SearchHitKind'
+    SearchParseErrorKind:
+      $ref: './search-parse-error-kind.generated.yaml#/components/schemas/SearchParseErrorKind'
     SearchHit:
       x-go-generate: true
       type: object
