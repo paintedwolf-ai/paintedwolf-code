@@ -142,7 +142,7 @@ func TestExecutableEditObligations(t *testing.T) {
 			checkSQLSelection(t, w, op, document, plan.Hunks)
 			if op == "rename" {
 				updated := applyHunks(t, tc.source, plan.Hunks)
-				verifyReloadedTargetIdentity(t, tc.path, updated, replacement, "other", document)
+				verifyReloadedTargetIdentity(t, tc.path, updated, replacement, "other", document, len(want)-1)
 				bad := req
 				bad.Rename = &relation.Rename{DefinitionID: defs["old"], NewName: "1bad"}
 				invalid, err := src.Preview(t.Context(), bad)

@@ -87,9 +87,10 @@ func applyHunks(t *testing.T, text string, hunks []relation.Hunk) string {
 }
 
 // verifyReloadedTargetIdentity applies exact hunks and reloads the workspace,
-// verifying that the reference/call edge binds to the exact renamed definition
-// ID and NOT to an independent competing definition in the same file.
-func verifyReloadedTargetIdentity(t *testing.T, path, updated, newName, competingName string, isLabel bool) {
+// verifying that the renamed definition exists alongside any competing
+// definition, and that any expected call/reference edge binds to the renamed
+// definition ID rather than the competing definition.
+func verifyReloadedTargetIdentity(t *testing.T, path, updated, newName, competingName string, isLabel bool, wantRefs int) {
 	t.Helper()
 	reloaded := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), workspace{path: updated}, New(), nil)
 	defer reloaded.Close()
@@ -110,6 +111,9 @@ func verifyReloadedTargetIdentity(t *testing.T, path, updated, newName, competin
 	competingID := defs[competingName]
 	if competingName != "" && (competingID == "" || competingID == renamedID) {
 		t.Fatalf("competing definition %q invalid: competing=%q renamed=%q", competingName, competingID, renamedID)
+	}
+	if wantRefs == 0 {
+		return
 	}
 	if isLabel {
 		if filekind.LanguageForPath(path) == "json" {
@@ -135,8 +139,8 @@ func verifyReloadedTargetIdentity(t *testing.T, path, updated, newName, competin
 			matchedRenamed++
 		}
 	}
-	if matchedRenamed != 1 {
-		t.Fatalf("reloaded calls targeting %q (%s) = %d, want 1; calls=%+v", newName, renamedID, matchedRenamed, facts.Tables["calls"])
+	if matchedRenamed != wantRefs {
+		t.Fatalf("reloaded calls targeting %q (%s) = %d, want %d; calls=%+v", newName, renamedID, matchedRenamed, wantRefs, facts.Tables["calls"])
 	}
 }
 
@@ -216,7 +220,7 @@ func TestGeneratedStatusFromAuthoritativeFactsAndLegalDirectives(t *testing.T) {
 					t.Fatalf("expected rename to succeed with 2 hunks, got %+v", plan)
 				}
 				updated := applyHunks(t, tc.source, plan.Hunks)
-				verifyReloadedTargetIdentity(t, tc.path, updated, "fresh", "other", false)
+				verifyReloadedTargetIdentity(t, tc.path, updated, "fresh", "other", false, 1)
 			} else if plan.Reason != tc.wantReason || len(plan.Hunks) != 0 {
 				t.Fatalf("got reason=%q hunks=%d, want reason=%q hunks=0", plan.Reason, len(plan.Hunks), tc.wantReason)
 			}
@@ -443,7 +447,7 @@ func runRenameContrastCases(t *testing.T, cases []renameContrastCase) {
 					t.Fatalf("expected rename to succeed with %d hunks, got %+v", tc.wantHunks, plan)
 				}
 				updated := applyHunks(t, tc.source, plan.Hunks)
-				verifyReloadedTargetIdentity(t, tc.path, updated, tc.newName, tc.competingName, tc.isLabel)
+				verifyReloadedTargetIdentity(t, tc.path, updated, tc.newName, tc.competingName, tc.isLabel, tc.wantHunks-1)
 			} else if plan.Reason != tc.wantReason || len(plan.Hunks) != 0 {
 				t.Fatalf("got reason=%q hunks=%d, want reason=%q hunks=0", plan.Reason, len(plan.Hunks), tc.wantReason)
 			}
@@ -488,11 +492,20 @@ func TestContextualIdentifiersVersusReservedKeywords(t *testing.T) {
 			wantHunks:     2,
 		},
 		{
-			name:       "javascript refuses await inside async function via reparse",
+			name:          "javascript accepts default as class method name",
+			path:          "a.js",
+			source:        "class C {\n    helper() { return 1; }\n    other() { return 2; }\n}\n",
+			oldName:       "helper",
+			newName:       "default",
+			competingName: "other",
+			wantHunks:     1,
+		},
+		{
+			name:       "javascript refuses default as top-level function via reparse",
 			path:       "a.js",
-			source:     "function helper(x) { return x; }\nasync function run() { return helper(1); }\n",
+			source:     "function helper() { return 1; }\nfunction run() { return helper(); }\n",
 			oldName:    "helper",
-			newName:    "await",
+			newName:    "default",
 			wantReason: "binding_changed",
 		},
 		{
