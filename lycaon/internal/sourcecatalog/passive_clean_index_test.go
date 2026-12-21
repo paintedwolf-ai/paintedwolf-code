@@ -564,7 +564,7 @@ func (p staticScopeProvider) Catalog(context.Context, string) *sourcescope.Scope
 func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-race-pub")
 	writeDeclFile(t, root.Path, "a.go", "DECL function InitialSym\n")
-	startWatch()
+	deliveries := startWatch()
 
 	ctx := context.Background()
 	store, err := cat.Trees.declarationStoreFor("p-race-pub", root)
@@ -573,10 +573,11 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 	// Inject a dirty edit + InvalidateRoot right before recordWatchedSnapshot acquires s.mu
 	// (without advancing repochange epoch yet) to prove the atomic s.mu guard prevents
 	// resurrecting a cleared proof.
+	edit := deliveries.Begin()
 	var fired atomic.Bool
 	store.SetBeforeRecordWatched(func() {
 		if fired.CompareAndSwap(false, true) {
-			writeDeclFile(t, root.Path, "a.go", "DECL function RacedSym\n")
+			edit.Write(t, "a.go", []byte("DECL function RacedSym\n"))
 			cat.InvalidateRoot(root.Path, "a.go")
 		}
 	})
@@ -610,6 +611,10 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 		snap.Close()
 		t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite invalidation racing publication")
 	}
+
+	// Settle the live watcher delivery for the racing write before recovery so
+	// its debounced event cannot arrive mid-recovery and invalidate the warm proof.
+	edit.Await(t)
 
 	// Next EnumerateDeclarations must NOT hit the fast warm path; it re-walks and sees RacedSym.
 	second, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
