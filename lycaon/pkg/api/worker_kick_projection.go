@@ -20,42 +20,80 @@ const (
 	LiveHostSignalTailIDPrefix = "tail:host_signal:"
 )
 
-// dedupNoticeCoveredCompletionRecords suppresses an append-only worker
-// completion record from provider history when a typed worker-finished kick
-// notice already delivers the same worker's result data, ensuring exactly-one
-// model-visible delivery across both kick notices and batch wait-lease resumes.
+// dedupNoticeCoveredCompletionRecords suppresses an append-only terminal worker
+// completion record from provider history ONLY when a typed worker-finished kick
+// notice for the same worker appears in the same inter-turn host segment (with
+// no intervening assistant turn). Scoping to the inter-turn segment guarantees
+// a later delayed notice can never retroactively mutate previously sent history,
+// and restricting to terminal summaries preserves distinct nonterminal outcomes
+// (held, needs_decision) for the same job.
 func dedupNoticeCoveredCompletionRecords(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
 	}
-	var covered map[string]struct{}
-	for _, msg := range messages {
-		jobID := workerNoticeKickJobID(msg)
-		if jobID == "" {
-			continue
+	var out []Message
+	segStart := 0
+	for segStart < len(messages) {
+		segEnd := segStart
+		for segEnd < len(messages) && messages[segEnd].Role != MessageRoleAssistant {
+			segEnd++
 		}
-		if covered == nil {
-			covered = make(map[string]struct{})
+		var covered map[string]struct{}
+		for i := segStart; i < segEnd; i++ {
+			if jobID := workerNoticeKickJobID(messages[i]); jobID != "" {
+				if covered == nil {
+					covered = make(map[string]struct{})
+				}
+				covered[jobID] = struct{}{}
+			}
 		}
-		covered[jobID] = struct{}{}
+		if len(covered) > 0 {
+			for i := segStart; i < segEnd; i++ {
+				msg := messages[i]
+				if isSuppressedTerminalCompletionRecord(msg, covered) {
+					if out == nil {
+						out = make([]Message, 0, len(messages)-1)
+						out = append(out, messages[:i]...)
+					}
+					continue
+				}
+				if out != nil {
+					out = append(out, msg)
+				}
+			}
+		} else if out != nil {
+			out = append(out, messages[segStart:segEnd]...)
+		}
+		if segEnd < len(messages) {
+			if out != nil {
+				out = append(out, messages[segEnd])
+			}
+			segEnd++
+		}
+		segStart = segEnd
 	}
-	if len(covered) == 0 {
+	if out == nil {
 		return messages
 	}
-	out := make([]Message, 0, len(messages))
-	for _, msg := range messages {
-		if IsWorkerCompletionRecordMessage(msg) {
-			jobID := strings.TrimSpace(msg.WorkerID)
-			if jobID == "" && msg.WorkerSummary != nil {
-				jobID = strings.TrimSpace(msg.WorkerSummary.WorkerID)
-			}
-			if _, dup := covered[jobID]; dup {
-				continue
-			}
-		}
-		out = append(out, msg)
-	}
 	return out
+}
+
+func isSuppressedTerminalCompletionRecord(msg Message, covered map[string]struct{}) bool {
+	if !IsWorkerCompletionRecordMessage(msg) || msg.WorkerSummary == nil {
+		return false
+	}
+	// Nonterminal outcomes (held, needs_decision) are distinct events and must
+	// never be suppressed by a terminal worker-finished kick notice.
+	switch msg.WorkerSummary.Status {
+	case WorkerSummaryStatusHeld, WorkerSummaryStatusNeedsDecision:
+		return false
+	}
+	jobID := strings.TrimSpace(msg.WorkerID)
+	if jobID == "" {
+		jobID = strings.TrimSpace(msg.WorkerSummary.WorkerID)
+	}
+	_, dup := covered[jobID]
+	return dup
 }
 
 func workerNoticeKickJobID(msg Message) string {
