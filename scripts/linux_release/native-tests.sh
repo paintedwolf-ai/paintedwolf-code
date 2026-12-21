@@ -5,7 +5,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 status=0
 
-PW_TEST_PACKAGE_STARTS="" PW_NIX_REGISTRAR_REQUIRED=1 bash "${ROOT}/scripts/go-test-digest.sh" --full --name nix:registrar -- ./internal/configlayout -run '^TestNixRegistrar' -count=1 || status=1
+PW_NIX_REGISTRAR_REQUIRED=1 bash "${ROOT}/scripts/go-test-digest.sh" --full --name nix:registrar -- ./internal/configlayout -run '^TestNixRegistrar' -count=1 || status=1
 
 system="$(uname -m)-linux"
 flake="git+file://${ROOT}"

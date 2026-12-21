@@ -1,52 +1,80 @@
-"""Nested Go runs inside task stages narrow their enclosing reservation like Go stages."""
+"""Opt-in nested Go runs inside task stages narrow their enclosing reservation like Go stages."""
 
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import budgets
 import change_report
 import coverage_changes
+import verification_plan
 from verification_execute import Executor, StageEvents
 from verification_lifecycle.grants import useful_width
-from verification_lifecycle.package_workers import nested_go_selection
 from verification_resources import Reservation
 from verification_tests.scheduler.test_terminal_settlement_execution import TerminalFixture
-from verification_tests.support import BatchFixture
+from verification_tests.support import BatchFixture, execution
 
 
-class NestedGoSelectionTests(unittest.TestCase):
-    def test_canonical_packages_resolve_without_go_list_and_skip_flags_and_args(self):
-        with patch("verification_lifecycle.package_workers.subprocess.run") as run:
-            selected = nested_go_selection([
-                "-count=1", "-covermode=atomic", "-run", "^TestFoo$",
-                "example.com/m/b", "example.com/m/a", "example.com/m/a",
-                "-args", "./not-a-package",
-            ])
-        self.assertEqual(selected, ["example.com/m/a", "example.com/m/b"])
-        run.assert_not_called()
+SCRIPT_DIR = Path(__file__).resolve().parents[2]
 
-    def test_relative_patterns_resolve_with_go_list_and_tags(self):
-        completed = subprocess.CompletedProcess([], 0, stdout="example.com/m/b\nexample.com/m/a\n", stderr="")
-        with patch("verification_lifecycle.package_workers.subprocess.run", return_value=completed) as run:
-            selected = nested_go_selection(["-run", "^TestBudget$", "./b", "./a"], tags="budgets")
-        self.assertEqual(selected, ["example.com/m/a", "example.com/m/b"])
-        self.assertEqual(run.call_args.args[0], ["go", "list", "-tags=budgets", "--", "./b", "./a"])
 
-    def test_fixed_width_or_failed_go_list_suppresses_narrowing(self):
-        for args, kwargs in (
-            (["./a"], {"race": True}),
-            (["-race", "./a"], {}),
-            (["-p=1", "./a"], {}),
-            (["-parallel", "2", "./a"], {}),
-        ):
-            self.assertIsNone(nested_go_selection(args, **kwargs))
-        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="bad package")
-        with patch("verification_lifecycle.package_workers.subprocess.run", return_value=failed):
-            self.assertIsNone(nested_go_selection(["./missing"]))
+class NestedGoCallerOptInTests(unittest.TestCase):
+    def test_budgets_passes_resolved_nested_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "work"
+            completed = subprocess.CompletedProcess(
+                [], 0,
+                stdout="github.com/lycaon/lycaon/test/contract/maintainability\n"
+                       "github.com/lycaon/lycaon/test/contract/agentcontext\n",
+                stderr="",
+            )
+            with patch.object(budgets.subprocess, "run", return_value=completed) as run, \
+                    patch.object(budgets.subprocess, "call", return_value=0) as call:
+                code, _ = budgets.run_suites(work, {"base": "abc", "lines": {}, "added": [], "removed": [], "inspect": []})
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0][:3], ["go", "list", "-tags=budgets"])
+        self.assertEqual(
+            json.loads(call.call_args.kwargs["env"]["PW_TEST_NESTED_PACKAGES"]),
+            ["github.com/lycaon/lycaon/test/contract/agentcontext",
+             "github.com/lycaon/lycaon/test/contract/maintainability"],
+        )
+
+    def test_coverage_changes_marks_only_final_nested_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(coverage_changes, "artifact_root", return_value=root), \
+                    patch.dict(os.environ, {"PW_TEST_NESTED_PACKAGES": '["stale"]'}), \
+                    patch.object(coverage_changes.subprocess, "call", return_value=1) as call:
+                coverage_changes.measure_go("first", {"m/a"}, {"m/a"}, "m", final=False)
+                self.assertNotIn("PW_TEST_NESTED_PACKAGES", call.call_args.kwargs["env"])
+                coverage_changes.measure_go("last", {"m/a"}, {"m/a"}, "m", final=True)
+                self.assertEqual(json.loads(call.call_args.kwargs["env"]["PW_TEST_NESTED_PACKAGES"]), ["m/a"])
+
+        packages = {
+            "m/a": {"dir": "lycaon/a", "imports": set(), "test_imports": set(), "tested": True},
+            "m/b": {"dir": "lycaon/b", "imports": {"m/a"}, "test_imports": set(), "tested": True},
+        }
+        scope = change_report.Scope("product", "base", ["lycaon/a/a.go"])
+        with patch.object(coverage_changes, "go_changed_files", return_value=["lycaon/a/a.go"]), \
+                patch.object(coverage_changes, "go_packages", return_value=packages), \
+                patch.object(coverage_changes.verification_plan, "module_path", return_value="m"), \
+                patch.object(coverage_changes, "exempt_packages", return_value=[]), \
+                patch.object(coverage_changes.verification_plan, "catalog",
+                             return_value={"go": {"test:short": {"exclude": "^$"}}}), \
+                patch.object(coverage_changes.change_report, "changed_lines",
+                             return_value={"lycaon/a/a.go": set(range(1, 21))}), \
+                patch.object(coverage_changes, "measure_go",
+                             side_effect=[{"lycaon/a/a.go": [("1.1", "20.1", 20, False)]},
+                                          {"lycaon/a/a.go": [("1.1", "20.1", 20, True)]}]) as measure:
+            coverage_changes.run_go(scope)
+        self.assertEqual([(c.args[0], c.kwargs["final"]) for c in measure.call_args_list],
+                         [("changes-go", False), ("changes-go-importers", True)])
 
 
 class NestedGoNarrowingUnitTests(TerminalFixture):
@@ -102,36 +130,149 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
             self.assertEqual(stage.entry["workers"], 6)
             self.assertNotIn("released", job["result"])
 
-    def test_coverage_changes_suppresses_narrowing_until_final_nested_run(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            with patch.object(coverage_changes, "artifact_root", return_value=root), \
-                    patch.dict(os.environ, {"PW_TEST_PACKAGE_STARTS": "/tmp/starts"}), \
-                    patch.object(coverage_changes.subprocess, "call", return_value=1) as call:
-                coverage_changes.measure_go("first", {"m/a"}, {"m/a"}, "m", final=False)
-                self.assertNotIn("PW_TEST_PACKAGE_STARTS", call.call_args.kwargs["env"])
-                coverage_changes.measure_go("last", {"m/a"}, {"m/a"}, "m", final=True)
-                self.assertEqual(call.call_args.kwargs["env"]["PW_TEST_PACKAGE_STARTS"], "/tmp/starts")
-
-        packages = {
-            "m/a": {"dir": "lycaon/a", "imports": set(), "test_imports": set(), "tested": True},
-            "m/b": {"dir": "lycaon/b", "imports": {"m/a"}, "test_imports": set(), "tested": True},
+    def test_plan_task_stages_keep_unmarked_nested_runs_off_exec_wrapper_and_narrowing(self):
+        plan_tasks = sorted(verification_plan.catalog()["tasks"])
+        self.assertTrue(plan_tasks)
+        batch_dir = self.root / "batch"
+        batch_dir.mkdir()
+        batch_ticket = "00000000000000000001-batch"
+        lease_path = self.queue.root / f"{batch_ticket}.lease"
+        lease_path.write_text(json.dumps({"ticket": batch_ticket, "kind": "batch", "state": "running", "pid": os.getpid()}))
+        plan = {
+            "batch": {"ticket": batch_ticket, "workers": 6, "source": str(self.root)},
+            "requests": [{"ticket": "req-1", "queued_at": 1.0, "compatibility": "c",
+                          "source": str(self.root), "plan": {"names": [plan_tasks[0]], "stages": []}}],
         }
-        scope = change_report.Scope("product", "base", ["lycaon/a/a.go"])
-        with patch.object(coverage_changes, "go_changed_files", return_value=["lycaon/a/a.go"]), \
-                patch.object(coverage_changes, "go_packages", return_value=packages), \
-                patch.object(coverage_changes.verification_plan, "module_path", return_value="m"), \
-                patch.object(coverage_changes, "exempt_packages", return_value=[]), \
-                patch.object(coverage_changes.verification_plan, "catalog",
-                             return_value={"go": {"test:short": {"exclude": "^$"}}}), \
-                patch.object(coverage_changes.change_report, "changed_lines",
-                             return_value={"lycaon/a/a.go": set(range(1, 21))}), \
-                patch.object(coverage_changes, "measure_go",
-                             side_effect=[{"lycaon/a/a.go": [("1.1", "20.1", 20, False)]},
-                                          {"lycaon/a/a.go": [("1.1", "20.1", 20, True)]}]) as measure:
-            coverage_changes.run_go(scope)
-        self.assertEqual([(c.args[0], c.kwargs["final"]) for c in measure.call_args_list],
-                         [("changes-go", False), ("changes-go-importers", True)])
+        (batch_dir / "plan.json").write_text(json.dumps(plan))
+
+        captured_envs = {}
+        pool = Mock()
+
+        def capture_submit(_fn, _command, _log, _consumers, *, env=None, reservation=None, go_stage=None):
+            captured_envs[reservation.entry["name"]] = dict(env)
+            future = Mock()
+            future.result.return_value = 0
+            return future
+
+        pool.submit.side_effect = capture_submit
+        with lease_path.open("r+") as lease, \
+                patch.dict(os.environ, {"PW_SOURCE_SNAPSHOT_COMMIT": "0" * 40, "GOFLAGS": ""}):
+            execution.lock_file(lease)
+            executor = Executor(self.queue, batch_dir, (lease.fileno(),))
+            for index, name in enumerate(plan_tasks, start=1):
+                stage = {"kind": "task", "name": name, "arguments": [name]}
+                job = executor.start_stage([(plan["requests"][0], stage, [], 0)], f"stage-{index:03d}", pool)
+                job["reservation"].__exit__(None, None, None)
+
+        for name in plan_tasks:
+            env = captured_envs[name]
+            self.assertNotIn("PW_TEST_STAGE_EVENTS", env, name)
+            self.assertNotIn("PW_TEST_STAGE_RAW", env, name)
+            self.assertNotIn("PW_TEST_PACKAGE_STARTS", env, name)
+            self.assertNotIn("PW_TEST_NESTED_PACKAGES", env, name)
+            self.assertIn("PW_TEST_NESTED_STAGE_EVENTS", env, name)
+            self.assertIn("PW_TEST_NESTED_STAGE_RAW", env, name)
+            self.assertIn("PW_TEST_NESTED_PACKAGE_STARTS", env, name)
+
+        # Exercise the real go-test-digest.sh with an unmarked vs marked nested run.
+        repo = self.root / "digest-repo"
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "lycaon").mkdir()
+        for script_name in (
+            "go-test-digest.sh", "artifact-paths.sh", "checkout-cache-dir.sh", "sha256.sh",
+            "digest-run-lock.sh", "test-run-isolation.sh", "document-core-env.sh",
+            "process-group-watchdog.py", "test-run-manifest.py", "test-digest.py",
+            "test-execution.py", "verification_resources.py", "verification_health.py",
+            "verification_history.py", "verification_plan.py", "verification_advisories.py",
+            "artifact_paths.py",
+        ):
+            src = SCRIPT_DIR / script_name
+            if src.exists():
+                shutil.copy2(src, repo / "scripts" / script_name)
+        for subdir in ("verification_lifecycle", "ci_policy"):
+            shutil.copytree(SCRIPT_DIR / subdir, repo / "scripts" / subdir,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        (repo / "scripts" / "verification-plan.json").write_text(
+            (SCRIPT_DIR / "verification-plan.json").read_text())
+        for stub in ("test-source-snapshot.sh", "repo-snapshot-lock.sh"):
+            path = repo / "scripts" / stub
+            path.write_text("#!/usr/bin/env bash\nexit 0\n")
+            path.chmod(0o755)
+        (repo / "scripts" / "document-core-env.sh").write_text("#!/usr/bin/env bash\n")
+
+        tools = self.root / "fake-tools"
+        tools.mkdir()
+        go_calls = self.root / "go-calls.jsonl"
+        (tools / "go").write_text(f'''#!/usr/bin/env python3
+import json, os, sys
+with open({str(go_calls)!r}, "a") as f:
+    f.write(json.dumps({{
+        "argv": sys.argv[1:],
+        "stage_events": os.environ.get("PW_TEST_STAGE_EVENTS"),
+        "package_starts": os.environ.get("PW_TEST_PACKAGE_STARTS"),
+        "nested_packages": os.environ.get("PW_TEST_NESTED_PACKAGES"),
+    }}) + "\\n")
+print(json.dumps({{"Action": "pass", "Package": "fixture/a"}}))
+''')
+        (tools / "go").chmod(0o755)
+
+        unmarked_dir = self.root / "unmarked"
+        unmarked_dir.mkdir()
+        marked_dir = self.root / "marked"
+        marked_dir.mkdir()
+        base_env = {
+            **os.environ,
+            "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+            "PW_ARTIFACT_ROOT": str(self.root / "digest-artifacts"),
+            "PW_SOURCE_SNAPSHOT_COMMIT": "0" * 40,
+            "PW_TEST_EXECUTION_ROOT": str(self.queue.root),
+            "PW_TEST_WORKERS": "6",
+            "PW_TEST_CAPACITY": "6",
+            "GO_TEST_P": "6",
+            "GO_TEST_PARALLEL": "1",
+            "GOMAXPROCS": "1",
+            "PW_GO_TEST_TIMEOUT_SECONDS": "30",
+        }
+        for key in ("PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
+                    "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES", "GOFLAGS"):
+            base_env.pop(key, None)
+
+        # Stub holding check so go-test-digest.sh runs directly inside this fixture.
+        with lease_path.open("r+") as lease:
+            execution.lock_file(lease)
+            for label, target_dir, extra in (
+                ("unmarked", unmarked_dir, {}),
+                ("marked", marked_dir, {"PW_TEST_NESTED_PACKAGES": json.dumps(["fixture/a"])}),
+            ):
+                env = {
+                    **base_env,
+                    "PW_TEST_EXECUTION_TICKET": batch_ticket,
+                    "PW_TEST_EXECUTION_FD": str(lease.fileno()),
+                    "PW_TEST_NESTED_STAGE_EVENTS": str(target_dir / "events.jsonl"),
+                    "PW_TEST_NESTED_STAGE_RAW": str(target_dir / "go.json"),
+                    "PW_TEST_NESTED_PACKAGE_STARTS": str(target_dir / "events.starts"),
+                    **extra,
+                }
+                result = subprocess.run(
+                    ["bash", str(repo / "scripts" / "go-test-digest.sh"), "--name", label, "--", "fixture/a"],
+                    cwd=repo, env=env, pass_fds=(lease.fileno(),), capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        unmarked_call, marked_call = [json.loads(line) for line in go_calls.read_text().splitlines()]
+        self.assertNotIn("-exec", unmarked_call["argv"])
+        self.assertIsNone(unmarked_call["stage_events"])
+        self.assertIsNone(unmarked_call["package_starts"])
+        self.assertFalse((unmarked_dir / "events.starts").exists())
+        self.assertFalse((unmarked_dir / "go.json").exists())
+
+        self.assertIn("-exec", marked_call["argv"])
+        self.assertEqual(marked_call["stage_events"], str(marked_dir / "events.jsonl"))
+        self.assertEqual(marked_call["package_starts"], str(marked_dir / "events.starts"))
+        self.assertIsNone(marked_call["nested_packages"])
+        selection = json.loads((marked_dir / "events.starts").read_text().strip())
+        self.assertEqual(selection, {"packages": ["fixture/a"], "bounds": {"GO_TEST_P": 6, "GOMAXPROCS": 1}})
+        self.assertTrue((marked_dir / "go.json").exists())
 
 
 class NestedGoNarrowingBatchTests(BatchFixture):
@@ -157,12 +298,14 @@ name = [a for a in (args[:args.index("--")] if "--" in args else args) if not a.
 with open(os.environ["FIXTURE_CALLS"], "a") as f:
     f.write(json.dumps({{"name": name, "workers": int(os.environ["PW_TEST_WORKERS"])}}) + "\\n")
 if name == "nested":
-    # First nested run suppresses PW_TEST_PACKAGE_STARTS and holds the full grant.
+    assert "PW_TEST_STAGE_EVENTS" not in os.environ
+    assert "PW_TEST_PACKAGE_STARTS" not in os.environ
+    # First nested run is unmarked and holds the full grant.
     while not pathlib.Path({str(first_done)!r}).exists():
         time.sleep(0.01)
-    # Second (final) nested run reports selection, launches binaries, and settles one package.
-    starts = pathlib.Path(os.environ["PW_TEST_PACKAGE_STARTS"])
-    raw = pathlib.Path(os.environ["PW_TEST_STAGE_RAW"])
+    # Second (final) nested run opts in, reports selection, launches binaries, and settles one package.
+    starts = pathlib.Path(os.environ["PW_TEST_NESTED_PACKAGE_STARTS"])
+    raw = pathlib.Path(os.environ["PW_TEST_NESTED_STAGE_RAW"])
     with starts.open("a") as f:
         f.write(json.dumps({{"packages": ["fixture/a", "fixture/b"],
                              "bounds": {{"GO_TEST_P": int(os.environ["GO_TEST_P"]),
@@ -189,7 +332,7 @@ sys.exit(1 if name == os.environ.get("FIXTURE_FAIL") else 0)
         self.queued(1)
         self.queue.resume()
         self.await_condition(lambda: any(r.get("name") == "nested" for r in self.records()), nested)
-        # During the first nested run, the full 6-worker grant remains reserved.
+        # During the first (unmarked) nested run, the full 6-worker grant remains reserved.
         self.assertEqual(self.queue.status()["capacity"]["reserved"], 6)
         waiter = self.start("waiter")
         contender = self.start("contender")

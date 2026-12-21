@@ -359,9 +359,7 @@ health.annotate(queue, {{"runs": [{self.entry!r}], "operations": []}})
             self.assertEqual(captured[0][1]["env"]["PW_TEST_STAGE_PROGRESS"], expected_progress)
             self.assertIn(expected_progress, progress_paths)
             self.assertNotIn("PW_TEST_STAGE_PROGRESS", captured[1][1]["env"])
-            self.assertEqual(ordinary_paths, [str(batch_dir / "stage-002.log"),
-                                              str(batch_dir / "stage-002-go.json"),
-                                              str(batch_dir / "stage-002-events.jsonl")])
+            self.assertEqual(ordinary_paths, [str(batch_dir / "stage-002.log")])
 
 
 if __name__ == "__main__":

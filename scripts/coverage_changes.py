@@ -178,7 +178,7 @@ def merge_go_blocks(first, second):
     return {path: [(*key, covered) for key, covered in blocks.items()] for path, blocks in merged.items()}
 
 
-def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=True):
+def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False):
     """Run short tests with coverage across packages; None when tests fail.
 
     go test points GOCOVERDIR at a directory of its own that it never merges,
@@ -194,8 +194,10 @@ def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, 
         children = directory / "children"
         children.mkdir()
         env = {**os.environ, **(extra_env or {}), "PW_GO_CHILD_COVERDIR": str(children)}
-        if not final:
-            env.pop("PW_TEST_PACKAGE_STARTS", None)
+        if final:
+            env["PW_TEST_NESTED_PACKAGES"] = json.dumps(sorted(tested))
+        else:
+            env.pop("PW_TEST_NESTED_PACKAGES", None)
         code = subprocess.call(["bash", str(ROOT / "scripts" / "go-test-digest.sh"), "--name", "coverage:changes", "--",
                                 "-count=1", "-covermode=atomic", f"-coverpkg={','.join(sorted(coverpkg))}",
                                 f"-coverprofile={profile}", *selection, *sorted(tested)],

@@ -606,7 +606,8 @@ class Executor:
         spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
-                            "PW_TEST_STAGE_PROGRESS", "PW_TEST_PACKAGE_STARTS"}}
+                            "PW_TEST_STAGE_PROGRESS", "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS",
+                            "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
         artifacts = None
@@ -615,13 +616,18 @@ class Executor:
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
         watcher = StageEvents(events, raw, packages if first["kind"] == "go" else ())
-        if not go_flags(env, flags if first["kind"] == "go" else ()).fixed_width:
-            env["PW_TEST_PACKAGE_STARTS"] = str(watcher.paths["starts"])
-        env.update(PW_TEST_STAGE_RAW=str(raw), PW_TEST_STAGE_EVENTS=str(events),
-                   PW_TEST_STAGE_ID=stage_id, PW_TEST_BATCH_DIRECTORY=str(self.directory))
         if first["kind"] == "go":
             env[go_scratch.POLICY] = go_scratch.stage_scratch(self.catalog["go"], peers)
-            env["PW_TEST_STAGE_RESULT"] = str(result_path)
+            if not go_flags(env, flags).fixed_width:
+                env["PW_TEST_PACKAGE_STARTS"] = str(watcher.paths["starts"])
+            env.update(PW_TEST_STAGE_RESULT=str(result_path), PW_TEST_STAGE_RAW=str(raw),
+                       PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
+                       PW_TEST_BATCH_DIRECTORY=str(self.directory))
+        else:
+            if not go_flags(env).fixed_width:
+                env["PW_TEST_NESTED_PACKAGE_STARTS"] = str(watcher.paths["starts"])
+            env.update(PW_TEST_NESTED_STAGE_RAW=str(raw), PW_TEST_NESTED_STAGE_EVENTS=str(events),
+                       PW_TEST_STAGE_ID=stage_id, PW_TEST_BATCH_DIRECTORY=str(self.directory))
         names = sorted({s["name"] for _, s, _, _ in peers})
         print(f"test execution: {stage_id}: {', '.join(names)} ({len(consumers)} requests); log {log}", flush=True)
         queued_at = time.time()

@@ -517,14 +517,10 @@ def main():
     os.environ["PW_TEST_HOST_PYTHON"] = str(Path(sys.executable).resolve())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["task", "run", "holding", "pause", "resume", "status", "cancel",
-                                          "go-arguments", "nested-go-selection", "backstop", "plan",
-                                          "batch-supervise", "batch-execute", "job-supervise"])
+                                          "go-arguments", "backstop", "plan", "batch-supervise", "batch-execute",
+                                          "job-supervise"])
     parser.add_argument("--name", default="verification")
     parser.add_argument("--reason", default="Paused by request")
-    parser.add_argument("--tags", default="")
-    parser.add_argument("--race", action="store_true")
-    parser.add_argument("--go-test-p", type=int, default=1)
-    parser.add_argument("--gomaxprocs", type=int, default=1)
     arguments = sys.argv[1:]
     separator = arguments.index("--") if "--" in arguments else len(arguments)
     args = parser.parse_args(arguments[:separator])
@@ -533,13 +529,6 @@ def main():
         env, bounded = bounded_go_arguments(command, os.environ)
         values = [env[name] for name in ("GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS")]
         sys.stdout.buffer.write(("\0".join([*values, *bounded]) + "\0").encode())
-        return 0
-    if args.action == "nested-go-selection":
-        from verification_lifecycle.package_workers import nested_go_selection
-        packages = nested_go_selection(command, tags=args.tags, race=args.race)
-        if packages:
-            payload = {"packages": packages, "bounds": {"GO_TEST_P": args.go_test_p, "GOMAXPROCS": args.gomaxprocs}}
-            print(json.dumps(payload, separators=(",", ":")))
         return 0
     if args.action == "backstop":
         from verification_plan import backstop_seconds
