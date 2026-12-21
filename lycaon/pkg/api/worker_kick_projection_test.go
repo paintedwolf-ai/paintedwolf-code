@@ -823,7 +823,14 @@ func TestHistoricalSignalProjectionCoversAllMessageKinds(t *testing.T) {
 			Visibility:   MessageVisibilityInternal,
 			Content:      "signal content",
 		}
+		classified, err := classifyLiveHostSignal(kind)
+		if err != nil {
+			t.Fatalf("classifyLiveHostSignal(%q) failed: %v", kind, err)
+		}
 		if kind.IsLiveHostSignal() {
+			if classified == liveHostSignalNone {
+				t.Fatalf("live host signal %q classified as none", kind)
+			}
 			if !needsHistoricalSignalProjection(msg) {
 				t.Fatalf("live host signal %q must require historical projection", kind)
 			}
@@ -835,6 +842,9 @@ func TestHistoricalSignalProjectionCoversAllMessageKinds(t *testing.T) {
 				t.Fatalf("projected live host signal %q must not require re-projection", kind)
 			}
 		} else {
+			if classified != liveHostSignalNone {
+				t.Fatalf("non-live message kind %q classified as %d, want none", kind, classified)
+			}
 			if needsHistoricalSignalProjection(msg) {
 				t.Fatalf("non-live message kind %q must not require historical signal projection", kind)
 			}
