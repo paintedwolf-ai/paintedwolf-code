@@ -301,8 +301,37 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 	ready, done := holdWriteLockUntil(t, source, release)
 	<-ready
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+
+	var hookActive atomic.Bool
+	var checkpointOpened atomic.Bool
+	var cancelTimer atomic.Pointer[time.Timer]
+	hookActive.Store(true)
+	t.Cleanup(func() {
+		hookActive.Store(false)
+		if timer := cancelTimer.Load(); timer != nil {
+			timer.Stop()
+		}
+	})
+	sqlite.RegisterConnectionHook(func(_ sqlite.ExecQuerierContext, dsn string) error {
+		if !hookActive.Load() {
+			return nil
+		}
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return nil
+		}
+		if filepath.Clean(u.Path) == filepath.Clean(source) && u.RawQuery == rebuildMaintenanceDSNQuery {
+			if checkpointOpened.CompareAndSwap(false, true) {
+				// Arm cancellation only after OpenWithOptions has passed schema/ledger
+				// inspection and opened the maintenance connection for checkpointRebuildSource.
+				cancelTimer.Store(time.AfterFunc(25*time.Millisecond, cancel))
+			}
+		}
+		return nil
+	})
+
 	_, err := OpenWithOptions(
 		ctx,
 		source,
@@ -310,8 +339,14 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 		StoreOptions{FastTestSync: true},
 	)
 	close(release)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("OpenWithOptions under cancelled context = %v, want context.DeadlineExceeded", err)
+	if !checkpointOpened.Load() {
+		t.Fatalf("OpenWithOptions exited before reaching checkpointRebuildSource: %v", err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("OpenWithOptions under cancelled context = %v, want context.Canceled", err)
+	}
+	if errors.Is(err, ErrStoreIncompatible) {
+		t.Fatalf("cancelled busy checkpoint misclassified as store incompatibility: %v", err)
 	}
 	testutil.FailErr(t, "release persistent writer", <-done)
 	assertLegacyStoreUsableAndUpgradable(t, source)
