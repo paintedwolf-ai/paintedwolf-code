@@ -95,6 +95,26 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 					r.ReportAt(sel.Pos(), "direct %s.%s in test; use providerprofiletest.Publish or providerprofiletest.RestoreOnCleanup", pkg, name)
 				}
 			})
+			inProviderProfile := strings.HasPrefix(f.Rel, "internal/llm/providerprofile/")
+			inModelInfo := strings.HasPrefix(f.Rel, "internal/llm/modelinfo/")
+			if inProviderProfile || inModelInfo {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					ident, ok := ast.Unparen(call.Fun).(*ast.Ident)
+					if !ok {
+						return true
+					}
+					isLocalMutation := (inProviderProfile && (ident.Name == "PublishCatalogRules" || ident.Name == "PublishCatalogSnapshot")) ||
+						(inModelInfo && ident.Name == "StoreCatalogSnapshot")
+					if isLocalMutation && !r.Exempt(f.Rel) {
+						r.ReportAt(call.Pos(), "direct %s in package-internal test; capture and restore prior snapshot or add a narrow exemption", ident.Name)
+					}
+					return true
+				})
+			}
 		}
 	},
 }}
