@@ -37,10 +37,14 @@ func (o *databaseOutput) Write(p []byte) (int, error) {
 
 func (o *databaseOutput) stopped() bool { return o.marker != nil }
 
-func (o *databaseOutput) RecordSourceMapping(m toolcontract.StreamSourceMapping) error {
-	if o.onRecordPin != nil && m.Source.SourceID != "" {
-		o.onRecordPin(m.Source)
+func (o *databaseOutput) RecordEmittedPin(pin toolcontract.SourcePin) {
+	if o.onRecordPin != nil && pin.SourceID != "" {
+		o.onRecordPin(pin)
 	}
+}
+
+func (o *databaseOutput) RecordSourceMapping(m toolcontract.StreamSourceMapping) error {
+	o.RecordEmittedPin(m.Source)
 	if o.stopped() {
 		return nil
 	}
