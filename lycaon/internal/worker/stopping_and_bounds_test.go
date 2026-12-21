@@ -446,7 +446,7 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 		Ops: ops, Queue: f.q, Plan: plantest.New(t, plantest.Deps(f.records)),
 	}))
 	tctx := tools.ToolContext{
-		Identity: tools.ToolIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "adj-1"},
+		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "adj-1"},
 	}
 
 	claimed := f.seedAndClaim(t, api.WorkerTask{
@@ -497,8 +497,10 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 	}
 	disps, err := f.records.Dispositions(t.Context(), f.coord, f.worker.WorkerID)
 	testutil.FailErr(t, "dispositions after raise", err)
-	if disps[rounds[0].ResultID].AccountedAt != "" {
-		t.Fatalf("adjust_worker must not account for results")
+	for _, d := range disps {
+		if d.ResultID == rounds[0].ResultID && d.AccountedAt != "" {
+			t.Fatalf("adjust_worker must not account for results")
+		}
 	}
 
 	// Works in closed state too ("in any worker state").
