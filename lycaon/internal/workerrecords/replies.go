@@ -16,11 +16,6 @@ const (
 	ReplyStateEnded    ReplyState = "ended"
 )
 
-// AllReplyStates returns the closed set of reply request lifecycle states.
-func AllReplyStates() []ReplyState {
-	return []ReplyState{ReplyStateWaiting, ReplyStateAnswered, ReplyStateEnded}
-}
-
 // ReplyRequest is one stored reply request row.
 type ReplyRequest struct {
 	WorkerID  string     `json:"worker_id"`

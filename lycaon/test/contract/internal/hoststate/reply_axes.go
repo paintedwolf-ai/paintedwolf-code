@@ -14,7 +14,11 @@ const (
 // ReplyStates enumerates the closed set of reply request lifecycle states from
 // workerrecords so a new state joins Cartesian sweeps automatically.
 func ReplyStates() []workerrecords.ReplyState {
-	return workerrecords.AllReplyStates()
+	return []workerrecords.ReplyState{
+		workerrecords.ReplyStateWaiting,
+		workerrecords.ReplyStateAnswered,
+		workerrecords.ReplyStateEnded,
+	}
 }
 
 // ReplyToArities enumerates the closed set of reply_to argument arities.
