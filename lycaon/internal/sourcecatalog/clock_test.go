@@ -25,12 +25,10 @@ func TestCatalogSetClockControlsIncompleteCoverageValidationAndRestores(t *testi
 	now := base
 	restore := c.SetClock(func() time.Time { return now })
 
-	snap := c.Lookup(t.Context(), "p1", []Root{root}, 0)
+	snap, err := c.Snapshot(t.Context(), "p1", []Root{root})
+	testutil.FailErr(t, "initial catalog snapshot", err)
 	if snap.State != StateReady {
-		testutil.WaitFor(t, "initial catalog snapshot ready", func() bool {
-			snap = c.Lookup(t.Context(), "p1", []Root{root}, 0)
-			return snap.State == StateReady
-		})
+		t.Fatalf("initial catalog snapshot state = %v, want %v", snap.State, StateReady)
 	}
 	if !c.recentlyValidated("p1", root, incompleteCoverageTTL) {
 		t.Fatal("frozen clock did not keep prepared root within incompleteCoverageTTL")
