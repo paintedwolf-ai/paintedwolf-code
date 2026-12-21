@@ -51,31 +51,31 @@ func (h creditRecordsHost) Open(ctx context.Context, op string, ro bool) (*Lease
 
 func seededRecordReaders() *recordrelations.Readers {
 	return &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([][]any, error) {
-			return [][]any{
-				{"sess-1", "m1", int64(1), "assistant", "first secret-free body", int64(1), "2026-12-20T00:00:00Z"},
-				{"sess-1", "M2", int64(2), "assistant", "second body line", int64(2), "2026-12-20T00:01:00Z"},
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first secret-free body"},
+				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second body line"},
 			}, nil
 		},
-		Observations: func(context.Context, recordrelations.Request) ([][]any, error) {
-			return [][]any{
-				{"sess-1", "read#3", "read", "src/a.go", int64(1), int64(2), "2026-12-20T00:00:00Z", "snippet"},
-				{"sess-1", "other#9", "read", "src/b.go", int64(1), int64(1), "2026-12-20T00:00:00Z", "other"},
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+			return []recordrelations.ObservationsRow{
+				{HandleId: "read#3", SessionId: "sess-1", Tool: "read", Kind: "read"},
+				{HandleId: "other#9", SessionId: "sess-1", Tool: "read", Kind: "read"},
 			}, nil
 		},
-		ObservationLines: func(context.Context, recordrelations.Request) ([][]any, error) {
-			return [][]any{
-				{"sess-1", "read#3", int64(10), "func Alpha() {}"},
+		ObservationLines: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+			return []recordrelations.ObservationLinesRow{
+				{HandleId: "read#3", SessionId: "sess-1", LineNo: 10, Text: "func Alpha() {}"},
 			}, nil
 		},
-		SourceLines: func(context.Context, recordrelations.Request) ([][]any, error) {
-			return [][]any{
-				{"root-1", "src/a.go", int64(1), int64(2), "coordinator", "v1", "2026-12-20T00:00:00Z"},
+		SourceLines: func(context.Context, recordrelations.Request) ([]recordrelations.SourceLinesRow, error) {
+			return []recordrelations.SourceLinesRow{
+				{RootId: "root-1", Path: "src/a.go", StartLine: 1, EndLine: 2, Actor: "coordinator"},
 			}, nil
 		},
-		ScanFindings: func(context.Context, recordrelations.Request) ([][]any, error) {
-			return [][]any{
-				{"scan-1", "fp-1", "gosec", "G101", "high", "open", "src/a.go", int64(10), "hardcoded check"},
+		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+			return []recordrelations.ScanFindingsRow{
+				{Fingerprint: "fp-1", ScanId: "scan-1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "error", Severity: "high", SeverityRank: 1, State: "open", Summary: "hardcoded check"},
 			}, nil
 		},
 	}
