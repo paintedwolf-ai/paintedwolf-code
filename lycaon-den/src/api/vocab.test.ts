@@ -10,7 +10,15 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 type OpenAPIDocument = {
   components?: {
-    schemas?: Record<string, { type?: unknown; enum?: unknown }>;
+    schemas?: Record<
+      string,
+      {
+        type?: unknown;
+        enum?: unknown;
+        const?: unknown;
+        "x-wire-constant"?: unknown;
+      }
+    >;
   };
 };
 
@@ -52,6 +60,18 @@ function loadOpenAPIStringEnums(): Map<string, string[]> {
       name,
       schema.enum.map((v) => String(v)),
     );
+  }
+  return out;
+}
+
+function loadOpenAPIWireConstants(): Set<string> {
+  const doc = parseYAML(readFileSync(openAPIBundlePath(), "utf8")) as OpenAPIDocument;
+  const schemas = doc.components?.schemas ?? {};
+  const out = new Set<string>();
+  for (const [name, schema] of Object.entries(schemas)) {
+    if (schema?.["x-wire-constant"] === true && schema?.type === "string" && typeof schema.const === "string") {
+      out.add(name);
+    }
   }
   return out;
 }
@@ -110,8 +130,11 @@ describe("generated Den vocab value constants", () => {
       ).toEqual(declaredValues);
     }
 
-    // docs/openapi.yaml string enums and types.ts string unions must match bidirectionally.
-    expect([...tsEnums.keys()].sort()).toEqual([...openapiEnums.keys()].sort());
+    // docs/openapi.yaml string enums and types.ts string unions must match bidirectionally
+    // (excluding x-wire-constant string `const` schemas, which live in schema-bounds.generated.ts).
+    const wireConstants = loadOpenAPIWireConstants();
+    const tsEnumNames = [...tsEnums.keys()].filter((name) => !wireConstants.has(name)).sort();
+    expect(tsEnumNames).toEqual([...openapiEnums.keys()].sort());
 
     const exported: Record<string, Record<string, string>> =
       vocab satisfies NarrowedVocabModule<typeof vocab>;

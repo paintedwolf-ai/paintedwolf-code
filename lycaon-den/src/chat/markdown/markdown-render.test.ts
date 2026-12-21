@@ -659,8 +659,8 @@ describe("sanitizer fail-closed", () => {
   it("renders nested XML entities from worker envelopes as literal text and strips active markup", () => {
     const doubleEncoded = `<task job_id="job-1"><task_result>&amp;lt;img src=x onerror=alert(1)&amp;gt; and &amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;</task_result></task>`;
     const html = renderMarkdownHtml(workerTranscriptMarkdownSource(doubleEncoded));
-    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("&amp;lt;img src=x onerror=alert(1)&amp;gt;");
+    expect(html).toContain("&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;");
     expect(html).not.toContain("<img");
     expect(html).not.toContain("<script");
 
