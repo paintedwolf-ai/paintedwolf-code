@@ -105,7 +105,8 @@ fi
         self.binary.chmod(0o755)
 
     def run_wrapper(self, mode="pass", **extra):
-        env = {"PATH": os.environ["PATH"], "FIXTURE_MODE": mode, "PW_TEST_STAGE_EVENTS": str(self.events), **extra,
+        env = {"PATH": os.environ["PATH"], "FIXTURE_MODE": mode, "PW_TEST_STAGE_EVENTS": str(self.events),
+               "GOMAXPROCS": "1", "GO_TEST_PARALLEL": "1", **extra,
                "PW_TEST_SCRATCH_ROOT": str(self.scratch), "PW_TEST_MODULE_ROOT": str(self.module),
                "PW_TEST_BATCH_DIRECTORY": str(self.root / f"batch-{mode}"), "PW_TEST_STAGE_ID": "stage-001"}
         result = subprocess.run([sys.executable, str(WRAPPER), str(self.binary), "-test.paniconexit0",
@@ -137,7 +138,7 @@ fi
 
     def test_binary_and_descendants_receive_only_their_package_grant(self):
         self.binary.write_text("""#!/bin/sh
-exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
+exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.argv[1:]]))' "$@"
 """)
         for overrides, width in (({"fixture/pkg": 4}, "4"), ({"fixture/other": 4}, "1")):
             starts = self.root / f"starts-{width}"
@@ -149,8 +150,10 @@ exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
             self.assertGreaterEqual(event["cpu"]["system_seconds"], 0)
             self.assertGreater(sum(event["cpu"].values()), 0)
             self.assertEqual(json.loads(starts.read_text()), {"package": "fixture/pkg", "workers": int(width)})
-            environment = json.loads(result.stdout)
+            environment, arguments = json.loads(result.stdout)
+            self.assertEqual([a for a in arguments if a.startswith("-test.parallel=")], [f"-test.parallel={width}"])
             self.assertEqual(environment["GOMAXPROCS"], width)
+            self.assertEqual(environment["GO_TEST_PARALLEL"], width)
             self.assertEqual(environment["PW_TEST_WORKERS"], width)
             self.assertEqual(environment["GOFLAGS"], "-p=1")
             self.assertNotIn("PW_TEST_PACKAGE_WORKERS", environment)

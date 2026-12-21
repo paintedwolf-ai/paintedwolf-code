@@ -235,12 +235,11 @@ def main():
         os.execve(binary, [binary, *arguments], child_environment)
     package = package_name(os.getcwd(), environment["PW_TEST_MODULE_ROOT"])
     starts = environment.get("PW_TEST_PACKAGE_STARTS")
-    if starts or "PW_TEST_PACKAGE_WORKERS" in environment:
-        from verification_resources import bounded_environment
-        widths = json.loads(environment.get("PW_TEST_PACKAGE_WORKERS", "{}"))
-        workers = widths.get(package, int(environment["GOMAXPROCS"]))
-        child_environment["GOMAXPROCS"] = str(workers)
-        child_environment = bounded_environment(child_environment, workers)
+    from verification_lifecycle.package_workers import binary_limits
+    from verification_resources import bounded_environment
+    workers, arguments = binary_limits(environment, package, arguments)
+    child_environment.update(GOMAXPROCS=str(workers), GO_TEST_PARALLEL=str(workers))
+    child_environment = bounded_environment(child_environment, workers)
     race = environment.get("PW_TEST_RACE") == "1"
     started = time.monotonic()
     heap_limit = budget(package)
