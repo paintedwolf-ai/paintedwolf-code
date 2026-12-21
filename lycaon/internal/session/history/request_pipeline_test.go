@@ -65,6 +65,7 @@ func commonPrefix(a, b []string) int {
 // published view. One replayed request must stay within budget, keep its exchanges
 // whole, and extend the previous request's wire messages between explained cuts.
 func TestLongTurnThroughLoadPublishFitAndWire_AC_KV_06_AC_KV_07_AC_KV_09(t *testing.T) {
+	t.Parallel()
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
@@ -117,6 +118,7 @@ func TestLongTurnThroughLoadPublishFitAndWire_AC_KV_06_AC_KV_07_AC_KV_09(t *test
 // The same turn at the row bound of the live budget, with small bodies: nothing but
 // the row count can move the start of history, and it must not move per request.
 func TestRowBoundHoldsAcrossALongActiveTurn_AC_KV_03(t *testing.T) {
+	t.Parallel()
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608})
 	normalized, err := compaction.NormalizeConfig(cfg)
@@ -143,6 +145,7 @@ func TestRowBoundHoldsAcrossALongActiveTurn_AC_KV_03(t *testing.T) {
 // With an oversized body on record, a fit sizes body projection and the retained
 // tail itself. They must leave the reserve too, or every append moves the cut.
 func TestFitHoldsItsCutWhenBodiesBoundIt_AC_KV_04(t *testing.T) {
+	t.Parallel()
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
