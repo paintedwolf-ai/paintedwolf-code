@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -35,6 +36,31 @@ const (
 	Catalog
 	Intent
 )
+
+// intentTables is the single authoritative set of declared typed intent
+// request relations in the reference schema. Schema discovery and staged
+// change-set exclusions both derive from this owner.
+var intentTables = map[string]bool{
+	"rename_requests":   true,
+	"retarget_requests": true,
+}
+
+// IsIntentTable reports whether name (case-insensitively) is a declared typed
+// intent request relation.
+func IsIntentTable(name string) bool {
+	return intentTables[strings.ToLower(strings.TrimSpace(name))]
+}
+
+// IntentTableNames returns the sorted names of all declared typed intent
+// request relations.
+func IntentTableNames() []string {
+	out := make([]string, 0, len(intentTables))
+	for name := range intentTables {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
 
 type Column struct {
 	Name, Type string
@@ -144,7 +170,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind = View
 		case namespace == "howl":
 			obj.Kind = Catalog
-		case obj.Name == "rename_requests" || obj.Name == "retarget_requests":
+		case IsIntentTable(obj.Name):
 			obj.Kind = Intent
 		case typ == "table":
 			obj.Kind = Graph

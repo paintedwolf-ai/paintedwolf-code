@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -102,13 +103,9 @@ type StagedReviewRecord struct {
 
 // IsExcludedRequestTable reports whether name is a typed request relation that
 // applies at its own commit outside staged change sets and review digests.
+// The authoritative list of declared intent tables lives in howl/schema.
 func IsExcludedRequestTable(name string) bool {
-	switch admit.Fold(name) {
-	case "rename_requests", "retarget_requests", "apply_requests":
-		return true
-	default:
-		return false
-	}
+	return schema.IsIntentTable(name)
 }
 
 var defaultScreenKey = sync.OnceValue(func() []byte {

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -895,85 +896,116 @@ func TestStagedReviewRealWriteGateFlow(t *testing.T) {
 	}
 }
 
-// TestStagedReviewExcludesRequestTables behaviorally verifies that request
-// table rows stay outside the staged changeset and review digest (request-only
-// stages stay empty; mixed stages have identical digests with or without
-// request rows), and that triggers cannot write into request tables.
+// TestStagedReviewExcludesRequestTables behaviorally verifies that every
+// declared typed intent relation from howl/schema stays outside staged change
+// sets and review digests (request-only stages stay empty; mixed transactions
+// with an ordinary user table have identical digests with or without intent
+// rows; triggers writing any declared intent relation are refused), while
+// ordinary tables remain included.
 func TestStagedReviewExcludesRequestTables(t *testing.T) {
-	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)"
-
-	// Request-only staged DB: inserting a row into rename_requests must not enter review.
-	hReqOnly := newPublishHarness(t, seed)
-	stReqOnly, err := hReqOnly.stager.Stage(t.Context(), hReqOnly.operand)
-	testutil.FailErr(t, "stage req-only", err)
-	defer func() { _ = stReqOnly.Close() }()
-	injectRequestRow(t, stReqOnly.Path())
-	prepReqOnly, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
-		Invocation: shell.Invocation{Args: []string{hReqOnly.operand}, Broker: hReqOnly.broker, Budget: hReqOnly.budget, OperationID: "req-only"},
-		Stage:      stReqOnly,
-	})
-	testutil.FailErr(t, "preflight req-only", err)
-	if !prepReqOnly.Empty {
-		t.Fatalf("request-only staged DB entered review: objects=%v", prepReqOnly.Summary.AllObjects())
-	}
-
-	// Mixed staged DB vs plain DB edit: digest and objects must be identical.
-	proposeMixed := func(withReq bool) *shell.PreparedStagedPublish {
-		h := newPublishHarness(t, seed)
-		st, err := h.stager.Stage(t.Context(), h.operand)
-		testutil.FailErr(t, "stage", err)
-		defer func() { _ = st.Close() }()
-		execStagedSQL(t, h, st, "INSERT INTO items VALUES(1, 'plain')")
-		if withReq {
-			injectRequestRow(t, st.Path())
+	objects, err := schema.Objects()
+	testutil.FailErr(t, "schema objects", err)
+	var intents []schema.Object
+	for _, obj := range objects {
+		if obj.Kind == schema.Intent {
+			intents = append(intents, obj)
 		}
-		prep, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
-			Invocation: shell.Invocation{
-				Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "mixed-req",
-				AdmitWrite: func(context.Context, shell.Write) error { return nil },
-			},
-			Stage: st,
-		})
-		testutil.FailErr(t, "preflight mixed", err)
-		return prep
 	}
-	plain := proposeMixed(false)
-	mixed := proposeMixed(true)
-	if plain.Summary.Digest != mixed.Summary.Digest {
-		t.Fatalf("request row altered changeset digest: plain=%q mixed=%q", plain.Summary.Digest, mixed.Summary.Digest)
-	}
-	if len(mixed.Summary.AllObjects()) != 1 || mixed.Summary.AllObjects()[0] != "items" {
-		t.Fatalf("mixed objects = %v, want [items]", mixed.Summary.AllObjects())
+	if len(intents) == 0 {
+		t.Fatal("expected at least one declared intent table in howl/schema")
 	}
 
-	// A trigger on an agent table that writes rename_requests must be refused.
-	h := newPublishHarness(t, seed)
-	stage, err := h.stager.Stage(t.Context(), h.operand)
-	testutil.FailErr(t, "stage", err)
-	defer func() { _ = stage.Close() }()
-	sb := stageOnlyBroker{Broker: h.broker, operand: h.operand, stage: stage}
-	r, err := shell.OpenStaged(t.Context(), shell.Invocation{
-		Args: []string{h.operand}, Broker: sb, Budget: h.budget,
-	})
-	testutil.FailErr(t, "open staged", err)
-	defer func() { _ = r.Close() }()
-	_, err = r.Execute("CREATE TRIGGER bad_req AFTER INSERT ON items BEGIN INSERT INTO rename_requests VALUES('s','d','n'); END", shell.Parameters{})
-	if err == nil {
-		// If SQLite deferred trigger body validation until firing, firing must refuse.
-		_, err = r.Execute("INSERT INTO items VALUES(1, 'trigger_fire')", shell.Parameters{})
-	}
-	if err == nil {
-		t.Fatal("trigger writing rename_requests was unexpectedly allowed")
+	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)"
+	for _, intentObj := range intents {
+		t.Run(intentObj.Name, func(t *testing.T) {
+			// Request-only staged DB: inserting a row into the declared intent table must not enter review.
+			hReqOnly := newPublishHarness(t, seed)
+			stReqOnly, err := hReqOnly.stager.Stage(t.Context(), hReqOnly.operand)
+			testutil.FailErr(t, "stage req-only", err)
+			defer func() { _ = stReqOnly.Close() }()
+			injectIntentRow(t, stReqOnly.Path(), intentObj)
+			prepReqOnly, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+				Invocation: shell.Invocation{Args: []string{hReqOnly.operand}, Broker: hReqOnly.broker, Budget: hReqOnly.budget, OperationID: "req-only-" + intentObj.Name},
+				Stage:      stReqOnly,
+			})
+			testutil.FailErr(t, "preflight req-only", err)
+			if !prepReqOnly.Empty {
+				t.Fatalf("request-only staged DB for %s entered review: objects=%v", intentObj.Name, prepReqOnly.Summary.AllObjects())
+			}
+
+			// Mixed staged DB vs plain ordinary-table edit: digest and objects must be identical.
+			proposeMixed := func(withReq bool) *shell.PreparedStagedPublish {
+				h := newPublishHarness(t, seed)
+				st, err := h.stager.Stage(t.Context(), h.operand)
+				testutil.FailErr(t, "stage", err)
+				defer func() { _ = st.Close() }()
+				execStagedSQL(t, h, st, "INSERT INTO items VALUES(1, 'plain')")
+				if withReq {
+					injectIntentRow(t, st.Path(), intentObj)
+				}
+				prep, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+					Invocation: shell.Invocation{
+						Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "mixed-" + intentObj.Name,
+						AdmitWrite: func(context.Context, shell.Write) error { return nil },
+					},
+					Stage: st,
+				})
+				testutil.FailErr(t, "preflight mixed", err)
+				return prep
+			}
+			plain := proposeMixed(false)
+			mixed := proposeMixed(true)
+			if plain.Empty || mixed.Empty {
+				t.Fatalf("ordinary table items unexpectedly treated as empty: plain=%v mixed=%v", plain.Empty, mixed.Empty)
+			}
+			if plain.Summary.Digest != mixed.Summary.Digest {
+				t.Fatalf("intent row in %s altered changeset digest: plain=%q mixed=%q", intentObj.Name, plain.Summary.Digest, mixed.Summary.Digest)
+			}
+			if len(mixed.Summary.AllObjects()) != 1 || mixed.Summary.AllObjects()[0] != "items" {
+				t.Fatalf("mixed objects for %s = %v, want [items]", intentObj.Name, mixed.Summary.AllObjects())
+			}
+
+			// A trigger on an ordinary table writing the declared intent table must be refused.
+			h := newPublishHarness(t, seed)
+			stage, err := h.stager.Stage(t.Context(), h.operand)
+			testutil.FailErr(t, "stage", err)
+			defer func() { _ = stage.Close() }()
+			sb := stageOnlyBroker{Broker: h.broker, operand: h.operand, stage: stage}
+			r, err := shell.OpenStaged(t.Context(), shell.Invocation{
+				Args: []string{h.operand}, Broker: sb, Budget: h.budget,
+			})
+			testutil.FailErr(t, "open staged", err)
+			defer func() { _ = r.Close() }()
+			vals := make([]string, len(intentObj.Columns))
+			for i := range vals {
+				vals[i] = "'v'"
+			}
+			trigSQL := fmt.Sprintf("CREATE TRIGGER bad_req AFTER INSERT ON items BEGIN INSERT INTO %s VALUES(%s); END", intentObj.Name, strings.Join(vals, ","))
+			_, err = r.Execute(trigSQL, shell.Parameters{})
+			if err == nil {
+				_, err = r.Execute("INSERT INTO items VALUES(1, 'trigger_fire')", shell.Parameters{})
+			}
+			if err == nil {
+				t.Fatalf("trigger writing %s was unexpectedly allowed", intentObj.Name)
+			}
+		})
 	}
 }
 
-func injectRequestRow(t *testing.T, dbPath string) {
+func injectIntentRow(t *testing.T, dbPath string, obj schema.Object) {
 	t.Helper()
 	db, err := sql.Open("sqlite", dbPath)
 	testutil.FailErr(t, "open staged db", err)
 	defer func() { _ = db.Close() }()
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS apply_requests(id TEXT PRIMARY KEY, plan_id TEXT); INSERT INTO apply_requests VALUES('req-1', 'plan-1')")
-	testutil.FailErr(t, "inject apply_requests row", err)
+	createSQL := strings.Replace(obj.SQL, "CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
+	_, err = db.Exec(createSQL)
+	testutil.FailErr(t, "ensure intent table "+obj.Name, err)
+	vals := make([]string, len(obj.Columns))
+	for i := range vals {
+		vals[i] = fmt.Sprintf("'v%d'", i)
+	}
+	_, err = db.Exec(fmt.Sprintf("INSERT INTO %s VALUES(%s)", obj.Name, strings.Join(vals, ",")))
+	testutil.FailErr(t, "inject intent row "+obj.Name, err)
 }
 
 func countRows(t *testing.T, dbPath, table string) int {

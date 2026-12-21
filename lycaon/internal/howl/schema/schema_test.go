@@ -29,10 +29,18 @@ func TestManifest(t *testing.T) {
 			}
 		}
 	}
-	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "howl.investigations": Catalog, "rename_requests": Intent} {
+	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "howl.investigations": Catalog, "rename_requests": Intent, "retarget_requests": Intent} {
 		if names[name].Kind != kind {
 			t.Errorf("wrong ownership for %s", name)
 		}
+	}
+	for _, name := range IntentTableNames() {
+		if names[name].Kind != Intent || !IsIntentTable(name) || !IsIntentTable(strings.ToUpper(name)) {
+			t.Errorf("declared intent table %s missing or misclassified", name)
+		}
+	}
+	if IsIntentTable("calls") || IsIntentTable("items") {
+		t.Errorf("ordinary or graph table misclassified as intent")
 	}
 	objects[0].Columns[0].Name = "edited"
 	again, err := Objects()
