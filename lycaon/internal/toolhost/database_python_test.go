@@ -618,7 +618,13 @@ type authorityMatrixCell struct {
 	protectedCopy bool // Reserved false here; joint SD07 verification covers protected-copy states.
 }
 
-func readCommittedProbeCount(
+type committedDBSnapshot struct {
+	schema      string
+	tableExists bool
+	rowCount    int
+}
+
+func readCommittedDBState(
 	t *testing.T,
 	reachCtx context.Context,
 	tc tools.ToolContext,
@@ -628,24 +634,35 @@ func readCommittedProbeCount(
 	budget projectpaths.DatabaseBudget,
 	dbName, table string,
 	cellID int,
-) int {
+	phase string,
+) committedDBSnapshot {
 	t.Helper()
-	roBroker, err := databaseBroker(reachCtx, tc, boundary, nil, memory, frame, sourceparse.New(), budget, fmt.Sprintf("read-%d-%s", cellID, dbName), false)
+	roBroker, err := databaseBroker(reachCtx, tc, boundary, nil, memory, frame, sourceparse.New(), budget, fmt.Sprintf("read-%d-%s-%s", cellID, dbName, phase), false)
 	testutil.FailErr(t, "open read broker", err)
 	operand := filepath.Join(projectpaths.DatabaseDir(tc), dbName)
+	var schemaOut bytes.Buffer
+	_, err = shell.Run(reachCtx, shell.Invocation{
+		Args:        []string{operand, "SELECT type,name,COALESCE(sql,'') FROM sqlite_master ORDER BY type,name"},
+		Stdout:      &schemaOut,
+		Broker:      roBroker,
+		Budget:      budget,
+		OperationID: fmt.Sprintf("chk-sch-%d-%s-%s", cellID, dbName, phase),
+	})
+	testutil.FailErr(t, "inspect committed full schema "+dbName, err)
 	var out bytes.Buffer
 	_, err = shell.Run(reachCtx, shell.Invocation{
 		Args:        []string{operand, fmt.Sprintf("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='%s'", table)},
 		Stdout:      &out,
 		Broker:      roBroker,
 		Budget:      budget,
-		OperationID: fmt.Sprintf("chk-tbl-%d-%s-%d", cellID, dbName, cellID),
+		OperationID: fmt.Sprintf("chk-tbl-%d-%s-%s", cellID, dbName, phase),
 	})
-	testutil.FailErr(t, "inspect committed schema "+dbName, err)
+	testutil.FailErr(t, "inspect committed table "+dbName, err)
 	tblCount, err := strconv.Atoi(strings.TrimSpace(out.String()))
 	testutil.FailErr(t, "parse committed table count "+dbName, err)
-	if tblCount == 0 {
-		return 0
+	snap := committedDBSnapshot{schema: schemaOut.String(), tableExists: tblCount > 0}
+	if !snap.tableExists {
+		return snap
 	}
 	out.Reset()
 	_, err = shell.Run(reachCtx, shell.Invocation{
@@ -653,12 +670,13 @@ func readCommittedProbeCount(
 		Stdout:      &out,
 		Broker:      roBroker,
 		Budget:      budget,
-		OperationID: fmt.Sprintf("chk-row-%d-%s-%d", cellID, dbName, cellID),
+		OperationID: fmt.Sprintf("chk-row-%d-%s-%s", cellID, dbName, phase),
 	})
 	testutil.FailErr(t, "query committed row count "+dbName, err)
 	rowCount, err := strconv.Atoi(strings.TrimSpace(out.String()))
 	testutil.FailErr(t, "parse committed row count "+dbName, err)
-	return rowCount
+	snap.rowCount = rowCount
+	return snap
 }
 
 type authorityMatrixTarget struct {
@@ -694,6 +712,7 @@ func verifyAuthorityMatrixPython(
 	}
 
 	for _, target := range targets {
+		before := readCommittedDBState(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "py_probe", cell.id, "py-pre-"+target.probeTag)
 		var code string
 		if target.wantPy {
 			code = fmt.Sprintf(`import os, sqlite3
@@ -727,12 +746,13 @@ with sqlite3.connect(p) as db:
 			RawArgs:     map[string]any{"code": code},
 		})
 		testutil.FailErr(t, "execute python "+target.name, err)
+		after := readCommittedDBState(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "py_probe", cell.id, "py-post-"+target.probeTag)
 		if target.wantPy {
 			if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Refused != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
 				t.Fatalf("permitted python write %s got clean=%t exit=%d stderr=%q refused=%d db=%+v", target.name, resp.CleanCompletion, resp.ExitCode, resp.Stderr, resp.Workspace.Refused, resp.Databases)
 			}
-			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "py_probe", cell.id); got != 1 {
-				t.Fatalf("permitted python write did not commit row for %s", target.name)
+			if !after.tableExists || after.rowCount != before.rowCount+1 {
+				t.Fatalf("permitted python write did not commit row for %s: before=%+v after=%+v", target.name, before, after)
 			}
 		} else {
 			if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Refused != 1 {
@@ -741,8 +761,8 @@ with sqlite3.connect(p) as db:
 			if resp.Databases != nil {
 				t.Fatalf("refused python write produced database settlement for %s: %+v", target.name, resp.Databases)
 			}
-			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "py_probe", cell.id); got != 0 {
-				t.Fatalf("refused python write left committed row for %s", target.name)
+			if after != before {
+				t.Fatalf("refused python write mutated committed schema or rows for %s: before=%+v after=%+v", target.name, before, after)
 			}
 		}
 	}
@@ -795,6 +815,7 @@ func verifyAuthorityMatrixCell(
 	}
 
 	for _, target := range targets {
+		before := readCommittedDBState(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "cmd_probe", cell.id, "cmd-pre-"+target.probeTag)
 		operand := filepath.Join(projectpaths.DatabaseDir(tc), target.name)
 		sqlStmt := fmt.Sprintf("CREATE TABLE IF NOT EXISTS cmd_probe(cell INTEGER); INSERT INTO cmd_probe VALUES(%d)", cell.id)
 		argv := commandprogram.Fields{
@@ -819,10 +840,11 @@ func verifyAuthorityMatrixCell(
 			cmdInv.AdmitWrite = frame.WriteGate(entry, cmdInv.Args).Admit
 		}
 		_, cmdErr := shell.Run(reachCtx, cmdInv)
+		after := readCommittedDBState(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "cmd_probe", cell.id, "cmd-post-"+target.probeTag)
 		if target.wantCmd {
 			testutil.FailErr(t, "permitted command write "+target.name, cmdErr)
-			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "cmd_probe", cell.id); got != 1 {
-				t.Fatalf("permitted command write did not commit row for %s", target.name)
+			if !after.tableExists || after.rowCount != before.rowCount+1 {
+				t.Fatalf("permitted command write did not commit row for %s: before=%+v after=%+v", target.name, before, after)
 			}
 		} else {
 			if cmdErr == nil {
@@ -831,8 +853,8 @@ func verifyAuthorityMatrixCell(
 			if kind := shell.Kind(cmdErr); kind != shell.ReadOnly {
 				t.Fatalf("command write %s error = %v (kind=%q), want ReadOnly", target.name, cmdErr, kind)
 			}
-			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "cmd_probe", cell.id); got != 0 {
-				t.Fatalf("refused command write left committed row for %s", target.name)
+			if after != before {
+				t.Fatalf("refused command write mutated committed schema or rows for %s: before=%+v after=%+v", target.name, before, after)
 			}
 		}
 	}

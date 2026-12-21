@@ -261,28 +261,6 @@ func observableRowIDAlias(ti tableInfo) (alias string, shadowed bool) {
 	return "", true
 }
 
-type digestSchemaEntry struct {
-	Type      string `json:"type"`
-	Name      string `json:"name"`
-	TblName   string `json:"tbl_name"`
-	DestDDL   string `json:"dest_ddl,omitempty"`
-	StagedDDL string `json:"staged_ddl,omitempty"`
-}
-
-type digestFileEntry struct {
-	Op               string     `json:"op"`
-	RootID           string     `json:"root_id,omitempty"`
-	Path             digestAtom `json:"path"`
-	OldPath          digestAtom `json:"old_path,omitempty"`
-	Content          digestAtom `json:"content"`
-	ExpectedRevision string     `json:"expected_revision,omitempty"`
-}
-
-type digestSeqEntry struct {
-	Name string `json:"name"`
-	Seq  int64  `json:"seq"`
-}
-
 type countingWriter struct{ n int64 }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
@@ -291,18 +269,25 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 }
 
 // estimateReviewJSONBytes returns a conservative upper bound on the JSON
-// serialized size of r (accounting for worst-case \uXXXX string escaping)
-// before any encoding buffer is allocated.
+// serialized size of r (accounting for worst-case \uXXXX string escaping on
+// every key and string value) before any encoding buffer is allocated.
 func estimateReviewJSONBytes(r StagedReviewRecord) int64 {
 	total := 512 + int64(len(r.RootID)+len(r.Digest))*6
-	total += int64(len(r.InvocationBases)) * 96
+	for k := range r.InvocationBases {
+		total += int64(len(k))*6 + 32
+	}
 	for _, o := range r.Objects {
 		total += int64(len(o))*6 + 16
 	}
 	for k, v := range r.Effects {
 		total += int64(len(k)+len(v))*6 + 16
 	}
-	total += int64(len(r.PriorRows)+len(r.ResultingRows)) * 64
+	for k := range r.PriorRows {
+		total += int64(len(k))*6 + 32
+	}
+	for k := range r.ResultingRows {
+		total += int64(len(k))*6 + 32
+	}
 	for _, s := range r.Sample {
 		total += int64(len(s.Table))*6 + 128
 		for _, col := range s.Columns {
@@ -323,6 +308,32 @@ func estimateReviewJSONBytes(r StagedReviewRecord) int64 {
 		total += int64(len(fe.Op)+len(fe.RootID)+len(fe.Path)+len(fe.OldPath))*6 + 96
 	}
 	return total
+}
+
+func writeHashStr(h hash.Hash, tag, s string) {
+	var buf [32]byte
+	_, _ = io.WriteString(h, tag)
+	_, _ = h.Write([]byte{':'})
+	_, _ = h.Write(strconv.AppendInt(buf[:0], int64(len(s)), 10))
+	_, _ = h.Write([]byte{':'})
+	_, _ = io.WriteString(h, s)
+	_, _ = h.Write([]byte{'\n'})
+}
+
+func writeHashInt(h hash.Hash, tag string, v int64) {
+	var buf [32]byte
+	_, _ = io.WriteString(h, tag)
+	_, _ = h.Write([]byte{':'})
+	_, _ = h.Write(strconv.AppendInt(buf[:0], v, 10))
+	_, _ = h.Write([]byte{'\n'})
+}
+
+func writeHashBool(h hash.Hash, tag string, v bool) {
+	if v {
+		_, _ = io.WriteString(h, tag+":1\n")
+		return
+	}
+	_, _ = io.WriteString(h, tag+":0\n")
 }
 
 func writeStreamAtom(h hash.Hash, atom digestAtom) {
@@ -363,15 +374,92 @@ func queryMaxRowBytes(ctx context.Context, c *sql.Conn, tableName string, select
 	return maxBytes, nil
 }
 
-func writeHashJSON(h hash.Hash, tag string, v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
+func estimateHeaderMetaBytes(in *stagedInspect, summary *StagedChangeSummary, invBases map[string]int64, invDigests map[string]string) int64 {
+	total := int64(256) + int64(len(summary.RootID))
+	for k := range invBases {
+		total += int64(len(k)) + 32
 	}
-	_, _ = fmt.Fprintf(h, "%s:%d:", tag, len(b))
-	_, _ = h.Write(b)
-	_, _ = h.Write([]byte{'\n'})
-	return nil
+	for k, v := range invDigests {
+		total += int64(len(k)+len(v)) + 32
+	}
+	for k := range summary.PriorRows {
+		total += int64(len(k)) + 32
+	}
+	for k := range summary.ResultingRows {
+		total += int64(len(k)) + 32
+	}
+	for k := range summary.Recreated {
+		total += int64(len(k)) + 24
+	}
+	for _, o := range in.destObjs {
+		total += int64(len(o.Type)+len(o.Name)+len(o.TblName)+len(o.SQL)) + 64
+	}
+	for _, o := range in.stagedObjs {
+		total += int64(len(o.Type)+len(o.Name)+len(o.TblName)+len(o.SQL)) + 64
+	}
+	for name := range in.stagedSeq {
+		total += int64(len(name)) + 32
+	}
+	return total
+}
+
+func streamHashHeader(h hash.Hash, in *stagedInspect, summary *StagedChangeSummary, invBases map[string]int64, invDigests map[string]string) {
+	writeHashStr(h, "root_id", summary.RootID)
+	writeHashInt(h, "base_gen", summary.BaseGeneration)
+	writeHashBool(h, "destructive", summary.Destructive)
+	for _, k := range slices.Sorted(maps.Keys(invBases)) {
+		writeHashStr(h, "inv_base_k", k)
+		writeHashInt(h, "inv_base_v", invBases[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(invDigests)) {
+		writeHashStr(h, "inv_dig_k", k)
+		writeHashStr(h, "inv_dig_v", invDigests[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(summary.PriorRows)) {
+		writeHashStr(h, "prior_k", k)
+		writeHashInt(h, "prior_v", summary.PriorRows[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(summary.ResultingRows)) {
+		writeHashStr(h, "res_k", k)
+		writeHashInt(h, "res_v", summary.ResultingRows[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(summary.Recreated)) {
+		writeHashStr(h, "rec_k", k)
+		writeHashBool(h, "rec_v", summary.Recreated[k])
+	}
+	all := make(map[string]bool, len(in.destObjs)+len(in.stagedObjs))
+	for k := range in.destObjs {
+		all[k] = true
+	}
+	for k := range in.stagedObjs {
+		all[k] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		do, inDest := in.destObjs[k]
+		so, inStaged := in.stagedObjs[k]
+		name, tbl, typ := so.Name, so.TblName, so.Type
+		if !inStaged {
+			name, tbl, typ = do.Name, do.TblName, do.Type
+		}
+		if IsExcludedRequestTable(name) || IsExcludedRequestTable(tbl) {
+			continue
+		}
+		if inDest && inStaged && do.SQL == so.SQL && !in.droppedTables[admit.Fold(name)] {
+			continue
+		}
+		writeHashStr(h, "schema_type", typ)
+		writeHashStr(h, "schema_name", name)
+		writeHashStr(h, "schema_tbl", tbl)
+		writeHashStr(h, "schema_dest", do.SQL)
+		writeHashStr(h, "schema_staged", so.SQL)
+	}
+	for _, name := range slices.Sorted(maps.Keys(in.stagedSeq)) {
+		if IsExcludedRequestTable(name) {
+			continue
+		}
+		writeHashStr(h, "seq_k", name)
+		writeHashInt(h, "seq_v", in.stagedSeq[name])
+	}
 }
 
 func buildStagedReviewAndDigest(
@@ -402,31 +490,16 @@ func buildStagedReviewAndDigest(
 	}
 
 	h := sha256.New()
-	header := struct {
-		RootID            string              `json:"root_id"`
-		BaseGeneration    int64               `json:"base_generation"`
-		InvocationBases   map[string]int64    `json:"invocation_bases"`
-		InvocationDigests map[string]string   `json:"invocation_digests,omitempty"`
-		Destructive       bool                `json:"destructive"`
-		PriorRows         map[string]int64    `json:"prior_rows"`
-		ResultingRows     map[string]int64    `json:"resulting_rows"`
-		Recreated         map[string]bool     `json:"recreated"`
-		Schema            []digestSchemaEntry `json:"schema"`
-		Sequences         []digestSeqEntry    `json:"sequences"`
-	}{
-		RootID:            summary.RootID,
-		BaseGeneration:    summary.BaseGeneration,
-		InvocationBases:   invBases,
-		InvocationDigests: req.InvocationRootDigests,
-		Destructive:       summary.Destructive,
-		PriorRows:         summary.PriorRows,
-		ResultingRows:     summary.ResultingRows,
-		Recreated:         summary.Recreated,
-		Schema:            collectDigestSchema(in),
-		Sequences:         collectDigestSequences(in),
-	}
-	if err := writeHashJSON(h, "header", header); err != nil {
-		return nil, err
+	headerBytes := estimateHeaderMetaBytes(in, summary, invBases, req.InvocationRootDigests)
+	if budget != nil {
+		relHeader, err := budget.Reserve(ctx, summary.RootID, headerBytes)
+		if err != nil {
+			return nil, fail(BudgetExceeded, "staged review header memory limit exceeded")
+		}
+		streamHashHeader(h, in, summary, invBases, req.InvocationRootDigests)
+		relHeader()
+	} else {
+		streamHashHeader(h, in, summary, invBases, req.InvocationRootDigests)
 	}
 
 	remainingSampleBytes := int64(ReviewSampleMaxBytes)
@@ -436,11 +509,11 @@ func buildStagedReviewAndDigest(
 	}
 	screenedTotal += rowScreened
 
-	fileDigests, reviewFiles, fileScreened := collectDigestFiles(req.FileEffects, screen, key)
-	screenedTotal += fileScreened
-	if err := writeHashJSON(h, "files", fileDigests); err != nil {
+	reviewFiles, fileScreened, err := streamHashFiles(ctx, h, req.FileEffects, screen, key, budget, hold, summary.RootID)
+	if err != nil {
 		return nil, err
 	}
+	screenedTotal += fileScreened
 
 	digest := hex.EncodeToString(h.Sum(nil))
 	summary.Digest = digest
@@ -487,41 +560,6 @@ func buildStagedReviewAndDigest(
 	}
 	committed = true
 	return hold.releaseAll, nil
-}
-
-func collectDigestSchema(in *stagedInspect) []digestSchemaEntry {
-	all := map[string]bool{}
-	for k := range in.destObjs {
-		all[k] = true
-	}
-	for k := range in.stagedObjs {
-		all[k] = true
-	}
-	var out []digestSchemaEntry
-	for _, k := range slices.Sorted(maps.Keys(all)) {
-		do, inDest := in.destObjs[k]
-		so, inStaged := in.stagedObjs[k]
-		name := so.Name
-		tbl := so.TblName
-		typ := so.Type
-		if !inStaged {
-			name, tbl, typ = do.Name, do.TblName, do.Type
-		}
-		if IsExcludedRequestTable(name) || IsExcludedRequestTable(tbl) {
-			continue
-		}
-		if inDest && inStaged && do.SQL == so.SQL && !in.droppedTables[admit.Fold(name)] {
-			continue
-		}
-		out = append(out, digestSchemaEntry{
-			Type:      typ,
-			Name:      name,
-			TblName:   tbl,
-			DestDDL:   do.SQL,
-			StagedDDL: so.SQL,
-		})
-	}
-	return out
 }
 
 // streamDigestRowsAndSamples streams every row of every changed table directly
@@ -620,24 +658,30 @@ func streamTableDigest(
 
 	rowIDMode, rowIDAlias, q := tableDigestQuery(ti, selectExprs)
 	includeRowID := rowIDAlias != ""
-	if err := writeHashJSON(h, "table", struct {
-		Name       string   `json:"name"`
-		RowIDMode  string   `json:"rowid_mode"`
-		RowIDAlias string   `json:"rowid_alias,omitempty"`
-		Columns    []string `json:"columns"`
-	}{ti.Name, rowIDMode, rowIDAlias, colNames}); err != nil {
-		return sample, 0, err
+	writeHashStr(h, "table_name", ti.Name)
+	writeHashStr(h, "table_rowid_mode", rowIDMode)
+	writeHashStr(h, "table_rowid_alias", rowIDAlias)
+	for _, col := range colNames {
+		writeHashStr(h, "table_col", col)
 	}
 
-	// Account worst-case per-row working memory (scan + optional screening scratch)
-	// BEFORE scanning any row value into Go heap.
+	// Account shape-based per-column overhead (vals, ptrs, driver slots,
+	// reusable displayRow scratch) plus simultaneous driver/Go row copies and
+	// optional screening/conversion scratch BEFORE allocating scan slices or
+	// materializing any row from SQLite.
+	scanCount := len(colNames)
+	if includeRowID {
+		scanCount++
+	}
 	maxRowBytes, err := queryMaxRowBytes(ctx, c, ti.Name, selectExprs)
 	if err != nil {
 		return sample, 0, err
 	}
-	peakRowWork := int64(256) + maxRowBytes
+	shapeRowBytes := int64(256) + int64(scanCount)*128
+	peakRowWork := shapeRowBytes + maxRowBytes*2 // driver row buffer + Go scanned values
 	if screen != nil {
-		peakRowWork = int64(256) + maxRowBytes*3
+		// Add explicit blob->string/string->bytes conversion + screened output copy.
+		peakRowWork += maxRowBytes + maxRowBytes + 1024
 	}
 	if budget != nil {
 		releaseWork, err := budget.Reserve(ctx, rootID, peakRowWork)
@@ -653,15 +697,12 @@ func streamTableDigest(
 	}
 	defer func() { _ = rows.Close() }()
 
-	scanCount := len(colNames)
-	if includeRowID {
-		scanCount++
-	}
 	vals := make([]any, scanCount)
 	ptrs := make([]any, scanCount)
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
+	scratchDisplay := make([]any, len(colNames))
 
 	var rowCount int64
 	var numBuf [64]byte
@@ -685,38 +726,33 @@ func streamTableDigest(
 		} else {
 			_, _ = io.WriteString(h, "row:\n")
 		}
-		var displayRow []any
-		var displayBytes int64
-		if rowCount < ReviewSampleLimit && !sampleExhausted {
-			displayRow = make([]any, len(colNames))
-			displayBytes = 64
-		}
+		wantSample := rowCount < ReviewSampleLimit && !sampleExhausted
+		displayBytes := int64(64) + int64(len(colNames))*32
 		for j := range colNames {
 			disp, atom, n := screenCellValue(vals[offset+j], screen, key)
 			writeStreamAtom(h, atom)
 			totalScreened += n
-			if displayRow != nil {
+			if wantSample {
 				bounded, cellTrunc := boundSampleDisplay(disp)
 				if cellTrunc {
 					sample.Truncated = true
 				}
-				displayRow[j] = bounded
+				scratchDisplay[j] = bounded
 				displayBytes += estimateValueBytes(bounded)
 			}
 		}
-		if displayRow != nil {
+		if wantSample {
 			if remainingSampleBytes != nil && displayBytes > *remainingSampleBytes {
 				sampleExhausted = true
 				sample.Truncated = true
-				displayRow = nil
 			} else if err := hold.reserve(ctx, displayBytes); err != nil {
 				return sample, 0, err
-			} else if remainingSampleBytes != nil {
-				*remainingSampleBytes -= displayBytes
+			} else {
+				if remainingSampleBytes != nil {
+					*remainingSampleBytes -= displayBytes
+				}
+				sample.Rows = append(sample.Rows, slices.Clone(scratchDisplay))
 			}
-		}
-		if displayRow != nil {
-			sample.Rows = append(sample.Rows, displayRow)
 		}
 		rowCount++
 	}
@@ -731,30 +767,39 @@ func streamTableDigest(
 	return sample, totalScreened, nil
 }
 
-func collectDigestSequences(in *stagedInspect) []digestSeqEntry {
-	var out []digestSeqEntry
-	for _, name := range slices.Sorted(maps.Keys(in.stagedSeq)) {
-		if IsExcludedRequestTable(name) {
-			continue
-		}
-		out = append(out, digestSeqEntry{Name: name, Seq: in.stagedSeq[name]})
-	}
-	return out
-}
-
-func collectDigestFiles(
+func streamHashFiles(
+	ctx context.Context,
+	h hash.Hash,
 	files []StagedFileEffect,
 	screen func(string) (string, int),
 	key []byte,
-) ([]digestFileEntry, []ReviewFileEffect, int) {
+	budget relation.Budget,
+	hold *budgetHold,
+	rootID string,
+) ([]ReviewFileEffect, int, error) {
 	if len(files) == 0 {
-		return nil, nil, 0
+		return nil, 0, nil
 	}
+	var workBytes int64 = 128 + int64(len(files))*128
+	for _, f := range files {
+		entryBytes := int64(len(f.Op) + len(f.RootID) + len(f.Path) + len(f.OldPath) + len(f.ExpectedRevision) + len(f.Content))
+		workBytes += entryBytes
+		if screen != nil {
+			workBytes += entryBytes*2 + 256
+		}
+	}
+	if budget != nil {
+		relWork, err := budget.Reserve(ctx, rootID, workBytes)
+		if err != nil {
+			return nil, 0, fail(BudgetExceeded, "staged review file memory limit exceeded")
+		}
+		defer relWork()
+	}
+
 	sorted := slices.Clone(files)
 	slices.SortFunc(sorted, func(a, b StagedFileEffect) int {
 		return slices.Compare([]string{a.RootID, a.Path, a.Op, a.OldPath}, []string{b.RootID, b.Path, b.Op, b.OldPath})
 	})
-	digests := make([]digestFileEntry, 0, len(sorted))
 	reviews := make([]ReviewFileEffect, 0, len(sorted))
 	totalScreened := 0
 	for _, f := range sorted {
@@ -768,24 +813,27 @@ func collectDigestFiles(
 		_, contentAtom, n3 := screenBytesAtom(f.Content, screen, key)
 		screened := n1 + n2 + n3
 		totalScreened += screened
-		digests = append(digests, digestFileEntry{
-			Op:               f.Op,
-			RootID:           f.RootID,
-			Path:             pathAtom,
-			OldPath:          oldAtom,
-			Content:          contentAtom,
-			ExpectedRevision: f.ExpectedRevision,
-		})
-		reviews = append(reviews, ReviewFileEffect{
+		writeHashStr(h, "file_op", f.Op)
+		writeHashStr(h, "file_root", f.RootID)
+		writeStreamAtom(h, pathAtom)
+		writeStreamAtom(h, oldAtom)
+		writeStreamAtom(h, contentAtom)
+		writeHashStr(h, "file_rev", f.ExpectedRevision)
+		rf := ReviewFileEffect{
 			Op:       f.Op,
 			RootID:   f.RootID,
 			Path:     dispPath,
 			OldPath:  dispOld,
 			Bytes:    len(f.Content),
 			Screened: screened > 0,
-		})
+		}
+		retained := int64(96 + len(rf.Op) + len(rf.RootID) + len(rf.Path) + len(rf.OldPath))
+		if err := hold.reserve(ctx, retained); err != nil {
+			return nil, 0, err
+		}
+		reviews = append(reviews, rf)
 	}
-	return digests, reviews, totalScreened
+	return reviews, totalScreened, nil
 }
 
 // reserveDestructiveCheckpoint verifies and retains checkpoint capacity before

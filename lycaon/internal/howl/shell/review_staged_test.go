@@ -1,6 +1,7 @@
 package shell_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -644,8 +645,10 @@ func TestStagedReviewPeakScratchAndOverlappingRoots(t *testing.T) {
 		execStagedSQL(t, hB, stageB, fmt.Sprintf("INSERT INTO wide VALUES(%d, '%s')", i, chunk))
 	}
 
-	// Measure single-root retained footprint, then cap shared budget so root A
-	// fits while root A + root B peak exceeds the shared limit.
+	// Measure single-root retained footprint and verify it exceeds the
+	// independent retained sample floor (4 sampled rows x 4096B = 16384B) so
+	// contention checks cannot mask omitted charges.
+	const independentRetainedFloor = 4 * shell.ReviewSampleMaxCellBytes
 	probeBudget := &cappedBudget{limit: (32 << 20) + (1 << 20)}
 	probePrep, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
 		Invocation: shell.Invocation{Args: []string{hA.operand}, Broker: hA.broker, Budget: probeBudget, OperationID: "probe-a", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
@@ -654,8 +657,8 @@ func TestStagedReviewPeakScratchAndOverlappingRoots(t *testing.T) {
 	testutil.FailErr(t, "probe root A", err)
 	retainedA := probeBudget.held
 	probePrep.Release()
-	if retainedA <= 0 || probeBudget.held != 0 {
-		t.Fatalf("unexpected probeA retained=%d afterRelease=%d", retainedA, probeBudget.held)
+	if retainedA < independentRetainedFloor || probeBudget.held != 0 {
+		t.Fatalf("unexpected probeA retained=%d (want >= %d) afterRelease=%d", retainedA, independentRetainedFloor, probeBudget.held)
 	}
 
 	shared := &cappedBudget{limit: probeBudget.peak + retainedA/2}
@@ -691,6 +694,95 @@ func TestStagedReviewPeakScratchAndOverlappingRoots(t *testing.T) {
 	if shared.held != 0 {
 		t.Fatalf("shared budget leaked after releasing root B: held=%d", shared.held)
 	}
+}
+
+// TestStagedReviewShapeAndMetadataBudget proves independently (without relying
+// on the implementation's own reported peak) that wide all-NULL tables, wide
+// DDL schemas with long escaped keys, and file effects are accounted before
+// allocation and discharged cleanly on every exit.
+func TestStagedReviewShapeAndMetadataBudget(t *testing.T) {
+	t.Run("many_null_columns_shape_bound", func(t *testing.T) {
+		cols := make([]string, 64)
+		nulls := make([]string, 64)
+		for i := range cols {
+			cols[i] = fmt.Sprintf("c%02d TEXT", i)
+			nulls[i] = "NULL"
+		}
+		ddl := "CREATE TABLE nullwide(" + strings.Join(cols, ",") + ")"
+		h := newPublishHarness(t, ddl)
+		stage, err := h.stager.Stage(t.Context(), h.operand)
+		testutil.FailErr(t, "stage nullwide", err)
+		defer func() { _ = stage.Close() }()
+		execStagedSQL(t, h, stage, "INSERT INTO nullwide VALUES("+strings.Join(nulls, ",")+")")
+
+		// Independent shape floor: 64 columns x 128B = 8192B even with 0 payload bytes.
+		tight := &cappedBudget{limit: (32 << 20) + 4096}
+		_, err = shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+			Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: tight, OperationID: "null-tight", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
+			Stage:      stage,
+		})
+		if err == nil || shell.Kind(err) != shell.BudgetExceeded {
+			t.Fatalf("64-NULL tight preflight = %v (kind=%q), want BudgetExceeded", err, shell.Kind(err))
+		}
+		if tight.held != 0 {
+			t.Fatalf("64-NULL tight preflight leaked held=%d", tight.held)
+		}
+
+		ok := &cappedBudget{limit: (32 << 20) + 128_000}
+		prep, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+			Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: ok, OperationID: "null-ok", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
+			Stage:      stage,
+		})
+		testutil.FailErr(t, "64-NULL sufficient preflight", err)
+		prep.Release()
+		if ok.held != 0 {
+			t.Fatalf("64-NULL release leaked held=%d", ok.held)
+		}
+	})
+
+	t.Run("wide_ddl_long_escaped_keys_and_files", func(t *testing.T) {
+		longKey := "tbl_" + strings.Repeat("k", 2048)
+		ddl := fmt.Sprintf("CREATE TABLE %q(id INTEGER PRIMARY KEY, note TEXT)", longKey)
+		h := newPublishHarness(t, ddl)
+		stage, err := h.stager.Stage(t.Context(), h.operand)
+		testutil.FailErr(t, "stage wide key", err)
+		defer func() { _ = stage.Close() }()
+		execStagedSQL(t, h, stage, fmt.Sprintf("INSERT INTO %q VALUES(1, 'ok')", longKey))
+
+		files := []shell.StagedFileEffect{
+			{Op: "write", RootID: "root-A", Path: "dir/" + strings.Repeat("p", 1024), Content: bytes.Repeat([]byte("A"), 8192)},
+		}
+
+		// Tight budget below independent metadata + file effect size (~12 KiB+) must fail.
+		tight := &cappedBudget{limit: (32 << 20) + 4096}
+		_, err = shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+			Invocation:  shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: tight, OperationID: "meta-tight", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
+			Stage:       stage,
+			FileEffects: files,
+		})
+		if err == nil || shell.Kind(err) != shell.BudgetExceeded {
+			t.Fatalf("wide metadata+files tight preflight = %v (kind=%q), want BudgetExceeded", err, shell.Kind(err))
+		}
+		if tight.held != 0 {
+			t.Fatalf("wide metadata+files tight preflight leaked held=%d", tight.held)
+		}
+
+		ok := &cappedBudget{limit: (32 << 20) + 256_000}
+		prep, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+			Invocation:  shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: ok, OperationID: "meta-ok", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
+			Stage:       stage,
+			FileEffects: files,
+		})
+		testutil.FailErr(t, "wide metadata+files sufficient preflight", err)
+		if ok.held <= 0 {
+			prep.Release()
+			t.Fatalf("expected positive retained balance for wide key+files, got %d", ok.held)
+		}
+		prep.Release()
+		if ok.held != 0 {
+			t.Fatalf("wide metadata+files release leaked held=%d", ok.held)
+		}
+	})
 }
 
 // TestStagedReviewRealWriteGateFlow exercises the real workspace.Frame
