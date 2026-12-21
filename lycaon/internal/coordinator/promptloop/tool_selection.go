@@ -6,7 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -110,10 +109,10 @@ func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools
 			schema = modelcall.ToolCommandEffects
 			option = commandOfferOption{
 				Effects:  effects.Classes(),
-				Progress: plan.Immediate(progress.AuthoringToolID),
+				Progress: plan.Immediate("progress"),
 			}
 		} else {
-			schema, option = modelcall.ToolProgress, plan.Immediate(progress.AuthoringToolID)
+			schema, option = modelcall.ToolProgress, plan.Immediate("progress")
 		}
 	}
 	return outMeta, schema, option
