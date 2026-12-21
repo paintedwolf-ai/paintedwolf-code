@@ -25,10 +25,10 @@ var Family = invariants.Family{
 				invariants.Func("internal/llm/transcript", "ProjectContentParts"),
 			},
 			Exempt: []invariants.Exemption{
-				{Key: "pkg/api/message_provenance.go", Reason: "NormalizeMessageProvenance trims whitespace on existing part.Source"},
-				{Key: "internal/llm/transcript/command_result.go", Reason: "projectCommandResult writes tool-origin part.Source after checking Origin == MessageOriginTool"},
-				{Key: "internal/llm/transcript/recall_text.go", Reason: "recallParts writes tool-origin part.Source after projectSourceText checks Origin == MessageOriginTool"},
-				{Key: "internal/llm/transcript/source_text.go", Reason: "sourceParts writes tool-origin part.Source after projectSourceText checks Origin == MessageOriginTool"},
+				{Key: "pkg/api/message_provenance.go:NormalizeMessageProvenance", Reason: "NormalizeMessageProvenance trims whitespace on existing part.Source"},
+				{Key: "internal/llm/transcript/command_result.go:projectCommandResult", Reason: "projectCommandResult writes tool-origin part.Source after checking Origin == MessageOriginTool"},
+				{Key: "internal/llm/transcript/recall_text.go:recallParts", Reason: "recallParts writes tool-origin part.Source after projectSourceText checks Origin == MessageOriginTool"},
+				{Key: "internal/llm/transcript/source_text.go:sourceParts", Reason: "sourceParts writes tool-origin part.Source after projectSourceText checks Origin == MessageOriginTool"},
 			},
 			Check: checkHostContentSourcesAreDeclared,
 		},
@@ -275,7 +275,7 @@ func checkPartSourceAssignment(
 		if recvHasNonHostOriginInFunc(pkg.Info, sel.X, stack, prov) {
 			continue
 		}
-		if r.Exempt(rel) {
+		if r.Exempt(enclosingFuncKey(rel, stack)) {
 			continue
 		}
 		_ = fset
@@ -566,6 +566,15 @@ func mustConst(r *invariants.Run, scope *types.Scope, name string) *types.Const 
 		r.Fatalf("pkg/api.%s is not a constant", name)
 	}
 	return c
+}
+
+func enclosingFuncKey(rel string, stack []ast.Node) string {
+	for i := len(stack) - 1; i >= 0; i-- {
+		if fn, ok := stack[i].(*ast.FuncDecl); ok {
+			return rel + ":" + invariants.FuncName(fn)
+		}
+	}
+	return rel
 }
 
 func relPath(r *invariants.Run, fset *token.FileSet, pos token.Pos) string {

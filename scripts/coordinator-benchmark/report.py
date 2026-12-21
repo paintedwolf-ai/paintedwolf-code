@@ -34,7 +34,6 @@ UTILITY_CALL_KINDS = frozenset({'complete', 'prepare', 'summarize', 'utility'})
 INCOMPLETE_SESSION_STATUSES = (
     vocab_catalog.session_active_statuses()
     | vocab_catalog.require_declared_members("SessionStatus", ("error",))
-    | frozenset({"blocked", "running", "awaiting_input", "awaiting_approval"})
 )
 
 MANIFEST = json.loads((pathlib.Path(__file__).parent / 'benchmark.json').read_text())
@@ -160,7 +159,7 @@ def evaluate_case(case, config, rows, capture, spec, source):
     route_ok, workers = route_check(case, config, rows)
     if not route_ok or case.get('capture_error'):
         return unmeasured(case['id'], 'Configuration or capture could not be verified.')
-    if case['status'] in INCOMPLETE_SESSION_STATUSES:
+    if case['status'] == 'blocked' or case['status'] in INCOMPLETE_SESSION_STATUSES:
         return unmeasured(case['id'], 'The application, provider, or harness did not complete this attempt.')
     from ledger import scripted_execution_errors
     if scripted_execution_errors(capture, case, spec):

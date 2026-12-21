@@ -209,10 +209,9 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 	pipe.EnableAnchor(AnchorToolPost)
 
 	t.Run("valid_routes_and_contradictory_flags_overwritten", func(t *testing.T) {
-		routes := AllPythonOutsideReadRoutes()
-		fixes := make(map[PythonOutsideReadRoute]string, len(routes))
-		seenFixes := make(map[string]PythonOutsideReadRoute, len(routes))
-		for _, route := range routes {
+		fixes := make(map[PythonOutsideReadRoute]string, len(pythonOutsideReadRoutes))
+		seenFixes := make(map[string]PythonOutsideReadRoute, len(pythonOutsideReadRoutes))
+		for _, route := range pythonOutsideReadRoutes {
 			if !route.Valid() {
 				t.Fatalf("declared route %q reported invalid", route)
 			}
