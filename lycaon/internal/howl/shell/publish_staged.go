@@ -78,20 +78,25 @@ type PreparedStagedPublish struct {
 	Summary           StagedChangeSummary
 	Write             Write
 	Empty             bool
-	checkpointOnce    sync.Once
+	releaseOnce       sync.Once
+	reviewRelease     func()
 	checkpointRelease func()
 }
 
-// Release discharges any retained destructive checkpoint reservation held by p.
-// It is idempotent and safe to call on a nil receiver.
+// Release discharges any retained review and destructive checkpoint
+// reservations held by p. It is idempotent and safe to call on a nil receiver.
 func (p *PreparedStagedPublish) Release() {
 	if p == nil {
 		return
 	}
-	p.checkpointOnce.Do(func() {
+	p.releaseOnce.Do(func() {
 		if p.checkpointRelease != nil {
 			p.checkpointRelease()
 			p.checkpointRelease = nil
+		}
+		if p.reviewRelease != nil {
+			p.reviewRelease()
+			p.reviewRelease = nil
 		}
 	})
 }
@@ -133,9 +138,11 @@ func InspectStagedSummary(ctx context.Context, req PublishStagedRequest) (Staged
 		if err != nil {
 			return err
 		}
-		if err := buildStagedReviewAndDigest(ctx, in, &summary, req, s.store.in.Budget); err != nil {
+		reviewRelease, err := buildStagedReviewAndDigest(ctx, in, &summary, req, s.store.in.Budget)
+		if err != nil {
 			return err
 		}
+		defer reviewRelease()
 		if len(summary.Created) == 0 && len(summary.Changed) == 0 && len(summary.Dropped) == 0 && !changes.SequenceChanged {
 			empty = true
 		}
@@ -189,9 +196,11 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		if err != nil {
 			return err
 		}
-		if err := buildStagedReviewAndDigest(ctx, in, &summary, req, s.store.in.Budget); err != nil {
+		reviewRelease, err := buildStagedReviewAndDigest(ctx, in, &summary, req, s.store.in.Budget)
+		if err != nil {
 			return err
 		}
+		prepared.reviewRelease = reviewRelease
 		prepared.Summary = summary
 
 		if err := callStepHook(ctx, req.BeforeStep, "preflight"); err != nil {
@@ -256,6 +265,9 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 	if err != nil {
 		prepared.Release()
 		return &prepared, err
+	}
+	if prepared.Empty {
+		prepared.Release()
 	}
 	return &prepared, nil
 }

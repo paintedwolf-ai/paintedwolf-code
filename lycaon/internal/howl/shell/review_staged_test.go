@@ -448,6 +448,135 @@ func TestStagedReviewRowIDIdentity(t *testing.T) {
 	}
 }
 
+// TestStagedReviewShadowedRowIDAndWithoutRowID verifies that a user column
+// named _rowid_ does not shadow the observable rowid identity copied at import
+// time, and that genuine WITHOUT ROWID tables produce a distinct digest from
+// fully shadowed rowid tables.
+func TestStagedReviewShadowedRowIDAndWithoutRowID(t *testing.T) {
+	t.Run("user_underscore_rowid_column", func(t *testing.T) {
+		seed := "CREATE TABLE shadowed(_rowid_ TEXT, body TEXT)"
+		h := newPublishHarness(t, seed)
+		stage, err := h.stager.Stage(t.Context(), h.operand)
+		testutil.FailErr(t, "stage", err)
+		defer func() { _ = stage.Close() }()
+		execStagedSQL(t, h, stage, "INSERT INTO shadowed(rowid, _rowid_, body) VALUES(1, 'user-col', 'same')")
+
+		req := shell.PublishStagedRequest{
+			Invocation: shell.Invocation{
+				Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "shadowed-rowid",
+				AdmitWrite: func(context.Context, shell.Write) error { return nil },
+			},
+			Stage: stage,
+		}
+		prep, err := shell.PreflightStaged(t.Context(), req)
+		testutil.FailErr(t, "preflight shadowed _rowid_", err)
+		defer prep.Release()
+
+		// Mutate only the hidden SQLite rowid while leaving user column _rowid_ and body unchanged.
+		execStagedSQL(t, h, stage, "UPDATE shadowed SET rowid=99 WHERE rowid=1")
+		if _, _, err := shell.CommitStaged(t.Context(), req, prep); err == nil || shell.Kind(err) != shell.ReviewDenied {
+			t.Fatalf("CommitStaged after hidden rowid change = %v (kind=%q), want ReviewDenied", err, shell.Kind(err))
+		}
+	})
+
+	t.Run("fully_shadowed_distinguished_from_without_rowid", func(t *testing.T) {
+		runDigest := func(ddl string) string {
+			h := newPublishHarness(t, ddl)
+			stage, err := h.stager.Stage(t.Context(), h.operand)
+			testutil.FailErr(t, "stage", err)
+			defer func() { _ = stage.Close() }()
+			execStagedSQL(t, h, stage, "INSERT INTO t VALUES('r','u','o','k1')")
+			req := shell.PublishStagedRequest{
+				Invocation: shell.Invocation{
+					Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "distinguish",
+					AdmitWrite: func(context.Context, shell.Write) error { return nil },
+				},
+				Stage: stage,
+			}
+			prep, err := shell.PreflightStaged(t.Context(), req)
+			testutil.FailErr(t, "preflight", err)
+			defer prep.Release()
+			return prep.Summary.Digest
+		}
+		dShadowed := runDigest("CREATE TABLE t(rowid TEXT, _rowid_ TEXT, oid TEXT, k TEXT PRIMARY KEY)")
+		dWithout := runDigest("CREATE TABLE t(rowid TEXT, _rowid_ TEXT, oid TEXT, k TEXT PRIMARY KEY) WITHOUT ROWID")
+		if dShadowed == dWithout {
+			t.Fatalf("fully shadowed rowid table and WITHOUT ROWID table collided on digest %q", dShadowed)
+		}
+	})
+}
+
+// TestStagedReviewRetainedAndPeakMemoryBudget verifies that retained sample
+// rows and serialized review bytes stay charged to the invocation budget until
+// Release/CommitStaged, wide values are bounded, constrained capacity fails
+// with BudgetExceeded, and every exit path discharges held memory to zero.
+func TestStagedReviewRetainedAndPeakMemoryBudget(t *testing.T) {
+	seed := "CREATE TABLE wide(id INTEGER PRIMARY KEY, payload TEXT)"
+	h := newPublishHarness(t, seed)
+	stage, err := h.stager.Stage(t.Context(), h.operand)
+	testutil.FailErr(t, "stage", err)
+	defer func() { _ = stage.Close() }()
+	wideVal := strings.Repeat("W", 12000)
+	for i := 1; i <= 15; i++ {
+		execStagedSQL(t, h, stage, fmt.Sprintf("INSERT INTO wide VALUES(%d, '%s')", i, wideVal))
+	}
+
+	// Generous budget: retained sample + serialized review stay held until Release.
+	okBudget := &cappedBudget{limit: (32 << 20) + (512 << 10)}
+	req := shell.PublishStagedRequest{
+		Invocation: shell.Invocation{
+			Args: []string{h.operand}, Broker: h.broker, Budget: okBudget, OperationID: "mem-ok",
+			AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		},
+		Stage: stage,
+	}
+	prep, err := shell.PreflightStaged(t.Context(), req)
+	testutil.FailErr(t, "preflight wide table", err)
+	if okBudget.held <= 0 {
+		prep.Release()
+		t.Fatalf("expected retained review memory held > 0 while prepared, got %d", okBudget.held)
+	}
+	if len(prep.Summary.Review.Sample) != 1 || !prep.Summary.Review.Sample[0].Truncated {
+		prep.Release()
+		t.Fatalf("expected truncated sample for wide rows, got %+v", prep.Summary.Review.Sample)
+	}
+	for _, row := range prep.Summary.Review.Sample[0].Rows {
+		if s, ok := row[1].(string); ok && len(s) > shell.ReviewSampleMaxCellBytes {
+			prep.Release()
+			t.Fatalf("sampled cell exceeded ReviewSampleMaxCellBytes: %d > %d", len(s), shell.ReviewSampleMaxCellBytes)
+		}
+	}
+	prep.Release()
+	if okBudget.held != 0 {
+		t.Fatalf("retained memory leaked after Release: held=%d", okBudget.held)
+	}
+
+	// Constrained budget fails with BudgetExceeded and releases all reservations.
+	tightBudget := &cappedBudget{limit: (32 << 20) + 16000}
+	tightReq := req
+	tightReq.Invocation.Budget = tightBudget
+	tightReq.Invocation.OperationID = "mem-tight"
+	if _, err := shell.PreflightStaged(t.Context(), tightReq); err == nil || shell.Kind(err) != shell.BudgetExceeded {
+		t.Fatalf("tight review preflight = %v (kind=%q), want BudgetExceeded", err, shell.Kind(err))
+	}
+	if tightBudget.held != 0 {
+		t.Fatalf("tight preflight leaked budget on error: held=%d", tightBudget.held)
+	}
+
+	// Denial exit also releases all retained memory.
+	denyBudget := &cappedBudget{limit: (32 << 20) + (512 << 10)}
+	denyReq := req
+	denyReq.Invocation.Budget = denyBudget
+	denyReq.Invocation.OperationID = "mem-deny"
+	denyReq.Invocation.AdmitWrite = func(context.Context, shell.Write) error { return errors.New("denied") }
+	if _, err := shell.PreflightStaged(t.Context(), denyReq); err == nil {
+		t.Fatal("expected denial error")
+	}
+	if denyBudget.held != 0 {
+		t.Fatalf("denied preflight leaked budget: held=%d", denyBudget.held)
+	}
+}
+
 // TestStagedReviewRealWriteGateFlow exercises the real workspace.Frame
 // WriteGate challenge/pending/grant/deny lifecycle and verifies screened
 // review details (sample, resulting rows, file effects) are carried onto the

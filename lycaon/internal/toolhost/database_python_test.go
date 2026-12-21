@@ -1,10 +1,10 @@
 package toolhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"go/build"
 	"os"
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -27,11 +28,13 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -517,12 +520,25 @@ func TestPythonDatabasesAdmitWrite(t *testing.T) {
 // TestDatabaseAuthorityMatrixParity runs the Cartesian authority matrix
 // (AskMode x SourceReadOnly x ProfileMutation x PythonWrites x {rw, ro, records})
 // by executing actual command-route writes (shell.Run) and actual guest-route
-// writes (shell.OpenStaged / Stage), asserting identical allow/refusal
-// decisions, typed refusals, explicit records.db presence, and zero staged
-// files on every read-only cell. ProtectedCopy reserves SD07's dimension for
-// joint verification.
+// TestDatabaseAuthorityMatrixParity exercises actual Python sqlite3 statements
+// and independently provisioned command sqlite3 statements across every
+// AskMode × SourceReadOnly × ProfileMutation × PythonWrites × {rw, ro, records}
+// cell using an independent expected-decision truth table, verifying permitted
+// committed effects, exact refusal classes, explicit records.db presence, and
+// absence of staged or committed effects on refusal.
+// ProtectedCopy is kept false here and reserved for joint SD07 verification;
+// independent request-table commits are coordinated with PW04.
 func TestDatabaseAuthorityMatrixParity(t *testing.T) {
+	image, err := portablepython.DiscoverImageDir()
+	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
+		t.Skip("staged portable Python image unavailable")
+	}
+	testutil.FailErr(t, "discover verified guest", err)
 	ctx := t.Context()
+	py, err := portablepython.NewService(ctx, portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "open guest", err)
+	defer func() { testutil.FailErr(t, "close guest", py.Close(ctx)) }()
+
 	reg := &databaseRegistry{workspace.Inventory{
 		Scope: workspace.Scope{Project: "p", Session: "s-matrix", Actor: "agent"},
 		Roots: []workspace.Root{
@@ -550,6 +566,11 @@ func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	reachCtx := toolreach.WithRequest(ctx, toolreach.Freeze(offered, plan).WithProgramTable(programs))
 
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "memory limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
+
 	workDir := t.TempDir()
 	roots := []pythondocuments.HostRootConfig{
 		{ID: "r-rw", Dir: workDir},
@@ -566,110 +587,218 @@ func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 		}
 	}
 
-	type matrixCell struct {
-		askMode       bool
-		srcRO         bool
-		profMut       bool
-		pyWrites      bool
-		protectedCopy bool // SD07 copy-state dimension for joint verification
-	}
-
+	cellID := 0
 	for _, askMode := range []bool{false, true} {
 		for _, srcRO := range []bool{false, true} {
 			for _, profMut := range []bool{false, true} {
 				for _, pyWrites := range []bool{false, true} {
-					cell := matrixCell{askMode: askMode, srcRO: srcRO, profMut: profMut, pyWrites: pyWrites}
+					cellID++
+					cell := authorityMatrixCell{
+						id:       cellID,
+						askMode:  askMode,
+						srcRO:    srcRO,
+						profMut:  profMut,
+						pyWrites: pyWrites,
+					}
 					name := fmt.Sprintf("ask=%t/srcRO=%t/profMut=%t/pyW=%t/copy=%t", cell.askMode, cell.srcRO, cell.profMut, cell.pyWrites, cell.protectedCopy)
 					t.Run(name, func(t *testing.T) {
-						tc := tools.ToolContext{}
-						tc.Identity.SessionID = "s-matrix"
-						tc.Identity.Agent = "prof-ro"
-						if cell.profMut {
-							tc.Identity.Agent = "prof-rw"
-						}
-						tc.Host.SessionScratchDir = workDir
-						tc.Host.Databases = frame
-						tc.Source.AskMode = cell.askMode
-						tc.Source.ReadOnly = cell.srcRO
-						tc.Source.ActiveRootID = "r-rw"
-						tc.Source.ProjectSourceBranch = sourcebranch.Trunk
-						tc.Source.Roots = []projectroot.RootRef{
-							{ID: "r-rw", Path: workDir, IsPrimary: true},
-							{ID: "r-ro", Path: workDir},
-						}
-
-						fn := pythonDatabases(reachCtx, boundary, tc, roots, "python", cell.pyWrites)
-						if fn == nil {
-							t.Fatal("expected pythonDatabases callback")
-						}
-						dbs, err := fn(reachCtx, "exec-"+name)
-						testutil.FailErr(t, "open databases", err)
-
-						// Explicitly verify records.db is present (not relying on missing key).
-						recOperand, hasRecords := dbs.Roots[workspace.RecordsName]
-						if !hasRecords || recOperand == "" {
-							t.Fatalf("records.db missing from pythonDatabases Roots: %+v", dbs.Roots)
-						}
-						if dbs.Writable[workspace.RecordsName] {
-							t.Fatal("records.db must never be writable")
-						}
-
-						cmdCanWrite := databaseWrites(reachCtx, boundary, tc)
-						wantRW := cmdCanWrite && cell.pyWrites && !rwEntry.ReadOnly()
-
-						// Exercise actual command route vs actual guest route on rw, ro, and records.
-						stager, isStager := dbs.Broker.(shell.Stager)
-						if !isStager {
-							t.Fatal("expected broker to implement shell.Stager")
-						}
-						for _, target := range []struct {
-							name    string
-							operand string
-							allow   bool
-						}{
-							{rwEntry.Name, dbs.Roots[rwEntry.Name], wantRW},
-							{roEntry.Name, dbs.Roots[roEntry.Name], false},
-							{workspace.RecordsName, recOperand, false},
-						} {
-							// Actual guest staging decision.
-							st, stageErr := stager.Stage(reachCtx, target.operand)
-							if target.allow {
-								testutil.FailErr(t, "guest stage writable "+target.name, stageErr)
-								testutil.FailErr(t, "close stage "+target.name, st.Close())
-							} else {
-								if stageErr == nil {
-									_ = st.Close()
-									t.Fatalf("guest stage unexpectedly succeeded for read-only target %s", target.name)
-								}
-								if !errors.Is(stageErr, shell.ErrReadOnlyRoot) && shell.Kind(stageErr) != shell.ReadOnly {
-									t.Fatalf("guest stage %s error = %v (kind=%q), want ReadOnly refusal", target.name, stageErr, shell.Kind(stageErr))
-								}
-							}
-
-							// Actual command-route write attempt when command route itself is read-only.
-							if !target.allow && (!cmdCanWrite || target.name != rwEntry.Name) {
-								_, cmdErr := shell.Run(reachCtx, shell.Invocation{
-									Args:        []string{target.operand, "CREATE TABLE matrix_probe(x INTEGER)"},
-									Broker:      dbs.Broker,
-									Budget:      dbs.Budget,
-									OperationID: "cmd-" + name + "-" + target.name,
-								})
-								if cmdErr == nil {
-									t.Fatalf("command write unexpectedly succeeded for read-only target %s", target.name)
-								}
-								if kind := shell.Kind(cmdErr); kind != shell.ReadOnly && kind != shell.Admission && kind != shell.Unsupported {
-									t.Fatalf("command write %s error = %v (kind=%q), want typed refusal", target.name, cmdErr, kind)
-								}
-							}
-						}
-
-						// Verify no staged images remain on disk after read-only refusals.
-						if entries, err := os.ReadDir(filepath.Join(private, "staged")); err == nil && len(entries) != 0 {
-							t.Fatalf("unexpected staged images remaining for %s: %d", name, len(entries))
-						}
+						verifyAuthorityMatrixCell(t, reachCtx, py, boundary, memory, frame, private, workDir, roots, rwEntry, roEntry, cell, name)
 					})
 				}
 			}
 		}
+	}
+}
+
+type authorityMatrixCell struct {
+	id            int
+	askMode       bool
+	srcRO         bool
+	profMut       bool
+	pyWrites      bool
+	protectedCopy bool // Reserved false here; joint SD07 verification covers protected-copy states.
+}
+
+func readCommittedProbeCount(
+	t *testing.T,
+	reachCtx context.Context,
+	tc tools.ToolContext,
+	boundary *sandbox.Boundary,
+	memory *toolcontract.ProgramMemory,
+	frame *workspace.Frame,
+	budget projectpaths.DatabaseBudget,
+	dbName, table string,
+	cellID int,
+) int {
+	t.Helper()
+	roBroker, err := databaseBroker(reachCtx, tc, boundary, nil, memory, frame, sourceparse.New(), budget, fmt.Sprintf("read-%d-%s", cellID, dbName), false)
+	testutil.FailErr(t, "open read broker", err)
+	operand := filepath.Join(frame.Namespace(), dbName)
+	var out bytes.Buffer
+	_, err = shell.Run(reachCtx, shell.Invocation{
+		Args:        []string{operand, fmt.Sprintf("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='%s'", table)},
+		Stdout:      &out,
+		Broker:      roBroker,
+		Budget:      budget,
+		OperationID: fmt.Sprintf("chk-tbl-%d-%s-%d", cellID, dbName, cellID),
+	})
+	if err != nil || strings.TrimSpace(out.String()) == "0" {
+		return 0
+	}
+	out.Reset()
+	_, err = shell.Run(reachCtx, shell.Invocation{
+		Args:        []string{operand, fmt.Sprintf("SELECT count(*) FROM %s WHERE cell=%d", table, cellID)},
+		Stdout:      &out,
+		Broker:      roBroker,
+		Budget:      budget,
+		OperationID: fmt.Sprintf("chk-row-%d-%s-%d", cellID, dbName, cellID),
+	})
+	testutil.FailErr(t, "query committed row count", err)
+	if strings.TrimSpace(out.String()) == "1" {
+		return 1
+	}
+	return 0
+}
+
+func verifyAuthorityMatrixCell(
+	t *testing.T,
+	reachCtx context.Context,
+	py *portablepython.Service,
+	boundary *sandbox.Boundary,
+	memory *toolcontract.ProgramMemory,
+	frame *workspace.Frame,
+	private, workDir string,
+	roots []pythondocuments.HostRootConfig,
+	rwEntry, roEntry workspace.Entry,
+	cell authorityMatrixCell,
+	name string,
+) {
+	t.Helper()
+	tc := tools.ToolContext{}
+	tc.Identity.SessionID = "s-matrix"
+	tc.Identity.Agent = "prof-ro"
+	if cell.profMut {
+		tc.Identity.Agent = "prof-rw"
+	}
+	tc.Host.SessionScratchDir = workDir
+	tc.Host.Databases = frame
+	tc.Source.AskMode = cell.askMode
+	tc.Source.ReadOnly = cell.srcRO
+	tc.Source.ActiveRootID = "r-rw"
+	tc.Source.ProjectSourceBranch = sourcebranch.Trunk
+	tc.Source.Roots = []projectroot.RootRef{
+		{ID: "r-rw", Path: workDir, IsPrimary: true},
+		{ID: "r-ro", Path: workDir},
+	}
+
+	// Independent expected truth table (never calling databaseWrites).
+	wantCmdRW := !cell.askMode && !cell.srcRO && cell.profMut
+	wantPyRW := wantCmdRW && cell.pyWrites
+
+	// 1. Independently provisioned command route via databaseOperation + databaseBroker.
+	paths := projectpaths.NewProgramPaths(tc, nil)
+	op := databaseOperation(boundary, nil, memory, paths)
+	budget := projectpaths.DatabaseBudget{Memory: memory}
+	targets := []struct {
+		name     string
+		wantCmd  bool
+		wantPy   bool
+		probeTag string
+	}{
+		{rwEntry.Name, wantCmdRW, wantPyRW, "rw"},
+		{roEntry.Name, false, false, "ro"},
+		{workspace.RecordsName, false, false, "rec"},
+	}
+
+	for _, target := range targets {
+		operand := filepath.Join(frame.Namespace(), target.name)
+		sqlStmt := fmt.Sprintf("CREATE TABLE IF NOT EXISTS cmd_probe(cell INTEGER); INSERT INTO cmd_probe VALUES(%d)", cell.id)
+		argv := commandprogram.StaticFields([]string{"sqlite3", operand, sqlStmt})
+		mode, ok := op.SelectMode(reachCtx, argv)
+		if !ok {
+			t.Fatalf("command SelectMode failed for %s", target.name)
+		}
+		cmdAllow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
+		cmdBroker, err := databaseBroker(reachCtx, tc, boundary, nil, memory, frame, sourceparse.New(), budget, fmt.Sprintf("cmd-%d-%s", cell.id, target.probeTag), cmdAllow)
+		testutil.FailErr(t, "provision command broker", err)
+		_, cmdErr := shell.Run(reachCtx, shell.Invocation{
+			Args:        []string{operand, sqlStmt},
+			Broker:      cmdBroker,
+			Budget:      budget,
+			OperationID: fmt.Sprintf("cmd-run-%d-%s", cell.id, target.probeTag),
+		})
+		if target.wantCmd {
+			testutil.FailErr(t, "permitted command write "+target.name, cmdErr)
+			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "cmd_probe", cell.id); got != 1 {
+				t.Fatalf("permitted command write did not commit row for %s", target.name)
+			}
+		} else {
+			if cmdErr == nil {
+				t.Fatalf("command write unexpectedly succeeded for read-only target %s", target.name)
+			}
+			if kind := shell.Kind(cmdErr); kind != shell.ReadOnly && kind != shell.Admission && kind != shell.Unsupported {
+				t.Fatalf("command write %s error = %v (kind=%q), want typed refusal", target.name, cmdErr, kind)
+			}
+			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "cmd_probe", cell.id); got != 0 {
+				t.Fatalf("refused command write left committed row for %s", target.name)
+			}
+		}
+	}
+
+	// 2. Actual Python sqlite3 execution via portablepython.Service.
+	dbFn := pythonDatabases(reachCtx, boundary, tc, roots, "python", cell.pyWrites)
+	if dbFn == nil {
+		t.Fatal("expected pythonDatabases callback")
+	}
+	dbs, err := dbFn(reachCtx, "inspect-"+name)
+	testutil.FailErr(t, "inspect pythonDatabases", err)
+	if recOp, hasRec := dbs.Roots[workspace.RecordsName]; !hasRec || recOp == "" || dbs.Writable[workspace.RecordsName] {
+		t.Fatalf("records.db must be present and read-only in pythonDatabases: roots=%+v writable=%+v", dbs.Roots, dbs.Writable)
+	}
+
+	for _, target := range targets {
+		code := fmt.Sprintf(`import os, sqlite3
+from pathlib import Path
+p = Path(os.environ["db"]) / %q
+with sqlite3.connect(p) as db:
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS py_probe(cell INTEGER)")
+        db.execute("INSERT INTO py_probe VALUES(?)", (%d,))
+        db.commit()
+    except sqlite3.Error:
+        pass
+`, target.name, cell.id)
+		resp, err := py.ExecuteTool(reachCtx, portablepython.ToolRequest{
+			ExecutionID: fmt.Sprintf("py-%d-%s", cell.id, target.probeTag),
+			CallID:      fmt.Sprintf("py-%d-%s", cell.id, target.probeTag),
+			SessionID:   "s-matrix",
+			Actor:       tc.Identity.Agent,
+			Roots:       roots,
+			Databases:   dbFn,
+			RawArgs:     map[string]any{"code": code},
+		})
+		testutil.FailErr(t, "execute python "+target.name, err)
+		if target.wantPy {
+			if !resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
+				t.Fatalf("permitted python write %s got clean=%t db=%+v", target.name, resp.CleanCompletion, resp.Databases)
+			}
+			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "py_probe", cell.id); got != 1 {
+				t.Fatalf("permitted python write did not commit row for %s", target.name)
+			}
+		} else {
+			if resp.Workspace == nil || resp.Workspace.Refused == 0 {
+				t.Fatalf("expected host refusal count > 0 for %s, got workspace=%+v", target.name, resp.Workspace)
+			}
+			if resp.Databases != nil && resp.Databases.Outcome == portablepython.DatabasePublished {
+				t.Fatalf("refused python write reported published for %s: %+v", target.name, resp.Databases)
+			}
+			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "py_probe", cell.id); got != 0 {
+				t.Fatalf("refused python write left committed row for %s", target.name)
+			}
+		}
+	}
+
+	if entries, err := os.ReadDir(filepath.Join(private, "staged")); err == nil && len(entries) != 0 {
+		t.Fatalf("unexpected staged images remaining for %s: %d", name, len(entries))
 	}
 }

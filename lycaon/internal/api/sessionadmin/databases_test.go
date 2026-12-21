@@ -1,10 +1,10 @@
 package sessionadmin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +14,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -113,4 +117,179 @@ type reviewRegistry struct{ scope workspace.Scope }
 
 func (r reviewRegistry) WithInventory(_ context.Context, fn func(workspace.Inventory) error) error {
 	return fn(workspace.Inventory{Scope: r.scope, Roots: []workspace.Root{{ID: "one", Label: "Root", Visible: true, Authority: "scope"}}})
+}
+
+func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
+	ctx := t.Context()
+	deps := apitestdeps.Deps{}
+	apitestdeps.Fill(t, &deps)
+	p, err := deps.Projects.Create(ctx, project.CreateParams{
+		Roots: []project.AttachRootParams{{Path: t.TempDir()}, {Path: t.TempDir()}},
+	})
+	testutil.FailErr(t, "create multi-root project", err)
+	sess, err := deps.Store.Sessions.CreateWithStatus(ctx, wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID, wire.SessionStatusIdle)
+	testutil.FailErr(t, "create session", err)
+
+	s := Lifecycle{SessionStore: deps.Store.Sessions, Sessions: deps.Sessions, responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}}
+	router := chi.NewRouter()
+	router.Get("/v1/sessions/{id}/databases", s.HandleListSessionDatabases)
+	router.Post("/v1/sessions/{id}/databases/review", s.HandleReviewSessionDatabase)
+
+	profile, err := deps.Sessions.Profiles.PromptToolProfile(ctx, sess)
+	testutil.FailErr(t, "resolve profile", err)
+	sessCtx := sandbox.WithSessionID(ctx, sess.ID)
+	frame := deps.Sessions.Workspace.DatabaseFrame(sessCtx, sess, profile)
+	if frame == nil || len(frame.Entries()) < 2 {
+		t.Fatalf("expected live multi-root database frame, got %v", frame)
+	}
+	entry, peer := frame.Entries()[0], frame.Entries()[1]
+
+	const rawSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
+	const reviewDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	budget, err := databaseBudget()
+	testutil.FailErr(t, "database budget", err)
+	in, err := frame.ReviewOperand(entry, budget, false)
+	testutil.FailErr(t, "review operand", err)
+	meta, err := shell.Inspect(sessCtx, in)
+	testutil.FailErr(t, "inspect primary", err)
+	peerIn, err := frame.ReviewOperand(peer, budget, false)
+	testutil.FailErr(t, "peer review operand", err)
+	peerMeta, err := shell.Inspect(sessCtx, peerIn)
+	testutil.FailErr(t, "inspect peer", err)
+
+	stagedWrite := shell.Write{
+		RootID:        entry.Key,
+		Digest:        reviewDigest,
+		Generation:    meta.Generation,
+		Objects:       []string{"docs"},
+		PriorRows:     map[string]int64{"docs": 2},
+		ResultingRows: map[string]int64{"docs": 1},
+		Effects:       map[string]string{"docs": "update"},
+		Destructive:   true,
+		Peers:         map[string]int64{peer.Key: peerMeta.Generation},
+		Review: &shell.StagedReviewRecord{
+			RootID:          entry.Key,
+			BaseGeneration:  meta.Generation,
+			InvocationBases: map[string]int64{entry.Key: meta.Generation, peer.Key: peerMeta.Generation},
+			Objects:         []string{"docs"},
+			Effects:         map[string]string{"docs": "update"},
+			PriorRows:       map[string]int64{"docs": 2},
+			ResultingRows:   map[string]int64{"docs": 1},
+			Destructive:     true,
+			Digest:          reviewDigest,
+			ScreenedCount:   2,
+			Sample: []shell.ReviewSampleTable{{
+				Table:       "docs",
+				Columns:     []string{"id", "body"},
+				Rows:        [][]any{{int64(1), "[REDACTED]"}},
+				TotalRows:   1,
+				SampledRows: 1,
+			}},
+			FileEffects: []shell.ReviewFileEffect{{
+				Op: "write", RootID: entry.RootID(), Path: "out.txt", Bytes: 12, Screened: true,
+			}},
+		},
+	}
+
+	admitErr := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite)
+	if !errors.Is(admitErr, shell.ErrReviewPending) {
+		t.Fatalf("first destructive admit = %v, want ErrReviewPending", admitErr)
+	}
+
+	// Unauthorized recipient cannot list or act on the review.
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		url := "/v1/sessions/" + sess.ID + "/databases"
+		body := ""
+		if method == http.MethodPost {
+			url += "/review"
+			body = `{"root_id":"` + entry.RootID() + `","proposal_id":"` + reviewDigest + `","digest":"` + reviewDigest + `","action":"authorize"}`
+		}
+		req := httptest.NewRequest(method, url, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req.WithContext(people.WithCaller(ctx, people.Person{ID: "unauthorized-user", Role: "owner"})))
+		assertSessionRefusal(t, rec, wire.ApiErrorCodeSessionNotFound)
+		if strings.Contains(rec.Body.String(), "out.txt") || strings.Contains(rec.Body.String(), reviewDigest) || strings.Contains(rec.Body.String(), rawSecret) {
+			t.Fatalf("unauthorized %s leaked review data: %s", method, rec.Body.String())
+		}
+	}
+
+	listAsOwner := func() wire.DatabasePlan {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/v1/sessions/"+sess.ID+"/databases", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req.WithContext(people.WithCaller(ctx, people.Person{ID: sess.OwnerPersonID, Role: "owner"})))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("owner list status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), rawSecret) {
+			t.Fatalf("owner list leaked raw secret: %s", rec.Body.String())
+		}
+		var out wire.SessionDatabases
+		testutil.FailErr(t, "decode owner list", json.Unmarshal(rec.Body.Bytes(), &out))
+		for _, db := range out.Entries {
+			if db.RootID == entry.RootID() && len(db.Plans) > 0 {
+				return db.Plans[0]
+			}
+		}
+		return wire.DatabasePlan{}
+	}
+
+	reviewAsOwner := func(proposalID, digest, action string) wire.DatabaseReviewResult {
+		t.Helper()
+		payload, err := json.Marshal(wire.DatabaseReviewRequest{
+			RootID: entry.RootID(), ProposalID: proposalID, Digest: digest, Action: action,
+		})
+		testutil.FailErr(t, "marshal review request", err)
+		req := httptest.NewRequest(http.MethodPost, "/v1/sessions/"+sess.ID+"/databases/review", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req.WithContext(people.WithCaller(ctx, people.Person{ID: sess.OwnerPersonID, Role: "owner"})))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("owner review %s status=%d body=%s", action, rec.Code, rec.Body.String())
+		}
+		var out wire.DatabaseReviewResult
+		testutil.FailErr(t, "decode review result", json.Unmarshal(rec.Body.Bytes(), &out))
+		return out
+	}
+
+	plan := listAsOwner()
+	if plan.ProposalID == "" || plan.State != "approval" || plan.Files != 1 {
+		t.Fatalf("unexpected pending plan: %+v", plan)
+	}
+	if len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 2 || plan.Impacts[0].ResultingRows != 1 {
+		t.Fatalf("expected existing=2 resulting=1 impact, got %+v", plan.Impacts)
+	}
+	if plan.Review.Digest != reviewDigest || plan.Review.ScreenedCount != 2 || len(plan.Review.Sample) != 1 || len(plan.Review.FileEffects) != 1 || len(plan.Review.InvocationBases) != 2 {
+		t.Fatalf("owner review missing screened details/files/root bindings: %+v", plan.Review)
+	}
+
+	// Decline removes the pending challenge; retrying posts a fresh pending challenge.
+	declined := reviewAsOwner(plan.ProposalID, plan.Digest, "decline")
+	if declined.Plan.State != "Declined" || declined.Plan.Review.Digest != reviewDigest {
+		t.Fatalf("unexpected declined result: %+v", declined)
+	}
+	if afterDecline := listAsOwner(); afterDecline.ProposalID != "" {
+		t.Fatalf("expected no pending plans after decline, got %+v", afterDecline)
+	}
+	if err := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
+		t.Fatalf("retry after decline = %v, want ErrReviewPending", err)
+	}
+
+	// Authorize grants one matching retry and preserves the review on response.
+	plan2 := listAsOwner()
+	granted := reviewAsOwner(plan2.ProposalID, plan2.Digest, "authorize")
+	if granted.Plan.State != "Authorized one matching retry" || granted.Plan.Review.Digest != reviewDigest || len(granted.Plan.Review.FileEffects) != 1 {
+		t.Fatalf("unexpected authorized result: %+v", granted)
+	}
+	testutil.FailErr(t, "authorized matching retry", frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite))
+	if err := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
+		t.Fatalf("second retry after single-use grant = %v, want ErrReviewPending", err)
+	}
+
+	// Non-destructive write is unnecessary and posts no challenge.
+	nonDestructive := stagedWrite
+	nonDestructive.Destructive = false
+	nonDestructive.Digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	testutil.FailErr(t, "non-destructive write unnecessary", frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, nonDestructive))
 }

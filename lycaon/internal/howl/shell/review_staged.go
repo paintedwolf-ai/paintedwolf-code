@@ -21,9 +21,14 @@ import (
 )
 
 // ReviewSampleLimit caps the number of rows per table shown in a staged review
-// record. The approval digest always covers every normalized effect, never the
-// capped sample.
-const ReviewSampleLimit = 10
+// record. ReviewSampleMaxBytes and ReviewSampleMaxCellBytes bound retained
+// sample memory across wide values and tables. The approval digest always
+// covers every normalized effect, never the capped sample.
+const (
+	ReviewSampleLimit        = 10
+	ReviewSampleMaxCellBytes = 4096
+	ReviewSampleMaxBytes     = 64 << 10
+)
 
 // ErrReviewPending is wrapped by WriteGate when a destructive write challenge
 // has been posted and is awaiting human review rather than explicitly denied.
@@ -191,6 +196,69 @@ func estimateValueBytes(v any) int64 {
 	}
 }
 
+func boundSampleDisplay(v any) (any, bool) {
+	s, ok := v.(string)
+	if !ok || len(s) <= ReviewSampleMaxCellBytes {
+		return v, false
+	}
+	const suffix = "...[truncated]"
+	cut := ReviewSampleMaxCellBytes - len(suffix)
+	if cut < 0 {
+		cut = 0
+	}
+	return s[:cut] + suffix, true
+}
+
+type budgetHold struct {
+	budget   relation.Budget
+	rootID   string
+	releases []func()
+}
+
+func (b *budgetHold) reserve(ctx context.Context, bytes int64) error {
+	if b == nil || b.budget == nil || bytes <= 0 {
+		return nil
+	}
+	rel, err := b.budget.Reserve(ctx, b.rootID, bytes)
+	if err != nil {
+		return fail(BudgetExceeded, "staged review memory limit exceeded")
+	}
+	if rel != nil {
+		b.releases = append(b.releases, rel)
+	}
+	return nil
+}
+
+func (b *budgetHold) releaseAll() {
+	if b == nil {
+		return
+	}
+	for i := len(b.releases) - 1; i >= 0; i-- {
+		b.releases[i]()
+	}
+	b.releases = nil
+}
+
+// observableRowIDAlias mirrors image.go's storedColumns alias selection so the
+// staged review digest binds the exact observable rowid identity copied at
+// import time, distinguishing genuine WITHOUT ROWID tables from tables whose
+// rowid aliases are all shadowed by user columns.
+func observableRowIDAlias(ti tableInfo) (alias string, shadowed bool) {
+	if ti.WithoutRowID {
+		return "", false
+	}
+	used := make(map[string]bool, len(ti.Columns))
+	for _, col := range ti.Columns {
+		used[admit.Fold(col.Name)] = true
+	}
+	for _, id := range []string{"rowid", "_rowid_", "oid"} {
+		if !used[id] {
+			return id, false
+		}
+	}
+	return "", true
+}
+
 type digestSchemaEntry struct {
 	Type      string `json:"type"`
 	Name      string `json:"name"`
@@ -230,7 +298,15 @@ func buildStagedReviewAndDigest(
 	summary *StagedChangeSummary,
 	req PublishStagedRequest,
 	budget relation.Budget,
-) error {
+) (func(), error) {
+	hold := &budgetHold{budget: budget, rootID: summary.RootID}
+	committed := false
+	defer func() {
+		if !committed {
+			hold.releaseAll()
+		}
+	}()
+
 	key := effectiveScreenKey(req.ScreenKey)
 	screen := req.Screen
 	screenedTotal := 0
@@ -268,19 +344,20 @@ func buildStagedReviewAndDigest(
 		Sequences:         collectDigestSequences(in),
 	}
 	if err := writeHashJSON(h, "header", header); err != nil {
-		return err
+		return nil, err
 	}
 
-	samples, rowScreened, err := streamDigestRowsAndSamples(ctx, in, h, screen, key, budget, summary.RootID)
+	remainingSampleBytes := int64(ReviewSampleMaxBytes)
+	samples, rowScreened, err := streamDigestRowsAndSamples(ctx, in, h, screen, key, budget, hold, &remainingSampleBytes, summary.RootID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	screenedTotal += rowScreened
 
 	fileDigests, reviewFiles, fileScreened := collectDigestFiles(req.FileEffects, screen, key)
 	screenedTotal += fileScreened
 	if err := writeHashJSON(h, "files", fileDigests); err != nil {
-		return err
+		return nil, err
 	}
 
 	digest := hex.EncodeToString(h.Sum(nil))
@@ -310,7 +387,15 @@ func buildStagedReviewAndDigest(
 		FileEffects:     reviewFiles,
 		ScreenedCount:   screenedTotal,
 	}
-	return nil
+	serialized, err := json.Marshal(summary.Review)
+	if err != nil {
+		return nil, err
+	}
+	if err := hold.reserve(ctx, int64(len(serialized))); err != nil {
+		return nil, err
+	}
+	committed = true
+	return hold.releaseAll, nil
 }
 
 func collectDigestSchema(in *stagedInspect) []digestSchemaEntry {
@@ -358,6 +443,8 @@ func streamDigestRowsAndSamples(
 	screen func(string) (string, int),
 	key []byte,
 	budget relation.Budget,
+	hold *budgetHold,
+	remainingSampleBytes *int64,
 	rootID string,
 ) ([]ReviewSampleTable, int, error) {
 	var samples []ReviewSampleTable
@@ -371,7 +458,7 @@ func streamDigestRowsAndSamples(
 		if IsExcludedRequestTable(ti.Name) {
 			continue
 		}
-		sample, screened, err := streamTableDigest(ctx, in.staged, ti, h, screen, key, budget, rootID)
+		sample, screened, err := streamTableDigest(ctx, in.staged, ti, h, screen, key, budget, hold, remainingSampleBytes, rootID)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -379,6 +466,40 @@ func streamDigestRowsAndSamples(
 		samples = append(samples, sample)
 	}
 	return samples, totalScreened, nil
+}
+
+func tableDigestQuery(ti tableInfo, selectExprs []string) (rowIDMode, rowIDAlias, query string) {
+	rowIDAlias, rowIDShadowed := observableRowIDAlias(ti)
+	rowIDMode = "rowid"
+	switch {
+	case ti.WithoutRowID:
+		rowIDMode = "without_rowid"
+	case rowIDShadowed:
+		rowIDMode = "shadowed"
+	}
+
+	var orderBy string
+	switch {
+	case rowIDAlias != "":
+		orderBy = rowIDAlias
+	case len(ti.PKColumns) > 0:
+		pks := slices.Clone(ti.PKColumns)
+		slices.SortFunc(pks, func(a, b columnInfo) int { return a.PK - b.PK })
+		parts := make([]string, len(pks))
+		for i, pk := range pks {
+			parts[i] = quote(pk.Name)
+		}
+		orderBy = strings.Join(parts, ",")
+	default:
+		orderBy = strings.Join(selectExprs, ",")
+	}
+	selectList := strings.Join(selectExprs, ",")
+	if rowIDAlias != "" {
+		selectList = "+" + rowIDAlias + "," + selectList
+	}
+	// #nosec G202 -- quote escapes verified table and column names; rowIDAlias is a fixed SQLite alias.
+	query = "SELECT " + selectList + " FROM main." + quote(ti.Name) + " ORDER BY " + orderBy
+	return rowIDMode, rowIDAlias, query
 }
 
 func streamTableDigest(
@@ -389,6 +510,8 @@ func streamTableDigest(
 	screen func(string) (string, int),
 	key []byte,
 	budget relation.Budget,
+	hold *budgetHold,
+	remainingSampleBytes *int64,
 	rootID string,
 ) (ReviewSampleTable, int, error) {
 	var colNames, selectExprs []string
@@ -404,31 +527,17 @@ func streamTableDigest(
 		return sample, 0, nil
 	}
 
-	includeRowID := !ti.WithoutRowID
-	orderBy := "_rowid_"
-	if ti.WithoutRowID && len(ti.PKColumns) > 0 {
-		pks := slices.Clone(ti.PKColumns)
-		slices.SortFunc(pks, func(a, b columnInfo) int { return a.PK - b.PK })
-		parts := make([]string, len(pks))
-		for i, pk := range pks {
-			parts[i] = quote(pk.Name)
-		}
-		orderBy = strings.Join(parts, ",")
-	}
-	selectList := strings.Join(selectExprs, ",")
-	if includeRowID {
-		selectList = "_rowid_," + selectList
-	}
+	rowIDMode, rowIDAlias, q := tableDigestQuery(ti, selectExprs)
+	includeRowID := rowIDAlias != ""
 	if err := writeHashJSON(h, "table", struct {
-		Name    string   `json:"name"`
-		RowID   bool     `json:"rowid"`
-		Columns []string `json:"columns"`
-	}{ti.Name, includeRowID, colNames}); err != nil {
+		Name       string   `json:"name"`
+		RowIDMode  string   `json:"rowid_mode"`
+		RowIDAlias string   `json:"rowid_alias,omitempty"`
+		Columns    []string `json:"columns"`
+	}{ti.Name, rowIDMode, rowIDAlias, colNames}); err != nil {
 		return sample, 0, err
 	}
 
-	// #nosec G202 -- quote escapes verified table and column names.
-	q := "SELECT " + selectList + " FROM main." + quote(ti.Name) + " ORDER BY " + orderBy
 	rows, err := c.QueryContext(ctx, q)
 	if err != nil {
 		return sample, 0, err
@@ -448,6 +557,7 @@ func streamTableDigest(
 
 	var rowCount int64
 	totalScreened := 0
+	sampleExhausted := false
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			return sample, 0, err
@@ -456,9 +566,9 @@ func streamTableDigest(
 		for _, v := range vals {
 			rowBytes += estimateValueBytes(v)
 		}
-		var release func()
+		var releaseRow func()
 		if budget != nil {
-			release, err = budget.Reserve(ctx, rootID, rowBytes)
+			releaseRow, err = budget.Reserve(ctx, rootID, rowBytes)
 			if err != nil {
 				return sample, 0, fail(BudgetExceeded, "staged review memory limit exceeded")
 			}
@@ -471,26 +581,50 @@ func streamTableDigest(
 			offset = 1
 		}
 		var displayRow []any
-		if rowCount < ReviewSampleLimit {
+		var displayBytes int64
+		if rowCount < ReviewSampleLimit && !sampleExhausted {
 			displayRow = make([]any, len(colNames))
+			displayBytes = 64
 		}
 		for j := range colNames {
 			disp, atom, n := screenCellValue(vals[offset+j], screen, key)
 			atoms[j] = atom
 			totalScreened += n
 			if displayRow != nil {
-				displayRow[j] = disp
+				bounded, cellTrunc := boundSampleDisplay(disp)
+				if cellTrunc {
+					sample.Truncated = true
+				}
+				displayRow[j] = bounded
+				displayBytes += estimateValueBytes(bounded)
 			}
 		}
-		err = writeHashJSON(h, "row", struct {
+		hashErr := writeHashJSON(h, "row", struct {
 			RowID any          `json:"rowid,omitempty"`
 			Cells []digestAtom `json:"cells"`
 		}{rowID, atoms})
-		if release != nil {
-			release()
+
+		var retainErr error
+		if hashErr == nil && displayRow != nil {
+			if remainingSampleBytes != nil && displayBytes > *remainingSampleBytes {
+				sampleExhausted = true
+				sample.Truncated = true
+				displayRow = nil
+			} else {
+				retainErr = hold.reserve(ctx, displayBytes)
+				if retainErr == nil && remainingSampleBytes != nil {
+					*remainingSampleBytes -= displayBytes
+				}
+			}
 		}
-		if err != nil {
-			return sample, 0, err
+		if releaseRow != nil {
+			releaseRow()
+		}
+		if hashErr != nil {
+			return sample, 0, hashErr
+		}
+		if retainErr != nil {
+			return sample, 0, retainErr
 		}
 		if displayRow != nil {
 			sample.Rows = append(sample.Rows, displayRow)
@@ -502,7 +636,9 @@ func streamTableDigest(
 	}
 	sample.TotalRows = rowCount
 	sample.SampledRows = len(sample.Rows)
-	sample.Truncated = rowCount > ReviewSampleLimit
+	if rowCount > int64(len(sample.Rows)) {
+		sample.Truncated = true
+	}
 	return sample, totalScreened, nil
 }
 
