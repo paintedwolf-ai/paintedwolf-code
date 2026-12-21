@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -58,7 +57,11 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 			return false, nil
 		}
 	}
-	if strings.HasPrefix(run.RunKey, "change:") {
+	trigger, err := runTriggerOf(run.RunKey)
+	if err != nil {
+		return false, err
+	}
+	if trigger == RunTriggerChange {
 		var last string
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(last_started_at,'') FROM standing_watch_settings WHERE watch_id=?`, sw.WatchID).Scan(&last); err != nil {
 			return false, err

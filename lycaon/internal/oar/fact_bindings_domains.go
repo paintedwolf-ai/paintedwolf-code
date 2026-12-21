@@ -161,7 +161,7 @@ func invocationDomainBindings() []domainFactBinding {
 				}
 			}),
 		bindScalar(KeyReceivingToolSummarize, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.Tool == "summarize" }),
+			func(gc *GuardContext) bool { return gc.Invocation.Tool == toolcontract.ToolSummarize }),
 		bindScalar(KeyNativeOperation, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Invocation.NativeOperation }),
 		bindScalar(KeyOperation, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
