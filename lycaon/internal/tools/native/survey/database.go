@@ -45,6 +45,7 @@ type DatabaseView struct {
 	rootPinned         bool
 	beforeRootAcquire  func()
 	beforeNegativeStep func(step int, part string)
+	onScanAttempt      func(attempt int, phase string)
 	history            *historyView
 	index              []graph.File
 	indexErr           error
@@ -109,9 +110,18 @@ func (v *DatabaseView) FilesAt(ctx context.Context, name string) ([]graph.File, 
 func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File, error) {
 	initialScan := v.files == nil
 	for attempt := range 2 {
+		if v.onScanAttempt != nil {
+			v.onScanAttempt(attempt, "start")
+		}
 		files, retry, err := v.scanOnce(ctx, selected, initialScan && attempt == 0)
 		if !retry {
+			if err == nil && v.onScanAttempt != nil {
+				v.onScanAttempt(attempt, "commit")
+			}
 			return files, err
+		}
+		if v.onScanAttempt != nil {
+			v.onScanAttempt(attempt, "discard")
 		}
 		v.resetScan()
 	}

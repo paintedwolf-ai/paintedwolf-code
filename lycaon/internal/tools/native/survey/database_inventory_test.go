@@ -19,6 +19,82 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
+type scanAttemptRecord struct {
+	attempt     int
+	disk        []string
+	editorStart int
+	editor      []string
+	openDisk    int
+	discarded   bool
+	committed   bool
+}
+
+type scanAttemptTracker struct {
+	docs     *databaseDrafts
+	attempts []*scanAttemptRecord
+	active   *scanAttemptRecord
+}
+
+func attachScanTracker(v *DatabaseView, docs *databaseDrafts, onCapture func(attempt int, path string)) *scanAttemptTracker {
+	tr := &scanAttemptTracker{docs: docs}
+	baseCapture := v.Capture
+	v.onScanAttempt = func(attempt int, phase string) {
+		switch phase {
+		case "start":
+			rec := &scanAttemptRecord{attempt: attempt, editorStart: len(docs.opened)}
+			tr.attempts = append(tr.attempts, rec)
+			tr.active = rec
+		case "discard":
+			if tr.active != nil {
+				tr.active.editor = append([]string(nil), docs.opened[tr.active.editorStart:]...)
+				tr.active.discarded = true
+			}
+			tr.active = nil
+		case "commit":
+			if tr.active != nil {
+				tr.active.editor = append([]string(nil), docs.opened[tr.active.editorStart:]...)
+				tr.active.committed = true
+			}
+			tr.active = nil
+		}
+	}
+	v.Capture = func(ctx context.Context, path string) (string, func(), error) {
+		rec := tr.active
+		if rec != nil {
+			rec.disk = append(rec.disk, filepath.Base(path))
+		}
+		text, closeFn, err := baseCapture(ctx, path)
+		if err != nil {
+			return "", nil, err
+		}
+		if rec != nil {
+			rec.openDisk++
+			var once sync.Once
+			origClose := closeFn
+			closeFn = func() {
+				once.Do(func() {
+					rec.openDisk--
+					if origClose != nil {
+						origClose()
+					}
+				})
+			}
+			if onCapture != nil {
+				onCapture(rec.attempt, path)
+			}
+		}
+		return text, closeFn, nil
+	}
+	return tr
+}
+
+func (tr *scanAttemptTracker) finalizeUncommitted() {
+	if tr.active != nil {
+		tr.active.editor = append([]string(nil), tr.docs.opened[tr.active.editorStart:]...)
+		tr.active = nil
+	}
+}
+
 func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 	for _, state := range []string{"unwatched", "outdated", "indexed"} {
 		t.Run(state, func(t *testing.T) {
@@ -43,6 +119,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: name != "pkg/dirty.py" && name != "pkg/.secret.py"}
 			}
 			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
 			catalog := sourcecatalog.New()
 			v.Catalog = catalog
 			roots := []sourcecatalog.Root{{ID: v.Root.ID, Path: root}}
@@ -64,12 +141,6 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				}
 				return path != "pkg/off.py"
 			}
-			var disk []string
-			capture := v.Capture
-			v.Capture = func(ctx context.Context, path string) (string, func(), error) {
-				disk = append(disk, filepath.Base(path))
-				return capture(ctx, path)
-			}
 			v.ensureScope()
 			v.catalogProven = repochange.Coverage(root).Complete
 			indexed, found := false, false
@@ -88,16 +159,25 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			// A selected path can arrive without an earlier full walk.
 			// Excluded parents must prevent both editor opens and disk
 			// captures, even when the filename itself passes the filter.
+			var excludedDisk []string
+			baseCapture := v.Capture
+			excludedCapture := func(ctx context.Context, path string) (string, func(), error) {
+				excludedDisk = append(excludedDisk, filepath.Base(path))
+				return baseCapture(ctx, path)
+			}
 			for _, denied := range []string{"pkg/private/hidden.py", "pkg/private/new.py", "ignored/new.py", "pkg/local-new.py", "pkg/.secret.py", "pkg/off.py"} {
 				probe, _, _ := scopedSource(t, root, tc)
-				probe.Scope.Filter, probe.Catalog, probe.Capture = v.Scope.Filter, catalog, v.Capture
+				probe.Scope.Filter, probe.Catalog, probe.Capture = v.Scope.Filter, catalog, excludedCapture
 				selected, err := probe.FilesAt(ctx, denied)
+				probe.Close()
 				testutil.FailErr(t, "check excluded selection", err)
-				if len(selected) != 0 || len(disk) != 0 || len(docs.opened) != 0 {
-					t.Fatalf("excluded selection %s reached a source owner: files=%v disk=%v editor=%v", denied, selected, disk, docs.opened)
+				if len(selected) != 0 || len(excludedDisk) != 0 || len(docs.opened) != 0 {
+					t.Fatalf("excluded selection %s reached a source owner: files=%v disk=%v editor=%v", denied, selected, excludedDisk, docs.opened)
 				}
 			}
-			for range 2 {
+			tr := attachScanTracker(v, docs, nil)
+			var attemptsAfterPin, editorAfterPin int
+			for iter := range 2 {
 				files, err := v.Files(ctx)
 				testutil.FailErr(t, "authorized inventory", err)
 				var paths []string
@@ -114,13 +194,192 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 					}
 				}
 				slices.Sort(paths)
-				slices.Sort(docs.opened)
-				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, []string{"current.py"}) {
-					t.Fatalf("paths=%v editor=%v disk=%v", paths, docs.opened, disk)
+				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) {
+					t.Fatalf("paths=%v", paths)
+				}
+				if iter == 0 {
+					if len(tr.attempts) == 0 || len(tr.attempts) > 2 {
+						t.Fatalf("attempts=%d, want 1 or 2 bounded attempts", len(tr.attempts))
+					}
+					committed := 0
+					for _, rec := range tr.attempts {
+						ed := slices.Clone(rec.editor)
+						slices.Sort(ed)
+						if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+							t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
+						}
+						if rec.discarded {
+							if rec.openDisk != 0 {
+								t.Fatalf("discarded attempt %d leaked %d open disk captures", rec.attempt, rec.openDisk)
+							}
+						} else if rec.committed {
+							committed++
+							if rec.openDisk != 1 {
+								t.Fatalf("committed attempt %d openDisk=%d, want 1", rec.attempt, rec.openDisk)
+							}
+						}
+					}
+					if committed != 1 {
+						t.Fatalf("committed=%d, want 1", committed)
+					}
+					attemptsAfterPin = len(tr.attempts)
+					editorAfterPin = len(docs.opened)
+				} else {
+					// Delivered pin reuse must perform zero additional scan attempts or captures.
+					if len(tr.attempts) != attemptsAfterPin || len(docs.opened) != editorAfterPin {
+						t.Fatalf("delivered pin reuse performed extra work: attempts %d->%d editor %d->%d", attemptsAfterPin, len(tr.attempts), editorAfterPin, len(docs.opened))
+					}
+				}
+			}
+			v.Close()
+			for _, rec := range tr.attempts {
+				if rec.openDisk != 0 {
+					t.Fatalf("attempt %d leaked %d open disk captures after Close", rec.attempt, rec.openDisk)
 				}
 			}
 		})
 	}
+}
+
+func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
+	ctx := t.Context()
+	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+	setup := func(t *testing.T) (string, *DatabaseView, *databaseDrafts) {
+		t.Helper()
+		root := t.TempDir()
+		write := func(rel, text string) {
+			full := filepath.Join(root, filepath.FromSlash(rel))
+			testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o700))
+			testutil.FailErr(t, "write", os.WriteFile(full, []byte(text), 0o600))
+		}
+		write(".gitignore", "ignored/\n")
+		write("pkg/current.py", "v1")
+		write("pkg/dirty.py", "disk")
+		write("ignored/hidden.py", "excluded")
+		write("pkg/off.py", "excluded")
+
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{
+			"pkg/dirty.py":   {ID: "d1", Path: "pkg/dirty.py", RootID: "r1", Revision: 2, Text: "draft", Dirty: true},
+			"pkg/new.py":     {ID: "d2", Path: "pkg/new.py", RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: true},
+			"ignored/new.py": {ID: "d3", Path: "ignored/new.py", RootID: "r1", Revision: 2, Text: "excluded", Dirty: true, Absent: true},
+			"pkg/off.py":     {ID: "d4", Path: "pkg/off.py", RootID: "r1", Revision: 2, Text: "excluded", Dirty: true},
+		}}
+		tc.Source.EditorDocuments = docs
+		v, _, _ := scopedSource(t, root, tc)
+		t.Cleanup(v.Close)
+		v.Catalog = sourcecatalog.New()
+		v.settleWatch = unproven
+		v.Scope.Filter = func(path string, dir bool) bool { return path != "pkg/off.py" }
+		return root, v, docs
+	}
+
+	t.Run("stable_single_attempt", func(t *testing.T) {
+		_, v, docs := setup(t)
+		tr := attachScanTracker(v, docs, nil)
+		files, err := v.Files(ctx)
+		testutil.FailErr(t, "first Files", err)
+		if len(tr.attempts) != 1 || !tr.attempts[0].committed || tr.attempts[0].discarded {
+			t.Fatalf("stable scan attempts = %+v, want 1 committed attempt", tr.attempts)
+		}
+		ed := slices.Clone(tr.attempts[0].editor)
+		slices.Sort(ed)
+		if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(tr.attempts[0].disk, []string{"current.py"}) {
+			t.Fatalf("stable captures editor=%v disk=%v", ed, tr.attempts[0].disk)
+		}
+		// Reuse delivered pin: zero additional captures or attempts.
+		again, err := v.Files(ctx)
+		testutil.FailErr(t, "second Files", err)
+		if !slices.Equal(again, files) || len(tr.attempts) != 1 || len(docs.opened) != 2 {
+			t.Fatalf("pin reuse caused extra work: attempts=%d editor=%v", len(tr.attempts), docs.opened)
+		}
+		v.Close()
+		if tr.attempts[0].openDisk != 0 {
+			t.Fatalf("committed capture not released on Close: openDisk=%d", tr.attempts[0].openDisk)
+		}
+	})
+
+	t.Run("controlled_epoch_change_retries_once_and_discards", func(t *testing.T) {
+		root, v, docs := setup(t)
+		var openBeforeRetry int
+		tr := attachScanTracker(v, docs, func(attempt int, path string) {
+			if attempt == 0 && filepath.Base(path) == "current.py" {
+				testutil.FailErr(t, "update current.py", os.WriteFile(filepath.Join(root, "pkg", "current.py"), []byte("v2"), 0o600))
+				repochange.Advance(root)
+			}
+		})
+		origHook := v.onScanAttempt
+		v.onScanAttempt = func(attempt int, phase string) {
+			if attempt == 1 && phase == "start" && len(tr.attempts) > 0 {
+				openBeforeRetry = tr.attempts[0].openDisk
+			}
+			origHook(attempt, phase)
+		}
+
+		files, err := v.Files(ctx)
+		testutil.FailErr(t, "Files after controlled epoch change", err)
+		if len(tr.attempts) != 2 || !tr.attempts[0].discarded || !tr.attempts[1].committed {
+			t.Fatalf("attempts = %+v, want [discarded, committed]", tr.attempts)
+		}
+		if openBeforeRetry != 0 || tr.attempts[0].openDisk != 0 {
+			t.Fatalf("abandoned attempt 0 not released before retry: openBeforeRetry=%d openDisk=%d", openBeforeRetry, tr.attempts[0].openDisk)
+		}
+		for _, rec := range tr.attempts {
+			ed := slices.Clone(rec.editor)
+			slices.Sort(ed)
+			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
+			}
+		}
+		for _, f := range files {
+			if f.Path == "pkg/current.py" {
+				raw, err := v.Read(ctx, f)
+				testutil.FailErr(t, "Read fresh current.py", err)
+				if string(raw) != "v2" {
+					t.Fatalf("current.py bytes = %q, want v2", string(raw))
+				}
+			}
+		}
+		// Reuse delivered pin: zero additional attempts or captures.
+		again, err := v.Files(ctx)
+		testutil.FailErr(t, "repeat Files", err)
+		if !slices.Equal(again, files) || len(tr.attempts) != 2 || len(docs.opened) != 4 {
+			t.Fatalf("delivered pin reuse performed extra work: attempts=%d editor=%v", len(tr.attempts), docs.opened)
+		}
+		v.Close()
+		if tr.attempts[1].openDisk != 0 {
+			t.Fatalf("committed capture not released on Close: openDisk=%d", tr.attempts[1].openDisk)
+		}
+	})
+
+	t.Run("continued_epoch_change_bounded_retry_revokes", func(t *testing.T) {
+		root, v, docs := setup(t)
+		tr := attachScanTracker(v, docs, func(_ int, path string) {
+			if filepath.Base(path) == "current.py" {
+				repochange.Advance(root)
+			}
+		})
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files under continued epoch change = %v, want ErrRevoked", err)
+		}
+		tr.finalizeUncommitted()
+		if len(tr.attempts) != 2 {
+			t.Fatalf("attempts=%d, want 2 (bounded retry)", len(tr.attempts))
+		}
+		for _, rec := range tr.attempts {
+			if rec.openDisk != 0 {
+				t.Fatalf("abandoned attempt %d leaked %d open disk captures", rec.attempt, rec.openDisk)
+			}
+			ed := slices.Clone(rec.editor)
+			slices.Sort(ed)
+			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
+			}
+		}
+	})
 }
 
 func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
