@@ -394,7 +394,7 @@ class AdmissionTests(unittest.TestCase):
                 'events': execution.StageEvents(events_path, raw_path),
                 'failures': {},
                 'future': types.SimpleNamespace(result=lambda: 1),
-                'reservation': types.SimpleNamespace(entry={'started_at': 100}),
+                'reservation': types.SimpleNamespace(entry={'started_at': 100, 'admitted_workers': 2}),
                 'needs': [({'ticket': 'req'}, 0, {}, ['example/pass', 'example/fail'])],
             }
             execution.Executor.publish_stage(executor, job)

@@ -16,8 +16,10 @@ from verification_batch import active_members, child_options, stop_child, write_
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
-                                    go_stage_environment, order_of, profile)
+                                    go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
+from verification_lifecycle.grants import allocated, limited_git
+from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
@@ -322,19 +324,26 @@ class Executor:
                 and any(c not in self.finished for c in consumers)
                 and bool(active_members(self.queue, consumers)))
 
-    def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None):
+    def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None, go_stage=None):
         with contextlib.ExitStack() as files:
             if reservation is None:
                 reservation = files.enter_context(Reservation(
                     self.queue, self.queue.lock_file, self.plan["batch"]["ticket"], log.stem,
-                    profile({"kind": "go"}, self.catalog), self.plan["batch"]["workers"], self.arrival(consumers)))
+                    bounded_profile(profile({"kind": "go"}, self.catalog), os.environ, command),
+                    self.plan["batch"]["workers"], self.arrival(consumers), flexible=True))
             interested = lambda: self.interested(consumers)
             if not reservation.acquire(interested):
                 log.touch()
                 if errors:
                     errors.touch()
                 return 130
-            env = bounded_environment(env or os.environ, reservation.entry["workers"])
+            workers = reservation.entry["workers"]
+            if go_stage is not None:
+                packages, race = go_stage
+                env = go_stage_environment(env, workers, packages, race)
+            env = bounded_environment(env or os.environ, workers)
+            if "floor" in reservation.entry:
+                env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
             descriptors = (*self.custody, reservation.file.fileno())
             if os.name != "nt":
@@ -521,11 +530,14 @@ class Executor:
         expected = estimate(self.history, stage["name"])
         return (-(float("inf") if expected is None else expected), self.requests.index(request), index)
 
-    def candidate(self, request, stage):
-        spec = profile(stage, self.catalog)
+    def candidate(self, request, stage, packages):
+        requested = self.plan["batch"]["workers"]
+        spec = stage_profile(self.queue, stage, self.catalog, requested, os.environ, packages)
+        workers = demand(spec, requested)
         return {"ticket": "~", "name": stage["name"], "state": "queued", "locks": spec["locks"],
-                "shared_locks": spec.get("shared_locks", []), "estimate": estimate(self.history, stage["name"]),
-                "workers": demand(spec, self.plan["batch"]["workers"]), "order": order_of(request)}
+                "shared_locks": spec.get("shared_locks", []),
+                "estimate": estimate(self.history, stage["name"]),
+                "workers": workers, "floor": spec.get("floor", workers), "order": order_of(request)}
 
     def ordered_packages(self, stage, packages):
         """Longest packages start first, so the package that finishes last is not also the longest. This host's
@@ -544,7 +556,7 @@ class Executor:
         events = self.directory / (stage_id + "-events.jsonl")
         command = task_command(first) if first["kind"] == "task" else digest_command(
             first, self.ordered_packages(first, packages))
-        spec = profile(first, self.catalog)
+        spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_PROGRESS"}}
         if spec.get("progress"):
@@ -563,15 +575,17 @@ class Executor:
         queued_at = time.time()
         reservation = Reservation(self.queue, self.queue.lock_file, self.plan["batch"]["ticket"],
                                   ", ".join(names), spec, self.plan["batch"]["workers"],
-                                  self.arrival(consumers))
+                                  self.arrival(consumers), flexible=True)
         reservation.__enter__()
         if active_reservations is not None:
             active_reservations.add(reservation)
         try:
+            go_stage = None
             if first["kind"] == "go":
-                race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
-                env = go_stage_environment(env, reservation.entry["workers"], packages, race)
-            future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation)
+                flags = [*first["options"], *first["flags"]]
+                go_stage = packages, go_flags(env, flags).race
+            future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation,
+                                 go_stage=go_stage)
         except BaseException:
             if active_reservations is not None:
                 active_reservations.discard(reservation)
@@ -639,6 +653,7 @@ class Executor:
         result.update(exit_code=code, finished_at=time.time())
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
+            result["workers"] = job["reservation"].entry["admitted_workers"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
@@ -750,11 +765,13 @@ class Executor:
             exclusive = "*" in profile(item[1], self.catalog)["locks"]
             if exclusive and (pending or chosen):
                 break
-            candidate = self.candidate(item[0], item[1])
+            peers = shared_peers([item, *(other for other in ready if other is not item)])
+            packages = sorted({p for _, _, ps, _ in peers for p in ps})
+            candidate = allocated(self.candidate(item[0], item[1], packages), records, capacity())
             admissible = blocked_reason(candidate, records) is None
             if waiting and not admissible:
                 continue
-            chosen.append(shared_peers([item, *(other for other in ready if other is not item)]))
+            chosen.append(peers)
             taken.add(key)
             if exclusive or len(pending) + len(chosen) >= capacity():
                 break

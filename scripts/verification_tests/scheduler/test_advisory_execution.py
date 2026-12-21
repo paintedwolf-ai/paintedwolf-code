@@ -285,12 +285,20 @@ class StageRuntimeTests(unittest.TestCase):
 
     def test_queue_wait_never_inflates_the_completed_runtime_sample(self):
         with tempfile.TemporaryDirectory() as temporary:
-            result, measured = self.publish(Path(temporary), {'started_at': 200})
+            result, measured = self.publish(Path(temporary), {'started_at': 200, 'admitted_workers': 5})
         self.assertEqual((result['queued_at'], result['started_at'], result['finished_at']), (100, 200, 204))
         self.assertEqual(history.samples(measured, WHOLE['name']), [4])
 
+    def test_receipt_keeps_the_launch_grant_after_releasing_workers(self):
+        entry = {'started_at': 200, 'admitted_workers': 5, 'workers': 5}
+        entry['workers'] = 2
+        with tempfile.TemporaryDirectory() as temporary:
+            result, _ = self.publish(Path(temporary), entry)
+        self.assertEqual(result['workers'], 5)
+        self.assertEqual(entry['workers'], 2)
+
     def test_failed_selected_unadmitted_and_canceled_stages_never_create_runtime_samples(self):
-        admitted = {'started_at': 200}
+        admitted = {'started_at': 200, 'admitted_workers': 5}
         for entry, code, stage in ((admitted, 1, WHOLE), (admitted, 0, SELECTED), ({}, 0, WHOLE),
                                    ({}, 130, WHOLE), ({}, 2, WHOLE), (admitted, 143, WHOLE)):
             with self.subTest(entry=entry, code=code, stage=stage['name']), tempfile.TemporaryDirectory() as temporary:
