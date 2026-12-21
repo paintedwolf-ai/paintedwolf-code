@@ -137,6 +137,8 @@ func narrowCPPLiteral(options []decl, args argShape) []decl {
 // the same lookup, re-export, Python-child, and narrowing rules as documents.
 func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule string, ref deferredRef) ([]decl, string) {
 	switch ref.kind {
+	case deferNone:
+		return nil, "unresolved_target"
 	case deferGoPackage:
 		fns, cert, set := o.goPackageFunctions(ref.dir, ref.pkg, ref.name)
 		if cert == uncertainLeftOut {

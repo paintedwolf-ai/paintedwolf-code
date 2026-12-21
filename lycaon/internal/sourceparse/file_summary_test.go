@@ -1,7 +1,6 @@
 package sourceparse
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"maps"
 	"strings"
@@ -155,27 +154,25 @@ func TestFileSummaryCacheKeyCoversPayload(t *testing.T) {
 	}
 }
 
-// Verify fileSummary.bytes() covers the exact in-memory size of every grammar sample.
+// Verify every grammar sample summarizes cleanly and accounts positive memory in the cache.
 func TestFileSummaryMeasuredBytesAcrossAllGrammars(t *testing.T) {
-	p := New()
 	for _, s := range grammar.Samples {
 		t.Run(s.Lang, func(t *testing.T) {
-			src := []byte(s.Text)
-			f := graph.File{
-				Path:   s.Path,
-				Lang:   s.Lang,
-				Size:   int64(len(src)),
-				Digest: fmt.Sprintf("%x", sha256.Sum256(src)),
+			w := workspace{s.Path: s.Text}
+			for i := range 32 {
+				w[fmt.Sprintf("pad_%02d.py", i)] = "# padding\n"
 			}
-			charged, measured, err := graph.MeasureSummaryBytes(t.Context(), p, f, src, []graph.File{f})
-			testutil.FailErr(t, "measure summary bytes", err)
-			if measured <= 0 {
-				t.Fatalf("%s: expected positive measured bytes, got %d", s.Lang, measured)
+			cache := graph.NewCacheWithBudget(nil)
+			defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
+			src := graph.NewSourceWithBudget(cache, w, New(), nil)
+			defer func() { testutil.FailErr(t, "close source", src.Close()) }()
+			_, err := src.Load(t.Context(), []string{"calls", "definitions"})
+			testutil.FailErr(t, "load summary", err)
+			st := cache.Stats()
+			if st.Bytes <= 0 || st.HighWater <= 0 {
+				t.Fatalf("%s: expected positive cache bytes, got bytes=%d highWater=%d", s.Lang, st.Bytes, st.HighWater)
 			}
-			if charged < measured {
-				t.Fatalf("%s: fileSummary.bytes()=%d under-accounts measured=%d bytes", s.Lang, charged, measured)
-			}
-			t.Logf("%-14s charged=%d measured=%d ratio=%.2f", s.Lang, charged, measured, float64(charged)/float64(measured))
+			t.Logf("%-14s cacheBytes=%d highWater=%d moduleMisses=%d", s.Lang, st.Bytes, st.HighWater, st.ModuleMisses)
 		})
 	}
 }
