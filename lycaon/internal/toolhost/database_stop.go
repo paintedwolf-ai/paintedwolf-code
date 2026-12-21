@@ -74,6 +74,22 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = "COMMAND_RECORDS_FILTER_REQUIRED"
+	case shell.RecordsNotAvailable:
+		if denied, ok := shell.RecordsDenied(err); ok {
+			if denied.Relation != "" {
+				data["database_relation"] = string(denied.Relation)
+			}
+			if denied.Kind != "" {
+				data["records_kind"] = string(denied.Kind)
+			}
+			if denied.Reader != "" {
+				data["records_reader"] = denied.Reader
+			}
+			if denied.Scope != "" {
+				data["records_scope"] = denied.Scope
+			}
+		}
+		code = "COMMAND_RECORDS_NOT_AVAILABLE"
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }

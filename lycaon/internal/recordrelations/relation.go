@@ -9,11 +9,12 @@ import (
 
 // Relation is the compiled form of one catalog entry and its DDL columns.
 type Relation struct {
-	Name         Name
-	Database     Database
-	Kind         Kind
-	Owner        string
-	Evidence     Evidence
+	Name                Name
+	Database            Database
+	Kind                Kind
+	Owner               string
+	ExecutionCapability ExecutionCapability
+	Evidence            Evidence
 	Untrusted    []string
 	Persistable  bool
 	Completeness Completeness
@@ -22,6 +23,23 @@ type Relation struct {
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+}
+
+// All returns a copy of every compiled relation in name order.
+func All() []Relation {
+	out := make([]Relation, len(compiled))
+	copy(out, compiled)
+	return out
+}
+
+// ValidOwner reports whether owner is declared by at least one compiled relation.
+func ValidOwner(owner string) bool {
+	for _, r := range compiled {
+		if r.Owner == owner {
+			return true
+		}
+	}
+	return false
 }
 
 // Lookup returns the compiled relation with this name.

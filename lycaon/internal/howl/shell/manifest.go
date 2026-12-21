@@ -17,13 +17,12 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 	if version == catalogVersion {
 		required["howl_affected"] = affectedSchema
 	}
-	// The records entry holds only the private schema.
 	for _, o := range s.policy.Objects {
 		if s.leases[alias].Records {
-			if o.Kind == schema.Record {
+			if o.Records && o.Kind == schema.Record {
 				required[o.Name] = o.PhysicalSQL()
 			}
-		} else if o.Kind == schema.Graph || o.Kind == schema.Record || o.Kind == schema.Intent || o.Kind == schema.View {
+		} else if !o.Records && (o.Kind == schema.Graph || o.Kind == schema.Record || o.Kind == schema.Intent || o.Kind == schema.View) {
 			required[o.Name] = o.PhysicalSQL()
 		}
 	}

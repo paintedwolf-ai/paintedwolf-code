@@ -1,0 +1,3 @@
+steps:
+  - when: 'paintedwolf.database_discovery != ""'
+    program: ["sqlite3", "-readonly", "{{ paintedwolf.database_discovery }}", ".tables"]

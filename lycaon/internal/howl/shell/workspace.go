@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 )
 
@@ -146,7 +147,12 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}}
+	s.records.BindReach("main", main.Reach)
+	ro := readonly || main.ReadOnly
+	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
+		ro = true
+	}
+	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
@@ -265,6 +271,10 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err != nil {
 		return err
 	}
+	records, err := schema.Records()
+	if err != nil {
+		return err
+	}
 	for _, o := range objects {
 		s.policy.Objects[o.Qualified()] = o
 		if o.Kind == schema.Catalog {
@@ -273,12 +283,19 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			}
 		}
 	}
+	for _, o := range records {
+		s.policy.Objects[o.Name] = o
+	}
 	var n int
 	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 && bootstrap {
-		if err := s.create(ctx, objects); err != nil {
+		layout := objects
+		if s.leases["main"].Records {
+			layout = records
+		}
+		if err := s.create(ctx, layout); err != nil {
 			return err
 		}
 	}
