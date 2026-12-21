@@ -22,6 +22,7 @@ import (
 type Module struct {
 	objects   map[string]relation
 	readers   map[string]*recordrelations.Readers
+	reach     map[string]*recordrelations.Reach
 	statement context.Context
 	reads     map[string][][]any
 	failure   error
@@ -46,7 +47,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 		return nil, err
 	}
 	tables := map[recordrelations.Name]recordrelations.Table{}
-	m := &Module{objects: map[string]relation{}, readers: map[string]*recordrelations.Readers{}}
+	m := &Module{objects: map[string]relation{}, readers: map[string]*recordrelations.Readers{}, reach: map[string]*recordrelations.Reach{}}
 	for _, o := range append(roots, records...) {
 		if o.Kind != schema.Record {
 			continue
@@ -81,8 +82,18 @@ func (m *Module) Bind(alias string, readers *recordrelations.Readers) error {
 	return nil
 }
 
+// BindReach attaches the pinned Reach for one schema alias.
+func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
+	if r != nil {
+		m.reach[alias] = r
+	}
+}
+
 // Unbind forgets an alias, for example after DETACH.
-func (m *Module) Unbind(alias string) { delete(m.readers, alias) }
+func (m *Module) Unbind(alias string) {
+	delete(m.readers, alias)
+	delete(m.reach, alias)
+}
 
 // Begin starts a statement: each reader runs at most once per distinct
 // argument set within it.
@@ -210,6 +221,15 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 		}
 	}
+	var scopeVal string
+	if v, ok := req.Equal["scope"]; ok {
+		scopeVal, _ = v.(string)
+	}
+	if reach := t.m.reach[t.alias]; reach != nil {
+		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
+			return denyErr
+		}
+	}
 	if idxNum == 1 {
 		pinned := map[int]bool{}
 		for name := range req.Equal {
@@ -233,6 +253,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			if len(row) != visible {
 				return fmt.Errorf("invalid width in %s", t.rel.object.Name)
 			}
+		}
+		if reach := t.m.reach[t.alias]; reach != nil {
+			rows = reach.FilterRows(t.rel.catalog.Name, rows, scopeVal)
 		}
 		t.m.reads[key] = rows
 	}

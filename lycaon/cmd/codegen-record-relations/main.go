@@ -185,8 +185,8 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	}
 	b.WriteString(")\n\nvar compiled = []Relation{\n")
 	for _, r := range relations {
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Requires: %s, Columns: %s, Arguments: %s},\n",
-			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Requires: %s, Columns: %s, Arguments: %s},\n",
+			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
 			strs(r.Untrusted), r.Persistable, r.Completeness, requires(r.Requires), strs(r.Columns), strs(r.Arguments))
 	}
 	b.WriteString("}\n")

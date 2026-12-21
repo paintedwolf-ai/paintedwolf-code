@@ -228,6 +228,9 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
+	if scopeErr := d.checkRecordsCommandScope(ctx, spec, native, request); scopeErr != nil {
+		return refusedResult("COMMAND_RECORDS_NOT_AVAILABLE"), scopeErr
+	}
 	switch {
 	case !native || spec.Name == "external":
 		result, err = d.invokeExternal(ctx, request, streams)

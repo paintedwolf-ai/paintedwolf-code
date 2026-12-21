@@ -137,12 +137,18 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	if err := s.records.Bind(alias, l.RecordReaders); err != nil {
 		return err
 	}
+	s.records.BindReach(alias, l.Reach)
 	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
 		return fail(Admission, "cannot open authorized peer")
 	}
 	attached = true
 	if l.New {
-		objects, err := schema.Objects()
+		var objects []schema.Object
+		if l.Records {
+			objects, err = schema.Records()
+		} else {
+			objects, err = schema.Objects()
+		}
 		if err != nil {
 			return err
 		}

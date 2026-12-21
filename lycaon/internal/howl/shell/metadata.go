@@ -126,6 +126,11 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 		if strings.HasPrefix(admit.Fold(table), "howl_") || strings.HasPrefix(admit.Fold(table), "sqlite_") {
 			continue
 		}
+		if s.store.policy.Reach != nil && db != "temp" && db != "howl" {
+			if allowed, _ := s.store.policy.Reach.CanReadObject(admit.Fold(table), !s.store.policy.Sourceless[db]); !allowed {
+				continue
+			}
+		}
 		visible, err := s.store.objects(ctx, db, table)
 		if err != nil {
 			if kind == "view" {

@@ -1,0 +1,110 @@
+package recordrelations_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+)
+
+func TestExecutionCapabilityMarksInCatalog(t *testing.T) {
+	cat, err := recordrelations.Load()
+	if err != nil {
+		t.Fatalf("load catalog: %v", err)
+	}
+	cmdRes, ok := cat.Relations[recordrelations.Name("command_results")]
+	if !ok || cmdRes.ExecutionCapability != recordrelations.ExecutionCommand {
+		t.Fatalf("command_results execution_capability = %q (ok=%t), want %q", cmdRes.ExecutionCapability, ok, recordrelations.ExecutionCommand)
+	}
+	ep, ok := cat.Relations[recordrelations.Name("endpoint_readiness")]
+	if !ok || ep.ExecutionCapability != recordrelations.ExecutionLoopbackProbe {
+		t.Fatalf("endpoint_readiness execution_capability = %q (ok=%t), want %q", ep.ExecutionCapability, ok, recordrelations.ExecutionLoopbackProbe)
+	}
+	// Unknown execution_capability must be rejected.
+	bad := []byte("relations:\n  x:\n    database: records\n    kind: session\n    owner: processes\n    execution_capability: bogus\n    evidence: { kind: none }\n    untrusted: []\n    persistable: false\n    completeness: delivery_only\n    reader: none\n")
+	if _, err := recordrelations.Parse(bad); err == nil {
+		t.Fatal("Parse accepted unknown execution_capability")
+	}
+}
+
+func TestReachRulesAndWidening(t *testing.T) {
+	if !recordrelations.ValidCommandScope(recordrelations.CommandScopeUnscoped) || !recordrelations.ValidCommandScope(recordrelations.CommandScopeRecords) || recordrelations.ValidCommandScope("bogus") {
+		t.Fatal("ValidCommandScope mismatch")
+	}
+	if _, ok := recordrelations.ParseKind("sixth_kind"); ok {
+		t.Fatal("ParseKind accepted unknown kind")
+	}
+
+	worker := recordrelations.Reach{
+		Kinds: map[recordrelations.Kind]bool{
+			recordrelations.SessionKind:      true,
+			recordrelations.RootKind:         true,
+			recordrelations.CoordinationKind: true,
+			recordrelations.ReviewKind:       true,
+		},
+		CommandScope:     recordrelations.CommandScopeRecords,
+		RootRelations:    []string{"scans"},
+		CommandExecution: false,
+		LoopbackProbe:    true,
+		Topology: recordrelations.Topology{
+			SessionID:         "sess-w1",
+			LegID:             "leg-1",
+			WorkerID:          "worker-1",
+			IsWorker:          true,
+			VisibleRoots:      map[string]bool{"root-a": true},
+			ReviewAssignments: map[string]bool{"assign-1": true},
+		},
+	}
+
+	// Observations scope widening: worker refused, root session granted.
+	if err := worker.CheckWidening(recordrelations.Observations, ""); err != nil {
+		t.Fatalf("empty scope refused: %v", err)
+	}
+	if err := worker.CheckWidening(recordrelations.Observations, "session"); err != nil {
+		t.Fatalf("session scope refused: %v", err)
+	}
+	for _, wide := range []string{"project", "all"} {
+		err := worker.CheckWidening(recordrelations.Observations, wide)
+		if err == nil || err.Scope != wide || err.Reader != "coordinator" || err.Kind != recordrelations.SessionKind {
+			t.Fatalf("worker widening %q = %+v, want refused", wide, err)
+		}
+	}
+	rootSess := worker
+	rootSess.Topology.IsWorker = false
+	for _, wide := range []string{"project", "all"} {
+		if err := rootSess.CheckWidening(recordrelations.Observations, wide); err != nil {
+			t.Fatalf("root session widening %q refused: %v", wide, err)
+		}
+	}
+	if err := rootSess.CheckWidening(recordrelations.Observations, "bogus"); err == nil {
+		t.Fatal("unknown scope accepted")
+	}
+
+	// Topology row filtering on observations: worker sees only own leg, root sees subtree or widened.
+	obsMeta, ok := recordrelations.Lookup(string(recordrelations.Observations))
+	if !ok {
+		t.Fatal("observations missing from compiled catalog")
+	}
+	makeObs := func(handle, sid, wid, leg, rid string) []any {
+		row := make([]any, len(obsMeta.Columns))
+		row[slices.Index(obsMeta.Columns, "handle_id")] = handle
+		row[slices.Index(obsMeta.Columns, "session_id")] = sid
+		row[slices.Index(obsMeta.Columns, "worker_id")] = wid
+		row[slices.Index(obsMeta.Columns, "leg_id")] = leg
+		row[slices.Index(obsMeta.Columns, "root_id")] = rid
+		return row
+	}
+	rows := [][]any{
+		makeObs("h1", "sess-w1", "worker-1", "leg-1", "root-a"),
+		makeObs("h2", "sess-w2", "worker-2", "leg-2", "root-a"),
+		makeObs("h3", "sess-w1", "worker-1", "leg-1", "root-hidden"),
+	}
+	gotWorker := worker.FilterRows(recordrelations.Observations, rows, "")
+	if len(gotWorker) != 1 || gotWorker[0][0] != "h1" {
+		t.Fatalf("worker filtered observations = %v, want only h1", gotWorker)
+	}
+	gotWide := rootSess.FilterRows(recordrelations.Observations, rows, "project")
+	if len(gotWide) != 2 || gotWide[0][0] != "h1" || gotWide[1][0] != "h2" {
+		t.Fatalf("root widened observations = %v, want h1 and h2 (root-hidden excluded)", gotWide)
+	}
+}

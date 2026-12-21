@@ -41,9 +41,11 @@ const (
 	AlreadyPublished ErrorKind = "already_published"
 	// RecordsReadOnly is a write to a record relation or into the records
 	// database. RecordsFilterRequired is a record read without a value its
-	// relation requires.
+	// relation requires. RecordsNotAvailable is a read of a withheld relation
+	// or a refused scope widening.
 	RecordsReadOnly       ErrorKind = "records_read_only"
 	RecordsFilterRequired ErrorKind = "records_filter_required"
+	RecordsNotAvailable   ErrorKind = "records_not_available"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -64,6 +66,20 @@ func RecordsFilter(err error) (*recordrelations.FilterRequiredError, bool) {
 	var missing *recordrelations.FilterRequiredError
 	ok := errors.As(err, &missing)
 	return missing, ok
+}
+
+// RecordsDenied returns the relation, record kind and optional scope a refused
+// records read named.
+func RecordsDenied(err error) (*recordrelations.NotAvailableError, bool) {
+	var denied *recordrelations.NotAvailableError
+	if errors.As(err, &denied) {
+		return denied, true
+	}
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.NotAvailable != nil {
+		return refusal.NotAvailable, true
+	}
+	return nil, false
 }
 
 type StatementError struct {
@@ -107,6 +123,9 @@ func Kind(err error) ErrorKind {
 	if _, ok := RecordsFilter(err); ok {
 		return RecordsFilterRequired
 	}
+	if _, ok := RecordsDenied(err); ok {
+		return RecordsNotAvailable
+	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
 		return AlreadyPublished
@@ -146,6 +165,9 @@ func Kind(err error) ErrorKind {
 func prepareError(tokens []string, err error) error {
 	var denied *admit.Refusal
 	if errors.As(err, &denied) {
+		if denied.NotAvailable != nil {
+			return classify(RecordsNotAvailable, err)
+		}
 		if denied.Records {
 			return classify(RecordsReadOnly, err)
 		}
@@ -226,7 +248,7 @@ func Discovery(err error) (string, bool) {
 // replay or extend an earlier committed write in the same batch (for example,
 // a prose-only refusal or a read-only example query).
 func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	return k == RecordsReadOnly || k == RecordsFilterRequired
+	return k == RecordsReadOnly || k == RecordsFilterRequired || k == RecordsNotAvailable
 }
 
 // RecoveryTarget extracts the public relation name, if any, that recovery
@@ -239,8 +261,11 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	if missing, ok := RecordsFilter(err); ok {
 		return string(missing.Relation), true
 	}
+	if denied, ok := RecordsDenied(err); ok {
+		return string(denied.Relation), true
+	}
 	switch reason {
-	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly:
+	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable:
 		return "", true
 	default:
 		return "", false

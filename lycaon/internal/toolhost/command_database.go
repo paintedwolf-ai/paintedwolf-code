@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -206,7 +207,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, err
 	}
 	attach := databaseAnalysis(parent, parser, frame)
-	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
+	base, err := frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
 		for _, r := range tc.Source.Roots {
 			if r.ID != rootID || r.Outside {
 				continue
@@ -228,6 +229,38 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		}
 		return nil, nil, workspace.ErrUnavailable
 	})
+	if err != nil {
+		return nil, err
+	}
+	visibleRoots := make(map[string]bool, len(tc.Source.Roots))
+	for _, r := range tc.Source.Roots {
+		if !r.Outside && r.ID != "" {
+			visibleRoots[r.ID] = true
+		}
+	}
+	top := recordrelations.Topology{
+		SessionID:    tc.Identity.SessionID,
+		IsWorker:     tc.Source.WorkerBranchRoot != "",
+		VisibleRoots: visibleRoots,
+	}
+	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
+		return &reachBroker{Broker: base, reach: &reach}, nil
+	}
+	return base, nil
+}
+
+type reachBroker struct {
+	shell.Broker
+	reach *recordrelations.Reach
+}
+
+func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	lease, err := b.Broker.Open(ctx, operand, readonly)
+	if err != nil {
+		return nil, err
+	}
+	lease.Reach = b.reach
+	return lease, nil
 }
 
 // One invocation can acquire the same verified root more than once. Each
