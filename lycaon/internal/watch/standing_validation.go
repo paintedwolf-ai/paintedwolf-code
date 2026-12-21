@@ -38,10 +38,18 @@ type preparedStandingInput struct {
 	Authority        Authority
 }
 
-func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingWatchInput, now time.Time) (preparedStandingInput, error) {
-	projectID := strings.TrimSpace(in.ProjectID)
+func requireStandingProjectID(raw string) (string, error) {
+	projectID := strings.TrimSpace(raw)
 	if projectID == "" {
-		return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "project_id", Message: "project_id is required"}
+		return "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: "project_id", Message: "project_id is required"}
+	}
+	return projectID, nil
+}
+
+func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingWatchInput, now time.Time) (preparedStandingInput, error) {
+	projectID, err := requireStandingProjectID(in.ProjectID)
+	if err != nil {
+		return preparedStandingInput{}, err
 	}
 	name := strings.TrimSpace(in.Name)
 	if n := utf8.RuneCountInString(name); n < api.CreateStandingWatchRequestNameMinLength || n > api.CreateStandingWatchRequestNameMaxLength {
