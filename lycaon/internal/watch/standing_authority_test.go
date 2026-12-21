@@ -189,7 +189,7 @@ func TestStandingRevokedDuringCaptureAndWake(t *testing.T) {
 	auth, err := ProjectAuthority(ctx, h.db, h.projectID)
 	testutil.FailErr(t, "source grants", err)
 	conditions[0].Root = h.rootID
-	owner := Owner{ProjectID: h.projectID, SessionID: "chat-1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"}
 	agent, err := h.store.Register(ctx, RegisterRequest{Owner: owner, Conditions: conditions, Delivery: DeliveryWake, Repeat: true, Authority: auth})
 	testutil.FailErr(t, "register wake", err)
 	testutil.FailErr(t, "change file", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("review change"), 0600))

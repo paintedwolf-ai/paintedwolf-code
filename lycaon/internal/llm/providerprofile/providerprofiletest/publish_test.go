@@ -10,12 +10,29 @@ import (
 )
 
 func TestPublishRestoresExactPriorSnapshotAcrossAllDomains(t *testing.T) {
+	none := providerprofile.PromptCacheNone
+	t.Run("restores nil modelinfo snapshot on cleanup", func(t *testing.T) {
+		providerprofiletest.Publish(
+			t,
+			nil,
+			[]modelinfo.ThinkingRule{{Models: []string{"temp-model"}, Style: string(modelinfo.ThinkStyleAdaptive)}},
+			nil,
+			nil,
+		)
+		if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "temp-model"); !ok {
+			t.Fatal("temp thinking rule not active")
+		}
+	})
+	if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "temp-model"); ok {
+		t.Fatal("temp thinking rule leaked after cleanup")
+	}
+
 	outer := providerprofiletest.Publish(
 		t,
 		[]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash},
 		[]modelinfo.ThinkingRule{{Models: []string{"outer-model"}, Style: string(modelinfo.ThinkStyleAdaptive)}},
 		[]modelinfo.CutoffRule{{Models: []string{"outer-model"}, Cutoff: "2026-01"}},
-		[]providerprofile.PromptCacheRule{{Profiles: []string{"openai"}, Models: []string{"outer-model"}, Mode: providerprofile.PromptCacheNone}},
+		[]providerprofile.PromptCacheRule{{Profiles: []string{"openai"}, Models: []string{"outer-model"}, Mode: &none}},
 	)
 	if providerprofile.ActiveCatalogRules() != outer {
 		t.Fatal("outer snapshot not active")
@@ -27,7 +44,7 @@ func TestPublishRestoresExactPriorSnapshotAcrossAllDomains(t *testing.T) {
 			[]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceNone},
 			[]modelinfo.ThinkingRule{{Models: []string{"inner-model"}, Style: string(modelinfo.ThinkStyleEffortLevels)}},
 			[]modelinfo.CutoffRule{{Models: []string{"inner-model"}, Cutoff: "2026-06"}},
-			[]providerprofile.PromptCacheRule{{Profiles: []string{"openai"}, Models: []string{"inner-model"}, Mode: providerprofile.PromptCacheNone}},
+			[]providerprofile.PromptCacheRule{{Profiles: []string{"openai"}, Models: []string{"inner-model"}, Mode: &none}},
 		)
 		if providerprofile.ActiveCatalogRules() != inner {
 			t.Fatal("inner snapshot not active")

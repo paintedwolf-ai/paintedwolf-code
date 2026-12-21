@@ -78,6 +78,7 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 		invariants.Func("internal/llm/modelinfo", "StoreCatalogSnapshot"),
 	},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/llm/discovery/ollama_thinking_test.go", Reason: "providerprofile imports discovery (import cycle with providerprofiletest); captures and restores exact prior modelinfo snapshot"},
 		{Key: "internal/llm/modelinfo/model_match_test.go", Reason: "package-internal unit test for modelinfo.StoreCatalogSnapshot (cannot import providerprofiletest); captures and restores exact prior snapshot"},
 		{Key: "internal/llm/providerprofile/prompt_cache_test.go", Reason: "package-internal unit test for providerprofile.PublishCatalogRules (cannot import providerprofiletest); captures and restores exact prior snapshot"},
 	},
