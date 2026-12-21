@@ -43,6 +43,16 @@ type CommandServices struct {
 	paths             *toolexecution.Boundary
 }
 
+func (c *CommandServices) setApprovalGate(gate hitl.ApprovalGate) {
+	if c == nil {
+		return
+	}
+	c.owners.approvalGate = gate
+	if c.pythonRunner != nil {
+		c.pythonRunner.SetApprovalGate(gate)
+	}
+}
+
 // SetPortablePython attaches a live Portable Python service to the direct `python` tool.
 func (r *CommandServices) SetPortablePython(svc *portablepython.Service) {
 	if r == nil || r.pythonRunner == nil {

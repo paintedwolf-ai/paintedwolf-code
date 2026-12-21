@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -49,8 +50,9 @@ type programOwnerTools struct {
 	privateGit *privategit.Manager
 	registry   *tools.DefaultRegistry
 	// spills wraps each program's textutil spill storage when set.
-	spills   func(textutil.SpillStorage) textutil.SpillStorage
-	startSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
+	spills       func(textutil.SpillStorage) textutil.SpillStorage
+	startSSH     func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
+	approvalGate hitl.ApprovalGate
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
@@ -158,7 +160,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
-		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths)
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, t.approvalGate, memory, paths)
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue

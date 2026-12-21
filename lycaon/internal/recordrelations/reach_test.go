@@ -1,6 +1,8 @@
 package recordrelations_test
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -106,5 +108,75 @@ func TestReachRulesAndWidening(t *testing.T) {
 	gotWide := rootSess.FilterRows(recordrelations.Observations, rows, "project")
 	if len(gotWide) != 2 || gotWide[0][0] != "h1" || gotWide[1][0] != "h2" {
 		t.Fatalf("root widened observations = %v, want h1 and h2 (root-hidden excluded)", gotWide)
+	}
+}
+
+func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
+	obsMeta, ok := recordrelations.Lookup(string(recordrelations.Observations))
+	if !ok {
+		t.Fatal("observations missing")
+	}
+	makeObs := func(handle, sid, wid, leg string) []any {
+		row := make([]any, len(obsMeta.Columns))
+		row[slices.Index(obsMeta.Columns, "handle_id")] = handle
+		row[slices.Index(obsMeta.Columns, "session_id")] = sid
+		row[slices.Index(obsMeta.Columns, "worker_id")] = wid
+		row[slices.Index(obsMeta.Columns, "leg_id")] = leg
+		return row
+	}
+	rows := [][]any{
+		makeObs("h-root", "sess-root", "", ""),
+		makeObs("h-child", "sess-child", "w-child", "leg-child"),
+		makeObs("h-unrelated", "sess-other", "w-other", "leg-other"),
+	}
+
+	// Empty-ID worker fails closed (never skips comparisons).
+	emptyWorker := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{IsWorker: true}}
+	if got := emptyWorker.FilterRows(recordrelations.Observations, rows, ""); len(got) != 0 {
+		t.Fatalf("empty-ID worker admitted %d rows, want 0", len(got))
+	}
+
+	// Root session sees only its own session and declared child lineage, never
+	// an unrelated session merely because worker_id is nonempty.
+	root := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:     "sess-root",
+			ChildSessions: map[string]bool{"sess-child": true},
+			ChildWorkers:  map[string]bool{"w-child": true},
+		},
+	}
+	gotRoot := root.FilterRows(recordrelations.Observations, rows, "")
+	if len(gotRoot) != 2 || gotRoot[0][0] != "h-root" || gotRoot[1][0] != "h-child" {
+		t.Fatalf("root filtered = %v, want [h-root h-child] (unrelated worker must be excluded)", gotRoot)
+	}
+
+	// Ask rule fails closed when AdmitAsk is nil or denies, and prompts once when approved.
+	asked := recordrelations.Reach{
+		Kinds:    recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{recordrelations.ReviewKind: true},
+	}
+	if err := asked.CheckAsk(context.Background(), recordrelations.ReviewKind, recordrelations.ReviewRuns); err == nil {
+		t.Fatal("CheckAsk with nil AdmitAsk must fail closed")
+	}
+	asked.AdmitAsk = func(context.Context, recordrelations.Kind, recordrelations.Name) error {
+		return errors.New("denied")
+	}
+	if err := asked.CheckAsk(context.Background(), recordrelations.ReviewKind, recordrelations.ReviewRuns); err == nil {
+		t.Fatal("CheckAsk with denying AdmitAsk must fail closed")
+	}
+	prompts := 0
+	asked.AdmitAsk = func(context.Context, recordrelations.Kind, recordrelations.Name) error {
+		prompts++
+		return nil
+	}
+	if err := asked.CheckAsk(context.Background(), recordrelations.ReviewKind, recordrelations.ReviewRuns); err != nil {
+		t.Fatalf("first approved CheckAsk failed: %v", err)
+	}
+	if err := asked.CheckAsk(context.Background(), recordrelations.ReviewKind, recordrelations.ReviewRuns); err != nil {
+		t.Fatalf("second approved CheckAsk failed: %v", err)
+	}
+	if prompts != 1 {
+		t.Fatalf("CheckAsk prompted %d times in one invocation, want 1", prompts)
 	}
 }

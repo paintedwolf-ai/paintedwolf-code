@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
@@ -41,11 +42,21 @@ import (
 // portablePythonRunner holds an optional live portablepython.Service for the
 // direct `python` tool handler.
 type portablePythonRunner struct {
-	mu       sync.RWMutex
-	service  *portablepython.Service
-	boundary *sandbox.Boundary
-	http     pythonhttp.HTTPAuthority
-	secrets  *toolexecution.Secrets
+	mu           sync.RWMutex
+	service      *portablepython.Service
+	boundary     *sandbox.Boundary
+	http         pythonhttp.HTTPAuthority
+	secrets      *toolexecution.Secrets
+	approvalGate hitl.ApprovalGate
+}
+
+func (p *portablePythonRunner) SetApprovalGate(gate hitl.ApprovalGate) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.approvalGate = gate
+	p.mu.Unlock()
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -119,6 +130,11 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		resolvedArgs["script"] = guestScript
 	}
 
+	if tc.Host.RecordsApprovalGate == nil {
+		p.mu.RLock()
+		tc.Host.RecordsApprovalGate = p.approvalGate
+		p.mu.RUnlock()
+	}
 	req := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 	req.RawArgs = resolvedArgs
 
