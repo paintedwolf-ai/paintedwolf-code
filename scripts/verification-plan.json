@@ -827,7 +827,8 @@
       "shared_locks": [
         "go"
       ],
-      "workers": "shared"
+      "workers": "shared",
+      "ceiling": 10
     },
     "coverage:changes": {
       "locks": [
@@ -836,7 +837,8 @@
       "shared_locks": [
         "go"
       ],
-      "workers": "shared"
+      "workers": "shared",
+      "ceiling": 5
     },
     "den:test": {
       "locks": [
@@ -1239,7 +1241,8 @@
         "go"
       ],
       "floor": 2,
-      "workers": "shared"
+      "workers": "shared",
+      "ceiling": 7
     },
     "arch-lint:report": {
       "locks": [
