@@ -137,12 +137,11 @@ LYCAON_API_TOKEN="${TOKEN}" LYCAON_ADDR="127.0.0.1:${PORT}" \
   "$BUILD_DIR/lycaon-dev" serve & SIDECAR_PID=$!
 ```
 
-Send `Authorization: Bearer ${TOKEN}`. Without `LYCAON_API_TOKEN` the engine
-mints its own token into the scratch credential vault, which has no plaintext
-token file. Health is at `http://127.0.0.1:${PORT}/health`. Stop only the
-captured PID with `kill "${SIDECAR_PID}"`. A listener PID found later is not proof of ownership;
-check its parent, start time and arguments. Never use `den:sidecar:stop` here:
-its default address is still `:8787`.
+Authenticate with `Authorization: Bearer ${TOKEN}`; without `LYCAON_API_TOKEN`,
+the engine stores its minted token in the scratch vault with no plaintext file.
+Health is at `http://127.0.0.1:${PORT}/health`. Stop only `kill "${SIDECAR_PID}"`;
+verify any listener's parent, start time and arguments before killing. Never use
+`den:sidecar:stop` (defaults to `:8787`).
 
 ## Den harness (LLM-drivable stack)
 
