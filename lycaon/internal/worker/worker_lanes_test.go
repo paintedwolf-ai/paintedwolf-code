@@ -579,8 +579,8 @@ func TestOverlayStackCrossPRInteractions(t *testing.T) {
 	if promoted.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promote status = %s, want merged", promoted.Status)
 	}
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("fallback rebuild applied %d entries, want exact manifest count %d", got, len(manifest.Entries))
+	if got := applied.Load(); got != 0 {
+		t.Fatalf("promote after workspace recreate applied %d entries to workspace, want 0", got)
 	}
 	assertFileHolds(t, filepath.Join(f.source, "main.go"), updatedMain)
 	assertFileHolds(t, filepath.Join(f.source, "assets", "big.txt"), largeBody)

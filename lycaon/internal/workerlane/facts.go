@@ -123,10 +123,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 
 func hasOpenLaterRound(later []workerrecords.Round, changes map[string]string) bool {
 	for _, r := range later {
-		if r.SettledAt == "" {
-			return true
-		}
-		if r.CheckpointID == "" {
+		if r.SettledAt == "" || r.CheckpointID == "" {
 			continue
 		}
 		cs := ChangeState(changes[r.ResultID])

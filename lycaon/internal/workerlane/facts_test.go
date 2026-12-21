@@ -156,14 +156,18 @@ func TestLandedRefreshSkippedWhenLaterRoundOpenOrUnsettled(t *testing.T) {
 	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land-1"}, "result-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-job-1"})
 	testutil.FailErr(t, "land round 1", err)
 
-	// Start round 2 unsettled: lane must stay kept, not refreshed.
+	// Start round 2 unsettled: RefreshIdle must refuse while round 2 is unsettled.
 	f.round(t, "job-2", "", "")
 	got := f.facts(t, fakeState{}, workerlane.Assignment{Write: true})
-	if sel := workerlane.Select(got); sel.Action != workerlane.ActionKeep {
-		t.Fatalf("landed round 1 with unsettled round 2 selected %+v, want keep", sel)
+	_, refreshed, err := f.lanes.RefreshIdle(t.Context(), workerlane.Request{
+		Actor: f.actor, Op: workerrecords.Op{ID: "refresh-unsettled"}, WorkerID: f.workerID, Facts: got,
+	})
+	testutil.FailErr(t, "refresh while unsettled", err)
+	if refreshed {
+		t.Fatal("RefreshIdle refreshed while round 2 was unsettled")
 	}
 
-	// Settle round 2 with its own open checkpoint: still kept, not refreshed.
+	// Settle round 2 with its own open checkpoint: kept, not refreshed.
 	f.settleRound(t, "job-2", "result-2", "cp-job-2")
 	got = f.facts(t, fakeState{}, workerlane.Assignment{Write: true})
 	if sel := workerlane.Select(got); sel.Action != workerlane.ActionKeep {

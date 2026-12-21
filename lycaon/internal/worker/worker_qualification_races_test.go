@@ -397,10 +397,13 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = e.merge.PromoteOverlay(t.Context(), "coord", job2.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, OverlayPromoteNotPendingCode)
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
 	wantReject(t, err, OverlayRejectWorkerWorkingCode)
+	merged2, err := e.merge.PromoteOverlay(t.Context(), "coord", job2.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "promote sealed earlier result while later round is admitted", err)
+	if merged2.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("promote r2 status = %s, want merged", merged2.Status)
+	}
 }
 
 func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
