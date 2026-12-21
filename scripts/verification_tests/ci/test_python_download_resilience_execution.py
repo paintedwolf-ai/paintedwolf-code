@@ -614,6 +614,8 @@ class AdopterContractTests(unittest.TestCase):
     def test_decide_sidecar_transport_retries_signed_url_within_budget_without_token(self):
         api = sidecar_transport.ActionsAPI("secret-token")
         archive_url = "https://asset.example.test/signed.zip"
+        clock = _Clock()
+        sleeps: list[float] = []
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, "opener") as opener:
             path = Path(tmp) / "archive.zip"
             opener.open.side_effect = [
@@ -621,10 +623,110 @@ class AdopterContractTests(unittest.TestCase):
                 http.client.IncompleteRead(b"part", 10),
                 io.BytesIO(b"complete-archive"),
             ]
-            with patch("time.sleep"):
-                api.download(99, path)
+            api.download(
+                99,
+                path,
+                sleep=lambda s: (sleeps.append(s), clock.advance(s)),
+                monotonic=clock.now,
+                jitter=lambda d: d,
+            )
             self.assertEqual(path.read_bytes(), b"complete-archive")
             self.assertEqual(opener.open.call_count, 3)
+            self.assertEqual(sleeps, [1.0])
             self.assertEqual(opener.open.call_args_list[0].args[0].get_header("Authorization"), "Bearer secret-token")
             self.assertEqual(opener.open.call_args_list[1].args, (archive_url,))
             self.assertEqual(opener.open.call_args_list[2].args, (archive_url,))
+
+    def test_decide_sidecar_transport_initial_get_direct_body_and_shared_attempt_ceiling(self):
+        archive_url = "https://asset.example.test/signed.zip"
+
+        # 1. Transient failure on initial artifact GET -> retry -> 302 -> signed asset succeeds.
+        api = sidecar_transport.ActionsAPI("secret-token")
+        clock = _Clock()
+        sleeps: list[float] = []
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, "opener") as opener:
+            path = Path(tmp) / "from-retry.zip"
+            opener.open.side_effect = [
+                urllib.error.HTTPError("https://api.github.com", 503, "unavailable", {}, None),
+                urllib.error.HTTPError("https://api.github.com", 302, "redirect", {"Location": archive_url}, None),
+                io.BytesIO(b"signed-bytes"),
+            ]
+            api.download(
+                7,
+                path,
+                sleep=lambda s: (sleeps.append(s), clock.advance(s)),
+                monotonic=clock.now,
+                jitter=lambda d: d,
+            )
+            self.assertEqual(path.read_bytes(), b"signed-bytes")
+            self.assertEqual(opener.open.call_count, 3)
+            self.assertEqual(sleeps, [1.0])
+            self.assertEqual(opener.open.call_args_list[0].args[0].get_header("Authorization"), "Bearer secret-token")
+            self.assertEqual(opener.open.call_args_list[1].args[0].get_header("Authorization"), "Bearer secret-token")
+            self.assertEqual(opener.open.call_args_list[2].args, (archive_url,))
+
+        # 2. Direct 200 response with mid-stream truncation retries under the shared helper.
+        api = sidecar_transport.ActionsAPI("secret-token")
+        clock = _Clock()
+        sleeps = []
+
+        class TruncatedDirect:
+            def __init__(self):
+                self._sent = False
+                self.length = 10
+
+            def read1(self, _size=-1):
+                if not self._sent:
+                    self._sent = True
+                    return b"part"
+                return b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, "opener") as opener:
+            path = Path(tmp) / "direct.zip"
+            opener.open.side_effect = [TruncatedDirect(), io.BytesIO(b"full-direct")]
+            api.download(
+                8,
+                path,
+                sleep=lambda s: (sleeps.append(s), clock.advance(s)),
+                monotonic=clock.now,
+                jitter=lambda d: d,
+            )
+            self.assertEqual(path.read_bytes(), b"full-direct")
+            self.assertEqual(opener.open.call_count, 2)
+            self.assertEqual(sleeps, [1.0])
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["direct.zip"])
+
+        # 3. Shared 4-attempt ceiling across initial GET (2x 503) + redirected signed URL (2x 503).
+        api = sidecar_transport.ActionsAPI("secret-token")
+        clock = _Clock()
+        sleeps = []
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, "opener") as opener:
+            path = Path(tmp) / "exhausted.zip"
+            opener.open.side_effect = [
+                urllib.error.HTTPError("https://api.github.com", 503, "down", {}, None),
+                urllib.error.HTTPError("https://api.github.com", 503, "down", {}, None),
+                urllib.error.HTTPError("https://api.github.com", 302, "redirect", {"Location": archive_url}, None),
+                urllib.error.HTTPError(archive_url, 503, "asset-down", {}, None),
+                urllib.error.HTTPError(archive_url, 503, "asset-down", {}, None),
+            ]
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                api.download(
+                    9,
+                    path,
+                    sleep=lambda s: (sleeps.append(s), clock.advance(s)),
+                    monotonic=clock.now,
+                    jitter=lambda d: d,
+                )
+            self.assertEqual(ctx.exception.code, 503)
+            self.assertEqual(opener.open.call_count, 5)
+            self.assertEqual(sleeps, [1.0, 2.0, 4.0])
+            self.assertFalse(path.exists())
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertEqual(opener.open.call_args_list[3].args, (archive_url,))
+            self.assertEqual(opener.open.call_args_list[4].args, (archive_url,))

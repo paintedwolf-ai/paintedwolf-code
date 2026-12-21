@@ -201,6 +201,7 @@ def _run_with_retries(
     base_delay: float = 1.0,
     max_delay: float = 30.0,
     opener=None,
+    open_response=None,
     sleep=time.sleep,
     monotonic=time.monotonic,
     now=None,
@@ -209,7 +210,8 @@ def _run_with_retries(
 ):
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
-    _validate_url(url, https_only=https_only)
+    if open_response is None:
+        _validate_url(url, https_only=https_only)
     deadline = monotonic() + total_timeout
     for attempt in range(1, max_attempts + 1):
         remaining = deadline - monotonic()
@@ -217,14 +219,19 @@ def _run_with_retries(
             raise TimeoutError("download exceeded total timeout")
         attempt_timeout = min(socket_timeout, remaining)
         try:
-            with _open_response(
-                url,
-                headers=headers,
-                no_redirect=no_redirect,
-                https_only=https_only,
-                timeout=attempt_timeout,
-                opener=opener,
-            ) as response:
+            opened = (
+                open_response(attempt_timeout)
+                if open_response is not None
+                else _open_response(
+                    url,
+                    headers=headers,
+                    no_redirect=no_redirect,
+                    https_only=https_only,
+                    timeout=attempt_timeout,
+                    opener=opener,
+                )
+            )
+            with opened as response:
                 if on_response is not None:
                     on_response(response)
                 return consume(response, deadline)
@@ -266,6 +273,7 @@ def download_file(
     max_delay: float = 30.0,
     chunk_size: int = 1 << 20,
     opener=None,
+    open_response=None,
     sleep=time.sleep,
     monotonic=time.monotonic,
     now=None,
@@ -310,6 +318,7 @@ def download_file(
         base_delay=base_delay,
         max_delay=max_delay,
         opener=opener,
+        open_response=open_response,
         sleep=sleep,
         monotonic=monotonic,
         now=now,
@@ -368,6 +377,7 @@ def fetch_bytes(
         base_delay=base_delay,
         max_delay=max_delay,
         opener=opener,
+        open_response=open_response,
         sleep=sleep,
         monotonic=monotonic,
         now=now,
@@ -419,6 +429,7 @@ def stream_digest(
         base_delay=base_delay,
         max_delay=max_delay,
         opener=opener,
+        open_response=open_response,
         sleep=sleep,
         monotonic=monotonic,
         now=now,
