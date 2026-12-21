@@ -48,7 +48,7 @@ func hasWakeablePendingOverlay(history []api.Message, state surface.ImplementSes
 		if ws == nil {
 			continue
 		}
-		if ws.Status == api.WorkerSummaryStatusPartial && ws.NextRound > 0 && ws.NextRefused == "" {
+		if (ws.Status == api.WorkerSummaryStatusPartial || ws.Status == api.WorkerSummaryStatusOpen) && ws.NextRound > 0 && ws.NextRefused == "" {
 			if id := strings.TrimSpace(ws.WorkerID); id != "" {
 				continuing[id] = struct{}{}
 			}
