@@ -53,7 +53,7 @@ func (s *workspaceSession) settleAll(
 				store = overlay.Store()
 			}
 			if prior.Decision == DatabaseCommitting {
-				reconciled, recErr := reconcileInterruptedSettlement(ctx, receipts, prior, &s.access, store)
+				reconciled, recErr := reconcileInterruptedSettlement(ctx, receipts, prior, &s.access, store, overlay)
 				if overlay != nil {
 					overlay.ClearOverlay()
 				}
@@ -64,7 +64,7 @@ func (s *workspaceSession) settleAll(
 			}
 			if prior.OverlayPending {
 				operand := s.access.Roots[prior.OutboxRoot]
-				updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, s.access.Broker, operand, s.access.Budget, s.access.Validate)
+				updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, s.access.Broker, operand, s.access.Budget, s.access.Validate, overlay)
 				if overlay != nil {
 					overlay.ClearOverlay()
 				}
@@ -72,6 +72,14 @@ func (s *workspaceSession) settleAll(
 					return updated.ToDatabaseSettlement(), updated.FileReport, retryErr
 				}
 				return nil, nil, retryErr
+			}
+			if prior.OutboxCleanupPending && prior.OutboxID != "" {
+				if err := deletePendingOutbox(ctx, receipts, prior, &s.access, execID); err != nil {
+					if overlay != nil {
+						overlay.ClearOverlay()
+					}
+					return prior.ToDatabaseSettlement(), prior.FileReport, err
+				}
 			}
 			if overlay != nil {
 				overlay.ClearOverlay()
@@ -549,9 +557,13 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 	if pubErr == nil {
 		dec.Decision = DatabasePublished
 		dec.OverlayPending = false
+		dec.OutboxCleanupPending = true
 		dec.CommittedSteps = appendUniqueStep(dec.CommittedSteps, "overlay_publish")
 		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
 			return dec.ToDatabaseSettlement(), report, fmt.Errorf("save published settlement receipt: %w", saveErr)
+		}
+		if hookErr := s.runStepHook(ctx, "outbox_delete"); hookErr != nil {
+			return dec.ToDatabaseSettlement(), report, hookErr
 		}
 		if delErr := shell.DeleteOverlayOutbox(pubCtx, shell.Invocation{
 			Args:        []string{outboxRootOperand},
@@ -561,6 +573,10 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 		}, outboxEntry.ID); delErr != nil {
 			return dec.ToDatabaseSettlement(), report, fmt.Errorf("delete settled overlay outbox %q: %w", outboxEntry.ID, delErr)
 		}
+		dec.OutboxCleanupPending = false
+		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
+			return dec.ToDatabaseSettlement(), report, fmt.Errorf("clear outbox cleanup flag: %w", saveErr)
+		}
 		return dec.ToDatabaseSettlement(), report, nil
 	}
 
@@ -568,6 +584,7 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 	if errors.As(pubErr, &conflictErr) {
 		dec.Decision = DatabasePartialSettlement
 		dec.OverlayPending = false
+		dec.OutboxCleanupPending = true
 		dec.Reason = "file_conflict"
 		dec.RestoreAvailable = true
 		for i := range dec.RootOutcomes {
@@ -576,14 +593,24 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 				dec.RootOutcomes[i].RestoreGeneration = dec.RootOutcomes[i].Generation
 			}
 		}
-		saveErr := saveIfStore(receipts, dec)
+		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
+			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
+		}
+		if hookErr := s.runStepHook(ctx, "outbox_delete"); hookErr != nil {
+			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, hookErr)
+		}
 		delErr := shell.DeleteOverlayOutbox(pubCtx, shell.Invocation{
 			Args:        []string{outboxRootOperand},
 			Broker:      s.access.Broker,
 			Budget:      s.access.Budget,
 			OperationID: execID + ":outbox-del",
 		}, outboxEntry.ID)
-		return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr, delErr)
+		if delErr != nil {
+			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, delErr)
+		}
+		dec.OutboxCleanupPending = false
+		saveErr := saveIfStore(receipts, dec)
+		return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
 	}
 
 	dec.Decision = DatabaseOverlayPending

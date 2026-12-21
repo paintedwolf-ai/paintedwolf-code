@@ -639,7 +639,12 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	return s.executeToolInvocation(ctx, req, execID)
 }
 
-func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+func resolveEvidenceSinks(req ToolRequest) (
+	pythonadmission.EvidenceSink,
+	*pythonadmission.MemoryEvidenceStore,
+	pythondocuments.EvidenceSink,
+	*pythondocuments.EvidenceLog,
+) {
 	var memAdm *pythonadmission.MemoryEvidenceStore
 	admEvidence := req.Admission.AdmissionEvidence
 	if admEvidence == nil {
@@ -652,20 +657,18 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		memDoc = pythondocuments.NewEvidenceLog()
 		docEvidence = memDoc
 	}
+	return admEvidence, memAdm, docEvidence, memDoc
+}
+
+func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+	admEvidence, memAdm, docEvidence, memDoc := resolveEvidenceSinks(req)
 
 	// Apply production default limits whenever any limit field is unset.
 	limits := applyDefaultLimits(req.Limits)
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
-	store, rootSpecs := buildDocumentStore(req)
-	receiptStore, releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, store, rootSpecs)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseExec()
-	if prior != nil {
-		return prior, nil
-	}
+	receiptStore := s.resolveSettlementStore(req)
+	store, rootSpecs := buildDocumentStore(req, receiptStore)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID: execID,
 		Store:       store,
@@ -674,6 +677,17 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Evidence:    docEvidence,
 		Now:         s.clock.Now,
 	})
+	releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, receiptStore, store, overlay, rootSpecs)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseExec()
+	if prior != nil {
+		if prior.DocumentEvidence == nil {
+			prior.DocumentEvidence = memDoc
+		}
+		return prior, nil
+	}
 
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -752,9 +766,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
 	}
-	var workspace *workspaceDevice
-	var fileOnly *fileOnlySettlement
-	workspace, fileOnly = s.attachWorkspaceSettlement(execCtx, req, execID, receiptStore, rootSpecs, overlay, stopLatch, observer, &inv)
+	workspace, fileOnly, err := s.attachWorkspaceSettlement(execCtx, req, execID, receiptStore, rootSpecs, overlay, stopLatch, observer, &inv)
+	if err != nil {
+		return nil, err
+	}
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
 		defer guestHTTPAdapter.CloseAll()
@@ -799,80 +814,6 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
-}
-
-func (s *Service) resolveSettlementStore(req ToolRequest) *SettlementReceiptStore {
-	if req.Settlement.Store != nil {
-		return req.Settlement.Store
-	}
-	return s.settlementStore
-}
-
-func (s *Service) acquireAndReplaySettlement(
-	ctx context.Context,
-	req ToolRequest,
-	execID string,
-	store pythondocuments.DocumentStore,
-	rootSpecs []pythondocuments.RootSpec,
-) (*SettlementReceiptStore, func(), *ToolResponse, error) {
-	receiptStore := s.resolveSettlementStore(req)
-	releaseExec, err := receiptStore.Acquire(ctx, execID)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	prior, replayErr := replayOrReconcileSettlement(ctx, req, execID, receiptStore, store, rootSpecs)
-	if replayErr != nil {
-		releaseExec()
-		return nil, nil, nil, replayErr
-	}
-	return receiptStore, releaseExec, prior, nil
-}
-
-func (s *Service) attachWorkspaceSettlement(
-	execCtx context.Context,
-	req ToolRequest,
-	execID string,
-	receiptStore *SettlementReceiptStore,
-	rootSpecs []pythondocuments.RootSpec,
-	overlay *pythondocuments.OverlayAdapter,
-	stopLatch *pythonruntime.StopLatch,
-	observer *pythonadmission.AdmissionObserver,
-	inv *pythonruntime.Invocation,
-) (*workspaceDevice, *fileOnlySettlement) {
-	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, *inv) {
-		if access, err := req.Databases(execCtx, execID); err == nil {
-			if access.OperationID == "" {
-				access.OperationID = execID
-			}
-			if access.SettlementStore == nil {
-				access.SettlementStore = receiptStore
-			}
-			access.SettlementScope = buildSettlementScope(req, rootSpecs, access.Order)
-			if access.StepHook == nil {
-				access.StepHook = req.Settlement.StepHook
-			}
-			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
-				ws := &workspaceDevice{session: session}
-				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = ws
-				inv.DatabaseNamespace = session.access.Namespace
-				inv.Workspace = workspaceSettlement{inv.Workspace, ws}
-				return ws, nil
-			}
-		}
-		return nil, nil
-	}
-	if receiptStore != nil {
-		fo := &fileOnlySettlement{
-			OverlayAdapter: overlay,
-			execID:         execID,
-			scope:          buildSettlementScope(req, rootSpecs, nil),
-			receipts:       receiptStore,
-			stepHook:       req.Settlement.StepHook,
-		}
-		inv.Workspace = fo
-		return nil, fo
-	}
-	return nil, nil
 }
 
 func (s *Service) executePreview(
@@ -1007,8 +948,11 @@ func (s *Service) executePipModule(execID string, args []string, managedRequestH
 	}, nil
 }
 
-func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
+func buildDocumentStore(req ToolRequest, ledger pythondocuments.OperationLedger) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
 	if req.Store != nil {
+		if hs, ok := req.Store.(*pythondocuments.HostDocumentStore); ok && ledger != nil {
+			hs.SetOperationLedger(ledger)
+		}
 		return req.Store, req.RootSpecs
 	}
 	if len(req.Roots) == 0 {
@@ -1030,6 +974,9 @@ func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pytho
 	// HostDocumentStore allows reads and rejects any workspace write with
 	// pythondocuments.ErrMutationDoorUnavailable.
 	store := pythondocuments.NewHostDocumentStore(req.Roots, req.Editor, req.MutationDoor)
+	if ledger != nil {
+		store.SetOperationLedger(ledger)
+	}
 	specs := req.RootSpecs
 	if len(specs) == 0 {
 		specs = make([]pythondocuments.RootSpec, 0, len(req.Roots))

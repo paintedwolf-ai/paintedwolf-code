@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -44,7 +45,7 @@ func publishOverlayMutationsStepwise(
 		return &pythonruntime.SettlementReport{CleanCompletion: false}, errors.New("overlay mutation list is empty")
 	}
 	if dec.AppliedMutations == nil {
-		dec.AppliedMutations = map[string]pythondocuments.DocumentRevision{}
+		dec.AppliedMutations = map[string]string{}
 	}
 	report := &pythonruntime.SettlementReport{CleanCompletion: true}
 	for _, m := range mutations {
@@ -55,10 +56,11 @@ func publishOverlayMutationsStepwise(
 				Operation:         m.Operation,
 				PreviousTarget:    m.Source,
 				BaseRevision:      m.BaseRevision.Identity(),
-				CommittedRevision: prevRev.Identity(),
+				CommittedRevision: prevRev,
 			})
 			continue
 		}
+		m.OperationID = dec.ExecutionID + ":" + key
 		if stepHook != nil {
 			if err := stepHook(ctx, "overlay_mutation:"+key); err != nil {
 				report.CleanCompletion = false
@@ -84,10 +86,23 @@ func publishOverlayMutationsStepwise(
 			report.PartialFailureError = pubErr.Error()
 			return report, pubErr
 		}
-		// Record the resulting revision so retries never re-apply or misclassify
-		// our own write as an external conflict.
-		snap, _ := store.StatDocument(context.WithoutCancel(ctx), m.Target)
-		dec.AppliedMutations[key] = snap.Revision
+		if singleReport == nil || len(singleReport.Published) == 0 {
+			err := fmt.Errorf("overlay mutation %s returned no committed revision", key)
+			report.CleanCompletion = false
+			report.PartialFailure = err
+			report.PartialFailureError = err.Error()
+			return report, err
+		}
+		committedRev := singleReport.Published[len(singleReport.Published)-1].CommittedRevision
+		if stepHook != nil {
+			if err := stepHook(ctx, "overlay_mutation_before_save:"+key); err != nil {
+				report.CleanCompletion = false
+				report.PartialFailure = err
+				report.PartialFailureError = err.Error()
+				return report, err
+			}
+		}
+		dec.AppliedMutations[key] = committedRev
 		dec.FileReport = report
 		if receipts != nil {
 			if saveErr := receipts.Save(*dec); saveErr != nil {
@@ -122,7 +137,12 @@ func RetryPendingOverlay(
 	dbOperand string,
 	budget relation.Budget,
 	validate func(context.Context) error,
+	overlays ...*pythondocuments.OverlayAdapter,
 ) (*SettlementDecision, error) {
+	var overlay *pythondocuments.OverlayAdapter
+	if len(overlays) > 0 {
+		overlay = overlays[0]
+	}
 	if receipts == nil {
 		return nil, errors.New("settlement receipt store is nil")
 	}
@@ -188,12 +208,13 @@ func RetryPendingOverlay(
 		mutations = dec.OverlayMutations
 	}
 
-	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, dec, store, nil, mutations, nil)
+	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, dec, store, overlay, mutations, nil)
 	dec.FileReport = report
 	if pubErr == nil {
 		dec.Decision = DatabasePublished
 		dec.OverlayPending = false
 		dec.OverlayMutations = nil
+		dec.OutboxCleanupPending = outboxID != ""
 		dec.CommittedSteps = appendUniqueStep(dec.CommittedSteps, "overlay_publish")
 		if saveErr := receipts.Save(*dec); saveErr != nil {
 			return dec, fmt.Errorf("save published settlement receipt: %w", saveErr)
@@ -207,6 +228,10 @@ func RetryPendingOverlay(
 			}, outboxID); delErr != nil {
 				return dec, fmt.Errorf("delete settled overlay outbox %q: %w", outboxID, delErr)
 			}
+			dec.OutboxCleanupPending = false
+			if saveErr := receipts.Save(*dec); saveErr != nil {
+				return dec, fmt.Errorf("clear outbox cleanup flag: %w", saveErr)
+			}
 		}
 		return dec, nil
 	}
@@ -216,6 +241,7 @@ func RetryPendingOverlay(
 		dec.Decision = DatabasePartialSettlement
 		dec.OverlayPending = false
 		dec.OverlayMutations = nil
+		dec.OutboxCleanupPending = outboxID != ""
 		dec.Reason = "file_conflict"
 		if len(dec.RootOutcomes) > 0 {
 			dec.RestoreAvailable = true
@@ -238,6 +264,10 @@ func RetryPendingOverlay(
 			}, outboxID); delErr != nil {
 				return dec, fmt.Errorf("delete conflicted overlay outbox %q: %w", outboxID, errors.Join(pubErr, delErr))
 			}
+			dec.OutboxCleanupPending = false
+			if saveErr := receipts.Save(*dec); saveErr != nil {
+				return dec, fmt.Errorf("clear conflicted outbox cleanup flag: %w", errors.Join(pubErr, saveErr))
+			}
 		}
 		return dec, pubErr
 	}
@@ -256,6 +286,7 @@ func reconcileInterruptedSettlement(
 	dec *SettlementDecision,
 	access *Databases,
 	overlayStore pythondocuments.DocumentStore,
+	overlay *pythondocuments.OverlayAdapter,
 ) (*SettlementDecision, error) {
 	if dec.Decision != DatabaseCommitting {
 		return dec, nil
@@ -269,7 +300,7 @@ func reconcileInterruptedSettlement(
 		if overlayStore == nil {
 			return dec, errors.New("cannot reconcile pending file-only settlement without document store")
 		}
-		return RetryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, nil, "", nil, nil)
+		return RetryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, nil, "", nil, nil, overlay)
 	}
 	if access == nil || access.Broker == nil {
 		return dec, errors.New("cannot reconcile interrupted database settlement without database broker")
@@ -357,7 +388,7 @@ func reconcileInterruptedSettlement(
 		if overlayStore == nil {
 			return dec, errors.New("cannot resume pending overlay without document store")
 		}
-		return RetryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, access.Broker, access.Roots[dec.OutboxRoot], access.Budget, access.Validate)
+		return RetryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, access.Broker, access.Roots[dec.OutboxRoot], access.Budget, access.Validate, overlay)
 	}
 	dec.Decision = DatabasePublished
 	dec.OverlayPending = false
@@ -395,6 +426,7 @@ func replayOrReconcileSettlement(
 	execID string,
 	receipts *SettlementReceiptStore,
 	store pythondocuments.DocumentStore,
+	overlay *pythondocuments.OverlayAdapter,
 	rootSpecs []pythondocuments.RootSpec,
 ) (*ToolResponse, error) {
 	if receipts == nil || execID == "" {
@@ -413,7 +445,7 @@ func replayOrReconcileSettlement(
 	if req.Databases != nil {
 		a, accErr := req.Databases(ctx, execID)
 		if accErr != nil {
-			if prior.Kind != CommitKindFileOnly || prior.Decision == DatabaseCommitting || prior.OverlayPending {
+			if prior.Kind != CommitKindFileOnly || prior.Decision == DatabaseCommitting || prior.OverlayPending || prior.OutboxCleanupPending {
 				return nil, fmt.Errorf("load database authority for settlement replay %q: %w", execID, accErr)
 			}
 		} else {
@@ -428,7 +460,7 @@ func replayOrReconcileSettlement(
 	}
 
 	if prior.Decision == DatabaseCommitting {
-		reconciled, recErr := reconcileInterruptedSettlement(ctx, receipts, prior, access, store)
+		reconciled, recErr := reconcileInterruptedSettlement(ctx, receipts, prior, access, store, overlay)
 		if reconciled != nil {
 			prior = reconciled
 		}
@@ -446,7 +478,7 @@ func replayOrReconcileSettlement(
 			dbBudget = access.Budget
 			validate = access.Validate
 		}
-		updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, dbBroker, dbOperand, dbBudget, validate)
+		updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, dbBroker, dbOperand, dbBudget, validate, overlay)
 		if updated != nil {
 			prior = updated
 		}
@@ -458,7 +490,13 @@ func replayOrReconcileSettlement(
 		}
 	}
 
-	clean := prior.Decision == DatabasePublished && !prior.OverlayPending
+	if prior.OutboxCleanupPending && prior.OutboxID != "" {
+		if err := deletePendingOutbox(ctx, receipts, prior, access, execID); err != nil {
+			return nil, err
+		}
+	}
+
+	clean := prior.Decision == DatabasePublished && !prior.OverlayPending && !prior.OutboxCleanupPending
 	exitCode := 0
 	if !clean {
 		exitCode = 1
@@ -470,4 +508,114 @@ func replayOrReconcileSettlement(
 		Settlement:      prior.FileReport,
 		Databases:       prior.ToDatabaseSettlement(),
 	}, nil
+}
+
+func deletePendingOutbox(
+	ctx context.Context,
+	receipts *SettlementReceiptStore,
+	prior *SettlementDecision,
+	access *Databases,
+	execID string,
+) error {
+	if access == nil || access.Broker == nil || access.Roots[prior.OutboxRoot] == "" {
+		return fmt.Errorf("cannot delete settled overlay outbox %q without database authority", prior.OutboxID)
+	}
+	if access.Validate != nil {
+		if err := access.Validate(ctx); err != nil {
+			return fmt.Errorf("outbox cleanup authority revoked: %w", err)
+		}
+	}
+	if delErr := shell.DeleteOverlayOutbox(context.WithoutCancel(ctx), shell.Invocation{
+		Args:        []string{access.Roots[prior.OutboxRoot]},
+		Broker:      access.Broker,
+		Budget:      access.Budget,
+		OperationID: execID + ":outbox-del",
+	}, prior.OutboxID); delErr != nil {
+		return fmt.Errorf("delete pending settled overlay outbox %q: %w", prior.OutboxID, delErr)
+	}
+	prior.OutboxCleanupPending = false
+	if saveErr := receipts.Save(*prior); saveErr != nil {
+		return fmt.Errorf("persist cleared outbox cleanup state: %w", saveErr)
+	}
+	return nil
+}
+
+func (s *Service) resolveSettlementStore(req ToolRequest) *SettlementReceiptStore {
+	if req.Settlement.Store != nil {
+		return req.Settlement.Store
+	}
+	return s.settlementStore
+}
+
+func (s *Service) acquireAndReplaySettlement(
+	ctx context.Context,
+	req ToolRequest,
+	execID string,
+	receiptStore *SettlementReceiptStore,
+	store pythondocuments.DocumentStore,
+	overlay *pythondocuments.OverlayAdapter,
+	rootSpecs []pythondocuments.RootSpec,
+) (func(), *ToolResponse, error) {
+	releaseExec, err := receiptStore.Acquire(ctx, execID)
+	if err != nil {
+		return nil, nil, err
+	}
+	prior, replayErr := replayOrReconcileSettlement(ctx, req, execID, receiptStore, store, overlay, rootSpecs)
+	if replayErr != nil {
+		releaseExec()
+		return nil, nil, replayErr
+	}
+	return releaseExec, prior, nil
+}
+
+func (s *Service) attachWorkspaceSettlement(
+	execCtx context.Context,
+	req ToolRequest,
+	execID string,
+	receiptStore *SettlementReceiptStore,
+	rootSpecs []pythondocuments.RootSpec,
+	overlay *pythondocuments.OverlayAdapter,
+	stopLatch *pythonruntime.StopLatch,
+	observer *pythonadmission.AdmissionObserver,
+	inv *pythonruntime.Invocation,
+) (*workspaceDevice, *fileOnlySettlement, error) {
+	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, *inv) {
+		access, err := req.Databases(execCtx, execID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("load database authority: %w", err)
+		}
+		if len(access.Order) > 0 {
+			if access.OperationID == "" {
+				access.OperationID = execID
+			}
+			if access.SettlementStore == nil {
+				access.SettlementStore = receiptStore
+			}
+			access.SettlementScope = buildSettlementScope(req, rootSpecs, access.Order)
+			if access.StepHook == nil {
+				access.StepHook = req.Settlement.StepHook
+			}
+			session := newWorkspaceSession(execCtx, access, stopLatch, observer)
+			if session == nil {
+				return nil, nil, errors.New("initialize database workspace session: invalid or unauthorized database configuration")
+			}
+			ws := &workspaceDevice{session: session}
+			inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = ws
+			inv.DatabaseNamespace = session.access.Namespace
+			inv.Workspace = workspaceSettlement{inv.Workspace, ws}
+			return ws, nil, nil
+		}
+	}
+	if receiptStore != nil {
+		fo := &fileOnlySettlement{
+			OverlayAdapter: overlay,
+			execID:         execID,
+			scope:          buildSettlementScope(req, rootSpecs, nil),
+			receipts:       receiptStore,
+			stepHook:       req.Settlement.StepHook,
+		}
+		inv.Workspace = fo
+		return nil, fo, nil
+	}
+	return nil, nil, nil
 }
