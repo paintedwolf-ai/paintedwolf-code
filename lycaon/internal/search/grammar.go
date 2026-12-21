@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Project scope resolver tokens for the optional project: filter.
@@ -58,13 +59,14 @@ func mustLoadDSLGrammar() ([]string, map[string]struct{}, map[string][]string) {
 	return fields, singleValued, values
 }
 
-// ParseErrorKind is the typed parse-error taxonomy for the UI linter.
-type ParseErrorKind string
+// ParseErrorKind is the typed parse-error taxonomy declared in
+// docs/openapi/vocab/SearchParseErrorKind.yaml and shared with Den's UI linter.
+type ParseErrorKind = api.SearchParseErrorKind
 
 const (
-	ParseErrSyntax       ParseErrorKind = "syntax"
-	ParseErrEmptyValue   ParseErrorKind = "empty_value"
-	ParseErrInvalidValue ParseErrorKind = "invalid_value"
+	ParseErrSyntax       = api.SearchParseErrorKindSyntax
+	ParseErrEmptyValue   = api.SearchParseErrorKindEmptyValue
+	ParseErrInvalidValue = api.SearchParseErrorKindInvalidValue
 )
 
 // ParseError contains query diagnostics without raw SQL.

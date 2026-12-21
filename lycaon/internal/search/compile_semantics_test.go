@@ -76,7 +76,30 @@ func TestGrammarVocabulariesMatchHostConstants(t *testing.T) {
 	}
 	assertSameSet("kind", wantKinds)
 	assertSameSet("source", wantSources)
+}
 
+// TestCompileCoversEveryDeclaredParseErrorKind ties the query compiler's parse
+// error kinds to the generated wire vocabulary so neither can drift alone.
+func TestCompileCoversEveryDeclaredParseErrorKind(t *testing.T) {
+	probes := map[wire.SearchParseErrorKind]string{
+		ParseErrSyntax:       "   ",
+		ParseErrEmptyValue:   "kind:",
+		ParseErrInvalidValue: "kind:bogus needle",
+	}
+	declared := wire.AllSearchParseErrorKindValues()
+	if len(probes) != len(declared) {
+		t.Fatalf("compiler parse error kinds = %d, wire vocabulary = %d (%v)", len(probes), len(declared), declared)
+	}
+	for _, kind := range declared {
+		query, ok := probes[kind]
+		if !ok {
+			t.Fatalf("wire SearchParseErrorKind %q has no compiler probe", kind)
+		}
+		pe := compileErr(t, query)
+		if pe.Kind != kind {
+			t.Fatalf("CompileQuery(%q).Kind = %q, want %q", query, pe.Kind, kind)
+		}
+	}
 }
 
 func TestCompileRejectsContradictoryKindPair(t *testing.T) {

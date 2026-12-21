@@ -208,6 +208,7 @@ import type {
   SearchExportFormat,
   SearchHitKind,
   SearchIssueReason,
+  SearchParseErrorKind,
   SearchReplaceHunkContext,
   SearchReplacePreviewState,
   SearchReplaceSkipReason,
@@ -2389,6 +2390,12 @@ export const SEARCH_ISSUE_REASON = {
   SYMBOL_BUDGET: "symbol_budget",
   WATCH_UNPROVEN: "watch_unproven",
 } as const satisfies Record<string, SearchIssueReason>;
+
+export const SEARCH_PARSE_ERROR_KIND = {
+  SYNTAX: "syntax",
+  EMPTY_VALUE: "empty_value",
+  INVALID_VALUE: "invalid_value",
+} as const satisfies Record<string, SearchParseErrorKind>;
 
 export const SEARCH_REPLACE_HUNK_CONTEXT = {
   CODE: "code",

@@ -22105,6 +22105,13 @@ components:
         - global
         - current
         - slug
+    SearchParseErrorKind:
+      type: string
+      description: Typed parse-error taxonomy returned by the search query compiler and consumed by Den's query linter.
+      enum:
+        - syntax
+        - empty_value
+        - invalid_value
     SearchExportFormat:
       type: string
       enum:
