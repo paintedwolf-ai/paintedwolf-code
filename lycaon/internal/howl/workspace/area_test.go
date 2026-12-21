@@ -420,7 +420,7 @@ func TestFrameReorderAndStaleAuthority(t *testing.T) {
 		}
 		next := capture(t, path, r)
 		visible, err := f.Visible(t.Context())
-		if err != nil || !slices.Equal(visible, entries) || !slices.Equal(next.Entries(), want) || f.Epoch() != 1 || next.Epoch() != r.Generation {
+		if err != nil || len(visible) == 0 || !visible[0].Records() || !slices.Equal(visible[1:], entries) || !slices.Equal(next.Entries(), want) || f.Epoch() != 1 || next.Epoch() != r.Generation {
 			t.Fatalf("order=%v frozen=%v next=%v err=%v", order, visible, next.Entries(), err)
 		}
 		if err := f.Guard(t.Context(), all, func() error { return nil }); err != nil {

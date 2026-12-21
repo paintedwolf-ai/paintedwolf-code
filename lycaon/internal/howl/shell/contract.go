@@ -52,6 +52,9 @@ type Lease struct {
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.
 	New, Memory bool
+	// Records marks the reserved records entry. It has no source and no
+	// storage: New, Memory and ReadOnly are always set with it.
+	Records bool
 	// Acquire reserves a writer slot and rollback journal until settlement.
 	Acquire func(context.Context) (release func(), err error)
 	// Publish checks the projected database bytes under a session-wide

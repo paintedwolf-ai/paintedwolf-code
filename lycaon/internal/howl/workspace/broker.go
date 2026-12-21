@@ -44,6 +44,9 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	if err != nil {
 		return nil, err
 	}
+	if e.records {
+		return b.openRecords(ctx, e)
+	}
 	var lease *shell.Lease
 	var closed atomic.Bool
 	validate := func(ctx context.Context, key string) error {
@@ -91,6 +94,35 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	}
 	if lease == nil {
 		return nil, ErrUnavailable
+	}
+	return lease, nil
+}
+
+// openRecords never touches session storage. The lease is memory only and
+// read-only, so the connection can hold TEMP objects and nothing else.
+func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error) {
+	var closed atomic.Bool
+	validate := func(ctx context.Context, key string) error {
+		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
+			if closed.Load() {
+				return ErrStale
+			}
+			return nil
+		})
+	}
+	var lease *shell.Lease
+	err := b.frame.Guard(ctx, []string{e.Key}, func() error {
+		unpin, err := b.frame.area.directory.pin(ctx, false)
+		if err != nil {
+			return err
+		}
+		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true,
+			Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate,
+			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return lease, nil
 }
