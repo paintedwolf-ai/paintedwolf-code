@@ -18,7 +18,7 @@ import (
 type memView map[string]string
 
 func (m memView) Identity() graph.Identity {
-	return graph.Identity{RootID: "graph-test-root", SnapshotID: "1", Visibility: "all"}
+	return graph.Identity{RootID: "graph-test-root", Label: "sample", SnapshotID: "1", Visibility: "owner"}
 }
 func (m memView) Validate(context.Context) error { return nil }
 func (m memView) Files(context.Context) ([]graph.File, error) {
