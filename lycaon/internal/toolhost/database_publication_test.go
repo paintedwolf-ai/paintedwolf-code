@@ -195,7 +195,10 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 	for _, route := range []string{"command", "python"} {
 		t.Run(route, func(t *testing.T) {
 			name := "agent_" + route + ".go"
-			before := "package src\nfunc Old() {}\nfunc Run() { Old() }\n"
+			oldSym := "Old_" + route
+			newSym := "New_" + route
+			runSym := "Run_" + route
+			before := "package src\nfunc " + oldSym + "() {}\nfunc " + runSym + "() { " + oldSym + "() }\n"
 			path := filepath.Join(f.Dir, name)
 			testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(before), 0o600))
 
@@ -236,14 +239,14 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			// 1. Real route execution (sqlite3 shell.Run vs Python shell.OpenStaged) through databaseReviews:
 			// default preview=0 applies through PublishAgentDatabaseChanges and preserves MutationRecorder.
 			operand := filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
-			renameSQL := "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'New' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Old' AND d.path='" + name + "'"
+			renameSQL := "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'" + newSym + "' FROM definitions d CROSS JOIN snapshot s WHERE d.name='" + oldSym + "' AND d.path='" + name + "'"
 			testutil.FailErr(t, "route default rename", execDatabaseRoute(ctx, route, operand, tc, rev, broker, f.Boundary, memory, "apply-"+route, renameSQL, nil))
 			if !slices.Contains(spy.paths, name) {
 				t.Fatalf("MutationRecorder lost path %q: recorded=%v", name, spy.paths)
 			}
 			after, err := os.ReadFile(path)
 			testutil.FailErr(t, "read updated file", err)
-			if !strings.Contains(string(after), "func New()") || !strings.Contains(string(after), "New()") {
+			if !strings.Contains(string(after), "func "+newSym+"()") || !strings.Contains(string(after), newSym+"()") {
 				t.Fatalf("file not updated on %s route: %q", route, after)
 			}
 
@@ -257,7 +260,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 				}
 				revDenied, err := databaseReviews(tcDenied, entry, broker, revisions, false, route)
 				testutil.FailErr(t, "denied reviews", err)
-				if err := execDatabaseRoute(ctx, route, operand, tcDenied, revDenied, broker, f.Boundary, memory, "deny-"+denyMode+"-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Blocked' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", nil); err == nil {
+				if err := execDatabaseRoute(ctx, route, operand, tcDenied, revDenied, broker, f.Boundary, memory, "deny-"+denyMode+"-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Blocked_"+route+"' FROM definitions d CROSS JOIN snapshot s WHERE d.name='"+newSym+"' AND d.path='"+name+"'", nil); err == nil {
 					t.Fatalf("%s route allowed %s request", route, denyMode)
 				}
 				revDenied.Close()
@@ -270,13 +273,13 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			}
 			revReviewDeny, err := databaseReviews(tcReviewDeny, entry, broker, revisions, true, route)
 			testutil.FailErr(t, "review-deny reviews", err)
-			if err := execDatabaseRoute(ctx, route, operand, tcReviewDeny, revReviewDeny, broker, f.Boundary, memory, "review-deny-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'BlockedReview' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", nil); err == nil {
+			if err := execDatabaseRoute(ctx, route, operand, tcReviewDeny, revReviewDeny, broker, f.Boundary, memory, "review-deny-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'BlockedReview_"+route+"' FROM definitions d CROSS JOIN snapshot s WHERE d.name='"+newSym+"' AND d.path='"+name+"'", nil); err == nil {
 				t.Fatalf("%s route bypassed exact-path review denial", route)
 			}
 			revReviewDeny.Close()
 
 			// 4. Changed authority before publication (mode switched to Ask between selection and commit): refused on both routes.
-			if err := execDatabaseRoute(ctx, route, operand, tc, rev, broker, f.Boundary, memory, "revoked-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Revoked' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", func() {
+			if err := execDatabaseRoute(ctx, route, operand, tc, rev, broker, f.Boundary, memory, "revoked-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Revoked_"+route+"' FROM definitions d CROSS JOIN snapshot s WHERE d.name='"+newSym+"' AND d.path='"+name+"'", func() {
 				_, _ = store.SetMode(ctx, f.Session, api.SessionModeAsk)
 			}); err == nil {
 				t.Fatalf("%s route published after session authority changed to Ask", route)
