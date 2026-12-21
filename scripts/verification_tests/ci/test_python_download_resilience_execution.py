@@ -156,26 +156,31 @@ class DownloadResilienceTests(unittest.TestCase):
             self.assertEqual(sleeps, [1.0, 3.0, 2.0])
 
     def test_retry_after_exceeding_remaining_budget_stops_immediately(self):
-        def handle(req, _attempt):
-            req.send_response(429)
-            req.send_header("Retry-After", "120")
-            req.send_header("Content-Length", "0")
-            req.end_headers()
+        for header_value in ("120", "9999999999999", "9" * 400):
+            def handle(req, _attempt, value=header_value):
+                req.send_response(429)
+                req.send_header("Retry-After", value)
+                req.send_header("Content-Length", "0")
+                req.end_headers()
 
-        clock = _Clock()
-        sleeps: list[float] = []
-        with _FixtureServer(handle) as server:
-            with self.assertRaises(urllib.error.HTTPError) as ctx:
-                dl.fetch_bytes(
-                    server.url + "/rate-limited",
-                    total_timeout=30.0,
-                    sleep=sleeps.append,
-                    monotonic=clock.now,
-                    jitter=lambda d: d,
-                )
-            self.assertEqual(ctx.exception.code, 429)
-            self.assertEqual(len(server.requests), 1)
-            self.assertEqual(sleeps, [])
+            clock = _Clock()
+            sleeps: list[float] = []
+            with self.subTest(retry_after=header_value), _FixtureServer(handle) as server:
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    dl.fetch_bytes(
+                        server.url + "/rate-limited",
+                        total_timeout=30.0,
+                        sleep=sleeps.append,
+                        monotonic=clock.now,
+                        jitter=lambda d: d,
+                    )
+                self.assertEqual(ctx.exception.code, 429)
+                self.assertEqual(len(server.requests), 1)
+                self.assertEqual(sleeps, [])
+
+        self.assertIsNone(dl._retry_after_seconds({"Retry-After": "-5"}))
+        self.assertIsNone(dl._retry_after_seconds({"Retry-After": "nan"}))
+        self.assertEqual(dl._retry_after_seconds({"Retry-After": "inf"}), float("inf"))
 
     def test_backoff_exceeding_remaining_budget_and_exhausted_attempts(self):
         def handle(req, _attempt):
