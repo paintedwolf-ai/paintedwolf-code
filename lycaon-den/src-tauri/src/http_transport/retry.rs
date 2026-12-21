@@ -444,7 +444,7 @@ mod tests {
                     async move {
                         counter.fetch_add(1, Ordering::SeqCst);
                         signal_backoff.notify_one();
-                        Err(AttemptError::transient("temporary"))
+                        Err::<(), _>(AttemptError::transient("temporary"))
                     }
                 },
             )
