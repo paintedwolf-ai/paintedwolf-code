@@ -88,14 +88,14 @@ def lane_commands(name, lane, profile, scope, goos=None):
             packages = selected
     if phases == "changed-packages":
         from ci_policy.impact import buildable, changed_packages
-        # The plan deals the change's packages into this job's share; a run outside a plan selects them itself.
-        # The planner selects this lane only for a change that edits Go source, so no scope is a fault.
-        packages = planned_share() or changed_packages(scope or {"paths": []})
-        if packages:
-            packages = buildable(packages, recipe_tags(targets[0]), goos)
-        if not packages:
-            raise ValueError(f"CI lane {name} found no changed Go package that builds on this runner")
-        command += ["--", *packages]
+        # A diagnostic or a missing comparison runs the full recipe. A known selection
+        # still has to yield runnable packages, even when this job has only one share.
+        share = planned_share()
+        if share or scope and (scope["paths"] or not scope["full"]):
+            packages = buildable(share or changed_packages(scope), recipe_tags(targets[0]), goos)
+            if not packages:
+                raise ValueError(f"CI lane {name} found no changed Go package that builds on this runner")
+            command += ["--", *packages]
     commands = [command]
     # A selection reaches one target at a time, so a lane's arguments run as one phase per target.
     if "arguments" in lane and len(hosted_plan.invocation(targets)) > 1:
