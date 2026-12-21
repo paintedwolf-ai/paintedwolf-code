@@ -18,11 +18,11 @@ import (
 	"pgregory.net/rapid"
 )
 
-func TestOneCanonicalWorkerCard(t *testing.T) {
+func TestOneCanonicalWorkerCard(tb *testing.T) {
 	ctx := context.Background()
 
-	store := storetest.New(t, testdbseed.DefaultProjectID)
-	rapid.Check(t, func(t *rapid.T) {
+	store := storetest.New(tb, testdbseed.DefaultProjectID)
+	rapid.Check(tb, func(t *rapid.T) {
 		mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 		sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 		failErr(t, "create session", err)
@@ -30,7 +30,7 @@ func TestOneCanonicalWorkerCard(t *testing.T) {
 
 		jobID := uuid.NewString()
 		childSessionID := "child-" + jobID
-		testdbseed.InsertWorkerJob(t, store.DB(), jobID, childSessionID)
+		testdbseed.InsertWorkerJob(tb, store.DB(), jobID, childSessionID)
 		canonicalID := uuid.NewString()
 		enqueue := `{"job_id":"` + jobID + `","status":"enqueued"}`
 		failErr(t, "seed canonical row", store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
