@@ -382,7 +382,7 @@ with sqlite3.connect(dbdir / "records.db") as rec:
         rec.execute("CREATE TABLE forbidden_rec(x)")
         raise AssertionError("records.db accepted write in python")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("read_only",), repr(err)
+        assert type(err) is sqlite3.DatabaseError and err.args == ("records_read_only",), repr(err)
 print("all-ok")
 `
 	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": allCode}); out.Stdout != "all-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 2 {
@@ -505,7 +505,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as rec:
         rec.execute("CREATE TABLE forbidden_rootless(x)")
         raise AssertionError("rootless records.db accepted write in python")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("read_only",), repr(err)
+        assert type(err) is sqlite3.DatabaseError and err.args == ("records_read_only",), repr(err)
     try:
         rec.execute("SELECT 1 FROM calls")
         raise AssertionError("rootless records.db exposed source relation")

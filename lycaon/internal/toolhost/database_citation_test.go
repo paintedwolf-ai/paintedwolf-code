@@ -358,8 +358,7 @@ func (b pipelineRecordsBroker) Guard(_ context.Context, _ []string, publish func
 }
 
 func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
-	f := newComposedProgramFixture(t)
-	testutil.FailErr(t, "register sqlite3", f.Runtime.Registry.RegisterOperation("sqlite3"))
+	f, _, _, _ := recordsFixture(t, nil)
 	ctx := t.Context()
 
 	const row1 = "m1|first recall line\n"
@@ -428,7 +427,7 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 		return out, all[before:]
 	}
 
-	const baseSQL = `sqlite3 -readonly records.db "SELECT message_id, body FROM messages"`
+	const baseSQL = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
 
 	// Direct read: credits both rows with recall kind.
 	_, direct := run(baseSQL)
@@ -467,7 +466,7 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 	}
 
 	// Header line only through head -n 1 earns nothing.
-	_, headerOnly := run(`sqlite3 -readonly -header records.db "SELECT message_id, body FROM messages" | head -n 1`)
+	_, headerOnly := run(`sqlite3 -readonly -header "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`)
 	if len(headerOnly) != 0 {
 		t.Fatalf("header-only pipeline earned %d deliveries", len(headerOnly))
 	}
