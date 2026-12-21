@@ -81,7 +81,6 @@ func IsWorkerCompletionRecordMessage(msg Message) bool {
 	return msg.Role == MessageRoleUser &&
 		msg.Origin == MessageOriginHost &&
 		msg.Visibility == MessageVisibilityInternal &&
-		msg.Kind == "" &&
 		msg.ToolResult == nil &&
 		msg.WorkerSummary != nil
 }

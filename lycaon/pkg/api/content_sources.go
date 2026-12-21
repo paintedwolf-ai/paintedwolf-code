@@ -33,6 +33,12 @@ const (
 	ContentSourceAgentPolicyScopeLimitFacts = "agent_policy_scope_limit_facts"
 	ContentSourceAgentPolicyStatus          = "agent_policy_status"
 	ContentSourceAgentPolicyDiagnostic      = "agent_policy_diagnostic"
+	// ContentSourceKickInstruction marks the one-decision instruction part of a host kick.
+	ContentSourceKickInstruction = "kick_instruction"
+	// ContentSourceWorkerResultData marks attributed worker result data retained across turns.
+	ContentSourceWorkerResultData = "worker_result_data"
+	// ContentSourceHistoricalWaitEvent marks a resolved wait replayed as historical data.
+	ContentSourceHistoricalWaitEvent = "historical_wait_event"
 )
 
 var hostContentSources = []hostContentSourceSpec{
@@ -56,6 +62,9 @@ var hostContentSources = []hostContentSourceSpec{
 	{source: ContentSourceAgentPolicyScopeLimitFacts, modelVisible: true},
 	{source: ContentSourceAgentPolicyStatus, modelVisible: true},
 	{source: ContentSourceAgentPolicyDiagnostic, modelVisible: true},
+	{source: ContentSourceKickInstruction, modelVisible: true},
+	{source: ContentSourceWorkerResultData, modelVisible: true},
+	{source: ContentSourceHistoricalWaitEvent, modelVisible: true},
 }
 
 var hostContentSourceIndex = func() map[string]bool {
