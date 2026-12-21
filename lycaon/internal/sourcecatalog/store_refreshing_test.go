@@ -176,39 +176,108 @@ func TestWaitIndexIdleObservesBuildCompletionAndCancellation(t *testing.T) {
 		t.Fatalf("nil WaitIndexIdle = %v, want nil", err)
 	}
 
-	s := newTailStore(t)
-	trees := &TreeStores{trees: map[string]projectionStore{"tail": s}}
-	startTailPass(t, s)
+	t.Run("waits for active pass and honors cancellation", func(t *testing.T) {
+		s := newTailStore(t)
+		trees := &TreeStores{trees: map[string]projectionStore{"tail": s}}
+		startTailPass(t, s)
 
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := trees.WaitIndexIdle(canceled); !errors.Is(err, context.Canceled) {
-		t.Fatalf("WaitIndexIdle with canceled ctx = %v, want context.Canceled", err)
-	}
-
-	idle := make(chan error, 1)
-	go func() {
-		idle <- trees.WaitIndexIdle(t.Context())
-	}()
-	select {
-	case err := <-idle:
-		t.Fatalf("WaitIndexIdle returned (%v) while build was still active", err)
-	default:
-	}
-
-	s.releaseTail()
-	ctx := t.Context()
-	if deadline, ok := testutil.WaitDeadline(t); ok {
-		var stop context.CancelFunc
-		ctx, stop = context.WithDeadline(ctx, deadline)
-		defer stop()
-	}
-	select {
-	case err := <-idle:
-		if err != nil {
-			t.Fatalf("WaitIndexIdle after build completion = %v, want nil", err)
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := trees.WaitIndexIdle(canceled); !errors.Is(err, context.Canceled) {
+			t.Fatalf("WaitIndexIdle with canceled ctx = %v, want context.Canceled", err)
 		}
-	case <-ctx.Done():
-		t.Fatalf("WaitIndexIdle did not return after build completion: %v", ctx.Err())
-	}
+
+		waiting := make(chan struct{})
+		var waitOnce sync.Once
+		idle := make(chan error, 1)
+		go func() {
+			idle <- trees.waitIndexIdle(t.Context(), func() { waitOnce.Do(func() { close(waiting) }) })
+		}()
+		testutil.AwaitClosed(t, "WaitIndexIdle entered wait on live pass", waiting)
+		select {
+		case err := <-idle:
+			t.Fatalf("WaitIndexIdle returned (%v) while build was still active", err)
+		default:
+		}
+
+		s.releaseTail()
+		ctx := t.Context()
+		if deadline, ok := testutil.WaitDeadline(t); ok {
+			var stop context.CancelFunc
+			ctx, stop = context.WithDeadline(ctx, deadline)
+			defer stop()
+		}
+		select {
+		case err := <-idle:
+			if err != nil {
+				t.Fatalf("WaitIndexIdle after build completion = %v, want nil", err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("WaitIndexIdle did not return after build completion: %v", ctx.Err())
+		}
+	})
+
+	t.Run("waits through delayed failure coverage notification", func(t *testing.T) {
+		trees := &TreeStores{trees: map[string]projectionStore{}}
+		notifyEntered := make(chan struct{})
+		releaseNotify := make(chan struct{})
+		var notifyOnce, releaseOnce sync.Once
+		unblockNotify := func() { releaseOnce.Do(func() { close(releaseNotify) }) }
+		t.Cleanup(unblockNotify)
+		t.Cleanup(trees.ObserveCoverage(func(change CoverageChange) {
+			if change.Status.Error == "" {
+				return
+			}
+			notifyOnce.Do(func() { close(notifyEntered) })
+			<-releaseNotify
+		}))
+
+		// Point the index store at a missing root so reconcile fails cleanly and
+		// exercises the failed-pass coverage notification path.
+		missingRoot := Root{ID: "missing", Path: t.TempDir() + "/does-not-exist"}
+		s := &indexStore{
+			storeCore: storeCore{
+				projectID: "p",
+				root:      missingRoot,
+				full:      true,
+				status:    TreeStatus{State: StateWarming},
+			},
+			stores: trees,
+		}
+		trees.trees["index"] = s
+		s.mu.Lock()
+		s.startRefresh(t.Context(), s, nil, repochange.CurrentEpoch(missingRoot.Path))
+		s.mu.Unlock()
+
+		testutil.AwaitClosed(t, "failed pass entered coverage notification", notifyEntered)
+
+		waiting := make(chan struct{})
+		var waitOnce sync.Once
+		idle := make(chan error, 1)
+		go func() {
+			idle <- trees.waitIndexIdle(t.Context(), func() { waitOnce.Do(func() { close(waiting) }) })
+		}()
+		testutil.AwaitClosed(t, "WaitIndexIdle entered wait while failure notification is blocked", waiting)
+		select {
+		case err := <-idle:
+			t.Fatalf("WaitIndexIdle returned (%v) before failure coverage notification completed", err)
+		default:
+		}
+
+		unblockNotify()
+		ctx := t.Context()
+		if deadline, ok := testutil.WaitDeadline(t); ok {
+			var stop context.CancelFunc
+			ctx, stop = context.WithDeadline(ctx, deadline)
+			defer stop()
+		}
+		select {
+		case err := <-idle:
+			if err != nil {
+				t.Fatalf("WaitIndexIdle after failure notification = %v, want nil", err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("WaitIndexIdle did not return after failure notification completed: %v", ctx.Err())
+		}
+	})
 }

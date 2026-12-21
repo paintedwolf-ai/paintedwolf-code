@@ -474,6 +474,12 @@ func (e *hostEffects) quiesce(ctx context.Context) error {
 		if err := e.settle(ctx); err != nil {
 			return err
 		}
+		if err := e.awaitIndexIdle(ctx); err != nil {
+			return err
+		}
+		if err := e.settle(ctx); err != nil {
+			return err
+		}
 		var pending int64
 		if err := e.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM event_outbox").Scan(&pending); err != nil {
 			return fmt.Errorf("quiesce: query event_outbox: %w", err)
@@ -487,7 +493,10 @@ func (e *hostEffects) quiesce(ctx context.Context) error {
 		}
 		if next == version {
 			e.hub.FlushDebounced()
-			return e.awaitIndexIdle(ctx)
+			taken := e.pump.collect()
+			e.held.events = append(e.held.events, taken.events...)
+			e.held.dropped = e.held.dropped || taken.dropped
+			return nil
 		}
 		version = next
 	}

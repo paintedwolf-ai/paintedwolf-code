@@ -457,19 +457,22 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 				core.status.State = StateFailed
 			}
 		}
-		core.building = false
 		change := core.coverageLocked()
 		core.releaseReadableLocked()
 		if core.cancel != nil {
 			core.cancel()
 			core.cancel = nil
 		}
+		// Deliver failure coverage before clearing building and closing done so
+		// WaitIndexIdle cannot observe idle ahead of the failure notification.
+		if failed && indexed {
+			core.mu.Unlock()
+			index.stores.notifyCoverage(change)
+			core.mu.Lock()
+		}
+		core.building = false
 		close(core.done)
 		core.mu.Unlock()
-		// A canceled pass is drained or suspended, not failed.
-		if failed && indexed {
-			index.stores.notifyCoverage(change)
-		}
 		return
 	}
 }

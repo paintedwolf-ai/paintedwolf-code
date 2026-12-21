@@ -37,16 +37,26 @@ func (c *TreeStores) notifyCoverage(change CoverageChange) {
 	}
 }
 
-// WaitIndexIdle waits until every in-flight tree index build has completed or
-// been retired without canceling or sealing any store.
+// WaitIndexIdle waits until every in-flight tree index build (including any
+// completion or failure coverage notification) has finished or been retired
+// without canceling or sealing any store.
 func (c *TreeStores) WaitIndexIdle(ctx context.Context) error {
+	return c.waitIndexIdle(ctx, nil)
+}
+
+func (c *TreeStores) waitIndexIdle(ctx context.Context, onWait func()) error {
 	if c == nil {
 		return nil
 	}
 	for {
 		c.mu.Lock()
-		var pending []<-chan struct{}
+		stores := make([]projectionStore, 0, len(c.trees))
 		for _, s := range c.trees {
+			stores = append(stores, s)
+		}
+		c.mu.Unlock()
+		var pending []<-chan struct{}
+		for _, s := range stores {
 			core := s.core()
 			core.mu.Lock()
 			if core.building && core.done != nil {
@@ -54,9 +64,11 @@ func (c *TreeStores) WaitIndexIdle(ctx context.Context) error {
 			}
 			core.mu.Unlock()
 		}
-		c.mu.Unlock()
 		if len(pending) == 0 {
 			return ctx.Err()
+		}
+		if onWait != nil {
+			onWait()
 		}
 		for _, done := range pending {
 			select {
