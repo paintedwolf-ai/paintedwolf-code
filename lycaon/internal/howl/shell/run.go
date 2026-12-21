@@ -220,6 +220,12 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
+		if credit.active() {
+			credit.noteCut()
+		}
+		if len(credit.uncredited) > 0 {
+			s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
+		}
 		return streamErr
 	}
 	s.delivered += out.rows

@@ -130,6 +130,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
 		}()
 	}
+	settledStdoutRecords := false
 	for _, stream := range staged {
 		err := r.recordProgramStreamDelivery(ctx, run, stream)
 		window := stream.window
@@ -138,6 +139,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			out.Truncated = out.Truncated || window.Truncated
 		}
 		if stream.name == "stdout" {
+			settledStdoutRecords = true
 			out.Stdout, out.StdoutRef = stream.inline, window.Ref
 		} else {
 			out.Stderr, out.StderrRef = stream.inline, window.Ref
@@ -148,6 +150,9 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			}
 			break
 		}
+	}
+	if !settledStdoutRecords {
+		settleRecordProvenance(run, false, nil, nil)
 	}
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err

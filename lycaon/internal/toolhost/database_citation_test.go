@@ -268,6 +268,26 @@ func runRecordsCommand(t *testing.T, f *programtest.Fixture, script string) (com
 	return out, all[before:]
 }
 
+type teeSourceObserver struct {
+	primary   interface {
+		CommitDeliveredSource(context.Context, string, evidence.DeliveredSourceObservation) (string, error)
+	}
+	secondary interface {
+		CommitDeliveredSource(context.Context, string, evidence.DeliveredSourceObservation) (string, error)
+	}
+}
+
+func (o teeSourceObserver) CommitDeliveredSource(ctx context.Context, sessionID string, obs evidence.DeliveredSourceObservation) (string, error) {
+	handle, err := o.primary.CommitDeliveredSource(ctx, sessionID, obs)
+	if err != nil {
+		return "", err
+	}
+	if o.secondary != nil {
+		_, _ = o.secondary.CommitDeliveredSource(ctx, sessionID, obs)
+	}
+	return handle, nil
+}
+
 func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 	readers := &recordrelations.Readers{
 		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
@@ -291,6 +311,7 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 	ctx := t.Context()
 	sessions := store.NewSQL(f.Database)
 	sessions.SetDataDir(t.TempDir())
+	f.Runtime.SourceObserver = teeSourceObserver{primary: sessions.Evidence, secondary: f.Runtime.SourceObserver}
 
 	// Exercise direct sqlite3 commands across all three catalog evidence kinds
 	// (including a multiline recall row) through commit, ledger, and grounding.
@@ -392,7 +413,8 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 		wantFileBytes  int64
 		wantUncredited string
 	}{
-		{"cat preserves all rows", ` | cat`, []string{"record:messages/m1", "record:messages/M2"}, int64(len(row1) + len(row2)), ""},
+		{"head -n 10 preserves all rows", ` | head -n 10`, []string{"record:messages/m1", "record:messages/M2"}, int64(len(row1) + len(row2)), ""},
+		{"cat stdin drops credit in parity with file", ` | cat`, nil, 0, "transformed"},
 		{"head keeps surviving row", ` | head -n 1`, []string{"record:messages/m1"}, int64(len(row1)), "cut"},
 		{"tail keeps surviving row", ` | tail -n 1`, []string{"record:messages/M2"}, int64(len(row2)), "cut"},
 		{"grep keeps matching row", ` | grep second`, []string{"record:messages/M2"}, int64(len(row2)), "cut"},
