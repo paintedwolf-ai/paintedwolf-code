@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -30,7 +29,6 @@ func largeRecordedCommand() []api.Message {
 }
 
 func TestCompletedCommandProjectionPreservesFactsAndRecovery(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	rows := largeRecordedCommand()
 	got := projectCompletedCommands(recallReachCtx(t), true, rows)
 	if len(got) != 2 || len(got[1].ToolCalls) != 0 || got[1].ToolResult != nil {
@@ -64,7 +62,6 @@ func TestCompletedCommandProjectionPreservesFactsAndRecovery(t *testing.T) {
 }
 
 func TestCommandProjectionRequiresCompleteMatchingReceipts(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	for _, mutate := range []func([]api.Message){
 		func(r []api.Message) { r[2].ToolResult.Invocation.ToolCallID = "different" },
 		func(r []api.Message) { r[2].ToolResult.CommandProgram.ParentReceiptID = "different" },
@@ -83,7 +80,6 @@ func TestCommandProjectionRequiresCompleteMatchingReceipts(t *testing.T) {
 }
 
 func TestFittingLargeCompletedSourceLeavesRoomForContinuation(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	rows := largeRecordedCommand()
 	sessionRepositories := storetest.New(t, testdbseed.DefaultProjectID)
 	svc := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recallAvailable: func(context.Context, *api.Session) bool { return true }}
