@@ -9,9 +9,8 @@ import (
 )
 
 const (
-	modelinfoPkgPath           = "github.com/lycaon/lycaon/internal/llm/modelinfo"
-	providerprofilePkgPath     = "github.com/lycaon/lycaon/internal/llm/providerprofile"
-	providerprofiletestPkgPath = "github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
+	modelinfoPkgPath       = "github.com/lycaon/lycaon/internal/llm/modelinfo"
+	providerprofilePkgPath = "github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
 var requestMetadataAndCatalog = []invariants.Invariant{{
@@ -51,10 +50,10 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 					if !ok {
 						return true
 					}
-					if !isTypedFuncCall(pkg.TypesInfo, call.Fun, modelinfoPkgPath, "StoreCatalogSnapshot") {
+					if !isTypedFuncCall(pkg.Info, call.Fun, modelinfoPkgPath, "StoreCatalogSnapshot") {
 						return true
 					}
-					if pkg.PkgPath == providerprofilePkgPath && currentFunc == "PublishCatalogSnapshot" {
+					if pkg.Path == providerprofilePkgPath && currentFunc == "PublishCatalogSnapshot" {
 						foundOwner = true
 						return true
 					}
