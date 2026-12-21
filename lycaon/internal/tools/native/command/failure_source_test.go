@@ -14,6 +14,8 @@ func TestFailureLoopRequiresTwoComparableObservations(t *testing.T) {
 		MerkleSHA256: "revision", RootsKey: "root",
 	}
 	changed, bounded, moving, partial := exact, exact, exact, exact
+	lagged := exact
+	lagged.ComparisonOnly = true
 	changed.MerkleSHA256 = "changed"
 	bounded.AdmissionMode = sourcesnapshot.AdmissionScopeBounded
 	moving.Quality = sourcesnapshot.CaptureObserved
@@ -27,6 +29,7 @@ func TestFailureLoopRequiresTwoComparableObservations(t *testing.T) {
 	}
 	outcomes := []observation{
 		{name: "exact", snapshot: exact, known: true},
+		{name: "lagged", snapshot: lagged, known: true},
 		{name: "changed", snapshot: changed, known: true},
 		{name: "bounded", snapshot: bounded},
 		{name: "moving", snapshot: moving},
@@ -45,7 +48,11 @@ func TestFailureLoopRequiresTwoComparableObservations(t *testing.T) {
 					}
 					return failureReader(func() (sourcesnapshot.Snapshot, error) {
 						return current.snapshot, current.err
-					}, nil)()
+					}, func(id commandSourceIdentity) {
+						if current.snapshot.ComparisonOnly {
+							t.Fatalf("comparison escaped into receipt: %+v", id)
+						}
+					})()
 				}
 				for range 3 {
 					attempt, reject := tracker.begin("s", "same", "check", observe)

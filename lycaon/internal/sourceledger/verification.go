@@ -22,8 +22,11 @@ func SettledVerificationState(ctx context.Context, source *Inventory, root strin
 }
 
 // FailureSourceSnapshot compares repeated commands against admitted content.
+// An unproven watcher barrier requires a direct survey for this comparison.
 func FailureSourceSnapshot(ctx context.Context, source *Inventory, root string) (sourcesnapshot.Snapshot, error) {
-	return verificationSnapshot(ctx, source, root, sourcesnapshot.Request{})
+	return verificationSnapshot(ctx, source, root, sourcesnapshot.Request{
+		Settle: true, Verify: sourcesnapshot.VerifyContentOnLag,
+	})
 }
 
 func verificationSnapshot(ctx context.Context, source *Inventory, root string, req sourcesnapshot.Request) (sourcesnapshot.Snapshot, error) {

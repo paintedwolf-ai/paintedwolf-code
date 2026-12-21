@@ -80,14 +80,15 @@ func failureReader(capture func() (sourcesnapshot.Snapshot, error), share func(c
 		snapshot, err := capture()
 		revision, digest := sourceledger.VerificationIdentity(snapshot, err)
 		source := commandSourceIdentity{Revision: revision, Root: digest}
-		if share != nil {
+		if share != nil && !snapshot.ComparisonOnly {
 			share(source)
 		}
 		return source
 	})
 }
 
-// commandSourceReaders shares a failure capture with a same-root receipt.
+// commandSourceReaders shares a settled failure capture with a same-root receipt.
+// A direct comparison during watcher lag cannot supply verification evidence.
 func commandSourceReaders(ctx context.Context, tctx tools.ToolContext, cwd string) (failure, verification func() commandSourceIdentity) {
 	root := commandFailureSourceRoot(tctx, cwd)
 	receiptRoot := tools.HostWriteRoot(tctx)
