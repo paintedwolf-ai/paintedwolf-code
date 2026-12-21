@@ -160,7 +160,7 @@ func evidenceRelationsRead(p *admit.Plan, recordsSchemas map[string]bool) []reco
 	seen := map[recordrelations.Name]bool{}
 	var out []recordrelations.Relation
 	for obj := range p.Reads {
-		if !recordsSchemas[admit.Fold(obj.Schema)] {
+		if !recordsSchemas[admit.Fold(obj.DB)] {
 			continue
 		}
 		rel, ok := recordrelations.Lookup(obj.Name)
@@ -201,7 +201,7 @@ func DirectRecordQuery(rel recordrelations.Relation) string {
 			if req.Column == "" || req.From.Relation == "" || req.From.Column == "" {
 				return ""
 			}
-			sub := "SELECT " + req.From.Column + " FROM " + req.From.Relation
+			sub := "SELECT " + req.From.Column + " FROM " + string(req.From.Relation)
 			if req.From.Order != "" {
 				sub += " ORDER BY " + req.From.Order + " DESC"
 			}
