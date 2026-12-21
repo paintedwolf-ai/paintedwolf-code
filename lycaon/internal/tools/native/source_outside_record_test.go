@@ -286,6 +286,8 @@ func TestNativeWriteToOutsideTargetsRecordsWhileProtectedStaysExcluded(t *testin
 	t.Setenv("HOME", home)
 	xdgData := filepath.Join(home, "cfg-data")
 	t.Setenv("XDG_DATA_HOME", xdgData)
+	xdgCache := filepath.Join(home, "cfg-cache")
+	t.Setenv("XDG_CACHE_HOME", xdgCache)
 
 	protectedVault := filepath.Join(home, "vault-root", "secrets")
 	overlayDir := t.TempDir()
@@ -316,7 +318,7 @@ func TestNativeWriteToOutsideTargetsRecordsWhileProtectedStaysExcluded(t *testin
 	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedFile}); ok {
 		t.Fatal("protected catalog native write must not enter source history")
 	}
-	protectedStore := filepath.Join(xdgData, "pnpm", "store", "pkg")
+	protectedStore := filepath.Join(xdgCache, "pnpm", "store", "pkg")
 	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedStore}); ok {
 		t.Fatal("protected pnpm/store native write must not enter source history")
 	}

@@ -234,6 +234,12 @@ func TestProtectedDescendantExcludedAndSameBasenameElsewhereRecorded(t *testing.
 	t.Setenv("HOME", home)
 	xdgData := filepath.Join(home, "cfg-data")
 	t.Setenv("XDG_DATA_HOME", xdgData)
+	xdgCache := filepath.Join(home, "cfg-cache")
+	t.Setenv("XDG_CACHE_HOME", xdgCache)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "cfg-config"))
+	t.Setenv("APPDATA", filepath.Join(home, "cfg-config"))
+	userConfigDir, err := os.UserConfigDir()
+	testutil.FailErr(t, "user config dir", err)
 
 	protectedVault := filepath.Join(home, "vault-root", "secrets")
 	overlayDir := t.TempDir()
@@ -244,9 +250,12 @@ func TestProtectedDescendantExcludedAndSameBasenameElsewhereRecorded(t *testing.
 	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
-	// 1. Targeted configured pnpm dir contains narrow protected store pnpm/store.
-	pnpmDir := filepath.Join(xdgData, "pnpm")
-	pnpmStore := filepath.Join(pnpmDir, "store")
+	// 1. Targeted user config go dir contains narrow excluded residual state go/telemetry,
+	// and OS cache convention holds package stores such as pnpm/store.
+	goDir := filepath.Join(userConfigDir, "go")
+	goTelemetry := filepath.Join(goDir, "telemetry")
+	testutil.FailErr(t, "mkdir go/telemetry", os.MkdirAll(goTelemetry, 0o700))
+	pnpmStore := filepath.Join(xdgCache, "pnpm", "store")
 	testutil.FailErr(t, "mkdir pnpm/store", os.MkdirAll(pnpmStore, 0o700))
 
 	// 2. Targeted ordinary dir contains user-owned subdirs sharing basenames with protected roots.
@@ -257,28 +266,33 @@ func TestProtectedDescendantExcludedAndSameBasenameElsewhereRecorded(t *testing.
 	// 3. Authoritative protected catalog path must never be captured.
 	testutil.FailErr(t, "mkdir protected vault", os.MkdirAll(protectedVault, 0o700))
 
-	window := openExplicitOutsideWindow(t, store, ctx, root, pnpmDir, myProj, protectedVault)
+	window := openExplicitOutsideWindow(t, store, ctx, root, goDir, xdgCache, myProj, protectedVault)
+	telemetrySecret := filepath.Join(goTelemetry, "counter.bin")
+	goNote := filepath.Join(goDir, "state.txt")
 	storeSecret := filepath.Join(pnpmStore, "pkg-cache.bin")
-	pnpmNote := filepath.Join(pnpmDir, "state.txt")
 	userSecretsNote := filepath.Join(myProj, "secrets", "note.txt")
 	userKeyringNote := filepath.Join(myProj, "keyrings", "note.txt")
 	vaultSecret := filepath.Join(protectedVault, "token.dat")
 
+	testutil.FailErr(t, "write telemetry counter", os.WriteFile(telemetrySecret, []byte("counter-bytes"), 0o600))
+	testutil.FailErr(t, "write go note", os.WriteFile(goNote, []byte("ok"), 0o600))
 	testutil.FailErr(t, "write store secret", os.WriteFile(storeSecret, []byte("cache-bytes"), 0o600))
-	testutil.FailErr(t, "write pnpm note", os.WriteFile(pnpmNote, []byte("ok"), 0o600))
 	testutil.FailErr(t, "write user secrets note", os.WriteFile(userSecretsNote, []byte("user-secrets"), 0o600))
 	testutil.FailErr(t, "write user keyring note", os.WriteFile(userKeyringNote, []byte("user-keyring"), 0o600))
 	testutil.FailErr(t, "write vault secret", os.WriteFile(vaultSecret, []byte("vault-token"), 0o600))
 	closeAndSettle(t, ctx, window)
 
 	got := walkEffectCounts(sessionWalk(t, store, ctx))
+	if got[outsideRel(t, telemetrySecret)] != 0 {
+		t.Fatalf("protected residual toolchain file entered history: %v", got)
+	}
 	if got[outsideRel(t, storeSecret)] != 0 {
 		t.Fatalf("protected package store file entered history: %v", got)
 	}
 	if got[outsideRel(t, vaultSecret)] != 0 {
 		t.Fatalf("protected catalog path file entered history: %v", got)
 	}
-	for _, wantPath := range []string{pnpmNote, userSecretsNote, userKeyringNote} {
+	for _, wantPath := range []string{goNote, userSecretsNote, userKeyringNote} {
 		if got[outsideRel(t, wantPath)] != 1 {
 			t.Fatalf("expected %s recorded once, got effects = %v", wantPath, got)
 		}
