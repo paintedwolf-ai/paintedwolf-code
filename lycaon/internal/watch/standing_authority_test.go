@@ -119,7 +119,7 @@ func TestStandingReplacementRequiresReviewedDisabledBasis(t *testing.T) {
 	ctx := t.Context()
 	sw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}}})
 	testutil.FailErr(t, "create", err)
-	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Replace", Prompt: "summarize", Replaces: sw.WatchID}, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}}})
+	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Replace", Prompt: "summarize", Replaces: sw.WatchID}, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}}})
 	testutil.FailErr(t, "proposal", err)
 	_, err = h.db.ExecContext(ctx, `UPDATE watch_registrations SET state='disabled' WHERE watch_id=?`, sw.WatchID)
 	testutil.FailErr(t, "disable", err)
