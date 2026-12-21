@@ -101,6 +101,11 @@ type IndexedCapabilityState = ProviderCapabilityEvidence["state"];
 type ThinkingAlias = ThinkingCapabilityState;
 type ExcludedWorkerStatus = Exclude<WorkerStatus, "complete" | "failed">;
 type ExtractedWorkerStatus = Extract<WorkerStatus, "pending" | "running">;
+type NonNullWorkerStatus = NonNullable<WorkerStatus | undefined>;
+type CoincidentSubset = "pending" | "running";
+type IgnoreParam<T> = "pending";
+type IgnoreParamUnion<T> = "pending" | "running";
+type LocalShadowWrapper<T> = "read" | "write";
 type components = { schemas: { ThinkingCapabilityState: "unknown" | "supported" | "unsupported" } };
 declare const localSchemaState: components["schemas"]["ThinkingCapabilityState"];
 declare const wireSchemaState: WireComponents["schemas"]["ThinkingCapabilityState"];
@@ -120,6 +125,11 @@ declare const indexedCapabilityState: IndexedCapabilityState;
 declare const thinkingState: ThinkingAlias;
 declare const excludedStatus: ExcludedWorkerStatus;
 declare const extractedStatus: ExtractedWorkerStatus;
+declare const nonNullStatus: NonNullWorkerStatus;
+declare const coincidentSubset: CoincidentSubset;
+declare const ignoredParamSingle: IgnoreParam<WorkerStatus>;
+declare const ignoredParamUnion: IgnoreParamUnion<WorkerStatus>;
+declare const localShadowWrapper: LocalShadowWrapper<TaskScopeMode>;
 declare function returnTaskMode(): TaskScopeMode;
 declare function returnCapabilityEvidenceState(): ProviderCapabilityEvidence["state"];
 `;
@@ -134,6 +144,12 @@ export const cases = [
   { code: 'if (mode === "read") {} else if (mode === "write") {}', errors: 2, marker: "TaskScopeMode" },
   { code: 'if (excludedStatus === "running") {}', errors: 1, marker: "WorkerStatus" },
   { code: 'if (extractedStatus === "pending") {} else if (extractedStatus === "running") {}', errors: 2, marker: "WorkerStatus" },
+  { code: 'if (nonNullStatus === "pending") {}', errors: 1, marker: "WorkerStatus" },
+  { code: 'if (coincidentSubset === "pending") {}', errors: 0 },
+  { code: 'if (ignoredParamSingle === "pending") {}', errors: 0 },
+  { code: 'if (ignoredParamUnion === "running") {}', errors: 0 },
+  { code: 'if (localShadowWrapper === "read") {}', errors: 0 },
+  { code: 'function f() { type Exclude<T, U> = "pending" | "running"; const x = "pending" as Exclude<WorkerStatus, "complete">; if (x === "pending") {} }', errors: 0 },
   { code: 'if (access === "read" && mode === "write") {}', errors: 2 },
   { code: 'if (equalDomainObj.a === "read") {}', errors: 1, marker: "ApprovalPathAccess" },
   { code: 'if (equalDomainObj.b === "write") {}', errors: 1, marker: "TaskScopeMode" },
