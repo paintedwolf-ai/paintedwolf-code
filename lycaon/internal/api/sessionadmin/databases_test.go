@@ -121,38 +121,14 @@ func (r reviewRegistry) WithInventory(_ context.Context, fn func(workspace.Inven
 	return fn(workspace.Inventory{Scope: r.scope, Roots: []workspace.Root{{ID: "one", Label: "Root", Visible: true, Authority: "scope"}}})
 }
 
-func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
-	ctx := t.Context()
-	deps := apitestdeps.Deps{}
-	apitestdeps.Fill(t, &deps)
-	p, err := deps.Projects.Create(ctx, project.CreateParams{
-		Roots: []project.AttachRootParams{{Path: t.TempDir()}, {Path: t.TempDir()}},
-	})
-	testutil.FailErr(t, "create multi-root project", err)
-	sess, err := deps.Store.Sessions.CreateWithStatus(ctx, wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID, wire.SessionStatusIdle)
-	testutil.FailErr(t, "create session", err)
-
-	s := Lifecycle{SessionStore: deps.Store.Sessions, Sessions: deps.Sessions, responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}}
-	router := chi.NewRouter()
-	router.Get("/v1/sessions/{id}/databases", s.HandleListSessionDatabases)
-	router.Post("/v1/sessions/{id}/databases/review", s.HandleReviewSessionDatabase)
-
-	profile, err := deps.Sessions.Profiles.PromptToolProfile(ctx, sess)
-	testutil.FailErr(t, "resolve profile", err)
-	folders := scratch.New(t.TempDir())
-	folders.BindNames(deps.Store.Sessions)
-	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: profile, Tools: map[string]bool{"command": true, "python": true}, CommandEffects: toolcontract.AllCommandEffects()}})
-	testutil.FailErr(t, "bind databases", deps.Sessions.Workspace.BindDatabases(ctx, folders, boundary))
-	t.Cleanup(func() { testutil.FailErr(t, "close database views", deps.Sessions.Workspace.CloseDatabases()) })
-	sessCtx := sandbox.WithSessionID(ctx, sess.ID)
-	frame := deps.Sessions.Workspace.DatabaseFrame(sessCtx, sess, profile)
-	if frame == nil || len(frame.Entries()) < 2 {
-		t.Fatalf("expected live multi-root database frame, got %v", frame)
-	}
-	entry, peer := frame.Entries()[0], frame.Entries()[1]
-
-	const rawSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
-	const reviewDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+func newStagedReviewTestWrite(
+	t *testing.T,
+	sessCtx context.Context,
+	frame *workspace.Frame,
+	entry, peer workspace.Entry,
+	reviewDigest string,
+) shell.Write {
+	t.Helper()
 	budget, err := databaseBudget()
 	testutil.FailErr(t, "database budget", err)
 	in, err := frame.ReviewOperand(entry, budget, false)
@@ -163,8 +139,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	testutil.FailErr(t, "peer review operand", err)
 	peerMeta, err := shell.Inspect(sessCtx, peerIn)
 	testutil.FailErr(t, "inspect peer", err)
-
-	stagedWrite := shell.Write{
+	return shell.Write{
 		RootID:        entry.Key,
 		Digest:        reviewDigest,
 		Generation:    meta.Generation,
@@ -197,6 +172,41 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 			}},
 		},
 	}
+}
+
+func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
+	ctx := t.Context()
+	deps := apitestdeps.Deps{}
+	apitestdeps.Fill(t, &deps)
+	p, err := deps.Projects.Create(ctx, project.CreateParams{
+		Roots: []project.AttachRootParams{{Path: t.TempDir()}, {Path: t.TempDir()}},
+	})
+	testutil.FailErr(t, "create multi-root project", err)
+	sess, err := deps.Store.Sessions.CreateWithStatus(ctx, wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID, wire.SessionStatusIdle)
+	testutil.FailErr(t, "create session", err)
+
+	s := Lifecycle{SessionStore: deps.Store.Sessions, Sessions: deps.Sessions, responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}}
+	router := chi.NewRouter()
+	router.Get("/v1/sessions/{id}/databases", s.HandleListSessionDatabases)
+	router.Post("/v1/sessions/{id}/databases/review", s.HandleReviewSessionDatabase)
+
+	profile, err := deps.Sessions.Profiles.PromptToolProfile(ctx, sess)
+	testutil.FailErr(t, "resolve profile", err)
+	folders := scratch.New(t.TempDir())
+	folders.BindNames(deps.Store.Sessions)
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: profile, Tools: map[string]bool{"command": true, "python": true}, CommandEffects: toolcontract.AllCommandEffects()}})
+	testutil.FailErr(t, "bind databases", deps.Sessions.Workspace.BindDatabases(ctx, folders, boundary))
+	t.Cleanup(func() { testutil.FailErr(t, "close database views", deps.Sessions.Workspace.CloseDatabases()) })
+	sessCtx := sandbox.WithSessionID(ctx, sess.ID)
+	frame := deps.Sessions.Workspace.DatabaseFrame(sessCtx, sess, profile)
+	if frame == nil || len(frame.Entries()) < 2 {
+		t.Fatalf("expected live multi-root database frame, got %v", frame)
+	}
+	entry, peer := frame.Entries()[0], frame.Entries()[1]
+
+	const rawSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
+	const reviewDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	stagedWrite := newStagedReviewTestWrite(t, sessCtx, frame, entry, peer, reviewDigest)
 
 	admitErr := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite)
 	if !errors.Is(admitErr, shell.ErrReviewPending) {

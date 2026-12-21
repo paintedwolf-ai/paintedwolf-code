@@ -634,7 +634,7 @@ func readCommittedProbeCount(
 	t.Helper()
 	roBroker, err := databaseBroker(reachCtx, tc, boundary, nil, memory, frame, sourceparse.New(), budget, fmt.Sprintf("read-%d-%s", cellID, dbName), false)
 	testutil.FailErr(t, "open read broker", err)
-	operand := filepath.Join(frame.Namespace(), dbName)
+	operand := filepath.Join(projectpaths.DatabaseDir(tc), dbName)
 	var out bytes.Buffer
 	_, err = shell.Run(reachCtx, shell.Invocation{
 		Args:        []string{operand, fmt.Sprintf("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='%s'", table)},
@@ -713,7 +713,7 @@ func verifyAuthorityMatrixCell(
 	}
 
 	for _, target := range targets {
-		operand := filepath.Join(frame.Namespace(), target.name)
+		operand := filepath.Join(projectpaths.DatabaseDir(tc), target.name)
 		sqlStmt := fmt.Sprintf("CREATE TABLE IF NOT EXISTS cmd_probe(cell INTEGER); INSERT INTO cmd_probe VALUES(%d)", cell.id)
 		argv := commandprogram.Fields{
 			{Value: "sqlite3"},
