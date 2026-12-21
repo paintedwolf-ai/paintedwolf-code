@@ -90,9 +90,9 @@ func scanBatches(
 			return pagedview.ErrExpired
 		}
 
-		// Pre-publish identity, revision, and authority recheck for each completed file.
+		// Pre-publish identity, revision, content, and authority recheck for each completed file.
 		verified, chunkPubErrs, chunkPubReasons := recheckChunk(
-			osRoot, opener, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, recheckWorkers,
+			osRoot, opener, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, maxBytes, recheckWorkers,
 		)
 		pubErrors = append(pubErrors, chunkPubErrs...)
 		for _, r := range chunkPubReasons {
@@ -308,6 +308,7 @@ func recheckChunk(
 	admitsDir func(string) bool,
 	pathAllowed func(string, Scope) bool,
 	stampOf func(os.FileInfo) FileStamp,
+	maxBytes int64,
 	workers int,
 ) ([]fileUpdate, []DeclarationFileError, []string) {
 	// Always evaluate caller Admits/AdmitsDir callbacks sequentially on the
@@ -333,7 +334,7 @@ func recheckChunk(
 
 	if workers <= 1 || len(fsIndexes) <= 1 {
 		for _, idx := range fsIndexes {
-			recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, opener, updates[idx], stampOf)
+			recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, opener, updates[idx], stampOf, maxBytes)
 		}
 	} else {
 		var nextIdx atomic.Int64
@@ -349,7 +350,7 @@ func recheckChunk(
 						return
 					}
 					idx := fsIndexes[pos]
-					recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, opener, updates[idx], stampOf)
+					recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, opener, updates[idx], stampOf, maxBytes)
 				}
 			}()
 		}
@@ -372,8 +373,9 @@ func recheckChunk(
 
 // recheckFileBeforePublish validates that the file still has the exact same
 // filesystem identity (no symlink replacement), unchanged revision (size, mtime,
-// ctime), and remains readable right before SQLite publication.
-func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpdate, stampOf func(os.FileInfo) FileStamp) (string, error) {
+// ctime), bounded authorized content digest, and read permission right before
+// SQLite publication.
+func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpdate, stampOf func(os.FileInfo) FileStamp, maxBytes int64) (string, error) {
 	fsPath := filepath.FromSlash(u.path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
@@ -391,8 +393,8 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 	if !sameRootFile(u.openedInfo, lstatInfo) {
 		return "concurrent_modification", fmt.Errorf("file identity changed before publication: %s", u.path)
 	}
-	// Re-open briefly to verify read permission has not been revoked before
-	// checking ctime/mtime (chmod advances ctime as well as revoking access).
+	// Re-open to verify read permission has not been revoked and validate
+	// bounded content bytes on the held descriptor before SQLite publication.
 	f, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
@@ -403,8 +405,8 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 		}
 		return "concurrent_modification", err
 	}
+	defer func() { _ = f.Close() }()
 	fInfo, statErr := f.Stat()
-	_ = f.Close()
 	if statErr != nil {
 		return "concurrent_modification", statErr
 	}
@@ -414,7 +416,24 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 	if !os.SameFile(u.openedInfo, fInfo) {
 		return "concurrent_modification", fmt.Errorf("opened identity changed before publication: %s", u.path)
 	}
-	return validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf)
+	if reason, err := validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf); err != nil {
+		return reason, err
+	}
+	if u.contentSHA256 == "" {
+		return "concurrent_modification", fmt.Errorf("missing content digest before publication: %s", u.path)
+	}
+	limit := maxBytes
+	if limit <= 0 {
+		limit = maxDeclarationFileBytes
+	}
+	data, readErr := readFileBounded(f, fInfo.Size(), limit)
+	if readErr != nil {
+		return "concurrent_modification", readErr
+	}
+	if int64(len(data)) != u.readBytes || contentSHA256Hex(data) != u.contentSHA256 {
+		return "concurrent_modification", fmt.Errorf("file content modified before publication: %s", u.path)
+	}
+	return "", nil
 }
 
 // validateRecheckedMetadata compares both the Lstat snapshot and the reopened

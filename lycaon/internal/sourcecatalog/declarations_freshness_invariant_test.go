@@ -310,8 +310,57 @@ func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
 		t.Fatalf("expected rescan after same-tick atomic rename, got FilesScanned=%d", r3.FilesScanned)
 	}
 
+	checkF19SingleScannerBeforePublish(t, h)
 	checkF19CompetingPublication(t, h)
 	checkF19IsolationDraftsAndRevocation(t, h)
+}
+
+// checkF19SingleScannerBeforePublish exercises a single scanner whose target
+// file is overwritten in place with identical full metadata inside the
+// beforePublish interval (with no competing scanner). The prepublication
+// barrier must reject the stale row and digest so the initial consumer never
+// receives stale PRE1, and the next query must observe POST and settle cleanly.
+func checkF19SingleScannerBeforePublish(t *testing.T, h *f19DeclHarness) {
+	t.Helper()
+	h.overwritePreservedMtime(t, "DECL function PRE1\n")
+	store, err := h.mgr.StoreFor("p1:r1", "p1", "r1", h.rootDir)
+	testutil.FailErr(t, "store for single-scanner beforePublish", err)
+
+	var replaced atomic.Bool
+	store.SetBeforePublish(func(_ []string) {
+		if replaced.CompareAndSwap(false, true) {
+			h.overwritePreservedMtime(t, "DECL function POST\n")
+		}
+	})
+	t.Cleanup(func() { store.SetBeforePublish(nil) })
+
+	rFirst := h.query(t, nil)
+	store.SetBeforePublish(nil)
+	if !replaced.Load() {
+		t.Fatal("single-scanner beforePublish hook did not execute")
+	}
+	firstNames := rowNames(rFirst.Rows)
+	if slices.Contains(firstNames, "PRE1") {
+		t.Fatalf("single-scanner beforePublish published stale PRE1: incomplete=%v reasons=%v rows=%v",
+			rFirst.Incomplete, rFirst.IncompleteReasons, firstNames)
+	}
+	if !rFirst.Incomplete && !slices.Equal(firstNames, []string{"POST"}) {
+		t.Fatalf("single-scanner beforePublish first answer = incomplete=%v reasons=%v rows=%v, want concurrent_modification uncertainty or [POST]",
+			rFirst.Incomplete, rFirst.IncompleteReasons, firstNames)
+	}
+	if rFirst.Incomplete && !slices.Contains(rFirst.IncompleteReasons, "concurrent_modification") {
+		t.Fatalf("single-scanner beforePublish incomplete reasons = %v, want concurrent_modification", rFirst.IncompleteReasons)
+	}
+
+	rRecovered := h.query(t, nil)
+	h.assertMatchesOracle(t, "after single-scanner beforePublish recovery", rRecovered, nil)
+	callsBefore := h.ext.calls.Load()
+	rWarm := h.query(t, nil)
+	h.assertMatchesOracle(t, "warm reuse after beforePublish recovery", rWarm, nil)
+	if rWarm.FilesScanned != 0 || h.ext.calls.Load() != callsBefore || rWarm.FilesReused != 1 {
+		t.Fatalf("post-beforePublish warm read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
+			rWarm.FilesScanned, rWarm.FilesReused, h.ext.calls.Load()-callsBefore)
+	}
 }
 
 func clearPersistedDigest(t *testing.T, h *f19DeclHarness) {
