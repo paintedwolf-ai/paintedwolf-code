@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Refusal is an operation the worker's state does not admit.
@@ -205,7 +204,8 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			Goal: in.Goal,
 		})
 		if err == nil {
-			if snap.Facts.Latest != nil && snap.Facts.Latest.Parked && m.JobID == snap.Facts.Latest.JobID {
+			latest, _ := snap.Latest()
+			if snap.Facts.Latest != nil && snap.Facts.Latest.Parked && m.JobID == latest.JobID {
 				if err := s.WakeParked(ctx, m.JobID); err != nil {
 					return Receipt{}, err
 				}
