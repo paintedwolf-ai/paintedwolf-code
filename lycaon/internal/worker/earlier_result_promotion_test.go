@@ -77,7 +77,7 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 			if out.Status != api.WorkerMergeStatusMerged {
 				t.Fatalf("promote r3 status = %s", out.Status)
 			}
-			return snapshotTree(t, f.source)
+			return snapshotWorkspaceTree(t, f.source)
 		}
 
 		seq := runScenario(t, true)
@@ -164,7 +164,7 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 							t.Fatalf("promote final status = %s", out.Status)
 						}
 					}
-					return snapshotTree(t, f.source)
+					return snapshotWorkspaceTree(t, f.source)
 				}
 				seq := run(true)
 				finalOnly := run(false)
@@ -274,7 +274,7 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 		// Shelve round 1.
 		rounds, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 		testutil.FailErr(t, "rounds", err)
-		_, err = f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "shelve-r1"}, rounds[0].ResultID, workerrecords.Change{State: workerrecords.ChangeShelved, Reason: "hold"})
+		_, err = f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "shelve-r1"}, rounds[0].ResultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "hold"})
 		testutil.FailErr(t, "shelve r1", err)
 
 		// Round 2 runs on the retained lane, edits b.txt, and is canceled keeping its checkpoint.
@@ -410,7 +410,7 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 	}
 
 	// If in-flight job-c1 subsequently completes, it must STAY orphaned and never become promotable!
-	comp, err := f.queue.store.CompleteJob(t.Context(), claimedC, api.WorkerResult{Status: "complete"}, api.WorkerMergeStatusPending, false, "cp-c1", "")
+	comp, err := f.queue.store.CompleteJob(t.Context(), claimedC.ID, api.WorkerResult{Status: "complete"}, claimedC.ClaimToken, api.WorkerMergeStatusPending, false, "", "cp-c1", "")
 	testutil.FailErr(t, "complete orphaned job-c1", err)
 	if !comp.Committed {
 		t.Fatal("expected job-c1 completion to commit")

@@ -34,7 +34,7 @@ type workspaceEntry struct {
 	linkTarget string
 }
 
-func snapshotTree(t *testing.T, root string) workspaceSnapshot {
+func snapshotWorkspaceTree(t *testing.T, root string) workspaceSnapshot {
 	t.Helper()
 	snap := make(workspaceSnapshot)
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
@@ -249,7 +249,7 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		// Clear checkpoint mark to ensure a missing mark does not trigger workspace rehydration.
 		testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(r1Done))
 
-		before := snapshotTree(t, r2.WorkspaceRoot)
+		before := snapshotWorkspaceTree(t, r2.WorkspaceRoot)
 
 		// 1. Preview of Round 1.
 		prev, err := f.merge.PreviewForSession(t.Context(), "coord", r1Done.ID, "", nil)
@@ -257,14 +257,14 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		if prev.Status != api.WorkerMergeStatusPending {
 			t.Fatalf("preview r1 status = %s", prev.Status)
 		}
-		assertTreeByteIdentical(t, "after preview", before, snapshotTree(t, r2.WorkspaceRoot))
+		assertTreeByteIdentical(t, "after preview", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
 
 		// 2. Review inspection of Round 1.
 		_, err = session.InspectOverlayChanges(t.Context(), r1Done, f.roots, "")
 		testutil.FailErr(t, "inspect changes r1", err)
 		_, err = session.InspectOverlayChangedEntries(t.Context(), r1Done, f.roots, "")
 		testutil.FailErr(t, "inspect entries r1", err)
-		assertTreeByteIdentical(t, "after review inspection", before, snapshotTree(t, r2.WorkspaceRoot))
+		assertTreeByteIdentical(t, "after review inspection", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
 
 		// 3. Failed landing of Round 1 (injected SQL commit fault).
 		_, err = f.db.ExecContext(t.Context(), `CREATE TRIGGER fail_r1_commit BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT, 'injected'); END`)
@@ -274,7 +274,7 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		}
 		_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER fail_r1_commit`)
 		testutil.FailErr(t, "drop fault trigger", err)
-		assertTreeByteIdentical(t, "after failed landing", before, snapshotTree(t, r2.WorkspaceRoot))
+		assertTreeByteIdentical(t, "after failed landing", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
 
 		// 4. Recovery from an interrupted landing of Round 1.
 		hook := &stackedPromotionHook{crash: true}
@@ -284,7 +284,7 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, r1Done.ID)
 		testutil.FailErr(t, "expire lease", err)
 		testutil.FailErr(t, "recover orphaned apply", f.merge.RecoverOrphanedMergeApplies(t.Context()))
-		assertTreeByteIdentical(t, "after interrupted landing recovery", before, snapshotTree(t, r2.WorkspaceRoot))
+		assertTreeByteIdentical(t, "after interrupted landing recovery", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
 
 		// 5. Successful landing of Round 1 while Round 2 is still running.
 		f.merge.Scans = nil
@@ -293,7 +293,7 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		if promoted.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("promote r1 status = %s, want merged", promoted.Status)
 		}
-		assertTreeByteIdentical(t, "after successful landing", before, snapshotTree(t, r2.WorkspaceRoot))
+		assertTreeByteIdentical(t, "after successful landing", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
 
 		// Project received Round 1's sealed changes (not Round 2's WIP).
 		assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\nfunc a() { /* r1 */ }\n")
@@ -308,7 +308,7 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		if refreshed {
 			t.Fatal("RefreshIdle refreshed the lane while round 2 was unsettled")
 		}
-		assertTreeByteIdentical(t, "after refused refresh", before, snapshotTree(t, r2.WorkspaceRoot))
+		assertTreeByteIdentical(t, "after refused refresh", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
 	})
 
 	t.Run("multi-root isolation", func(t *testing.T) {
@@ -329,17 +329,17 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		testutil.FailErr(t, "r2 extra wip", os.WriteFile(filepath.Join(r2.WorkspaceRoot, extraSub, "extra.txt"), []byte("extra-r2-wip\n"), 0o644))
 		testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(r1Done))
 
-		before := snapshotTree(t, r2.WorkspaceRoot)
+		before := snapshotWorkspaceTree(t, r2.WorkspaceRoot)
 		_, err = f.merge.PreviewForSession(t.Context(), "coord", r1Done.ID, "", nil)
 		testutil.FailErr(t, "preview multi-root r1", err)
-		assertTreeByteIdentical(t, "multi-root after preview", before, snapshotTree(t, r2.WorkspaceRoot))
+		assertTreeByteIdentical(t, "multi-root after preview", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
 
 		promoted, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{})
 		testutil.FailErr(t, "promote multi-root r1", err)
 		if promoted.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("multi-root promote status = %s", promoted.Status)
 		}
-		assertTreeByteIdentical(t, "multi-root after promote", before, snapshotTree(t, r2.WorkspaceRoot))
+		assertTreeByteIdentical(t, "multi-root after promote", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
 		assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main // r1\n")
 		assertFileHolds(t, filepath.Join(f.extraRoot, "extra.txt"), "extra-r1\n")
 	})
