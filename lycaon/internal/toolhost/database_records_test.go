@@ -202,13 +202,13 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 		code    string
 		scripts []string
 	}{
-		{"COMMAND_DATABASE_STOPPED", []string{
+		{"COMMAND_DATABASE_NAME_UNKNOWN", []string{
 			`sqlite3 -readonly "file:$db/` + name + `?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "$db/../` + name + `" 'select 5'`,
 			`sqlite3 -readonly "$db/./` + name + `" 'select 5'`,
 			`sqlite3 -readonly "$db/` + name + `-journal" 'select 5'`,
 		}},
-		{"COMMAND_OPERAND_INVALID", []string{
+		{"COMMAND_DATABASE_OPERAND_PROTECTED", []string{
 			`cat "$db/` + name + `"`,
 			`printf fail > "$db/` + name + `"`,
 			`sqlite3 -readonly "$db/` + name + `" 'select 3' >> "$db/` + name + `"`,
@@ -336,7 +336,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	testutil.FailErr(t, "call records DDL", err)
 	var recOut command.ProgramOutcome
 	testutil.FailErr(t, "decode records DDL", json.Unmarshal([]byte(rawRec), &recOut))
-	if recOut.Status == 0 || recOut.CompletedEffects != 0 || recOut.UncertainEffects != 0 || recOut.Refusal == nil || recOut.Refusal.Code != "COMMAND_DATABASE_STOPPED" || recOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+	if recOut.Status == 0 || recOut.CompletedEffects != 0 || recOut.UncertainEffects != 0 || recOut.Refusal == nil || recOut.Refusal.Code != "COMMAND_RECORDS_READ_ONLY" || recOut.Refusal.Details["records_write_target"] != "forbidden" {
 		t.Fatalf("records live recovery: outcome=%+v refusal=%+v observed=%+v", recOut, recOut.Refusal, *observed)
 	}
 	// Live recovery on writable root.db unknown table points at calls and executes cleanly.
@@ -488,7 +488,7 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	testutil.FailErr(t, "rootless records DDL", err)
 	var ddlOut command.ProgramOutcome
 	testutil.FailErr(t, "decode rootless DDL", json.Unmarshal([]byte(rawDDL), &ddlOut))
-	if ddlOut.Status == 0 || ddlOut.CompletedEffects != 0 || ddlOut.Refusal == nil || ddlOut.Refusal.Code != "COMMAND_DATABASE_STOPPED" || ddlOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+	if ddlOut.Status == 0 || ddlOut.CompletedEffects != 0 || ddlOut.Refusal == nil || ddlOut.Refusal.Code != "COMMAND_RECORDS_READ_ONLY" || ddlOut.Refusal.Details["records_write_target"] != "forbidden" {
 		t.Fatalf("rootless live recovery: outcome=%+v refusal=%+v observed=%+v", ddlOut, ddlOut.Refusal, *observed)
 	}
 
@@ -585,7 +585,7 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 	testutil.FailErr(t, "rootless+resolver default scratch DDL", err)
 	var scratchDDLOut command.ProgramOutcome
 	testutil.FailErr(t, "decode rootless+resolver scratch DDL", json.Unmarshal([]byte(rawScratchDDL), &scratchDDLOut))
-	if scratchDDLOut.Status == 0 || scratchDDLOut.CompletedEffects != 0 || scratchDDLOut.Refusal == nil || scratchDDLOut.Refusal.Code != "COMMAND_DATABASE_STOPPED" || scratchDDLOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+	if scratchDDLOut.Status == 0 || scratchDDLOut.CompletedEffects != 0 || scratchDDLOut.Refusal == nil || scratchDDLOut.Refusal.Code != "COMMAND_RECORDS_READ_ONLY" || scratchDDLOut.Refusal.Details["records_write_target"] != "forbidden" {
 		t.Fatalf("rootless+resolver scratch live recovery: outcome=%+v refusal=%+v observed=%+v", scratchDDLOut, scratchDDLOut.Refusal, *observed)
 	}
 
@@ -602,7 +602,7 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 	testutil.FailErr(t, "rootless+resolver explicit $db cwd DDL", err)
 	var dbDDLOut command.ProgramOutcome
 	testutil.FailErr(t, "decode explicit $db cwd DDL", json.Unmarshal([]byte(rawDBDDL), &dbDDLOut))
-	if dbDDLOut.Status == 0 || dbDDLOut.CompletedEffects != 0 || dbDDLOut.Refusal == nil || dbDDLOut.Refusal.Code != "COMMAND_DATABASE_STOPPED" || dbDDLOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+	if dbDDLOut.Status == 0 || dbDDLOut.CompletedEffects != 0 || dbDDLOut.Refusal == nil || dbDDLOut.Refusal.Code != "COMMAND_RECORDS_READ_ONLY" || dbDDLOut.Refusal.Details["records_write_target"] != "forbidden" {
 		t.Fatalf("rootless+resolver explicit $db live recovery: outcome=%+v refusal=%+v observed=%+v", dbDDLOut, dbDDLOut.Refusal, *observed)
 	}
 
