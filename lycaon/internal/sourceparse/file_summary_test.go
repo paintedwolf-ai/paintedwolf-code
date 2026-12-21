@@ -42,7 +42,7 @@ func TestFileSummaryCacheKeyCoversPayload(t *testing.T) {
 		t.Helper()
 		src := graph.NewSourceWithBudget(cache, v, New(), nil)
 		t.Cleanup(func() { testutil.FailErr(t, "close source", src.Close()) })
-		snap, err := src.Load(t.Context(), []string{"calls", "definitions", "unresolved_calls"})
+		snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
 		testutil.FailErr(t, "load snapshot", err)
 		return snap
 	}
