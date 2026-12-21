@@ -233,6 +233,7 @@ func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []too
 			EvidenceKind: read.EvidenceKind,
 			Reason:       read.Reason,
 			RecordID:     read.RecordID,
+			DirectQuery:  read.DirectQuery,
 		})
 	}
 	for sourceID := range creditedRecords {
