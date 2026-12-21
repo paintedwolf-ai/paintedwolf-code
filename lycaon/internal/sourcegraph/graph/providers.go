@@ -68,7 +68,7 @@ var providers = map[string]descriptor{
 	"powershell": {"function_statement", "command invokation_expression", "", false, "literal_function", specialized, nameCaseInsensitive},
 	"promql":     {"", "function_call call", "", false, "range_selector", specialized, nameUnsupported},
 	"proto":      {construct: "imported_message", scope: structural, names: nameSyntaxOnly},
-	"python":     {"function_definition lambda", "call", "class_definition", false, "from_import", lexical, nameLeadingUnderscore},
+	"python":     {"function_definition lambda", "call", "class_definition", false, "from_import", lexical, namePython},
 	"ql":         {"classlessPredicate predicateDefinition", "call_or_unqual_agg_expr qualified_expr", "class", false, "predicate_arity", specialized, nameSyntaxOnly},
 	"r":          {"function_definition", "call", "", true, "closure", specialized, nameSyntaxOnly},
 	"ruby":       {"method singleton_method lambda", "call", "class module", true, "singleton", specialized, nameFirstCase},

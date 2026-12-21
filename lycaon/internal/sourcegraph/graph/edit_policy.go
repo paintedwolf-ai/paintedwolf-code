@@ -14,6 +14,7 @@ const (
 	nameSyntaxOnly
 	nameCaseInsensitive
 	nameGo
+	namePython
 	nameLeadingUnderscore
 	nameJava
 	nameC
@@ -65,10 +66,12 @@ func (d *document) preserveName(original, next string) bool {
 		return !strings.EqualFold(original, next)
 	case nameGo:
 		return !token.IsKeyword(next) && next != "_" && next != "init" && token.IsExported(original) == token.IsExported(next)
+	case namePython:
+		return strings.HasPrefix(original, "_") == strings.HasPrefix(next, "_") && !isPythonReserved(next)
 	case nameLeadingUnderscore:
 		return strings.HasPrefix(original, "_") == strings.HasPrefix(next, "_")
 	case nameJava:
-		return next != "_"
+		return !isJavaReserved(next)
 	case nameC:
 		return unicode.IsLetter(nextFirst)
 	case nameFirstCase:
@@ -82,6 +85,41 @@ func (d *document) preserveName(original, next string) bool {
 	default:
 		return false
 	}
+}
+
+// isPythonReserved reports Python's hard reserved keywords (keyword.kwlist)
+// that the ABI-14 Tree-sitter Python grammar accepts in identifier slots.
+// Contextual soft keywords (such as match, case, type) are not hard keywords
+// and remain governed by reparse at the edited syntax position.
+func isPythonReserved(name string) bool {
+	switch name {
+	case "False", "None", "True", "and", "as", "assert", "async", "await",
+		"break", "class", "continue", "def", "del", "elif", "else", "except",
+		"finally", "for", "from", "global", "if", "import", "in", "is",
+		"lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try",
+		"while", "with", "yield":
+		return true
+	}
+	return false
+}
+
+// isJavaReserved reports Java's hard reserved keywords, boolean/null literals,
+// and standalone underscore (JLS §3.9) that the ABI-14 Tree-sitter Java grammar
+// accepts in identifier slots. Contextual keywords (such as record, var, yield)
+// remain governed by reparse at the edited syntax position.
+func isJavaReserved(name string) bool {
+	switch name {
+	case "_", "abstract", "assert", "boolean", "break", "byte", "case", "catch",
+		"char", "class", "const", "continue", "default", "do", "double", "else",
+		"enum", "extends", "false", "final", "finally", "float", "for", "goto",
+		"if", "implements", "import", "instanceof", "int", "interface", "long",
+		"native", "new", "null", "package", "private", "protected", "public",
+		"return", "short", "static", "strictfp", "super", "switch",
+		"synchronized", "this", "throw", "throws", "transient", "true", "try",
+		"void", "volatile", "while":
+		return true
+	}
+	return false
 }
 
 func (u *unit) hasGeneratorDirective() bool {
