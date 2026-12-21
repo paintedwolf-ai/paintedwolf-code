@@ -71,10 +71,11 @@ func stringConstants(r *invariants.Run, dir, name string) []string {
 }
 
 var (
-	codegenRegion = regexp.MustCompile(`(?s)--\s*codegen:(\S+):start[^\n]*\n.*?--\s*codegen:(\S+):end`)
-	markedList    = regexp.MustCompile(`--\s*values:\S+[ \t]*\n\s*(?:'[^']*'\s*,\s*)*'[^']*'`)
-	columnList    = regexp.MustCompile(`([A-Za-z_][\w.]*)\s+(?:NOT\s+)?IN\s*\(\s*((?:'[^']*'\s*,\s*)*'[^']*')\s*\)`)
-	vocabularyID  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	codegenRegion  = regexp.MustCompile(`(?s)--\s*codegen:(\S+):start[^\n]*\n.*?--\s*codegen:(\S+):end`)
+	markedList     = regexp.MustCompile(`--\s*values:\S+[ \t]*\n\s*(?:'[^']*'\s*,\s*)*'[^']*'`)
+	sqlLineComment = regexp.MustCompile(`--[^\n]*`)
+	columnList     = regexp.MustCompile(`([A-Za-z_][\w.]*)\s+(?:NOT\s+)?IN\s*\(\s*((?:'[^']*'\s*,\s*)*'[^']*')\s*\)`)
+	vocabularyID   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
 // Check literal IN lists in SQL and Go source. Frozen migrations retain
@@ -111,6 +112,7 @@ func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool)
 	if allowMarked {
 		text = markedList.ReplaceAllString(text, "")
 	}
+	text = sqlLineComment.ReplaceAllString(text, "")
 	for _, m := range columnList.FindAllStringSubmatch(text, -1) {
 		var declared []string
 		for _, literal := range strings.Split(m[2], ",") {
