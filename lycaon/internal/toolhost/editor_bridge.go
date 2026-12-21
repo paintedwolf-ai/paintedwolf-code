@@ -67,7 +67,7 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 
 func (b *editorDocumentsBridge) PublishDraft(
 	ctx context.Context,
-	rootID, branch, relPath string,
+	opID, rootID, branch, relPath string,
 	baseRev pythondocuments.DocumentRevision,
 	data []byte,
 ) (pythondocuments.DocumentRevision, bool, error) {
@@ -89,11 +89,15 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 	}
 
+	editOpID := strings.TrimSpace(opID)
+	if editOpID == "" {
+		editOpID = uuid.NewString()
+	}
 	edit := tools.EditorDocumentEdit{
 		DocumentID:       doc.ID,
 		ExpectedRevision: expectedRev,
 		Content:          string(data),
-		OperationID:      uuid.NewString(),
+		OperationID:      editOpID,
 		SessionID:        b.sessionID,
 		Turn:             b.turn,
 		ToolCallID:       b.callID,
@@ -128,20 +132,30 @@ func (b *editorDocumentsBridge) PublishDraft(
 		return pythondocuments.DocumentRevision{}, true, res.PublicationError
 	}
 
-	if _, ok := native.DecodeEditableText(data); ok {
-		var before *string
-		if !doc.Absent || doc.Text != "" {
-			beforeText := doc.Text
-			before = &beforeText
+	committedRev := res.CommittedRevision
+	if res.Replayed {
+		if committedRev == 0 {
+			return pythondocuments.DocumentRevision{}, true, &pythondocuments.OperationOutcomeUnresolvedError{OperationID: editOpID}
 		}
-		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
+	} else {
+		if committedRev == 0 {
+			committedRev = res.Document.Revision
+		}
+		if _, ok := native.DecodeEditableText(data); ok {
+			var before *string
+			if !doc.Absent || doc.Text != "" {
+				beforeText := doc.Text
+				before = &beforeText
+			}
+			native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
+		}
 	}
 
 	return pythondocuments.DocumentRevision{
 		RootID:           rootID,
 		Branch:           branch,
 		DocumentID:       res.Document.ID,
-		DocumentRevision: strconv.FormatInt(res.Document.Revision, 10),
+		DocumentRevision: strconv.FormatInt(committedRev, 10),
 		DiskSHA256:       pythondocuments.SHA256Hex(data),
 		UnsavedDraft:     !res.Saved,
 	}, true, nil

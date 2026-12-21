@@ -146,11 +146,12 @@ type inflightSlot struct {
 // SettlementReceiptStore persists durable SettlementDecisions atomically via
 // fseffect and serializes concurrent executions sharing an ExecutionID.
 type SettlementReceiptStore struct {
-	mu       sync.Mutex
-	dir      string
-	inMem    map[string]SettlementDecision
-	ops      map[string]pythondocuments.PublishResult
-	inflight map[string]*inflightSlot
+	mu               sync.Mutex
+	dir              string
+	inMem            map[string]SettlementDecision
+	ops              map[string]pythondocuments.OperationRecord
+	inflight         map[string]*inflightSlot
+	OnLockContention func(executionID string)
 }
 
 // NewSettlementReceiptStore opens or creates a disk-backed receipt store at
@@ -165,7 +166,7 @@ func NewSettlementReceiptStore(dir string) (*SettlementReceiptStore, error) {
 	return &SettlementReceiptStore{
 		dir:      dir,
 		inMem:    make(map[string]SettlementDecision),
-		ops:      make(map[string]pythondocuments.PublishResult),
+		ops:      make(map[string]pythondocuments.OperationRecord),
 		inflight: make(map[string]*inflightSlot),
 	}, nil
 }
@@ -195,6 +196,9 @@ func (s *SettlementReceiptStore) acquireFileLock(ctx context.Context, executionI
 				_ = filelock.Unlock(f)
 				_ = f.Close()
 			}, nil
+		}
+		if s.OnLockContention != nil {
+			s.OnLockContention(executionID)
 		}
 		select {
 		case <-ctx.Done():
@@ -325,49 +329,52 @@ func (s *SettlementReceiptStore) Load(executionID string) (*SettlementDecision, 
 }
 
 // LoadOperation implements pythondocuments.OperationLedger, returning a
-// previously committed host publication result bound to opID.
-func (s *SettlementReceiptStore) LoadOperation(opID string) (pythondocuments.PublishResult, bool, error) {
+// previously recorded in-flight or committed operation bound to opID.
+func (s *SettlementReceiptStore) LoadOperation(opID string) (pythondocuments.OperationRecord, bool, error) {
 	if s == nil || opID == "" {
-		return pythondocuments.PublishResult{}, false, nil
+		return pythondocuments.OperationRecord{}, false, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dir == "" {
-		res, ok := s.ops[opID]
-		return res, ok, nil
+		rec, ok := s.ops[opID]
+		return rec, ok, nil
 	}
 	p := filepath.Join(s.dir, "ops", hashKey(opID)+".json")
 	raw, err := os.ReadFile(p) // #nosec G304 -- path is hash-derived under s.dir.
 	if errors.Is(err, os.ErrNotExist) {
-		return pythondocuments.PublishResult{}, false, nil
+		return pythondocuments.OperationRecord{}, false, nil
 	}
 	if err != nil {
-		return pythondocuments.PublishResult{}, false, fmt.Errorf("read operation ledger %q: %w", opID, err)
+		return pythondocuments.OperationRecord{}, false, fmt.Errorf("read operation ledger %q: %w", opID, err)
 	}
-	var res pythondocuments.PublishResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return pythondocuments.PublishResult{}, false, fmt.Errorf("decode operation ledger %q: %w", opID, err)
+	var rec pythondocuments.OperationRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return pythondocuments.OperationRecord{}, false, fmt.Errorf("decode operation ledger %q: %w", opID, err)
 	}
-	return res, true, nil
+	if rec.OperationID != opID {
+		return pythondocuments.OperationRecord{}, false, fmt.Errorf("corrupt operation ledger %q: id mismatch %q", opID, rec.OperationID)
+	}
+	return rec, true, nil
 }
 
 // SaveOperation implements pythondocuments.OperationLedger, durably recording
-// the committed revision for opID immediately after a host mutation succeeds.
-func (s *SettlementReceiptStore) SaveOperation(opID string, res pythondocuments.PublishResult) error {
-	if s == nil || opID == "" {
+// 2-phase pending intent or committed revision for rec.OperationID.
+func (s *SettlementReceiptStore) SaveOperation(rec pythondocuments.OperationRecord) error {
+	if s == nil || rec.OperationID == "" {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dir == "" {
-		s.ops[opID] = res
+		s.ops[rec.OperationID] = rec
 		return nil
 	}
-	p := filepath.Join(s.dir, "ops", hashKey(opID)+".json")
+	p := filepath.Join(s.dir, "ops", hashKey(rec.OperationID)+".json")
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return fmt.Errorf("create operation ledger dir: %w", err)
 	}
-	raw, err := json.Marshal(res)
+	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}

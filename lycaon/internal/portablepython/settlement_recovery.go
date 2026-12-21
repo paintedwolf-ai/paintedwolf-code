@@ -15,6 +15,10 @@ import (
 )
 
 func mutationKey(m pythondocuments.StagedFileMutation) string {
+	return pythondocuments.CanonicalTargetKey(m.Target)
+}
+
+func hookStepKey(m pythondocuments.StagedFileMutation) string {
 	return fmt.Sprintf("%s/%s/%s", m.Target.Namespace, m.Target.RootID, m.Target.RelPath)
 }
 
@@ -50,6 +54,7 @@ func publishOverlayMutationsStepwise(
 	report := &pythonruntime.SettlementReport{CleanCompletion: true}
 	for _, m := range mutations {
 		key := mutationKey(m)
+		stepKey := hookStepKey(m)
 		if prevRev, already := dec.AppliedMutations[key]; already {
 			report.Published = append(report.Published, pythonruntime.PublishedChange{
 				Target:            m.Target,
@@ -60,9 +65,9 @@ func publishOverlayMutationsStepwise(
 			})
 			continue
 		}
-		m.OperationID = dec.ExecutionID + ":" + key
+		m.OperationID = pythondocuments.OperationIdentity(dec.ExecutionID, m.Operation, m.Target, m.Source)
 		if stepHook != nil {
-			if err := stepHook(ctx, "overlay_mutation:"+key); err != nil {
+			if err := stepHook(ctx, "overlay_mutation:"+stepKey); err != nil {
 				report.CleanCompletion = false
 				report.PartialFailure = err
 				report.PartialFailureError = err.Error()
@@ -87,7 +92,7 @@ func publishOverlayMutationsStepwise(
 			return report, pubErr
 		}
 		if singleReport == nil || len(singleReport.Published) == 0 {
-			err := fmt.Errorf("overlay mutation %s returned no committed revision", key)
+			err := fmt.Errorf("overlay mutation %s returned no committed revision", stepKey)
 			report.CleanCompletion = false
 			report.PartialFailure = err
 			report.PartialFailureError = err.Error()
@@ -95,7 +100,7 @@ func publishOverlayMutationsStepwise(
 		}
 		committedRev := singleReport.Published[len(singleReport.Published)-1].CommittedRevision
 		if stepHook != nil {
-			if err := stepHook(ctx, "overlay_mutation_before_save:"+key); err != nil {
+			if err := stepHook(ctx, "overlay_mutation_before_save:"+stepKey); err != nil {
 				report.CleanCompletion = false
 				report.PartialFailure = err
 				report.PartialFailureError = err.Error()
@@ -109,11 +114,11 @@ func publishOverlayMutationsStepwise(
 				report.CleanCompletion = false
 				report.PartialFailure = saveErr
 				report.PartialFailureError = saveErr.Error()
-				return report, fmt.Errorf("persist overlay progress after %s: %w", key, saveErr)
+				return report, fmt.Errorf("persist overlay progress after %s: %w", stepKey, saveErr)
 			}
 		}
 		if stepHook != nil {
-			if err := stepHook(ctx, "overlay_mutation_after:"+key); err != nil {
+			if err := stepHook(ctx, "overlay_mutation_after:"+stepKey); err != nil {
 				report.CleanCompletion = false
 				report.PartialFailure = err
 				report.PartialFailureError = err.Error()

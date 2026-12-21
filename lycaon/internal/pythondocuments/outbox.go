@@ -2,18 +2,256 @@ package pythondocuments
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
-// OperationLedger persists per-operation publication results so retries after
-// a crash between document mutation and settlement receipt save recover the
-// exact committed revision without duplicating writes.
+// OperationStatus records the durable lifecycle state of a single publication step.
+type OperationStatus string
+
+const (
+	OperationPending    OperationStatus = "pending"
+	OperationNotApplied OperationStatus = "not_applied"
+	OperationRejected   OperationStatus = "rejected"
+	OperationCommitted  OperationStatus = "committed"
+)
+
+// OperationOwner pins which host effect owner owns a publication operation.
+type OperationOwner string
+
+const (
+	OperationOwnerEditor OperationOwner = "editor"
+	OperationOwnerDisk   OperationOwner = "disk"
+)
+
+// OperationRecord binds a deterministic OperationID to its pinned effect owner,
+// precise mutation inputs, and durable outcome.
+type OperationRecord struct {
+	OperationID string          `json:"operation_id"`
+	Owner       OperationOwner  `json:"owner,omitempty"`
+	DocumentID  string          `json:"document_id,omitempty"`
+	Operation   string          `json:"operation,omitempty"`
+	Target      string          `json:"target,omitempty"`
+	InputDigest string          `json:"input_digest,omitempty"`
+	Status      OperationStatus `json:"status"`
+	Result      PublishResult   `json:"result,omitempty"`
+}
+
+// OperationMismatchError is returned when a replay presents an OperationID
+// whose operation, target, or normalized inputs do not match the durable record.
+type OperationMismatchError struct {
+	OperationID string
+	Detail      string
+}
+
+func (e *OperationMismatchError) Error() string {
+	return fmt.Sprintf("operation %q replay mismatch: %s", e.OperationID, e.Detail)
+}
+
+// VerifyMatch ensures r matches want's operation, target, and normalized input digest.
+func (r OperationRecord) VerifyMatch(want OperationRecord) error {
+	if r.Operation != "" && want.Operation != "" && r.Operation != want.Operation {
+		return &OperationMismatchError{OperationID: r.OperationID, Detail: fmt.Sprintf("operation %q != %q", r.Operation, want.Operation)}
+	}
+	if r.Target != "" && want.Target != "" && r.Target != want.Target {
+		return &OperationMismatchError{OperationID: r.OperationID, Detail: fmt.Sprintf("target %q != %q", r.Target, want.Target)}
+	}
+	if r.InputDigest != "" && want.InputDigest != "" && r.InputDigest != want.InputDigest {
+		return &OperationMismatchError{OperationID: r.OperationID, Detail: "normalized input digest mismatch"}
+	}
+	return nil
+}
+
+// CanonicalTargetKey returns an unambiguous JSON key including namespace, root,
+// branch, document ID, and relative path.
+func CanonicalTargetKey(t pythonruntime.CanonicalTarget) string {
+	raw, _ := json.Marshal(struct {
+		NS     string `json:"ns"`
+		Root   string `json:"root"`
+		Branch string `json:"branch,omitempty"`
+		Doc    string `json:"doc,omitempty"`
+		Path   string `json:"path"`
+	}{
+		NS:     string(t.Namespace),
+		Root:   t.RootID,
+		Branch: t.Branch,
+		Doc:    t.DocumentID,
+		Path:   cleanRelPath(t.RelPath),
+	})
+	return string(raw)
+}
+
+// OperationIdentity derives an unambiguous typed OperationID from the
+// invocation, operation kind, canonical target (including branch and document
+// ID), and optional move source.
+func OperationIdentity(execID, op string, target pythonruntime.CanonicalTarget, source *pythonruntime.CanonicalTarget) string {
+	if execID == "" {
+		return ""
+	}
+	var srcKey string
+	if source != nil {
+		srcKey = CanonicalTargetKey(*source)
+	}
+	raw, _ := json.Marshal(struct {
+		Exec   string `json:"exec"`
+		Op     string `json:"op"`
+		Target string `json:"target"`
+		Source string `json:"source,omitempty"`
+	}{
+		Exec:   execID,
+		Op:     op,
+		Target: CanonicalTargetKey(target),
+		Source: srcKey,
+	})
+	return "op:" + SHA256Hex(raw)
+}
+
+// StepOperationID derives an unambiguous typed child OperationID for one step
+// of a compound operation (such as "move_write" or "move_delete") so no legal
+// filename can collide with a compound step identity.
+func StepOperationID(parentOpID, step string) string {
+	if parentOpID == "" {
+		return ""
+	}
+	raw, _ := json.Marshal(struct {
+		Parent string `json:"parent"`
+		Step   string `json:"step"`
+	}{
+		Parent: parentOpID,
+		Step:   step,
+	})
+	return "step:" + SHA256Hex(raw)
+}
+
+// WriteInputDigest returns a canonical SHA-256 digest of a PublishWriteRequest.
+func WriteInputDigest(req PublishWriteRequest) string {
+	raw, _ := json.Marshal(struct {
+		Op     string      `json:"op"`
+		Target string      `json:"target"`
+		Base   string      `json:"base"`
+		SHA    string      `json:"sha"`
+		Mode   fs.FileMode `json:"mode"`
+		Create bool        `json:"create"`
+	}{
+		Op:     "write",
+		Target: CanonicalTargetKey(req.Target),
+		Base:   req.BaseRevision.Identity(),
+		SHA:    SHA256Hex(req.Bytes),
+		Mode:   req.Mode,
+		Create: req.Create,
+	})
+	return SHA256Hex(raw)
+}
+
+// DeleteInputDigest returns a canonical SHA-256 digest of a PublishDeleteRequest.
+func DeleteInputDigest(req PublishDeleteRequest) string {
+	raw, _ := json.Marshal(struct {
+		Op     string `json:"op"`
+		Target string `json:"target"`
+		Base   string `json:"base"`
+		IsDir  bool   `json:"is_dir"`
+	}{
+		Op:     "delete",
+		Target: CanonicalTargetKey(req.Target),
+		Base:   req.BaseRevision.Identity(),
+		IsDir:  req.IsDir,
+	})
+	return SHA256Hex(raw)
+}
+
+// MoveInputDigest returns a canonical SHA-256 digest of a PublishMoveRequest.
+func MoveInputDigest(req PublishMoveRequest) string {
+	raw, _ := json.Marshal(struct {
+		Op      string      `json:"op"`
+		Source  string      `json:"source"`
+		SrcBase string      `json:"src_base"`
+		Target  string      `json:"target"`
+		DstBase string      `json:"dst_base"`
+		Mod     bool        `json:"mod"`
+		SHA     string      `json:"sha,omitempty"`
+		Mode    fs.FileMode `json:"mode"`
+	}{
+		Op:      "move",
+		Source:  CanonicalTargetKey(req.Source),
+		SrcBase: req.SourceBaseRevision.Identity(),
+		Target:  CanonicalTargetKey(req.Target),
+		DstBase: req.TargetBaseRevision.Identity(),
+		Mod:     req.HasModifiedBytes,
+		SHA:     SHA256Hex(req.Bytes),
+		Mode:    req.Mode,
+	})
+	return SHA256Hex(raw)
+}
+
+// MkdirInputDigest returns a canonical SHA-256 digest of a PublishMkdirRequest.
+func MkdirInputDigest(req PublishMkdirRequest) string {
+	raw, _ := json.Marshal(struct {
+		Op     string      `json:"op"`
+		Target string      `json:"target"`
+		Base   string      `json:"base"`
+		Mode   fs.FileMode `json:"mode"`
+	}{
+		Op:     "mkdir",
+		Target: CanonicalTargetKey(req.Target),
+		Base:   req.BaseRevision.Identity(),
+		Mode:   req.Mode,
+	})
+	return SHA256Hex(raw)
+}
+
+// OperationOutcome classifies what an effect owner can establish from its own
+// durable evidence when reconciling an in-flight OperationPending record.
+type OperationOutcome string
+
+const (
+	OperationOutcomeUnknown    OperationOutcome = "unknown"
+	OperationOutcomeNotApplied OperationOutcome = "not_applied"
+	OperationOutcomeCommitted  OperationOutcome = "committed"
+)
+
+// OperationResolution is the effect owner's authoritative answer for an
+// in-flight OperationID after a crash or failed ledger persistence.
+type OperationResolution struct {
+	Outcome OperationOutcome
+	Result  PublishResult
+}
+
+// OperationResolver is optionally implemented by effect owners that retain
+// durable per-operation evidence and can establish whether an in-flight
+// operation committed without guessing from file bytes.
+type OperationResolver interface {
+	ResolveOperation(ctx context.Context, opID string) (OperationResolution, error)
+}
+
+// OperationAwareDoor is implemented by MutationDoors that consume OperationID
+// directly (including distinct steps of compound operations such as modified
+// moves) using the shared durable OperationLedger.
+type OperationAwareDoor interface {
+	SetOperationLedger(ledger OperationLedger)
+}
+
+// OperationOutcomeUnresolvedError is returned when an operation was recorded
+// as in-flight before an interruption and the effect owner cannot durably
+// establish whether the mutation committed. Callers preserve unresolved state
+// rather than repeating the mutation or guessing from file contents.
+type OperationOutcomeUnresolvedError struct {
+	OperationID string
+}
+
+func (e *OperationOutcomeUnresolvedError) Error() string {
+	return "operation outcome unresolved after interruption: " + e.OperationID
+}
+
+// OperationLedger persists 2-phase per-operation intent and committed results
+// so retries after a crash between document mutation and receipt save recover
+// without duplicating writes or discarding external changes.
 type OperationLedger interface {
-	LoadOperation(opID string) (PublishResult, bool, error)
-	SaveOperation(opID string, res PublishResult) error
+	LoadOperation(opID string) (OperationRecord, bool, error)
+	SaveOperation(rec OperationRecord) error
 }
 
 // StagedFileMutation is a durable, serializable representation of one
