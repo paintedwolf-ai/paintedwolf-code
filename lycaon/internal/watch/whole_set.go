@@ -152,7 +152,7 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 		return MatchInput{
 			SourceKind:            sourceKind,
 			OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
-			Outcome:               string(reason),
+			Outcome:               awaitstore.Outcome(reason),
 			ParentGenerationGuard: guard,
 			Evidence: map[string]any{
 				"kind":    sourceKind,
@@ -227,7 +227,7 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration
 		_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:            sourceKind,
 			OccurrenceID:          occID,
-			Outcome:               string(reason),
+			Outcome:               awaitstore.Outcome(reason),
 			ParentGenerationGuard: guard,
 			Evidence: map[string]any{
 				"kind":    sourceKind,

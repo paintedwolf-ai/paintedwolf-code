@@ -167,14 +167,11 @@ func synthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMes
 // summarizedThrough ends at the last source of the unbroken summarized run from
 // the record's start, so a referenced gap is never reported as covered.
 func summarizedThrough(sources []messageview.ContinuationSource) int64 {
-	ordered := append([]messageview.ContinuationSource(nil), sources...)
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Ord < ordered[j].Ord })
 	var through int64
-	for _, source := range ordered {
-		if source.Disposition == messageview.ContinuationSourceReference {
-			break
+	for _, source := range sources {
+		if source.Disposition != messageview.ContinuationSourceReference && source.Ord > through {
+			through = source.Ord
 		}
-		through = max(through, source.Ord)
 	}
 	return through
 }

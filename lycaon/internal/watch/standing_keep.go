@@ -381,7 +381,7 @@ func finalizeKeptAgentWatchTx(ctx context.Context, s *Store, tx *sql.Tx, liveAge
 	if err := insertTerminalOutcomeMatchTx(ctx, tx, liveAgent.WatchID, MatchInput{
 		SourceKind:   "standing_keep",
 		OccurrenceID: "kept:" + standingID,
-		Outcome:      string(OutcomeKept),
+		Outcome:      awaitstore.Outcome(OutcomeKept),
 		RetainedRef:  finalReceipt.ReceiptID,
 		Evidence: map[string]any{
 			"kind": "standing_keep", "outcome": string(OutcomeKept),

@@ -748,6 +748,18 @@ func publishWatchEventTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, top
 	return nil
 }
 
+func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
+	if len(conds) == 0 {
+		return false
+	}
+	for _, c := range conds {
+		if c.Kind != "timer" || strings.TrimSpace(c.At) == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func commitStandingTx(e *StandingEngine, tx *sql.Tx) error {
 	err := tx.Commit()
 	if err == nil && e != nil {
