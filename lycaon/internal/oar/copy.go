@@ -25,24 +25,48 @@ func copyFields(c Copy) []struct{ name, text string } {
 
 // RenderRuleCopy renders every authored copy member against occurrence facts.
 func RenderRuleCopy(r *Rule, facts map[string]any) map[string]string {
+	out, _ := renderRuleCopy(r, facts, false)
+	return out
+}
+
+func renderRuleCopy(r *Rule, facts map[string]any, trackBindings bool) (map[string]string, map[string][]string) {
 	if r == nil {
-		return map[string]string{}
+		return map[string]string{}, nil
 	}
 	if r.document != nil {
+		if trackBindings {
+			out, emitted, err := r.document.RenderCopyWithBindings(facts)
+			if err != nil {
+				return map[string]string{}, nil
+			}
+			return out, emitted
+		}
 		out, err := r.document.RenderCopy(facts)
 		if err != nil {
-			return map[string]string{}
+			return map[string]string{}, nil
 		} // Error blocks retain identity without invalid copy.
-		return out
+		return out, nil
 	}
 	out := map[string]string{}
+	var emitted map[string][]string
+	if trackBindings {
+		emitted = map[string][]string{}
+	}
 	for _, field := range copyFields(r.Copy) {
 		if strings.TrimSpace(field.text) == "" {
 			continue
 		}
+		if trackBindings {
+			text, bindings := oarcore.RenderCopyWithBindings(field.text, facts)
+			out[field.name] = text
+			if len(bindings) > 0 {
+				emitted[field.name] = bindings
+			}
+			continue
+		}
 		out[field.name] = oarcore.RenderCopy(field.text, facts)
 	}
-	return out
+	return out, emitted
 }
 
 func copyRefs(c Copy) []string {
