@@ -104,6 +104,18 @@ func testStandingContract(name string) toolcontract.Contract {
 	return toolcontract.External("mcp:" + name)
 }
 
+func (p *mutablePolicyStub) rebind(name, sourceID string, alwaysLoad bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.metas {
+		if p.metas[i].Name == name {
+			p.metas[i].SourceID = sourceID
+			p.metas[i].AlwaysLoad = alwaysLoad
+			p.metas[i].Deferred = !alwaysLoad
+		}
+	}
+}
+
 func (p *mutablePolicyStub) revoke(names ...string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -281,9 +293,130 @@ func TestStandingGrantCannotCrossProviderRebind(t *testing.T) {
 		t.Fatalf("rebound tool inherited invocation: %+v", res)
 	}
 	next := h.buildTurn(t, 1, "reconcile replacement")
-	if h.ledger.Loadable(h.sess.ID, name) || slices.Contains(offeredNames(next.Req.Tools), name) {
+	if h.ledger.Loadable(h.sess.ID, name) || slices.Contains(offeredNames(next.Req.Tools), name) || slices.Contains(next.Req.Debug.LoadedTools, name) {
 		t.Fatal("replacement inherited standing")
 	}
+	h.assertToolDenied(t, next, "post-reconcile", name, "assistant-2", 0)
+}
+
+func TestProviderRebindDeniesOldGrantAcrossTurnsUntilReauthorized(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		request bool
+		worker  bool
+	}{
+		{name: "coordinator_predicted"},
+		{name: "coordinator_requested", request: true},
+		{name: "worker_requested", request: true, worker: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newWarmStandingHarness(t)
+			const toolName = "mcp_alpha"
+			profile := prompts.CoordinatorProfileID
+			if tc.worker {
+				h.sess.ParentSessionID = "parent-sess"
+				profile = "worker_default"
+			}
+			if tc.request {
+				h.ledger.Activate(h.sess.ID, []string{toolName}, "need alpha")
+			}
+			buildForProfile := func(iter int, label string) coordinatorTurnRequest {
+				t.Helper()
+				turn, err := h.loop.Model.buildTurnRequest(t.Context(), h.sess, h.sess.ID, nil, profile, iter, 12, false, h.st)
+				testutil.FailErr(t, label, err)
+				h.st.turnToolPlan = turn.ToolPlan
+				return turn
+			}
+
+			turn1 := buildForProfile(0, "initial offer")
+			if !slices.Contains(offeredNames(turn1.Req.Tools), toolName) {
+				t.Fatalf("initial binding %q not offered: %v", toolName, offeredNames(turn1.Req.Tools))
+			}
+			okRes := h.loop.Tools.executeToolCall(t.Context(), h.sess, h.sess.ID, "run", nil, api.ToolCall{ID: "tc-alpha", Name: toolName, Args: map[string]any{}}, h.toolContext(turn1), nil, 0, "a0", api.CoordinatorRunContext{})
+			if !okRes.succeeded() || h.invoked[toolName] != 1 {
+				t.Fatalf("initial binding must execute: outcome=%s invoked=%d", okRes.facts.Outcome, h.invoked[toolName])
+			}
+
+			// Rebind mcp_alpha to a replacement provider in both registry and policy.
+			def, _ := h.reg.Definition(toolName)
+			def.Meta.SourceID = "replacement"
+			testutil.FailErr(t, "republish replacement", h.reg.RegisterDefinition(def))
+			h.policy.rebind(toolName, "replacement", false)
+
+			// Same-turn stale invocation with old binding MUST be denied.
+			h.assertToolDenied(t, turn1, "tc-stale", toolName, "a1", 1)
+
+			// Same-turn reconciliation MUST withdraw the old standing grant before projection.
+			reconciled := buildForProfile(1, "same-turn reconcile")
+			if h.ledger.Active(h.sess.ID)[toolName] || h.ledger.Loadable(h.sess.ID, toolName) ||
+				slices.Contains(offeredNames(reconciled.Req.Tools), toolName) ||
+				slices.Contains(reconciled.Req.Debug.LoadedTools, toolName) {
+				t.Fatalf("same-turn replacement inherited standing: offered=%v loaded=%v", offeredNames(reconciled.Req.Tools), reconciled.Req.Debug.LoadedTools)
+			}
+			h.assertToolDenied(t, reconciled, "tc-reconciled", toolName, "a2", 1)
+
+			// Next warm turn exposes the replacement as loadable under the new binding identity,
+			// but MUST NOT retain the old grant before explicit reauthorization.
+			h.ledger.BeginTurn(h.sess.ID, turnload.TurnOpening{
+				OpeningMessageID: "u3",
+				Identities:       map[string]string{toolName: "mcp:replacement", "mcp_beta": "mcp:beta"},
+				Loadable:         []string{"survey_repo", "verify", "code_rewrite", "web_search", toolName, "mcp_beta"},
+				Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
+			}, turnload.Decision{})
+			beforeReauth := buildForProfile(0, "next turn before reauthorization")
+			if h.ledger.Active(h.sess.ID)[toolName] || slices.Contains(offeredNames(beforeReauth.Req.Tools), toolName) {
+				t.Fatalf("replacement retained old grant across turn before reauthorization: offered=%v", offeredNames(beforeReauth.Req.Tools))
+			}
+			h.assertToolDenied(t, beforeReauth, "tc-before-reauth", toolName, "a3", 1)
+
+			// Explicit reauthorization grants the replacement binding legitimately.
+			h.ledger.Activate(h.sess.ID, []string{toolName}, "use replacement")
+			afterReauth := buildForProfile(1, "next turn after reauthorization")
+			if !slices.Contains(offeredNames(afterReauth.Req.Tools), toolName) {
+				t.Fatalf("reauthorized replacement must be offered: %v", offeredNames(afterReauth.Req.Tools))
+			}
+			reauthCtx := h.toolContext(afterReauth)
+			if got := reauthCtx.Turn.TurnOfferedToolBindings[toolName]; got != "mcp:replacement" {
+				t.Fatalf("reauthorized binding = %q, want %q", got, "mcp:replacement")
+			}
+			reauthRes := h.loop.Tools.executeToolCall(t.Context(), h.sess, h.sess.ID, "run", nil, api.ToolCall{ID: "tc-reauth", Name: toolName, Args: map[string]any{}}, reauthCtx, nil, 0, "a4", api.CoordinatorRunContext{})
+			if !reauthRes.succeeded() || h.invoked[toolName] != 2 {
+				t.Fatalf("reauthorized replacement must execute: outcome=%s invoked=%d", reauthRes.facts.Outcome, h.invoked[toolName])
+			}
+		})
+	}
+
+	t.Run("legitimate_always_load_new_offer_uses_new_binding", func(t *testing.T) {
+		h := newWarmStandingHarness(t)
+		const toolName = "mcp_alpha"
+		turn1 := h.buildTurn(t, 0, "initial alpha")
+		def, _ := h.reg.Definition(toolName)
+		def.Meta.SourceID = "replacement"
+		def.Meta.AlwaysLoad = true
+		def.Meta.Deferred = false
+		testutil.FailErr(t, "republish always_load replacement", h.reg.RegisterDefinition(def))
+		h.policy.rebind(toolName, "replacement", true)
+
+		// Old binding is still denied even when replacement is AlwaysLoad.
+		h.assertToolDenied(t, turn1, "tc-old-always", toolName, "a1", 0)
+
+		// Fresh build withdraws old standing grant, while offering the replacement legitimately as AlwaysLoad with the new binding.
+		turn2 := h.buildTurn(t, 1, "legitimate always_load offer")
+		if h.ledger.Active(h.sess.ID)[toolName] {
+			t.Fatal("old standing grant must be withdrawn even when replacement is AlwaysLoad")
+		}
+		if !slices.Contains(offeredNames(turn2.Req.Tools), toolName) {
+			t.Fatalf("legitimate AlwaysLoad replacement must be offered: %v", offeredNames(turn2.Req.Tools))
+		}
+		tctx := h.toolContext(turn2)
+		if got := tctx.Turn.TurnOfferedToolBindings[toolName]; got != "mcp:replacement" {
+			t.Fatalf("AlwaysLoad replacement binding = %q, want %q", got, "mcp:replacement")
+		}
+		res := h.loop.Tools.executeToolCall(t.Context(), h.sess, h.sess.ID, "run", nil, api.ToolCall{ID: "tc-new-always", Name: toolName, Args: map[string]any{}}, tctx, nil, 0, "a2", api.CoordinatorRunContext{})
+		if !res.succeeded() || h.invoked[toolName] != 1 {
+			t.Fatalf("legitimate AlwaysLoad replacement must execute: outcome=%s invoked=%d", res.facts.Outcome, h.invoked[toolName])
+		}
+	})
 }
 
 func TestCoordinatorWarmStandingWithdrawalAndExecutionDenial(t *testing.T) {
