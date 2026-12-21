@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 )
 
 // shippedPromptCache returns the prompt-cache policy the provider kind
@@ -34,9 +35,7 @@ func shippedPromptCache(t *testing.T, kind string) providerprofile.PromptCachePo
 	if err := providerprofile.ValidatePromptCache(catalog.Profiles, catalog.Rules); err != nil {
 		t.Fatalf("validate prompt cache: %v", err)
 	}
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	providerprofile.PublishCatalogRules(nil, nil, nil, catalog.Rules)
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
+	providerprofiletest.Publish(t, nil, nil, nil, catalog.Rules)
 	for _, p := range catalog.Providers {
 		if p.Kind == kind {
 			policy := catalog.Profiles[p.Profile]

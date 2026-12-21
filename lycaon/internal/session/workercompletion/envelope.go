@@ -253,24 +253,19 @@ func parsedEnvelopeState(raw string) string {
 // CurrentWorkerNotices selects host data retained in this decision's request.
 func CurrentWorkerNotices(messages []api.Message) []string {
 	boundary := api.LastHistoricalKickBoundaryBy(len(messages), func(i int) api.Message { return messages[i] })
-	var deliveredJobs map[string]struct{}
+	deliveredJobs := make(map[string]struct{})
 	for _, msg := range messages {
-		jobID := api.TerminalCompletionRecordJobID(msg)
-		if jobID == "" {
-			continue
+		if jobID := api.TerminalCompletionRecordJobID(msg); jobID != "" {
+			deliveredJobs[jobID] = struct{}{}
 		}
-		if deliveredJobs == nil {
-			deliveredJobs = make(map[string]struct{})
-		}
-		deliveredJobs[jobID] = struct{}{}
 	}
+	seen := make(map[string]struct{})
 	var ids []string
-	seen := map[string]struct{}{}
 	addID := func(id string) {
 		if id == "" {
 			return
 		}
-		if _, dup := seen[id]; dup {
+		if _, ok := seen[id]; ok {
 			return
 		}
 		seen[id] = struct{}{}
@@ -282,7 +277,7 @@ func CurrentWorkerNotices(messages []api.Message) []string {
 		}
 		if msg.ID != "" {
 			for _, part := range msg.ContentParts {
-				if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
+				if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority.Effective() == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
 					addID(msg.ID)
 					break
 				}

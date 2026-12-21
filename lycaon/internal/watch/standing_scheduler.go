@@ -191,7 +191,7 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) (map[string]bool, error) {
 	projects := map[string]bool{}
-	rRows, rErr := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM watch_runs WHERE status IN ('pending', 'queued', 'running', 'waiting_for_owner')`)
+	rRows, rErr := s.db.QueryContext(ctx, busyStandingRunProjectsSQL)
 	if rErr != nil {
 		return nil, rErr
 	}

@@ -41,9 +41,6 @@ const runDetails = ` spend_limit_usd,allow_unpriced,
 const watchRunSelect = runIdentity + " '',''," + runDetails
 const executionSelect = runIdentity + " COALESCE(gate_snapshot_json,''),prompt_snapshot," + runDetails
 
-const windowQuery = watchRunSelect + " WHERE project_id=? AND status IN ('pending','queued','running','waiting_for_owner') UNION ALL " +
-	watchRunSelect + " WHERE project_id=? AND ended_at IS NOT NULL AND rtrim(ended_at,'Z')>rtrim(?,'Z')"
-
 func recentRunOrder(a, b WatchRun) int {
 	if n := b.ScheduledFor.Compare(a.ScheduledFor); n != 0 {
 		return n

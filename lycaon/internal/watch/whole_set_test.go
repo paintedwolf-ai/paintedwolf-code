@@ -40,7 +40,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 		return currentSnap, lookupErr
 	})
 
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-w1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-w1"}
 
 	// Initial snapshot lookup failure must fail closed rather than fabricating idle.
 	lookupErr = errors.New("worker read failed")
@@ -169,7 +169,7 @@ func TestAllWorkersIdleWatchGenerationGuardInitialAndRescanRaces(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent-gen-race", testdbseed.DefaultProjectID)
 	store := NewStore(database, nil, ProjectRootAuthority(database))
 	ctx := t.Context()
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-gen-race"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-gen-race"}
 	expires := time.Now().UTC().Add(5 * time.Minute)
 
 	// Generation advance between snapshot read and Register commit rolls back and retries without a stale winner.
@@ -288,7 +288,7 @@ func TestAllWorkersIdleBusyToIdleRegistrationRace(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent-busy-idle", testdbseed.DefaultProjectID)
 	store := NewStore(database, nil, ProjectRootAuthority(database))
 	ctx := t.Context()
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-busy-idle"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-busy-idle"}
 	expires := time.Now().UTC().Add(5 * time.Minute)
 
 	gen1 := bumpWatchParentGen(t, database, owner.SessionID)
@@ -342,7 +342,7 @@ func TestAllWorkersIdleDelayedOldBusyAndInterruptNeverRearmCursor(t *testing.T) 
 	testdbseed.InsertSession(t, database, "parent-delayed-rearm", testdbseed.DefaultProjectID)
 	store := NewStore(database, nil, ProjectRootAuthority(database))
 	ctx := t.Context()
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-delayed-rearm"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-delayed-rearm"}
 	expires := time.Now().UTC().Add(5 * time.Minute)
 
 	gen1 := bumpWatchParentGen(t, database, owner.SessionID)

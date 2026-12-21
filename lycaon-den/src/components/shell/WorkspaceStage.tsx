@@ -47,7 +47,7 @@ import { ProjectChatsView } from "../project/ProjectChatsView.tsx";
 import { ProjectContextView } from "../project/ProjectContextView.tsx";
 import { SettingsView } from "../settings/SettingsView.tsx";
 import { stageDefinition } from "../stage/stage-registry.tsx";
-import { TAURI_PLATFORM, CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Props = Pick<ShellScope, "shell" | "appStore" | "projects" | "recents" | "activeChat"> & {
   surfaceKey: string;

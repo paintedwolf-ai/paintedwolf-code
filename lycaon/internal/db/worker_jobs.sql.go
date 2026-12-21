@@ -1213,7 +1213,11 @@ SELECT id FROM worker_jobs
 WHERE project_id = ?1
   AND parent_session_id = ?2
   AND (
-    status IN ('complete', 'failed', 'canceled') OR
+    status IN (
+      -- codegen:WorkerStatus.terminal:start
+      'complete', 'failed', 'canceled'
+      -- codegen:WorkerStatus.terminal:end
+    ) OR
     (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
   )
   AND NOT EXISTS (

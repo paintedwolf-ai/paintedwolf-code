@@ -477,7 +477,6 @@ func loadRegistrationByIDTx(ctx context.Context, tx *sql.Tx, watchID string) (Re
 
 func countPendingMatchesTx(ctx context.Context, tx *sql.Tx, watchID string) (int, error) {
 	var n int
-	err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM watch_matches WHERE watch_id = ? AND reservation_state IN ('pending','reserved')`, watchID).Scan(&n)
+	err := tx.QueryRowContext(ctx, countPendingMatchesSQL, watchID).Scan(&n)
 	return n, err
 }

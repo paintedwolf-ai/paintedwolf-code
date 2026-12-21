@@ -56,7 +56,7 @@ func PublishCatalogSnapshot(rules *CatalogRules) *CatalogRules {
 	}
 	catalogRulesWriteMu.Lock()
 	activeCatalogRules.Store(rules)
-	modelinfo.StoreCatalogSnapshot(rules.modelSnapshot())
+	modelinfo.StoreCatalogSnapshot(rules.model)
 	catalogRulesWriteMu.Unlock()
 	return rules
 }

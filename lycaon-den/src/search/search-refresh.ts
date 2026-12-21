@@ -15,6 +15,7 @@ const SEARCH_ISSUE_REASON_META = {
   index_warming: { catalogWarming: false, indexWarming: true, needsRefinement: true, canAdvance: true },
   symbol_pending: { catalogWarming: false, indexWarming: false, needsRefinement: true, canAdvance: true },
   symbol_budget: { catalogWarming: false, indexWarming: false, needsRefinement: false, canAdvance: false },
+  watch_unproven: { catalogWarming: false, indexWarming: false, needsRefinement: false, canAdvance: false },
 } as const satisfies Record<
   SearchIssueReason,
   { catalogWarming: boolean; indexWarming: boolean; needsRefinement: boolean; canAdvance: boolean }

@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerauth"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -297,15 +298,9 @@ provider_capacity:
     overloaded_ms: 1000
 `
 	testutil.FailErr(t, "write v1", os.WriteFile(localPath, []byte(validV1), 0o600))
+	providerprofiletest.RestoreOnCleanup(t)
 	cat, err := NewProviderCatalogAt(localPath)
 	testutil.FailErr(t, "load v1", err)
-	t.Cleanup(func() {
-		if kinds, kErr := providerkind.Load(); kErr == nil {
-			if cfg, cErr := LoadProviderConfig(); cErr == nil {
-				providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
-			}
-		}
-	})
 
 	if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); !ok {
 		t.Fatal("v1 thinking rule not active")
@@ -408,28 +403,25 @@ provider_capacity:
 }
 
 func TestModelInfoEmptyNamespaceDeclarationClearsStaleNamespaces(t *testing.T) {
-	prevSnap := modelinfo.ActiveCatalogSnapshot()
-	t.Cleanup(func() {
-		if prevSnap != nil {
-			modelinfo.StoreCatalogSnapshot(prevSnap)
-		}
-	})
-
-	modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(
+	providerprofiletest.Publish(
+		t,
 		[]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash},
 		[]modelinfo.ThinkingRule{{Models: []string{"ns-probe"}, Style: "effort_levels"}},
 		nil,
-	))
+		nil,
+	)
 	if _, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("anthropic/ns-probe"); !ok {
 		t.Fatal("expected vendor_slash namespace to strip before empty replacement")
 	}
 
 	// Explicit non-nil empty namespace list must NOT inherit stale namespaces or defaults.
-	modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(
+	providerprofiletest.Publish(
+		t,
 		[]providerkind.ModelIDNamespace{},
 		[]modelinfo.ThinkingRule{{Models: []string{"ns-probe"}, Style: "effort_levels"}},
 		nil,
-	))
+		nil,
+	)
 	if got := modelinfo.ActiveModelIDNamespaces(); len(got) != 0 {
 		t.Fatalf("empty namespace declaration returned %v, want empty", got)
 	}
@@ -441,7 +433,7 @@ func TestModelInfoEmptyNamespaceDeclarationClearsStaleNamespaces(t *testing.T) {
 	}
 
 	// Nil resets to declared defaults.
-	modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(nil, nil, nil))
+	providerprofiletest.Publish(t, nil, nil, nil, nil)
 	if !slices.Equal(modelinfo.ActiveModelIDNamespaces(), modelinfo.DeclaredModelIDNamespaces()) {
 		t.Fatalf("nil reset = %v, want %v", modelinfo.ActiveModelIDNamespaces(), modelinfo.DeclaredModelIDNamespaces())
 	}
@@ -529,17 +521,6 @@ type reloadObservedTuple struct {
 	promptCacheKey       string
 	promptCacheRetention string
 	replayedReasoning    bool
-}
-
-func restoreBundledCatalogRules(t *testing.T) {
-	t.Helper()
-	t.Cleanup(func() {
-		if kinds, kErr := providerkind.Load(); kErr == nil {
-			if cfg, cErr := LoadProviderConfig(); cErr == nil {
-				providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
-			}
-		}
-	})
 }
 
 func newWireEchoServer(t *testing.T, id string) *httptest.Server {
@@ -640,9 +621,9 @@ func decodeReloadWireTuple(raw string) (reloadObservedTuple, error) {
 func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	testutil.FailErr(t, "write revA", os.WriteFile(localPath, []byte(reloadRaceRevA), 0o600))
+	providerprofiletest.RestoreOnCleanup(t)
 	cat, err := NewProviderCatalogAt(localPath)
 	testutil.FailErr(t, "load revA", err)
-	restoreBundledCatalogRules(t)
 
 	srv := newWireEchoServer(t, "chatcmpl-race")
 	entry, ok := cat.Get("openai-1")
@@ -807,9 +788,9 @@ model_prompt_cache:
 
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	testutil.FailErr(t, "write revA", os.WriteFile(localPath, []byte(revA), 0o600))
+	providerprofiletest.RestoreOnCleanup(t)
 	cat, err := NewProviderCatalogAt(localPath)
 	testutil.FailErr(t, "load revA", err)
-	restoreBundledCatalogRules(t)
 
 	reg, err := NewRegistry(t.Context(), cat, nil, nil)
 	testutil.FailErr(t, "new registry", err)

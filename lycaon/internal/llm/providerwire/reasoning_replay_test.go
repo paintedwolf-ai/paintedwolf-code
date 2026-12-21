@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -60,14 +60,12 @@ func TestReasoningReplayScopes(t *testing.T) {
 }
 
 func TestProjectReasoningContinuationPolicies(t *testing.T) {
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	providerprofile.PublishCatalogRules(nil, []modelinfo.ThinkingRule{
+	providerprofiletest.Publish(t, nil, []modelinfo.ThinkingRule{
 		{Prefixes: []string{"claude-opus"}, Style: "adaptive", ContinuationPolicy: "require_fields"},
 		{Prefixes: []string{"strip-model"}, Style: "effort_levels", ContinuationPolicy: "strip_reasoning"},
 		{Prefixes: []string{"loop-model"}, Style: "thinking_type", ContinuationPolicy: "tool_loop_only"},
 		{Prefixes: []string{"retain-model"}, Style: "budget_tokens", ContinuationPolicy: "retain_blocks"},
 	}, nil, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 
 	omitted := json.RawMessage(`{"type":"thinking","signature":"sig-1"}`)
 	unsigned := json.RawMessage(`{"type":"thinking","thinking":"draft"}`)

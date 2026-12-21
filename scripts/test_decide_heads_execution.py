@@ -52,6 +52,21 @@ class DecisionReleaseTests(unittest.TestCase):
         scripts.mkdir()
         for name in ("setup-dev.sh", "stage-decide-heads.py"):
             shutil.copyfile(Path(__file__).with_name(name), scripts / name)
+        (scripts / "ci_policy").mkdir()
+        (scripts / "ci_policy/__init__.py").write_text("")
+        (scripts / "ci_policy/download.py").write_text(
+            "import hashlib, shutil\n"
+            "from pathlib import Path\n"
+            "def download_file(url, destination, *, sha256=None, **_kwargs):\n"
+            "    with Path('requests').open('a') as log:\n"
+            "        log.write(url + '\\n')\n"
+            "    src = Path('source') / url.rsplit('/', 1)[-1]\n"
+            "    data = src.read_bytes()\n"
+            "    if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:\n"
+            "        raise ValueError('download digest mismatch')\n"
+            "    Path(destination).write_bytes(data)\n"
+            "    return Path(destination)\n"
+        )
         self.manifest = self.root / "lycaon/config/packs/painted-wolf/platform/host/decision-release.json"
         self.manifest.parent.mkdir(parents=True)
         self.save()

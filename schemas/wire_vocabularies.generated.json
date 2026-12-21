@@ -3161,7 +3161,13 @@
         "related",
         "configured_project_check",
         "observation"
-      ]
+      ],
+      "groups": {
+        "bound": [
+          "exact",
+          "related"
+        ]
+      }
     },
     "WaitLeaseStatus": {
       "values": [

@@ -7,20 +7,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
-// Content sources for host kick instruction/data separation and historical
-// wait-event projection. Provider projection uses these typed sources without
-// mutating stored transcripts or parsing prose.
-const (
-	// ContentSourceKickInstruction marks the one-decision instruction part of a host kick.
-	ContentSourceKickInstruction = "kick_instruction"
-	// ContentSourceWorkerResultData marks attributed worker result data retained across turns.
-	ContentSourceWorkerResultData = "worker_result_data"
-	// ContentSourceHistoricalWaitEvent marks a resolved wait replayed as historical data.
-	ContentSourceHistoricalWaitEvent = "historical_wait_event"
-	// LiveHostSignalTailIDPrefix marks live one-turn host wake/kick authority
-	// projected into the volatile decision tail.
-	LiveHostSignalTailIDPrefix = "tail:host_signal:"
-)
+// LiveHostSignalTailIDPrefix marks live one-turn host wake/kick authority
+// projected into the volatile decision tail.
+const LiveHostSignalTailIDPrefix = "tail:host_signal:"
 
 // dedupKickDataCoveredByCompletionRecords drops a projected worker-finished
 // kick's duplicate data row from history when an earlier terminal completion
@@ -147,9 +136,7 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 		}
 		switch msg.Kind {
 		case MessageKindHostLoopWake:
-			if len(msg.ContentParts) == 1 &&
-				msg.ContentParts[0].Source == ContentSourceHistoricalWaitEvent &&
-				msg.ContentParts[0].Authority == ContentAuthorityNone {
+			if isProjectedHistoricalWaitEvent(msg.ContentParts) {
 				continue
 			}
 			content := strings.TrimSpace(msg.Content)
@@ -280,27 +267,32 @@ func isWorkerFinishedHostSignal(signalID string) bool {
 	}
 }
 
+func isProjectedHistoricalWaitEvent(parts []MessageContentPart) bool {
+	return len(parts) == 1 &&
+		parts[0].Source == ContentSourceHistoricalWaitEvent &&
+		parts[0].Authority.Effective() == ContentAuthorityNone
+}
+
+func hostKickNeedsHistoricalProjection(parts []MessageContentPart, hostSignalID, content string) bool {
+	if len(parts) == 0 {
+		// Only restored legacy worker-finished kicks are demoted to worker
+		// result data; unrelated host kicks keep their distinct authority.
+		return isWorkerFinishedHostSignal(hostSignalID) && strings.TrimSpace(content) != ""
+	}
+	for _, part := range parts {
+		if part.Source == ContentSourceKickInstruction {
+			return true
+		}
+	}
+	return false
+}
+
 func needsHistoricalSignalProjection(msg Message) bool {
 	switch msg.Kind {
 	case MessageKindHostKick:
-		if len(msg.ContentParts) == 0 {
-			// Only restored legacy worker-finished kicks are demoted to worker
-			// result data; unrelated host kicks keep their distinct authority.
-			return isWorkerFinishedHostSignal(msg.HostSignalID) && strings.TrimSpace(msg.Content) != ""
-		}
-		for _, part := range msg.ContentParts {
-			if part.Source == ContentSourceKickInstruction {
-				return true
-			}
-		}
-		return false
+		return hostKickNeedsHistoricalProjection(msg.ContentParts, msg.HostSignalID, msg.Content)
 	case MessageKindHostLoopWake:
-		if len(msg.ContentParts) == 1 &&
-			msg.ContentParts[0].Source == ContentSourceHistoricalWaitEvent &&
-			msg.ContentParts[0].Authority == ContentAuthorityNone {
-			return false
-		}
-		return true
+		return !isProjectedHistoricalWaitEvent(msg.ContentParts)
 	default:
 		return false
 	}

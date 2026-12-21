@@ -164,7 +164,7 @@ func hasSettledPromptAfterFirstGroup(suffix []api.Message) bool {
 	}
 	for _, msg := range suffix[first+1:] {
 		if api.IsPromptHistoryMessage(msg) && !isUnsettledAssistant(msg) &&
-			(msg.Role == api.MessageRoleUser || msg.Role == api.MessageRoleAssistant) {
+			msg.Role.IsConversational() {
 			return true
 		}
 	}

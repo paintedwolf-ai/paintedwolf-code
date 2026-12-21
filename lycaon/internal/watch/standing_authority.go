@@ -150,7 +150,7 @@ func (e *StandingEngine) reviewedWatch(ctx context.Context, q db.DBTX, actor, pr
 	case editWatch:
 		valid = sw.State != StateCompleted
 	case runWatch, replaceWatch:
-		valid = sw.State == StateEnabled || sw.State == StatePaused
+		valid = sw.State.IsOpen()
 	}
 	if !valid {
 		return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "state", Message: "cannot " + string(action) + " this watch in its current state"}
@@ -216,7 +216,7 @@ func authorizeStandingUse(ctx context.Context, e *StandingEngine, sw StandingWat
 	}
 	defer func() { _ = tx.Rollback() }()
 	var revision int
-	err = tx.QueryRowContext(ctx, `SELECT revision FROM watch_registrations WHERE watch_id=? AND project_id=? AND owner_kind='person' AND owner_person_id=? AND state IN ('enabled','paused')`, sw.WatchID, sw.ProjectID, sw.OwnerPersonID).Scan(&revision)
+	err = tx.QueryRowContext(ctx, standingOpenRevisionSQL, sw.WatchID, sw.ProjectID, sw.OwnerPersonID).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && sw.Revision != revision {
 		return false, nil
 	}
@@ -260,7 +260,7 @@ func suspendStandingTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw St
 		state, notice = StateDisabled, NoticeStandingWatchDisabled
 	}
 	now := e.store.clock.Now().UTC().Format(time.RFC3339Nano)
-	result, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state=?,state_reason=?,revision=revision+1,updated_at=? WHERE watch_id=? AND project_id=? AND owner_kind='person' AND owner_person_id=? AND revision=? AND state IN ('enabled','paused')`, state, reason, now, sw.WatchID, sw.ProjectID, sw.OwnerPersonID, sw.Revision)
+	result, err := tx.ExecContext(ctx, suspendStandingWatchSQL, state, reason, now, sw.WatchID, sw.ProjectID, sw.OwnerPersonID, sw.Revision)
 	if err != nil {
 		return err
 	}

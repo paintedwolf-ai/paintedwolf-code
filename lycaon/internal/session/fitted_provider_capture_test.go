@@ -974,22 +974,22 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 		t.Fatalf("expected host continuation request (before=%d after=%d)", before, h.llm.reqCount())
 	}
 	var kickRowID string
+	var hasLiveInst bool
 	for _, msg := range h.llm.reqAt(before).Messages {
 		if msg.Kind != wire.MessageKindHostKick {
 			continue
 		}
-		var hasLiveInst, hasLateData bool
 		for _, p := range msg.ContentParts {
-			hasLiveInst = hasLiveInst || (p.Source == wire.ContentSourceKickInstruction && p.Authority == wire.ContentAuthoritySystem)
-			hasLateData = hasLateData || (p.Source == wire.ContentSourceWorkerResultData && p.Authority == wire.ContentAuthorityNone && strings.Contains(p.Content, "result-late-1"))
-		}
-		if hasLiveInst && hasLateData {
-			kickRowID = msg.ID
-			break
+			if p.Source == wire.ContentSourceKickInstruction && p.Authority == wire.ContentAuthoritySystem {
+				hasLiveInst = true
+			}
+			if p.Source == wire.ContentSourceWorkerResultData && p.Authority == wire.ContentAuthorityNone && strings.Contains(p.Content, "result-late-1") {
+				kickRowID = msg.ID
+			}
 		}
 	}
-	if kickRowID == "" {
-		t.Fatal("background chunk compaction stripped live kick instruction or result-late-1 data before first decision")
+	if !hasLiveInst || kickRowID == "" {
+		t.Fatalf("background chunk compaction stripped live kick instruction (hasLiveInst=%v) or result-late-1 data (kickRowID=%q) before first decision", hasLiveInst, kickRowID)
 	}
 
 	// Join post-reply background compaction before the follow-up turn.

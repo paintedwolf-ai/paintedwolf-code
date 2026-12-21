@@ -866,6 +866,9 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 					return nil
 				},
 			},
+			Tools: ToolsDeps{
+				PolicyCode: stockPolicyCode,
+			},
 		})
 	}
 
@@ -893,8 +896,16 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 		t.Run(tc.name, func(t *testing.T) {
 			promoteCalls, resumeCalled := 0, 0
 			loop := newLoop(blockedReportDisp, nil, &promoteCalls, &resumeCalled)
+			var archivedCode string
+			drafts := &inPlaceStore{}
+			loop.Projection.Deps.AppendDraftVersion = func(_ context.Context, _, _, _, code string) (int, error) {
+				archivedCode = code
+				return 1, nil
+			}
+			loop.Projection.Deps.UpdateMessage = drafts.Update
 			draft := guidance.ParseCloseoutDraft(tc.md, citationmd.Options{})
 			msg := api.Message{ID: "a-1", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
+			drafts.Append(msg)
 			out, err := loop.Closeout.handleAcceptedCloseoutReport(
 				t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
 				&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
@@ -902,6 +913,9 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 			testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
 			if out.committed || !out.retry || promoteCalls != 0 || resumeCalled != 1 {
 				t.Fatalf("%s must not commit under blocked_report: out=%+v promoteCalls=%d", tc.name, out, promoteCalls)
+			}
+			if archivedCode != policycode.ProgressOpenBeforeCloseout.String() {
+				t.Fatalf("%s archived remedy code = %q, want %q", tc.name, archivedCode, policycode.ProgressOpenBeforeCloseout)
 			}
 		})
 	}
@@ -981,8 +995,16 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 			gateChecked = true
 			return nil
 		}, &promoteCalls, &resumeCalled)
+		var archivedCode string
+		drafts := &inPlaceStore{}
+		loop.Projection.Deps.AppendDraftVersion = func(_ context.Context, _, _, _, code string) (int, error) {
+			archivedCode = code
+			return 1, nil
+		}
+		loop.Projection.Deps.UpdateMessage = drafts.Update
 		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
 		msg := api.Message{ID: "a-3", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
+		drafts.Append(msg)
 		out, err := loop.Closeout.handleAcceptedCloseoutReport(
 			t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
 			&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
@@ -990,6 +1012,9 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 		testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
 		if out.committed || !out.retry || promoteCalls != 0 || resumeCalled != 1 {
 			t.Fatalf("blocked_report drift to blocked at promotion must abort: out=%+v promoteCalls=%d barrier=%v", out, promoteCalls, gateChecked)
+		}
+		if archivedCode != policycode.ProgressOpenBeforeCloseout.String() {
+			t.Fatalf("stale drift archived remedy code = %q, want %q", archivedCode, policycode.ProgressOpenBeforeCloseout)
 		}
 	})
 }

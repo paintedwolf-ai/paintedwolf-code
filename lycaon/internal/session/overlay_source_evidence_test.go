@@ -330,6 +330,7 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 		BlockerClass: api.WorkerBlockerSandbox,
 	}))
 
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-dec", child.ID)
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		JobID:          "job-dec",
 		Attempt:        1,
@@ -417,16 +418,31 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 			testutil.FailErr(t, "project completion repairs missing tool row", mgr.Workers.Cards.Project(ctx, parent.ID, jobID, summary))
 			projected, err := messages.Transcript.GetMessages(ctx, parent.ID)
 			testutil.FailErr(t, "read projected conversation", err)
-			if len(projected) != 2 || projected[0].ID != "assistant" || projected[1].Role != api.MessageRoleTool || projected[1].ToolResult == nil ||
-				projected[1].ToolResult.AssistantMessageID != "assistant" || projected[1].ToolResult.ToolCallID != "call-dispatch" || projected[1].WorkerSummary == nil {
-				t.Fatalf("completion did not repair and project onto owning call: %+v", projected)
+			if len(projected) != 3 || projected[0].ID != "assistant" ||
+				projected[1].Role != api.MessageRoleTool || projected[1].ToolResult == nil ||
+				projected[1].ToolResult.AssistantMessageID != "assistant" || projected[1].ToolResult.ToolCallID != "call-dispatch" ||
+				projected[1].WorkerSummary != nil ||
+				projected[2].Role != api.MessageRoleUser || projected[2].Origin != api.MessageOriginHost ||
+				projected[2].WorkerSummary == nil || projected[2].WorkerSummary.WorkerID != jobID {
+				t.Fatalf("completion did not repair dispatch row and append host summary: %+v", projected)
 			}
-			// Re-projecting the same completion updates the repaired row in place without duplicating it.
+			// Re-projecting the same completion is idempotent without duplicating dispatch or summary rows.
 			testutil.FailErr(t, "retry terminal projection", mgr.Workers.Cards.Project(ctx, parent.ID, jobID, summary))
 			afterRetry, err := messages.Transcript.GetMessages(ctx, parent.ID)
 			testutil.FailErr(t, "read conversation after retry", err)
-			if len(afterRetry) != 2 || afterRetry[1].ID != projected[1].ID {
-				t.Fatalf("retry duplicated repaired tool row: before=%+v after=%+v", projected, afterRetry)
+			if len(afterRetry) != 3 || afterRetry[1].ID != projected[1].ID || afterRetry[2].ID != projected[2].ID {
+				t.Fatalf("retry duplicated repaired tool or summary row: before=%+v after=%+v", projected, afterRetry)
+			}
+			page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, parent.ID, api.TranscriptPageQuery{Limit: 10})
+			testutil.FailErr(t, "read transcript page", err)
+			var cardSummary *api.WorkerSummaryMeta
+			for _, msg := range page.Messages {
+				if msg.ID == projected[1].ID {
+					cardSummary = msg.WorkerSummary
+				}
+			}
+			if cardSummary == nil || cardSummary.WorkerID != jobID || cardSummary.Status != api.WorkerSummaryStatusFailed {
+				t.Fatalf("projected repaired dispatch card summary = %+v want failed summary for %s", cardSummary, jobID)
 			}
 		})
 	}
