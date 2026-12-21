@@ -433,6 +433,8 @@ paths:
     $ref: paths/workers.yaml#/paths/~1v1~1workers~1history
   /v1/workers/{id}/cancel:
     $ref: paths/workers.yaml#/paths/~1v1~1workers~1{id}~1cancel
+  /v1/workers/{id}/stop:
+    $ref: paths/workers.yaml#/paths/~1v1~1workers~1{id}~1stop
   /v1/projects/{id}/board:
     $ref: paths/board.yaml#/paths/~1v1~1projects~1{id}~1board
   /v1/search:
