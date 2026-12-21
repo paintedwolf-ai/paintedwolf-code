@@ -16,7 +16,6 @@ import (
 // Family is the rendered-surface invariant table.
 var Family = invariants.Family{
 	Name:       "rendered-surface",
-	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
 		{
 			Name: "host-content-sources-are-declared",
