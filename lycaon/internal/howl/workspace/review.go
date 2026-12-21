@@ -42,9 +42,9 @@ func (f *Frame) Reviews(key string, budget relation.Budget, propose Propose) (*R
 	if budget == nil || f == nil || f.area.directory == nil {
 		return nil, ErrUnavailable
 	}
-	for _, e := range f.entries {
+	for _, e := range append([]Entry{f.records}, f.entries...) {
 		if e.Key == key && !e.root.Frozen {
-			if e.root.ReadOnly {
+			if e.root.ReadOnly || e.records {
 				propose = nil
 			}
 			return &Reviews{f: f, entry: e, budget: budget, propose: propose}, nil

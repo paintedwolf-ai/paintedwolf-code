@@ -19,6 +19,25 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+// hasMatchedDatabaseRoot reports whether at least one workspace root in roots
+// is bound in f. Source-graph Python help is only rendered when a workspace
+// root is bound, never against a records-only mount.
+func hasMatchedDatabaseRoot(f *workspace.Frame, roots []pythondocuments.HostRootConfig) bool {
+	if f == nil || len(roots) == 0 {
+		return false
+	}
+	for _, entry := range f.Entries() {
+		for _, root := range roots {
+			if entry.RootID() == root.ID && entry.Name != "" {
+				if _, err := f.Lookup(entry.Name); err == nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // Only the intersection of the Python workspace and the managed database
 // snapshot is visible. A raw broker is never copied to the guest.
 func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string) func(context.Context, string) (portablepython.Databases, error) {
@@ -47,6 +66,16 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			keys = append(keys, entry.Key)
 			order = append(order, entry.Name)
 		}
+	}
+	// Admit the read-only records mount alongside workspace-matched roots (and
+	// in no-root sessions) without widening writable authority.
+	if rec, err := f.Lookup(workspace.RecordsName); err == nil && rec.Records() && rec.Name != "" {
+		if bindings[rec.Name] != "" {
+			return nil
+		}
+		bindings[rec.Name] = filepath.Join(projectpaths.DatabaseDir(tc), rec.Name)
+		keys = append(keys, rec.Key)
+		order = append(order, rec.Name)
 	}
 	if len(keys) == 0 {
 		return nil

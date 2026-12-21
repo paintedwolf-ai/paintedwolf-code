@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
@@ -213,5 +214,83 @@ func TestNativeDispatchBindingSubstitutionsHaveNoEffects(t *testing.T) {
 				t.Fatalf("substituted binding reached effect: err=%v prepared=%t recorded=%t opened=%t result=%+v output=%q", err, prepared, recorded, opened, result, output.String())
 			}
 		})
+	}
+}
+
+type staticWorkspaceInventory struct{ inv workspace.Inventory }
+
+func (s staticWorkspaceInventory) WithInventory(_ context.Context, fn func(workspace.Inventory) error) error {
+	return fn(s.inv)
+}
+
+func TestFreezeProgramFrameRootlessVirtualDatabaseAndScratchIdentity(t *testing.T) {
+	ctx := t.Context()
+	captureFrame := func(scope workspace.Scope) *workspace.Frame {
+		dir := workspace.NewDirectory(filepath.Join(t.TempDir(), "db"), nil)
+		t.Cleanup(func() { testutil.FailErr(t, "close workspace dir", dir.Close()) })
+		f, err := dir.Capture(ctx, staticWorkspaceInventory{workspace.Inventory{Scope: scope}}, scope)
+		testutil.FailErr(t, "capture workspace frame", err)
+		return f
+	}
+	scope := workspace.Scope{Project: "project", Session: "session", Actor: "fixture"}
+	dbFrame := captureFrame(scope)
+	otherFrame := captureFrame(scope)
+
+	parent, tc := frameFixture(t)
+	scratch := t.TempDir()
+	tc.Source.Roots = nil
+	tc.Source.ActiveRootID = ""
+	tc.Host.SessionScratchDir = scratch
+	tc.Host.Databases = dbFrame
+	parent.Scope.RootID = ""
+	parent.Scope.BranchID = ""
+
+	virtualDir := projectpaths.DatabaseDir(tc)
+	lookalike := filepath.Join(t.TempDir(), "@"+dbFrame.Namespace())
+	testutil.FailErr(t, "mkdir lookalike", os.MkdirAll(lookalike, 0o700))
+
+	// 1. A real host directory ending in /@db must NOT satisfy the virtual database identity.
+	badParent := parent
+	badParent.Scope.Directory = lookalike
+	if _, err := FreezeProgramFrame(ctx, badParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls"}}, stageMemory(t, 64<<20)); err == nil {
+		t.Fatalf("lookalike directory %q was accepted as virtual database dir", lookalike)
+	}
+
+	// 2. Exact canonical virtual database directory freezes and validates against the live binding.
+	dbParent := parent
+	dbParent.Scope.Directory = virtualDir
+	frame, err := FreezeProgramFrame(ctx, dbParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls"}}, stageMemory(t, 64<<20))
+	testutil.FailErr(t, "freeze canonical virtual db frame", err)
+	defer frame.Close()
+	testutil.FailErr(t, "validateFeedbackScope on virtual db", validateFeedbackScope(frame.lifetime.facts, dbParent.Scope))
+
+	// Swapping to a different live *workspace.Frame (even with the same namespace) must fail.
+	swapped := tc
+	swapped.Host.Databases = otherFrame
+	if err := frame.validateScope(dbParent.Scope, swapped); err == nil {
+		t.Fatal("validateScope accepted swapped live database frame")
+	}
+
+	// 3. With ResolveProtectedAttachment installed and zero visible roots:
+	// both default scratch and explicit canonical virtual /@db freeze and validate feedback,
+	// while a lookalike directory fails scratch containment.
+	tc.Files.ResolveProtectedAttachment = func(_ context.Context, name string) (string, error) {
+		path, _, err := projectpaths.ResolveProtectedAttachmentPath(nil, name, false)
+		return path, err
+	}
+	scratchParent := parent
+	scratchParent.Scope.Directory = scratch
+	scratchFrame, err := FreezeProgramFrame(ctx, scratchParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls"}}, stageMemory(t, 64<<20))
+	testutil.FailErr(t, "freeze rootless scratch frame with resolver", err)
+	defer scratchFrame.Close()
+	testutil.FailErr(t, "validateFeedbackScope on rootless scratch", validateFeedbackScope(scratchFrame.lifetime.facts, scratchParent.Scope))
+
+	explicitDBFrame, err := FreezeProgramFrame(ctx, dbParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls", "cwd": "$db"}}, stageMemory(t, 64<<20))
+	testutil.FailErr(t, "freeze explicit virtual db frame with resolver", err)
+	defer explicitDBFrame.Close()
+	testutil.FailErr(t, "validateFeedbackScope on explicit virtual db with resolver", validateFeedbackScope(explicitDBFrame.lifetime.facts, dbParent.Scope))
+
+	if _, err := FreezeProgramFrame(ctx, badParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls", "cwd": lookalike}}, stageMemory(t, 64<<20)); err == nil {
+		t.Fatalf("lookalike directory %q bypassed scratch containment with resolver", lookalike)
 	}
 }
