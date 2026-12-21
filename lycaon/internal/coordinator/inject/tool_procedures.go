@@ -67,7 +67,10 @@ func ToolProcedureUnits(renderer *prompts.InjectRenderer, reader prompts.Reader)
 // standing:host-tool-procedures for reader, either by attaching a rendered
 // procedures-slot unit or by contributing a typed reader fact that affects the
 // rendered procedures slot output.
-func ToolProcedureInputs(renderer *prompts.InjectRenderer, reader prompts.Reader) ([]string, error) {
+func ToolProcedureInputs(ctx context.Context, renderer *prompts.InjectRenderer, reader prompts.Reader) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if renderer == nil || !reader.Valid() || len(reader.Offered()) == 0 {
 		return nil, nil
 	}
@@ -109,12 +112,14 @@ func ToolProcedureInputs(renderer *prompts.InjectRenderer, reader prompts.Reader
 			candidates = append(candidates, tool)
 		}
 		slices.Sort(candidates)
-		ctx := context.Background()
 		baseline, err := renderProceduresSlot(ctx, renderer, catalog, reader)
 		if err != nil {
 			return nil, err
 		}
 		for _, tool := range candidates {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			without, err := reader.WithoutOfferedTool(tool)
 			if err != nil {
 				return nil, err
@@ -151,16 +156,5 @@ func renderProceduresSlot(
 	}
 	sel := reader.Selection()
 	sel.Mode = ""
-	units := catalog.Rendered(sel)[promptunit.SlotProcedures]
-	parts := make([]string, 0, len(units))
-	for _, u := range units {
-		text, err := renderer.RenderUnit(ctx, u.Ref, vars)
-		if err != nil {
-			return "", err
-		}
-		if text = strings.TrimSpace(text); text != "" {
-			parts = append(parts, text)
-		}
-	}
-	return strings.Join(parts, "\n\n"), nil
+	return prompts.RenderUnitSlot(ctx, renderer, catalog, sel, promptunit.SlotProcedures, vars)
 }

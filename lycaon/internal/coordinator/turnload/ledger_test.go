@@ -290,3 +290,62 @@ func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *test
 		prevID = taskID
 	}
 }
+
+func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *testing.T) {
+	t.Parallel()
+
+	t.Run("recorded offered order preserved across restart", func(t *testing.T) {
+		l := NewLedger()
+		l.BeginTurn("s1", TurnOpening{
+			OpeningMessageID: "u1",
+			Immediate:        []string{"beta", "delta"},
+			Loadable:         []string{"alpha", "zeta"},
+			Authorized:       []string{"alpha", "beta", "delta", "zeta"},
+			Boundary:         cold,
+		}, Decision{})
+		l.Activate("s1", []string{"zeta"}, "need zeta")
+		// Record an explicit prior offer order where joined tool zeta precedes alpha.
+		wantBefore := []string{"beta", "delta", "zeta", "alpha"}
+		if got := l.OfferOrder("s1", wantBefore); !slices.Equal(got, wantBefore) {
+			t.Fatalf("pre-restart OfferOrder = %v, want %v", got, wantBefore)
+		}
+
+		recorded := l.Standing("s1")
+		if !slices.Equal(recorded.Offered, wantBefore) {
+			t.Fatalf("Standing.Offered = %v, want %v", recorded.Offered, wantBefore)
+		}
+
+		restarted := NewLedger()
+		restarted.Restore("s1", recorded, nil)
+		// Present arrives in a different floor/joined order plus a newly offered tool omega.
+		gotAfter := restarted.OfferOrder("s1", []string{"alpha", "beta", "delta", "omega", "zeta"})
+		wantAfter := []string{"beta", "delta", "zeta", "alpha", "omega"}
+		if !slices.Equal(gotAfter, wantAfter) {
+			t.Fatalf("post-restart OfferOrder = %v, want %v", gotAfter, wantAfter)
+		}
+	})
+
+	t.Run("unrecorded offer order adopts deterministic present order without guessing from standing", func(t *testing.T) {
+		restarted := NewLedger()
+		restarted.Restore("s1", Standing{
+			Tools: []Load{
+				{Tool: "zeta", Source: SourceRequested, Need: "need zeta"},
+				{Tool: "alpha", Source: SourceRequested, Need: "need alpha"},
+			},
+		}, nil)
+		if got := restarted.Standing("s1").Offered; len(got) != 0 {
+			t.Fatalf("unrecorded restore invented Standing.Offered = %v", got)
+		}
+		// orderOffered supplies deterministic [sorted floor..., sorted joined...].
+		present := []string{"beta", "delta", "alpha", "zeta"}
+		if got := restarted.OfferOrder("s1", present); !slices.Equal(got, present) {
+			t.Fatalf("first OfferOrder after unrecorded restore = %v, want %v", got, present)
+		}
+		// Subsequent turns preserve that recorded order.
+		next := restarted.OfferOrder("s1", []string{"alpha", "beta", "delta", "omega", "zeta"})
+		wantNext := []string{"beta", "delta", "alpha", "zeta", "omega"}
+		if !slices.Equal(next, wantNext) {
+			t.Fatalf("subsequent OfferOrder = %v, want %v", next, wantNext)
+		}
+	})
+}
