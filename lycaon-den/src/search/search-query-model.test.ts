@@ -30,6 +30,7 @@ import {
   resultTypeActive,
   valueSuggestionsAtCursor,
 } from "./search-query-model.ts";
+import { SEARCH_PARSE_ERROR_KIND } from "../api/vocab.generated.ts";
 import { SEARCH_RESULT_TYPE_BY_ID, SEARCH_RESULT_TYPES } from "./search-result-types.ts";
 
 describe("search-query-model", () => {
@@ -380,6 +381,19 @@ describe("lintFromApiError", () => {
       kind: "invalid_value",
       message: "unknown kind value",
     });
+  });
+
+  it("recognizes every declared wire SearchParseErrorKind without falling back to unknown", () => {
+    const declared = Object.values(SEARCH_PARSE_ERROR_KIND);
+    expect(declared.length).toBeGreaterThan(0);
+    for (const kind of declared) {
+      const lint = lintFromApiError({
+        message: `problem (${kind})`,
+        details: { offset: 3, field: "kind", kind },
+      });
+      expect(lint.kind).toBe(kind);
+      expect(formatLintMessage(lint).length).toBeGreaterThan(0);
+    }
   });
 
   it("keeps an undeclared or unrecognized kind unknown and shows the host's message", () => {

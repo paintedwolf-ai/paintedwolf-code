@@ -9510,7 +9510,12 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      details:
+                        $ref: '#/components/schemas/SearchQueryInvalidDetails'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -22105,6 +22110,13 @@ components:
         - global
         - current
         - slug
+    SearchParseErrorKind:
+      type: string
+      description: Typed parse-error taxonomy returned by the search query compiler and consumed by Den's query linter.
+      enum:
+        - syntax
+        - empty_value
+        - invalid_value
     SearchExportFormat:
       type: string
       enum:
@@ -43836,6 +43848,21 @@ components:
         negated:
           type: boolean
       description: One recognized filter with its polarity preserved
+    SearchQueryInvalidDetails:
+      x-go-generate: true
+      type: object
+      additionalProperties: true
+      description: Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses.
+      properties:
+        reason:
+          type: string
+        offset:
+          type: integer
+          minimum: 0
+        field:
+          type: string
+        kind:
+          $ref: '#/components/schemas/SearchParseErrorKind'
     SearchReplacePreviewRequest:
       x-go-generate: true
       type: object

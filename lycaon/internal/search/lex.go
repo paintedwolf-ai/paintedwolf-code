@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type tokenKind int
@@ -120,7 +122,7 @@ func lex(query string) ([]token, error) {
 			i = next + 1
 			i = skipSpace(query, i)
 			if i >= len(query) {
-				return nil, newParseError(pos, ParseErrEmptyValue, field, "empty value for field "+field)
+				return nil, newParseError(pos, api.SearchParseErrorKindEmptyValue, field, "empty value for field "+field)
 			}
 			valPos := i
 			var value string
@@ -131,7 +133,7 @@ func lex(query string) ([]token, error) {
 				value, i = readFilterValue(query, i)
 			}
 			if strings.TrimSpace(value) == "" {
-				return nil, newParseError(valPos, ParseErrEmptyValue, field, "empty value for field "+field)
+				return nil, newParseError(valPos, api.SearchParseErrorKindEmptyValue, field, "empty value for field "+field)
 			}
 			out = append(out, token{kind: tokFilter, field: field, text: value, pos: pos})
 			continue
@@ -305,11 +307,11 @@ func skipSpace(s string, i int) int {
 
 // timeBoundError reports a value a time-bound field could not parse.
 func timeBoundError(offset int, field string, err error) *ParseError {
-	parseErr := newParseError(offset, ParseErrInvalidValue, field, field+": "+err.Error())
+	parseErr := newParseError(offset, api.SearchParseErrorKindInvalidValue, field, field+": "+err.Error())
 	parseErr.TimeBound = true
 	return parseErr
 }
 
-func newParseError(offset int, kind ParseErrorKind, field, message string) *ParseError {
+func newParseError(offset int, kind api.SearchParseErrorKind, field, message string) *ParseError {
 	return &ParseError{Offset: offset, Kind: kind, Field: field, Message: message}
 }
