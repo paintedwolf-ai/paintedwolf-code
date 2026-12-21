@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import time
 
 import verification_batch as batch
@@ -13,6 +14,14 @@ SCRIPT = support.SCRIPT
 
 
 class LiveGoBatchTests(support.BatchFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Share the standard library build only among the real-Go cases in this class.
+        cls.cache = cls.enterClassContext(tempfile.TemporaryDirectory())
+        cls.goroot = subprocess.check_output(["go", "env", "GOROOT"], cwd=SCRIPT.parent.parent / "lycaon",
+                                             text=True).strip()
+
     def setUp(self):
         super().setUp()
         for name in ["task.sh", "analysis_tools.py", "go-test-digest.sh", "go-test-exec.py", "test-digest.py",
@@ -30,11 +39,8 @@ class LiveGoBatchTests(support.BatchFixture):
         shutil.copy2(task_src, bin_dir_target / "task")
         self.env["PW_BIN_DIR"] = str(bin_dir_target)
         (self.tools / "go").unlink()
-        self.env["PATH"] = os.environ["PATH"]
-        # A high fixture budget protects the enclosing runner's shared cache.
-        self.env["GOCACHE"] = os.environ.get("GOCACHE") or subprocess.check_output(
-            ["go", "env", "GOCACHE"], text=True).strip()
-        self.env.update(GOCACHE_MAX_GIB="1048576", GOCACHE_TARGET_GIB="1048576")
+        self.env.update(GOCACHE=self.cache, GOROOT=self.goroot,
+                        PATH=str(Path(self.goroot) / "bin") + os.pathsep + os.environ["PATH"])
         version = next(line for line in (SCRIPT.parent.parent / "lycaon" / "go.mod").read_text().splitlines()
                        if line.startswith("go "))
         (self.repo / "lycaon" / "go.mod").write_text("module fixture\n\n" + version + "\n")
