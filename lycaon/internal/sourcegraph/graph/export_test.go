@@ -1,0 +1,223 @@
+package graph
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"unsafe"
+)
+
+// MeasureFileSummary builds a fileSummary for one file and returns its
+// accounted bytes() charge, its exact measured in-memory size (struct, slice
+// backing arrays, and retained string bytes), declaration count, and site count.
+func MeasureFileSummary(ctx context.Context, p Parser, f File, src []byte, inventory []File) (charged, measured int64, decls, sites int, err error) {
+	syn, err := p.Parse(ctx, f, src)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	u, err := compact(f, src, syn)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	m, err := summarize(ctx, u, packagesOf(inventory))
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	return m.bytes(), measuredSummaryBytes(m), len(m.exports.decls), m.sites.sites, nil
+}
+
+func measuredSummaryBytes(m *fileSummary) int64 {
+	var n int64
+	n += int64(unsafe.Sizeof(*m))
+	n += int64(len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module))
+	n += int64(cap(m.exports.modules)) * int64(unsafe.Sizeof(""))
+	for _, s := range m.exports.modules {
+		n += int64(len(s))
+	}
+	n += int64(cap(m.exports.modified)) * int64(unsafe.Sizeof(""))
+	for _, s := range m.exports.modified {
+		n += int64(len(s))
+	}
+	n += int64(cap(m.exports.packages)) * int64(unsafe.Sizeof(packageExport{}))
+	for _, p := range m.exports.packages {
+		n += int64(len(p.name))
+	}
+	n += int64(cap(m.exports.goFunctions)) * int64(unsafe.Sizeof(goFuncExport{}))
+	for _, g := range m.exports.goFunctions {
+		n += int64(len(g.dir) + len(g.pkg) + len(g.name))
+	}
+	n += int64(cap(m.exports.decls)) * int64(unsafe.Sizeof(summaryDecl{}))
+	for _, d := range m.exports.decls {
+		n += int64(len(d.name) + len(d.qualified) + len(d.kind))
+		n += int64(cap(d.params.labels)) * int64(unsafe.Sizeof(""))
+		for _, s := range d.params.labels {
+			n += int64(len(s))
+		}
+		n += int64(cap(d.params.literal)) * int64(unsafe.Sizeof(""))
+		for _, s := range d.params.literal {
+			n += int64(len(s))
+		}
+	}
+	n += int64(cap(m.exports.reexports)) * int64(unsafe.Sizeof(reexportEntry{}))
+	for _, r := range m.exports.reexports {
+		n += int64(len(r.alias) + len(r.module) + len(r.name))
+	}
+	n += int64(cap(m.sites.calls)) * int64(unsafe.Sizeof(invocation{}))
+	for _, c := range m.sites.calls {
+		n += int64(len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg))
+		n += int64(cap(c.deferred.args.labels)) * int64(unsafe.Sizeof(""))
+		for _, s := range c.deferred.args.labels {
+			n += int64(len(s))
+		}
+		n += int64(cap(c.deferred.args.literal)) * int64(unsafe.Sizeof(""))
+		for _, s := range c.deferred.args.literal {
+			n += int64(len(s))
+		}
+	}
+	return n
+}
+
+// SummaryContextForTest returns the cache-key context string for f under inventory.
+func SummaryContextForTest(f File, inventory []File) string {
+	return summaryContext(f, packagesOf(inventory))
+}
+
+// SummaryCallRow captures a call row emitted from fileSummary binding.
+type SummaryCallRow struct {
+	Caller, Callee, Path string
+	Line, Col            int64
+	ReturnedSet          bool
+	Returned             int64
+	ResultUse, Lang      string
+}
+
+// SummaryDefRow captures a definition row emitted from fileSummary exports.
+type SummaryDefRow struct {
+	Name, QualifiedName, Kind, Path string
+	Line, Col                       int64
+	Lang                            string
+}
+
+// SummaryBindOut holds the bound rows and counts from summarizing and binding a
+// workspace directly through fileSummary + moduleView without altering production
+// canProject/streamModules eligibility.
+type SummaryBindOut struct {
+	Calls         []SummaryCallRow
+	Defs          []SummaryDefRow
+	Unresolved    map[string]int
+	DeferredCount int
+}
+
+// SummarizeAndBindForTest exercises fileSummary + moduleView + bindDeferred
+// directly for any language without enabling production non-Python streaming.
+func SummarizeAndBindForTest(ctx context.Context, p Parser, files []File, contents map[string][]byte) (SummaryBindOut, error) {
+	sorted := slices.Clone(files)
+	slices.SortFunc(sorted, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
+	pk := packagesOf(sorted)
+	v := &moduleView{
+		root:       "test-summary-root",
+		byPath:     map[string]*fileSummary{},
+		modules:    map[namespace][]*fileSummary{},
+		pkgEntries: map[namespace][]pkgDeclEntry{},
+		goFuncs:    map[goFunction][]pkgDeclEntry{},
+		packages:   pk,
+	}
+	v.leftOut.init(false, nil)
+	for _, f := range sorted {
+		src := contents[f.Path]
+		syn, err := p.Parse(ctx, f, src)
+		if err != nil {
+			return SummaryBindOut{}, err
+		}
+		u, err := compact(f, src, syn)
+		if err != nil {
+			return SummaryBindOut{}, err
+		}
+		m, err := summarize(ctx, u, pk)
+		if err != nil {
+			return SummaryBindOut{}, err
+		}
+		v.docs = append(v.docs, m)
+		v.byPath[f.Path] = m
+		for _, name := range m.exports.modules {
+			k := moduleKey(f.Lang, name)
+			v.modules[k] = append(v.modules[k], m)
+		}
+		v.writes.include(m.exports.modified)
+		if !m.exports.recovered {
+			slotByIdx := map[int]int{}
+			for slot, d := range m.exports.decls {
+				slotByIdx[d.index] = slot
+			}
+			for _, pe := range m.exports.packages {
+				if slot, ok := slotByIdx[pe.index]; ok {
+					k := namespace{f.Lang, pe.name}
+					v.pkgEntries[k] = append(v.pkgEntries[k], pkgDeclEntry{file: f, decl: m.exports.decls[slot]})
+				}
+			}
+			for _, g := range m.exports.goFunctions {
+				if g.slot >= 0 && g.slot < len(m.exports.decls) {
+					k := goFunction{g.dir, g.pkg, g.name}
+					v.goFuncs[k] = append(v.goFuncs[k], pkgDeclEntry{file: f, decl: m.exports.decls[g.slot]})
+				}
+			}
+		}
+	}
+	out := SummaryBindOut{Unresolved: map[string]int{}}
+	note := func(string, string) {}
+	for _, m := range v.docs {
+		for _, b := range m.exports.decls {
+			out.Defs = append(out.Defs, SummaryDefRow{
+				Name:          b.name,
+				QualifiedName: b.qualified,
+				Kind:          b.kind,
+				Path:          m.exports.file.Path,
+				Line:          int64(b.node.Line),
+				Col:           int64(b.node.Column),
+				Lang:          m.exports.file.Lang,
+			})
+		}
+		if m.exports.recovered {
+			continue
+		}
+		unres := m.sites.unresolved
+		for _, site := range m.sites.calls {
+			var target decl
+			var resolved bool
+			if site.target >= 0 {
+				target = v.declFrom(m.exports.file, m.exports.decls[site.target])
+				resolved = target.kind == "function"
+			} else if site.deferred.kind != deferNone {
+				out.DeferredCount++
+				opts, _ := bindDeferred(v, note, m.exports.module, site.deferred)
+				if len(opts) == 1 && opts[0].kind == "function" {
+					target = opts[0]
+					resolved = true
+				}
+			}
+			if !resolved {
+				unres++
+				continue
+			}
+			owner := m.exports.decls[site.owner]
+			row := SummaryCallRow{
+				Caller:    owner.qualified,
+				Callee:    target.qualified,
+				Path:      m.exports.file.Path,
+				Line:      int64(site.node.Line),
+				Col:       int64(site.node.Column),
+				ResultUse: site.use,
+				Lang:      m.exports.file.Lang,
+			}
+			if ret, ok := site.returned.(int64); ok {
+				row.ReturnedSet = true
+				row.Returned = ret
+			}
+			out.Calls = append(out.Calls, row)
+		}
+		if unres > 0 {
+			out.Unresolved[m.exports.file.Path] = unres
+		}
+	}
+	return out, nil
+}

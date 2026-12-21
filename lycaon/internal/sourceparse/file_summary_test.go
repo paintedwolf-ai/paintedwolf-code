@@ -25,18 +25,159 @@ func (v snapshotView) Identity() graph.Identity {
 	return id
 }
 
+type fullDefRow struct {
+	id, name, qualifiedName, kind, path string
+	line, col                           int64
+	lang                                string
+}
+
+func nonPadDefinitionMultiset(t *testing.T, snap relation.Snapshot) map[fullDefRow]int {
+	t.Helper()
+	cols := schemaCols(t, "definitions")
+	out := map[fullDefRow]int{}
+	for _, row := range snap.Tables["definitions"] {
+		p := reqString(t, row, cols, "path")
+		if strings.HasPrefix(p, "pad_") {
+			continue
+		}
+		out[fullDefRow{
+			id:            reqString(t, row, cols, "id"),
+			name:          reqString(t, row, cols, "name"),
+			qualifiedName: reqString(t, row, cols, "qualified_name"),
+			kind:          reqString(t, row, cols, "kind"),
+			path:          p,
+			line:          reqInt64(t, row, cols, "line"),
+			col:           reqInt64(t, row, cols, "col"),
+			lang:          reqString(t, row, cols, "lang"),
+		}]++
+	}
+	return out
+}
+
+func nonPadUnresolvedCounts(t *testing.T, snap relation.Snapshot) map[string]int {
+	t.Helper()
+	cols := schemaCols(t, "diagnostics")
+	out := map[string]int{}
+	for _, row := range snap.Tables["diagnostics"] {
+		if reqString(t, row, cols, "stage") != "resolution" || optString(t, row, cols, "relation") != "calls" {
+			continue
+		}
+		p := optString(t, row, cols, "path")
+		if p == "" || strings.HasPrefix(p, "pad_") {
+			continue
+		}
+		out[p]++
+	}
+	return out
+}
+
+func pad32Python(w workspace) workspace {
+	out := maps.Clone(w)
+	for i := range 32 {
+		out[fmt.Sprintf("pad_%02d.py", i)] = "# padding\n"
+	}
+	return out
+}
+
+// A1: Full row parity (all 11 calls columns, all 8 definitions columns, SQL
+// exit status, and per-path unresolved counts) between live documents and
+// fileSummary across every Python route fixture, grammar sample, and paired sample.
+func TestPythonSummaryFullRowParityAcrossFixturesAndSamples(t *testing.T) {
+	checkParity := func(t *testing.T, label string, base workspace, wantStatus int) {
+		t.Helper()
+		padded := pad32Python(base)
+		load := func(w workspace) relation.Snapshot {
+			cache := graph.NewCacheWithBudget(nil)
+			t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
+			src := graph.NewSourceWithBudget(cache, w, New(), nil)
+			t.Cleanup(func() { testutil.FailErr(t, "close source", src.Close()) })
+			snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+			testutil.FailErr(t, "load snapshot", err)
+			return snap
+		}
+		docSnap := load(base)
+		sumSnap := load(padded)
+		if docCalls, sumCalls := callRowMultiset(t, docSnap), callRowMultiset(t, sumSnap); !maps.Equal(docCalls, sumCalls) {
+			t.Fatalf("%s calls mismatch\ndoc: %v\nsum: %v", label, docCalls, sumCalls)
+		}
+		if docDefs, sumDefs := nonPadDefinitionMultiset(t, docSnap), nonPadDefinitionMultiset(t, sumSnap); !maps.Equal(docDefs, sumDefs) {
+			t.Fatalf("%s definitions mismatch\ndoc: %v\nsum: %v", label, docDefs, sumDefs)
+		}
+		if docUnres, sumUnres := nonPadUnresolvedCounts(t, docSnap), nonPadUnresolvedCounts(t, sumSnap); !maps.Equal(docUnres, sumUnres) {
+			t.Fatalf("%s unresolved counts mismatch\ndoc: %v\nsum: %v", label, docUnres, sumUnres)
+		}
+		sqlCalls := "SELECT caller,callee,path,line,returned,site_id,caller_id,callee_id,col,result_use,lang FROM calls ORDER BY 1,2,3,4,6;"
+		if docOut, sumOut := managed(t, base).query(t, sqlCalls, wantStatus), managed(t, padded).query(t, sqlCalls, wantStatus); docOut != sumOut {
+			t.Fatalf("%s SQL calls mismatch\ndoc:\n%s\nsum:\n%s", label, docOut, sumOut)
+		}
+	}
+
+	// 1. Every Python route fixture and variation.
+	for _, fx := range originRouteFixtures {
+		if fx.lang != "python" {
+			continue
+		}
+		type variant struct {
+			name       string
+			files      workspace
+			wantStatus int
+		}
+		vs := []variant{{"base", fx.files, 0}}
+		if len(fx.aliasFiles) > 0 {
+			vs = append(vs, variant{"alias", fx.aliasFiles, 0})
+		}
+		if len(fx.memberFiles) > 0 {
+			vs = append(vs, variant{"member", fx.memberFiles, 0})
+		}
+		if len(fx.nonExportFiles) > 0 {
+			vs = append(vs, variant{"nonexport", fx.nonExportFiles, 3})
+		}
+		if len(fx.competing) > 0 {
+			merged := maps.Clone(fx.files)
+			maps.Copy(merged, fx.competing)
+			vs = append(vs, variant{"competing", merged, 3})
+		}
+		for _, v := range vs {
+			t.Run("fixture/"+fx.route+"/"+v.name, func(t *testing.T) {
+				checkParity(t, fx.route+"/"+v.name, v.files, v.wantStatus)
+			})
+		}
+	}
+
+	// 2. Python grammar sample and paired sample (copied into two directories).
+	for _, s := range grammar.Samples {
+		if s.Lang != "python" {
+			continue
+		}
+		t.Run("sample/"+s.Path, func(t *testing.T) {
+			w := workspace{s.Path: s.Text}
+			docSnap := loadCallsSnapshot(t, w, nil)
+			wantStatus := 0
+			if len(nonPadUnresolvedCounts(t, docSnap)) > 0 {
+				wantStatus = 3
+			}
+			checkParity(t, "sample/"+s.Path, w, wantStatus)
+		})
+		t.Run("paired_sample/"+s.Path, func(t *testing.T) {
+			w := workspace{
+				"dir_a/" + s.Path: s.Text,
+				"dir_b/" + s.Path: s.Text,
+			}
+			docSnap := loadCallsSnapshot(t, w, nil)
+			wantStatus := 0
+			if len(nonPadUnresolvedCounts(t, docSnap)) > 0 {
+				wantStatus = 3
+			}
+			checkParity(t, "paired_sample/"+s.Path, w, wantStatus)
+		})
+	}
+}
+
 // A16: The summary cache key covers every context that affects the payload
 // (all module names, import roots, and language options). Identical file bytes
-// under two contexts produce two distinct cache entries, and a summary served
-// from a shared cache equals both a fresh summary and full analysis.
+// placed under paired contexts produce identical full-row results from fresh
+// summary, shared-cache summary, and full analysis.
 func TestFileSummaryCacheKeyCoversPayload(t *testing.T) {
-	pad32 := func(w workspace) workspace {
-		out := maps.Clone(w)
-		for i := range 32 {
-			out[fmt.Sprintf("pad_%02d.py", i)] = "# padding\n"
-		}
-		return out
-	}
 	loadWith := func(t *testing.T, cache *graph.Cache, v graph.View) relation.Snapshot {
 		t.Helper()
 		src := graph.NewSourceWithBudget(cache, v, New(), nil)
@@ -45,61 +186,47 @@ func TestFileSummaryCacheKeyCoversPayload(t *testing.T) {
 		testutil.FailErr(t, "load snapshot", err)
 		return snap
 	}
-	type defKey struct {
-		id, name, kind, path string
-		line, col            int64
-	}
-	nonPadDefs := func(t *testing.T, snap relation.Snapshot) map[defKey]int {
-		t.Helper()
-		cols := schemaCols(t, "definitions")
-		out := map[defKey]int{}
-		for _, row := range snap.Tables["definitions"] {
-			p := reqString(t, row, cols, "path")
-			if strings.HasPrefix(p, "pad_") {
-				continue
-			}
-			out[defKey{
-				id:   reqString(t, row, cols, "id"),
-				name: reqString(t, row, cols, "name"),
-				kind: reqString(t, row, cols, "kind"),
-				path: p,
-				line: reqInt64(t, row, cols, "line"),
-				col:  reqInt64(t, row, cols, "col"),
-			}]++
-		}
-		return out
-	}
 	compareWithFull := func(t *testing.T, label string, sharedCache *graph.Cache, rootID, snapID string, base workspace) {
 		t.Helper()
 		fullSnap := loadCallsSnapshot(t, snapshotView{workspace: base, rootID: rootID, snapID: snapID}, nil)
 		freshCache := graph.NewCacheWithBudget(nil)
 		t.Cleanup(func() { testutil.FailErr(t, "close fresh cache", freshCache.Close()) })
-		freshSnap := loadWith(t, freshCache, snapshotView{workspace: pad32(base), rootID: rootID, snapID: snapID})
-		sharedSnap := loadWith(t, sharedCache, snapshotView{workspace: pad32(base), rootID: rootID, snapID: snapID})
+		padded := pad32Python(base)
+		freshSnap := loadWith(t, freshCache, snapshotView{workspace: padded, rootID: rootID, snapID: snapID})
+		sharedSnap := loadWith(t, sharedCache, snapshotView{workspace: padded, rootID: rootID, snapID: snapID})
 
 		fullCalls := callRowMultiset(t, fullSnap)
 		freshCalls := callRowMultiset(t, freshSnap)
 		sharedCalls := callRowMultiset(t, sharedSnap)
-		if !maps.Equal(fullCalls, freshCalls) {
-			t.Fatalf("%s: fresh summary calls != full calls\nfull:  %v\nfresh: %v", label, fullCalls, freshCalls)
+		if !maps.Equal(fullCalls, freshCalls) || !maps.Equal(fullCalls, sharedCalls) {
+			t.Fatalf("%s calls mismatch\nfull:   %v\nfresh:  %v\nshared: %v", label, fullCalls, freshCalls, sharedCalls)
 		}
-		if !maps.Equal(fullCalls, sharedCalls) {
-			t.Fatalf("%s: shared-cache summary calls != full calls\nfull:   %v\nshared: %v", label, fullCalls, sharedCalls)
-		}
-		fullDefs := nonPadDefs(t, fullSnap)
-		freshDefs := nonPadDefs(t, freshSnap)
-		sharedDefs := nonPadDefs(t, sharedSnap)
+		fullDefs := nonPadDefinitionMultiset(t, fullSnap)
+		freshDefs := nonPadDefinitionMultiset(t, freshSnap)
+		sharedDefs := nonPadDefinitionMultiset(t, sharedSnap)
 		if !maps.Equal(fullDefs, freshDefs) || !maps.Equal(fullDefs, sharedDefs) {
-			t.Fatalf("%s: definitions mismatch\nfull:   %v\nfresh:  %v\nshared: %v", label, fullDefs, freshDefs, sharedDefs)
+			t.Fatalf("%s definitions mismatch\nfull:   %v\nfresh:  %v\nshared: %v", label, fullDefs, freshDefs, sharedDefs)
+		}
+		fullUnres := nonPadUnresolvedCounts(t, fullSnap)
+		freshUnres := nonPadUnresolvedCounts(t, freshSnap)
+		sharedUnres := nonPadUnresolvedCounts(t, sharedSnap)
+		if !maps.Equal(fullUnres, freshUnres) || !maps.Equal(fullUnres, sharedUnres) {
+			t.Fatalf("%s unresolved counts mismatch\nfull:   %v\nfresh:  %v\nshared: %v", label, fullUnres, freshUnres, sharedUnres)
+		}
+		wantStatus := 0
+		if len(fullUnres) > 0 {
+			wantStatus = 3
+		}
+		sqlQ := "SELECT caller,callee,path,line,col,site_id,caller_id,callee_id FROM calls ORDER BY 1,2,3,4,5,6,7,8;"
+		if docSQL, sumSQL := managed(t, base).query(t, sqlQ, wantStatus), managed(t, padded).query(t, sqlQ, wantStatus); docSQL != sumSQL {
+			t.Fatalf("%s SQL mismatch\ndoc:\n%s\nsum:\n%s", label, docSQL, sumSQL)
 		}
 	}
 
 	sharedCache := graph.NewCacheWithBudget(nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close shared cache", sharedCache.Close()) })
 
-	// 1. Same RootID, same file path and identical bytes under two import-root contexts:
-	//    Snapshot s1 has no src/pkg/__init__.py (module "src.pkg.mod");
-	//    Snapshot s2 adds src/pkg/__init__.py (modules ["pkg.mod", "src.pkg.mod"], import root "src").
+	// 1. Paired import-root contexts for identical bytes at the same path.
 	modBody := "def target():\n    return 1\n"
 	ctx1 := workspace{
 		"src/pkg/mod.py": modBody,
@@ -115,64 +242,66 @@ func TestFileSummaryCacheKeyCoversPayload(t *testing.T) {
 	compareWithFull(t, "import_root_ctx2", sharedCache, "a16-root", "s2", ctx2)
 	missesAfterCtx2 := sharedCache.Stats().ModuleMisses
 	if missesAfterCtx2 <= missesAfterCtx1+2 {
-		// src/pkg/__init__.py (1), caller.py (1), AND src/pkg/mod.py (1) must all miss under the new context.
 		t.Fatalf("identical bytes under a new import root reused stale summary entry: misses %d -> %d", missesAfterCtx1, missesAfterCtx2)
 	}
 
-	// 2. Context variations sharing the same cache: local shadowing, static member,
-	//    package re-export, and import cycle.
-	variations := []struct {
-		name string
-		w    workspace
+	// 2. Paired contexts across two roots sharing the same first module name ("pkg.mod")
+	//    with identical bytes, where rootB also imports via the second module name ("src.pkg.mod").
+	compareWithFull(t, "same_first_name_rootA", sharedCache, "root-A", "1", workspace{
+		"pkg/__init__.py": "",
+		"pkg/mod.py":      modBody,
+		"caller.py":       "from pkg.mod import target\ndef run():\n    return target()\n",
+	})
+	compareWithFull(t, "same_first_name_rootB", sharedCache, "root-B", "1", workspace{
+		"src/pkg/__init__.py": "",
+		"src/pkg/mod.py":      modBody,
+		"caller.py":           "from src.pkg.mod import target\ndef run():\n    return target()\n",
+	})
+
+	// 3. Paired contexts for identical bytes varied by local shadowing, static member, and import cycle.
+	paired := []struct {
+		name          string
+		first, second workspace
 	}{
 		{
-			name: "local_shadowing",
-			w: workspace{
+			name: "local_shadowing_pair",
+			first: workspace{
+				"lib.py": "def f():\n    return 1\n",
+				"app.py": "from lib import f\ndef g():\n    return f()\n",
+			},
+			second: workspace{
 				"lib.py": "def f():\n    return 1\n",
 				"app.py": "from lib import f\ndef g():\n    f = 2\n    return f()\n",
 			},
 		},
 		{
-			name: "static_member",
-			w: workspace{
+			name: "static_member_pair",
+			first: workspace{
 				"lib.py": "class Box:\n    @staticmethod\n    def build():\n        return 1\n",
 				"app.py": "from lib import Box\ndef g():\n    return Box.build()\n",
 			},
+			second: workspace{
+				"lib.py": "class Box:\n    @staticmethod\n    def build():\n        return 1\n",
+				"app.py": "from lib import Box\ndef g(x):\n    return x.build()\n",
+			},
 		},
 		{
-			name: "import_cycle",
-			w: workspace{
+			name: "import_cycle_pair",
+			first: workspace{
+				"a.py": "from b import fb\ndef fa():\n    return fb()\n",
+				"b.py": "def fb():\n    return 1\n",
+			},
+			second: workspace{
 				"a.py": "from b import fb\ndef fa():\n    return fb()\n",
 				"b.py": "from a import fa\ndef fb():\n    return fa()\n",
 			},
 		},
 	}
-	for i, v := range variations {
-		t.Run(v.name, func(t *testing.T) {
-			compareWithFull(t, v.name, sharedCache, "a16-var", fmt.Sprintf("v%d", i), v.w)
-		})
-	}
-}
-
-// Verify every grammar sample summarizes cleanly and accounts positive memory in the cache.
-func TestFileSummaryMeasuredBytesAcrossAllGrammars(t *testing.T) {
-	for _, s := range grammar.Samples {
-		t.Run(s.Lang, func(t *testing.T) {
-			w := workspace{s.Path: s.Text}
-			for i := range 32 {
-				w[fmt.Sprintf("pad_%02d.py", i)] = "# padding\n"
-			}
-			cache := graph.NewCacheWithBudget(nil)
-			defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
-			src := graph.NewSourceWithBudget(cache, w, New(), nil)
-			defer func() { testutil.FailErr(t, "close source", src.Close()) }()
-			_, err := src.Load(t.Context(), []string{"calls", "definitions"})
-			testutil.FailErr(t, "load summary", err)
-			st := cache.Stats()
-			if st.Bytes <= 0 || st.HighWater <= 0 {
-				t.Fatalf("%s: expected positive cache bytes, got bytes=%d highWater=%d", s.Lang, st.Bytes, st.HighWater)
-			}
-			t.Logf("%-14s cacheBytes=%d highWater=%d moduleMisses=%d", s.Lang, st.Bytes, st.HighWater, st.ModuleMisses)
+	for i, p := range paired {
+		t.Run(p.name, func(t *testing.T) {
+			root := fmt.Sprintf("a16-pair-%d", i)
+			compareWithFull(t, p.name+"/ctx1", sharedCache, root, "1", p.first)
+			compareWithFull(t, p.name+"/ctx2", sharedCache, root, "2", p.second)
 		})
 	}
 }
