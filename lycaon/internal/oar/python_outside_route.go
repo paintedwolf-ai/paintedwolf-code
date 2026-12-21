@@ -18,11 +18,6 @@ var pythonOutsideReadRoutes = [...]PythonOutsideReadRoute{
 	PythonOutsideReadRouteAttach,
 }
 
-// AllPythonOutsideReadRoutes returns the closed set of declared recovery routes.
-func AllPythonOutsideReadRoutes() []PythonOutsideReadRoute {
-	return slices.Clone(pythonOutsideReadRoutes[:])
-}
-
 // Valid reports whether r is a declared Python outside-read recovery route.
 func (r PythonOutsideReadRoute) Valid() bool {
 	return slices.Contains(pythonOutsideReadRoutes[:], r)

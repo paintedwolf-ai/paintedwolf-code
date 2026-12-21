@@ -1,8 +1,18 @@
 """M13 verifier and sanitized synthetic reconstruction helper for dev command diagnostics."""
 import json
 import pathlib
+import sys
 
-TERMINAL_STATES = frozenset({'completed', 'failed', 'refused', 'rejected', 'interrupted', 'canceled', 'cancelled'})
+_BENCHMARK_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _BENCHMARK_DIR not in sys.path:
+    sys.path.insert(0, _BENCHMARK_DIR)
+import vocab_catalog
+
+TERMINAL_STATES = (
+    vocab_catalog.load_wire_enum_group('CommandProgramState', 'terminal')
+    | vocab_catalog.load_wire_enum_group('CommandExecutionState', 'terminal')
+    | vocab_catalog.load_wire_enum_group('CommandActivityState', 'settled')
+)
 ALLOWED_DISPOSITIONS = {'contradiction', 'incomplete', 'unsupported', 'overflow'}
 FORBIDDEN_RAW_KEYS = {'command', 'argv', 'args', 'env', 'environment', 'stdout', 'stderr', 'file_content', 'body'}
 

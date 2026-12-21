@@ -80,7 +80,7 @@ var (
 // Check literal IN lists in SQL and Go source. Frozen migrations retain
 // their original lists and the empty string denotes an unset column.
 func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
-	reportLiteralLists(r, invariants.SchemaPath, r.Text(invariants.SchemaPath))
+	reportLiteralLists(r, invariants.SchemaPath, r.Text(invariants.SchemaPath), true)
 	for _, f := range r.Tree("lycaon", ".sql") {
 		root, _, _ := strings.Cut(f.Rel, "/")
 		if !slices.Contains(invariants.Source, root) {
@@ -88,7 +88,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 		}
 		rel := path.Join("lycaon", f.Rel)
 		if rel != invariants.SchemaPath && !strings.Contains(rel, "/migrations/") {
-			reportLiteralLists(r, rel, f.Text())
+			reportLiteralLists(r, rel, f.Text(), false)
 		}
 	}
 	statements := func(f *invariants.GoFile) bool {
@@ -98,7 +98,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 				if text, err := strconv.Unquote(lit.Value); err == nil {
-					reportLiteralLists(r, f.Site(lit.Pos()), text)
+					reportLiteralLists(r, f.Site(lit.Pos()), text, false)
 				}
 			}
 			return true
@@ -106,9 +106,12 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 	}
 }
 
-func reportLiteralLists(r *invariants.Run, source, sql string) {
+func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool) {
 	text := codegenRegion.ReplaceAllString(sql, "")
-	text = markedList.ReplaceAllString(text, "")
+	if allowMarked {
+		text = markedList.ReplaceAllString(text, "")
+	}
+	text = stripSQLLineComments(text)
 	for _, m := range columnList.FindAllStringSubmatch(text, -1) {
 		var declared []string
 		for _, literal := range strings.Split(m[2], ",") {
@@ -120,4 +123,63 @@ func reportLiteralLists(r *invariants.Run, source, sql string) {
 			r.Report("%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", source, m[1], strings.Join(declared, ", "))
 		}
 	}
+}
+
+// stripSQLLineComments removes SQL -- line comments outside single-quoted
+// literals, double-quoted identifiers, and /* ... */ block comments.
+func stripSQLLineComments(sql string) string {
+	var out strings.Builder
+	out.Grow(len(sql))
+	for i := 0; i < len(sql); {
+		switch sql[i] {
+		case '\'', '"':
+			quote := sql[i]
+			out.WriteByte(quote)
+			i++
+			for i < len(sql) {
+				out.WriteByte(sql[i])
+				if sql[i] == quote {
+					i++
+					if i < len(sql) && sql[i] == quote {
+						out.WriteByte(quote)
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		case '/':
+			if i+1 < len(sql) && sql[i+1] == '*' {
+				out.WriteString("/*")
+				i += 2
+				for i < len(sql) {
+					if sql[i] == '*' && i+1 < len(sql) && sql[i+1] == '/' {
+						out.WriteString("*/")
+						i += 2
+						break
+					}
+					out.WriteByte(sql[i])
+					i++
+				}
+				continue
+			}
+			out.WriteByte(sql[i])
+			i++
+		case '-':
+			if i+1 < len(sql) && sql[i+1] == '-' {
+				i += 2
+				for i < len(sql) && sql[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			out.WriteByte(sql[i])
+			i++
+		default:
+			out.WriteByte(sql[i])
+			i++
+		}
+	}
+	return out.String()
 }

@@ -18,7 +18,10 @@ import vocab_catalog
 from harness_requests import recording_provider, select_model
 
 SESSION_STATUSES = vocab_catalog.load_wire_enum_set("SessionStatus")
-FAILED_SESSION_STATUSES = vocab_catalog.session_settled_statuses() - frozenset({"idle"})
+FAILED_SESSION_STATUSES = (
+    vocab_catalog.session_settled_statuses()
+    - vocab_catalog.require_declared_members("SessionStatus", ("idle",))
+)
 
 from checker import Delivery, Grade, grade_delivery
 from model import expect_protect, mint
