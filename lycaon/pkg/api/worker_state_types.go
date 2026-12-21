@@ -57,9 +57,8 @@ const (
 type WorkerInstructionStatus string
 
 const (
-	WorkerInstructionStatusApplied    WorkerInstructionStatus = "applied"
-	WorkerInstructionStatusQueued     WorkerInstructionStatus = "queued"
-	WorkerInstructionStatusNotApplied WorkerInstructionStatus = "not_applied"
+	WorkerInstructionStatusApplied WorkerInstructionStatus = "applied"
+	WorkerInstructionStatusQueued  WorkerInstructionStatus = "queued"
 )
 
 // WorkerRoundStartedBy names what caused a worker round to start.

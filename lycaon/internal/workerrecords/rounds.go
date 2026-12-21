@@ -192,6 +192,17 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}
 		firstSeq, lastSeq = seq, seq
 	}
+	var opening OutstandingPage
+	if spec.Instruction == "" {
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, w.ChildSessionID.String, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes)
+		if err != nil {
+			return RoundReceipt{}, err
+		}
+		if firstSeq == 0 && len(opening.Messages) > 0 {
+			firstSeq = opening.Messages[0].Seq
+			lastSeq = opening.Messages[len(opening.Messages)-1].Seq
+		}
+	}
 	ordinal, err := q.AllocateWorkerRoundOrdinal(ctx, db.AllocateWorkerRoundOrdinalParams{UpdatedAt: now, ID: w.ID})
 	if err != nil {
 		return RoundReceipt{}, err
@@ -213,14 +224,14 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
-		if err := q.InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
-			WorkerID: w.ID, Round: ordinal, Seq: seq,
-		}); err != nil {
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, w.ChildSessionID.String, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes)
+		if err != nil {
 			return RoundReceipt{}, err
 		}
-	} else if spec.InstructionFirstSeq > 0 {
-		if err := q.InsertWorkerRoundOpeningsRange(ctx, db.InsertWorkerRoundOpeningsRangeParams{
-			Round: ordinal, WorkerID: w.ID, FirstSeq: spec.InstructionFirstSeq, LastSeq: spec.InstructionLastSeq,
+	}
+	for _, m := range opening.Messages {
+		if err := q.InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
+			WorkerID: w.ID, Round: ordinal, Seq: m.Seq,
 		}); err != nil {
 			return RoundReceipt{}, err
 		}

@@ -158,12 +158,20 @@ func (s *SQLStore) settleWorkerRoundTx(
 	changedFiles := mergeStatus == api.WorkerMergeStatusPending
 	resultSealed := !changedFiles || checkpointID != "" || overlayPath != ""
 
+	var opening workerrecords.OutstandingPage
+	if s.records != nil {
+		opening, err = s.records.ListOutstandingWorkerInstructionsTx(ctx, tx, w.ID, workerrecords.MaxFrameInstructions, workerrecords.MaxFrameInstructionBytes)
+		if err != nil {
+			return settlementOutcome{}, err
+		}
+	}
+
 	facts := workerstate.SettlementFacts{
 		JobCanceled:             settledRow.CancelRequestedAt.Valid || result.Status == string(api.WorkerStatusCanceled),
 		JobFailed:               result.Status == string(api.WorkerSummaryStatusFailed),
 		Provenance:              strings.TrimSpace(result.Provenance),
 		LegStatus:               legStatus,
-		OutstandingInstructions: 0,
+		OutstandingInstructions: len(opening.Messages),
 		WorkerClosed:            w.ClosedAt.Valid,
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
@@ -214,7 +222,11 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 
-	nextTask := buildContinuationTask(settledTask, nextJobID, resultID)
+	openingBodies := make([]string, 0, len(opening.Messages))
+	for _, m := range opening.Messages {
+		openingBodies = append(openingBodies, m.Body)
+	}
+	nextTask := buildContinuationTask(settledTask, nextJobID, resultID, openingBodies)
 	if err := insertTask(ctx, q, nextTask); err != nil {
 		return settlementOutcome{}, err
 	}
@@ -250,7 +262,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	return settlementOutcome{nextJobID: nextJobID, nextRound: receipt.Ordinal}, nil
 }
 
-func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID string) api.WorkerTask {
+func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID string, openingInstructions []string) api.WorkerTask {
 	var scopeCopy *api.TaskScope
 	if settled.Scope != nil {
 		cp := *settled.Scope
@@ -279,7 +291,7 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID
 		Status:          api.WorkerStatusPending,
 		SpawnReason:     api.SpawnReasonCloseout,
 		Brief:           settled.Brief,
-		Prompt:          MarshalContinuationEntryFacts(ContinuationEntryFacts{Brief: settled.Brief, DeliveredResult: deliveredResultID}),
+		Prompt:          MarshalContinuationEntryFacts(ContinuationEntryFacts{Brief: settled.Brief, DeliveredResult: deliveredResultID, OpeningInstructions: openingInstructions}),
 		Files:           append([]string(nil), settled.Files...),
 		Scope:           scopeCopy,
 	}

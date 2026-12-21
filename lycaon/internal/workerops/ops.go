@@ -200,22 +200,38 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		in.AgentType = ""
 	}
 	if view.State == workerstate.Working {
-		if in.Goal != "" {
-			if _, err := s.Reader.Records.SetCharter(ctx, actor, workerrecords.Op{ID: op.ID + ":brief"}, w.ID, api.WorkerTaskCharter{Goal: in.Goal}); err != nil {
-				return Receipt{}, err
+		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{
+			Body: in.Instructions,
+			Goal: in.Goal,
+		})
+		if err == nil {
+			if snap.Facts.Latest != nil && snap.Facts.Latest.Parked && m.JobID == snap.Facts.Latest.JobID {
+				if err := s.WakeParked(ctx, m.JobID); err != nil {
+					return Receipt{}, err
+				}
 			}
+			return Receipt{
+				Worker:         w.Name,
+				Outcome:        OutcomeQueued,
+				State:          view.State,
+				Round:          m.RoundOrdinal,
+				JobID:          m.JobID,
+				AgentType:      w.AgentType,
+				InstructionSeq: m.Seq,
+			}, nil
 		}
-		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{Body: in.Instructions})
-		if err != nil {
+		if !errors.Is(err, workerrecords.ErrNoRunningRound) {
 			return Receipt{}, err
 		}
-		latest, _ := snap.Latest()
-		if snap.Facts.Latest != nil && snap.Facts.Latest.Parked {
-			if err := s.WakeParked(ctx, latest.JobID); err != nil {
-				return Receipt{}, err
-			}
+		// Settlement finished and stopped the worker between resolve and
+		// AppendMessage; re-read settled state and start a new round.
+		if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
+			return Receipt{}, err
 		}
-		return Receipt{Worker: w.Name, Outcome: OutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
+		w, view = snap.Worker, snap.View
+		if !view.Admits(workerstate.OpInstruct) {
+			return Receipt{}, refusal(snap, workerstate.OpInstruct)
+		}
 	}
 	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
 	if err != nil {
@@ -281,10 +297,12 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return Receipt{}, false, err
 		}
-		receipt := Receipt{Worker: name, Outcome: OutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, AgentType: snap.Worker.AgentType, InstructionSeq: m.Seq}
-		for _, r := range snap.Rounds {
-			if r.Ordinal == m.RoundOrdinal {
-				receipt.JobID = r.JobID
+		receipt := Receipt{Worker: name, Outcome: OutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, JobID: m.JobID, AgentType: snap.Worker.AgentType, InstructionSeq: m.Seq}
+		if receipt.JobID == "" {
+			for _, r := range snap.Rounds {
+				if r.Ordinal == m.RoundOrdinal {
+					receipt.JobID = r.JobID
+				}
 			}
 		}
 		return receipt, true, nil

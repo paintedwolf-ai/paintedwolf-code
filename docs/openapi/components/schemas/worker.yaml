@@ -730,7 +730,6 @@ components:
       enum:
       - applied
       - queued
-      - not_applied
     WorkerRoundStartedBy:
       type: string
       enum:

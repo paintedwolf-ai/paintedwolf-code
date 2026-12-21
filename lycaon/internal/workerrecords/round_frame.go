@@ -245,7 +245,12 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
-	frame.Instructions = boundRoundInstructions(rows)
+	if len(rows) > 0 {
+		frame.Instructions = make([]Message, 0, len(rows))
+		for _, r := range rows {
+			frame.Instructions = append(frame.Instructions, messageFromRow(r))
+		}
+	}
 	if current.Ordinal > 1 {
 		ids, err := s.q.ListRecentSettledWorkerResultIDsBefore(ctx, db.ListRecentSettledWorkerResultIDsBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal, PageLimit: MaxFrameEarlierResults,
@@ -274,43 +279,6 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	}
 	s.frameCache.put(rev, frame)
 	return frame, true, nil
-}
-
-// boundRoundInstructions keeps the round's starting instruction and the newest
-// instructions within count and byte limits so extreme instruction bursts
-// cannot overflow the frame.
-func boundRoundInstructions(rows []db.WorkerMessages) []Message {
-	if len(rows) == 0 {
-		return nil
-	}
-	msgs := make([]Message, 0, len(rows))
-	for _, r := range rows {
-		msgs = append(msgs, messageFromRow(r))
-	}
-	if len(msgs) > MaxFrameInstructions {
-		tail := msgs[len(msgs)-(MaxFrameInstructions-1):]
-		msgs = append([]Message{msgs[0]}, tail...)
-	}
-	if len(msgs) <= 1 {
-		return msgs
-	}
-	first := msgs[0]
-	budget := MaxFrameInstructionBytes - messageByteLen(first)
-	if budget <= 0 {
-		return []Message{first, msgs[len(msgs)-1]}
-	}
-	var tail []Message
-	used := 0
-	for i := len(msgs) - 1; i >= 1; i-- {
-		sz := messageByteLen(msgs[i])
-		if len(tail) > 0 && used+sz > budget {
-			break
-		}
-		tail = append(tail, msgs[i])
-		used += sz
-	}
-	slices.Reverse(tail)
-	return append([]Message{first}, tail...)
 }
 
 // EarlierResults lists up to MaxFrameEarlierResults handles of the settled
