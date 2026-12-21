@@ -2,7 +2,7 @@ name: release-system-live-test
 
 on:
   schedule:
-    - cron: "17 9 * * 1"
+    - cron: "37 20 * * 1"
   workflow_dispatch:
     inputs:
       mode:
