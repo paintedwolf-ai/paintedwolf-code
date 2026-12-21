@@ -15,6 +15,6 @@ schema:
       description: A new standing goal, only when the goal itself changes.
     agent_type:
       type: string
-      description: Change the worker's agent between rounds, such as a surveyor becoming the implementer. Scope follows the agent. Refused while it works, for reviewers and plan-bound workers, and from write to read while its changes are open.
+      description: Change the worker's agent between rounds; scope follows the agent. Refused while working, for reviewers or plan-bound workers, and from write to read with open changes.
   required: [worker, instructions]
   additionalProperties: false
