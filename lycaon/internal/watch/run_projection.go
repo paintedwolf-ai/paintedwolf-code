@@ -61,17 +61,18 @@ func readWatchRun(ctx context.Context, q db.DBTX, id string) (WatchRun, error) {
 }
 
 func runPriority(status WatchRunStatus) int {
-	switch status {
-	case RunWaitingForOwner:
-		return 4
-	case RunRunning:
-		return 3
-	case RunQueued:
-		return 2
-	case RunPending:
-		return 1
-	default:
+	if !status.IsUnsettled() {
 		return 0
+	}
+	switch {
+	case status == RunWaitingForOwner:
+		return 4
+	case status == RunRunning:
+		return 3
+	case status == RunQueued:
+		return 2
+	default:
+		return 1
 	}
 }
 

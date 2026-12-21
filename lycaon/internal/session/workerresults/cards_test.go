@@ -688,3 +688,162 @@ func TestCardsAppendOnlyContractAcrossRealOutcomes(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenOutcomeFollowedByCompletionThroughPersistenceTranscriptAndNotices(t *testing.T) {
+	if !api.WorkerSummaryStatusOpen.IsJobFinal() || !api.WorkerSummaryStatusOpen.IsResumable() {
+		t.Fatal("open must be both job_final (single per-job delivery) and resumable (open envelope)")
+	}
+	if !api.WorkerSummaryStatusComplete.IsJobFinal() || api.WorkerSummaryStatusComplete.IsResumable() {
+		t.Fatal("complete must be job_final and not resumable")
+	}
+	for _, midJob := range []api.WorkerSummaryStatus{api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusNeedsDecision} {
+		if midJob.IsJobFinal() || !midJob.IsResumable() {
+			t.Fatalf("%s must be resumable and not job_final", midJob)
+		}
+	}
+	if unknown := api.WorkerSummaryStatus("undeclared"); unknown.IsJobFinal() || unknown.IsResumable() {
+		t.Fatal("unknown status must fail closed for both job_final and resumable")
+	}
+
+	messages, seedJob := newCardTestStore(t)
+	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job-open-1")
+	seedJob(parent.ID, "job-complete-2")
+	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
+
+	// Round 1: worker finishes with changes open on branch (status=open).
+	testutil.FailErr(t, "ensure round 1 dispatch", cards.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
+		JobID: "job-open-1", AgentType: "implementer", ChildSessionID: "child-shared", ToolCallID: "call-open-1",
+	}))
+	beforeRound1, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read round 1 dispatch", err)
+	dispatch1, ok := EnqueuedTaskToolMessageForJob(beforeRound1, "job-open-1")
+	if !ok {
+		t.Fatal("round 1 dispatch row missing")
+	}
+	openEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-open-1", ChildSessionID: "child-shared", AgentType: "implementer",
+		State: string(api.WorkerSummaryStatusOpen), MergeStatus: string(api.WorkerMergeStatusPending),
+		Summary: "Changes open on branch",
+	})
+	openSummary := &api.WorkerSummaryMeta{
+		WorkerID: "job-open-1", ChildSessionID: "child-shared", AgentType: "implementer",
+		Status: api.WorkerSummaryStatusOpen, Envelope: openEnv,
+	}
+	testutil.FailErr(t, "project round 1 open", cards.Project(t.Context(), parent.ID, "job-open-1", openSummary))
+	// Replay same open outcome and replay with promoted/complete status on the same jobID must stay idempotent.
+	testutil.FailErr(t, "replay round 1 open", cards.Project(t.Context(), parent.ID, "job-open-1", openSummary))
+	promotedEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-open-1", ChildSessionID: "child-shared", AgentType: "implementer",
+		State: string(api.WorkerSummaryStatusComplete), MergeStatus: string(api.WorkerMergeStatusMerged),
+		Summary: "Changes promoted",
+	})
+	testutil.FailErr(t, "replay round 1 complete", cards.Project(t.Context(), parent.ID, "job-open-1", &api.WorkerSummaryMeta{
+		WorkerID: "job-open-1", ChildSessionID: "child-shared", AgentType: "implementer",
+		Status: api.WorkerSummaryStatusComplete, Envelope: promotedEnv,
+	}))
+
+	kick1 := api.Message{
+		ID: "kick-open-1", Role: api.MessageRoleUser, Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		Kind: api.MessageKindHostKick, HostSignalID: "worker.task.finished",
+		Visibility: api.MessageVisibilityInternal, WorkerID: "job-open-1",
+		Content: "Account.\n\nRound 1 open.",
+		ContentParts: []api.MessageContentPart{
+			{Content: "Account.", Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceKickInstruction},
+			{Content: "Round 1 open.", Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceWorkerResultData},
+		},
+	}
+	testutil.FailErr(t, "append round 1 kick", messages.Transcript.AppendMessages(t.Context(), parent.ID, kick1))
+
+	afterRound1, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read after round 1", err)
+	dispatch1After, ok := EnqueuedTaskToolMessageForJob(afterRound1, "job-open-1")
+	if !ok || dispatch1After.ID != dispatch1.ID || dispatch1After.Content != dispatch1.Content {
+		t.Fatalf("round 1 dispatch row mutated: before=%+v after=%+v", dispatch1, dispatch1After)
+	}
+	openRecID := WorkerCompletionMessageID(parent.ID, "job-open-1", "")
+	hist1 := api.FilterProviderPromptHistory(afterRound1)
+	openCount := 0
+	for _, m := range hist1 {
+		if m.ID == openRecID {
+			openCount++
+			if m.WorkerSummary == nil || m.WorkerSummary.Status != api.WorkerSummaryStatusOpen {
+				t.Fatalf("round 1 completion record mutated on replay: %+v", m.WorkerSummary)
+			}
+		}
+		if m.ID == kick1.ID {
+			t.Fatalf("duplicate round 1 kick data row was not deduplicated by open completion record: %+v", hist1)
+		}
+	}
+	if openCount != 1 {
+		t.Fatalf("round 1 completion record count = %d, want 1", openCount)
+	}
+	tail1 := api.LiveHostSignalTailMessages(afterRound1)
+	if len(tail1) != 1 || tail1[0].WorkerID != "job-open-1" {
+		t.Fatalf("round 1 live tail = %+v, want live instruction for job-open-1", tail1)
+	}
+	notices1 := workercompletion.CurrentWorkerNotices(append(append([]api.Message(nil), afterRound1...), tail1...))
+	if len(notices1) != 1 || notices1[0] != kick1.ID {
+		t.Fatalf("round 1 CurrentWorkerNotices = %v, want [%s]", notices1, kick1.ID)
+	}
+
+	// Coordinator replies, then spawns follow-up Round 2 on the same child session that finishes complete.
+	testutil.FailErr(t, "append assistant turn", messages.Transcript.AppendMessages(t.Context(), parent.ID, api.Message{
+		ID: "asst-between", Role: api.MessageRoleAssistant, Content: "Continuing worker",
+	}))
+	testutil.FailErr(t, "ensure round 2 dispatch", cards.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
+		JobID: "job-complete-2", AgentType: "implementer", ChildSessionID: "child-shared", ToolCallID: "call-complete-2",
+	}))
+	completeEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-complete-2", ChildSessionID: "child-shared", AgentType: "implementer",
+		State: string(api.WorkerSummaryStatusComplete), Summary: "Finalized changes",
+	})
+	completeSummary := &api.WorkerSummaryMeta{
+		WorkerID: "job-complete-2", ChildSessionID: "child-shared", AgentType: "implementer",
+		Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv,
+	}
+	testutil.FailErr(t, "project round 2 complete", cards.Project(t.Context(), parent.ID, "job-complete-2", completeSummary))
+	testutil.FailErr(t, "replay round 2 complete", cards.Project(t.Context(), parent.ID, "job-complete-2", completeSummary))
+	kick2 := api.Message{
+		ID: "kick-complete-2", Role: api.MessageRoleUser, Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		Kind: api.MessageKindHostKick, HostSignalID: "worker.task.finished",
+		Visibility: api.MessageVisibilityInternal, WorkerID: "job-complete-2",
+		Content: "Account.\n\nRound 2 complete.",
+		ContentParts: []api.MessageContentPart{
+			{Content: "Account.", Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceKickInstruction},
+			{Content: "Round 2 complete.", Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceWorkerResultData},
+		},
+	}
+	testutil.FailErr(t, "append round 2 kick", messages.Transcript.AppendMessages(t.Context(), parent.ID, kick2))
+
+	afterRound2, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read after round 2", err)
+	completeRecID := WorkerCompletionMessageID(parent.ID, "job-complete-2", "")
+	hist2 := api.FilterProviderPromptHistory(afterRound2)
+	seenOpen, seenComplete := 0, 0
+	for _, m := range hist2 {
+		if m.ID == openRecID {
+			seenOpen++
+		}
+		if m.ID == completeRecID {
+			seenComplete++
+		}
+		if m.ID == kick1.ID || m.ID == kick2.ID {
+			t.Fatalf("duplicate kick data row survived deduplication: %s", m.ID)
+		}
+	}
+	if seenOpen != 1 || seenComplete != 1 {
+		t.Fatalf("projected history completion counts: open=%d complete=%d, want 1 and 1", seenOpen, seenComplete)
+	}
+	tail2 := api.LiveHostSignalTailMessages(afterRound2)
+	if len(tail2) != 1 || tail2[0].WorkerID != "job-complete-2" {
+		t.Fatalf("round 2 live tail = %+v, want live instruction for job-complete-2", tail2)
+	}
+	notices2 := workercompletion.CurrentWorkerNotices(append(append([]api.Message(nil), afterRound2...), tail2...))
+	if len(notices2) != 1 || notices2[0] != kick2.ID {
+		t.Fatalf("round 2 CurrentWorkerNotices = %v, want [%s]", notices2, kick2.ID)
+	}
+}

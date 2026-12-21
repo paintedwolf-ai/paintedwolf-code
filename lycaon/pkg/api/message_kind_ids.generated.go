@@ -91,6 +91,38 @@ func AllMessageKindValues() []MessageKind {
 	return append([]MessageKind(nil), allMessageKindValues...)
 }
 
+// IsLiveHostSignal reports whether the value is in the live_host_signal group:
+// The transient host signal projects one-turn instruction authority into the
+// decision tail and demotes to attributed history.
+func (v MessageKind) IsLiveHostSignal() bool {
+	switch v {
+	case MessageKindHostKick, MessageKindHostLoopWake:
+		return true
+	}
+	return false
+}
+
+// MessageKindLiveHostSignalValues returns the live_host_signal group in vocab order.
+func MessageKindLiveHostSignalValues() []MessageKind {
+	return []MessageKind{MessageKindHostKick, MessageKindHostLoopWake}
+}
+
+// IsStructuredHostRemedy reports whether the value is in the
+// structured_host_remedy group: The host message carries structured policy or
+// grounding remedy guidance directing the next decision.
+func (v MessageKind) IsStructuredHostRemedy() bool {
+	switch v {
+	case MessageKindHostKick, MessageKindCoordinatorGuidance, MessageKindHostNudge, MessageKindCloseoutBlocked:
+		return true
+	}
+	return false
+}
+
+// MessageKindStructuredHostRemedyValues returns the structured_host_remedy group in vocab order.
+func MessageKindStructuredHostRemedyValues() []MessageKind {
+	return []MessageKind{MessageKindHostKick, MessageKindCoordinatorGuidance, MessageKindHostNudge, MessageKindCloseoutBlocked}
+}
+
 // messageKindExcludedFromModelHistory holds each kind's declared model_history.
 var messageKindExcludedFromModelHistory = map[MessageKind]bool{
 	MessageKindWorkflowBoundary:          true,

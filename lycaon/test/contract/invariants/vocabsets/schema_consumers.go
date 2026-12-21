@@ -85,6 +85,8 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 		goTable("progress/verification", "=verificationPredicates", "map"))
 	link(collectionRole{platformTools + "schemas/view_video.yaml", "/schema/properties/crop/required", "sequence"},
 		goTable("browser/video_decode", "*Pool.DecodeVideo=crop", "map"))
+	link(collectionRole{platformTools + "schemas/watch.yaml", "/schema/properties/conditions/items/properties/calendar/properties/days/items/enum", "sequence"},
+		collectionRole{"lycaon-den/src/watches/watch-format.ts", "DAY_LABELS", "typed-record"})
 	link(collectionRole{"lycaon/config/runtime/ocrengine/pin.yaml", "/recognition_languages", "sequence"},
 		collectionRole{"scripts/linux_release/installed_cases/document_suite/rasters/generate.py", "=LANGUAGES/dictionary", "dict"})
 }

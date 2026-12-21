@@ -46,6 +46,23 @@ func WorkerSummaryStatusFinishedValues() []WorkerSummaryStatus {
 	return []WorkerSummaryStatus{WorkerSummaryStatusComplete, WorkerSummaryStatusPartial}
 }
 
+// IsJobFinal reports whether the value is in the job_final group: The worker
+// job finished its run and owns the single per-job completion record
+// (occurrence-free terminal key); mid-job outcomes (held, needs_decision)
+// require producer occurrence IDs.
+func (v WorkerSummaryStatus) IsJobFinal() bool {
+	switch v {
+	case WorkerSummaryStatusComplete, WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusCanceled, WorkerSummaryStatusOpen:
+		return true
+	}
+	return false
+}
+
+// WorkerSummaryStatusJobFinalValues returns the job_final group in vocab order.
+func WorkerSummaryStatusJobFinalValues() []WorkerSummaryStatus {
+	return []WorkerSummaryStatus{WorkerSummaryStatusComplete, WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusCanceled, WorkerSummaryStatusOpen}
+}
+
 // IsReactable reports whether the value is in the reactable group: A result in
 // this state wakes the coordinator.
 func (v WorkerSummaryStatus) IsReactable() bool {
