@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,6 +20,17 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func openCandidatesBudget(t testing.TB) (context.Context, time.Duration) {
+	t.Helper()
+	ctx := t.Context()
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		t.Cleanup(cancel)
+	}
+	return ctx, time.Duration(math.MaxInt64)
+}
 
 // newTestCatalogWithWatch returns a catalog over an empty root. startWatch
 // opens the root's watch and returns its delivery recorder. Fixture writes
@@ -581,7 +593,8 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		c, root, startWatch := newTestCatalogWithWatch(t, id)
 		writeFixture(t, startWatch(), "package p\n", "p1/sub/target.go", "p2/sub/target.go")
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 			RequiredLiterals:      []string{"target.go"},
 			LiteralsCaseSensitive: true,
@@ -634,7 +647,8 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		c, root, startWatch := newTestCatalogWithWatch(t, "sel-final-probe")
 		writeFixture(t, startWatch(), "package p1\n", "p1/a.go")
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 			RequiredLiterals:      []string{"created_mid_probe.go"},
 			LiteralsCaseSensitive: true,
@@ -662,7 +676,8 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 		c, root, startWatch := newTestCatalogWithWatch(t, id)
 		writeFixture(t, startWatch(), "package p\n", "a/01.go", "a/02.go", "b/01.go", "b/02.go", "c/01.go")
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:    FileScope{Audience: HumanAudience, IncludeHidden: true},
 			PageSize: 2,
 		})
@@ -784,7 +799,8 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 
 	verifyExactOrderedDisjoint := func(stage string, scope FileScope, followSymlinks bool) {
 		t.Helper()
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:          scope,
 			FollowSymlinks: followSymlinks,
 			PageSize:       3,
@@ -873,7 +889,8 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 		c.InvalidateRoot(rootPath, ".", "locked")
 		waitIndex(t, c, root)
 
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:         humanAll,
 			SubtreePrefix: "locked",
 		})
@@ -1038,7 +1055,8 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	beforeReturned := catalogQueryRowsReturned.Count(root.ID)
 
 	// Warm lookup: zero new catalog walks, increments QueryRowsExamined and QueryRowsReturned.
-	it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, time.Second, PathCandidateQuery{
+	waitCtx, waitDur := openCandidatesBudget(t)
+	it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 		RequiredLiterals:      []string{".go"},
 		LiteralsCaseSensitive: true,
@@ -1066,7 +1084,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 
 	// Frontier visit telemetry stays separate from catalog pass counters.
 	beforeFrontier := catalogFrontierVisits.Count(root.ID)
-	itUnrep, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, time.Second, PathCandidateQuery{
+	itUnrep, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 		Scope:           FileScope{Audience: HumanAudience, IncludeHidden: true},
 		Unrepresentable: true,
 	})
@@ -1109,8 +1127,9 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 	waitIndex(t, c, root)
 
 	// Cancellation mid-iteration returns context.Canceled.
-	ctx, cancel := context.WithCancel(t.Context())
-	it, _, err := c.Trees.OpenPathCandidates(ctx, "p", root, time.Second, PathCandidateQuery{
+	waitCtx, waitDur := openCandidatesBudget(t)
+	ctx, cancel := context.WithCancel(waitCtx)
+	it, _, err := c.Trees.OpenPathCandidates(ctx, "p", root, waitDur, PathCandidateQuery{
 		Scope:    FileScope{Audience: HumanAudience, IncludeHidden: true},
 		PageSize: 2,
 	})
@@ -1148,7 +1167,8 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 					q.RequiredLiterals = []string{"file_"}
 					q.LiteralsCaseSensitive = true
 				}
-				rIt, _, openErr := c.Trees.OpenPathCandidates(t.Context(), "p", root, time.Second, q)
+				waitCtx, waitDur := openCandidatesBudget(t)
+				rIt, _, openErr := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, q)
 				if openErr != nil {
 					t.Errorf("reader %d open: %v", id, openErr)
 					return

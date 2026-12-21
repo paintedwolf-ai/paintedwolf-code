@@ -32,7 +32,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
 		r.debounce.mu.Lock()
-		r.debounce.delay = 5 * time.Second
+		r.debounce.delay = time.Hour
 		r.debounce.mu.Unlock()
 		fw := &stubBarrierWatcher{
 			events: make(chan fsnotify.Event, 32),
@@ -94,7 +94,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	// the instant w.flushStatus(ctx) acknowledges.
 	r.debounce.flush(ctx)
 	r.debounce.mu.Lock()
-	r.debounce.delay = 5 * time.Second
+	r.debounce.delay = time.Hour
 	r.debounce.mu.Unlock()
 
 	const burstCount = 20
@@ -173,7 +173,7 @@ func TestSettleStatusExpeditesStartingWatcherLoop(t *testing.T) {
 	r := newWatcherRegistry()
 	t.Cleanup(r.CloseAll)
 	r.debounce.mu.Lock()
-	r.debounce.delay = 5 * time.Second
+	r.debounce.delay = time.Hour
 	r.debounce.mu.Unlock()
 
 	r.Ensure(ctx, root)

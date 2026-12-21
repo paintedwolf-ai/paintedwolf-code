@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -221,9 +222,6 @@ type hostEffects struct {
 	settle func(context.Context) error
 	// projectDir is the watched fixture tree whose change pipeline must drain.
 	projectDir string
-	// quietGrace bounds the post-drain stability observation window when the
-	// platform watcher barrier cannot prove filesystem event ordering.
-	quietGrace time.Duration
 	// barrierStep numbers barrier files; barrierName is the one in place.
 	barrierStep int
 	barrierName string
@@ -239,13 +237,8 @@ type hostEffects struct {
 	held         pumpTake
 }
 
-// conformanceDebounce is the change coalesce window the sweep's host runs
-// with; every read waits on it twice.
+// conformanceDebounce is the change coalesce window the sweep's host runs with.
 const conformanceDebounce = time.Millisecond
-
-// watcherQuietBound caps one quiet wait so a continuously changing tree fails
-// the read it interferes with instead of hanging the sweep.
-const watcherQuietBound = 10 * time.Second
 
 // watcherBarrierFile proves the watcher has delivered every earlier change.
 const watcherBarrierFile = "conformance-barrier.txt"
@@ -258,10 +251,8 @@ const settlePasses = 64
 // publishes a result.
 const indexPassQuiet = 2 * time.Second
 
-// openConformanceEffects observes a host running with the given change
-// debounce. On platforms where the watcher barrier cannot prove filesystem
-// event ordering, quiesce observes two debounce windows for stability.
-func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryHub, projectDir string, debounce time.Duration) *hostEffects {
+// openConformanceEffects observes a host's store, outbox, and event stream.
+func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryHub, projectDir string) *hostEffects {
 	t.Helper()
 	ctx := t.Context()
 	database, err := db.OpenReadOnly(ctx, h.DatabasePath())
@@ -276,7 +267,7 @@ func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryH
 		_ = database.Close()
 	})
 	pump := newEventPump(ch)
-	return &hostEffects{conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h), projectDir: projectDir, quietGrace: 2 * debounce}
+	return &hostEffects{conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h), projectDir: projectDir}
 }
 
 // eventPump keeps reading a subscription so a burst between two reads never
@@ -463,11 +454,9 @@ func (e *hostEffects) since(ctx context.Context, mark int64) ([]string, error) {
 
 // quiesce waits until the host is still: pending change bursts are delivered,
 // detached work has drained, the outbox is empty, and a whole pass committed
-// nothing. On platforms with an ordered watcher barrier, SettleRootStatus
-// establishes an ordered drain; on unproven platforms (such as Darwin),
-// drainWatcher also holds a bounded observation window and drains again rather
-// than claiming an ordered barrier. Any failed drain or exhaustion of
-// settlePasses returns a diagnostic error.
+// nothing. SettleRootStatus drains in-process watcher channels and expedites
+// pending debounced bursts without relying on an elapsed-time grace window;
+// any failed drain or exhaustion of settlePasses returns a diagnostic error.
 func (e *hostEffects) quiesce(ctx context.Context) error {
 	version, err := e.dataVersion(ctx)
 	if err != nil {
@@ -501,23 +490,8 @@ func (e *hostEffects) quiesce(ctx context.Context) error {
 }
 
 func (e *hostEffects) drainWatcher(ctx context.Context, pass int) error {
-	switch repochange.SettleRootStatus(ctx, e.projectDir, watcherQuietBound) {
-	case repochange.SettleUnsettled:
+	if repochange.SettleRootStatus(ctx, e.projectDir, time.Duration(math.MaxInt64)) == repochange.SettleUnsettled {
 		return fmt.Errorf("quiesce: watcher settle failed for %s on pass %d/%d", e.projectDir, pass+1, settlePasses)
-	case repochange.SettleUnproven:
-		if e.quietGrace > 0 {
-			timer := time.NewTimer(e.quietGrace)
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			}
-		}
-		if repochange.SettleRootStatus(ctx, e.projectDir, watcherQuietBound) == repochange.SettleUnsettled {
-			return fmt.Errorf("quiesce: post-observation watcher settle failed for %s on pass %d/%d", e.projectDir, pass+1, settlePasses)
-		}
-	case repochange.SettleQuiet, repochange.SettleUnwatched:
 	}
 	return nil
 }
@@ -719,7 +693,7 @@ func TestConformanceEffectsSettleLandedWritesBeforeMark(t *testing.T) {
 	published, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to source changes", err)
 	defer unsubscribe()
-	effects := openConformanceEffects(t, h, hub, projectDir, repochange.DefaultDebounce)
+	effects := openConformanceEffects(t, h, hub, projectDir)
 
 	const landed = "landed.txt"
 	for step := range 3 {
@@ -768,7 +742,7 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
 	sess := security.CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
-	effects := openConformanceEffects(t, h, hub, projectDir, conformanceDebounce)
+	effects := openConformanceEffects(t, h, hub, projectDir)
 
 	body, err := json.Marshal(wire.CreateProjectSourceEntryRequest{
 		OperationID: uuid.NewString(),

@@ -151,7 +151,7 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 			}
 
 			// Hold debounce so edits are not delivered while testing unproven fallback.
-			restoreDebounce := repochange.UseDebounce(t.Context(), 10*time.Second)
+			restoreDebounce := repochange.UseDebounce(t.Context(), time.Hour)
 			t.Cleanup(restoreDebounce)
 
 			surveys := surveyCount(t, store)
