@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,10 +76,7 @@ func (b *barrier) Release() {
 
 func testOverlayDigest(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatalf("unable to resolve test overlay file path")
-	}
+	file := testpath.CallerFile()
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatalf("read test overlay %s: %v", file, err)
