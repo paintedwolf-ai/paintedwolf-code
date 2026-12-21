@@ -249,39 +249,13 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
 
-	// Production boundary record-relation authority: allowed, withheld relation,
-	// withheld kind, and withheld prerequisite while sqlite3 remains offered.
-	recordProfiles := []sandbox.ToolProfile{
-		{ID: "records_full", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
-		{ID: "records_no_messages", Tools: map[string]bool{"command": true}, DenyTools: []string{"record:messages"}, CommandEffects: readOnly},
-		{ID: "records_no_session_kind", Tools: map[string]bool{"command": true}, DenyTools: []string{"record_kind:session"}, CommandEffects: readOnly},
-		{ID: "records_no_obs_prereq", Tools: map[string]bool{"command": true}, DenyTools: []string{"record:observations"}, CommandEffects: readOnly},
-	}
-	recBoundary := sandbox.NewBoundary(sandbox.Config{}, recordProfiles)
-	recExec := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(recBoundary), nil), tools.NewDefaultRegistry(), "records_full")
-	reachFor := func(profile string) toolreach.Request {
-		table, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: profile})
-		testutil.FailErr(t, "ProgramTable "+profile, err)
-		return toolreach.Offered([]string{"command"}).WithProgramTable(table)
-	}
-	fullReach := reachFor("records_full")
-	if !fullReach.ProgramMode("sqlite3", "query") || !fullReach.RecordRelation("messages", false) || !fullReach.RecordRelation("observation_lines", false) {
-		t.Fatal("records_full must allow messages and observation_lines via real boundary")
-	}
-	if fullReach.RecordRelation("scan_findings", false) || !fullReach.RecordRelation("scan_findings", true) {
-		t.Fatal("records_full must require a visible root for scan_findings")
-	}
-	noMsg := reachFor("records_no_messages")
-	if !noMsg.ProgramMode("sqlite3", "query") || noMsg.RecordRelation("messages", true) {
-		t.Fatal("records_no_messages must keep sqlite3 offered while denying messages")
-	}
-	noKind := reachFor("records_no_session_kind")
-	if !noKind.ProgramMode("sqlite3", "query") || noKind.RecordRelation("messages", true) {
-		t.Fatal("records_no_session_kind must deny session-kind messages while sqlite3 is offered")
-	}
-	noPrereq := reachFor("records_no_obs_prereq")
-	if !noPrereq.ProgramMode("sqlite3", "query") || noPrereq.RecordRelation("observation_lines", true) {
-		t.Fatal("records_no_obs_prereq must deny observation_lines when prerequisite observations is denied")
+	// Without a composed records-reach authority on the policy boundary,
+	// ProgramTable fails closed on RecordRelation even while sqlite3 is offered.
+	table, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
+	testutil.FailErr(t, "ProgramTable explore_readonly", err)
+	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table)
+	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
+		t.Fatal("unbound records authority must fail closed even when sqlite3 query is offered")
 	}
 }
 

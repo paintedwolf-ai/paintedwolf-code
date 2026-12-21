@@ -15,7 +15,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -74,9 +73,9 @@ type Programs func(name string) bool
 // ProgramModes reports whether a request's profile and surface admit a catalog command mode.
 type ProgramModes func(name, mode string) bool
 
-// RecordRelations reports whether a request's reader authority admits reading
-// the named declared record relation.
-type RecordRelations func(name string) bool
+// RecordRelations reports whether the invocation's bound records authority
+// admits reading relation against rootID (empty for session-scoped records).
+type RecordRelations func(relation, rootID string) bool
 
 // Freeze captures the tool names offered on a request and its availability plan.
 func Freeze(offered []string, plan toolsurface.Plan) Request {
@@ -167,41 +166,23 @@ func (r Request) Program(name string) bool {
 	return r.Status(ProgramTool) != Absent && r.programs != nil && r.programs(name)
 }
 
-// RecordRelation reports whether the reader can execute a direct read-only
-// sqlite3 query for the named declared record relation, including every
-// required prerequisite relation, visible-root requirement, and bound profile
-// relation authority. Missing relation authority fails closed.
-func (r Request) RecordRelation(name string, hasVisibleRoot bool) bool {
+// RecordRelation reports whether the reader's bound records authority permits
+// a direct read-only sqlite3 query for relation on rootID, and verifies that
+// the same specific rootID (when non-empty) is still present in visibleRoots.
+// Missing records authority fails closed.
+func (r Request) RecordRelation(relation, rootID string, visibleRoots map[string]bool) bool {
 	if !r.ProgramMode("sqlite3", "query") || r.recordRelations == nil {
 		return false
 	}
-	return r.recordRelationAccessible(strings.TrimSpace(name), hasVisibleRoot, map[string]bool{})
-}
-
-func (r Request) recordRelationAccessible(name string, hasVisibleRoot bool, visited map[string]bool) bool {
-	if name == "" {
+	relation = strings.TrimSpace(relation)
+	if relation == "" {
 		return false
 	}
-	if visited[name] {
-		return true
-	}
-	visited[name] = true
-	rel, ok := recordrelations.Lookup(name)
-	if !ok {
+	rootID = strings.TrimSpace(rootID)
+	if rootID != "" && !visibleRoots[rootID] {
 		return false
 	}
-	if (rel.Database == recordrelations.RootDatabase || rel.Kind == recordrelations.RootKind) && !hasVisibleRoot {
-		return false
-	}
-	if !r.recordRelations(string(rel.Name)) {
-		return false
-	}
-	for _, req := range rel.Requires {
-		if !r.recordRelationAccessible(string(req.From.Relation), hasVisibleRoot, visited) {
-			return false
-		}
-	}
-	return true
+	return r.recordRelations(relation, rootID)
 }
 
 // Known reports whether this value describes an actual request.

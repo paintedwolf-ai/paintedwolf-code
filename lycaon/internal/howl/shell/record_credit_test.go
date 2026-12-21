@@ -420,8 +420,8 @@ func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
 	if q := DirectRecordQuery(msgRel); !strings.Contains(q, `"$db/records.db"`) {
 		t.Fatalf("DirectRecordQuery(messages) = %q, want $db/records.db", q)
 	}
-	if q := DirectRecordQueryForDatabase(msgRel, "$db/root.db"); q != "" {
-		t.Fatalf("RecordsDatabase relation must not target root.db, got %q", q)
+	if q := DirectRecordQueryForDatabase(msgRel, recordrelations.RootDatabase, "$db/root.db"); q != "" {
+		t.Fatalf("RecordsDatabase relation must not target RootDatabase, got %q", q)
 	}
 
 	rootRel := recordrelations.Relation{
@@ -433,10 +433,10 @@ func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
 	if q := DirectRecordQuery(rootRel); q != "" {
 		t.Fatalf("RootDatabase relation must not default to records.db, got %q", q)
 	}
-	if q := DirectRecordQueryForDatabase(rootRel, "$db/records.db"); q != "" {
-		t.Fatalf("RootDatabase relation must not target records.db, got %q", q)
+	if q := DirectRecordQueryForDatabase(rootRel, recordrelations.RecordsDatabase, "$db/records.db"); q != "" {
+		t.Fatalf("RootDatabase relation must not target RecordsDatabase, got %q", q)
 	}
-	if q := DirectRecordQueryForDatabase(rootRel, "$db/root.db"); !strings.Contains(q, `"$db/root.db"`) {
-		t.Fatalf("DirectRecordQueryForDatabase(rootRel, $db/root.db) = %q, want $db/root.db", q)
+	if q := DirectRecordQueryForDatabase(rootRel, recordrelations.RootDatabase, "$db/alpha.db"); !strings.Contains(q, `"$db/alpha.db"`) {
+		t.Fatalf("DirectRecordQueryForDatabase(rootRel, RootDatabase, $db/alpha.db) = %q, want $db/alpha.db", q)
 	}
 }

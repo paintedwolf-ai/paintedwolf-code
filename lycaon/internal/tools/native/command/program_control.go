@@ -198,6 +198,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	ctx, releasePins := tools.WithDraftPins(ctx)
 	defer releasePins()
 	tracker := d.run.beginOpTracker()
+	tracker.stageKind = classifyPipeStageOperation(stageOperationName(request))
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
 	ctx = evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) { d.run.observeContentFlow(ctx, tracker, flow) })

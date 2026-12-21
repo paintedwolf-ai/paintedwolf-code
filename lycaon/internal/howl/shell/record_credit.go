@@ -198,33 +198,20 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, recordsSchema
 // DirectRecordQuery returns an executable read-only sqlite3 query that projects
 // the relation's unmodified identity and content columns against the records
 // database, or "" if the relation requires table-valued function arguments or
-// lives in a root database that needs an explicit database operand.
+// lives in a root database that needs an explicit typed database operand.
 func DirectRecordQuery(rel recordrelations.Relation) string {
 	if rel.Database != recordrelations.RecordsDatabase {
 		return ""
 	}
-	return DirectRecordQueryForDatabase(rel, "$db/records.db")
+	return DirectRecordQueryForDatabase(rel, recordrelations.RecordsDatabase, "$db/records.db")
 }
 
 // DirectRecordQueryForDatabase returns an executable read-only sqlite3 query
-// targeting dbOperand for rel, or "" if rel cannot be addressed by dbOperand
-// (for example a RootDatabase relation with no root operand, or a relation
-// requiring table-valued function arguments).
-func DirectRecordQueryForDatabase(rel recordrelations.Relation, dbOperand string) string {
+// targeting dbOperand for rel when dbKind matches rel.Database, or "" if rel
+// cannot be addressed by that database or requires table-valued function arguments.
+func DirectRecordQueryForDatabase(rel recordrelations.Relation, dbKind recordrelations.Database, dbOperand string) string {
 	dbOperand = strings.TrimSpace(dbOperand)
-	if rel.Name == "" || dbOperand == "" || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
-		return ""
-	}
-	switch rel.Database {
-	case recordrelations.RecordsDatabase:
-		if !strings.HasSuffix(dbOperand, "/records.db") && dbOperand != "records.db" {
-			return ""
-		}
-	case recordrelations.RootDatabase:
-		if strings.HasSuffix(dbOperand, "/records.db") || dbOperand == "records.db" {
-			return ""
-		}
-	default:
+	if rel.Name == "" || dbOperand == "" || rel.Database != dbKind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
 		return ""
 	}
 	cols := make([]string, 0, len(rel.Evidence.Identity)+len(rel.Evidence.Content))

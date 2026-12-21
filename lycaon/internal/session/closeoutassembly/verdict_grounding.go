@@ -35,7 +35,7 @@ func (m *Service) EvaluateVerdictGrounding(
 		return guidance.VerdictGroundingEval{}, err
 	}
 	currentTurn := verdictUserTurn(sess, history)
-	hasVisibleRoot := roots.HasVisibleRoot()
+	visibleRoots := roots.VisibleRootIDs()
 	ev, err := guidance.UnionCloseoutEvidence(ctx, m.evidence, sessionID, history)
 	if err != nil {
 		return guidance.VerdictGroundingEval{}, err
@@ -46,7 +46,7 @@ func (m *Service) EvaluateVerdictGrounding(
 	}
 	eval := guidance.EvaluateVerdictGrounding(roots, ev, cited, citedURLs, reviewers)
 	if eval.Code != guidance.VerdictCitationsRequiredCode && eval.Code != guidance.VerdictReviewerUncitedCode {
-		attachVerdictUncredited(ctx, sessionID, currentTurn, hasVisibleRoot, &eval)
+		attachVerdictUncredited(ctx, sessionID, currentTurn, visibleRoots, &eval)
 		return eval, nil
 	}
 	forcingCode := eval.Code
@@ -66,7 +66,7 @@ func (m *Service) EvaluateVerdictGrounding(
 			return bound, nil
 		}
 		if bound.Code != guidance.VerdictCitationsRequiredCode && bound.Code != guidance.VerdictReviewerUncitedCode {
-			attachVerdictUncredited(ctx, sessionID, currentTurn, hasVisibleRoot, &bound)
+			attachVerdictUncredited(ctx, sessionID, currentTurn, visibleRoots, &bound)
 			return bound, nil
 		}
 		eval = bound
@@ -84,7 +84,7 @@ func (m *Service) EvaluateVerdictGrounding(
 	}
 	bound := guidance.EvaluateVerdictGrounding(roots, ev, boundEvidence, boundURLs, reviewers)
 	if bound.Code != "" || bound.Grounding == nil {
-		attachVerdictUncredited(ctx, sessionID, currentTurn, hasVisibleRoot, &bound)
+		attachVerdictUncredited(ctx, sessionID, currentTurn, visibleRoots, &bound)
 		return bound, nil
 	}
 	bound.Grounding.HostAssembled = true
@@ -100,13 +100,13 @@ func verdictUserTurn(sess *api.Session, history []api.Message) int {
 	return api.UserTurnOrdinal(history)
 }
 
-func attachVerdictUncredited(ctx context.Context, sessionID string, currentTurn int, hasVisibleRoot bool, eval *guidance.VerdictGroundingEval) {
+func attachVerdictUncredited(ctx context.Context, sessionID string, currentTurn int, visibleRoots map[string]bool, eval *guidance.VerdictGroundingEval) {
 	if eval == nil || eval.Code != guidance.VerdictCitationUngroundedCode {
 		return
 	}
 	reach := toolreach.FromContext(ctx)
-	if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, eval.UngroundedSample, func(relation string) bool {
-		return reach.RecordRelation(relation, hasVisibleRoot)
+	if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, eval.UngroundedSample, func(relation, rootID string) bool {
+		return reach.RecordRelation(relation, rootID, visibleRoots)
 	}); ok {
 		eval.UncreditedReason = resolved.Reason
 		eval.UncreditedQuery = resolved.DirectQuery

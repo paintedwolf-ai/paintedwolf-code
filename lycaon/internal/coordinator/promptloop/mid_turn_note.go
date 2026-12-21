@@ -69,7 +69,7 @@ func (l *toolBatch) publishMidTurnText(
 				reach = st.requestReach()
 			}
 			roots := l.Context.citationRoots(ctx, sess)
-			audit.Data = attachUncreditedCitationFacts(sessionID, currentUserTurn(sess, history), audit.Offenders, reach, roots.HasVisibleRoot(), audit.Data)
+			audit.Data = attachUncreditedCitationFacts(sessionID, currentUserTurn(sess, history), audit.Offenders, reach, roots.VisibleRootIDs(), audit.Data)
 		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}

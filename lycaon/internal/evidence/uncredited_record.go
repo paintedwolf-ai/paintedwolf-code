@@ -13,6 +13,7 @@ type UncreditedRecordEntry struct {
 	Reason        string
 	RecordID      string
 	DirectQuery   string
+	RootID        string
 	ProgramID     string
 	CommandHandle string
 	Turn          int
@@ -134,7 +135,7 @@ func ClearUncreditedRecords(sessionID string) {
 // supported exact record identity ("record:<relation>/<identity>") or a bound
 // command receipt handle ("command#<n>") from the same turn, and omits the
 // reason when no link exists or when multiple distinct entries match.
-func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHandles []string, allowDirectQuery func(relation string) bool) (ResolvedUncreditedCitation, bool) {
+func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHandles []string, allowDirectQuery func(relation, rootID string) bool) (ResolvedUncreditedCitation, bool) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || len(ungroundedHandles) == 0 {
 		return ResolvedUncreditedCitation{}, false
@@ -195,7 +196,7 @@ func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHand
 
 	only := matched[0]
 	query := ""
-	if only.DirectQuery != "" && allowDirectQuery != nil && allowDirectQuery(only.Relation) {
+	if only.DirectQuery != "" && allowDirectQuery != nil && allowDirectQuery(only.Relation, only.RootID) {
 		query = only.DirectQuery
 	}
 	return ResolvedUncreditedCitation{

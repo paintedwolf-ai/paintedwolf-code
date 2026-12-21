@@ -207,8 +207,10 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 					Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						sink, pipe := tools.RecordSinkFromContext(ctx)
 						out := &databaseOutput{
-							sink:        streams.Output,
-							onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin, sink, pipe, "$db/records.db") },
+							sink: streams.Output,
+							onRecordPin: func(pin toolcontract.SourcePin) {
+								recordEmittedPin(tc.Effects.Out, pin, sink, pipe, recordrelations.RecordsDatabase, "$db/records.db", "")
+							},
 						}
 						res, err := shell.Run(ctx, shell.Invocation{
 							Args:        args,
@@ -336,10 +338,10 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 		t.Fatalf("partial multiline row unexpectedly earned credit: %+v", cutDel)
 	}
 	evidence.BindUncreditedCommandHandle(f.Session, cutOut.ProgramID, "command#1")
-	if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string) bool { return true }); !ok || res.Reason != "cut" {
+	if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true }); !ok || res.Reason != "cut" {
 		t.Fatalf("partial multiline cut provenance = %+v ok=%v, want cut", res, ok)
 	}
-	if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string) bool { return true }); !ok || res.Reason != "cut" {
+	if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true }); !ok || res.Reason != "cut" {
 		t.Fatalf("partial multiline exact pin provenance = %+v ok=%v, want cut", res, ok)
 	}
 
@@ -450,20 +452,20 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 			if stage.wantUncredited != "" {
 				// Kind-only recall#99 and unrelated command#999999 must never match.
 				for _, unsupported := range []string{"recall#99", "command#999999"} {
-					if bad, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{unsupported}, func(string) bool { return true }); ok {
+					if bad, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{unsupported}, func(string, string) bool { return true }); ok {
 						t.Fatalf("unsupported handle %q unexpectedly matched %+v", unsupported, bad)
 					}
 				}
 				// Exact record pin matches each uncredited row.
 				for _, pin := range stage.wantUncreditedPins {
-					res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{pin}, func(string) bool { return true })
+					res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{pin}, func(string, string) bool { return true })
 					if !ok || res.Reason != stage.wantUncredited {
 						t.Fatalf("exact pin %s provenance=%+v ok=%v want %s", pin, res, ok, stage.wantUncredited)
 					}
 				}
 				// Bound command#1 resolves only when a single uncredited row remains;
 				// separate uncredited rows even with the same reason are ambiguous.
-				cmdRes, cmdOK := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string) bool { return true })
+				cmdRes, cmdOK := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true })
 				if stage.wantCommandAmbig {
 					if cmdOK {
 						t.Fatalf("command#1 should be ambiguous across multiple rows, got %+v", cmdRes)
@@ -494,24 +496,31 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	recBoundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{
-		{ID: "records_allowed", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
-		{ID: "records_withheld", Tools: map[string]bool{"command": true}, DenyTools: []string{"record:messages"}, CommandEffects: readOnly},
+		{ID: "records_profile", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
 	})
 	recExec := toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(recBoundary), nil),
 		tools.NewDefaultRegistry(),
-		"records_allowed",
+		"records_profile",
 	)
-	allowedTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_allowed"})
-	testutil.FailErr(t, "ProgramTable records_allowed", err)
-	withheldTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_withheld"})
-	testutil.FailErr(t, "ProgramTable records_withheld", err)
+	realUnboundTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_profile"})
+	testutil.FailErr(t, "ProgramTable records_profile", err)
 
-	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(allowedTable)
-	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(withheldTable)
-	unboundTable := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	unboundReach := toolreach.Offered([]string{"command"}).WithProgramTable(unboundTable)
+	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
+		realUnboundTable.WithRecordRelations(func(string, string) bool { return true }),
+	)
+	// Actual kind denial (RecordsReach denies SessionKind while sqlite3 remains offered).
+	kindDeniedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
+		realUnboundTable.WithRecordRelations(func(rel, _ string) bool {
+			meta, ok := recordrelations.Lookup(rel)
+			return ok && meta.Kind != recordrelations.SessionKind
+		}),
+	)
+	// Real Metadata.ProgramTable with no records authority bound fails closed.
+	unboundReach := toolreach.Offered([]string{"command"}).WithProgramTable(realUnboundTable)
 	unauthorizedReach := toolreach.Offered([]string{"read_file"})
+	bothRoots := map[string]bool{"root-a": true, "root-b": true}
+	onlyRootB := map[string]bool{"root-b": true}
 
 	cases := []struct {
 		name       string
@@ -534,32 +543,32 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
 
 			// Authorized recipient receives structured reason + executable direct query.
-			auth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel string) bool {
-				return authorizedReach.RecordRelation(rel, true)
+			auth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
+				return authorizedReach.RecordRelation(rel, rootID, bothRoots)
 			})
 			if !ok || auth.Reason != tc.wantReason || auth.Relation != "messages" || auth.DirectQuery == "" {
 				t.Fatalf("authorized resolution=%+v ok=%v want reason=%s with DirectQuery", auth, ok, tc.wantReason)
 			}
 
-			// Narrowed reader (sqlite3 still offered, messages withheld by real boundary) omits direct query.
-			narrowed, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel string) bool {
-				return narrowedReach.RecordRelation(rel, true)
+			// Kind denial (sqlite3 still offered, SessionKind denied) omits direct query.
+			kindDenied, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
+				return kindDeniedReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || narrowed.Reason != tc.wantReason || narrowed.DirectQuery != "" {
-				t.Fatalf("narrowed resolution=%+v ok=%v want empty DirectQuery", narrowed, ok)
+			if !ok || kindDenied.Reason != tc.wantReason || kindDenied.DirectQuery != "" {
+				t.Fatalf("kind-denied resolution=%+v ok=%v want empty DirectQuery", kindDenied, ok)
 			}
 
-			// Unavailable record authority (sqlite3 still offered, no bound relation authorizer) fails closed.
-			unbound, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel string) bool {
-				return unboundReach.RecordRelation(rel, true)
+			// Unavailable record authority (real Metadata.ProgramTable, sqlite3 still offered) fails closed.
+			unbound, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
+				return unboundReach.RecordRelation(rel, rootID, bothRoots)
 			})
 			if !ok || unbound.Reason != tc.wantReason || unbound.DirectQuery != "" {
 				t.Fatalf("unbound resolution=%+v ok=%v want empty DirectQuery", unbound, ok)
 			}
 
 			// Unauthorized recipient omits the direct query.
-			unauth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel string) bool {
-				return unauthorizedReach.RecordRelation(rel, true)
+			unauth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
+				return unauthorizedReach.RecordRelation(rel, rootID, bothRoots)
 			})
 			if !ok || unauth.Reason != tc.wantReason || unauth.DirectQuery != "" {
 				t.Fatalf("unauthorized resolution=%+v ok=%v want empty DirectQuery", unauth, ok)
@@ -567,7 +576,7 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 
 			// Unrelated command, kind-only handle, file citation, or different kind omits the reason.
 			for _, bad := range []string{"command#999999", "recall#1", "read#9", "scan#3"} {
-				if unrelated, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{bad}, func(string) bool { return true }); ok {
+				if unrelated, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{bad}, func(string, string) bool { return true }); ok {
 					t.Fatalf("unrelated %q blamed %+v", bad, unrelated)
 				}
 			}
@@ -578,11 +587,43 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			if len(recovered) != 1 || recovered[0].Kind != "recall" {
 				t.Fatalf("executing DirectQuery %q delivered %+v, want 1 recall", auth.DirectQuery, recovered)
 			}
-			if after, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string) bool { return true }); ok {
+			if after, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true }); ok {
 				t.Fatalf("successful recovery did not clear uncredited entry: %+v", after)
 			}
 		})
 	}
+
+	// Losing the specific root ("root-a") while retaining another ("root-b") removes
+	// the recovery proposal for a root-bound relation.
+	t.Run("losing specific root removes recovery while another root remains", func(t *testing.T) {
+		evidence.ClearUncreditedRecords(f.Session)
+		scanRel, ok := recordrelations.Lookup("scan_findings")
+		if !ok {
+			t.Fatal("scan_findings missing from catalog")
+		}
+		evidence.RecordUncreditedRecord(f.Session, evidence.UncreditedRecordEntry{
+			Relation:     "scan_findings",
+			EvidenceKind: "scan",
+			Reason:       "aggregated",
+			DirectQuery:  shell.DirectRecordQueryForDatabase(scanRel, recordrelations.RootDatabase, "$db/root.db"),
+			RootID:       "root-a",
+			ProgramID:    "prog-root-a",
+			Turn:         0,
+		})
+		evidence.BindUncreditedCommandHandle(f.Session, "prog-root-a", "command#7")
+		kept, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#7"}, func(rel, rootID string) bool {
+			return authorizedReach.RecordRelation(rel, rootID, bothRoots)
+		})
+		if !ok || kept.DirectQuery == "" {
+			t.Fatalf("with root-a visible: %+v ok=%v want DirectQuery", kept, ok)
+		}
+		lost, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#7"}, func(rel, rootID string) bool {
+			return authorizedReach.RecordRelation(rel, rootID, onlyRootB)
+		})
+		if !ok || lost.Reason != "aggregated" || lost.DirectQuery != "" {
+			t.Fatalf("after losing root-a while keeping root-b: %+v ok=%v want empty DirectQuery", lost, ok)
+		}
+	})
 }
 
 func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
@@ -615,16 +656,16 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		}
 		evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
 
-		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string) bool { return true })
+		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true })
 		if !ok || m1.Reason != "cut" {
 			t.Fatalf("redirected m1 = %+v ok=%v, want cut", m1, ok)
 		}
-		m2, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/M2"}, func(string) bool { return true })
+		m2, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/M2"}, func(string, string) bool { return true })
 		if !ok || m2.Reason != "transformed" {
 			t.Fatalf("reshaped M2 = %+v ok=%v, want transformed", m2, ok)
 		}
 		// Mixed outcomes on command#1 must omit attribution as ambiguous.
-		if ambig, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string) bool { return true }); ok {
+		if ambig, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true }); ok {
 			t.Fatalf("command#1 with mixed outcomes should omit attribution, got %+v", ambig)
 		}
 	})
@@ -636,7 +677,7 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		if len(del) != 0 {
 			t.Fatalf("redirected command unexpectedly delivered %+v", del)
 		}
-		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string) bool { return true })
+		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true })
 		if !ok || m1.Reason != "cut" {
 			t.Fatalf("redirected m1 with sibling echo = %+v ok=%v, want cut", m1, ok)
 		}
@@ -649,7 +690,7 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		if len(del) != 0 {
 			t.Fatalf("filtered-empty command unexpectedly delivered %+v", del)
 		}
-		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string) bool { return true })
+		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true })
 		if !ok || m1.Reason != "cut" {
 			t.Fatalf("non-matching grep m1 = %+v ok=%v, want cut", m1, ok)
 		}
@@ -662,8 +703,22 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		if len(del) != 0 {
 			t.Fatalf("constant-emitting command unexpectedly delivered %+v", del)
 		}
-		if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string) bool { return true }); ok {
+		if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true }); ok {
 			t.Fatalf("constant-emitting consumer must omit unproven reason, got %+v", res)
+		}
+	})
+
+	t.Run("input-consuming stage emitting unrelated constant omits unproven reason across multiple records", func(t *testing.T) {
+		evidence.ClearUncreditedRecords(f.Session)
+		script := `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages" | awk 'END { print "constant" }'`
+		_, del := runRecordsCommand(t, f, script)
+		if len(del) != 0 {
+			t.Fatalf("awk constant-emitting command unexpectedly delivered %+v", del)
+		}
+		for _, pin := range []string{"record:messages/m1", "record:messages/M2"} {
+			if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{pin}, func(string, string) bool { return true }); ok {
+				t.Fatalf("awk consuming input and printing constant must omit unproven reason for %s, got %+v", pin, res)
+			}
 		}
 	})
 
@@ -674,7 +729,7 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		if len(del) != 1 || del[0].SourceDelivery == nil || del[0].SourceDelivery.Source.SourceID != "record:messages/m1" {
 			t.Fatalf("sed pass-through row deliveries = %+v, want only record:messages/m1", del)
 		}
-		if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/M2"}, func(string) bool { return true }); ok {
+		if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/M2"}, func(string, string) bool { return true }); ok {
 			t.Fatalf("mixed pass-through/transform stage must not misclassify M2 as cut, got %+v", res)
 		}
 	})
@@ -727,7 +782,7 @@ func TestScalarVsAggregateMinMaxRecordCredit(t *testing.T) {
 				t.Fatalf("%s unexpectedly delivered %+v", tc.name, del)
 			}
 			evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
-			res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string) bool { return true })
+			res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true })
 			if !ok || res.Reason != "aggregated" {
 				t.Fatalf("%s uncredited provenance = %+v ok=%v, want aggregated", tc.name, res, ok)
 			}

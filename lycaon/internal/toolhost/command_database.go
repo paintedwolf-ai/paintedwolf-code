@@ -32,7 +32,7 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
-func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, dbOperand string) {
+func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, dbKind recordrelations.Database, dbOperand, rootID string) {
 	relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
 	if !ok {
 		return
@@ -41,16 +41,14 @@ func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, 
 	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
 		return
 	}
-	directQuery := shell.DirectRecordQueryForDatabase(rel, dbOperand)
-	if directQuery == "" && dbOperand == "" {
-		directQuery = shell.DirectRecordQuery(rel)
-	}
+	directQuery := shell.DirectRecordQueryForDatabase(rel, dbKind, dbOperand)
 	out.AddEmittedRecordPin(tools.EmittedRecordPin{
 		SourceID:     pin.SourceID,
 		Relation:     relName,
 		EvidenceKind: string(rel.Evidence.Kind),
 		RecordID:     id,
 		DirectQuery:  directQuery,
+		RootID:       rootID,
 		Sink:         sink,
 		Pipe:         pipe,
 	})
@@ -147,10 +145,17 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				sink, pipe := tools.RecordSinkFromContext(ctx)
+				dbKind := recordrelations.RootDatabase
+				if entry.Records() {
+					dbKind = recordrelations.RecordsDatabase
+				}
 				dbOperand, _, _ := frame.Operand(entry.RootID(), entry.Label)
+				rootID := entry.RootID()
 				output := &databaseOutput{
-					sink:        streams.Output,
-					onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin, sink, pipe, dbOperand) },
+					sink: streams.Output,
+					onRecordPin: func(pin toolcontract.SourcePin) {
+						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, dbKind, dbOperand, rootID)
+					},
 				}
 				identity := tc.Identity
 				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}
@@ -182,6 +187,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						EvidenceKind: u.EvidenceKind,
 						Reason:       u.Reason,
 						DirectQuery:  u.DirectQuery,
+						RootID:       rootID,
 					})
 				}
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
