@@ -18,7 +18,6 @@ const isTauriRuntime = vi.fn(() => true);
 
 vi.mock("../../platform/runtime.ts", () => ({
   tauriPlatform: () => "macos" as const,
-  detectedPlatform: () => "macos" as const,
   tauriDragRegionProps: () => ({}),
   isTauriRuntime: () => isTauriRuntime(),
 }));
