@@ -13,28 +13,22 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-function platformFromNavigator(): TauriPlatform | null {
-  if (typeof navigator === "undefined") return null;
-  const ua = navigator.userAgent.toLowerCase();
-  const plat = navigator.platform.toLowerCase();
-  if (plat.includes("mac") || ua.includes("mac os")) return TAURI_PLATFORM.MACOS;
-  if (plat.includes("linux") || ua.includes("linux")) return TAURI_PLATFORM.LINUX;
-  if (plat.includes("win") || ua.includes("windows")) return TAURI_PLATFORM.WINDOWS;
-  return null;
-}
-
-/** Desktop target platform, or null outside the desktop runtime. */
+/**
+ * Declared desktop target platform from the Tauri build environment, or null
+ * when the host platform is undeclared or unrecognized.
+ */
 export function tauriPlatform(): TauriPlatform | null {
   const platform = import.meta.env.TAURI_ENV_PLATFORM;
   const configured = TAURI_PLATFORMS.find((value) => value === platform);
-  if (configured) return configured;
-  if (isTauriRuntime()) return platformFromNavigator();
-  return null;
+  return configured ?? null;
 }
 
-/** Platform detected from runtime metadata or browser identity. */
+/**
+ * Declared platform from host/build metadata, or null when unknown.
+ * Never guesses platform identity from `navigator` substrings.
+ */
 export function detectedPlatform(): TauriPlatform | null {
-  return tauriPlatform() ?? platformFromNavigator();
+  return tauriPlatform();
 }
 
 /** True when the target uses custom window chrome. */

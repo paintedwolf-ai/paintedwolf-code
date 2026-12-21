@@ -28,7 +28,7 @@ type InvocationFacts struct {
 	HTTPRequestWebPage              bool
 	HTTPRequestLoopbackOtherSession bool
 	PythonOutsideAttempts           int64
-	PythonOutsideReadRoute          string
+	PythonOutsideReadRoute          PythonOutsideReadRoute
 	compiledClasses                 toolcontract.InvocationClasses
 	compiledClassesTool             string
 	compiledClassesSet              bool

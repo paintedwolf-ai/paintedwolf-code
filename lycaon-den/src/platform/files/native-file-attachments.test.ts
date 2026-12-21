@@ -15,40 +15,34 @@ import {
 describe("native-file-attachments", () => {
   const win = window as unknown as Record<string, unknown>;
   const originalTauri = win.__TAURI_INTERNALS__;
-  const originalPlatform = Object.getOwnPropertyDescriptor(Navigator.prototype, "platform");
 
   afterEach(() => {
     invokeMock.mockReset();
+    vi.unstubAllEnvs();
     if (originalTauri === undefined) {
       delete win.__TAURI_INTERNALS__;
     } else {
       win.__TAURI_INTERNALS__ = originalTauri;
     }
-    if (originalPlatform) {
-      Object.defineProperty(Navigator.prototype, "platform", originalPlatform);
-    }
   });
 
-  function setLinuxTauri(enabled: boolean, platform = "Linux x86_64") {
+  function setLinuxTauri(enabled: boolean, platform: "linux" | "macos" = "linux") {
     if (enabled) {
       win.__TAURI_INTERNALS__ = {};
     } else {
       delete win.__TAURI_INTERNALS__;
     }
-    Object.defineProperty(Navigator.prototype, "platform", {
-      configurable: true,
-      get: () => platform,
-    });
+    vi.stubEnv("TAURI_ENV_PLATFORM", platform);
   }
 
   it("enables native portal attachment picker only on Linux Tauri", () => {
-    setLinuxTauri(false, "Linux x86_64");
+    setLinuxTauri(false, "linux");
     expect(shouldUseNativeFileAttachmentPicker()).toBe(false);
 
-    setLinuxTauri(true, "MacIntel");
+    setLinuxTauri(true, "macos");
     expect(shouldUseNativeFileAttachmentPicker()).toBe(false);
 
-    setLinuxTauri(true, "Linux x86_64");
+    setLinuxTauri(true, "linux");
     expect(shouldUseNativeFileAttachmentPicker()).toBe(true);
   });
 
