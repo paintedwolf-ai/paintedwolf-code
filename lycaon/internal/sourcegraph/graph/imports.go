@@ -2,18 +2,19 @@ package graph
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
 type imported struct {
-	node         int
-	invalid      bool
-	module, name string
-	origins      []binding
+	node, nameNode int
+	invalid        bool
+	module, name   string
+	origins        []binding
 }
 
 func (d *document) loadImport(i int) {
-	if d.languageImport(i) {
+	if loadLanguageImport(d, i) {
 		return
 	}
 	switch d.unit.nodes[i].Kind {
@@ -51,24 +52,10 @@ func (d *document) loadImport(i int) {
 		}
 		d.bind(i, strings.ReplaceAll(m, "/", "."), "", alias)
 	case "use_declaration":
-		j := d.unit.field(i, "argument")
-		if j < 0 {
-			d.gap(i, "imports", "unsupported_import")
+		if !has("rust cairo", d.unit.file.Lang) {
 			return
 		}
-		name, alias := d.importName(j)
-		if d.unit.nodes[j].Kind == "scoped_identifier" {
-			name = d.unit.name(j)
-			alias = name
-		}
-		if k := strings.LastIndex(name, "::"); k >= 0 {
-			if alias == name {
-				alias = name[k+2:]
-			}
-			d.bind(i, strings.ReplaceAll(name[:k], "::", "."), name[k+2:], alias)
-		} else {
-			d.gap(i, "imports", "unsupported_import")
-		}
+		bindRustCairoUse(d, i)
 	case "import_declaration", "import_header":
 		if !has("java kotlin", d.unit.file.Lang) {
 			return
@@ -90,7 +77,7 @@ func (d *document) loadImport(i int) {
 		if len(parts) > 3 && parts[len(parts)-2] == "as" {
 			alias = parts[len(parts)-1]
 		}
-		d.bind(i, name[:k], name[k+1:], alias)
+		bindNamed(d, i, lastNamedLeaf(d.unit, i, name[k+1:]), name[:k], name[k+1:], alias)
 	}
 }
 
@@ -124,7 +111,11 @@ func (d *document) webImport(i int) {
 			d.mask(j, alias)
 			continue
 		}
-		d.bind(j, name, symbol, alias)
+		nameNode := -1
+		if symbol != "" {
+			nameNode = lastNamedLeaf(d.unit, j, symbol)
+		}
+		bindNamed(d, j, nameNode, name, symbol, alias)
 	}
 }
 
@@ -171,6 +162,10 @@ func (d *document) relative(m string) string {
 }
 
 func (d *document) bind(i int, module, name, alias string) {
+	bindNamed(d, i, -1, module, name, alias)
+}
+
+func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 	matched := d.importOrigins(module)
 	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
 	if invalid {
@@ -189,7 +184,7 @@ func (d *document) bind(i int, module, name, alias string) {
 		matched = nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, invalid, module, name, matched}
+	table[key] = imported{i, nameNode, invalid, module, name, matched}
 	var target any
 	resolution := "unresolved"
 	if len(matched) == 1 {
@@ -243,4 +238,140 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 		imp, name = forwarding, forwarding.name
 	}
 	return nil, "reexport_limit"
+}
+
+func bindRustCairoUse(d *document, i int) {
+	j := d.unit.field(i, "argument")
+	if j < 0 {
+		d.gap(i, "imports", "unsupported_import")
+		return
+	}
+	if d.unit.nodes[j].Kind == "use_wildcard" {
+		return
+	}
+	pathNode, alias := j, ""
+	if d.unit.nodes[j].Kind == "use_as_clause" {
+		pathNode = d.unit.field(j, "path")
+		alias = d.unit.name(d.unit.field(j, "alias"))
+	}
+	if pathNode < 0 || d.unit.nodes[pathNode].Kind != "scoped_identifier" {
+		d.gap(i, "imports", "unsupported_import")
+		return
+	}
+	segs := rustModulePath(d, i, d.unit.name(pathNode))
+	if len(segs) == 0 {
+		return
+	}
+	full := strings.Join(segs, ".")
+	if len(d.importOrigins(full)) > 0 {
+		if alias == "" {
+			alias = segs[len(segs)-1]
+		}
+		d.bind(i, full, "", alias)
+		return
+	}
+	if len(segs) >= 2 {
+		member := segs[len(segs)-1]
+		if alias == "" {
+			alias = member
+		}
+		bindNamed(d, i, d.unit.field(pathNode, "name"), strings.Join(segs[:len(segs)-1], "."), member, alias)
+		return
+	}
+	if alias == "" {
+		alias = segs[0]
+	}
+	d.bind(i, full, "", alias)
+}
+
+func rustCrateRoot(d *document) []string {
+	lang := d.unit.file.Lang
+	roots := []string{"lib"}
+	if lang == "rust" {
+		roots = []string{"lib", "main"}
+	}
+	dir := path.Dir(d.unit.file.Path)
+	for cur := dir; ; cur = path.Dir(cur) {
+		prefix := ""
+		if cur != "." {
+			prefix = strings.ReplaceAll(cur, "/", ".") + "."
+		}
+		for _, entry := range roots {
+			if len(d.analysis.modules[moduleKey(lang, prefix+entry)]) > 0 {
+				if cur == "." {
+					return nil
+				}
+				return strings.Split(cur, "/")
+			}
+		}
+		if cur == "." {
+			break
+		}
+	}
+	for cur := dir; cur != "."; cur = path.Dir(cur) {
+		if path.Base(cur) == "src" {
+			return strings.Split(cur, "/")
+		}
+	}
+	return nil
+}
+
+func lastNamedLeaf(u *unit, root int, want string) int {
+	if want == "" {
+		return -1
+	}
+	if u.first[root] == 0 && u.raw(root) == want {
+		return root
+	}
+	found := -1
+	for j := root + 1; j < len(u.nodes) && u.nodes[j].Start < u.nodes[root].End; j++ {
+		if u.first[j] == 0 && u.raw(j) == want {
+			found = j
+		}
+	}
+	return found
+}
+
+func isCrateEntry(f File) bool {
+	base := path.Base(f.Path)
+	if f.Lang == "rust" {
+		return base == "lib.rs" || base == "main.rs"
+	}
+	return f.Lang == "cairo" && base == "lib.cairo"
+}
+
+func rustModulePath(d *document, i int, raw string) []string {
+	segs := strings.Split(raw, "::")
+	if len(segs) == 0 {
+		return nil
+	}
+	root := rustCrateRoot(d)
+	if segs[0] == "crate" {
+		return append(slices.Clone(root), segs[1:]...)
+	}
+	if segs[0] != "super" {
+		return segs
+	}
+	up := 0
+	for up < len(segs) && segs[up] == "super" {
+		up++
+	}
+	var cur []string
+	if isCrateEntry(d.unit.file) {
+		cur = slices.Clone(root)
+	} else if d.module != "" {
+		cur = strings.Split(d.module, ".")
+	}
+	var mods []string
+	for owner := d.owner[i]; owner != 0; owner = d.owner[owner] {
+		if d.unit.nodes[owner].Kind == "mod_item" {
+			mods = append(mods, d.definitions[owner].name)
+		}
+	}
+	slices.Reverse(mods)
+	cur = append(cur, mods...)
+	if len(cur)-up < len(root) {
+		return nil
+	}
+	return append(slices.Clone(cur[:len(cur)-up]), segs[up:]...)
 }

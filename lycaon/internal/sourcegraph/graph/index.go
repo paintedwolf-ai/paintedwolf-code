@@ -10,21 +10,22 @@ import (
 )
 
 type document struct {
-	receivers   map[string]bool
-	pyWrites    map[symbol]bool
-	py          pythonModule
-	directProof bool
-	reexports   map[symbol]imported
-	packageName string
-	aliases     map[string]string
-	unit        *unit
-	components  map[symbol][]binding
-	signals     map[symbol][]int
-	analysis    *analysis
-	provider    descriptor
-	module      string
-	ids         []string
-	owner       []int
+	receivers     map[string]bool
+	pyWrites      map[symbol]bool
+	py            pythonModule
+	directProof   bool
+	directImports bool
+	reexports     map[symbol]imported
+	packageName   string
+	aliases       map[string]string
+	unit          *unit
+	components    map[symbol][]binding
+	signals       map[symbol][]int
+	analysis      *analysis
+	provider      descriptor
+	module        string
+	ids           []string
+	owner         []int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -60,6 +61,8 @@ func dotted(f File, p string) string {
 	switch f.Lang {
 	case "python":
 		name = strings.TrimSuffix(name, "/__init__")
+	case "rust", "cairo":
+		name = strings.TrimSuffix(name, "/mod")
 	case "go":
 		name = path.Dir(p)
 		if name == "." {
@@ -176,8 +179,8 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		}
 	}
 	if len(u.text) > 0 && !u.malformed {
-		d.directProof = d.directScope()
-		a.recordScope(d.unit.file, d.unit.nodes[0], d.ids[0], d.directProof)
+		d.directProof, d.directImports = d.directScope()
+		a.recordScope(d.unit.file, d.unit.nodes[0], d.ids[0], d.directProof, d.directImports)
 	}
 	return nil
 }

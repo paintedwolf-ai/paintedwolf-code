@@ -88,35 +88,34 @@ var web = descriptor{"function_declaration method_definition arrow_function func
 var unboundImports = map[string][]string{
 	"bash":       {"wildcard"},
 	"c_sharp":    {"module", "wildcard"},
-	"cairo":      {"module", "named"},
 	"circom":     {"wildcard"},
 	"clojure":    {"wildcard"},
-	"commonlisp": {"named", "wildcard"},
-	"cpp":        {"module", "named", "wildcard"},
+	"commonlisp": {"wildcard"},
+	"cpp":        {"module", "wildcard"},
 	"dart":       {"wildcard"},
 	"elixir":     {"wildcard"},
 	"go":         {"wildcard"},
-	"groovy":     {"module", "named", "wildcard"},
-	"hack":       {"module", "named"},
+	"groovy":     {"module", "wildcard"},
+	"hack":       {"module"},
 	"java":       {"module", "wildcard"},
 	"jsonnet":    {"module"},
-	"julia":      {"module", "named", "wildcard"},
+	"julia":      {"module", "wildcard"},
 	"kotlin":     {"module", "wildcard"},
 	"lua":        {"module"},
-	"move":       {"module", "named"},
+	"move":       {"module"},
 	"ocaml":      {"module", "wildcard"},
-	"perl":       {"module", "named"},
+	"perl":       {"module"},
 	"php":        {"module"},
 	"powershell": {"wildcard"},
 	"python":     {"wildcard"},
 	"ql":         {"module", "wildcard"},
 	"r":          {"wildcard"},
 	"ruby":       {"module", "wildcard"},
-	"rust":       {"module", "named", "wildcard"},
-	"scala":      {"module", "named", "wildcard"},
-	"scheme":     {"module", "named", "wildcard"},
-	"solidity":   {"module", "named", "wildcard"},
-	"swift":      {"module", "named", "wildcard"},
+	"rust":       {"wildcard"},
+	"scala":      {"module", "wildcard"},
+	"scheme":     {"module", "wildcard"},
+	"solidity":   {"module", "wildcard"},
+	"swift":      {"module", "wildcard"},
 	"vue":        {"module", "named"},
 }
 
@@ -177,9 +176,12 @@ func capabilities(r rows) {
 		}
 	}
 }
-func (a *analysis) recordScope(file File, root Node, id string, direct bool) {
+func (a *analysis) recordScope(file File, root Node, id string, direct, directImports bool) {
 	for _, rel := range semantic {
 		if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
+			continue
+		}
+		if directImports && rel == "imports" {
 			continue
 		}
 		// A call through an unbound import form is recorded in

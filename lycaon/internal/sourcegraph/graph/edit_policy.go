@@ -71,7 +71,26 @@ func (u *unit) declarationName(i int) int {
 			return u.field(u.first[i], "pattern")
 		}
 
-	case "commonlisp", "scheme":
+	case "scheme":
+		if u.first[i] > 0 && u.raw(u.first[i]) == "define" {
+			sig := u.next[u.first[i]]
+			if sig > 0 && u.nodes[sig].Kind == "list" && u.first[sig] > 0 {
+				return u.first[sig]
+			}
+			return sig
+		}
+		return u.first[i]
+	case "commonlisp":
+		if u.nodes[i].Kind == "defun" {
+			if hdr := u.first[i]; hdr > 0 {
+				return u.field(hdr, "function_name")
+			}
+		}
+		if u.first[i] > 0 && u.nodes[u.first[i]].Kind == "defun" {
+			if hdr := u.first[u.first[i]]; hdr > 0 {
+				return u.field(hdr, "function_name")
+			}
+		}
 		return u.first[i]
 	case "clojure":
 		return u.word(u.next[u.first[i]])

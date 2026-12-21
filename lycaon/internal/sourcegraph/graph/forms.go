@@ -56,22 +56,25 @@ var schemeOperands = map[string]struct {
 	first, last int
 	elements    bool
 }{
-	"define":        {1, 1, false},
-	"let":           {1, 1, true},
-	"let*":          {1, 1, true},
-	"letrec":        {1, 1, true},
-	"letrec*":       {1, 1, true},
-	"let-values":    {1, 1, true},
-	"let*-values":   {1, 1, true},
-	"let-syntax":    {1, 1, true},
-	"letrec-syntax": {1, 1, true},
-	"parameterize":  {1, 1, true},
-	"guard":         {1, 1, true},
-	"do":            {1, 2, false},
-	"cond":          {1, 0, false},
-	"case":          {2, 0, false},
-	"case-lambda":   {1, 0, false},
-	"syntax-rules":  {1, 0, false},
+	"define":         {1, 1, false},
+	"let":            {1, 1, true},
+	"let*":           {1, 1, true},
+	"letrec":         {1, 1, true},
+	"letrec*":        {1, 1, true},
+	"let-values":     {1, 1, true},
+	"let*-values":    {1, 1, true},
+	"let-syntax":     {1, 1, true},
+	"letrec-syntax":  {1, 1, true},
+	"parameterize":   {1, 1, true},
+	"guard":          {1, 1, true},
+	"do":             {1, 2, false},
+	"cond":           {1, 0, false},
+	"case":           {2, 0, false},
+	"case-lambda":    {1, 0, false},
+	"syntax-rules":   {1, 0, false},
+	"define-library": {1, 0, false},
+	"export":         {1, 0, false},
+	"import":         {1, 0, true},
 }
 
 // schemeSyntax reports a list that an enclosing standard form reads as
@@ -140,7 +143,10 @@ func (u *unit) formSite(i int) bool {
 		if !has("symbol sym_lit", u.nodes[first].Kind) {
 			return u.computedHead(i)
 		}
-		if has("ns def defn defun labels letrec quote lambda", u.raw(first)) {
+		if has("ns def defn defun define labels letrec quote lambda define-library export import begin defpackage in-package", strings.ToLower(u.raw(first))) {
+			return false
+		}
+		if p := n.Parent; p > 0 && u.file.Lang == "commonlisp" && u.first[p] != 0 && strings.ToLower(u.raw(u.first[p])) == "defpackage" {
 			return false
 		}
 		if p := n.Parent; p > 0 && u.recursiveBinding(p) && u.next[u.first[p]] == i && u.file.Lang == "commonlisp" {
@@ -301,7 +307,7 @@ func (d *document) formImport(i int) {
 					continue
 				}
 				for _, name := range d.unit.children(v) {
-					d.bind(name, module, d.unit.name(name), d.unit.name(name))
+					bindNamed(d, name, d.unit.word(name), module, d.unit.name(name), d.unit.name(name))
 				}
 			}
 		}
@@ -312,8 +318,9 @@ func (d *document) formImport(i int) {
 		if d.unit.raw(d.unit.first[i]) == "import" {
 			mod, pairs := d.unit.elixirOnly(i)
 			for _, p := range pairs {
-				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(d.unit.field(p, "key"))), ":")
-				d.bind(p, mod, name, name)
+				keyNode := d.unit.field(p, "key")
+				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(keyNode)), ":")
+				bindNamed(d, p, keyNode, mod, name, name)
 			}
 			return
 		}
@@ -332,6 +339,45 @@ func (d *document) formImport(i int) {
 			}
 		}
 		d.bind(i, mod, "", alias)
+	case "scheme":
+		if n.Kind != "list" || d.unit.quoted(i) || d.unit.first[i] == 0 || d.unit.raw(d.unit.first[i]) != "import" {
+			return
+		}
+		for set := d.unit.next[d.unit.first[i]]; set != 0; set = d.unit.next[set] {
+			if d.unit.nodes[set].Kind != "list" || d.unit.first[set] == 0 || d.unit.raw(d.unit.first[set]) != "only" {
+				continue
+			}
+			lib := d.unit.next[d.unit.first[set]]
+			mod := schemeLibraryName(d.unit, lib)
+			for s := d.unit.next[lib]; mod != "" && s != 0; s = d.unit.next[s] {
+				if d.unit.nodes[s].Kind == "symbol" {
+					name := d.unit.name(s)
+					bindNamed(d, s, s, mod, name, name)
+				}
+			}
+		}
+	case "commonlisp":
+		if n.Kind != "list_lit" || d.unit.quoted(i) || d.unit.first[i] == 0 || strings.ToLower(d.unit.raw(d.unit.first[i])) != "defpackage" {
+			return
+		}
+		pkgName := d.unit.next[d.unit.first[i]]
+		if pkgName == 0 {
+			return
+		}
+		for opt := d.unit.next[pkgName]; opt != 0; opt = d.unit.next[opt] {
+			if d.unit.nodes[opt].Kind != "list_lit" || d.unit.first[opt] == 0 {
+				continue
+			}
+			if head, _ := lispDesignator(d.unit, d.unit.first[opt]); head != "import-from" {
+				continue
+			}
+			pkgNode := d.unit.next[d.unit.first[opt]]
+			mod, _ := lispDesignator(d.unit, pkgNode)
+			for s := d.unit.next[pkgNode]; mod != "" && s != 0; s = d.unit.next[s] {
+				name, leaf := lispDesignator(d.unit, s)
+				bindNamed(d, s, leaf, mod, name, name)
+			}
+		}
 	}
 }
 
