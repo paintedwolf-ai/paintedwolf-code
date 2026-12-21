@@ -137,7 +137,7 @@ fi
         self.assertEqual(len(timeouts), 1)
         self.assertNotEqual(timeouts[0], b"-test.timeout=10m0s")
         self.assertEqual([argument for argument in arguments if argument not in timeouts],
-                         [b"-test.paniconexit0", b"-test.v=test2json"])
+                         [b"-test.parallel=1", b"-test.paniconexit0", b"-test.v=test2json"])
         # The binary's deadline-bound waits give up when the wrapper asks for its pending waits.
         self.assertIn(f"LEAD {backstop.REPORT_SECONDS}\n".encode(), result.stdout)
 
