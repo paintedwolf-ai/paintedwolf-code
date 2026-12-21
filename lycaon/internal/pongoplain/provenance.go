@@ -21,22 +21,23 @@ const provScopeKey = "1"
 
 const emitTagName = "_pw_emit"
 
-// Composed carries pre-rendered text together with the sealed hostsyntax.Encoded
-// values that were actually interpolated into that text. In template contexts
-// it normalizes to an ordinary string so comparisons, truthiness, and filters
-// behave identically whether output observation is active or not; its
-// provenance is credited only when the template actually emits this field.
-type Composed struct {
+// ComposedValue carries pre-rendered text together with the sealed
+// hostsyntax.Encoded values that were actually interpolated into that text. In
+// template contexts it normalizes to an ordinary string so comparisons,
+// truthiness, and filters behave identically whether output observation is
+// active or not; its provenance is credited only when the template actually
+// emits this field.
+type ComposedValue struct {
 	text   string
 	values []hostsyntax.Encoded
 }
 
 // ComposedText attaches emitted hostsyntax.Encoded values to composed text.
-func ComposedText(text string, values ...hostsyntax.Encoded) Composed {
+func ComposedText(text string, values ...hostsyntax.Encoded) ComposedValue {
 	if len(values) == 0 {
-		return Composed{text: text}
+		return ComposedValue{text: text}
 	}
-	return Composed{text: text, values: append([]hostsyntax.Encoded(nil), values...)}
+	return ComposedValue{text: text, values: append([]hostsyntax.Encoded(nil), values...)}
 }
 
 type provLeaf struct {
