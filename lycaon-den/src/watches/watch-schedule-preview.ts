@@ -229,7 +229,7 @@ export function buildEditorSeedFromAgentWatch(
   const draft = watch.standing_draft;
   const basis = existingReplaced && draft?.replaces ? existingReplaced : undefined;
   const seed = basis ? seedFromExistingStandingWatch(basis) : createBlankEditorSeed();
-  const zones = new Set(watch.conditions.flatMap(c => c.kind === "timer" && c.time_zone ? [c.time_zone] : []));
+  const zones = new Set(watch.conditions.flatMap(c => c.kind === WATCH_CONDITION_KIND.TIMER && c.time_zone ? [c.time_zone] : []));
   const timeZone = zones.size > 1 ? "" : basis?.time_zone ?? [...zones][0] ?? seed.timeZone;
   const created = Date.parse(watch.created_at);
   const baseMs = Number.isNaN(created) ? nowMs : created;
