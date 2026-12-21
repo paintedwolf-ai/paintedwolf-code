@@ -1,10 +1,6 @@
 package vocabsets
 
-import (
-	"fmt"
-
-	"github.com/lycaon/lycaon/test/contract/invariants"
-)
+import "github.com/lycaon/lycaon/test/contract/invariants"
 
 func scannerChoices() []invariants.Exemption {
 	const gate = "lycaon/config/runtime/scanners/gates.yaml"
@@ -17,16 +13,34 @@ func scannerChoices() []invariants.Exemption {
 	// changing a category requires rechecking the corresponding catalog row.
 	const runtime = "lycaon/config/runtime/scanners/scanners.yaml"
 	const external = "lycaon/config/packs/painted-wolf/security/host/scanner-catalog.yaml"
+	type scannerSlot struct {
+		id   string
+		slot string
+	}
 	for _, catalog := range []struct {
 		file  string
-		slots []string
+		slots []scannerSlot
 	}{
-		{runtime, []string{"sca", "secret", "sast"}},
-		{external, []string{"sca", "sca", "sca", "sast", "sast", "sast", "secret", "secret"}},
+		{runtime, []scannerSlot{
+			{"lycaon-sca", "sca"},
+			{"lycaon-secrets", "secret"},
+			{"lycaon-sast", "sast"},
+		}},
+		{external, []scannerSlot{
+			{"trivy_sca", "sca"},
+			{"osv_scanner", "sca"},
+			{"grype", "sca"},
+			{"opengrep_sast", "sast"},
+			{"semgrep_sast", "sast"},
+			{"gosec", "sast"},
+			{"gitleaks", "secret"},
+			{"trivy_secrets", "secret"},
+		}},
 	} {
-		for index, slot := range catalog.slots {
+		for _, entry := range catalog.slots {
+			loc := invariants.YAMLChild("/scanners", entry.id) + "/categories"
 			choices = append(choices, invariants.Exemption{
-				Key:    copyIdentity(catalog.file, fmt.Sprintf("/scanners/%d/categories", index), "sequence", "ScanCategory", []string{slot, "security"}),
+				Key:    copyIdentity(catalog.file, loc, "sequence", "ScanCategory", []string{entry.slot, "security"}),
 				Reason: "The primary slot and generic security tag are coverage claims for this scanner. The catalog validates its primary category.",
 			})
 		}
@@ -67,12 +81,21 @@ func independentConfiguration() []invariants.Exemption {
 	add(platform+"shared/intake/change_size/question.yaml", "/options", "CompletionReportAskEffort", "Intake asks for the size of a change, independent of the estimated effort to act on a completion report.", "small", "medium", "large")
 	add(platform+"tools/native-operations.yaml", "/execution_capabilities/http_request", "ConsequenceCode", "This network operation declares the capabilities it can request. Consequence codes also describe unrelated decisions.", "direct_ip", "loopback_connect")
 	add(platform+"tools/schemas/complete_leg.yaml", "/schema/properties/findings/items/properties/severity/enum", "FindingLevel", "Only vulnerability claims carry a severity band. A scanner finding has a separate scale with critical and informational levels.", "low", "medium", "high")
-	for _, index := range []int{4, 5, 6, 22, 23, 24, 25, 29} {
-		efforts := []string{"low", "medium", "high"}
-		if index == 29 {
-			efforts = []string{"low", "high"}
-		}
-		add(platform+"host/providers.yaml", fmt.Sprintf("/model_thinking/%d/controls/efforts", index), "FindingLevel", "Each model advertises its supported reasoning settings independently of scanner findings.", efforts...)
+	for _, entry := range []struct {
+		prefix  string
+		efforts []string
+	}{
+		{"gpt-oss", []string{"low", "medium", "high"}},
+		{"muse-glimmer", []string{"low", "medium", "high"}},
+		{"mistral-large-4", []string{"low", "medium", "high"}},
+		{"gemini-2.5-flash-lite", []string{"low", "medium", "high"}},
+		{"gemini-2.5-flash", []string{"low", "medium", "high"}},
+		{"gemini-2.5-pro", []string{"low", "medium", "high"}},
+		{"gemini-3.8-flash", []string{"low", "medium", "high"}},
+		{"gemini-3-pro", []string{"low", "high"}},
+	} {
+		loc := invariants.YAMLChild("/model_thinking", entry.prefix) + "/controls/efforts"
+		add(platform+"host/providers.yaml", loc, "FindingLevel", "Each model advertises its supported reasoning settings independently of scanner findings.", entry.efforts...)
 	}
 	add(platform+"host/coordinator-surfaces.yaml", "/workflow_compose/floor", "tool-names", "These are minimum tools for the compose turn. Adding a registered tool should not implicitly offer it.", "ask_user", "recall", "state_start", "workflow_catalog_summaries", "workflow_compose", "workflow_compose_from_template", "workflow_persist")
 	const persona = root + "security-survey/agents/prompts/_persona-contract.yaml"
@@ -80,12 +103,17 @@ func independentConfiguration() []invariants.Exemption {
 	add(persona, "/agents/security-reviewer/delta/process/1/variants/0/tools", "tool-names", "This process variant is conditional on access to both repository inspection tools.", "summarize", "survey_repo")
 	add(root+"scan-guidance/host/next-steps/SCAN_QUERY_ACCOUNTING_INACTIVE.yaml", "/mentions", "tool-names", "This next-step guidance specifically mentions scan_query and scan_summary, independent of the full registered tool catalog.", "scan_query", "scan_summary")
 	const exclusions = "lycaon/config/runtime/model-role-exclusions.yaml"
-	for i, providers := range [][]string{
-		{"openai", "anthropic", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"},
-		{"openai", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"},
-		{"openai", "azure"}, {"gemini", "vertex-express", "vertex"},
+	for _, rule := range []struct {
+		id        string
+		providers []string
+	}{
+		{"moderation", []string{"openai", "anthropic", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"}},
+		{"retrieval", []string{"openai", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"}},
+		{"openai-media", []string{"openai", "azure"}},
+		{"gemini-media", []string{"gemini", "vertex-express", "vertex"}},
 	} {
-		add(exclusions, fmt.Sprintf("/rules/%d/providers", i), "provider-kinds", "This interface exclusion is scoped to providers with catalog evidence. It must not automatically exclude every provider.", providers...)
+		loc := invariants.YAMLChild("/rules", rule.id) + "/providers"
+		add(exclusions, loc, "provider-kinds", "This interface exclusion is scoped to providers with catalog evidence. It must not automatically exclude every provider.", rule.providers...)
 	}
 	return rows
 }

@@ -80,13 +80,72 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]Liter
 			}
 		}
 	}
+	var segs []string
+	if node.Kind == yaml.SequenceNode {
+		segs = yamlSequenceSegments(node.Content)
+	}
 	for i, child := range node.Content {
 		loc := location
 		if node.Kind == yaml.SequenceNode {
-			loc += fmt.Sprintf("/%d", i)
+			loc = invariants.YAMLChild(location, segs[i])
 		}
 		walkYAMLNode(child, rel, "", loc, out)
 	}
+}
+
+// yamlSequenceSegments keys YAML sequence items by a unique stable entry
+// identifier (id, name, or first prefix) when available, falling back to
+// positional index only when absent or ambiguous within the sequence.
+func yamlSequenceSegments(items []*yaml.Node) []string {
+	candidates := make([]string, len(items))
+	counts := make(map[string]int, len(items))
+	for i, child := range items {
+		key := yamlEntryIdentifier(child)
+		if key != "" {
+			candidates[i] = key
+			counts[key]++
+		}
+	}
+	segs := make([]string, len(items))
+	for i := range items {
+		if candidates[i] != "" && counts[candidates[i]] == 1 {
+			segs[i] = candidates[i]
+		} else {
+			segs[i] = fmt.Sprintf("%d", i)
+		}
+	}
+	return segs
+}
+
+func yamlEntryIdentifier(node *yaml.Node) string {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return ""
+	}
+	var nameVal, prefixVal string
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		k, v := node.Content[i].Value, node.Content[i+1]
+		switch k {
+		case "id":
+			if v.Kind == yaml.ScalarNode && v.Tag == "!!str" && strings.TrimSpace(v.Value) != "" {
+				return v.Value
+			}
+		case "name":
+			if nameVal == "" && v.Kind == yaml.ScalarNode && v.Tag == "!!str" && strings.TrimSpace(v.Value) != "" {
+				nameVal = v.Value
+			}
+		case "prefixes":
+			if prefixVal == "" && v.Kind == yaml.SequenceNode && len(v.Content) > 0 {
+				first := v.Content[0]
+				if first.Kind == yaml.ScalarNode && first.Tag == "!!str" && strings.TrimSpace(first.Value) != "" {
+					prefixVal = first.Value
+				}
+			}
+		}
+	}
+	if nameVal != "" {
+		return nameVal
+	}
+	return prefixVal
 }
 
 // Only schema markers supplied by the vocabulary generator identify a

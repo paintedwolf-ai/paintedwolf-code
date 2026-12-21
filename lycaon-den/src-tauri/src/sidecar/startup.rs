@@ -16,12 +16,26 @@ pub(super) const STARTUP_RECV_POLL: Duration = Duration::from_millis(100);
 pub(super) const STARTUP_STALL_AFTER: Duration = Duration::from_secs(5);
 pub(super) const STARTUP_STALL_UPDATE: Duration = Duration::from_secs(1);
 
+/// Closed set of startup failure wire codes shared with the Go engine.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StartupFailureCodes {
+    pub(super) store_locked: String,
+    pub(super) credential_vault_custodian_absent: String,
+    pub(super) credential_vault_custodian_unavailable: String,
+    pub(super) credential_vault_launcher_refused: String,
+    pub(super) credential_vault_identity_missing: String,
+    pub(super) credential_vault_corrupt: String,
+    pub(super) build_failed: String,
+}
+
 /// Values the engine and shell agree on; the engine embeds the same file.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ShellContract {
     pub(super) store_instance_locked_exit: i32,
     pub(super) shutdown_budget_seconds: u64,
+    pub(super) startup_failure_codes: StartupFailureCodes,
 }
 
 pub(super) fn shell_contract() -> &'static ShellContract {

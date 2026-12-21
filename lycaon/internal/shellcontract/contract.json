@@ -1,4 +1,13 @@
 {
   "store_instance_locked_exit": 69,
-  "shutdown_budget_seconds": 9
+  "shutdown_budget_seconds": 9,
+  "startup_failure_codes": {
+    "store_locked": "store_locked",
+    "credential_vault_custodian_absent": "credential_vault_custodian_absent",
+    "credential_vault_custodian_unavailable": "credential_vault_custodian_unavailable",
+    "credential_vault_launcher_refused": "credential_vault_launcher_refused",
+    "credential_vault_identity_missing": "credential_vault_identity_missing",
+    "credential_vault_corrupt": "credential_vault_corrupt",
+    "build_failed": "build_failed"
+  }
 }

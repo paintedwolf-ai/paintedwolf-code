@@ -133,8 +133,7 @@ function matchFromAliasOrOrigin(
     return namedGeneratedUnionInSymbol(checker, registry, denSrcRoot, aliasSym, new Set());
   }
 
-  const members = extractClosedStringUnion(nonNullable);
-  if (!members || members.length < 2) return undefined;
+  if (!isClosedStringOrUnion(nonNullable)) return undefined;
 
   if (sym) {
     const explicit = namedGeneratedUnionInSymbol(checker, registry, denSrcRoot, sym, new Set());
@@ -271,6 +270,14 @@ export function namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, nod
     if (refSym) {
       const found = namedGeneratedUnionInSymbol(checker, registry, denSrcRoot, refSym, visitedSymbols);
       if (found) return found;
+      const refName = refSym.getName();
+      if (
+        (refName === "Exclude" || refName === "Extract") &&
+        node.typeArguments &&
+        node.typeArguments.length === 2
+      ) {
+        return namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node.typeArguments[0], visitedSymbols);
+      }
     }
     if (node.typeArguments && node.typeArguments.length === 1) {
       return namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node.typeArguments[0], visitedSymbols);
@@ -309,6 +316,12 @@ function unwrapTSExpr(expr) {
     current = current.expression;
   }
   return current;
+}
+
+function isClosedStringOrUnion(type) {
+  const nonNullable = type.getNonNullableType();
+  if (nonNullable.isStringLiteral() && nonNullable.value !== "") return true;
+  return extractClosedStringUnion(nonNullable) !== undefined;
 }
 
 function extractClosedStringUnion(type) {

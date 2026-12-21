@@ -8,7 +8,6 @@ registries, provider metadata, decision catalogs, and SQLite schema checks.
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import sys
 from functools import lru_cache
@@ -328,58 +327,44 @@ def decision_kind_names() -> tuple[str, ...]:
     return decision_head_contract.turn_kind_names()
 
 
-@lru_cache(maxsize=1)
-def nativegen_tier_ids() -> tuple[str, ...]:
-    """Read declared nativegen model tier IDs from ``tiers.go``."""
-    path = (
+def nativegen_tiers_catalog_path() -> Path:
+    return (
         repo_root()
         / "lycaon"
         / "internal"
         / "llm"
         / "providers"
         / "nativegen"
-        / "tiers.go"
+        / "tiers.json"
     )
-    text = path.read_text(encoding="utf-8")
-    # DefaultModelID constant may be in another file in package nativegen; read it too.
-    default_id = ""
-    for go_file in path.parent.glob("*.go"):
-        if go_file.name.endswith("_test.go"):
-            continue
-        m = re.search(r'DefaultModelID\s*=\s*"([^"]+)"', go_file.read_text(encoding="utf-8"))
-        if m:
-            default_id = m.group(1)
-            break
-    ids: list[str] = []
-    block_match = re.search(r"var\s+tiers\s*=\s*\[\.\.\.\]tier\s*\{(.*?)\n\}", text, re.S)
-    if not block_match:
-        raise ValueError(f"could not locate tiers table in {path}")
-    for line in block_match.group(1).splitlines():
-        m_default = re.search(r"\{\s*DefaultModelID\s*,", line)
-        if m_default and default_id:
-            if default_id not in ids:
-                ids.append(default_id)
-            continue
-        m_str = re.search(r'\{\s*"([^"]+)"\s*,', line)
-        if m_str:
-            val = m_str.group(1)
-            if val not in ids:
-                ids.append(val)
-    if not ids:
-        raise ValueError(f"no nativegen tier IDs parsed from {path}")
-    return tuple(ids)
+
+
+@lru_cache(maxsize=1)
+def _load_nativegen_tiers() -> tuple[dict, ...]:
+    path = nativegen_tiers_catalog_path()
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"{path} must contain a non-empty JSON array of tiers")
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{path} contains non-object tier entry: {entry!r}")
+        for field in ("id", "short_name"):
+            val = entry.get(field)
+            if not isinstance(val, str) or not val or val != val.strip():
+                raise ValueError(f"{path} tier missing valid {field!r}: {entry!r}")
+    return tuple(raw)
+
+
+@lru_cache(maxsize=1)
+def nativegen_tier_ids() -> tuple[str, ...]:
+    """Read declared nativegen model tier IDs from ``tiers.json``."""
+    return tuple(entry["id"] for entry in _load_nativegen_tiers())
 
 
 @lru_cache(maxsize=1)
 def nativegen_tier_short_names() -> tuple[str, ...]:
-    """Return short tier labels (e.g. ``e4b``, ``12b``, ``26b``) from declared nativegen IDs."""
-    shorts: list[str] = []
-    for model_id in nativegen_tier_ids():
-        m = re.search(r"gemma4-([a-z0-9]+)-paintedwolf$", model_id)
-        short = m.group(1) if m else model_id
-        if short not in shorts:
-            shorts.append(short)
-    return tuple(shorts)
+    """Read declared short tier labels (e.g. ``e4b``, ``12b``, ``26b``) from ``tiers.json``."""
+    return tuple(entry["short_name"] for entry in _load_nativegen_tiers())
 
 
 def worker_terminal_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:

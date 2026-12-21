@@ -30,12 +30,15 @@ class QualWireTests(unittest.TestCase):
         self.assertEqual(qual_wire.parse_python_tool_result(json.dumps(payload)), payload)
         tagged = "[python#1]\n" + json.dumps(payload)
         self.assertEqual(qual_wire.parse_python_tool_result(tagged), payload)
-        multiline = "header line\n" + json.dumps(payload) + "\ntrailer"
-        self.assertEqual(qual_wire.parse_python_tool_result(multiline), payload)
+        prose_wrapped = "header line\n" + json.dumps(payload) + "\ntrailer"
+        with self.assertRaises(ValueError):
+            qual_wire.parse_python_tool_result(prose_wrapped)
         with self.assertRaises(ValueError):
             qual_wire.parse_python_tool_result("")
         with self.assertRaises(ValueError):
             qual_wire.parse_python_tool_result("no structured json here")
+        with self.assertRaises(ValueError):
+            qual_wire.parse_python_tool_result(json.dumps(["not", "an", "object"]))
 
     def test_declared_status_sets(self) -> None:
         self.assertEqual(qual_wire.CHECKPOINT_PENDING_STATUSES, frozenset({"pending"}))

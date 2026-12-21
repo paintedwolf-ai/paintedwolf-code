@@ -48,26 +48,15 @@ def parse_api_error_code(body: str) -> str:
 
 
 def parse_python_tool_result(text: str) -> dict:
-    """Parse the structured JSON object emitted by the portable-Python tool."""
+    """Strictly decode the host-written JSON envelope emitted by the portable-Python tool."""
     stripped = text.strip()
     if not stripped:
         raise ValueError("empty tool result")
     candidate = _HANDLE_PREFIX_RE.sub("", stripped, count=1).strip()
     try:
         parsed = json.loads(candidate)
-        if isinstance(parsed, dict):
-            return parsed
-    except ValueError:
-        pass
-    decoder = json.JSONDecoder()
-    for line in stripped.splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        try:
-            obj, end = decoder.raw_decode(s)
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and end == len(s) and "execution_id" in obj:
-            return obj
-    raise ValueError("tool result did not contain a structured execution payload")
+    except ValueError as exc:
+        raise ValueError("tool result did not contain a valid JSON execution envelope") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("tool result JSON payload must be an object")
+    return parsed
