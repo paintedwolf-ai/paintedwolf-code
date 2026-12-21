@@ -256,9 +256,7 @@ func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
 func prefixTables(t *testing.T) []string {
 	t.Helper()
 	objects, err := schema.Objects()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "list schema objects", err)
 	var tables []string
 	for _, o := range objects {
 		if o.Kind == schema.Graph && relation.PrefixLocal(o.Name) {
