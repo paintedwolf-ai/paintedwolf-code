@@ -8,8 +8,14 @@ from pathlib import Path
 import re
 import shutil
 import struct
-import subprocess
+import sys
 import tempfile
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 REQUIRED = {"turn-load", "unit-rank", "code-rank"}
 ALLOWED = REQUIRED | {"web-rank"}
@@ -129,13 +135,16 @@ def download_heads(manifest, cache):
         raise ValueError("invalid heads repository")
     with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
         download = Path(tmp)
-        for name in manifest["heads"]:
+        for name, pin in manifest["heads"].items():
             url = f"https://huggingface.co/{origin['repo']}/resolve/{origin['revision']}/{name}.safetensors"
-            subprocess.run(["curl", "--fail", "--location", "--silent", "--show-error",
-                            "--proto", "=https", "--proto-redir", "=https",
-                            "--retry", "20", "--retry-all-errors", "--retry-delay", "30",
-                            "--connect-timeout", "30", "--max-time", "600", url,
-                            "--output", str(download / f"{name}.safetensors")], check=True)
+            download_file(
+                url,
+                download / f"{name}.safetensors",
+                sha256=pin["sha256"],
+                https_only=True,
+                socket_timeout=60.0,
+                total_timeout=600.0,
+            )
         verify(manifest, download)
         (download / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
         # Keep unrelated local heads. Never publish bytes from an incomplete download.
@@ -159,7 +168,7 @@ def main():
             release = provision(args.manifest, args.destination)
         else:
             release = stage(args.manifest, args.source, args.destination)
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError) as error:
         parser.exit(1, f"stage-decide-heads: {error}\n")
     print(f"stage-decide-heads: verified {release}")
 

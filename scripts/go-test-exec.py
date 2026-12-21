@@ -35,7 +35,7 @@ def write_all(data):
         view = view[os.write(1, view):]
 
 
-def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None):
+def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None, *, cpu=None):
     """Run the binary with combined output streamed through.
 
     Returns (wait status, output, forked, resource violation, leaked processes, memory observation).
@@ -112,9 +112,12 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
         if monitor and monitor.sample():
             # The PID was forked above and has not been reaped, so it cannot have been reused.
             os.kill(pid, signal.SIGKILL)
-        finished, code = os.waitpid(pid, os.WNOHANG)
+        finished, code, usage = os.wait4(pid, os.WNOHANG)
         if finished:
             status, running = code, False
+            # Charge this binary and its reaped children, excluding the wrapper's cleanup.
+            if cpu is not None:
+                cpu.update(user_seconds=usage.ru_utime, system_seconds=usage.ru_stime)
     drain_forks()
     observed = forked if watch is not None else None
     leaked = settle() if observed is not False else {}
@@ -200,6 +203,29 @@ def failure_report(events, package, output):
     return {"output": str(path), "tests": tests[:MAX_FAILED_TESTS]}
 
 
+def scratch_filesystems(tmpdir):
+    """Identify Linux mounts by device, without publishing paths or running another process."""
+    try:
+        mounts = Path("/proc/self/mountinfo").read_bytes().splitlines()
+    except OSError:
+        return {}
+    devices = {}
+    for line in mounts:
+        fields, _, details = line.partition(b" - ")
+        if details:
+            devices[fields.split()[2]] = details.split()[0].decode("ascii", "replace")
+    types = {}
+    for name, path in (("tmpdir", tmpdir), ("shm", "/dev/shm")):
+        try:
+            device = os.stat(path).st_dev
+        except OSError:
+            continue
+        key = f"{os.major(device)}:{os.minor(device)}".encode()
+        if key in devices:
+            types[name] = devices[key]
+    return types
+
+
 def main():
     binary, *arguments = sys.argv[1:]
     environment = dict(os.environ)
@@ -209,18 +235,18 @@ def main():
         os.execve(binary, [binary, *arguments], child_environment)
     package = package_name(os.getcwd(), environment["PW_TEST_MODULE_ROOT"])
     starts = environment.get("PW_TEST_PACKAGE_STARTS")
-    if starts or "PW_TEST_PACKAGE_WORKERS" in environment:
-        from verification_resources import bounded_environment
-        widths = json.loads(environment.get("PW_TEST_PACKAGE_WORKERS", "{}"))
-        workers = widths.get(package, int(environment["GOMAXPROCS"]))
-        child_environment["GOMAXPROCS"] = str(workers)
-        child_environment = bounded_environment(child_environment, workers)
+    from verification_lifecycle.package_workers import binary_limits
+    from verification_resources import bounded_environment
+    workers, arguments = binary_limits(environment, package, arguments)
+    child_environment.update(GOMAXPROCS=str(workers), GO_TEST_PARALLEL=str(workers))
+    child_environment = bounded_environment(child_environment, workers)
     race = environment.get("PW_TEST_RACE") == "1"
     started = time.monotonic()
     heap_limit = budget(package)
     limit = budget(package, race)
     entry = f"{OWNER_ENV}={os.getpid()}-{os.urandom(8).hex()}"
     scan = {}
+    cpu = {}
 
     def settle():
         scan_started = time.monotonic()
@@ -234,7 +260,7 @@ def main():
             emit(starts, {"package": package, "workers": workers})
         status, output, forked, resource_limit, leaked, memory = execute(
             binary, arguments, {**runtime_environment(child_environment, heap_limit), OWNER_ENV: entry.partition("=")[2]},
-            owner, fork_observable(), settle, limit)
+            owner, fork_observable(), settle, limit, cpu=cpu)
     elapsed = time.monotonic() - started
     code = os.waitstatus_to_exitcode(status)
     if resource_limit:
@@ -249,7 +275,9 @@ def main():
         diagnostic = f"\npackage left child processes: {package}: {leaked_names}\n".encode()
         output += diagnostic
         write_all(diagnostic)
-    event = {"package": package, "exit_code": code, "elapsed": round(elapsed, 3), "forked": forked}
+    event = {"package": package, "exit_code": code, "elapsed": round(elapsed, 3), "forked": forked, "cpu": cpu}
+    if "TMPDIR" in child_environment:
+        event["filesystems"] = scratch_filesystems(child_environment["TMPDIR"])
     if "PW_TEST_PACKAGE_WORKERS" in environment:
         event["gomaxprocs"] = int(child_environment["GOMAXPROCS"])
     if scan:
