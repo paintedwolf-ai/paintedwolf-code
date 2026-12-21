@@ -136,7 +136,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	var terminalReject *toolrejection.ToolReject
 	stopCode := ""
 	if resp.CopyRefused != nil {
-		terminalReject = DatabaseStop(shell.RecordsCopyRefused, &shell.Error{Kind: shell.RecordsCopyRefused, Err: resp.CopyRefused}, shell.Result{Status: 1})
+		terminalReject = DatabaseStop(shell.RecordsCopyRefused, resp.CopyRefused, shell.Result{Status: 1})
 		stopCode = terminalReject.Code
 	} else if resp.Stop != nil {
 		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
