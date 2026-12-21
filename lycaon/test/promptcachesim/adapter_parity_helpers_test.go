@@ -44,8 +44,8 @@ func loadShippedCatalog(t *testing.T) shippedProviderCatalog {
 	var cat shippedProviderCatalog
 	testutil.FailErr(t, "parse providers catalog", yaml.Unmarshal(data, &cat))
 	testutil.FailErr(t, "validate shipped prompt cache catalog", providerprofile.ValidatePromptCache(cat.Profiles, cat.Rules))
-	providerprofile.SetPromptCacheRules(cat.Rules)
-	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+	providerprofile.PublishCatalogRules(nil, nil, nil, cat.Rules)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 	return cat
 }
 

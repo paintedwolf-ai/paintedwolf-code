@@ -32,11 +32,20 @@ func seedEnrichmentFixture(t *testing.T, cfg compaction.CompactionConfig) (*Serv
 	canonical := seedTurn(t, sqlStore, sess.ID, 6, "recorded observation")
 	last := canonical[len(canonical)-1]
 	text := strings.Repeat("Prior continuation content. ", 80)
+	sources := make([]messageview.ContinuationSource, 0, len(canonical))
+	for _, row := range canonical {
+		sources = append(sources, messageview.ContinuationSource{
+			MessageID:   row.ID,
+			Ord:         row.Ord,
+			Disposition: messageview.ContinuationSourceReference,
+		})
+	}
 	record := &messageview.Continuation{
 		Format:     messageview.ContinuationFormat,
 		Window:     svc.compactionConfig(t.Context(), sess).ModelContextWindow,
 		ThroughOrd: last.Ord,
-		Reason:     "references_only",
+		Sources:    sources,
+		Reason:     messageview.ContinuationReasonReferencesOnly,
 	}
 	testutil.FailErr(t, "publish baseline", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
 		Generation:        1,
