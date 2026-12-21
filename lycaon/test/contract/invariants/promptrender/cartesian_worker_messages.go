@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -38,7 +39,13 @@ func selectWorkerMessageLimitCells(cells []oarproducers.AuthCell, role, tool str
 }
 
 func cellCanWrite(c oarproducers.AuthCell) bool {
-	return c.Reach.Status("write") == toolreach.Callable || c.Reach.Program("write")
+	if c.Reach.Status("write") == toolreach.Callable {
+		return true
+	}
+	if forms, ok := toolcontract.RetiredCommandForms("write"); ok && len(forms) > 0 {
+		return c.Reach.Program(forms[0])
+	}
+	return c.Reach.Program("write")
 }
 
 func runWorkerMessageBodyLimitMatrix(
