@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/flosch/pongo2/v6"
+
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -15,7 +17,12 @@ import (
 // For every tool in the stock catalog:
 //   - a call passed as a plain string in template inputs is rejected as
 //     "neither authored whole nor host-built";
-//   - the same call passed as a sealed hostsyntax.ToolCall is accepted;
+//   - a plain string rendered alongside an unrelated matching sealed ToolCall
+//     under an unused key is still rejected;
+//   - a plain string rendered in the taken branch when a matching sealed
+//     ToolCall sits in an unselected branch is still rejected;
+//   - the same call passed as a sealed hostsyntax.ToolCall and actually
+//     emitted (directly or in a taken branch) is accepted;
 //   - a hostsyntax.CallShape whose text parses as a tool call still runs
 //     through call validation and is rejected if its arguments are invalid;
 //   - a hostsyntax.CallShape whose text is classified as an outline by the
@@ -31,8 +38,10 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 
 	tpl, err := pongoplain.Compile("Use {{ call }} now.")
 	testutil.FailErr(t, "compile template", err)
+	branchTpl, err := pongoplain.Compile("{% if use_sealed %}Use {{ sealed }} now.{% else %}Use {{ plain }} now.{% endif %}")
+	testutil.FailErr(t, "compile branch template", err)
 
-	runRender := func(t *testing.T, input any) []string {
+	runTemplate := func(t *testing.T, tmpl *pongo2.Template, values map[string]any) []string {
 		t.Helper()
 		tracker := hoststate.NewCoverageTracker()
 		audit := newRenderedCallAudit(nil, s.Names.KnownName, stockCallSchemas(s))
@@ -41,7 +50,7 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 		restore := tracker.Install()
 		defer restore()
 
-		_, err := pongoplain.Execute(ctx, tpl, map[string]any{"call": input})
+		_, err := pongoplain.Execute(ctx, tmpl, values)
 		testutil.FailErr(t, "execute template", err)
 		return audit.violations()
 	}
@@ -53,26 +62,43 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 		sealed := hostsyntax.NewToolCall(tool, nil, true)
 
 		// Negative: plain string spliced into template inputs must be reported.
-		gotPlain := runRender(t, sealed.String())
+		gotPlain := runTemplate(t, tpl, map[string]any{"call": sealed.String()})
 		if len(gotPlain) != 1 || !strings.Contains(gotPlain[0], "neither authored whole nor host-built") {
 			t.Errorf("tool %s plain string: violations = %v, want single 'neither authored whole nor host-built'", tool, gotPlain)
 		}
 
+		// Negative: unrelated matching sealed ToolCall under an unused key must not credit a plain string.
+		gotUnused := runTemplate(t, tpl, map[string]any{"call": sealed.String(), "unused_sealed": sealed})
+		if len(gotUnused) != 1 || !strings.Contains(gotUnused[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s unused sealed key: violations = %v, want single 'neither authored whole nor host-built'", tool, gotUnused)
+		}
+
+		// Negative: matching sealed ToolCall in an unselected branch must not credit a plain string.
+		gotUnselected := runTemplate(t, branchTpl, map[string]any{"use_sealed": false, "sealed": sealed, "plain": sealed.String()})
+		if len(gotUnselected) != 1 || !strings.Contains(gotUnselected[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s unselected branch: violations = %v, want single 'neither authored whole nor host-built'", tool, gotUnselected)
+		}
+
+		// Positive: matching sealed ToolCall in the selected branch is accepted.
+		if gotSelected := runTemplate(t, branchTpl, map[string]any{"use_sealed": true, "sealed": sealed, "plain": sealed.String()}); len(gotSelected) != 0 {
+			t.Errorf("tool %s selected branch: violations = %v, want none", tool, gotSelected)
+		}
+
 		// Positive: same call passed as a sealed hostsyntax.ToolCall must be accepted.
-		if gotSealed := runRender(t, sealed); len(gotSealed) != 0 {
+		if gotSealed := runTemplate(t, tpl, map[string]any{"call": sealed}); len(gotSealed) != 0 {
 			t.Errorf("tool %s sealed ToolCall: violations = %v, want none", tool, gotSealed)
 		}
 
 		// Shapes never bypass call validation when the span parses as a tool call.
 		invalidCallAsShape := hostsyntax.NewCallShape(tool + `(undeclared_audit_probe_arg="x")`)
-		gotInvalidShape := runRender(t, invalidCallAsShape)
+		gotInvalidShape := runTemplate(t, tpl, map[string]any{"call": invalidCallAsShape})
 		if len(gotInvalidShape) != 1 || !strings.Contains(gotInvalidShape[0], "host-built call is rejected") {
 			t.Errorf("tool %s CallShape with parseable invalid call: violations = %v, want 'host-built call is rejected'", tool, gotInvalidShape)
 		}
 
 		// A CallShape whose span the call parser classifies as an outline is accepted.
 		outlineShape := hostsyntax.NewCallShape(tool + `({outline: UNQUOTED})`)
-		if gotOutline := runRender(t, outlineShape); len(gotOutline) != 0 {
+		if gotOutline := runTemplate(t, tpl, map[string]any{"call": outlineShape}); len(gotOutline) != 0 {
 			t.Errorf("tool %s CallShape outline: violations = %v, want none", tool, gotOutline)
 		}
 	}

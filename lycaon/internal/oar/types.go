@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -158,6 +159,10 @@ type Decision struct {
 	// carries ([OAR-COPY-7]). Substitution does not change the decision
 	// ([OAR-COPY-6], [OAR-DOC-18]).
 	Copy map[string]string
+	// EmittedCopyValues records sealed hostsyntax.Encoded values actually
+	// interpolated into each Copy field, populated only while output
+	// observation is active.
+	EmittedCopyValues map[string][]hostsyntax.Encoded
 	// NextStepsErr reports steps left out because their facts could not be assembled.
 	NextStepsErr error
 }

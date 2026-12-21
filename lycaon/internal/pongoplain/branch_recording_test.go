@@ -234,3 +234,72 @@ func TestObserveOutputCapturesSealedHostsyntaxValues(t *testing.T) {
 		}
 	}
 }
+
+func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
+	if ObservingOutput(t.Context()) {
+		t.Fatal("ObservingOutput must be false when no recorder is active")
+	}
+
+	toolCall := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
+	otherCall := hostsyntax.NewToolCall("read", map[string]any{"path": "a.go"}, false)
+
+	tpl, err := Compile("{% if use_sealed %}{{ sealed }}{% else %}{{ plain }}{% endif %}{% if guarded %} ok{% endif %}")
+	testutil.FailErr(t, "compile", err)
+
+	var seen []hostsyntax.Encoded
+	rec := &BranchRecorder{
+		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Encoded) {
+			seen = append([]hostsyntax.Encoded(nil), encoded...)
+		},
+	}
+	ActiveBranchRecorder.Store(rec)
+	defer ActiveBranchRecorder.Store(nil)
+
+	if !ObservingOutput(t.Context()) {
+		t.Fatal("ObservingOutput must be true when ObserveOutput recorder is active")
+	}
+
+	// Unselected branch + unused key + truthiness-only guard must emit zero sealed values.
+	out, err := Execute(t.Context(), tpl, map[string]any{
+		"use_sealed": false,
+		"sealed":     toolCall,
+		"unused":     toolCall,
+		"guarded":    otherCall,
+		"plain":      toolCall.String(),
+	})
+	testutil.FailErr(t, "execute unselected", err)
+	if out != toolCall.String()+" ok" {
+		t.Fatalf("unexpected output: %q", out)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("unselected branch / unused key / truthiness guard credited %#v, want none", seen)
+	}
+
+	// Selected branch must emit only the actually-formatted sealed value.
+	seen = nil
+	out, err = Execute(t.Context(), tpl, map[string]any{
+		"use_sealed": true,
+		"sealed":     toolCall,
+		"unused":     otherCall,
+		"guarded":    otherCall,
+		"plain":      "unused",
+	})
+	testutil.FailErr(t, "execute selected", err)
+	if out != toolCall.String()+" ok" {
+		t.Fatalf("unexpected output: %q", out)
+	}
+	if len(seen) != 1 || seen[0] != toolCall {
+		t.Fatalf("selected branch emitted %#v, want [%v]", seen, toolCall)
+	}
+
+	// Context-carried composed values are merged without adding context keys.
+	seen = nil
+	ctx := WithEmittedValues(WithEmittedValues(t.Context(), toolCall), otherCall)
+	plainTpl, err := Compile("{{ text }}")
+	testutil.FailErr(t, "compile plain", err)
+	_, err = Execute(ctx, plainTpl, map[string]any{"text": "composed"})
+	testutil.FailErr(t, "execute composed", err)
+	if len(seen) != 2 || !slices.Contains(seen, toolCall) || !slices.Contains(seen, otherCall) {
+		t.Fatalf("WithEmittedValues emitted %#v, want both calls", seen)
+	}
+}

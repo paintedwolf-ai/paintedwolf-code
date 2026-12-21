@@ -9,8 +9,10 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 )
 
 // RejectCodeView holds rendering metadata; Instead supplies branch_instruction.
@@ -210,19 +212,44 @@ func scenarioTool(entry HintEntry, sc ScenarioEntry) string {
 // RenderUnifiedRejectBlock renders the single reject template for a code.
 func RenderUnifiedRejectBlock(ctx context.Context, code string, entry HintEntry, data map[string]any) (string, error) {
 	view := NormalizeRejectCodeView(code, entry)
+	var what, cause, why, fix, instead string
+	if pongoplain.ObservingOutput(ctx) {
+		facts := oarcopy.FactsFromData(data)
+		fields := map[string][]hostsyntax.Encoded{}
+		renderTracked := func(field, tmpl string) string {
+			text, bindings := renderFieldTemplateWithBindings(tmpl, facts)
+			if vals := resolveEmittedDataValues(bindings, data); len(vals) > 0 {
+				fields[field] = vals
+			}
+			return text
+		}
+		what = renderTracked("what", view.What)
+		cause = renderTracked("cause", view.Cause)
+		why = renderTracked("why", view.Why)
+		fix = renderTracked("fix", view.Fix)
+		instead = renderTracked("instead", view.Instead)
+		if emitted := emittedRejectValues(what, cause, why, fix, instead, "what", fields); len(emitted) > 0 {
+			ctx = pongoplain.WithEmittedValues(ctx, emitted...)
+		}
+	} else {
+		what = renderFieldTemplate(view.What, data)
+		cause = renderFieldTemplate(view.Cause, data)
+		why = renderFieldTemplate(view.Why, data)
+		fix = renderFieldTemplate(view.Fix, data)
+		instead = renderFieldTemplate(view.Instead, data)
+	}
 	payload := map[string]any{
-		"execution":  commandRecoveryView(data),
-		"code":       view.ID,
-		"emit":       view.Emit,
-		"effect":     view.Effect,
-		"anchor":     view.Anchor,
-		"category":   view.Category,
-		"what":       renderFieldTemplate(view.What, data),
-		"cause":      renderFieldTemplate(view.Cause, data),
-		"why":        renderFieldTemplate(view.Why, data),
-		"fix":        renderFieldTemplate(view.Fix, data),
-		"instead":    renderFieldTemplate(view.Instead, data),
-		"host_calls": extractHostValues(data),
+		"execution": commandRecoveryView(data),
+		"code":      view.ID,
+		"emit":      view.Emit,
+		"effect":    view.Effect,
+		"anchor":    view.Anchor,
+		"category":  view.Category,
+		"what":      what,
+		"cause":     cause,
+		"why":       why,
+		"fix":       fix,
+		"instead":   instead,
 	}
 	return RenderGuidance(ctx, "reject/_reject", payload)
 }
@@ -233,4 +260,13 @@ func renderFieldTemplate(tmpl string, ctx map[string]any) string {
 		return tmpl
 	}
 	return strings.TrimSpace(oarcore.RenderCopy(tmpl, oarcopy.FactsFromData(ctx)))
+}
+
+func renderFieldTemplateWithBindings(tmpl string, facts map[string]any) (string, []string) {
+	tmpl = strings.TrimSpace(tmpl)
+	if tmpl == "" {
+		return tmpl, nil
+	}
+	rendered, bindings := oarcore.RenderCopyWithBindings(tmpl, facts)
+	return strings.TrimSpace(rendered), bindings
 }

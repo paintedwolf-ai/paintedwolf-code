@@ -33,6 +33,63 @@ type executionState struct {
 	// unobserved marks a render no reader receives; it records nothing.
 	unobserved     bool
 	scopedRecorder *BranchRecorder
+	// emitted records sealed hostsyntax.Encoded values actually formatted into
+	// output while ObserveOutput is active.
+	emitted []hostsyntax.Encoded
+}
+
+type emittedValuesKey struct{}
+
+// ObservingOutput reports whether a render on ctx has an active output observer.
+func ObservingOutput(ctx context.Context) bool {
+	rec := ActiveBranchRecorder.Load()
+	if rec != nil && rec.SelectRecorder != nil && ctx != nil {
+		if scoped := rec.SelectRecorder(ctx); scoped != nil {
+			rec = scoped
+		}
+	}
+	return rec != nil && rec.ObserveOutput != nil
+}
+
+// WithEmittedValues attaches sealed hostsyntax.Encoded values that were already
+// emitted into composed text carried by ctx (for example, OAR rejection copy
+// formatted into reject/_reject) without placing unused audit keys into the
+// template context.
+func WithEmittedValues(ctx context.Context, values ...hostsyntax.Encoded) context.Context {
+	if ctx == nil || len(values) == 0 {
+		return ctx
+	}
+	var merged []hostsyntax.Encoded
+	if prev, ok := ctx.Value(emittedValuesKey{}).([]hostsyntax.Encoded); ok && len(prev) > 0 {
+		merged = make([]hostsyntax.Encoded, 0, len(prev)+len(values))
+		merged = append(merged, prev...)
+		merged = append(merged, values...)
+	} else {
+		merged = append([]hostsyntax.Encoded(nil), values...)
+	}
+	return context.WithValue(ctx, emittedValuesKey{}, merged)
+}
+
+func emittedValuesFromContext(ctx context.Context) []hostsyntax.Encoded {
+	if ctx == nil {
+		return nil
+	}
+	values, _ := ctx.Value(emittedValuesKey{}).([]hostsyntax.Encoded)
+	return values
+}
+
+// emittedEncoded wraps a non-empty hostsyntax.Encoded value only while an
+// output observer is active, recording provenance when pongo2 formats the value
+// into output rather than when the value merely enters context.
+type emittedEncoded struct {
+	encoded hostsyntax.Encoded
+	text    string
+	state   *executionState
+}
+
+func (v emittedEncoded) String() string {
+	v.state.emitted = append(v.state.emitted, v.encoded)
+	return v.text
 }
 
 // recorder is the active branch recorder for a render that a reader receives,
@@ -123,7 +180,11 @@ func executeWithHook(
 			state.scopedRecorder, rec = scoped, scoped
 		}
 	}
-	normalized, encoded, normErr := normalizeContext(values, rec != nil && rec.ObserveOutput != nil)
+	var observer *executionState
+	if rec != nil && rec.ObserveOutput != nil {
+		observer = state
+	}
+	normalized, normErr := normalizeContext(values, observer)
 	if normErr != nil {
 		return "", normErr
 	}
@@ -152,7 +213,11 @@ func executeWithHook(
 	out = writer.buf.String()
 	if rec != nil && rec.ObserveOutput != nil {
 		name, _ := templateName(tpl)
-		rec.ObserveOutput(name, out, encoded)
+		emitted := state.emitted
+		if carried := emittedValuesFromContext(ctx); len(carried) > 0 {
+			emitted = append(emitted, carried...)
+		}
+		rec.ObserveOutput(name, out, emitted)
 	}
 	return out, nil
 }
@@ -170,11 +235,10 @@ func ExecuteDetachedUnobserved(tpl *pongo2.Template, values map[string]any) (str
 }
 
 type contextBudget struct {
-	nodes          int
-	bytes          int
-	seen           map[visit]bool
-	collectEncoded bool
-	encoded        []hostsyntax.Encoded
+	nodes    int
+	bytes    int
+	seen     map[visit]bool
+	observer *executionState
 }
 
 type visit struct {
@@ -182,16 +246,16 @@ type visit struct {
 	ptr uintptr
 }
 
-func normalizeContext(values map[string]any, collectEncoded bool) (map[string]any, []hostsyntax.Encoded, error) {
+func normalizeContext(values map[string]any, observer *executionState) (map[string]any, error) {
 	if values == nil {
-		return map[string]any{}, nil, nil
+		return map[string]any{}, nil
 	}
-	b := &contextBudget{seen: make(map[visit]bool), collectEncoded: collectEncoded}
+	b := &contextBudget{seen: make(map[visit]bool), observer: observer}
 	v, err := b.normalize(reflect.ValueOf(values), 0)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return v.Interface().(map[string]any), b.encoded, nil
+	return v.Interface().(map[string]any), nil
 }
 
 func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, error) {
@@ -228,10 +292,22 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, er
 
 	if v.CanInterface() {
 		if encoded, ok := v.Interface().(hostsyntax.Encoded); ok {
-			if b.collectEncoded {
-				b.encoded = append(b.encoded, encoded)
+			text := encoded.String()
+			if b.observer != nil && text != "" {
+				b.nodes++
+				if b.nodes > MaxContextNodes {
+					return reflect.Value{}, fmt.Errorf("%w: more than %d values", ErrContextLimit, MaxContextNodes)
+				}
+				if err := b.addBytes(len(text)); err != nil {
+					return reflect.Value{}, err
+				}
+				return reflect.ValueOf(emittedEncoded{
+					encoded: encoded,
+					text:    text,
+					state:   b.observer,
+				}), nil
 			}
-			return b.normalize(reflect.ValueOf(encoded.String()), depth)
+			return b.normalize(reflect.ValueOf(text), depth)
 		}
 	}
 	switch v.Kind() {

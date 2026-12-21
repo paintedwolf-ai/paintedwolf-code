@@ -144,3 +144,19 @@ func TestRenderCopyHonorsIfElseNot(t *testing.T) {
 		t.Fatalf("if false = %q", got)
 	}
 }
+
+func TestRenderCopyWithBindingsRecordsOnlyTakenBranches(t *testing.T) {
+	tmpl := "{% if use_a %}{{ call_a }}{% else %}{{ call_b }}{% endif %}"
+	got, bindings := RenderCopyWithBindings(tmpl, map[string]any{
+		"use_a":  false,
+		"call_a": "a",
+		"call_b": "b",
+		"unused": "u",
+	})
+	if got != "b" {
+		t.Fatalf("render = %q, want %q", got, "b")
+	}
+	if len(bindings) != 1 || bindings[0] != "call_b" {
+		t.Fatalf("bindings = %#v, want [call_b]", bindings)
+	}
+}
