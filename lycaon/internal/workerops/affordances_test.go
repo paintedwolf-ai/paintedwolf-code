@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -421,5 +422,28 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 	testutil.FailErr(t, "instruct round 1 -> 2", err)
 	if r2.Outcome != api.WorkerInstructOutcomeStarted || r2.Round != 2 || r2.JobID != "job-r2" {
 		t.Fatalf("round 2 receipt = %+v, want started round 2 job-r2", r2)
+	}
+}
+
+func TestInstructClosedWorkerAbsentFromRosterRefusesClosed(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	_, err := f.records.Close(ctx, f.coord, op("close-surveyor"), f.workerID, "withdrawn")
+	testutil.FailErr(t, "close surveyor", err)
+
+	aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{})
+	testutil.FailErr(t, "affordances after close", err)
+	if _, observed := aff.ObservedRounds["surveyor"]; observed {
+		t.Fatalf("closed worker should be omitted from ObservedRounds: %+v", aff.ObservedRounds)
+	}
+
+	_, err = f.svc.Instruct(ctx, f.coord, op("instruct-after-close"), workerops.Instruction{
+		Worker:       "surveyor",
+		Instructions: "after withdraw",
+		RoundCheck:   workerops.RoundCheckAbsent,
+	}, f.enqueue("job-never"))
+	var ref *workerops.Refusal
+	if !errors.As(err, &ref) || ref.View.State != workerstate.Closed || ref.Op != workerstate.OpInstruct {
+		t.Fatalf("instruct closed worker err = %v, want Refusal(state=%q, op=%q)", err, workerstate.Closed, workerstate.OpInstruct)
 	}
 }

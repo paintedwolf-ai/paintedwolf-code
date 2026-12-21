@@ -1,10 +1,12 @@
 """Run the declared Workers and Approvals sidecar families during changed coverage."""
 
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import functools
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -92,14 +94,31 @@ def run_family(runner, family, family_flag, binary_flag, output_flag, summary_na
                                  f"\n{stdout}\n{stderr}")
 
 
+@contextlib.contextmanager
+def stage_runtime(runtime):
+    """Stage the verified runtime under the lease's lycaon-harness.<8>/runtime path."""
+    with tempfile.TemporaryDirectory(prefix="lycaon-harness.") as stage_dir:
+        staged = Path(stage_dir) / "runtime"
+        staged.mkdir()
+        for name in ("sidecar", "pw-document-core", "coverage-inputs.json"):
+            src = runtime / name
+            dst = staged / name
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+        os.symlink(runtime / "engine-root", staged / "engine-root")
+        yield staged
+
+
 def run_batches(batches):
     runtime = Path(os.environ.get("PW_WEA_COVERAGE_STATE", "")) / "runtime"
     if not runtime.is_absolute():
         raise RuntimeError("native WEA coverage requires prepared PW_WEA_COVERAGE_STATE")
     verify_runtime(runtime)
     failures = []
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        for task in [executor.submit(run, runtime) for run in batches]:
+    with stage_runtime(runtime) as staged, ThreadPoolExecutor(max_workers=3) as executor:
+        for task in [executor.submit(run, staged) for run in batches]:
             try:
                 task.result()
             except AssertionError as error:
