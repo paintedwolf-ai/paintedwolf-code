@@ -225,7 +225,7 @@ var callerScopeFixtures = map[string]callerScopeFixture{
 	"cairo":      {"m.cairo", "fn target() -> felt252 { 1 }\nfn clean() -> felt252 { target() }\nfn broken() -> felt252 { missing() }\n"},
 	"circom":     {"m.circom", "function target() { return 1; }\nfunction clean() { return target(); }\nfunction broken() { return missing(); }\n"},
 	"clojure":    {"m.clj", "(ns m)\n(defn target [] 1)\n(defn clean [] (target))\n(defn broken [] (missing))\n"},
-	"commonlisp": {"m.lisp", "(defun target () 1)\n(defun clean () (target))\n(defun broken () (missing))\n"},
+	"commonlisp": {"m.lisp", "(labels ((target () 1) (clean () (target)) (broken () (missing))) (clean))\n"},
 	"cpp":        {"m.cpp", "int target(){return 1;}\nint clean(){return target();}\nint broken(){return missing();}\n"},
 	"dart":       {"m.dart", "int target() => 1;\nint clean() => target();\nint broken() => missing();\n"},
 	"elixir":     {"m.ex", "defmodule M do\n  def target(), do: 1\n  def clean(), do: target()\n  def broken(), do: missing()\nend\n"},
@@ -235,7 +235,7 @@ var callerScopeFixtures = map[string]callerScopeFixture{
 	"java":       {"M.java", "class M {\n  static int target() { return 1; }\n  int clean() { return target(); }\n  int broken() { return missing(); }\n}\n"},
 	"javascript": {"m.js", "function target(){return 1}\nfunction clean(){return target()}\nfunction broken(){return missing()}\n"},
 	"jsonnet":    {"m.jsonnet", "local target() = 1;\nlocal clean() = target();\nlocal broken() = missing();\n{ a: clean(), b: broken() }\n"},
-	"julia":      {"m.jl", "function target() 1 end\nfunction clean() target() end\nfunction broken() missing() end\n"},
+	"julia":      {"m.jl", "target() = 1\nclean() = target()\nbroken() = missing()\n"},
 	"kotlin":     {"m.kt", "fun target(): Int = 1\nfun clean(): Int = target()\nfun broken(): Int = missing()\n"},
 	"lua":        {"m.lua", "local function target() return 1 end\nlocal function clean() return target() end\nlocal function broken() return missing() end\n"},
 	"move":       {"m.move", "module 0x1::M {\n  public fun target(): u64 { 1 }\n  fun clean(): u64 { target() }\n  fun broken(): u64 { missing() }\n}\n"},
@@ -1088,11 +1088,14 @@ func TestSummaryUnresolvedDiagnosticsBudgetAndAtomicRollback(t *testing.T) {
 // noncallable, candidate overflow, and missing origin without manufacturing
 // candidate rows on summary reads.
 func TestSharedUnresolvedClassificationParity(t *testing.T) {
-	overflow := workspace{
-		"pkg/caller.go": "package pkg\nfunc Caller() int { return F() }\n",
+	var overflowDecls strings.Builder
+	overflowDecls.WriteString("package pkg\n")
+	for range graph.MaxCandidates + 2 {
+		overflowDecls.WriteString("func F() int { return 1 }\n")
 	}
-	for i := range graph.MaxCandidates + 2 {
-		overflow[fmt.Sprintf("pkg/d%02d.go", i)] = "package pkg\nfunc F() int { return 1 }\n"
+	overflow := workspace{
+		"pkg/decls.go":  overflowDecls.String(),
+		"pkg/caller.go": "package pkg\nfunc Caller() int { return F() }\n",
 	}
 	cases := []struct {
 		name       string
