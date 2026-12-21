@@ -172,35 +172,141 @@ func assertExactCallSites(t *testing.T, c *command, src string, wantCalls, wantU
 	}
 }
 
-// Scheme special forms (definitions, bindings, quotation) are never call sites;
-// only executable calls in initializers, updates, unquoted positions and bodies
+// Every registered Scheme special form has an explicit operand-role obligation
+// driven from graph.SpecialForms["scheme"]. Special forms, library names,
+// binding lists, clause data, and quoted data never become call sites; only
+// executable calls in initializers, updates, unquoted positions, and bodies
 // count, each checked by exact site identity (byte span + callee/reason).
 func TestSchemeSpecialFormsAndQuotationCallSites(t *testing.T) {
 	const header = "(define (f) 1)\n(define (g) 2)\n"
-	cases := []struct {
-		name           string
+	type formObligation struct {
+		role           string
 		body           string
 		wantCalls      []expectedCallSite
 		wantUnresolved []expectedCallSite
-	}{
-		{
-			name:      "definition-and-body",
-			body:      "(define (caller) (f))\n",
-			wantCalls: []expectedCallSite{{marker: "(caller) (f)", site: "(f)", label: "f"}},
+	}
+	obligations := map[string]formObligation{
+		"define": {
+			role: "binding-and-curried-formals",
+			body: "(define (h a b) (f))\n(define v (g))\n(define (((curried a) b) c) (f))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(h a b) (f)", site: "(f)", label: "f"},
+				{marker: "v (g)", site: "(g)", label: "g"},
+				{marker: "c) (f)", site: "(f)", label: "f"},
+			},
 		},
-		{
-			name:      "variable-initializer",
-			body:      "(define v (f))\n",
-			wantCalls: []expectedCallSite{{marker: "v (f)", site: "(f)", label: "f"}},
+		"define-syntax": {
+			role: "syntax-definition",
+			body: "(define-syntax m (syntax-rules () ((_ x) x)))\n",
 		},
-		{
-			name:      "define-values-binding-list",
+		"define-values": {
+			role:      "binding-list-and-initializer",
 			body:      "(define-values (x y) (f))\n",
 			wantCalls: []expectedCallSite{{marker: "(x y) (f)", site: "(f)", label: "f"}},
 		},
-		{
-			name: "do-bindings-initializers-updates",
-			body: "(define (loop) (do ((x (f) (g)) (y (g))) ((f) (g)) (f)))\n",
+		"define-record-type": {
+			role: "record-syntax",
+			body: "(define-record-type <pare> (kons x y) pare? (x kar set-kar!) (y kdr))\n",
+		},
+		"define-library": {
+			role:      "library-name-and-body",
+			body:      "(define-library (b) (export f) (import (scheme base)) (begin (f)))\n",
+			wantCalls: []expectedCallSite{{marker: "(begin (f)", site: "(f)", label: "f"}},
+		},
+		"lambda": {
+			role:      "formals-and-body",
+			body:      "(define fn (lambda (x y) (f)))\n",
+			wantCalls: []expectedCallSite{{marker: "(x y) (f)", site: "(f)", label: "f"}},
+		},
+		"case-lambda": {
+			role: "clause-head-formals-and-body",
+			body: "(define cl (case-lambda ((a b) (f)) ((x) (g))))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(a b) (f)", site: "(f)", label: "f"},
+				{marker: "(x) (g)", site: "(g)", label: "g"},
+			},
+		},
+		"let": {
+			role: "binding-entries-and-body",
+			body: "(define (b) (let ((x (f))) (let loop ((y (g))) (f))))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(x (f)", site: "(f)", label: "f"},
+				{marker: "(y (g)", site: "(g)", label: "g"},
+				{marker: ")) (f)", site: "(f)", label: "f"},
+			},
+		},
+		"let*": {
+			role: "binding-entries-and-body",
+			body: "(define (b) (let* ((x (f)) (y (g))) (f)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(x (f)", site: "(f)", label: "f"},
+				{marker: "(y (g)", site: "(g)", label: "g"},
+				{marker: ")) (f)", site: "(f)", label: "f"},
+			},
+		},
+		"letrec": {
+			role: "binding-entries-and-body",
+			body: "(define (b) (letrec ((k (lambda () (f)))) (k)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "() (f)", site: "(f)", label: "f"},
+				{marker: ")) (k)", site: "(k)", label: "k"},
+			},
+		},
+		"letrec*": {
+			role: "binding-entries-and-body",
+			body: "(define (b) (letrec* ((x (f)) (y (g))) (f)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(x (f)", site: "(f)", label: "f"},
+				{marker: "(y (g)", site: "(g)", label: "g"},
+				{marker: ")) (f)", site: "(f)", label: "f"},
+			},
+		},
+		"let-values": {
+			role: "nested-binding-heads-and-body",
+			body: "(define (b) (let-values (((x y) (f))) (g)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(x y) (f)", site: "(f)", label: "f"},
+				{marker: "))) (g)", site: "(g)", label: "g"},
+			},
+		},
+		"let*-values": {
+			role: "nested-binding-heads-and-body",
+			body: "(define (b) (let*-values (((a b) (g))) (f)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(a b) (g)", site: "(g)", label: "g"},
+				{marker: "))) (f)", site: "(f)", label: "f"},
+			},
+		},
+		"let-syntax": {
+			role:      "syntax-bindings-and-body",
+			body:      "(define (b) (let-syntax ((m (syntax-rules () ((_ x) x)))) (f)))\n",
+			wantCalls: []expectedCallSite{{marker: ")))) (f)", site: "(f)", label: "f"}},
+		},
+		"letrec-syntax": {
+			role:      "syntax-bindings-and-body",
+			body:      "(define (b) (letrec-syntax ((m (syntax-rules () ((_ x) x)))) (g)))\n",
+			wantCalls: []expectedCallSite{{marker: ")))) (g)", site: "(g)", label: "g"}},
+		},
+		"parameterize": {
+			role: "binding-entries-and-body",
+			body: "(define (b) (parameterize ((p (f))) (g)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(p (f)", site: "(f)", label: "f"},
+				{marker: ")) (g)", site: "(g)", label: "g"},
+			},
+		},
+		"guard": {
+			role: "clause-entries-and-body",
+			body: "(define (b) (guard (ex ((f) (g))) (f)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(ex ((f)", site: "(f)", label: "f"},
+				{marker: "((f) (g)", site: "(g)", label: "g"},
+				{marker: "))) (f)", site: "(f)", label: "f"},
+			},
+		},
+		"do": {
+			role: "binding-entries-initializers-updates",
+			body: "(define (b) (do ((x (f) (g)) (y (g))) ((f) (g)) (f)))\n",
 			wantCalls: []expectedCallSite{
 				{marker: "(x (f)", site: "(f)", label: "f"},
 				{marker: "(x (f) (g)", site: "(g)", label: "g"},
@@ -210,96 +316,174 @@ func TestSchemeSpecialFormsAndQuotationCallSites(t *testing.T) {
 				{marker: "(g)) (f)", site: "(f)", label: "f"},
 			},
 		},
-		{
-			name: "let-values-nested-bindings",
-			body: "(define (lv) (let-values (((x y) (f))) (let*-values (((a b) (g))) (f))))\n",
+		"cond": {
+			role: "clauses-executable",
+			body: "(define (b) (cond ((f) (g)) (else (f))))\n",
 			wantCalls: []expectedCallSite{
-				{marker: "(x y) (f)", site: "(f)", label: "f"},
-				{marker: "(a b) (g)", site: "(g)", label: "g"},
-				{marker: "))) (f)", site: "(f)", label: "f"},
+				{marker: "((f)", site: "(f)", label: "f"},
+				{marker: "((f) (g)", site: "(g)", label: "g"},
+				{marker: "(else (f)", site: "(f)", label: "f"},
 			},
 		},
-		{
-			name: "formals-and-curried-define",
-			body: "(define (h a b) (f))\n(define (((curried a) b) c) (g))\n",
+		"case": {
+			role: "clause-head-nested-data-and-body",
+			body: "(define (b v) (case v (((f x)) (g)) ((a b) (f))))\n",
 			wantCalls: []expectedCallSite{
-				{marker: "(h a b) (f)", site: "(f)", label: "f"},
-				{marker: "c) (g)", site: "(g)", label: "g"},
-			},
-		},
-		{
-			name: "case-and-case-lambda",
-			body: "(define cl (case-lambda ((a b) (f))))\n(define (cs v) (case v ((x y) (g))))\n",
-			wantCalls: []expectedCallSite{
+				{marker: "((f x)) (g)", site: "(g)", label: "g"},
 				{marker: "(a b) (f)", site: "(f)", label: "f"},
-				{marker: "(x y) (g)", site: "(g)", label: "g"},
 			},
 		},
-		{
-			name: "define-syntax-not-a-call",
-			body: "(define-syntax m (syntax-rules () ((_ x) x)))\n",
+		"if": {
+			role: "no-syntax-operands",
+			body: "(define (b) (if (f) (g) (f)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(if (f)", site: "(f)", label: "f"},
+				{marker: "(if (f) (g)", site: "(g)", label: "g"},
+				{marker: "(g) (f)", site: "(f)", label: "f"},
+			},
 		},
-		{
-			name: "quoted-data-not-a-call",
-			body: "(define (q) '(f) '((f)) (quote (f)) '(a ,(f)))\n",
+		"when": {
+			role: "no-syntax-operands",
+			body: "(define (b) (when (f) (g)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(when (f)", site: "(f)", label: "f"},
+				{marker: "(f) (g)", site: "(g)", label: "g"},
+			},
 		},
-		{
-			name: "quasiquote-and-nested-unquote",
-			body: "(define (qq) `(f) `(a ,(f)) `(a ,@(g)) `(a `,(f)) ``(a ,(f) ,,(g)) (quasiquote (a (unquote (f)))))\n",
+		"unless": {
+			role: "no-syntax-operands",
+			body: "(define (b) (unless (f) (g)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(unless (f)", site: "(f)", label: "f"},
+				{marker: "(f) (g)", site: "(g)", label: "g"},
+			},
+		},
+		"begin": {
+			role: "no-syntax-operands",
+			body: "(define (b) (begin (f) (g)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(begin (f)", site: "(f)", label: "f"},
+				{marker: "(f) (g)", site: "(g)", label: "g"},
+			},
+		},
+		"and": {
+			role: "no-syntax-operands",
+			body: "(define (b) (and (f) (g)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(and (f)", site: "(f)", label: "f"},
+				{marker: "(f) (g)", site: "(g)", label: "g"},
+			},
+		},
+		"or": {
+			role: "no-syntax-operands",
+			body: "(define (b) (or (f) (g)))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "(or (f)", site: "(f)", label: "f"},
+				{marker: "(f) (g)", site: "(g)", label: "g"},
+			},
+		},
+		"set!": {
+			role:      "no-syntax-operands",
+			body:      "(define x 0)\n(define (b) (set! x (f)))\n",
+			wantCalls: []expectedCallSite{{marker: "x (f)", site: "(f)", label: "f"}},
+		},
+		"quote": {
+			role: "quotation",
+			body: "(define (b) '(f) '((f)) (quote (f)) '(a ,(f)))\n",
+		},
+		"quasiquote": {
+			role: "quotation",
+			body: "(define (b) `(f) `(a ,(f)) `(a `,(f)) ``(a ,(f) ,,(g)) (quasiquote (a (unquote (f)))))\n",
 			wantCalls: []expectedCallSite{
 				{marker: "`(a ,(f)", site: "(f)", label: "f"},
-				{marker: ",@(g)", site: "(g)", label: "g"},
 				{marker: ",,(g)", site: "(g)", label: "g"},
 				{marker: "(unquote (f)", site: "(f)", label: "f"},
 			},
 		},
-		{
-			name: "let-and-letrec-initializers-and-bodies",
-			body: "(define (b) (let ((x (f))) (let* ((y (g))) (letrec ((k (lambda () (f)))) (k)))))\n",
+		"unquote": {
+			role:      "quotation",
+			body:      "(define (b) (quasiquote (a (unquote (g)))))\n",
+			wantCalls: []expectedCallSite{{marker: "(unquote (g)", site: "(g)", label: "g"}},
+		},
+		"unquote-splicing": {
+			role: "quotation",
+			body: "(define (b) `(a ,@(g)) (quasiquote (a (unquote-splicing (f)))))\n",
 			wantCalls: []expectedCallSite{
-				{marker: "(x (f)", site: "(f)", label: "f"},
-				{marker: "(y (g)", site: "(g)", label: "g"},
-				{marker: "() (f)", site: "(f)", label: "f"},
-				{marker: ")) (k)", site: "(k)", label: "k"},
+				{marker: ",@(g)", site: "(g)", label: "g"},
+				{marker: "(unquote-splicing (f)", site: "(f)", label: "f"},
 			},
 		},
-		{
-			name:      "dynamic-and-higher-order-forms",
-			body:      "(define (d fn) (fn) ((f)))\n",
-			wantCalls: []expectedCallSite{{marker: "((f)", site: "(f)", label: "f"}},
-			wantUnresolved: []expectedCallSite{
-				{marker: "fn) (fn)", site: "(fn)", label: "unresolved_target"},
-				{marker: "(fn) ((f))", site: "((f))", label: "dynamic_dispatch"},
+		"syntax-rules": {
+			role: "all-syntax-operands",
+			body: "(define-syntax m (syntax-rules (lit) ((_ (f x)) (g x))))\n",
+		},
+		"import": {
+			role:      "all-syntax-operands",
+			body:      "(import (scheme base) (only (my lib) ext))\n(define (b) (f))\n",
+			wantCalls: []expectedCallSite{{marker: "(b) (f)", site: "(f)", label: "f"}},
+		},
+		"export": {
+			role:      "all-syntax-operands",
+			body:      "(define-library (m) (export f (rename g h)) (begin (g)))\n",
+			wantCalls: []expectedCallSite{{marker: "(begin (g)", site: "(g)", label: "g"}},
+		},
+		"include": {
+			role:      "no-syntax-operands",
+			body:      "(include \"extra.scm\")\n(define (b) (f))\n",
+			wantCalls: []expectedCallSite{{marker: "(b) (f)", site: "(f)", label: "f"}},
+		},
+		"include-ci": {
+			role:      "no-syntax-operands",
+			body:      "(include-ci \"extra.scm\")\n(define (b) (g))\n",
+			wantCalls: []expectedCallSite{{marker: "(b) (g)", site: "(g)", label: "g"}},
+		},
+		"cond-expand": {
+			role: "clause-head-nested-data-and-body",
+			body: "(define (b) (cond-expand ((and r7rs (library (scheme base))) (f)) (else (g))))\n",
+			wantCalls: []expectedCallSite{
+				{marker: "))) (f)", site: "(f)", label: "f"},
+				{marker: "(else (g)", site: "(g)", label: "g"},
 			},
 		},
 	}
 
-	specials := map[string]bool{}
-	for _, form := range strings.Fields(graph.SpecialForms["scheme"]) {
-		specials[form] = true
-	}
-	if len(specials) == 0 {
+	registered := strings.Fields(graph.SpecialForms["scheme"])
+	if len(registered) == 0 {
 		t.Fatal("graph.SpecialForms[scheme] returned no forms")
 	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, form := range registered {
+		tc, ok := obligations[form]
+		if !ok {
+			t.Errorf("registered scheme special form %q has no obligation", form)
+			continue
+		}
+		t.Run(form+"/"+tc.role, func(t *testing.T) {
 			src := header + tc.body
 			files := workspace{"a.scm": src}
 			requireWellFormed(t, files)
 			c := managed(t, files)
 			assertExactCallSites(t, c, src, tc.wantCalls, tc.wantUnresolved)
-			uStatus := 0
-			if strings.TrimSpace(c.query(t, "SELECT count(*) FROM coverage WHERE relation='unresolved_calls' AND complete=0", 0)) != "0" {
-				uStatus = 3
-			}
-			for _, sp := range strings.Split(strings.TrimSpace(c.query(t, "SELECT spelling FROM unresolved_calls", uStatus)), "\n") {
-				if specials[sp] {
-					t.Fatalf("registered scheme special form %q recorded in unresolved_calls", sp)
-				}
-			}
 		})
 	}
+	for form := range obligations {
+		if !slices.Contains(registered, form) {
+			t.Errorf("scheme obligation for unregistered form %q", form)
+		}
+	}
+
+	t.Run("dynamic-and-higher-order-forms", func(t *testing.T) {
+		src := header + "(define (d fn) (fn) ((f)))\n"
+		files := workspace{"a.scm": src}
+		requireWellFormed(t, files)
+		c := managed(t, files)
+		assertExactCallSites(t, c, src,
+			[]expectedCallSite{{marker: "((f)", site: "(f)", label: "f"}},
+			[]expectedCallSite{
+				{marker: "fn) (fn)", site: "(fn)", label: "unresolved_target"},
+				{marker: "(fn) ((f))", site: "((f))", label: "dynamic_dispatch"},
+			},
+		)
+	})
 }
 
 // Clojure syntax-quote tracks quotation depth across unquote and

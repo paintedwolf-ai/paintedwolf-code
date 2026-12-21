@@ -95,6 +95,7 @@ var schemeOperands = map[string][]schemeOperandSpan{
 	"define":             {{first: 1, last: 1, allDescendant: true}},
 	"define-values":      {{first: 1, last: 1, allDescendant: true}},
 	"define-record-type": {{first: 2, last: 2}, {first: 4, last: 0}},
+	"define-library":     {{first: 1, last: 1, allDescendant: true}},
 	"lambda":             {{first: 1, last: 1}},
 	"case-lambda":        {{first: 1, last: 0, headSyntax: true}},
 	"let":                {{first: 1, last: 1, elements: true}},
@@ -123,18 +124,20 @@ func (u *unit) schemeSyntax(i int) bool {
 		return true
 	}
 	if p := u.nodes[i].Parent; p > 0 {
-		if span, ok := u.schemeOperand(p); ok && (span.elements || span.allDescendant || span.headSyntax && u.first[p] == i) {
+		if span, ok := u.schemeOperand(p); ok && span.elements {
 			return true
 		}
-		if gp := u.nodes[p].Parent; gp > 0 {
-			if span, ok := u.schemeOperand(gp); ok && span.entryHeadSyntax && u.first[p] == i {
+	}
+	for cur, a := i, u.nodes[i].Parent; a > 0; cur, a = a, u.nodes[a].Parent {
+		if span, ok := u.schemeOperand(a); ok {
+			if span.allDescendant || span.headSyntax && u.first[a] == cur {
 				return true
 			}
 		}
-	}
-	for a := u.nodes[i].Parent; a > 0; a = u.nodes[a].Parent {
-		if span, ok := u.schemeOperand(a); ok && span.allDescendant {
-			return true
+		if gp := u.nodes[a].Parent; gp > 0 {
+			if span, ok := u.schemeOperand(gp); ok && span.entryHeadSyntax && u.first[a] == cur {
+				return true
+			}
 		}
 	}
 	return false
