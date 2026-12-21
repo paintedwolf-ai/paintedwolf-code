@@ -2,8 +2,6 @@ package loopwake
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -14,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -61,11 +60,7 @@ func TestRoundNoticeRunsWhileWorkerInFlight(t *testing.T) {
 }
 
 func TestRoundNoticeKickCarriesMeasurementsWhileBusy(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	moduleRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	moduleRoot := testpath.ModuleRoot()
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot}))
 

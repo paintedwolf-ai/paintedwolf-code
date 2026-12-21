@@ -128,6 +128,16 @@
       }
     },
     "test:short": {
+      "scratch_mib": {
+        "github.com/lycaon/lycaon/internal/db": {
+          "files": 256,
+          "rss": 256
+        },
+        "github.com/lycaon/lycaon/internal/sourcecatalog": {
+          "files": 2048,
+          "rss": 512
+        }
+      },
       "options": [],
       "packages": [
         "./..."
@@ -142,6 +152,12 @@
       ]
     },
     "test:wiring": {
+      "scratch_mib": {
+        "github.com/lycaon/lycaon/test/wiring": {
+          "files": 768,
+          "rss": 1536
+        }
+      },
       "named_selectors": {
         "portable-python-managed-secrets": {
           "minimum_outcomes": 265,
@@ -293,6 +309,20 @@
       ]
     },
     "test:full": {
+      "scratch_mib": {
+        "github.com/lycaon/lycaon/internal/db": {
+          "files": 256,
+          "rss": 256
+        },
+        "github.com/lycaon/lycaon/internal/sourcecatalog": {
+          "files": 2048,
+          "rss": 512
+        },
+        "github.com/lycaon/lycaon/test/wiring": {
+          "files": 768,
+          "rss": 1536
+        }
+      },
       "options": [
         "--full",
         "--tags",
