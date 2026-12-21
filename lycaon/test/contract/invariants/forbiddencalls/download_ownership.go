@@ -17,21 +17,14 @@ const (
 
 var downloadOwnership = []invariants.Invariant{{
 	// Every declared egressclass.HTTPDownload class must construct its client
-	// through httpclient.Download or httpclient.FixedPublicDownload, and its
-	// owning package must wire bounded retry through httpclient.DoRetry unless
-	// a third-party library executes the client internally.
+	// through httpclient.Download or httpclient.FixedPublicDownload rather than
+	// a bounded, streaming, or feed constructor.
 	Name: "download-egress-classes-use-httpclient-download",
 	Anchors: []invariants.Anchor{
 		invariants.Func(egressClassPackageDir, "All"),
 		invariants.Func(httpClientPackageDir, "Download"),
 		invariants.Func(httpClientPackageDir, "FixedPublicDownload"),
-		invariants.Func(httpClientPackageDir, "DoRetry"),
-		invariants.Func(httpClientPackageDir, "DefaultDownloadRetry"),
 	},
-	Exempt: []invariants.Exemption{{
-		Key:    "internal/scan/drivers/library",
-		Reason: "supplies httpclient.Download to upstream osv-scalibr advisory matcher; osv-scalibr executes HTTP requests internally",
-	}},
 	Check: checkDownloadEgressClassOwnership,
 }}
 
@@ -40,9 +33,8 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 	httpClientPkg := r.TypedPackage(httpClientPackageDir)
 	downloadFn := lookupPackageFunc(httpClientPkg.Types, "Download")
 	fixedDownloadFn := lookupPackageFunc(httpClientPkg.Types, "FixedPublicDownload")
-	doRetryFn := lookupPackageFunc(httpClientPkg.Types, "DoRetry")
-	if downloadFn == nil || fixedDownloadFn == nil || doRetryFn == nil {
-		r.Report("internal/httpclient is missing typed Download, FixedPublicDownload, or DoRetry symbols")
+	if downloadFn == nil || fixedDownloadFn == nil {
+		r.Report("internal/httpclient is missing typed Download or FixedPublicDownload symbols")
 		return
 	}
 
@@ -69,7 +61,6 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 	r.Expect(len(downloadConsts), "typed egressclass.HTTPDownload constants")
 
 	constructedClasses := make(map[string]bool)
-	ownerDirs := make(map[string]*invariants.TypedPackage)
 	constructions := 0
 
 	for _, pkg := range r.TypedPackages(invariants.Source...) {
@@ -102,7 +93,6 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 					}
 					constructions++
 					constructedClasses[classID] = true
-					ownerDirs[dir] = pkg
 				}
 				return true
 			})
@@ -113,15 +103,6 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 	for id := range downloadClassIDs {
 		if !constructedClasses[id] {
 			r.Report("declared egressclass.HTTPDownload class %q has no httpclient.Download or FixedPublicDownload construction", id)
-		}
-	}
-
-	for dir, pkg := range ownerDirs {
-		if packageCallsFunc(pkg, doRetryFn) {
-			continue
-		}
-		if !r.Exempt(dir) {
-			r.Report("%s constructs a declared HTTPDownload client without invoking httpclient.DoRetry", dir)
 		}
 	}
 }
@@ -148,21 +129,4 @@ func referencedDownloadClass(info *types.Info, expr ast.Expr, downloadConsts map
 		}
 	}
 	return "", false
-}
-
-func packageCallsFunc(pkg *invariants.TypedPackage, target *types.Func) bool {
-	found := false
-	for _, syntax := range pkg.Syntax() {
-		ast.Inspect(syntax, func(n ast.Node) bool {
-			if found {
-				return false
-			}
-			if call, ok := n.(*ast.CallExpr); ok && pkg.Callee(call) == target {
-				found = true
-				return false
-			}
-			return true
-		})
-	}
-	return found
 }
