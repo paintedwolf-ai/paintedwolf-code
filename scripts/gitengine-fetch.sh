@@ -354,8 +354,10 @@ if [[ -n "${INPUT_ARCHIVE}" ]]; then
   cp "${INPUT_ARCHIVE}" "${ARCHIVE}"
 else
   echo "gitengine:fetch — downloading ${URL}" >&2
-  # A release host outage must not fail a run; the job limit bounds a real one.
-  curl -fsSL --retry 20 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o "${ARCHIVE}" "${URL}"
+  bash "${ROOT}/scripts/lib/download.sh" \
+    --connect-timeout 20 --max-time 300 \
+    --sha256 "${EXPECTED_SHA_LOWER}" \
+    --url "${URL}" --output "${ARCHIVE}"
 fi
 
 ACTUAL_SHA="$(sha256 "${ARCHIVE}" | awk '{print tolower($1)}')"
