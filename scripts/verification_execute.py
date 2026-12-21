@@ -20,6 +20,7 @@ from verification_resources import (Reservation, blocked_reason, bounded_environ
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
 from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
@@ -229,10 +230,12 @@ def run_direct(command, custody):
 class StageEvents:
     """Package failures a running Go stage reports before its digest completes."""
 
-    def __init__(self, events, raw):
+    def __init__(self, events, raw, packages=()):
         self.paths = {"events": Path(events), "raw": Path(raw)}
-        self.offsets = {"events": 0, "raw": 0}
-        self.partial = {"events": b"", "raw": b""}
+        self.tail = PackageTail(packages)
+        self.paths["starts"] = Path(events).with_suffix(".starts")
+        self.offsets = dict.fromkeys(self.paths, 0)
+        self.partial = dict.fromkeys(self.paths, b"")
         self.known = {}
 
     def lines(self, source):
@@ -265,7 +268,10 @@ class StageEvents:
                     key: event[key] for key in ("output", "tests", "resource_limit", "memory") if key in event
                 }
                 fresh.add(event["package"])
+        for event in self.lines("starts"):
+            self.tail.started(event.get("package"), event.get("workers"))
         for event in self.lines("raw"):
+            self.tail.observe(event)
             if event.get("Action") == "fail" and isinstance(event.get("Package"), str) and not event.get("Test"):
                 package, detail = event["Package"], {}
             elif event.get("Action") == "build-fail" and isinstance(event.get("ImportPath"), str):
@@ -324,7 +330,8 @@ class Executor:
                 and any(c not in self.finished for c in consumers)
                 and bool(active_members(self.queue, consumers)))
 
-    def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None, go_stage=None):
+    def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None,
+                    go_stage=None):
         with contextlib.ExitStack() as files:
             if reservation is None:
                 reservation = files.enter_context(Reservation(
@@ -339,7 +346,8 @@ class Executor:
                 return 130
             workers = reservation.entry["workers"]
             if go_stage is not None:
-                packages, race = go_stage
+                packages, durations, race, flags = go_stage
+                env = allocate(env, workers, packages, durations, race, flags)
                 env = go_stage_environment(env, workers, packages, race)
             env = bounded_environment(env or os.environ, workers)
             if "floor" in reservation.entry:
@@ -439,6 +447,13 @@ class Executor:
                  "evidence": self.ordered_evidence(ticket),
                  "unverified_stages": [stage["name"] for index, stage in enumerate(request["plan"]["stages"])
                                        if index not in self.completed[ticket] and index not in self.evidence[ticket]]}
+        # A shared stage can contribute to several requests. Include each
+        # completed reservation once, without another request's package list.
+        used = {outcome["stage_id"] for evidence in value["evidence"] for outcome in evidence["results"].values()}
+        released = [{k: stage[k] for k in ("stage_id", "workers", "started_at", "finished_at", "released")}
+                    for stage in self.stages if stage.get("released") and stage["stage_id"] in used]
+        if released:
+            value["worker_releases"] = released
         if reason:
             value["reason"] = reason
         write_json(self.directory / (ticket + ".json"), value)
@@ -539,12 +554,6 @@ class Executor:
                 "estimate": estimate(self.history, stage["name"]),
                 "workers": workers, "floor": spec.get("floor", workers), "order": order_of(request)}
 
-    def ordered_packages(self, stage, packages):
-        """Longest packages start first, so the package that finishes last is not also the longest. This host's
-        own history takes precedence over the hosted plan's measurements."""
-        durations = {**self.measured, **package_durations(self.queue, stage_key(stage))}
-        return sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p))
-
     def start_stage(self, peers, stage_id, pool, active_reservations=None):
         _, first, _, _ = peers[0]
         key = stage_key(first)
@@ -554,8 +563,15 @@ class Executor:
         result_path = self.directory / (stage_id + ".json")
         raw = self.directory / (stage_id + "-go.json")
         events = self.directory / (stage_id + "-events.jsonl")
-        command = task_command(first) if first["kind"] == "task" else digest_command(
-            first, self.ordered_packages(first, packages))
+        go_stage = None
+        if first["kind"] == "go":
+            # This host's history takes precedence over hosted measurements.
+            durations = {**self.measured, **package_durations(self.queue, key)}
+            flags = [*first["options"], *first["flags"]]
+            go_stage = packages, durations, go_flags(os.environ, flags).race, flags
+            command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p)))
+        else:
+            command = task_command(first)
         spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_PROGRESS"}}
@@ -567,6 +583,10 @@ class Executor:
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
         if first["kind"] == "go":
+            watcher = StageEvents(events, raw, packages)
+            env.pop("PW_TEST_PACKAGE_STARTS", None)
+            if not go_flags(env, flags).fixed_width:
+                env["PW_TEST_PACKAGE_STARTS"] = str(watcher.paths["starts"])
             env.update(PW_TEST_STAGE_RESULT=str(result_path), PW_TEST_STAGE_RAW=str(raw),
                        PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
                        PW_TEST_BATCH_DIRECTORY=str(self.directory))
@@ -580,10 +600,6 @@ class Executor:
         if active_reservations is not None:
             active_reservations.add(reservation)
         try:
-            go_stage = None
-            if first["kind"] == "go":
-                flags = [*first["options"], *first["flags"]]
-                go_stage = packages, go_flags(env, flags).race
             future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation,
                                  go_stage=go_stage)
         except BaseException:
@@ -602,7 +618,7 @@ class Executor:
                "result_path": result_path, "result": result, "events_path": events,
                "needs": [(request, index, stage, needed) for request, stage, needed, index in peers]}
         if first["kind"] == "go":
-            job["events"] = StageEvents(events, raw)
+            job["events"] = watcher
             job["failures"] = {}
         return job
 
@@ -612,6 +628,11 @@ class Executor:
         if "events" not in job:
             return
         fresh = job["events"].failures()
+        remaining = job["events"].tail.bound()
+        if remaining is not None and not fresh and not job["failures"]:
+            change = job["reservation"].release_excess(remaining)
+            if change is not None:
+                job["result"].setdefault("released", []).append(change)
         job["failures"].update(fresh)
         failures = job["failures"]
         if not failures:
