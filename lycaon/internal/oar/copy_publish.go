@@ -7,8 +7,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/pongoplain"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,13 +18,13 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 	}
 	facts := activation(gc)
 	var nextStepsErr error
-	var stepCalls []toolreach.Call
+	var stepSpans []pongoplain.EmittedValue
 	if bindsNextSteps(r) {
 		steps := ResolveNextSteps(ctx, r, gc)
 		nextStepsErr = steps.Err
 		facts[NextStepsFact] = steps.Text
+		stepSpans = steps.CallSpans
 		if len(steps.Calls) > 0 {
-			stepCalls = steps.Calls
 			data = maps.Clone(data)
 			if data == nil {
 				data = map[string]any{}
@@ -34,9 +34,9 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 	}
 	observing := pongoplain.ObservingOutput(ctx)
 	renderedCopy, emittedBindings := renderRuleCopy(r, facts, observing)
-	var emittedValues map[string][]hostsyntax.Encoded
+	var emittedValues map[string][]pongoplain.EmittedValue
 	if observing && len(emittedBindings) > 0 {
-		emittedValues = resolveRuleEmittedValues(emittedBindings, gc, data, stepCalls)
+		emittedValues = resolveRuleEmittedValues(emittedBindings, gc, data, stepSpans)
 	}
 	return Decision{
 		Effect:            r.Effect,
@@ -53,45 +53,65 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 }
 
 func resolveRuleEmittedValues(
-	emittedBindings map[string][]string,
+	emittedBindings map[string][]oarcore.EmittedBinding,
 	gc *GuardContext,
 	data map[string]any,
-	stepCalls []toolreach.Call,
-) map[string][]hostsyntax.Encoded {
+	stepSpans []pongoplain.EmittedValue,
+) map[string][]pongoplain.EmittedValue {
 	var obsData map[string]any
 	if gc != nil {
 		obsData = gc.ObservationData
 	}
-	var out map[string][]hostsyntax.Encoded
+	var out map[string][]pongoplain.EmittedValue
 	for field, bindings := range emittedBindings {
-		var vals []hostsyntax.Encoded
-		for _, name := range bindings {
-			if name == NextStepsFact {
-				for _, call := range stepCalls {
-					vals = append(vals, call.Text())
+		var vals []pongoplain.EmittedValue
+		for _, binding := range bindings {
+			if binding.Name == NextStepsFact {
+				for _, s := range stepSpans {
+					vals = append(vals, pongoplain.EmittedValue{
+						Start: binding.Start + s.Start,
+						End:   binding.Start + s.End,
+						Value: s.Value,
+					})
 				}
 				continue
 			}
-			bare := strings.TrimPrefix(strings.TrimSpace(name), oarcopy.HostFactNamespace+".")
-			raw, ok := lookupRawBinding(obsData, name, bare)
+			bare := strings.TrimPrefix(strings.TrimSpace(binding.Name), oarcopy.HostFactNamespace+".")
+			raw, ok := lookupRawBinding(obsData, binding.Name, bare)
 			if !ok {
-				raw, ok = lookupRawBinding(data, name, bare)
+				raw, ok = lookupRawBinding(data, binding.Name, bare)
 			}
 			if !ok {
 				continue
 			}
 			switch typed := raw.(type) {
 			case hostsyntax.Encoded:
-				vals = append(vals, typed)
+				vals = append(vals, pongoplain.EmittedValue{
+					Start: binding.Start,
+					End:   binding.End,
+					Value: typed,
+				})
 			case []hostsyntax.Shell:
-				for _, item := range typed {
-					vals = append(vals, item)
+				pos := binding.Start
+				for i, item := range typed {
+					if i > 0 {
+						pos += 2 // ", " join separator in oarcore.copyInterpolate
+					}
+					itemLen := len(item.String())
+					if itemLen > 0 && pos+itemLen <= binding.End {
+						vals = append(vals, pongoplain.EmittedValue{
+							Start: pos,
+							End:   pos + itemLen,
+							Value: item,
+						})
+					}
+					pos += itemLen
 				}
 			}
 		}
 		if len(vals) > 0 {
 			if out == nil {
-				out = map[string][]hostsyntax.Encoded{}
+				out = map[string][]pongoplain.EmittedValue{}
 			}
 			out[field] = vals
 		}

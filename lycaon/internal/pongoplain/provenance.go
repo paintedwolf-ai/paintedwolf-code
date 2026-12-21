@@ -12,23 +12,39 @@ import (
 
 const emitTagName = "_pw_emit"
 
-// ComposedValue carries pre-rendered text together with the sealed
-// hostsyntax.Encoded values that were actually interpolated into that text. In
-// template contexts it normalizes to an ordinary string so comparisons,
-// truthiness, and filters behave identically whether output observation is
-// active or not; its provenance is credited only when the template actually
-// emits this field.
-type ComposedValue struct {
-	text   string
-	values []hostsyntax.Encoded
+// EmittedValue records one sealed hostsyntax.Encoded value and the exact byte
+// span [Start, End) of its emission within a rendered string.
+type EmittedValue struct {
+	Start int
+	End   int
+	Value hostsyntax.Encoded
 }
 
-// ComposedText attaches emitted hostsyntax.Encoded values to composed text.
-func ComposedText(text string, values ...hostsyntax.Encoded) ComposedValue {
-	if len(values) == 0 {
+// ComposedValue carries pre-rendered text together with the sealed
+// hostsyntax.Encoded values and their exact byte spans [Start, End) within
+// text. In template contexts it normalizes to an ordinary string so
+// comparisons, truthiness, and filters behave identically whether output
+// observation is active or not; its provenance is credited only when the
+// template actually emits this field, at the shifted output byte offsets.
+type ComposedValue struct {
+	text  string
+	spans []EmittedValue
+}
+
+// ComposedSpans attaches emitted hostsyntax.Encoded spans (relative to text) to
+// composed text. Spans outside [0, len(text)] or with nil Value are ignored.
+func ComposedSpans(text string, spans ...EmittedValue) ComposedValue {
+	if len(spans) == 0 || text == "" {
 		return ComposedValue{text: text}
 	}
-	return ComposedValue{text: text, values: append([]hostsyntax.Encoded(nil), values...)}
+	valid := make([]EmittedValue, 0, len(spans))
+	for _, s := range spans {
+		if s.Value == nil || s.Start < 0 || s.End <= s.Start || s.End > len(text) {
+			continue
+		}
+		valid = append(valid, s)
+	}
+	return ComposedValue{text: text, spans: valid}
 }
 
 // provValue is an unexported provenance carrier used only in the observer
@@ -36,8 +52,8 @@ func ComposedText(text string, values ...hostsyntax.Encoded) ComposedValue {
 // credit is granted strictly when pongo2's own evaluation of an output node
 // ({{ expr }} or firstof) produces a provValue.
 type provValue struct {
-	text   string
-	values []hostsyntax.Encoded
+	text  string
+	spans []EmittedValue
 }
 
 func (v provValue) String() string { return v.text }
@@ -103,17 +119,29 @@ func filterJoinPreservingProv(in *pongo2.Value, param *pongo2.Value) (*pongo2.Va
 	}
 	sep := param.String()
 	sl := make([]string, 0, in.Len())
-	var carried []hostsyntax.Encoded
+	var carried []EmittedValue
+	offset := 0
 	for i := 0; i < in.Len(); i++ {
-		elem := in.Index(i)
-		if pv, ok := elem.Interface().(provValue); ok {
-			carried = append(carried, pv.values...)
+		if i > 0 {
+			offset += len(sep)
 		}
-		sl = append(sl, elem.String())
+		elem := in.Index(i)
+		elemText := elem.String()
+		if pv, ok := elem.Interface().(provValue); ok {
+			for _, s := range pv.spans {
+				carried = append(carried, EmittedValue{
+					Start: offset + s.Start,
+					End:   offset + s.End,
+					Value: s.Value,
+				})
+			}
+		}
+		sl = append(sl, elemText)
+		offset += len(elemText)
 	}
 	joined := strings.Join(sl, sep)
 	if len(carried) > 0 && joined != "" {
-		return pongo2.AsValue(provValue{text: joined, values: carried}), nil
+		return pongo2.AsValue(provValue{text: joined, spans: carried}), nil
 	}
 	return pongo2.AsValue(joined), nil
 }
@@ -132,9 +160,19 @@ func (node *trackedEmitNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2
 	if err != nil {
 		return err
 	}
+	base := 0
+	if state.obsBuf != nil {
+		base = state.obsBuf.Len()
+	}
 	if state.provActive {
 		if pv, ok := val.Interface().(provValue); ok {
-			state.emitted = append(state.emitted, pv.values...)
+			for _, s := range pv.spans {
+				state.emitted = append(state.emitted, EmittedValue{
+					Start: base + s.Start,
+					End:   base + s.End,
+					Value: s.Value,
+				})
+			}
 		}
 	}
 	_, _ = writer.WriteString(val.String())

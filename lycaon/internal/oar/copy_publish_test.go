@@ -48,21 +48,26 @@ func TestDecisionFromRuleAndRenderTrackEmittedCopyValues(t *testing.T) {
 	}
 
 	// When observation is active, EmittedCopyValues attaches per-field hostsyntax.Encoded
-	// values for emitted bindings and Render forwards them through guidance.RenderPolicyCopy.
+	// spans for emitted bindings and Render forwards them through guidance.RenderPolicyCopy.
 	var seen []hostsyntax.Encoded
 	rec := &pongoplain.BranchRecorder{
-		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Encoded) {
-			seen = append(seen, encoded...)
+		ObserveOutput: func(_ string, out string, emitted []pongoplain.EmittedValue) {
+			for _, ev := range emitted {
+				if out[ev.Start:ev.End] != ev.Value.String() {
+					t.Errorf("emitted span [%d:%d]=%q != %q", ev.Start, ev.End, out[ev.Start:ev.End], ev.Value.String())
+				}
+				seen = append(seen, ev.Value)
+			}
 		},
 	}
 	pongoplain.ActiveBranchRecorder.Store(rec)
 	defer pongoplain.ActiveBranchRecorder.Store(nil)
 
 	on := decisionFromRule(t.Context(), rule, gc, data)
-	if got := on.EmittedCopyValues["what"]; len(got) != 1 || got[0] != hostsyntax.Encoded(toolCall) {
+	if got := on.EmittedCopyValues["what"]; len(got) != 1 || got[0].Value != hostsyntax.Encoded(toolCall) {
 		t.Fatalf("what EmittedCopyValues = %#v, want [%v]", got, toolCall)
 	}
-	if got := on.EmittedCopyValues["fix"]; len(got) != 2 || got[0] != hostsyntax.Encoded(shellCmd) || got[1] != hostsyntax.Encoded(otherShell) {
+	if got := on.EmittedCopyValues["fix"]; len(got) != 2 || got[0].Value != hostsyntax.Encoded(shellCmd) || got[1].Value != hostsyntax.Encoded(otherShell) {
 		t.Fatalf("fix EmittedCopyValues = %#v, want [%v %v]", got, shellCmd, otherShell)
 	}
 	if _, ok := on.EmittedCopyValues["instead"]; ok {
@@ -110,13 +115,13 @@ func TestResolveRuleEmittedValuesHandlesNextStepsAndDocumentCopy(t *testing.T) {
 
 	stepCall := hostsyntax.NewToolCall("read", map[string]any{"path": "a.go"}, false)
 	resolved := resolveRuleEmittedValues(
-		map[string][]string{"what": {NextStepsFact}},
+		map[string][]oarcore.EmittedBinding{"what": {{Name: NextStepsFact, Start: 4, End: 4 + len(stepCall.String())}}},
 		nil,
 		map[string]any{api.ToolFeedbackNextCalls: []toolreach.Call{{Tool: "read"}}},
-		[]toolreach.Call{{Tool: "read", Args: map[string]any{"path": "a.go"}}},
+		[]pongoplain.EmittedValue{{Start: 0, End: len(stepCall.String()), Value: stepCall}},
 	)
-	if got := resolved["what"]; len(got) != 1 || got[0].String() != stepCall.String() {
-		t.Fatalf("resolved next_steps = %#v, want [%s]", got, stepCall.String())
+	if got := resolved["what"]; len(got) != 1 || got[0].Value.String() != stepCall.String() || got[0].Start != 4 || got[0].End != 4+len(stepCall.String()) {
+		t.Fatalf("resolved next_steps = %#v, want [%s] at [4:%d]", got, stepCall.String(), 4+len(stepCall.String()))
 	}
 
 	// Empty sources return ok=false cleanly.

@@ -11,8 +11,6 @@ import (
 	"weak"
 
 	"github.com/flosch/pongo2/v6"
-
-	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 // BranchKind classifies a conditional or loop branch in a template.
@@ -70,9 +68,9 @@ type BranchRecorder struct {
 	// Rendered counts executions of each named template, root or included.
 	Rendered map[string]int
 	// ObserveOutput, when set, receives each completed render's template name,
-	// output, and the sealed hostsyntax.Encoded values actually emitted into
-	// the render.
-	ObserveOutput func(name, out string, encoded []hostsyntax.Encoded)
+	// output, and the sealed hostsyntax.Encoded values with their exact byte
+	// spans [Start, End) actually emitted into out.
+	ObserveOutput func(name, out string, emitted []EmittedValue)
 }
 
 // templateNames names the templates Compile and NameTemplate saw, so a

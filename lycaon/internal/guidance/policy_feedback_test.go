@@ -50,13 +50,14 @@ func TestResolveEmittedDataValuesIgnoresUnusedKeys(t *testing.T) {
 
 func TestComposedFieldAndContextCarrier(t *testing.T) {
 	call := hostsyntax.NewToolCall("recall", map[string]any{"query": "a"}, false)
-	if plain, ok := composedField("plain", nil).(string); !ok || plain != "plain" {
-		t.Fatalf("composedField without values = %T(%v), want plain string", composedField("plain", nil), composedField("plain", nil))
+	if plain, ok := composedField("plain", 0, nil).(string); !ok || plain != "plain" {
+		t.Fatalf("composedField without values = %T(%v), want plain string", composedField("plain", 0, nil), composedField("plain", 0, nil))
 	}
-	if _, ok := composedField("with call", []hostsyntax.Encoded{call}).(pongoplain.ComposedValue); !ok {
+	span := pongoplain.EmittedValue{Start: 2, End: 2 + len(call.String()), Value: call}
+	if _, ok := composedField(call.String(), 2, []pongoplain.EmittedValue{span}).(pongoplain.ComposedValue); !ok {
 		t.Fatalf("composedField with values did not return pongoplain.ComposedValue")
 	}
-	fields := map[string][]hostsyntax.Encoded{"fix": {call}}
+	fields := map[string][]pongoplain.EmittedValue{"fix": {span}}
 	ctx := WithEmittedCopyFields(t.Context(), fields)
 	if roundTrip := emittedCopyFieldsFromContext(ctx); len(roundTrip) != 1 || len(roundTrip["fix"]) != 1 {
 		t.Fatalf("WithEmittedCopyFields round-trip = %#v, want %#v", roundTrip, fields)

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -177,32 +178,36 @@ func newRenderedCallAudit(units []authoredUnit, known func(string) bool, schemas
 	return &renderedCallAudit{known: known, schemas: schemas, authored: authored, verdicts: map[string]bool{}, issued: map[string]string{}, found: map[string]bool{}}
 }
 
-// observe checks each call in a render against the sealed hostsyntax values
-// that entered that render. A host-built call must be one its tool accepts;
-// a declared CallShape only accepts spans the call parser classifies as
-// outlines, never bypassing call validation for spans that parse as calls.
-func (a *renderedCallAudit) observe(name, out string, encoded []hostsyntax.Encoded) {
-	calls := map[string]bool{}
-	shapes := map[string]bool{}
-	for _, v := range encoded {
-		switch typed := v.(type) {
-		case hostsyntax.ToolCall:
-			if call := typed.Call(); call != "" {
-				calls[call] = true
-			}
-		case hostsyntax.CallShape:
-			if shape := typed.String(); shape != "" {
-				shapes[shape] = true
-			}
-		}
-	}
+// observe checks each call occurrence in a render against the exact emitted
+// hostsyntax byte spans in out. A host-built call must be one its tool accepts
+// and credits only the specific emitted byte span that produced it (never
+// borrowing credit across separate occurrences in the same render); a declared
+// CallShape only accepts spans the call parser classifies as outlines, never
+// bypassing call validation for spans that parse as calls.
+func (a *renderedCallAudit) observe(name, out string, emitted []pongoplain.EmittedValue) {
 	for _, call := range toolvocab.CallsOf(a.known, out) {
 		text := out[call.Start:call.End]
 		_, parseErr := hostsyntaxtest.ParseToolCall(text)
+		var matchedCall, matchedShape bool
+		for _, ev := range emitted {
+			if ev.Start < 0 || ev.End > len(out) || call.Start < ev.Start || call.End > ev.End {
+				continue
+			}
+			switch typed := ev.Value.(type) {
+			case hostsyntax.ToolCall:
+				if c := typed.Call(); c != "" && c == text && out[ev.Start:ev.End] == typed.String() {
+					matchedCall = true
+				}
+			case hostsyntax.CallShape:
+				if s := typed.String(); s != "" && s == text && out[ev.Start:ev.End] == s {
+					matchedShape = true
+				}
+			}
+		}
 		switch {
-		case calls[text]:
+		case matchedCall:
 			a.record(name, text, a.issuedVerdict(text))
-		case shapes[text]:
+		case matchedShape:
 			if parseErr == nil {
 				a.record(name, text, a.issuedVerdict(text))
 			} else {
