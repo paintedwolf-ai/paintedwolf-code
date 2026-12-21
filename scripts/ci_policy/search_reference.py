@@ -4,10 +4,15 @@ from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import platform
-import subprocess
 import sys
 import tarfile
 import tempfile
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 VERSION = "15.0.0"
 MAX_ARCHIVE_BYTES = 32 << 20
@@ -51,11 +56,14 @@ def file_digest(path):
 
 
 def download(url, destination):
-    subprocess.run([
-        "curl", "--fail", "--location", "--silent", "--show-error", "--retry", "20", "--retry-all-errors", "--retry-delay", "30",
-        "--connect-timeout", "20", "--max-time", "600", "--max-filesize", str(MAX_ARCHIVE_BYTES),
-        "--output", str(destination), url,
-    ], check=True)
+    download_file(
+        url,
+        destination,
+        max_bytes=MAX_ARCHIVE_BYTES,
+        https_only=True,
+        socket_timeout=30.0,
+        total_timeout=300.0,
+    )
 
 
 def binary_digest(archive, release, output=None):
@@ -114,6 +122,6 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, tarfile.TarError) as error:
         print(f"Search reference setup failed: {error}", file=sys.stderr)
         sys.exit(1)
