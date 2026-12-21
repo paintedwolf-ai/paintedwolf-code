@@ -4,6 +4,13 @@ import type {
   CompletionReportVerificationAttempt,
   CompletionReportVerificationSummary,
 } from "../../api/types.ts";
+import {
+  VERIFICATION_DECISION,
+  VERIFICATION_EXECUTION_STATE,
+  VERIFICATION_OBSERVED_VERDICT,
+  VERIFICATION_RUN_DISPOSITION,
+  VERIFICATION_SOURCE_MATCH,
+} from "../../api/vocab.generated.ts";
 import { exploreDslField } from "../../search/search-query-model.ts";
 import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
@@ -23,28 +30,30 @@ type PartitionedAttempts = {
 
 function decisionLabel(decision: CompletionReportRequestedCheck["decision"]): string {
   switch (decision) {
-    case "verified":
+    case VERIFICATION_DECISION.VERIFIED:
       return "Verified";
-    case "failed":
+    case VERIFICATION_DECISION.FAILED:
       return "Failed";
-    case "skipped":
+    case VERIFICATION_DECISION.SKIPPED:
       return "Skipped";
+    case VERIFICATION_DECISION.UNVERIFIED:
+      return "Unverified";
     default:
       return "Unverified";
   }
 }
 
 function attemptStatusLabel(attempt: CompletionReportVerificationAttempt): string {
-  if (attempt.execution_state === "unstarted") return "Blocked";
-  if (attempt.execution_state === "running") return "Running";
+  if (attempt.execution_state === VERIFICATION_EXECUTION_STATE.UNSTARTED) return "Blocked";
+  if (attempt.execution_state === VERIFICATION_EXECUTION_STATE.RUNNING) return "Running";
   switch (attempt.observed_verdict) {
-    case "passed":
+    case VERIFICATION_OBSERVED_VERDICT.PASSED:
       return "Passed";
-    case "failed":
+    case VERIFICATION_OBSERVED_VERDICT.FAILED:
       return "Failed";
-    case "skipped":
+    case VERIFICATION_OBSERVED_VERDICT.SKIPPED:
       return "Skipped";
-    case "unverifiable":
+    case VERIFICATION_OBSERVED_VERDICT.UNVERIFIABLE:
       return "Unverifiable";
     default:
       return "Unknown";
@@ -52,18 +61,20 @@ function attemptStatusLabel(attempt: CompletionReportVerificationAttempt): strin
 }
 
 function attemptStatusTone(attempt: CompletionReportVerificationAttempt): string {
-  if (attempt.execution_state === "unstarted") return "blocked";
-  if (attempt.execution_state === "running") return "running";
+  if (attempt.execution_state === VERIFICATION_EXECUTION_STATE.UNSTARTED) return "blocked";
+  if (attempt.execution_state === VERIFICATION_EXECUTION_STATE.RUNNING) return "running";
   return attempt.observed_verdict ?? "unknown";
 }
 
 function dispositionLabel(attempt: CompletionReportVerificationAttempt): string | undefined {
   switch (attempt.run_disposition) {
-    case "related":
+    case VERIFICATION_RUN_DISPOSITION.EXACT:
+      return undefined;
+    case VERIFICATION_RUN_DISPOSITION.RELATED:
       return "Scoped";
-    case "configured_project_check":
+    case VERIFICATION_RUN_DISPOSITION.CONFIGURED_PROJECT_CHECK:
       return "Project check";
-    case "observation":
+    case VERIFICATION_RUN_DISPOSITION.OBSERVATION:
       return "Observation";
     default:
       return undefined;
@@ -99,9 +110,9 @@ function isAuthorizedPrimaryAttempt(
 ): boolean {
   if (
     attempt.objective_id !== requested.objective_id ||
-    attempt.run_disposition !== "exact" ||
-    attempt.execution_state !== "executed" ||
-    attempt.source_match !== "current" ||
+    attempt.run_disposition !== VERIFICATION_RUN_DISPOSITION.EXACT ||
+    attempt.execution_state !== VERIFICATION_EXECUTION_STATE.EXECUTED ||
+    attempt.source_match !== VERIFICATION_SOURCE_MATCH.CURRENT ||
     attempt.prior_user_intent === true
   ) {
     return false;
@@ -129,8 +140,8 @@ function partitionAttempts(
   summary.attempts.forEach((attempt, idx) => {
     if (idx === primaryIndex) return;
     if (
-      attempt.execution_state === "unstarted" ||
-      attempt.execution_state === "running"
+      attempt.execution_state === VERIFICATION_EXECUTION_STATE.UNSTARTED ||
+      attempt.execution_state === VERIFICATION_EXECUTION_STATE.RUNNING
     ) {
       blockedOrRunning.push(attempt);
     } else {
@@ -146,8 +157,8 @@ function attemptDetailChips(
   requested?: CompletionReportRequestedCheck,
 ): string[] {
   const chips: string[] = [];
-  const isUnstarted = attempt.execution_state === "unstarted";
-  const isRunning = attempt.execution_state === "running";
+  const isUnstarted = attempt.execution_state === VERIFICATION_EXECUTION_STATE.UNSTARTED;
+  const isRunning = attempt.execution_state === VERIFICATION_EXECUTION_STATE.RUNNING;
 
   if (isUnstarted && attempt.refusal_code?.trim()) {
     chips.push(`Refusal: ${attempt.refusal_code.trim()}`);
@@ -165,14 +176,14 @@ function attemptDetailChips(
     );
   }
 
-  if (attempt.source_match === "different_source") {
+  if (attempt.source_match === VERIFICATION_SOURCE_MATCH.DIFFERENT_SOURCE) {
     const reason = attempt.stale_reason?.trim();
     chips.push(
       reason
         ? `Different source (${formatStaleReason(reason)})`
         : "Different source",
     );
-  } else if (attempt.source_match === "unknown") {
+  } else if (attempt.source_match === VERIFICATION_SOURCE_MATCH.UNKNOWN) {
     const reason = attempt.stale_reason?.trim();
     chips.push(
       reason
@@ -248,8 +259,8 @@ function AttemptRow(props: {
       data-testid={props.primary ? "verification-primary-attempt" : "verification-attempt"}
       data-execution-state={attempt().execution_state}
       data-verdict={
-        attempt().execution_state === "unstarted" ||
-        attempt().execution_state === "running"
+        attempt().execution_state === VERIFICATION_EXECUTION_STATE.UNSTARTED ||
+        attempt().execution_state === VERIFICATION_EXECUTION_STATE.RUNNING
           ? undefined
           : attempt().observed_verdict ?? undefined
       }

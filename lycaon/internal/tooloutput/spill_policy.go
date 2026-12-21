@@ -80,11 +80,16 @@ func WireSpillToolOutput(ctx context.Context, hostDataDir string, content Screen
 			out.Preview = fitted
 		} else {
 			out.RejectCode = policycode.ToolResultTooLarge
-			out.RejectData = map[string]any{"bytes": len(body), "cap": maxBytes, "reason": "structured_residue_overflow"}
+			out.RejectData = TooLargeRejectData(len(body), maxBytes, "structured_residue_overflow")
 			out.Preview = ""
 		}
 	}
 	return out
+}
+
+// TooLargeRejectData constructs the structured reject data for TOOL_RESULT_TOO_LARGE.
+func TooLargeRejectData(bytes, cap int, reason string) map[string]any {
+	return map[string]any{"bytes": bytes, "cap": cap, "reason": reason}
 }
 
 // WireSpillOverlayPromote keeps the compact preview and retains the screened result at a content address.

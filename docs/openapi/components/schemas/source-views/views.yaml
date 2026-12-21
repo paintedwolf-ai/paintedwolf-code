@@ -51,12 +51,7 @@ components:
         - "message"
       properties:
         code:
-          type: "string"
-          enum:
-            - "unavailable"
-            - "resource_limit"
-            - "preparation_failed"
-            - "expired"
+          $ref: "../source-view-failure-code.generated.yaml#/components/schemas/SourceViewFailureCode"
         message:
           type: "string"
           maxLength: 4096

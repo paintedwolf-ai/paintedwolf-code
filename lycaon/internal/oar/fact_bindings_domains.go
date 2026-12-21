@@ -138,30 +138,31 @@ func invocationDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Invocation.HTTPRequestWebPage }),
 		bindScalar(KeyHTTPRequestLoopbackOtherSession, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Invocation.HTTPRequestLoopbackOtherSession }),
-		bindScalar(NewFactKey[int64]("paintedwolf.python_outside_attempts", oarcore.TypeInt), srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+		bindScalar(KeyPythonOutsideAttempts, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Invocation.PythonOutsideAttempts }),
-		bindScalar(NewFactKey[string]("paintedwolf.python_outside_read_route", oarcore.TypeString), srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) string { return gc.Invocation.PythonOutsideReadRoute }),
-		bindOptionalScalar(NewFactKey[bool]("paintedwolf.python_outside_route_command", oarcore.TypeBool), srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
-			func(gc *GuardContext) (bool, bool) {
-				switch gc.Invocation.PythonOutsideReadRoute {
-				case "command", "read", "attach":
-					return gc.Invocation.PythonOutsideReadRoute == "command", true
-				default:
-					return false, false
+		bindScalar(KeyPythonOutsideReadRoute, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string {
+				if !gc.Invocation.PythonOutsideReadRoute.Valid() {
+					return ""
 				}
+				return string(gc.Invocation.PythonOutsideReadRoute)
 			}),
-		bindOptionalScalar(NewFactKey[bool]("paintedwolf.python_outside_route_read", oarcore.TypeBool), srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
+		bindOptionalScalar(KeyPythonOutsideRouteCommand, srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
 			func(gc *GuardContext) (bool, bool) {
-				switch gc.Invocation.PythonOutsideReadRoute {
-				case "command", "read", "attach":
-					return gc.Invocation.PythonOutsideReadRoute == "read", true
-				default:
+				if !gc.Invocation.PythonOutsideReadRoute.Valid() {
 					return false, false
 				}
+				return gc.Invocation.PythonOutsideReadRoute == PythonOutsideReadRouteCommand, true
+			}),
+		bindOptionalScalar(KeyPythonOutsideRouteRead, srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
+			func(gc *GuardContext) (bool, bool) {
+				if !gc.Invocation.PythonOutsideReadRoute.Valid() {
+					return false, false
+				}
+				return gc.Invocation.PythonOutsideReadRoute == PythonOutsideReadRouteRead, true
 			}),
 		bindScalar(KeyReceivingToolSummarize, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.Tool == "summarize" }),
+			func(gc *GuardContext) bool { return gc.Invocation.Tool == toolcontract.ToolSummarize }),
 		bindScalar(KeyNativeOperation, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Invocation.NativeOperation }),
 		bindScalar(KeyOperation, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

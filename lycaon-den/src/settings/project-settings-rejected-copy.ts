@@ -1,4 +1,5 @@
 import type { ProjectSettingsRejectedRow } from "../api/types.ts";
+import { PROJECT_SETTINGS_REJECT_CODE } from "../api/vocab.generated.ts";
 
 export const PROJECT_SETTINGS_REJECTED_COPY = {
   heading: "Not applied in this project",
@@ -14,7 +15,7 @@ export const PROJECT_SETTINGS_REJECTED_COPY = {
 
 /** What applies when a project's limits.yaml was not fully applied, by why. */
 export function limitsRejectedConsequence(rows: readonly ProjectSettingsRejectedRow[]): string {
-  return rows.some((row) => row.code === "project_unreadable")
+  return rows.some((row) => row.code === PROJECT_SETTINGS_REJECT_CODE.PROJECT_UNREADABLE)
     ? PROJECT_SETTINGS_REJECTED_COPY.limits
     : PROJECT_SETTINGS_REJECTED_COPY.limitsDeviceOnly;
 }

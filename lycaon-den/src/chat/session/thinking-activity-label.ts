@@ -57,6 +57,7 @@ import { workflowObligationSuffix, workflowPhaseLabel, workflowTopologySuffix } 
 import {
   ACTIVITY_KIND,
   ACTIVITY_STATUS,
+  LLM_CALL_WAIT_PHASE,
   LLM_RETRY_REASON,
   MESSAGE_ROLE,
 } from "../../api/vocab.generated.ts";
@@ -449,7 +450,7 @@ function hostActivityCandidates(
   for (const item of pool) {
     const key = item.kind === ACTIVITY_KIND.RUNNING_TOOL && isWaitTool(item.tool_name ?? "") ? "running_wait" : item.kind;
     if (seenKinds.has(key)) continue;
-    const extraIndexingRoots = item.kind === "indexing_credentials" ? Math.max(0, indexingRoots.size - 1) : 0;
+    const extraIndexingRoots = item.kind === ACTIVITY_KIND.INDEXING_CREDENTIALS ? Math.max(0, indexingRoots.size - 1) : 0;
     const candidate = singleHostActivityCandidate(item, messages, getResults, extraIndexingRoots);
     if (candidate) {
       seenKinds.add(key);
@@ -597,7 +598,7 @@ function providerWaitCandidate(
   nowMs?: number,
 ): ActivityLabelCandidate | undefined {
   if (llmTurnActivity?.status !== "active") return undefined;
-  if (llmTurnActivity.waitPhase === "capacity_backoff") {
+  if (llmTurnActivity.waitPhase === LLM_CALL_WAIT_PHASE.CAPACITY_BACKOFF) {
     return {
       label: formatCapacityBackoffLabel(llmTurnActivity.nextRetryAt, nowMs),
       weight: ACTIVITY_LABEL_WEIGHTS.providerWait,
@@ -605,7 +606,7 @@ function providerWaitCandidate(
       preserveText: true,
     };
   }
-  if (llmTurnActivity.waitPhase === "awaiting_response") {
+  if (llmTurnActivity.waitPhase === LLM_CALL_WAIT_PHASE.AWAITING_RESPONSE) {
     return {
       label: "Waiting for a response",
       weight: ACTIVITY_LABEL_WEIGHTS.providerWait,

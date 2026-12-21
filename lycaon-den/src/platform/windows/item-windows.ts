@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { isTauriRuntime, tauriPlatform, type TauriPlatform } from "../runtime.ts";
 import { listenHostEvent } from "./window-channel.ts";
 
@@ -154,7 +155,7 @@ export async function beginFileItemWindowDrag(
 export function supportsNativeFileTabTransfer(
   platform: TauriPlatform | null = tauriPlatform(),
 ): boolean {
-  return platform === "linux";
+  return platform === TAURI_PLATFORM.LINUX;
 }
 
 /** Starts a native drag for the tab while the pointer button is held. */

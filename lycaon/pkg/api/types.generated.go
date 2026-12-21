@@ -2672,7 +2672,7 @@ type CompletionReportVerificationAttempt struct {
 	ObservedVerdict    VerificationObservedVerdict `json:"observed_verdict,omitempty"`
 	ExitCode           *int                        `json:"exit_code,omitempty"`
 	AssertionSatisfied *bool                       `json:"assertion_satisfied,omitempty"`
-	SourceMatch        string                      `json:"source_match"`
+	SourceMatch        VerificationSourceMatch     `json:"source_match"`
 	Coverage           VerificationCoverage        `json:"coverage"`
 	PriorUserIntent    bool                        `json:"prior_user_intent,omitempty"`
 	DetailRef          string                      `json:"detail_ref,omitempty"`
@@ -7528,8 +7528,7 @@ type ProjectRoot struct {
 
 // ProjectSettingsRejectedRow
 type ProjectSettingsRejectedRow struct {
-	// Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
-	Code string `json:"code"`
+	Code ProjectSettingsRejectCode `json:"code"`
 	// What was wrong, naming the file.
 	Detail string `json:"detail"`
 }
@@ -8894,6 +8893,14 @@ type SearchIssue struct {
 	Count int `json:"count,omitempty"`
 	// Underlying failure for executor_error
 	Message string `json:"message,omitempty"`
+}
+
+// SearchQueryInvalidDetails Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses.
+type SearchQueryInvalidDetails struct {
+	Reason string               `json:"reason,omitempty"`
+	Offset int                  `json:"offset,omitempty"`
+	Field  string               `json:"field,omitempty"`
+	Kind   SearchParseErrorKind `json:"kind,omitempty"`
 }
 
 // SearchReplaceApplyFile
@@ -11487,8 +11494,8 @@ type SourceViewExtent struct {
 
 // SourceViewFailure
 type SourceViewFailure struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    SourceViewFailureCode `json:"code"`
+	Message string                `json:"message"`
 }
 
 // SourceViewSpan
@@ -12863,23 +12870,23 @@ type WatchGate struct {
 // WatchRun
 type WatchRun struct {
 	// Monotone project watch event position, independent of the editable watch revision.
-	Sequence          int64          `json:"sequence"`
-	WatchState        string         `json:"watch_state"`
-	ReservedAt        *time.Time     `json:"reserved_at,omitempty"`
-	RunID             string         `json:"run_id"`
-	WatchID           string         `json:"watch_id"`
-	WatchName         string         `json:"watch_name"`
-	ProjectID         string         `json:"project_id"`
-	Status            string         `json:"status"`
-	ScheduledAt       time.Time      `json:"scheduled_at"`
-	SessionID         string         `json:"session_id,omitempty"`
-	MissedCount       int            `json:"missed_count"`
-	ConditionDetail   map[string]any `json:"condition_detail,omitempty"`
-	SpendLimitNanoUsd int64          `json:"spend_limit_nano_usd"`
-	AllowUnpriced     bool           `json:"allow_unpriced"`
-	CreatedAt         time.Time      `json:"created_at"`
-	StartedAt         *time.Time     `json:"started_at,omitempty"`
-	EndedAt           *time.Time     `json:"ended_at,omitempty"`
+	Sequence          int64              `json:"sequence"`
+	WatchState        WatchRunWatchState `json:"watch_state"`
+	ReservedAt        *time.Time         `json:"reserved_at,omitempty"`
+	RunID             string             `json:"run_id"`
+	WatchID           string             `json:"watch_id"`
+	WatchName         string             `json:"watch_name"`
+	ProjectID         string             `json:"project_id"`
+	Status            string             `json:"status"`
+	ScheduledAt       time.Time          `json:"scheduled_at"`
+	SessionID         string             `json:"session_id,omitempty"`
+	MissedCount       int                `json:"missed_count"`
+	ConditionDetail   map[string]any     `json:"condition_detail,omitempty"`
+	SpendLimitNanoUsd int64              `json:"spend_limit_nano_usd"`
+	AllowUnpriced     bool               `json:"allow_unpriced"`
+	CreatedAt         time.Time          `json:"created_at"`
+	StartedAt         *time.Time         `json:"started_at,omitempty"`
+	EndedAt           *time.Time         `json:"ended_at,omitempty"`
 }
 
 // WatchRunEvent

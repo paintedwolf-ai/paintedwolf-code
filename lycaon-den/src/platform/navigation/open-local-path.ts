@@ -84,7 +84,7 @@ export function localPathDestinationLabel(destination: LocalPathDestination): st
       const platform = tauriPlatform();
       if (platform === TAURI_PLATFORM.WINDOWS) return "File Explorer";
       if (platform === TAURI_PLATFORM.MACOS) return "Finder";
-      return (platform === "linux" ? fileManagerName() : null) ?? "File manager";
+      return (platform === TAURI_PLATFORM.LINUX ? fileManagerName() : null) ?? "File manager";
     }
     case "editor": return prefs.externalEditor === "custom" ? "External editor" : EDITOR_LABELS[prefs.externalEditor];
     case "browser": return browserDestinationLabel(prefs.browser);

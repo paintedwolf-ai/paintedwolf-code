@@ -107,9 +107,6 @@ func (q *sessionNudgeQueue) pushLocked(n pendingLoopWake) {
 }
 
 func (q *sessionNudgeQueue) close(reason api.WakeReason) {
-	if reason == "" {
-		reason = api.WakeReasonTurnSettled
-	}
 	q.mu.Lock()
 	q.retry.mu.Lock()
 	q.closed = reason
@@ -187,9 +184,6 @@ func (q *sessionNudgeQueue) holdForRelease(d pendingLoopWake, holdReason api.Wak
 	if q.closed != "" {
 		d.ticket.Record(api.WakeStateDropped, q.closed, "", "")
 		return
-	}
-	if holdReason == "" {
-		holdReason = api.WakeReasonActiveHold
 	}
 	if d.alreadyPending(q.held) {
 		return

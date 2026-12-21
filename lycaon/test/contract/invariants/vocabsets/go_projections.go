@@ -119,6 +119,10 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 	if !ok || !gates.Values["incomplete_facts"] {
 		r.Fatalf("missing gate for incomplete evidence")
 	}
+	secretSurfaces, ok := invariants.Vocabularies(r.Corpus).ByName("ApprovalSecretSurface")
+	if !ok {
+		r.Fatalf("missing ApprovalSecretSurface vocabulary")
+	}
 	// Incomplete evidence is handled before postures run any gates.
 	floors := maps.Clone(gates.Values)
 	delete(floors, "incomplete_facts")
@@ -133,6 +137,7 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 		{"webresearch/package_registry.go", "=packageRegistryShapes", "", []string{"function"}, shapes},
 		{"capabilityrequest/capability_request.go", "=socketResolveRejectCodes", "ApiErrorCode", []string{"internal/policycode.Code", "string"}, errors.Groups["socket_resolution"]},
 		{"gate/posture.go", "=gateFloor", "ApprovalGate", []string{"internal/gate.Posture"}, floors},
+		{"secretmatch/ask.go", "=surfaceFacts", "", []string{"internal/secretmatch.surfaceFact"}, secretSurfaces.Values},
 	} {
 		found := false
 		for i := range sets {

@@ -35,7 +35,7 @@ const runIdentity = `SELECT run_id,watch_id,project_id,run_key,status,
 `
 const runDetails = ` spend_limit_usd,allow_unpriced,
  created_at,COALESCE(started_at,''),COALESCE(ended_at,''),sequence,watch_name,
- COALESCE((SELECT state FROM watch_registrations WHERE watch_id=watch_runs.watch_id),'deleted'),
+ COALESCE((SELECT state FROM watch_registrations WHERE watch_id=watch_runs.watch_id),'` + string(wire.WatchRunWatchStateDeleted) + `'),
  COALESCE(reserved_at,'') FROM watch_runs`
 
 const watchRunSelect = runIdentity + " '',''," + runDetails
@@ -61,17 +61,18 @@ func readWatchRun(ctx context.Context, q db.DBTX, id string) (WatchRun, error) {
 }
 
 func runPriority(status WatchRunStatus) int {
-	switch status {
-	case RunWaitingForOwner:
-		return 4
-	case RunRunning:
-		return 3
-	case RunQueued:
-		return 2
-	case RunPending:
-		return 1
-	default:
+	if !status.IsUnsettled() {
 		return 0
+	}
+	switch {
+	case status == RunWaitingForOwner:
+		return 4
+	case status == RunRunning:
+		return 3
+	case status == RunQueued:
+		return 2
+	default:
+		return 1
 	}
 }
 

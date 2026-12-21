@@ -16,7 +16,7 @@ export type E2eChordSpec = {
 /**
  * Maps a Node or Tauri platform name to the shared keymap platform.
  * Local Playwright browsers run on the runner OS, so `process.platform` matches
- * the browser's `detectedPlatform()` unless a caller passes an explicit override.
+ * the browser's `tauriPlatform()` unless a caller passes an explicit override.
  */
 export function e2eShortcutPlatform(
   platform: E2eShortcutPlatform = process.platform,

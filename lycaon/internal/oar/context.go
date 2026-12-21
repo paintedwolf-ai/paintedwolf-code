@@ -270,9 +270,7 @@ func (gc *GuardContext) Ensure(name string) error {
 		gc.lazy.providerErrors = map[string]error{}
 	}
 	// A provider can populate several domains before returning an error.
-	if provider != nil {
-		gc.lazy.providerCalls++
-	}
+	gc.lazy.providerCalls++
 	gc.lazy.computed[name] = true
 	gc.lazy.providerErrors[name] = err
 	gc.lazy.version++

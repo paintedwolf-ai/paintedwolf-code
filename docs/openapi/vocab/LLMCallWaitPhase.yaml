@@ -1,0 +1,14 @@
+# LLMCallWaitPhase — host-authoritative wait phase for an active logical model call.
+name: LLMCallWaitPhase
+go_file: llm_call_wait_phase_ids.generated.go
+go_const_prefix: LLMCallWaitPhase
+description: >-
+  Host-authoritative wait phase for an active logical model call.
+  awaiting_response begins when a request write is observed on the wire
+  and clears when response headers arrive; capacity_backoff begins on a
+  classified capacity rejection and carries next_retry_at. Omitted once
+  headers arrive, during normal streaming between headers and first
+  output, or on terminal status.
+values:
+  - id: awaiting_response
+  - id: capacity_backoff

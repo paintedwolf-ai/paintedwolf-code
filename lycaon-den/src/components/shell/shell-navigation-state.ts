@@ -8,7 +8,7 @@ import { routedReturnFor, type RoutedReturn } from "../../shell/routed-return.ts
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { createPresentationIntent } from "../../ui/presentation.ts";
 import { isPresented } from "../../ui/presented.ts";
-import type { ContextNavItemId, SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId, type SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 // Full-stage navigation has one foreground value.
 export type ShellNav =
@@ -67,7 +67,7 @@ export function createShellNavigationState(
   };
 
   const visitStage = (next: Nav, open: () => void, project = activeProjectId()) =>
-    navigateFromActivity(open, next === "running" ? project ?? undefined : undefined);
+    navigateFromActivity(open, next === CONTEXT_NAV_ITEM_ID.RUNNING ? project ?? undefined : undefined);
 
   const setNav = (next: Nav) => visitStage(next, () => {
     navigationIntent.cancel();

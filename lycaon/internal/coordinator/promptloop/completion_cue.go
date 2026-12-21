@@ -136,18 +136,7 @@ func hasTrailingStructuredRemedy(history []api.Message, st *promptLoopTurnState)
 }
 
 func isHostStructuredRemedy(msg api.Message) bool {
-	if msg.Origin != api.MessageOriginHost {
-		return false
-	}
-	switch msg.Kind {
-	case api.MessageKindHostKick,
-		api.MessageKindHostNudge,
-		api.MessageKindCoordinatorGuidance,
-		api.MessageKindCloseoutBlocked:
-		return true
-	default:
-		return false
-	}
+	return msg.Origin == api.MessageOriginHost && msg.Kind.IsStructuredHostRemedy()
 }
 
 func isRejectedToolResult(msg api.Message) bool {

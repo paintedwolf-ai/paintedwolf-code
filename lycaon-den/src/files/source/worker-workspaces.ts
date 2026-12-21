@@ -536,7 +536,7 @@ export function workerChangeAccessibleLabel(
 ): string {
   if (changeKind === WORKER_WORKSPACE_CHANGE_KIND.ADDED) return "added";
   if (changeKind === WORKER_WORKSPACE_CHANGE_KIND.CHANGED) return "changed";
-  if (changeKind === "renamed") {
+  if (changeKind === WORKER_WORKSPACE_CHANGE_KIND.RENAMED) {
     return renamedFrom?.trim() ? `renamed from ${renamedFrom.trim()}` : "renamed";
   }
   if (containsChanges) return "contains changes";

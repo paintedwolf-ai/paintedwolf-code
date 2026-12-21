@@ -9,7 +9,6 @@ vi.mock("./platform/runtime.ts", async (importOriginal) => ({
   usesCustomWindowChrome: () => false,
   tauriDragRegionProps: () => ({}),
   tauriPlatform: () => null,
-  detectedPlatform: () => null,
 }));
 
 vi.mock("./platform/windows/window-chrome.ts", () => ({

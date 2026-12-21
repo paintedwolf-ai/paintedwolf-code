@@ -43,6 +43,7 @@ func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 	}
 	if st.coordinatorFrameReady {
 		frame := st.coordinatorFrame
+		frame.CloseoutObservations = nil
 		return &frame
 	}
 	return nil
@@ -58,6 +59,7 @@ func (st *promptLoopTurnState) clearCallObservations() {
 	st.coordinatorFrame.WorkerNotices = nil
 	st.coordinatorFrame.BatchWakeCount = 0
 	st.coordinatorFrame.WorkerClaims = nil
+	st.coordinatorFrame.CloseoutObservations = nil
 }
 
 // observeDeliveredMessages records the worker facts the delivered request carried.
@@ -156,6 +158,7 @@ func (l *modelTurn) buildTurnRequest(
 		frameValue = *frame
 		st.coordinatorFrame = frameValue
 		st.coordinatorFrame.SessionState = nil
+		st.coordinatorFrame.CloseoutObservations = nil
 	}
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true
@@ -297,8 +300,9 @@ func (l *modelTurn) buildTurnCandidate(
 			WorkflowRevision:  frameValue.WorkflowRevision,
 			ProducerKind:      producerKind,
 			CommandGuidance:   l.buildCommandGuidanceDebug(ctx, sess, reader, frameValue),
-			ReaderFingerprint: reader.Fingerprint(),
-			LoadedTools:       sortedToolSetKeys(projection.loadedTools),
+			ReaderFingerprint:    reader.Fingerprint(),
+			LoadedTools:          sortedToolSetKeys(projection.loadedTools),
+			CloseoutObservations: frameValue.CloseoutObservations,
 		},
 	}
 	return turnCandidate{

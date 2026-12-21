@@ -260,7 +260,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 }
 
 func toolSegments(tool, output string) []oar.ContentSegment {
-	return []oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}}
+	return []oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: tool}}
 }
 
 func (m *Service) deliverToolPolicy(ctx context.Context, anchor string, gc *oar.GuardContext, output string) (string, guidance.ToolResultFacts) {

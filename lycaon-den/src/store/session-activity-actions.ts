@@ -2,7 +2,7 @@ import type { ActivityEvent } from "../api/types.ts";
 import { observeCommandActivity, clearCommandActivities } from "../chat/tool/command-activity-live.ts";
 import type { StoreSetter } from "solid-js";
 import type { LLMCallEvent } from "../api/types.ts";
-import { LLM_CALL_STATUS } from "../api/vocab.generated.ts";
+import { ACTIVITY_STATUS, LLM_CALL_STATUS } from "../api/vocab.generated.ts";
 import type { AppState, AppStoreActions, LlmTurnActivity, PromptSubmissionHold, SessionActivity } from "./app-state-model.ts";
 
 const MAX_CLOSED_ACTIVITIES_PER_SESSION = 256;
@@ -53,7 +53,7 @@ export function createSessionActivityTracker(): SessionActivityTracker {
       const activityId = event.activity_id?.trim();
       if (!activityId) return existing;
       const activities = { ...(existing ?? {}) };
-      if (event.status === "active") {
+      if (event.status === ACTIVITY_STATUS.ACTIVE) {
         if (!closedBySession.get(sessionId)?.has(activityId) && !isNotNewer(activities[activityId], event)) {
           activities[activityId] = event;
         }
@@ -68,7 +68,7 @@ export function createSessionActivityTracker(): SessionActivityTracker {
       const next: Record<string, ActivityEvent> = {};
       for (const activity of bootstrapActivities ?? []) {
         const id = activity.activity_id?.trim();
-        if (!id || activity.status !== "active" || closed?.has(id)) continue;
+        if (!id || activity.status !== ACTIVITY_STATUS.ACTIVE || closed?.has(id)) continue;
         const live = existing?.[id];
         next[id] = live && isNotNewer(live, activity) ? live : activity;
       }
@@ -151,9 +151,9 @@ function rememberTerminatedCallId(order: LlmCallOrderState, callId: string | und
 /** Projects a host LLMCallEvent (live or bootstrap snapshot) into LlmTurnActivity. */
 function projectLlmCallEvent(event: LLMCallEvent): LlmTurnActivity {
   const status =
-    event.status === "active"
+    event.status === LLM_CALL_STATUS.ACTIVE
       ? "active"
-      : event.status === "ok"
+      : event.status === LLM_CALL_STATUS.OK
         ? "done"
         : "error";
   const isActive = status === "active";
@@ -221,7 +221,7 @@ function applyLlmCallToEntry(
     return false;
   }
 
-  if (event.status === "active") {
+  if (event.status === LLM_CALL_STATUS.ACTIVE) {
     const prevCallId = entry.llmTurn?.callId?.trim();
     if (prevCallId && callId && prevCallId !== callId) {
       rememberTerminatedCallId(order, prevCallId);
@@ -242,7 +242,7 @@ function applyLlmCallToEntry(
     entry.llmTurn = {
       ...entry.llmTurn,
       seq: seq ?? entry.llmTurn.seq,
-      status: event.status === "ok" ? "done" : "error",
+      status: event.status === LLM_CALL_STATUS.OK ? "done" : "error",
       waitPhase: undefined,
       nextRetryAt: undefined,
       scheduledAttempt: undefined,
@@ -301,7 +301,7 @@ export function reconcileBootstrapLlmCall(
     return;
   }
 
-  if (activeCall && activeCall.status === "active") {
+  if (activeCall && activeCall.status === LLM_CALL_STATUS.ACTIVE) {
     const callId = activeCall.call_id?.trim() || undefined;
     const callSeq = activeCall.seq && activeCall.seq > 0 ? activeCall.seq : undefined;
     const alreadyTerminated = Boolean(callId && order.terminatedCallIds.includes(callId));

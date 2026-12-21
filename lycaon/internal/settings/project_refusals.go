@@ -20,16 +20,9 @@ import (
 // the host did not apply: saving would replace what the person wrote.
 var ErrProjectSettingsNeedRepair = errors.New("project settings file has content that was not applied; fix it before saving")
 
-// Shared overlay rejection codes: a file none of which applied, and keys a
-// project cannot hold that were ignored while the rest applied.
-const (
-	ProjectSettingsUnreadable      = "project_unreadable"
-	ProjectSettingsFieldsForbidden = "project_fields_forbidden"
-)
-
 // ProjectRejection is project settings content the host did not apply.
 type ProjectRejection struct {
-	Code   string
+	Code   wire.ProjectSettingsRejectCode
 	Detail string
 }
 
@@ -45,7 +38,7 @@ func readProjectFile[T any](projectDir, basename string, load func(path string) 
 		return zero, false, nil
 	default:
 		var zero T
-		return zero, false, &ProjectRejection{Code: ProjectSettingsUnreadable, Detail: fmt.Sprintf("%s: %v", settingsoverlay.Rel(basename), err)}
+		return zero, false, &ProjectRejection{Code: wire.ProjectSettingsRejectProjectUnreadable, Detail: fmt.Sprintf("%s: %v", settingsoverlay.Rel(basename), err)}
 	}
 }
 
@@ -258,7 +251,7 @@ func (f projectLimitsFile) rejection() *ProjectRejection {
 		return nil
 	}
 	return &ProjectRejection{
-		Code: ProjectSettingsFieldsForbidden,
+		Code: wire.ProjectSettingsRejectProjectFieldsForbidden,
 		Detail: fmt.Sprintf("%s: %s are device settings and do not apply to a project",
 			settingsoverlay.Rel(settingsoverlay.BasenameLimits), strings.Join(f.ignored, ", ")),
 	}

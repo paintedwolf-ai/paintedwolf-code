@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -38,6 +39,9 @@ type CoordinatorTurnFrame struct {
 	WorkerNotices         []string
 	ObservedWorkerResults []api.WorkerResultRef
 	BatchWakeCount        int
+	// CloseoutObservations carries the typed snapshot rendered into this
+	// request's synthesis-evidence inject; transient to one assembly call.
+	CloseoutObservations *modelcall.CloseoutObservations
 }
 
 // RequiresEvidence reports whether the active phase requires an evidence type.

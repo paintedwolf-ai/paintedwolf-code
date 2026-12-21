@@ -75,11 +75,11 @@ func (c *candidateCollector) applyFreshness(att *api.CompletionReportVerificatio
 	if c.in.Freshness == nil || checkID == "" {
 		return
 	}
-	if att.SourceMatch != string(SourceCurrent) && (!c.in.SourceUnread || att.SourceMatch != string(SourceUnknown)) {
+	if att.SourceMatch != api.VerificationSourceMatchCurrent && (!c.in.SourceUnread || att.SourceMatch != api.VerificationSourceMatchUnknown) {
 		return
 	}
 	if stale, reason := c.in.Freshness(checkID); stale {
-		att.SourceMatch = string(SourceChanged)
+		att.SourceMatch = api.VerificationSourceMatchDifferentSource
 		att.StaleReason = reason
 	}
 }
@@ -149,7 +149,7 @@ func (c *candidateCollector) addSettlements() {
 			ObservedVerdict:    observedVerdict,
 			ExitCode:           exitCode,
 			AssertionSatisfied: assertionSatisfied,
-			SourceMatch:        string(sourceMatch(s.SourceRevision, s.SourceRootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest)),
+			SourceMatch:        sourceMatch(s.SourceRevision, s.SourceRootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest),
 			Coverage:           coverageForDisposition(disp),
 			PriorUserIntent:    prior,
 			DetailRef:          screenedDetailRef(s.DetailRef, c.screen),
@@ -212,7 +212,7 @@ func (c *candidateCollector) addRunningBindings() {
 				ObservedVersion: b.Objective.Artifact.Version,
 				RunDisposition:  disp,
 				ExecutionState:  api.VerificationExecutionStateRunning,
-				SourceMatch:     string(sourceMatch(b.Objective.Artifact.Version, b.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)),
+				SourceMatch:     sourceMatch(b.Objective.Artifact.Version, b.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest),
 				Coverage:        coverageForDisposition(disp),
 				PriorUserIntent: prior,
 			},
@@ -270,13 +270,13 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 			if checkRef == "" {
 				checkRef = row.ID
 			}
-			var match string
+			var match api.VerificationSourceMatch
 			if v.Objective.Artifact.Kind == "source_tree" {
-				match = string(sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest))
+				match = sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)
 			} else if h.Decision.Reason != "unavailable_or_stale_subject" {
-				match = string(SourceCurrent)
+				match = api.VerificationSourceMatchCurrent
 			} else {
-				match = string(SourceChanged)
+				match = api.VerificationSourceMatchDifferentSource
 			}
 			c.candidates = append(c.candidates, summaryCandidate{
 				key:       key,
@@ -378,7 +378,7 @@ func (c *candidateCollector) addEvidenceRecords() {
 			ExecutionState:  api.VerificationExecutionStateExecuted,
 			ObservedVerdict: verdict,
 			ExitCode:        exitCode,
-			SourceMatch:     string(sourceMatch(rev, rootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest)),
+			SourceMatch:     sourceMatch(rev, rootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest),
 			Coverage:        coverageForDisposition(disp),
 			PriorUserIntent: prior,
 		}
@@ -398,7 +398,7 @@ func effectiveObjectivePriority(v *progress.VerificationRecord, currentRev, curr
 	}
 	status := v.Decision.Status
 	if status == api.VerificationDecisionVerified && v.Objective.Artifact.Kind == "source_tree" {
-		if sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, currentRev, currentRoot) != SourceCurrent {
+		if sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, currentRev, currentRoot) != api.VerificationSourceMatchCurrent {
 			return objectivePriority(api.VerificationDecisionUnverified)
 		}
 	}

@@ -12,9 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,7 +39,7 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 	t.Cleanup(func() { anchor.SetDefaultRegistry(previous) })
 	s := New(closeoutSession{}, closeoutSession{}, closeoutSession{}, nil, nil)
 	s.SetPrompts(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join(testutil.CheckoutRoot(t), "lycaon")}))
-	for _, match := range []verification.SourceMatch{verification.SourceCurrent, verification.SourceChanged, verification.SourceUnknown} {
+	for _, match := range api.AllVerificationSourceMatchValues() {
 		t.Run(string(match), func(t *testing.T) {
 			s.SetSourceVerification(observedSourceChecks{&api.CompletionReportVerificationSummary{
 				Attempts: []api.CompletionReportVerificationAttempt{{
@@ -48,12 +48,19 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 					RunDisposition:  "observation",
 					ExecutionState:  "executed",
 					ObservedVerdict: "passed",
-					SourceMatch:     string(match),
+					SourceMatch:     match,
 					Coverage:        "undeclared",
 					PriorUserIntent: true,
 				}},
 			}})
-			got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_investigate", readySynthesisState())
+			got, obs := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_investigate", readySynthesisState())
+			if obs == nil || obs.VerificationSummary == nil || len(obs.VerificationSummary.Attempts) != 1 {
+				t.Fatalf("assembled OAR projection lacked typed observations: %+v", obs)
+			}
+			att := obs.VerificationSummary.Attempts[0]
+			if att.DisplayName != "go test ./parser" || att.ObservedVerdict != api.VerificationObservedVerdictPassed || att.SourceMatch != string(match) || !att.PriorUserIntent || att.Coverage != api.VerificationCoverageUndeclared {
+				t.Fatalf("assembled typed observation mismatch: %+v", att)
+			}
 			for _, want := range []string{`"display_name":"go test ./parser"`, `"observed_verdict":"passed"`, `"source_match":"` + string(match) + `"`, `"prior_user_intent":true`, `"coverage":"undeclared"`} {
 				if !strings.Contains(got, want) {
 					t.Fatalf("assembled OAR projection lacks %q: %s", want, got)
@@ -67,8 +74,8 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 		})
 	}
 	s.SetSourceVerification(observedSourceChecks{})
-	if got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_investigate", readySynthesisState()); got != "" {
-		t.Fatalf("no recorded checks emitted standing guidance: %s", got)
+	if got, obs := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_investigate", readySynthesisState()); got != "" || obs != nil {
+		t.Fatalf("no recorded checks emitted standing guidance: %s obs=%+v", got, obs)
 	}
 }
 
@@ -90,12 +97,12 @@ func TestSynthesisAssemblyPreservesRetainedDigestWhenTranscriptIsEmpty(t *testin
 	s := New(closeoutSession{}, closeoutSession{}, closeoutSession{}, nil, nil)
 	s.SetWorkflow(&WorkflowDomains{Policy: retainedScaffold{}})
 	s.SetSynthesisCurator(forbiddenEmptyCuration{t})
-	got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_synthesis", readySynthesisState())
-	if got != "Retained grounded summary." {
-		t.Fatalf("fallback evidence=%q", got)
+	got, obs := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_synthesis", readySynthesisState())
+	if got != "Retained grounded summary." || obs != nil {
+		t.Fatalf("fallback evidence=%q obs=%+v", got, obs)
 	}
-	if got = s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, "implement_synthesis", readySynthesisState()); got != "" {
-		t.Fatalf("coordinator digest leaked into worker: %q", got)
+	if got, obs = s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, "implement_synthesis", readySynthesisState()); got != "" || obs != nil {
+		t.Fatalf("coordinator digest leaked into worker: %q obs=%+v", got, obs)
 	}
 }
 
@@ -113,18 +120,26 @@ func TestExecutionObservationsKeepChecklistSeparateFromSourceProof(t *testing.T)
 		}
 	}
 	messages := []api.Message{checklist("old"), {Role: api.MessageRoleUser, Content: "new request"}, checklist("Tests pass"), {Role: api.MessageRoleAssistant, Content: "Verified"}}
-	summary := &api.CompletionReportVerificationSummary{Attempts: []api.CompletionReportVerificationAttempt{{CheckRef: "call-1", DisplayName: "go test", RunDisposition: "observation", ExecutionState: "executed", ObservedVerdict: "passed", SourceMatch: string(verification.SourceChanged), Coverage: "undeclared", PriorUserIntent: true}}}
-	var out executionObservations
-	testutil.FailErr(t, "decode observations", json.Unmarshal([]byte(executionObservationJSON(messages, summary, nil)), &out))
-	if out.ModelChecklist != "- [x] Tests pass" || out.VerificationSummary.Attempts[0].SourceMatch != string(verification.SourceChanged) {
+	summary := &api.CompletionReportVerificationSummary{Attempts: []api.CompletionReportVerificationAttempt{{CheckRef: "call-1", DisplayName: "go test", RunDisposition: "observation", ExecutionState: "executed", ObservedVerdict: "passed", SourceMatch: api.VerificationSourceMatchDifferentSource, Coverage: "undeclared", PriorUserIntent: true}}}
+	obs, raw := executionObservationPayload(messages, summary, nil)
+	var out modelcall.CloseoutObservations
+	testutil.FailErr(t, "decode observations", json.Unmarshal([]byte(raw), &out))
+	if obs == nil || obs.ModelChecklist != "- [x] Tests pass" || obs.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource {
+		t.Fatalf("typed observations overrode source facts: %+v", obs)
+	}
+	if out.ModelChecklist != "- [x] Tests pass" || out.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource {
 		t.Fatalf("checklist overrode source facts: %+v", out)
 	}
-	if got := executionObservationJSON(messages, nil, nil); got != "" {
-		t.Fatalf("checklist invented execution evidence: %s", got)
+	if nilObs, got := executionObservationPayload(messages, nil, nil); nilObs != nil || got != "" {
+		t.Fatalf("checklist invented execution evidence: %+v %s", nilObs, got)
 	}
 	messages = append(messages, api.Message{Role: api.MessageRoleUser, Content: "another task"})
-	var later executionObservations
-	testutil.FailErr(t, "decode fresh later observations", json.Unmarshal([]byte(executionObservationJSON(messages, summary, nil)), &later))
+	laterObs, laterRaw := executionObservationPayload(messages, summary, nil)
+	var later modelcall.CloseoutObservations
+	testutil.FailErr(t, "decode fresh later observations", json.Unmarshal([]byte(laterRaw), &later))
+	if laterObs == nil || laterObs.ModelChecklist != "" || !laterObs.VerificationSummary.Attempts[0].PriorUserIntent {
+		t.Fatalf("typed observations lost historical distinction: %+v", laterObs)
+	}
 	if later.ModelChecklist != "" || !later.VerificationSummary.Attempts[0].PriorUserIntent {
 		t.Fatalf("lost historical distinction: %+v", later)
 	}

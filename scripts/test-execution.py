@@ -18,6 +18,7 @@ import uuid
 
 from verification_advisories import admission_notice
 from verification_lifecycle.cache_lock import stage_cache
+from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import record_duration
@@ -529,7 +530,7 @@ def main():
     command = arguments[separator + 1:]
     if args.action == "go-arguments":
         env, bounded = bounded_go_arguments(command, os.environ)
-        values = [env[name] for name in ("GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS")]
+        values = [env[name] for name in GO_CONCURRENCY_ENV_VARS]
         sys.stdout.buffer.write(("\0".join([*values, *bounded]) + "\0").encode())
         return 0
     if args.action == "backstop":

@@ -6,7 +6,7 @@ import type {
 } from "../../api/types.ts";
 import { presentedToolName } from "../tool/presented-tool-name.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
-import { ACTIVITY_KIND, ACTIVITY_STATUS, WAIT_DELIVERY_STATE } from "../../api/vocab.generated.ts";
+import { ACTIVITY_KIND, ACTIVITY_STATUS, CREDENTIAL_INDEXING_STEP_REASON, WAIT_DELIVERY_STATE } from "../../api/vocab.generated.ts";
 import { WAIT_TOOLS } from "../tool/tool-presentation.generated.ts";
 import { isFormProgramTool } from "../tool/tool-transcript-visibility.ts";
 
@@ -78,9 +78,9 @@ export function formatIndexingCredentialsActivity(
   const filesCount = Math.max(credential_files_read, cumulative_credential_files_read ?? 0);
   const folders = `${dirs} ${dirs === 1 ? "folder" : "folders"}`;
   const files = `${filesCount} ${filesCount === 1 ? "file" : "files"}`;
-  const verb = step_reason === "coverage_repair"
+  const verb = step_reason === CREDENTIAL_INDEXING_STEP_REASON.COVERAGE_REPAIR
     ? "Repairing credential coverage"
-    : step_reason === "publication_wait"
+    : step_reason === CREDENTIAL_INDEXING_STEP_REASON.PUBLICATION_WAIT
       ? "Waiting for file changes"
       : "Checking credential files";
   const suffix = extraRootCount > 0 ? ` (+${extraRootCount} more)` : "";

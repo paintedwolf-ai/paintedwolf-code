@@ -37,6 +37,7 @@ import { costChipView } from "../../cost/cost-format.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import type { ProjectRoot } from "../../api/types.ts";
+import { COST_ESTIMATE_COVERAGE } from "../../api/vocab.generated.ts";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import {
   SPEND_CEILING_WARN_RATIO,
@@ -420,7 +421,7 @@ export function ComposerStatusChips(props: Props) {
           onClick={() => toggle("cost")}
         >
           {/* The hollow dot marks incomplete pricing. */}
-          <Show when={costView()?.coverage === "lower_bound"}>
+          <Show when={costView()?.coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND}>
             <span class="den-status-chip__dot" role="img" aria-label="Lower bound" />
           </Show>
           <span class="den-status-chip__label" aria-label={costView()?.label ? undefined : "Estimated cost unavailable"}>{costView()?.label ?? ""}</span>

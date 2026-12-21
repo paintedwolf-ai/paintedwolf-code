@@ -1,5 +1,6 @@
 import { For, Show, untrack } from "solid-js";
 import type { WatchGate } from "../../api/types.ts";
+import { WATCH_CONDITION_KIND, WATCH_GATE_KIND } from "../../api/vocab.generated.ts";
 import { EVERY_MINUTES, MAX_CONDITIONS, type ConditionDraft } from "../../watches/watch-conditions.ts";
 import { DAY_LABELS, WEEKDAYS, isValidTimeZone, type Day } from "../../watches/watch-format.ts";
 import { formatLocalDateTimeInput, resolveWatchInstant } from "../../watches/watch-instant.ts";
@@ -14,9 +15,9 @@ import { DenSelect } from "../primitives/DenSelect.tsx";
 import { WatchSelectorFields, type WatchFields } from "./WatchSelectorFields.tsx";
 
 const kinds = [
-  { value: "timer", label: "Timer" },
-  { value: "git_ref", label: "Git ref" },
-  { value: "file_change", label: "File change" },
+  { value: WATCH_CONDITION_KIND.TIMER, label: "Timer" },
+  { value: WATCH_CONDITION_KIND.GIT_REF, label: "Git ref" },
+  { value: WATCH_CONDITION_KIND.FILE_CHANGE, label: "File change" },
 ];
 const modes = [
   { value: "every_minutes", label: "Interval" },
@@ -51,7 +52,7 @@ export function StandingWatchConditionFields(props: Props) {
   const add = () => {
     if (props.conditions.length >= MAX_CONDITIONS) return;
     const id = nextId++;
-    props.onChange([...props.conditions, { id, kind: "timer", every_minutes: "" }]);
+    props.onChange([...props.conditions, { id, kind: WATCH_CONDITION_KIND.TIMER, every_minutes: "" }]);
     focus(id);
   };
   const remove = (id: number, index: number) => {
@@ -83,14 +84,14 @@ export function StandingWatchConditionFields(props: Props) {
               const mode = () => row().calendar ? "calendar" : row().at !== undefined ? "at" : "every_minutes";
               const switchKind = (kind: string) => {
                 if (kind === row().kind) return;
-                if (kind === "git_ref" || kind === "file_change") update({ id, kind, root_id: "" });
-                else update({ id, kind: "timer", every_minutes: "" });
+                if (kind === WATCH_CONDITION_KIND.GIT_REF || kind === WATCH_CONDITION_KIND.FILE_CHANGE) update({ id, kind, root_id: "" });
+                else update({ id, kind: WATCH_CONDITION_KIND.TIMER, every_minutes: "" });
               };
               const switchMode = (next: string) => {
                 if (mode() === next && row().delay_ms === undefined) return;
-                if (next === "calendar") update({ id, kind: "timer", calendar: { days: ["weekdays"], times: "09:00" } });
-                else if (next === "at") update({ id, kind: "timer", at: "" });
-                else update({ id, kind: "timer", every_minutes: "" });
+                if (next === "calendar") update({ id, kind: WATCH_CONDITION_KIND.TIMER, calendar: { days: ["weekdays"], times: "09:00" } });
+                else if (next === "at") update({ id, kind: WATCH_CONDITION_KIND.TIMER, at: "" });
+                else update({ id, kind: WATCH_CONDITION_KIND.TIMER, every_minutes: "" });
               };
               const days = () => row().calendar?.days ?? [];
               const preset = () => days().includes("every_day") ? "every_day" : days().includes("weekdays") ? "weekdays" : "custom";
@@ -98,7 +99,7 @@ export function StandingWatchConditionFields(props: Props) {
                 const current = row();
                 if (current.calendar) update({ ...current, calendar: { ...current.calendar, days } });
               };
-              const selector = (): WatchGate => ({ ...row(), kind: row().kind === "git_ref" ? "git_ref" : "file_change" });
+              const selector = (): WatchGate => ({ ...row(), kind: row().kind === WATCH_CONDITION_KIND.GIT_REF ? WATCH_GATE_KIND.GIT_REF : WATCH_GATE_KIND.FILE_CHANGE });
               return (
                 <div class="den-stage-activity-condition" data-testid={"standing-watch-condition-" + index()}>
                   <Show when={multiple()}>
@@ -113,7 +114,7 @@ export function StandingWatchConditionFields(props: Props) {
                       <DenSelect id={field("kind")} aria-label={label() + " kind"} aria-describedby={description("kind")}
                         options={kinds} value={row().kind} onValueChange={switchKind} />
                     </DenField>
-                    <Show when={row().kind === "timer"} fallback={
+                    <Show when={row().kind === WATCH_CONDITION_KIND.TIMER} fallback={
                       <WatchSelectorFields fields={props.fields} prefix={prefix} label={label()}
                         selector={selector()} onChange={next => update({ ...next, id })} />
                     }>
