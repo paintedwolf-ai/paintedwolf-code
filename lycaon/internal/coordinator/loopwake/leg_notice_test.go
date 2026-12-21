@@ -16,6 +16,9 @@ func TestNudgeLegFinishedDistinctNoticesPerRoundAndResult(t *testing.T) {
 	engine := NewLoopEngine()
 	var envs []anchor.Envelope
 	deps := loopDepsForTest()
+	deps.GetSession = func(context.Context, string) (*api.Session, error) {
+		return &api.Session{ID: "s1", Status: api.SessionStatusIdle}, nil
+	}
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "implement"},
 	})
