@@ -453,11 +453,11 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 			return err
 		}
 	}
-	if recorder := deps.Deliveries.Messages; recorder != nil && len(turn.PendingMessages.Pages) > 0 {
-		if err := recorder.CommitMessages(ctx, sessionID, turn.PendingMessages); err != nil {
+	if recorder := deps.Deliveries.Messages; recorder != nil && len(turn.PendingMessages) > 0 {
+		if err := recorder.CommitMessages(ctx, sessionID, responseID, turn.PendingMessages); err != nil {
 			return err
 		}
-		turn.PendingMessages = MessageDelivery{}
+		turn.PendingMessages = nil
 	}
 	if recorder := deps.Deliveries.Watches; recorder != nil && turn.PendingWatches.DeliveryID != "" {
 		if err := recorder.CommitWatches(ctx, sessionID, turn.PendingWatches); err != nil {
