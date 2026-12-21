@@ -247,7 +247,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		repochangetest.DisableSentinel(t)
 		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
 
-		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
+		restoreDebounce := repochange.UseDebounce(ctx, time.Hour)
 		t.Cleanup(restoreDebounce)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
@@ -312,7 +312,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 
 		// Hold debounce so disk writes are not delivered via watcher deltas;
 		// only an authoritative VerifyContent pass can observe them.
-		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
+		restoreDebounce := repochange.UseDebounce(ctx, time.Hour)
 		t.Cleanup(restoreDebounce)
 
 		pass1Entered := make(chan struct{})
@@ -454,7 +454,7 @@ func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testin
 	roots := onDiskRoots(root)
 
 	// Hold debounce so subsequent disk edits do not advance ChangeToken.
-	restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
+	restoreDebounce := repochange.UseDebounce(ctx, time.Hour)
 	t.Cleanup(restoreDebounce)
 
 	beforeToken := sourcesnapshot.ChangeToken(snapshotRoots(roots))

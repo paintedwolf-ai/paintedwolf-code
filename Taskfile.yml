@@ -147,11 +147,6 @@ tasks:
 
   gitengine:fetch:
     desc: Download and SHA-256-verify the pinned Git toolchain into engine-root/gitengine
-    sources:
-      - lycaon/config/gitengine/pin.yaml
-      - '{{.SCRIPTS_DIR}}/gitengine-fetch.sh'
-    generates:
-      - lycaon-den/src-tauri/engine-root/gitengine/VERSION
     cmds:
       - bash {{.SCRIPTS_DIR}}/gitengine-fetch.sh
 
@@ -283,6 +278,12 @@ tasks:
   scripts:coverage:changes:
     desc: Scripts Python statements the change adds or modifies must be tested, subprocesses included (floors and suites in scripts/coverage-policy.json)
     cmds:
+      # Managed verification forces execution, which skips Task preconditions.
+      - &require-editor-fixtures |
+        if [ ! -d lycaon-den/node_modules ]; then
+          echo 'lycaon-den/node_modules missing — run ./task setup-dev -- --frontend' >&2
+          exit 1
+        fi
       - python3 {{.SCRIPTS_DIR}}/coverage_changes.py python
 
   check:coverage:
@@ -344,11 +345,8 @@ tasks:
       the CI and release script suites. -- -k <pattern> (repeatable, ORed) selects
       unittest cases; -- --every-suite runs every suite scripts:coverage:changes
       measures. Needs minisign for the release signing fixtures.
-    # The upgrade semantics fixtures run Den's editor codecs from its installed packages.
-    preconditions:
-      - sh: test -d lycaon-den/node_modules
-        msg: lycaon-den/node_modules missing — run ./task setup-dev -- --frontend
     cmds:
+      - *require-editor-fixtures
       - python3 {{.SCRIPTS_DIR}}/ci_policy/runner_tests.py {{.CLI_ARGS}}
 
   test:stress:
@@ -932,6 +930,19 @@ tasks:
       - task: den:sidecar:full-debug
         vars:
           LYCAON_DB_FRESH: '1'
+
+  debug:queue-replay:
+    desc: Compare per-request waits across two verification checkouts
+    summary: |
+      Record with -- --record SECONDS > trace.jsonl, then compare with
+      -- trace.jsonl BEFORE AFTER. Both checkout paths must be trusted.
+      Replay preserves observed batch membership and runtimes. Null means
+      no matching start was observed or projected within the recording.
+    silent: true
+    env:
+      PYTHONPATH: '{{.SCRIPTS_DIR}}'
+    cmds:
+      - python3 -B -m verification_lifecycle.queue_replay {{.CLI_ARGS}}
 
   debug:tail:
     desc: 'Follow sidecar slog capture log (LYCAON_LOG_FILE or latest session sidecar.log)'

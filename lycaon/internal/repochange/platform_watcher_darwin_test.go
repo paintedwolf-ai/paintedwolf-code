@@ -107,8 +107,7 @@ func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
 
 	// Verify strict FIFO delivery order: resync arrives before the subsequent event,
 	// and draining both channels delivers the target without blocking.
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
+	ctx, _ := settleTestBudget(t)
 	select {
 	case _, ok := <-w.ResyncChannel():
 		if !ok {
@@ -116,11 +115,9 @@ func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
 		}
 	case ev := <-w.EventChannel():
 		t.Fatalf("event %+v overtook preceding resync", ev)
-	case <-timer.C:
-		t.Fatal("timed out waiting for resync delivery")
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for resync delivery: %v", ctx.Err())
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	wantWatcherEventCtx(t, ctx, w, target)
 
 	// Enqueue a second resync followed by a distinct target and hand it directly

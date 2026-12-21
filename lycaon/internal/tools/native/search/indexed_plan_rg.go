@@ -109,18 +109,6 @@ type indexedRgTraversal struct {
 	visitFile    func(file entry) error
 }
 
-func (r *grepRun) candidatePlanSpec(dir entry, catRel string) rgCandidatePlanSpec {
-	return rgCandidatePlanSpec{
-		dirDisplay: dir.display,
-		catRel:     catRel,
-		hidden:     r.selection.hidden,
-		follow:     r.follow,
-		globs:      r.selection.globs,
-		typeNames:  r.inv.values("-t"),
-		pageSize:   r.inv.owners.indexedPageSize,
-	}
-}
-
 func (r *grepRun) newIndexedRgTraversal() *indexedRgTraversal {
 	return &indexedRgTraversal{
 		inv:          r.inv,
