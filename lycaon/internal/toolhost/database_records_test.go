@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -27,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -602,6 +604,18 @@ func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 	}
 	spy := &provenanceCapture{ProgramProvenance: f.Runtime.Provenance}
 	f.Runtime.Provenance = spy
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Name:           "token",
+			Secret:         syntheticSecret,
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          secretmatch.ManagedRuleTitle,
+			Source:         secretmatch.SourceRememberedMatch,
+			NonDisclosable: true,
+		}}
+	})
+	f.Runtime.Projector = captureprojection.New(matcher, nil)
 
 	records := `"$db/` + workspace.RecordsName + `"`
 	cases := []struct {
