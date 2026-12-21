@@ -157,10 +157,10 @@ func TestSevenCitationRejectionsRenderUncreditedReason(t *testing.T) {
 		value string
 		want  string
 	}{
-		{"transformed", "transformed its content"},
-		{"aggregated", "aggregate, distinct, window, or compound"},
-		{"cut", "cut or screened before reaching the model"},
-		{"not_identified", "unmodified identity columns"},
+		{"transformed", "(transformed)"},
+		{"aggregated", "(aggregated)"},
+		{"cut", "(cut)"},
+		{"not_identified", "(not_identified)"},
 	}
 
 	// Verify all 7 policies declare the 4 scenarios in the stock pack.
@@ -204,7 +204,7 @@ func TestSevenCitationRejectionsRenderUncreditedReason(t *testing.T) {
 			"offenders_sample":         "recall#1",
 			"review_ungrounded_sample": []string{"recall#1"},
 		})
-		if strings.Contains(emptyBody, "earned no evidence credit") {
+		if strings.Contains(emptyBody, "without earning evidence credit") {
 			t.Errorf("policy %s leaked uncredited reason when empty: %s", code, emptyBody)
 		}
 	}

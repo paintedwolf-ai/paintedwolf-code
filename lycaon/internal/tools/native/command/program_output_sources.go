@@ -168,7 +168,7 @@ func (r *ProgramRuntime) commitRecordDelivery(ctx context.Context, run *programR
 		return
 	}
 	rel, ok := recordrelations.Lookup(relName)
-	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == recordrelations.EvidenceNone {
+	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
 		return
 	}
 	if credited[first.Source.SourceID] {
