@@ -140,6 +140,17 @@ fi
         # The binary's deadline-bound waits give up when the wrapper asks for its pending waits.
         self.assertIn(f"LEAD {backstop.REPORT_SECONDS}\n".encode(), result.stdout)
 
+    def test_scratch_mount_observation_follows_the_test_directory(self):
+        result, event = self.run_wrapper(TMPDIR=str(self.scratch))
+        self.assertEqual(result.returncode, 0)
+        if Path("/proc/self/mountinfo").is_file():
+            self.assertTrue(event["filesystems"]["tmpdir"])
+            if Path("/dev/shm").is_dir():
+                _, shared = self.run_wrapper(TMPDIR="/dev/shm")
+                self.assertEqual(shared["filesystems"]["tmpdir"], event["filesystems"]["shm"])
+        else:
+            self.assertEqual(event["filesystems"], {})
+
     def test_binary_and_descendants_receive_only_their_package_grant(self):
         self.binary.write_text("""#!/bin/sh
 exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
@@ -150,6 +161,9 @@ exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
                                              PW_TEST_WORKERS="6", GO_TEST_P="3", GOMAXPROCS="1", GOFLAGS="-p=3")
             self.assertEqual((result.returncode, event["exit_code"]), (0, 0))
             self.assertEqual(event["gomaxprocs"], int(width))
+            self.assertGreaterEqual(event["cpu"]["user_seconds"], 0)
+            self.assertGreaterEqual(event["cpu"]["system_seconds"], 0)
+            self.assertGreater(sum(event["cpu"].values()), 0)
             self.assertEqual(json.loads(starts.read_text()), {"package": "fixture/pkg", "workers": int(width)})
             environment = json.loads(result.stdout)
             self.assertEqual(environment["GOMAXPROCS"], width)
@@ -219,10 +233,26 @@ exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
             with patch.object(Path, "read_text", read_after_exit):
                 self.assertIsNone(custody.birth(child.pid))
 
-    def test_a_process_gone_before_it_is_named_is_not_a_leak(self):
+    def load_wrapper(self):
         spec = importlib.util.spec_from_file_location("go_test_exec", WRAPPER)
         wrapper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(wrapper)
+        return wrapper
+
+    def test_missing_mount_data_never_invents_a_filesystem(self):
+        wrapper = self.load_wrapper()
+        with patch.object(Path, "read_bytes", side_effect=FileNotFoundError):
+            self.assertEqual(wrapper.scratch_filesystems(self.scratch), {})
+
+        device = self.scratch.stat().st_dev
+        key = f"{os.major(device)}:{os.minor(device)}"
+        mounts = f"1 0 {key} / / rw - tmpfs tmpfs rw\n".encode()
+        with patch.object(Path, "read_bytes", return_value=mounts), \
+                patch.object(wrapper.os, "stat", side_effect=[self.scratch.stat(), FileNotFoundError]):
+            self.assertEqual(wrapper.scratch_filesystems(self.scratch), {"tmpdir": "tmpfs"})
+
+    def test_a_process_gone_before_it_is_named_is_not_a_leak(self):
+        wrapper = self.load_wrapper()
         births = {11: 100, 12: 200}
         with tempfile.NamedTemporaryFile() as owner, \
                 patch.object(wrapper, "SETTLE_WINDOW", 0.05), \
