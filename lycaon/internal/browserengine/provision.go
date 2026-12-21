@@ -96,7 +96,7 @@ func EnsureBinary(ctx context.Context, opts ResolveOptions) (ResolvedBrowser, er
 
 	var provisionErr error
 	if opts.AllowDownload && !skipDownload() {
-		path, err := ensureManaged(ctx, opts.CacheDir)
+		path, err := ensureManaged(ctx, opts.CacheDir, httpclient.DefaultDownloadRetry())
 		if err == nil {
 			return ResolvedBrowser{Path: path, Source: SourceManaged}, nil
 		}
@@ -121,7 +121,7 @@ func EnsureBinary(ctx context.Context, opts ResolveOptions) (ResolvedBrowser, er
 	})
 }
 
-func ensureManaged(ctx context.Context, cacheDir string) (string, error) {
+func ensureManaged(ctx context.Context, cacheDir string, policy httpclient.RetryPolicy) (string, error) {
 	ensureMu.Lock()
 	defer ensureMu.Unlock()
 
@@ -151,7 +151,7 @@ func ensureManaged(ctx context.Context, cacheDir string) (string, error) {
 	zipPath := tmpZip.Name()
 	defer func() { _ = os.Remove(zipPath) }()
 
-	if err := downloadArchive(ctx, url, tmpZip); err != nil {
+	if err := downloadArchive(ctx, url, tmpZip, policy); err != nil {
 		_ = tmpZip.Close()
 		return "", err
 	}
@@ -246,12 +246,13 @@ func verifyPinnedArchive(zipPath, plat string) error {
 }
 
 // downloadAttempts bounds retries of a failed or stalled archive transfer.
-const downloadAttempts = 3
+const downloadAttempts = httpclient.DefaultDownloadMaxAttempts
 
-// downloadArchive retries a failed transfer, each attempt from an empty file.
-func downloadArchive(ctx context.Context, url string, file *os.File) error {
+// downloadArchive retries transient transfer failures, each attempt from an empty file.
+func downloadArchive(ctx context.Context, url string, file *os.File, policy httpclient.RetryPolicy) error {
 	var failures []string
-	for attempt := 1; attempt <= downloadAttempts; attempt++ {
+	var unresolvedErr error
+	err := httpclient.DoRetry(ctx, policy, func(attempt int) error {
 		if err := rewind(file); err != nil {
 			return err
 		}
@@ -259,19 +260,26 @@ func downloadArchive(ctx context.Context, url string, file *os.File) error {
 		if err == nil {
 			return nil
 		}
-		// Name resolution fails the same way at once on every attempt, as on a host with no network.
 		var unresolved *net.DNSError
-		if errors.As(err, &unresolved) {
+		if errors.As(err, &unresolved) && !unresolved.IsTemporary && !unresolved.IsTimeout {
 			slog.WarnContext(ctx, "browser archive host cannot be resolved", "host", unresolved.Name, "err", err)
-			return fmt.Errorf("download %s: cannot resolve %s; the network or its resolver is unreachable: %w", url, unresolved.Name, err)
+			unresolvedErr = fmt.Errorf("download %s: cannot resolve %s; the network or its resolver is unreachable: %w", url, unresolved.Name, err)
+			return err
 		}
 		failures = append(failures, fmt.Sprintf("attempt %d: %v", attempt, err))
 		slog.WarnContext(ctx, "browser archive download failed", "url", url, "attempt", attempt, "err", err)
-		if ctx.Err() != nil {
-			break
-		}
+		return err
+	})
+	if err == nil {
+		return nil
 	}
-	return fmt.Errorf("download %s: %s", url, strings.Join(failures, "; "))
+	if unresolvedErr != nil {
+		return unresolvedErr
+	}
+	if len(failures) == 0 {
+		return err
+	}
+	return fmt.Errorf("download %s: %s: %w", url, strings.Join(failures, "; "), err)
 }
 
 func rewind(file *os.File) error {
@@ -296,10 +304,20 @@ func downloadFile(ctx context.Context, url string, w io.Writer) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+		return &httpclient.HTTPStatusError{
+			StatusCode: resp.StatusCode,
+			RetryAfter: resp.Header.Get("Retry-After"),
+			Message:    fmt.Sprintf("download %s: HTTP %d", url, resp.StatusCode),
+		}
 	}
-	_, err = io.Copy(w, resp.Body)
-	return err
+	n, err := io.Copy(w, resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.ContentLength >= 0 && n != resp.ContentLength {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
 }
 
 func unzipFlat(zipPath, dest string) error {

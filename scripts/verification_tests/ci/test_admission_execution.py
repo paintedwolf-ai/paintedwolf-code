@@ -264,7 +264,7 @@ class AdmissionTests(unittest.TestCase):
                 pkg = module / 'p'
                 pkg.mkdir(parents=True)
                 (module / 'go.mod').write_text('module example.com/m\n')
-                main_env = {'PATH': os.environ['PATH'], 'PW_TEST_STAGE_EVENTS': str(events),
+                main_env = {**env, 'GOMAXPROCS': '1', 'GO_TEST_PARALLEL': '1', 'PW_TEST_STAGE_EVENTS': str(events),
                             'PW_TEST_SCRATCH_ROOT': str(root), 'PW_TEST_MODULE_ROOT': str(module)}
                 with patch.object(wrapper.sys, 'argv', ['go-test-exec.py', str(passing)]), \
                         patch.dict(wrapper.os.environ, main_env, clear=True), \
@@ -387,14 +387,14 @@ class AdmissionTests(unittest.TestCase):
                 'first': {'kind': 'go', 'name': 'test:short', 'options': [], 'flags': [], 'exclude': ''},
                 'key': 'go:test:short',
                 'packages': ['example/pass', 'example/fail'],
-                'result': {'stage_id': 'stage-001', 'names': ['test:short'], 'started_at': 100,
+                'result': {'stage_id': 'stage-001', 'names': ['test:short'], 'queued_at': 100,
                            'consumers': ['req'], 'log': str(log)},
                 'result_path': result_path,
                 'events_path': events_path,
                 'events': execution.StageEvents(events_path, raw_path),
                 'failures': {},
                 'future': types.SimpleNamespace(result=lambda: 1),
-                'reservation': types.SimpleNamespace(entry={'started_at': 100}),
+                'reservation': types.SimpleNamespace(entry={'started_at': 100, 'admitted_workers': 2}),
                 'needs': [({'ticket': 'req'}, 0, {}, ['example/pass', 'example/fail'])],
             }
             execution.Executor.publish_stage(executor, job)
