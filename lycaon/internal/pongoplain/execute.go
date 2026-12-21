@@ -35,8 +35,9 @@ type executionState struct {
 	scopedRecorder *BranchRecorder
 	// provActive marks the provenance observer pass; emitted records sealed
 	// hostsyntax.Encoded values actually emitted by {{ expr }} / firstof.
-	provActive bool
-	emitted    []hostsyntax.Encoded
+	provActive  bool
+	plainPublic pongo2.Context
+	emitted     []hostsyntax.Encoded
 }
 
 // ObservingOutput reports whether a render on ctx has an active output observer.
@@ -171,7 +172,13 @@ func executeWithHook(
 		var emitted []hostsyntax.Encoded
 		if hasProv {
 			if obsTpl, obsErr := observerTemplateFor(tpl); obsErr == nil && obsTpl != nil {
-				obsState := &executionState{ctx: ctx, unobserved: true, provActive: true}
+				obsState := &executionState{
+					ctx:         ctx,
+					unobserved:  true,
+					provActive:  true,
+					plainPublic: pongo2.Context(normalized),
+				}
+				normalized[execStateKey] = obsState
 				obsCtx := make(pongo2.Context, len(provMap)+1)
 				for k, v := range provMap {
 					obsCtx[k] = v

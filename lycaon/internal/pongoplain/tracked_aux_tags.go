@@ -22,7 +22,7 @@ func (node *trackedCompareBlockNode) Execute(ctx *pongo2.ExecutionContext, write
 	state.step()
 	evalCtx := ctx
 	if state.provActive {
-		evalCtx = plainExecutionContext(ctx)
+		evalCtx = plainExecutionContext(state, ctx)
 	}
 	r1, err := node.var1.Evaluate(evalCtx)
 	if err != nil {

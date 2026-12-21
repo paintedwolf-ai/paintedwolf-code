@@ -60,7 +60,7 @@ func (node *trackedIfNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.T
 	}
 	evalCtx := ctx
 	if state.provActive {
-		evalCtx = plainExecutionContext(ctx)
+		evalCtx = plainExecutionContext(state, ctx)
 	}
 	for i, condition := range node.conditions {
 		state.step()
