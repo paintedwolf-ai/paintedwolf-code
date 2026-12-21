@@ -794,6 +794,13 @@ func lispTopForm(u *unit, i int, listKind string, heads string) bool {
 	return top > 0 && u.first[top] != 0 && has(heads, strings.ToLower(u.raw(u.first[top])))
 }
 
+func enclosing(u *unit, i int, kind string) int {
+	if i > 0 && u.nodes[i].Kind == kind {
+		return i
+	}
+	return u.ancestor(i, kind)
+}
+
 // unboundImportLeaf reports whether node i lies inside a recognized import
 // construct that does not qualify for direct-scope completeness. Keeping
 // directProof false preserves honest partial_provider limits on calls and
@@ -801,11 +808,13 @@ func lispTopForm(u *unit, i int, listKind string, heads string) bool {
 func unboundImportLeaf(u *unit, i int) bool {
 	switch u.file.Lang {
 	case "bash":
-		if cmd := u.ancestor(i, "command"); cmd > 0 {
+		if cmd := enclosing(u, i, "command"); cmd > 0 {
 			return has("source .", u.raw(u.field(cmd, "name")))
 		}
-	case "c_sharp", "cpp":
-		return u.ancestor(i, "using_directive") > 0 || u.ancestor(i, "namespace_alias_definition") > 0
+	case "c_sharp":
+		return u.ancestor(i, "using_directive") > 0
+	case "cpp":
+		return u.ancestor(i, "using_declaration") > 0 || u.ancestor(i, "namespace_alias_definition") > 0
 	case "circom":
 		return u.ancestor(i, "include_directive") > 0
 	case "clojure":
@@ -815,7 +824,7 @@ func unboundImportLeaf(u *unit, i int) bool {
 	case "dart":
 		return u.ancestor(i, "import_or_export") > 0
 	case "elixir":
-		if call := u.ancestor(i, "call"); call > 0 {
+		if call := enclosing(u, i, "call"); call > 0 {
 			return has("import alias", u.raw(u.field(call, "target")))
 		}
 	case "groovy":
@@ -828,7 +837,7 @@ func unboundImportLeaf(u *unit, i int) bool {
 		if u.ancestor(i, "using_statement") > 0 || u.ancestor(i, "import_statement") > 0 {
 			return true
 		}
-		if call := u.ancestor(i, "call_expression"); call > 0 {
+		if call := enclosing(u, i, "call_expression"); call > 0 {
 			return u.raw(u.first[call]) == "include"
 		}
 	case "kotlin":
@@ -840,17 +849,17 @@ func unboundImportLeaf(u *unit, i int) bool {
 	case "perl":
 		return u.ancestor(i, "use_statement") > 0
 	case "powershell":
-		if cmd := u.ancestor(i, "command"); cmd > 0 {
-			return u.raw(u.field(cmd, "command_name")) == "."
+		if cmd := enclosing(u, i, "command"); cmd > 0 {
+			return u.first[cmd] != 0 && u.raw(u.first[cmd]) == "."
 		}
 	case "ql":
-		return u.ancestor(i, "import") > 0
+		return u.ancestor(i, "importDirective") > 0 || u.ancestor(i, "import") > 0
 	case "r":
-		if call := u.ancestor(i, "call"); call > 0 {
+		if call := enclosing(u, i, "call"); call > 0 {
 			return u.raw(u.field(call, "function")) == "source"
 		}
 	case "ruby":
-		if call := u.ancestor(i, "call"); call > 0 {
+		if call := enclosing(u, i, "call"); call > 0 {
 			return has("require require_relative include", u.raw(u.field(call, "method")))
 		}
 	case "scheme":
