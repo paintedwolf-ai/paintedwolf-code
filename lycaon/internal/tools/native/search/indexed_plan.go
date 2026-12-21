@@ -303,7 +303,7 @@ type globAnalysis struct {
 	longestLiteral string
 }
 
-func analyzeGlob(pat string) globAnalysis {
+func analyzeGlob(pat string, filenames bool) globAnalysis {
 	var out globAnalysis
 	var cur strings.Builder
 	hasMeta := false
@@ -337,7 +337,26 @@ func analyzeGlob(pat string) globAnalysis {
 			flush()
 			prefixDone = true
 			i++
-		case '*', '?':
+		case '*':
+			hasMeta = true
+			flush()
+			prefixDone = true
+			if filenames && i+1 < len(pat) && pat[i+1] == '*' {
+				singleBefore := i == 0 || pat[i-1] == '/'
+				singleAfter := i+2 == len(pat) || pat[i+2] == '/'
+				if singleBefore && singleAfter {
+					i += 2
+					// In mvdan-sh/pattern Filenames mode, **/ compiles to
+					// (.* /)? so the trailing slash is optional and must not
+					// be attached to the following literal.
+					if i < len(pat) && pat[i] == '/' {
+						i++
+					}
+					continue
+				}
+			}
+			i++
+		case '?':
 			hasMeta = true
 			flush()
 			prefixDone = true
@@ -406,7 +425,7 @@ func commonGlobLiteral(patterns []string) string {
 	if len(patterns) == 0 {
 		return ""
 	}
-	first := analyzeGlob(patterns[0])
+	first := analyzeGlob(patterns[0], false)
 	if len(first.literals) == 0 {
 		return ""
 	}
@@ -416,7 +435,7 @@ func commonGlobLiteral(patterns []string) string {
 	allLits := make([][]string, len(patterns))
 	allLits[0] = first.literals
 	for i := 1; i < len(patterns); i++ {
-		a := analyzeGlob(patterns[i])
+		a := analyzeGlob(patterns[i], false)
 		if len(a.literals) == 0 {
 			return ""
 		}

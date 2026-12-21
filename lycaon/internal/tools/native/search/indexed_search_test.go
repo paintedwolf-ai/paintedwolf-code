@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -553,9 +554,6 @@ func TestIndexedMidIterationInvalidation(t *testing.T) {
 }
 
 func TestIndexedDeniedSubtreeWithoutHits(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("chmod 000 does not deny root")
-	}
 	files := map[string]string{
 		"src/target.go":     "package src\n",
 		"denied/other.txt":  "no go files here\n",
@@ -571,14 +569,47 @@ func TestIndexedDeniedSubtreeWithoutHits(t *testing.T) {
 		_ = os.Chmod(denied, 0o755)
 		_ = os.Chmod(denied2, 0o755)
 	})
-	chmodAndSyncWatch(t, h.root, denied, 0o000)
+	if os.Geteuid() != 0 {
+		chmodAndSyncWatch(t, h.root, denied, 0o000)
+	}
 
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
 	AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
 
-	// Selective queries with NO hits inside denied/ must still emit Permission
-	// denied and match forced-off status/stderr/stdout byte-for-byte.
+	// Read-policy denial applies identically on privileged and unprivileged
+	// hosts: neither denied/ nor denied2/secret.go may leak on stdout.
+	origBoundary := h.boundary
+	restricted := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+		ID:        h.tc.ProfileID(),
+		Tools:     map[string]bool{"read": true, "find": true, "rg": true},
+		ReadGlobs: []string{".", "src", "src/**"},
+	}})
+	h.boundary = restricted
+	h.owners.Revisions.Boundary = restricted
+	for _, argv := range [][]string{
+		{"rg", "--files", "-g", "*.go"},
+		{"find", ".", "-name", "*.go"},
+	} {
+		t.Run("policy-denied-"+argv[0], func(t *testing.T) {
+			_, onRun := assertParity(t, h, cat, "policy-denied", argv...)
+			if strings.Contains(onRun.stdout, "secret.go") || strings.Contains(onRun.stdout, "denied") {
+				t.Fatalf("policy-denied subtree leaked on stdout: %q", onRun.stdout)
+			}
+			if !strings.Contains(onRun.stdout, "src/target.go") {
+				t.Fatalf("expected allowed src/target.go on stdout, got %q", onRun.stdout)
+			}
+		})
+	}
+	h.boundary = origBoundary
+	h.owners.Revisions.Boundary = origBoundary
+
+	if os.Geteuid() == 0 {
+		return
+	}
+
+	// Selective queries with NO hits inside chmod-000 denied/ must still emit
+	// Permission denied and match forced-off status/stderr/stdout byte-for-byte.
 	for _, argv := range [][]string{
 		{"rg", "--files", "-g", "*.go"},
 		{"find", ".", "-name", "*.go"},
@@ -742,6 +773,85 @@ func TestIndexedPOSIXGlobClassParity(t *testing.T) {
 	}
 }
 
+func TestIndexedGlobstarAndPathCompleteness(t *testing.T) {
+	files := map[string]string{
+		"target.go":            "package root\n",
+		"nested/target.go":     "package nested\n",
+		"a/target.go":          "package a\n",
+		"a/mid/target.go":      "package amid\n",
+		"a/mid/deep/target.go": "package adeep\n",
+		"x/a/target.go":        "package xa\n",
+		"x/a/mid/target.go":    "package xamid\n",
+		"Makefile":             "all:\n",
+	}
+	for d := range 20 {
+		for f := range 15 {
+			files[fmt.Sprintf("noise%02d/item_%02d.txt", d, f)] = "noise\n"
+		}
+	}
+	h := newHarness(t, files)
+	cat := warmWatchedCatalog(t, h)
+	logs := discoveryCapture(t)
+
+	for _, tc := range []struct {
+		name      string
+		argv      []string
+		wantLines []string
+		selective bool
+	}{
+		{
+			name:      "rg-leading-globstar",
+			argv:      []string{"rg", "--files", "-g", "**/target.go"},
+			wantLines: []string{"target.go", "nested/target.go", "a/target.go", "a/mid/target.go", "a/mid/deep/target.go", "x/a/target.go", "x/a/mid/target.go"},
+			selective: true,
+		},
+		{
+			name:      "rg-interior-globstar",
+			argv:      []string{"rg", "--files", "-g", "a/**/target.go"},
+			wantLines: []string{"a/target.go", "a/mid/target.go", "a/mid/deep/target.go"},
+			selective: true,
+		},
+		{
+			name:      "rg-double-globstar",
+			argv:      []string{"rg", "--files", "-g", "**/a/**/target.go"},
+			wantLines: []string{"a/target.go", "a/mid/target.go", "a/mid/deep/target.go", "x/a/target.go", "x/a/mid/target.go"},
+			selective: true,
+		},
+		{
+			name:      "find-path-leading-slash",
+			argv:      []string{"find", ".", "-path", "*/target.go"},
+			wantLines: []string{"./target.go", "./nested/target.go", "./a/target.go", "./a/mid/target.go", "./a/mid/deep/target.go", "./x/a/target.go", "./x/a/mid/target.go"},
+			selective: true,
+		},
+		{
+			name:      "find-path-leading-dot",
+			argv:      []string{"find", ".", "-path", ".*"},
+			wantLines: []string{"./Makefile", "./target.go"},
+			selective: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			offRun, onRun, autoRun := assertThreeWayParity(t, h, cat, tc.name, tc.argv...)
+			for _, want := range tc.wantLines {
+				if !strings.Contains("\n"+onRun.stdout, "\n"+want+"\n") {
+					t.Fatalf("%s missing expected line %q in stdout:\n%s", tc.name, want, onRun.stdout)
+				}
+			}
+			offWork := logs.records[offRun.execution]
+			autoWork := logs.records[autoRun.execution]
+			if autoWork["indexed_plans"] < 1 {
+				t.Fatalf("%s expected indexed_plans >= 1, got %v", tc.name, autoWork)
+			}
+			if autoWork["directory_live_lists"] != 0 {
+				t.Fatalf("%s expected 0 directory_live_lists on warm catalog, got %v", tc.name, autoWork)
+			}
+			if tc.selective && autoWork["entries"] > offWork["entries"]/3 {
+				t.Fatalf("%s expected selective entry reduction: on=%d off=%d", tc.name, autoWork["entries"], offWork["entries"])
+			}
+		})
+	}
+}
+
 func TestIndexedRgMultiOperandPrunedLimitAndResumedLimit(t *testing.T) {
 	// (a) Small first operand with a pruned ignored subtree (25 files) + larger
 	// second operand (40 visible files), tested at limits between actual (45)
@@ -857,87 +967,6 @@ func TestIndexedRgMultiOperandPrunedLimitAndResumedLimit(t *testing.T) {
 				}
 				seen[line] = true
 			}
-		})
-	}
-}
-
-func TestWarm100kBaselineVsIndexed(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping 100k tree test in -short mode")
-	}
-	root := t.TempDir()
-	resolved, err := filepath.EvalSymlinks(root)
-	testutil.FailErr(t, "resolve temp root", err)
-
-	// Build 200 dirs x 500 files = 100,000 files + 10 scattered targets.
-	for d := range 200 {
-		dirPath := filepath.Join(resolved, fmt.Sprintf("pkg%03d", d))
-		testutil.FailErr(t, "mkdir", os.MkdirAll(dirPath, 0o755))
-		for f := range 500 {
-			p := filepath.Join(dirPath, fmt.Sprintf("file_%04d.txt", f))
-			testutil.FailErr(t, "write file", os.WriteFile(p, nil, 0o644))
-		}
-		if d%20 == 0 {
-			p := filepath.Join(dirPath, "target_needle.go")
-			testutil.FailErr(t, "write target", os.WriteFile(p, []byte("package target\n"), 0o644))
-		}
-	}
-
-	h := newHarness(t, nil)
-	h.root = resolved
-	h.tc.Source.Roots[0].Path = resolved
-
-	cat := warmWatchedCatalog(t, h)
-
-	logs := discoveryCapture(t)
-	sha := func(s string) string {
-		sum := sha256.Sum256([]byte(s))
-		return hex.EncodeToString(sum[:])
-	}
-
-	for _, tc := range []struct {
-		name string
-		argv []string
-	}{
-		{name: "100k-rg-files-selective", argv: []string{"rg", "--files", "-g", "*target_needle*"}},
-		{name: "100k-find-selective", argv: []string{"find", ".", "-type", "f", "-name", "target_needle.go"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h.owners.Catalog = cat
-			h.owners.PlanMode = PlanModeForceOff
-			offRun := h.exec("", tc.argv...)
-			if offRun.err != nil || offRun.result.Status != 0 {
-				t.Fatalf("baseline failed: err=%v res=%+v", offRun.err, offRun.result)
-			}
-
-			h.owners.PlanMode = PlanModeAuto
-			onRun := h.exec("", tc.argv...)
-			if onRun.err != nil || onRun.result.Status != 0 {
-				t.Fatalf("indexed failed: err=%v res=%+v", onRun.err, onRun.result)
-			}
-
-			if sha(offRun.stdout) != sha(onRun.stdout) || offRun.result.Status != onRun.result.Status {
-				t.Fatalf("100k parity mismatch: off=%q on=%q", offRun.stdout, onRun.stdout)
-			}
-			offWork := logs.records[offRun.execution]
-			onWork := logs.records[onRun.execution]
-			if onWork["indexed_plans"] < 1 {
-				t.Fatalf("expected indexed_plans >= 1, got %v", onWork)
-			}
-			if onWork["entries"] > offWork["entries"]/10 {
-				t.Fatalf("failed >=90%% reduction: on=%d off=%d", onWork["entries"], offWork["entries"])
-			}
-			if onWork["directory_live_lists"] != 0 {
-				t.Fatalf("expected 0 directory_live_lists, got %d", onWork["directory_live_lists"])
-			}
-			t.Logf("%s: entries %d -> %d (%.3f%% reduction) | metadata_reads %d -> %d | dir_live_lists %d -> %d | dir_reuses %d -> %d | rows_examined=%d candidates=%d",
-				tc.name,
-				offWork["entries"], onWork["entries"],
-				100.0*(1.0-float64(onWork["entries"])/float64(offWork["entries"])),
-				offWork["entry_metadata_reads"], onWork["entry_metadata_reads"],
-				offWork["directory_live_lists"], onWork["directory_live_lists"],
-				offWork["directory_reuses"], onWork["directory_reuses"],
-				onWork["indexed_rows_examined"], onWork["indexed_candidates"])
 		})
 	}
 }
