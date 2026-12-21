@@ -6,27 +6,47 @@ selector:
   tools:
     - instruct_worker
     - message_coordinator
-requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.bytes, paintedwolf.can_write, paintedwolf.cap, paintedwolf.rejection_code, paintedwolf.rejection_field]
 when: paintedwolf.rejection_code == "WORKER_MESSAGE_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:instruct_worker
-message: Message body is {{ paintedwolf.bytes }} bytes; limit is {{ paintedwolf.cap }} UTF-8 bytes.
-what: The message body is {{ paintedwolf.bytes }} UTF-8 bytes, above the {{ paintedwolf.cap }}-byte limit.
-cause: Worker messages are bounded so each message fits on a single page and reads whole.
+x-paintedwolf-emit: guard:worker_message
+message: '`{{ paintedwolf.rejection_field }}` is {{ paintedwolf.bytes }} bytes; limit is {{ paintedwolf.cap }} UTF-8 bytes.'
+what: '`{{ paintedwolf.rejection_field }}` is {{ paintedwolf.bytes }} UTF-8 bytes, above the {{ paintedwolf.cap }}-byte limit.'
+cause: Worker messages are bounded so each message fits on one page and reads whole.
 why: Oversized message bodies cannot be stored or delivered in full.
-fix: Shorten the message to at most {{ paintedwolf.cap }} UTF-8 bytes, and put longer content in a file or artifact reference.
-instead: Branch on Code WORKER_MESSAGE_TOO_LARGE; shorten the body to at most {{ paintedwolf.cap }} UTF-8 bytes and reference a file or artifact for longer content
+fix: 'Shorten `{{ paintedwolf.rejection_field }}` to at most {{ paintedwolf.cap }} UTF-8 bytes.{% if paintedwolf.can_write %} Put longer content in a file or artifact reference.{% endif %}'
+instead: 'On WORKER_MESSAGE_TOO_LARGE, shorten `{{ paintedwolf.rejection_field }}` to at most {{ paintedwolf.cap }} UTF-8 bytes{% if paintedwolf.can_write %}, or put longer content in a file or artifact reference{% endif %}.'
 x-paintedwolf-scenarios:
-  - id: instruct_worker
+  - id: instruct_worker_writable
     vars:
       bytes: 9000
+      can_write: true
       cap: 8192
+      rejection_field: instructions
       session_role: coordinator
       tool: instruct_worker
-  - id: message_coordinator
+  - id: instruct_worker_readonly
     vars:
       bytes: 9000
+      can_write: false
       cap: 8192
-      profile: explore
+      rejection_field: instructions
+      session_role: coordinator
+      tool: instruct_worker
+  - id: message_coordinator_writable
+    vars:
+      bytes: 9000
+      can_write: true
+      cap: 8192
+      rejection_field: text
+      profile: implement
+      tool: message_coordinator
+  - id: message_coordinator_readonly
+    vars:
+      bytes: 9000
+      can_write: false
+      cap: 8192
+      rejection_field: text
+      profile: explore_readonly
       tool: message_coordinator

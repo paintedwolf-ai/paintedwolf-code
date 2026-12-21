@@ -5,7 +5,7 @@ schema:
     text:
       type: string
       maxLength: 8192
-      description: The message, up to 8,192 UTF-8 bytes (put longer content in a file or artifact reference), with the evidence it rests on.
+      description: The message, up to 8,192 UTF-8 bytes, with the evidence it rests on.
     needs_reply:
       type: boolean
       description: Ask the coordinator to answer. Leave unset for information it can read at its next turn.

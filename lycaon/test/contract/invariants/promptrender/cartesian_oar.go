@@ -86,6 +86,9 @@ func runOARNextStepsMatrix(
 	if err := runBoundedWorkerRejectionMatrix(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runWorkerMessageBodyLimitMatrix(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	hookOutcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
 	if err != nil {
 		return err

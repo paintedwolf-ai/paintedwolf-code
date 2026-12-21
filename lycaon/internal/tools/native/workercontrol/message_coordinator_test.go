@@ -121,6 +121,9 @@ func TestMessageCoordinatorRejections(t *testing.T) {
 		if !errors.As(err, &reject) || reject.Code != "WORKER_MESSAGE_TOO_LARGE" {
 			t.Fatalf("oversized err = %v, want WORKER_MESSAGE_TOO_LARGE", err)
 		}
+		if reject.Data["rejection_field"] != "text" || reject.Data["cap"] != workerrecords.MaxMessageBodyBytes {
+			t.Fatalf("oversized data = %+v", reject.Data)
+		}
 		if len(records.specs) != 0 || len(wakes) != 0 {
 			t.Fatalf("oversized message stored=%d wakes=%d", len(records.specs), len(wakes))
 		}

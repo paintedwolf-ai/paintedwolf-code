@@ -193,6 +193,10 @@ func TestWorkerToolRejections(t *testing.T) {
 		"instructions": strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
 	})
 	wantReject(t, err, "WORKER_MESSAGE_TOO_LARGE")
+	var overReject *toolrejection.ToolReject
+	if !errors.As(err, &overReject) || overReject.Data["rejection_field"] != "instructions" || overReject.Data["cap"] != workerrecords.MaxMessageBodyBytes {
+		t.Fatalf("oversized refusal data = %+v", overReject)
+	}
 }
 
 func latestJob(t *testing.T, database *db.Store) string {

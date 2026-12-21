@@ -51,7 +51,12 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		if len(text) > workerrecords.MaxMessageBodyBytes {
 			return "", &toolrejection.ToolReject{
 				Code: "WORKER_MESSAGE_TOO_LARGE",
-				Data: map[string]any{"tool": MessageCoordinatorTool, "bytes": len(text), "cap": workerrecords.MaxMessageBodyBytes},
+				Data: map[string]any{
+					"tool":            MessageCoordinatorTool,
+					"rejection_field": "text",
+					"bytes":           len(text),
+					"cap":             workerrecords.MaxMessageBodyBytes,
+				},
 			}
 		}
 		needsReply, _ := args["needs_reply"].(bool)
@@ -72,7 +77,12 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		if errors.Is(err, workerrecords.ErrMessageTooLarge) {
 			return "", &toolrejection.ToolReject{
 				Code: "WORKER_MESSAGE_TOO_LARGE",
-				Data: map[string]any{"tool": MessageCoordinatorTool, "bytes": len(text), "cap": workerrecords.MaxMessageBodyBytes},
+				Data: map[string]any{
+					"tool":            MessageCoordinatorTool,
+					"rejection_field": "text",
+					"bytes":           len(text),
+					"cap":             workerrecords.MaxMessageBodyBytes,
+				},
 			}
 		}
 		if errors.Is(err, workerrecords.ErrReplyUnknown) {

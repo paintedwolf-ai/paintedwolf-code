@@ -91,7 +91,12 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if errors.Is(err, workerrecords.ErrMessageTooLarge) {
 				return "", &toolrejection.ToolReject{
 					Code: "WORKER_MESSAGE_TOO_LARGE",
-					Data: map[string]any{"tool": InstructWorkerTool, "bytes": len(in.Instructions), "cap": workerrecords.MaxMessageBodyBytes},
+					Data: map[string]any{
+						"tool":            InstructWorkerTool,
+						"rejection_field": "instructions",
+						"bytes":           len(in.Instructions),
+						"cap":             workerrecords.MaxMessageBodyBytes,
+					},
 				}
 			}
 			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)

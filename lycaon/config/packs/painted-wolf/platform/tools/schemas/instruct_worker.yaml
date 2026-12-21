@@ -9,7 +9,7 @@ schema:
     instructions:
       type: string
       maxLength: 8192
-      description: What to do next, up to 8,192 UTF-8 bytes (put longer content in a file or artifact reference). Corrections need no restated brief.
+      description: What to do next, up to 8,192 UTF-8 bytes. Corrections need no restated brief.
     brief:
       type: string
       description: A new standing goal, only when the goal itself changes.
