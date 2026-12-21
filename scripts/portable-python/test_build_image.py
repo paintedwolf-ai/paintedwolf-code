@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -69,6 +70,23 @@ def standalone_builder(root):
                                      "--out-dir", str(root / "kit")]):
         runpy.run_path(str(pack), run_name="__main__")
     return root / "kit/build-scripts"
+
+
+def isolated_kit_env():
+    repo_root = BUILDER.resolve().parents[2]
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    third_party = []
+    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        resolved = Path(entry).resolve()
+        if resolved == repo_root or repo_root in resolved.parents or (resolved / "ci_policy").exists():
+            continue
+        third_party.append(entry)
+    if third_party:
+        env["PYTHONPATH"] = os.pathsep.join(third_party)
+    env["SOURCE_DATE_EPOCH"] = "1"
+    return env
 
 
 def archive_imports():
@@ -177,16 +195,42 @@ class BuildImageTests(unittest.TestCase):
                 str(BUILDER), "--lock", str(lock_path), "--cache-dir", str(cache),
                 "--out-dir", str(out), "--metered-wasm-sha256", "a" * 64,
             ]
+            standalone_cache = root / "standalone-cache"
+            standalone_out = root / "standalone-out"
+            standalone_command = [
+                "--lock", str(lock_path), "--cache-dir", str(standalone_cache),
+                "--out-dir", str(standalone_out), "--metered-wasm-sha256", "a" * 64,
+            ]
             with (patch.object(sys, "argv", command), patch.dict("os.environ", {"SOURCE_DATE_EPOCH": "1"}),
                   contextlib.redirect_stdout(io.StringIO())):
                 runpy.run_path(str(BUILDER), run_name="__main__")
                 initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
                 kit = standalone_builder(root)
-                subprocess.run([sys.executable, "-B", str(kit / BUILDER.name), *command[1:]],
-                               cwd=kit, check=True, stdout=subprocess.DEVNULL)
+                no_pythonpath_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+                resolved_download = subprocess.check_output(
+                    [
+                        sys.executable,
+                        "-B",
+                        "-c",
+                        "import runpy, sys; ns = runpy.run_path(sys.argv[1]); "
+                        "print(ns['download_file'].__globals__['__file__'])",
+                        str(kit / BUILDER.name),
+                    ],
+                    cwd=root,
+                    env=no_pythonpath_env,
+                    text=True,
+                ).strip()
+                self.assertEqual(Path(resolved_download).resolve(), (kit / "ci_policy/download.py").resolve())
+                subprocess.run(
+                    [sys.executable, "-B", str(kit / BUILDER.name), *standalone_command],
+                    cwd=root,
+                    env=isolated_kit_env(),
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                )
             self.assertEqual(int.from_bytes(initial_tar[4:8], "little"), 0)
             self.assertFalse(initial_tar[3] & 0x08)
-            self.assertEqual(initial_tar, (out / "portable-python-image.tar.gz").read_bytes())
+            self.assertEqual(initial_tar, (standalone_out / "portable-python-image.tar.gz").read_bytes())
             image = out / "image"
             manifest = json.loads((image / "image-manifest.json").read_text())
             self.assertEqual(manifest["built_at"], "1970-01-01T00:00:01Z")
