@@ -1075,10 +1075,11 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 		RootID:     "r1",
 		RootPath:   "/repo",
 		ViewID:     "primary",
+		Revision:   1,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{{
 			RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)), ContentDigest: "d-caller",
-			ReadBytes: func(context.Context) ([]byte, error) { return callerSrc, nil },
+			OverlayBytes: callerSrc,
 		}},
 	}
 	manifests := stubManifests{manifest: manifest, ok: true}

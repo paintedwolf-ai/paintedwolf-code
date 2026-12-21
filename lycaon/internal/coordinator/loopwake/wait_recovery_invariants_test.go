@@ -157,7 +157,9 @@ func TestRestoredWaitsRetainEveryTriggerKindAcrossRestoreAndRecovery(t *testing.
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID}}
 				var persistedReq waitRequest
 				testutil.FailErr(t, "restoreWaitRequest (store)", restoreWaitRequest(ctx, freshLoop.Subscriptions, store, tctx, &persistedReq))
-				if !slices.Contains(persistedReq.Triggers, trig) {
+				// triggersFromConditions intentionally routes watch_match through WatchHandles
+				// and Conditions (re-armed by wait_tool.go) rather than Triggers.
+				if trig != WaitTriggerWatchMatch && !slices.Contains(persistedReq.Triggers, trig) {
 					t.Fatalf("restoreWaitRequest(store) lost trigger %s: got %v", trig, persistedReq.Triggers)
 				}
 				if len(persistedReq.Conditions) != 1 || persistedReq.Conditions[0].Kind != string(trig) {
@@ -181,7 +183,7 @@ func TestRestoredWaitsRetainEveryTriggerKindAcrossRestoreAndRecovery(t *testing.
 				}
 				var runtimeReq waitRequest
 				testutil.FailErr(t, "restoreWaitRequest (runtime)", restoreWaitRequest(ctx, loop.Subscriptions, restoreStore, tctx, &runtimeReq))
-				if !slices.Contains(runtimeReq.Triggers, trig) {
+				if trig != WaitTriggerWatchMatch && !slices.Contains(runtimeReq.Triggers, trig) {
 					t.Fatalf("restoreWaitRequest(runtime) lost trigger %s: got %v", trig, runtimeReq.Triggers)
 				}
 				if trig == WaitTriggerProcessDone && !slices.Contains(runtimeReq.ProcessHandles, "proc-1") {

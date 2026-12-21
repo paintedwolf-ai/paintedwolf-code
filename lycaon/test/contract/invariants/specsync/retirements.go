@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/releasecontract"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -80,6 +81,7 @@ var retirementRules = []invariants.Invariant{{
 			r.Report("%v", err)
 		}
 
+		gittestsetup.Enable()
 		var compatOut bytes.Buffer
 		if err := releasecontract.CheckCompatibility(context.Background(), repoRoot, "", &compatOut); err != nil {
 			// Shallow test clones without release tags cannot run git-tag baseline diff;

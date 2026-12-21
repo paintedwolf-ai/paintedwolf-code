@@ -168,23 +168,24 @@ func TestEvaluateProjectOverlayPropagatesCallerContext(t *testing.T) {
 	t.Parallel()
 	type ctxKey struct{}
 
-	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
-	testutil.FailErr(t, "build conditions registry", err)
 	var observed any
-	testutil.FailErr(t, "register ctx-observing condition", reg.Register("ctx_value_present", func(eval conditions.EvalContext) (bool, error) {
-		if eval.Ctx == nil {
-			return false, nil
-		}
-		observed = eval.Ctx.Value(ctxKey{})
-		return observed == "caller-token", nil
-	}))
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
+		DoomLoopExceeded: func(ctx context.Context, _ string) (bool, error) {
+			if ctx == nil {
+				return false, nil
+			}
+			observed = ctx.Value(ctxKey{})
+			return observed == "caller-token", nil
+		},
+	})
+	testutil.FailErr(t, "build conditions registry", err)
 
 	projectDir := t.TempDir()
 	rulesDir := rules.ProjectRulesDir(projectDir)
 	testutil.FailErr(t, "create rules dir", os.MkdirAll(rulesDir, 0o755))
 	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(rulesDir, "rules.yaml"), []byte(`
 rules:
-  - when: ctx_value_present
+  - when: doom_loop_exceeded
     code: PROJECT_CTX_PROPAGATED
     message: context value observed
 `), 0o644))

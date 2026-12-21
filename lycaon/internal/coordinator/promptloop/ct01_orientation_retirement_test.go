@@ -190,14 +190,15 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 				}
 				details := inv.facts.Feedback[0].Details
 				gotRetired, _ := details["tool_retired_to_command"].(bool)
-				wantRetiredCmd := retiredToCommand && tc.wantRetiredCommand
+				_, hasRetiredForms := toolcontract.RetiredCommandForms(retiredTool)
+				wantRetiredCmd := hasRetiredForms || (retiredToCommand && tc.wantRetiredCommand)
 				if gotRetired != wantRetiredCmd {
 					t.Fatalf("tool_retired_to_command = %v, want %v (details=%+v)", gotRetired, wantRetiredCmd, details)
 				}
 				if details["tool_loadable"] != false {
 					t.Fatalf("retired tool must never be loadable: %+v", details)
 				}
-				if _, hasRetiredForms := toolcontract.RetiredCommandForms(retiredTool); !hasRetiredForms {
+				if !hasRetiredForms {
 					if forms, _ := details["tool_command_forms"].([]string); len(forms) != 0 {
 						t.Fatalf("retired tool %s without native forms must not advertise removed forms: %v", retiredTool, forms)
 					}

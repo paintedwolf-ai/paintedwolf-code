@@ -621,6 +621,7 @@ func warmNavigationGuidance(t *testing.T) {
 
 type endToEndSourceNavOptions struct {
 	disableOutputViews bool
+	useRealDeadline    bool
 	screenText         func(ctx context.Context, sessionID, text string) (string, error)
 }
 
@@ -702,7 +703,12 @@ func setupEndToEndSourceNavFixtureWithOpts(t *testing.T, opts endToEndSourceNavO
 		outputViews: outputViews,
 		screenText:  screenFn,
 	}
-	navSvc := functionalNavigation(t, cat.Captures, provider, publisher)
+	var navSvc *sourcenav.Service
+	if opts.useRealDeadline {
+		navSvc = sourcenav.NewService(cat.Captures, provider, publisher)
+	} else {
+		navSvc = functionalNavigation(t, cat.Captures, provider, publisher)
+	}
 	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
 
 	moduleRoot := configlayout.FindModuleRoot()
@@ -1090,6 +1096,7 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 				var screenHook func(ctx context.Context, sessionID, text string) (string, error)
 				opts := endToEndSourceNavOptions{
 					disableOutputViews: tc == "output_views_unavailable",
+					useRealDeadline:    true,
 					screenText: func(ctx context.Context, sessionID, text string) (string, error) {
 						if screenHook != nil {
 							return screenHook(ctx, sessionID, text)

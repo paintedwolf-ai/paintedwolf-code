@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -62,10 +63,10 @@ func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testi
 				},
 				Invocation: tools.Invocation{ID: "inv-" + door},
 				Source: tools.InvocationSource{
-					Roots:        []projectroot.RootRef{rootRef},
-					ActiveRootID: "r1",
+					Roots:           []projectroot.RootRef{rootRef},
+					ActiveRootID:    "r1",
+					EditorDocuments: docs,
 				},
-				Host:    tools.InvocationHost{EditorDocuments: docs},
 				Effects: tools.InvocationEffects{Out: out},
 			}
 
@@ -76,17 +77,18 @@ func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testi
 			case "editor_door":
 				ed := *docs.docs["r1/"+relPath]
 				st := sourceview.Text{Content: beforeText, Editor: &ed}
-				landed, err := landText(t.Context(), "write", tctx, resolved, st, textProposal{Final: afterText, Authored: afterText})
-				testutil.FailErr(t, "editor door landText", err)
+				landed, err := landEditedText(t.Context(), tctx, "write", resolved, st, editorTextProposal{Authored: afterText, Reviewed: afterText})
+				testutil.FailErr(t, "editor door landEditedText", err)
 				if !landed.saved {
 					t.Fatalf("expected saved editor landing, got %+v", landed)
 				}
 			case "pinned_editor_door":
 				ed := *docs.docs["r1/"+relPath]
 				st := sourceview.Text{Content: beforeText, Editor: &ed}
-				pin := WriteDestinationPin{
+				pin := toolcontract.ExecutionRevision{
 					RootID:           "r1",
 					Path:             relPath,
+					DocumentID:       ed.ID,
 					DocumentRevision: ed.Revision,
 					DiskSHA256:       beforeSHA,
 				}
@@ -270,15 +272,15 @@ func TestEditorSourceWriteRefusalsDiscardChainThroughDelivery(t *testing.T) {
 			Identity:   tools.InvocationIdentity{ProjectID: "proj-unsaved", SessionID: "sess-unsaved", ToolCallID: "call-unsaved"},
 			Invocation: tools.Invocation{ID: "inv-unsaved"},
 			Source: tools.InvocationSource{
-				Roots:        []projectroot.RootRef{rootRef},
-				ActiveRootID: "r1",
+				Roots:           []projectroot.RootRef{rootRef},
+				ActiveRootID:    "r1",
+				EditorDocuments: docs,
 			},
-			Host:    tools.InvocationHost{EditorDocuments: docs},
 			Effects: tools.InvocationEffects{Out: out},
 		}
 		st := sourceview.Text{Content: beforeText, Editor: &baseBefore}
-		landed, err := landText(t.Context(), "write", tctx, resolved, st, textProposal{Final: afterText, Authored: afterText})
-		testutil.FailErr(t, "landText unsaved", err)
+		landed, err := landEditedText(t.Context(), tctx, "write", resolved, st, editorTextProposal{Authored: afterText, Reviewed: afterText})
+		testutil.FailErr(t, "landEditedText unsaved", err)
 		if landed.saved {
 			t.Fatal("expected unsaved editor landing")
 		}

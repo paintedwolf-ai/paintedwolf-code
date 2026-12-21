@@ -27,10 +27,10 @@ func TestGeneratedNativeToolContractsFreshnessDetectsLiveAndRetirementDrift(t *t
 		src := string(raw)
 		var mutated string
 		switch {
-		case strings.Contains(src, "MutatesPath: true"):
-			mutated = strings.Replace(src, "MutatesPath: true", "MutatesPath: false", 1)
-		case strings.Contains(src, "MutatesContent: true"):
-			mutated = strings.Replace(src, "MutatesContent: true", "MutatesContent: false", 1)
+		case strings.Contains(src, "AskAllowed: true"):
+			mutated = strings.Replace(src, "AskAllowed: true", "AskAllowed: false", 1)
+		case strings.Contains(src, "BoundedInProcess: true"):
+			mutated = strings.Replace(src, "BoundedInProcess: true", "BoundedInProcess: false", 1)
 		default:
 			t.Fatal("could not locate a live contract boolean field to mutate in contracts.generated.go")
 		}
