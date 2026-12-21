@@ -83,8 +83,8 @@ type Policy struct {
 	Objects  map[string]schema.Object
 	ReadOnly bool
 	// Records marks main as the records database, which holds no saved work.
-	Records  bool
-	Schemas  map[string]bool
+	Records bool
+	Schemas map[string]bool
 	// Sourceless names attached schemas that bear no source relations, so
 	// they never originate a graph read.
 	Sourceless map[string]bool

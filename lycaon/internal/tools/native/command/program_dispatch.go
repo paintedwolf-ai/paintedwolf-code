@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -228,8 +229,21 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
-	if scopeErr := d.checkRecordsCommandScope(ctx, spec, native, request); scopeErr != nil {
-		return refusedResult("COMMAND_RECORDS_NOT_AVAILABLE"), scopeErr
+	if d.run != nil && d.run.executor != nil && d.run.executor.Metadata != nil {
+		if reach, ok := d.run.executor.Metadata.ProfileRecordsReach(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+			deviceDB := native && spec.Name == "sqlite3" && d.DeviceOperand(spec, request.Argv)
+			if !recordrelations.RecordsCommandScopeAdmits(spec.Name, native, deviceDB, request.Argv.Values()) {
+				return refusedResult("COMMAND_RECORDS_NOT_AVAILABLE"), &toolrejection.ToolReject{
+					Code: "COMMAND_RECORDS_NOT_AVAILABLE",
+					Data: map[string]any{
+						"command":        spec.Name,
+						"records_kind":   string(recordrelations.RootKind),
+						"records_reader": reach.ReaderRole(),
+					},
+					NoFallback: true,
+				}
+			}
+		}
 	}
 	switch {
 	case !native || spec.Name == "external":

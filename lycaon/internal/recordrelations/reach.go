@@ -19,6 +19,70 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
+// RecordsCommandScopeAdmits decides whether a command_scope: records authority
+// frame admits the resolved command without inspecting raw command text.
+// Admitted forms:
+//   - managed sqlite3 (never device files)
+//   - cat, head, and sed -n exclusively on operands under @skills/
+func RecordsCommandScopeAdmits(specName string, native bool, deviceDatabase bool, argv []string) bool {
+	if !native {
+		return false
+	}
+	switch specName {
+	case "sqlite3":
+		return !deviceDatabase
+	case "cat", "head":
+		return allSkillsOperands(argv[1:], false)
+	case "sed":
+		return allSkillsOperands(argv[1:], true)
+	default:
+		return false
+	}
+}
+
+func allSkillsOperands(args []string, requireQuiet bool) bool {
+	sawQuiet := !requireQuiet
+	sawOperand := false
+	endFlags := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !endFlags && arg == "--" {
+			endFlags = true
+			continue
+		}
+		if !endFlags && strings.HasPrefix(arg, "-") && arg != "-" {
+			if requireQuiet {
+				if arg == "-n" || arg == "--quiet" || arg == "--silent" {
+					sawQuiet = true
+					continue
+				}
+				if arg == "-e" {
+					i++
+					continue
+				}
+				return false
+			}
+			if arg == "-n" {
+				i++
+				continue
+			}
+			if strings.HasPrefix(arg, "-n") {
+				continue
+			}
+			return false
+		}
+		if requireQuiet && !sawOperand && !strings.HasPrefix(arg, "@skills/") {
+			sawOperand = true
+			continue
+		}
+		if !strings.HasPrefix(arg, "@skills/") || strings.Contains(arg, "..") {
+			return false
+		}
+		sawOperand = true
+	}
+	return sawQuiet && sawOperand
+}
+
 // NotAvailableError reports a relation or scope request outside the actor's reach.
 type NotAvailableError struct {
 	Relation Name
@@ -114,6 +178,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	}
 	// Effectful producer-starting relations require their declared capability.
 	switch rel.ExecutionCapability {
+	case ExecutionNone:
 	case ExecutionCommand:
 		if !r.CommandExecution || r.CommandScope == CommandScopeRecords {
 			return false, &NotAvailableError{

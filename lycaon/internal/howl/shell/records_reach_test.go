@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 type reachBrokerStub struct {
@@ -368,10 +367,10 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 	}
 
 	// Command scope admission matrix for native commands.
-	if !command.RecordsCommandScopeAdmits("sqlite3", true, false, []string{"sqlite3", "records.db", ".tables"}) {
+	if !recordrelations.RecordsCommandScopeAdmits("sqlite3", true, false, []string{"sqlite3", "records.db", ".tables"}) {
 		t.Fatal("records scope must admit managed sqlite3")
 	}
-	if command.RecordsCommandScopeAdmits("sqlite3", true, true, []string{"sqlite3", "/tmp/x.db", ".tables"}) {
+	if recordrelations.RecordsCommandScopeAdmits("sqlite3", true, true, []string{"sqlite3", "/tmp/x.db", ".tables"}) {
 		t.Fatal("records scope must refuse device sqlite3")
 	}
 	for _, okCmd := range [][]string{
@@ -379,7 +378,7 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 		{"head", "-n", "20", "@skills/triage/SKILL.md"},
 		{"sed", "-n", "1,20p", "@skills/triage/SKILL.md"},
 	} {
-		if !command.RecordsCommandScopeAdmits(okCmd[0], true, false, okCmd) {
+		if !recordrelations.RecordsCommandScopeAdmits(okCmd[0], true, false, okCmd) {
 			t.Errorf("records scope refused allowed skills read %v", okCmd)
 		}
 	}
@@ -390,7 +389,7 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 		{"ls", "."},
 		{"rg", "secret"},
 	} {
-		if command.RecordsCommandScopeAdmits(badCmd[0], true, false, badCmd) {
+		if recordrelations.RecordsCommandScopeAdmits(badCmd[0], true, false, badCmd) {
 			t.Errorf("records scope admitted forbidden command %v", badCmd)
 		}
 	}
