@@ -241,6 +241,7 @@ require (
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/otiai10/gosseract/v2 v2.4.1 // indirect
 	github.com/package-url/packageurl-go v0.1.7 // indirect
+	github.com/paintedwolf-ai/snib v0.1.0 // indirect
 	github.com/pdfcpu/pdfcpu v0.16.2 // indirect
 	github.com/pierrec/lz4/v4 v4.1.30 // indirect
 	github.com/pjbgf/sha1cd v0.7.0 // indirect
