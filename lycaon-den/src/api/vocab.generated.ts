@@ -189,6 +189,7 @@ import type {
   ProgressState,
   ProjectEventAction,
   ProjectRemovalCheckState,
+  ProjectSettingsRejectCode,
   PromptCacheTier,
   PromptReferenceKind,
   ProviderEndpointStyle,
@@ -250,6 +251,7 @@ import type {
   SourceVerdict,
   SourceVerify,
   SourceVersionState,
+  SourceViewFailureCode,
   SourceViewKind,
   SourceViewState,
   SourceWatchState,
@@ -279,6 +281,7 @@ import type {
   VerificationExecutionState,
   VerificationObservedVerdict,
   VerificationRunDisposition,
+  VerificationSourceMatch,
   VerifySuggestionState,
   VisualArtifactSource,
   WaitDeliveryState,
@@ -286,6 +289,7 @@ import type {
   WakeState,
   WatchConditionKind,
   WatchGateKind,
+  WatchRunWatchState,
   WebResearchCredentialSource,
   WebResearchProviderKind,
   WebResearchProviderRole,
@@ -2239,6 +2243,11 @@ export const PROJECT_REMOVAL_CHECK_STATE = {
   UNKNOWN: "unknown",
 } as const satisfies Record<string, ProjectRemovalCheckState>;
 
+export const PROJECT_SETTINGS_REJECT_CODE = {
+  PROJECT_UNREADABLE: "project_unreadable",
+  PROJECT_FIELDS_FORBIDDEN: "project_fields_forbidden",
+} as const satisfies Record<string, ProjectSettingsRejectCode>;
+
 export const PROMPT_CACHE_TIER = {
   STANDING: "standing",
   HISTORY: "history",
@@ -2690,6 +2699,13 @@ export const SOURCE_VERSION_STATE = {
   UNRESOLVED: "unresolved",
 } as const satisfies Record<string, SourceVersionState>;
 
+export const SOURCE_VIEW_FAILURE_CODE = {
+  UNAVAILABLE: "unavailable",
+  RESOURCE_LIMIT: "resource_limit",
+  PREPARATION_FAILED: "preparation_failed",
+  EXPIRED: "expired",
+} as const satisfies Record<string, SourceViewFailureCode>;
+
 export const SOURCE_VIEW_KIND = {
   TREE: "tree",
   COMPARISON: "comparison",
@@ -2879,6 +2895,12 @@ export const VERIFICATION_RUN_DISPOSITION = {
   OBSERVATION: "observation",
 } as const satisfies Record<string, VerificationRunDisposition>;
 
+export const VERIFICATION_SOURCE_MATCH = {
+  CURRENT: "current",
+  DIFFERENT_SOURCE: "different_source",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, VerificationSourceMatch>;
+
 export const VERIFY_SUGGESTION_STATE = {
   ACCEPTED: "accepted",
   SUGGEST: "suggest",
@@ -2968,6 +2990,14 @@ export const WATCH_GATE_KIND = {
   FILE_CHANGE: "file_change",
   GIT_REF: "git_ref",
 } as const satisfies Record<string, WatchGateKind>;
+
+export const WATCH_RUN_WATCH_STATE = {
+  ENABLED: "enabled",
+  PAUSED: "paused",
+  DISABLED: "disabled",
+  COMPLETED: "completed",
+  DELETED: "deleted",
+} as const satisfies Record<string, WatchRunWatchState>;
 
 export const WEB_RESEARCH_CREDENTIAL_SOURCE = {
   NONE: "none",
