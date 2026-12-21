@@ -47,4 +47,15 @@ func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *
 		t.Fatalf("replay altered current-document contract: got rev=%d draft=%q, want rev=%d draft=%q",
 			replay.Document.Revision, replay.Document.Draft, res2.Document.Revision, res2.Document.Draft)
 	}
+
+	// Retained (unsaved) draft edit has no editor_mutations row and resolves via editor_replica_updates.
+	edit3 := agentEdit(res2.Document, "package a\n\nfunc First() {}\nfunc Second() {}\nfunc Draft() {}\n")
+	edit3.RetainDraft = true
+	res3, err := f.service.ApplyAgentEdit(t.Context(), edit3)
+	testutil.FailErr(t, "apply retained edit3", err)
+	replay3, err := f.service.ApplyAgentEdit(t.Context(), edit3)
+	testutil.FailErr(t, "replay retained edit3", err)
+	if !replay3.Replayed || replay3.CommittedRevision != res3.CommittedRevision {
+		t.Fatalf("retained replay got Replayed=%t rev=%d, want true/%d", replay3.Replayed, replay3.CommittedRevision, res3.CommittedRevision)
+	}
 }
