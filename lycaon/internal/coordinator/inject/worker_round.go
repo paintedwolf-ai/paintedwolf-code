@@ -15,13 +15,18 @@ import (
 // delivery and through compaction, until the round delivers.
 type WorkerRoundFrame struct {
 	Ordinal      int64
+	StartedBy    string
 	Charter      api.WorkerTaskCharter
 	Instructions []WorkerMessageLine
 	// Workspace and PriorChange describe a later round's starting point.
 	Workspace   string
 	PriorChange string
 	// EarlierResults are the worker's settled results, oldest first.
-	EarlierResults []string
+	EarlierResults   []string
+	DeliveredResult  string
+	PriorLegStatus   string
+	ResultsAhead     int64
+	UnhandledResults int64
 }
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a
@@ -34,9 +39,19 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	if renderer == nil || (brief == "" && len(frame.Instructions) == 0) {
 		return WorkerMessagesBlock{}
 	}
+	resultsAhead := frame.ResultsAhead
+	if resultsAhead < 0 {
+		resultsAhead = 0
+	}
+	unhandled := frame.UnhandledResults
+	if unhandled < 0 {
+		unhandled = 0
+	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
-		"round": frame.Ordinal, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
+		"round": frame.Ordinal, "started_by": frame.StartedBy, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
 		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
+		"results_ahead": resultsAhead, "unhandled_results": unhandled,
+		"next_result_reaches_limit": unhandled >= resultsAhead,
 	})
 	if err != nil || strings.TrimSpace(header) == "" {
 		return WorkerMessagesBlock{}

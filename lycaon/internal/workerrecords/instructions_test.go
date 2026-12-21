@@ -10,7 +10,7 @@ import (
 )
 
 // A coordinator instructs only a running round; a stopped worker is started
-// with StartRound.
+// with AdmitRound.
 func TestInstructionsNeedARunningRound(t *testing.T) {
 	f := newFixture(t)
 	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
@@ -41,7 +41,7 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 	}
 
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
-	start, err := f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "add empty-input coverage"})
+	start, err := f.store.AdmitRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "add empty-input coverage"})
 	testutil.FailErr(t, "start round", err)
 	if start.Ordinal != 2 || start.InstructionSeq != 2 {
 		t.Fatalf("start = %+v", start)
@@ -64,16 +64,16 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 
 // A brief or agent change commits with the round, and the child session's
 // agent changes with the worker's.
-func TestStartRoundAppliesProfileChanges(t *testing.T) {
+func TestAdmitRoundAppliesProfileChanges(t *testing.T) {
 	f := newFixture(t)
 	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
 	f.settle(t, "job-1", "")
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
-	start := workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "implement what you found",
+	start := workerrecords.RoundSpec{JobID: "job-2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "implement what you found",
 		Goal: "Survey the parser", AgentType: "repo-researcher", ScopeMode: "read"}
-	first, err := f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, start)
+	first, err := f.store.AdmitRound(t.Context(), f.coord, op("start-2"), w.WorkerID, start)
 	testutil.FailErr(t, "start", err)
-	again, err := f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, start)
+	again, err := f.store.AdmitRound(t.Context(), f.coord, op("start-2"), w.WorkerID, start)
 	testutil.FailErr(t, "replay", err)
 	if again != first {
 		t.Fatalf("replay = %+v, first = %+v", again, first)
@@ -86,9 +86,9 @@ func TestStartRoundAppliesProfileChanges(t *testing.T) {
 	if n := countRows(t, f.db, `SELECT COUNT(*) FROM sessions WHERE id = 'child-1' AND agent_type = 'repo-researcher'`); n != 1 {
 		t.Fatal("child session kept its old agent")
 	}
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-3"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "x"})
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-3"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "x"})
 	wantErr(t, "second round while one runs", err, workerrecords.ErrRoundUnsettled)
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-4"), w.WorkerID, workerrecords.RoundStart{JobID: "job-3", ExecutionTarget: "local", Instruction: "x", AgentType: "implementer"})
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-4"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-3", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "x", AgentType: "implementer"})
 	wantErr(t, "agent without scope", err, workerrecords.ErrInvalidProfile)
 }
 
@@ -134,7 +134,7 @@ func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 	_, err = f.store.SetChange(t.Context(), f.coord, op("reject-1"), "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject", err)
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "try the other parser", Goal: "Switch parsers"})
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "try the other parser", Goal: "Switch parsers"})
 	testutil.FailErr(t, "start round 2", err)
 	_, err = f.store.RecordPreparation(t.Context(), f.coord, op("prep-2"), w.WorkerID, workerrecords.Preparation{PreparationRef: "/lanes/fixer.2", BindingGeneration: 2})
 	testutil.FailErr(t, "prepare", err)
@@ -177,5 +177,42 @@ func TestRoundProvenanceNamesTheWorkersLatestMessageToItsCoordinator(t *testing.
 	testutil.FailErr(t, "provenance", err)
 	if prov.LatestSentSeq != sent.Seq {
 		t.Fatalf("latest sent = %d, want the worker's message %d", prov.LatestSentSeq, sent.Seq)
+	}
+}
+
+func TestAdmitRoundTxContinuationAndValidation(t *testing.T) {
+	f := newFixture(t)
+	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.settle(t, "job-1", "")
+	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
+
+	host := workerrecords.Actor{SessionID: coordSession, Role: workerrecords.RoleHost, PrincipalID: "settlement:job-1"}
+	tx, err := f.db.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin tx", err)
+	defer func() { _ = tx.Rollback() }()
+
+	// Host continuation may not write a coordinator message or change profile.
+	_, err = f.store.AdmitRoundTx(t.Context(), tx, host, "settle-bad-1", w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local", Instruction: "forbidden",
+	})
+	wantErr(t, "continuation with instruction", err, workerrecords.ErrInvalidRound)
+	_, err = f.store.AdmitRoundTx(t.Context(), tx, host, "settle-bad-2", w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local", Goal: "forbidden",
+	})
+	wantErr(t, "continuation with goal", err, workerrecords.ErrInvalidRound)
+
+	rec, err := f.store.AdmitRoundTx(t.Context(), tx, host, "settle-ok", w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit continuation tx", err)
+	if rec.Ordinal != 2 || rec.InstructionSeq != 0 {
+		t.Fatalf("receipt = %+v", rec)
+	}
+	testutil.FailErr(t, "commit tx", tx.Commit())
+
+	rounds, err := f.store.Rounds(t.Context(), f.coord, w.WorkerID)
+	testutil.FailErr(t, "rounds", err)
+	if len(rounds) != 2 || rounds[1].StartedBy != workerrecords.StartedByContinuation {
+		t.Fatalf("rounds = %+v", rounds)
 	}
 }

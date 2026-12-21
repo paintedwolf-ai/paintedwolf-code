@@ -34,6 +34,16 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
+	if result.ChangeReport == nil && result.Status != string(api.WorkerSummaryStatusNeedsDecision) {
+		var changed []string
+		if checkpointID != "" || overlayPath != "" {
+			changed = session.OverlayWorkspaceChangedPaths(ctx, task, nil, "")
+		}
+		result.ChangeReport = &api.WorkerChangeReport{
+			ChangedPaths:   append([]string(nil), changed...),
+			WorkspaceDirty: len(changed) > 0,
+		}
+	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
 	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
@@ -47,6 +57,9 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
+	if completion.NextJobID != "" {
+		q.changes.byID(ctx, completion.NextJobID)
+	}
 	if !completion.Suspended {
 		q.notifyRoundSettled(ctx, task)
 	}

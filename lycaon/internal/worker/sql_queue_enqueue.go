@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -131,15 +132,48 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 	q.mu.Lock()
 	maxRunning := q.maxRunning
 	q.mu.Unlock()
-	task, err := q.store.ClaimNext(ctx, req, maxRunning, q)
-	if err != nil {
-		return nil, err
+	for {
+		task, err := q.store.ClaimNext(ctx, req, maxRunning, q)
+		if err != nil {
+			return nil, err
+		}
+		if task == nil {
+			return nil, fmt.Errorf("worker queue: claim returned no task")
+		}
+		if task.SpawnReason == api.SpawnReasonCloseout && q.store.settlementCheck != nil {
+			refusal, checkErr := q.recheckContinuationAdmission(ctx, task)
+			if checkErr != nil {
+				_, _ = q.Retry(ctx, task, checkErr)
+				return nil, checkErr
+			}
+			if refusal != workerstate.RefusalNone {
+				_, _ = q.Fail(ctx, task, fmt.Errorf("continuation round refused at claim: %s", refusal))
+				continue
+			}
+		}
+		q.changes.board(ctx, *task, task.ProjectID)
+		return task, nil
 	}
-	if task == nil {
-		return nil, fmt.Errorf("worker queue: claim returned no task")
+}
+
+func (q *SQLQueue) recheckContinuationAdmission(ctx context.Context, task *api.WorkerTask) (workerstate.NextRefusal, error) {
+	if q.store.records == nil {
+		return workerstate.RefusalNone, nil
 	}
-	q.changes.board(ctx, *task, task.ProjectID)
-	return task, nil
+	round, ok, err := q.store.records.RoundByJob(ctx, task.ID)
+	if err != nil || !ok {
+		return workerstate.RefusalNone, err
+	}
+	scope := task.EffectiveScope()
+	return q.store.settlementCheck(ctx, SettlementAdmissionRequest{
+		ParentSessionID: task.ParentSessionID,
+		ChildSessionID:  task.ChildSessionID,
+		ProjectID:       task.ProjectID,
+		WorkerID:        round.WorkerID,
+		ScopeMode:       string(scope.Mode),
+		WritePaths:      append([]string(nil), scope.Paths...),
+		WorkflowRunID:   task.WorkflowRunID,
+	})
 }
 
 // Cancel aborts or settles a canceled worker.
@@ -189,15 +223,82 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 }
 
 // RequestCancellation durably fences claims and execution outcomes before joining runtime.
+// When the job is fenced in this transaction and belongs to a worker round,
+// the stop is recorded on the worker's row in the same transaction so
+// settlement cannot admit a successor round.
 func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string) (bool, error) {
-	var n int64
-	err := q.Branches.retryOnFullDisk(func() (err error) {
-		n, err = q.store.queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
-			ID: jobID, RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+	var won bool
+	err := q.Branches.retryOnFullDisk(func() error {
+		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
+			now := timelayout.Format(time.Now().UTC())
+			n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
+				ID: jobID, RequestedAt: db.NullString(now),
+			})
+			if err != nil {
+				return err
+			}
+			won = n == 1
+			if !won {
+				return nil
+			}
+			round, rErr := queries.GetWorkerRoundByJob(ctx, jobID)
+			if db.IsNoRows(rErr) {
+				return nil
+			}
+			if rErr != nil {
+				return rErr
+			}
+			_, err = queries.SetWorkerStopRequested(ctx, db.SetWorkerStopRequestedParams{
+				RequestedAt: now,
+				ID:          round.WorkerID,
+			})
+			return err
 		})
-		return err
 	})
-	return n == 1, err
+	return won, err
+}
+
+// requestWorkerStopByJob handles a cancellation that raced with settlement of
+// jobID: if jobID settled and admitted a next round, it records stop_requested_at
+// on the worker row, fences the worker's current unsettled round in the same
+// transaction, and returns that unsettled round's job ID. If jobID did not
+// admit a next round, raced is false and the worker row is untouched.
+func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string) (unsettledJobID string, raced bool, err error) {
+	err = q.Branches.retryOnFullDisk(func() error {
+		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
+			round, rErr := queries.GetWorkerRoundByJob(ctx, jobID)
+			if db.IsNoRows(rErr) {
+				return nil
+			}
+			if rErr != nil {
+				return rErr
+			}
+			if !round.NextRound.Valid {
+				return nil
+			}
+			raced = true
+			now := timelayout.Format(time.Now().UTC())
+			if _, err := queries.SetWorkerStopRequested(ctx, db.SetWorkerStopRequestedParams{
+				RequestedAt: now,
+				ID:          round.WorkerID,
+			}); err != nil {
+				return err
+			}
+			unsettled, uErr := queries.GetUnsettledWorkerRound(ctx, round.WorkerID)
+			if db.IsNoRows(uErr) {
+				return nil
+			}
+			if uErr != nil {
+				return uErr
+			}
+			unsettledJobID = unsettled.JobID
+			_, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
+				ID: unsettled.JobID, RequestedAt: db.NullString(now),
+			})
+			return err
+		})
+	})
+	return unsettledJobID, raced, err
 }
 
 // RequestClaimCancellation preserves a stopped attempt when runtime cleanup must be retried.

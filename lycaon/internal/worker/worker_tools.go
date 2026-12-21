@@ -146,7 +146,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
 		if prior, ok := deps.Queue.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
-			taskScope.Paths = append([]string(nil), prior.EffectiveScope().Paths...)
+			priorScope := prior.EffectiveScope()
+			taskScope.Paths = append([]string(nil), priorScope.Paths...)
+			taskScope.BaseOverlayID = priorScope.BaseOverlayID
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}

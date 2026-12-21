@@ -162,8 +162,8 @@ func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testin
 	_, err = e.records.SetChange(t.Context(), e.coord, workerrecords.Op{ID: "reject-r1"}, "result-r1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject r1", err)
 	e.insertJob(t, "job-r2", "implementer")
-	_, err = e.records.StartRound(t.Context(), e.coord, workerrecords.Op{ID: "start-r2"}, e.workerID, workerrecords.RoundStart{
-		JobID: "job-r2", ExecutionTarget: "local", Instruction: "INSTR_R2_UTF8_FIX",
+	_, err = e.records.AdmitRound(t.Context(), e.coord, workerrecords.Op{ID: "start-r2"}, e.workerID, workerrecords.RoundSpec{
+		JobID: "job-r2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "INSTR_R2_UTF8_FIX",
 		Goal: "BRIEF_TOKEN_V2", AgentType: "implementer", ScopeMode: "write",
 	})
 	testutil.FailErr(t, "start r2", err)

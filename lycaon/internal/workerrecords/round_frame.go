@@ -3,7 +3,9 @@ package workerrecords
 import (
 	"container/list"
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -31,6 +33,7 @@ const (
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
 	Ordinal      int64
+	StartedBy    RoundStartedBy
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
 	// Workspace is retained, refreshed or reset; empty on a first round.
@@ -41,6 +44,17 @@ type RoundFrame struct {
 	// EarlierResults are the handles of the worker's settled rounds, oldest
 	// first: the results a later report may cite.
 	EarlierResults []string
+	// DeliveredResult is the result handle just delivered when this round
+	// started as a continuation; empty otherwise.
+	DeliveredResult string
+	// PriorLegStatus is the last settled result's leg_status when this round
+	// follows a blocked result; empty otherwise.
+	PriorLegStatus string
+	// ResultsAhead is the worker's current bound on unhandled results.
+	ResultsAhead int64
+	// UnhandledResults is the count of this worker's results neither accounted
+	// for nor landed, rejected, or shelved.
+	UnhandledResults int64
 }
 
 func cloneRoundFrame(f RoundFrame) RoundFrame {
@@ -51,17 +65,22 @@ func cloneRoundFrame(f RoundFrame) RoundFrame {
 }
 
 type roundFrameRevKey struct {
-	WorkerID       string
-	UpdatedAt      string
-	Charter        string
-	NextRoundOrd   int64
-	NextMessageSeq int64
-	RoundOrdinal   int64
-	PrepGeneration int64
-	PrepCreatedAt  string
-	PriorResultID  string
-	PriorSettledAt string
-	PriorChange    string
+	WorkerID         string
+	UpdatedAt        string
+	Charter          string
+	NextRoundOrd     int64
+	NextMessageSeq   int64
+	RoundOrdinal     int64
+	StartedBy        string
+	PrepGeneration   int64
+	PrepCreatedAt    string
+	PriorResultID    string
+	PriorSettledAt   string
+	PriorChange      string
+	DeliveredResult  string
+	PriorLegStatus   string
+	ResultsAhead     int64
+	UnhandledResults int64
 }
 
 type roundFrameCacheEntry struct {
@@ -170,13 +189,20 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
+	unhandled, err := s.q.CountWorkerUnhandledResults(ctx, w.ID)
+	if err != nil {
+		return RoundFrame{}, false, err
+	}
 	rev := roundFrameRevKey{
-		WorkerID:       w.ID,
-		UpdatedAt:      w.UpdatedAt,
-		Charter:        charter,
-		NextRoundOrd:   w.NextRoundOrdinal,
-		NextMessageSeq: w.NextMessageSeq,
-		RoundOrdinal:   current.Ordinal,
+		WorkerID:         w.ID,
+		UpdatedAt:        w.UpdatedAt,
+		Charter:          charter,
+		NextRoundOrd:     w.NextRoundOrdinal,
+		NextMessageSeq:   w.NextMessageSeq,
+		RoundOrdinal:     current.Ordinal,
+		StartedBy:        current.StartedBy,
+		ResultsAhead:     w.ResultsAhead,
+		UnhandledResults: unhandled,
 	}
 	if current.Ordinal > 1 {
 		prior, pErr := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
@@ -190,6 +216,20 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			rev.PriorSettledAt = prior.SettledAt
 			rev.PriorChange = prior.ChangeState
 		}
+		latestRes, lrErr := s.q.GetLatestSettledWorkerResultBefore(ctx, db.GetLatestSettledWorkerResultBeforeParams{
+			WorkerID: w.ID, BeforeOrdinal: current.Ordinal,
+		})
+		if lrErr != nil && !db.IsNoRows(lrErr) {
+			return RoundFrame{}, false, lrErr
+		}
+		if lrErr == nil {
+			if RoundStartedBy(current.StartedBy) == StartedByContinuation {
+				rev.DeliveredResult = latestRes.ResultID
+			}
+			if legStatus := resultLegStatus(latestRes.ResultJson); legStatus == "blocked" {
+				rev.PriorLegStatus = legStatus
+			}
+		}
 		prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
 		if prepErr != nil && !db.IsNoRows(prepErr) {
 			return RoundFrame{}, false, prepErr
@@ -202,7 +242,15 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
 	}
-	frame := RoundFrame{Ordinal: current.Ordinal, Charter: w.Charter}
+	frame := RoundFrame{
+		Ordinal:          current.Ordinal,
+		StartedBy:        RoundStartedBy(current.StartedBy),
+		Charter:          w.Charter,
+		DeliveredResult:  rev.DeliveredResult,
+		PriorLegStatus:   rev.PriorLegStatus,
+		ResultsAhead:     w.ResultsAhead,
+		UnhandledResults: unhandled,
+	}
 	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
 		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,
 	})
@@ -292,4 +340,15 @@ func (s *Store) EarlierResults(ctx context.Context, actor Actor) ([]string, erro
 	}
 	slices.Reverse(ids)
 	return ids, nil
+}
+
+func resultLegStatus(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var res api.WorkerResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.CompletionReport == nil {
+		return ""
+	}
+	return strings.TrimSpace(res.CompletionReport.LegStatus)
 }

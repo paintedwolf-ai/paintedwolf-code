@@ -13073,12 +13073,17 @@ type WorkerHistoryRound struct {
 	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
 	ReviewOf            string                  `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
-	Brief         string             `json:"brief,omitempty"`
-	Result        *WorkerResult      `json:"result,omitempty"`
-	Failure       *WorkerFailure     `json:"failure,omitempty"`
-	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
-	CreatedAt     string             `json:"created_at"`
-	SettledAt     string             `json:"settled_at,omitempty"`
+	Brief     string               `json:"brief,omitempty"`
+	StartedBy WorkerRoundStartedBy `json:"started_by,omitempty"`
+	// The round ordinal admitted in this round's settlement. Absent when none was admitted.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused   WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	Result        *WorkerResult          `json:"result,omitempty"`
+	Failure       *WorkerFailure         `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta     `json:"worker_summary,omitempty"`
+	CreatedAt     string                 `json:"created_at"`
+	SettledAt     string                 `json:"settled_at,omitempty"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.
@@ -13179,7 +13184,9 @@ type WorkerResult struct {
 	Response         string                  `json:"response,omitempty"`
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
-	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
+	// Host-recorded origin of the result.
+	Provenance     string                `json:"provenance,omitempty"`
+	PolicyFeedback *WorkerPolicyFeedback `json:"policy_feedback,omitempty"`
 }
 
 // WorkerResultBriefingTarget

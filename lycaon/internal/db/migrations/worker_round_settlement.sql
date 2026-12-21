@@ -1,0 +1,3 @@
+ALTER TABLE worker_rounds ADD COLUMN started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN ('dispatch', 'instruction', 'continuation'));
+ALTER TABLE worker_rounds ADD COLUMN next_round INTEGER;
+ALTER TABLE worker_rounds ADD COLUMN next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('', 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_denied'));
