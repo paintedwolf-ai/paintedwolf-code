@@ -36,7 +36,7 @@ func TestValidateInventoryCoverageRejectsSameCountSubstitutions(t *testing.T) {
 
 	t.Run("fzf_action_same_count_substitution", func(t *testing.T) {
 		mutFzf := fzfInv
-		mutFzf.Actions = append([]FzfActionEntry(nil), fzfInv.Actions...)
+		mutFzf.Actions = append([]CompatibilityFlagEntry(nil), fzfInv.Actions...)
 		mutFzf.Actions[0].Canonical = "bogus-action"
 		mutFzf.Actions[0].Spellings = []string{"bogus-action"}
 		mutOracles := cloneOraclesWithArgv(oracles, mutFzf.Actions[0].FixtureID, []string{"--bind", "ctrl-a:bogus-action", "-f", "crsbr"})
@@ -47,7 +47,7 @@ func TestValidateInventoryCoverageRejectsSameCountSubstitutions(t *testing.T) {
 
 	t.Run("fzf_action_alias_same_count_substitution", func(t *testing.T) {
 		mutFzf := fzfInv
-		mutFzf.Actions = append([]FzfActionEntry(nil), fzfInv.Actions...)
+		mutFzf.Actions = append([]CompatibilityFlagEntry(nil), fzfInv.Actions...)
 		idx := -1
 		for i, a := range mutFzf.Actions {
 			if len(a.Spellings) > 1 {
@@ -115,14 +115,14 @@ func TestValidateInventoryCoverageRejectsSpellingsInUnrelatedData(t *testing.T) 
 		t.Fatalf("missing fzf flag %s", canonical)
 		return CompatibilityFlagEntry{}
 	}
-	findFzfAction := func(canonical string) FzfActionEntry {
+	findFzfAction := func(canonical string) CompatibilityFlagEntry {
 		for _, a := range fzfInv.Actions {
 			if a.Canonical == canonical {
 				return a
 			}
 		}
 		t.Fatalf("missing fzf action %s", canonical)
-		return FzfActionEntry{}
+		return CompatibilityFlagEntry{}
 	}
 	findRTOpt := func(canonical string) CompatibilityFlagEntry {
 		for _, o := range rtInv.Options {
