@@ -10,6 +10,7 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/confine"
+	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -254,14 +255,12 @@ func TestFzfHostUnauthorizedEffectsNeverDispatchAndRevocationAtDispatch(t *testi
 		var execCalls, clipCalls, popupCalls atomic.Int32
 		hostAuth := NewHostAuthority(HostAuthorityConfig{
 			AllowedRoot: dir,
-			ToolContext: tools.ToolContext{
-				Source: tools.InvocationSource{
-					CurrentAuthority: func(context.Context) error {
-						if revoked.Load() {
-							return errors.New("session authority revoked")
-						}
-						return nil
-					},
+			Launch: lycexec.LaunchPlan{
+				CurrentAuthority: func(context.Context) error {
+					if revoked.Load() {
+						return errors.New("session authority revoked")
+					}
+					return nil
 				},
 			},
 			ExecRunner: func(context.Context, string, string, map[string]string) ([]byte, int, error) {

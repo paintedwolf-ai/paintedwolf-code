@@ -677,7 +677,7 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 	// 2. Explicit granted port opens cleanly through real terminal_open, and child
 	// receipts (including refused callbacks) are surfaced in tool output.
 	openRaw, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
-		"command": "fzf --listen 127.0.0.1:" + strconv.Itoa(freePort) + " --bind 'ctrl-y:execute-silent(pbcopy {})'",
+		"command": "fzf --listen 127.0.0.1:" + strconv.Itoa(freePort) + " --bind 'ctrl-y:execute-silent(printf %s {})'",
 	}, tctx)
 	testutil.FailErr(t, "terminal_open fzf with live listen", err)
 	var opened terminal.OpenResult
@@ -686,8 +686,8 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 		_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": opened.ID}, tctx)
 	}()
 
-	// Trigger refused clipboard child callback through terminal_send and verify
-	// ChildReceipts are exposed on the production SendResult JSON.
+	// Trigger refused child callback (no confinement owner granted) through
+	// terminal_send and verify ChildReceipts are exposed on SendResult JSON.
 	sendRaw, err := reg.Run(context.Background(), terminal.SendToolName, map[string]any{
 		"id":      opened.ID,
 		"input":   "{Ctrl-Y}",
@@ -696,8 +696,8 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 	testutil.FailErr(t, "terminal_send Ctrl-Y", err)
 	var sent terminal.SendResult
 	testutil.FailErr(t, "unmarshal send", json.Unmarshal([]byte(sendRaw), &sent))
-	if len(sent.ChildReceipts) == 0 || !sent.ChildReceipts[0].Refused || sent.ChildReceipts[0].Reason != "clipboard_not_granted" {
-		t.Fatalf("expected refused child receipt in terminal_send output, got %+v", sent.ChildReceipts)
+	if len(sent.ChildReceipts) == 0 || !sent.ChildReceipts[0].Refused || sent.ChildReceipts[0].RefusalCode != "FZF_EXEC_REFUSED" || sent.ChildReceipts[0].Reason != "confinement_missing" {
+		t.Fatalf("expected refused child receipt (FZF_EXEC_REFUSED/confinement_missing) in terminal_send output, got %+v", sent.ChildReceipts)
 	}
 
 	// Verify live listener responds to GET while granted.
