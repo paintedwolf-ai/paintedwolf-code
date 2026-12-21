@@ -221,7 +221,13 @@ func resultWakesCoordinator(
 	nextRound int,
 	nextRefused api.WorkerRoundNextRefused,
 ) bool {
-	if status == api.WorkerSummaryStatusNeedsDecision {
+	if status == api.WorkerSummaryStatusNeedsDecision || status == api.WorkerSummaryStatusHeld {
+		return true
+	}
+	if status == api.WorkerSummaryStatusOpen {
+		if nextRound > 0 && nextRefused == "" && (legStatus == "partial" || legStatus == "blocked") {
+			return false
+		}
 		return true
 	}
 	if status == api.WorkerSummaryStatusComplete && (legStatus == "" || legStatus == "complete") {

@@ -13,7 +13,7 @@ import (
 // I14: Two results of one workflow leg produce two distinct notices carrying
 // their round, result_id, and leg_finished flag rather than collapsing into one.
 func TestNudgeLegFinishedDistinctNoticesPerRoundAndResult(t *testing.T) {
-	engine := NewLoop()
+	engine := NewLoopEngine()
 	var envs []anchor.Envelope
 	deps := loopDepsForTest()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
