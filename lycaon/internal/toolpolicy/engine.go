@@ -6,13 +6,13 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -49,6 +49,7 @@ type EngineDeps struct {
 	ProjectRootCount func(context.Context, *api.Session) int
 	ProjectChat      func(context.Context, *api.Session) bool
 	OverlayRootPaths func(context.Context, *api.Session) []string
+	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
 type engine struct {
@@ -143,80 +144,10 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	}
 	eval := facts.forTool(sess, tool, args)
 	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
-	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(eval, tool, args) {
+	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args) {
 		return eval, outcome, nil
 	}
 	return eval, outcome, err
-}
-
-// isOverlayRemediationWrite admits a content write only when the resolved
-// target path matches an exact format-gated overlay file under a bound project
-// root, so the agent can repair an invalid format marker without bypassing
-// rule evaluation for nested, outside, or unbound paths.
-func isOverlayRemediationWrite(eval rules.EvalContext, tool string, args map[string]any) bool {
-	if !toolcontract.MutatesContent(tool) {
-		return false
-	}
-	rawPath, _ := args["path"].(string)
-	rawPath = strings.TrimSpace(rawPath)
-	if rawPath == "" {
-		return false
-	}
-	roots := boundOverlayRoots(eval)
-	if len(roots) == 0 {
-		return false
-	}
-	target, ok := resolveOverlayWriteTarget(eval.ProjectDir, rawPath)
-	if !ok {
-		return false
-	}
-	for _, root := range roots {
-		resolvedRoot := canonicalOverlayPath(root)
-		for _, name := range settingsoverlay.FormatGatedFiles() {
-			want := filepath.Join(resolvedRoot, filepath.FromSlash(settingsoverlay.Rel(name)))
-			if target == want {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func boundOverlayRoots(eval rules.EvalContext) []string {
-	candidates := eval.OverlayRootPaths
-	if len(candidates) == 0 && strings.TrimSpace(eval.ProjectDir) != "" {
-		candidates = []string{eval.ProjectDir}
-	}
-	roots := make([]string, 0, len(candidates))
-	for _, root := range candidates {
-		if trimmed := strings.TrimSpace(root); trimmed != "" {
-			roots = append(roots, trimmed)
-		}
-	}
-	return roots
-}
-
-func resolveOverlayWriteTarget(projectDir, rawPath string) (string, bool) {
-	if filepath.IsAbs(rawPath) {
-		return canonicalOverlayPath(rawPath), true
-	}
-	baseDir := strings.TrimSpace(projectDir)
-	if baseDir == "" {
-		return "", false
-	}
-	return canonicalOverlayPath(filepath.Join(baseDir, rawPath)), true
-}
-
-func canonicalOverlayPath(p string) string {
-	clean := filepath.Clean(p)
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		return resolved
-	}
-	dir := filepath.Dir(clean)
-	if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
-		return filepath.Join(resolvedDir, filepath.Base(clean))
-	}
-	return clean
 }
 
 // A turn can pin a different tool profile from the session's agent.
