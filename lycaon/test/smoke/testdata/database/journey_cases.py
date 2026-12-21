@@ -170,7 +170,7 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
     try:
         write = """sqlite3 "$db/Draft.db" "INSERT INTO review_queue VALUES('Concurrent', 'check-concurrent'); SELECT 'written='||changes();" """
         before, = client.request(databases)["entries"]
-        script.command(client, session, write, None, before_call=promote, refusal="COMMAND_DATABASE_STOPPED")
+        script.command(client, session, write, None, before_call=promote, refusal="COMMAND_DATABASE_STATE_UNVERIFIED")
         require(queued["is_draft"] and queued["promotion"]["phase"] == "queued"
                 and not queued["promotion"]["last_error"], f"promotion was not deferred {queued.get('promotion')}")
         committed = await_state(lambda: client.request(url),
