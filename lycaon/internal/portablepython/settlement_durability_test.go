@@ -365,3 +365,223 @@ open("/workspace/b.txt", "w").write("file-2")
 		t.Fatal("expected fail-closed error when referenced outbox entry is missing")
 	}
 }
+
+func assertDurablePartialAfterRecovery(t *testing.T, svc *portablepython.Service, req portablepython.ToolRequest, receiptDir, execID string, memStore *pythondocuments.MemoryDocumentStore, committedDB string) {
+	t.Helper()
+	resp, err := svc.ExecuteTool(t.Context(), req)
+	testutil.FailErr(t, "durable conflict recovery", err)
+	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
+		t.Fatalf("expected durable partial settlement, got clean=%t db=%+v", resp.CleanCompletion, resp.Databases)
+	}
+	if resp.Databases.Reason != "file_conflict" || !resp.Databases.RestoreAvailable {
+		t.Fatalf("expected file_conflict with RestoreAvailable, got %+v", resp.Databases)
+	}
+	if resp.Settlement == nil || len(resp.Settlement.Conflicts) != 1 {
+		t.Fatalf("expected 1 typed conflict, got %+v", resp.Settlement)
+	}
+	snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"})
+	if errno != 0 || string(snap.Bytes) != "external-edit" {
+		t.Fatalf("external edit overwritten: errno=%v bytes=%q", errno, string(snap.Bytes))
+	}
+	checkStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
+	testutil.FailErr(t, "reopen receipt store", err)
+	persisted, ok, err := checkStore.Load(execID)
+	testutil.FailErr(t, "load persisted receipt", err)
+	if !ok || persisted.Decision != portablepython.DatabasePartialSettlement || persisted.OverlayPending || persisted.OutboxCleanupPending {
+		t.Fatalf("expected durable terminal partial receipt, got ok=%t dec=%+v", ok, persisted)
+	}
+	if committedDB != "" {
+		if got := queryInt64(t, committedDB, "SELECT COUNT(*) FROM main.howl_outbox"); got != 0 {
+			t.Fatalf("expected outbox deleted after durable terminal receipt, got %d row(s)", got)
+		}
+		if got := queryInt64(t, committedDB, "SELECT COUNT(*) FROM notes WHERE k=2"); got != 1 {
+			t.Fatalf("expected committed DB row k=2 preserved, got %d", got)
+		}
+	}
+}
+
+// TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure verifies that
+// failing to persist a terminal DatabasePartialSettlement receipt during replay
+// (from both interrupted DatabaseCommitting and already-pending
+// DatabaseOverlayPending states, for mixed and file-only calls) propagates the
+// persistence failure, never deletes the pending mixed outbox before the
+// terminal receipt is durable, preserves external edits, and recovers cleanly
+// on a fresh Service once persistence succeeds.
+func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) {
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+
+	for _, tc := range []struct {
+		name     string
+		stopStep string
+		wantInit portablepython.DatabaseSettlementOutcome
+	}{
+		{name: "mixed_already_pending", stopStep: "overlay_publish", wantInit: portablepython.DatabaseOverlayPending},
+		{name: "mixed_interrupted_committing", stopStep: "after_db_commit:", wantInit: portablepython.DatabaseCommitting},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receiptDir := t.TempDir()
+			s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
+			memStore := pythondocuments.NewMemoryDocumentStore()
+			name := s.databases.Order[0]
+			execID := "preserve-outbox-" + tc.name
+			stopStep := tc.stopStep
+			if stopStep == "after_db_commit:" {
+				stopStep += name
+			}
+
+			s.databases.SettlementStore = nil
+			s.databases.StepHook = func(_ context.Context, step string) error {
+				if step == stopStep {
+					return errors.New("simulated interruption at " + step)
+				}
+				return nil
+			}
+			req := portablepython.ToolRequest{
+				ExecutionID: execID,
+				CallID:      execID,
+				SessionID:   "sess-outbox",
+				Actor:       "coordinator",
+				View:        "primary",
+				Surface:     "agent",
+				Store:       memStore,
+				RootSpecs:   specs,
+				Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-outbox"},
+				RawArgs: map[string]any{"code": `
+import sqlite3
+c = sqlite3.connect("/db/` + name + `")
+c.execute("INSERT INTO notes VALUES(2, 'from-py')")
+c.commit()
+c.close()
+open("/workspace/a.txt", "w").write("from-py")
+`},
+			}
+			svc1 := newDurablePortablePythonService(t, receiptDir)
+			_, _ = svc1.ExecuteTool(t.Context(), req)
+			if got := queryInt64(t, s.committed, "SELECT COUNT(*) FROM main.howl_outbox"); got != 1 {
+				t.Fatalf("expected 1 pending outbox row before replay, got %d", got)
+			}
+
+			// External writer creates a.txt before replay so overlay publication conflicts.
+			_, wErr := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+				Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"},
+				BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true},
+				Bytes:        []byte("external-edit"),
+				Create:       true,
+			})
+			testutil.FailErr(t, "external write a.txt", wErr)
+
+			// Replay with failing terminal partial receipt persistence.
+			s.databases.StepHook = nil
+			failingStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
+			testutil.FailErr(t, "open failing receipt store", err)
+			failingStore.BeforeSave = func(d portablepython.SettlementDecision) error {
+				if d.Decision == portablepython.DatabasePartialSettlement {
+					return errors.New("injected terminal receipt save failure")
+				}
+				return nil
+			}
+			reqFail := req
+			reqFail.Settlement.Store = failingStore
+			svc2 := newDurablePortablePythonService(t, receiptDir)
+			if _, replayErr := svc2.ExecuteTool(t.Context(), reqFail); replayErr == nil {
+				t.Fatal("expected replay to propagate terminal receipt save failure, got nil")
+			}
+
+			// Outbox row MUST still exist and stored receipt MUST remain pending!
+			if got := queryInt64(t, s.committed, "SELECT COUNT(*) FROM main.howl_outbox"); got != 1 {
+				t.Fatalf("pending outbox deleted before terminal receipt was durable: got %d row(s)", got)
+			}
+			checkStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
+			testutil.FailErr(t, "reopen store", err)
+			stillPending, ok, err := checkStore.Load(execID)
+			testutil.FailErr(t, "load still-pending receipt", err)
+			if !ok || stillPending.Decision != portablepython.DatabaseOverlayPending || !stillPending.OverlayPending || stillPending.OutboxCleanupPending {
+				t.Fatalf("expected stored receipt to remain pending, got ok=%t dec=%+v", ok, stillPending)
+			}
+			snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"})
+			if errno != 0 || string(snap.Bytes) != "external-edit" {
+				t.Fatalf("external edit altered during failed replay: errno=%v bytes=%q", errno, string(snap.Bytes))
+			}
+
+			// Fresh Service without persistence fault recovers cleanly to durable partial + deletes outbox.
+			svc3 := newDurablePortablePythonService(t, receiptDir)
+			assertDurablePartialAfterRecovery(t, svc3, req, receiptDir, execID, memStore, s.committed)
+		})
+	}
+}
+
+// TestFileOnlyReplayPropagatesTerminalReceiptSaveFailure verifies that file-only
+// replay propagates a failed terminal partial receipt save instead of reporting
+// an undurable outcome, and recovers cleanly on a fresh Service once persistence
+// succeeds.
+func TestFileOnlyReplayPropagatesTerminalReceiptSaveFailure(t *testing.T) {
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	receiptDir := t.TempDir()
+	memStore := pythondocuments.NewMemoryDocumentStore()
+	execID := "preserve-file-only-pending"
+	req := portablepython.ToolRequest{
+		ExecutionID: execID,
+		CallID:      execID,
+		SessionID:   "sess-fo",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement: portablepython.SettlementOptions{
+			ProjectID: "proj-fo",
+			StepHook: func(_ context.Context, step string) error {
+				if step == "overlay_publish" {
+					return errors.New("interrupted before file-only publish")
+				}
+				return nil
+			},
+		},
+		RawArgs: map[string]any{"code": `open("/workspace/a.txt", "w").write("from-py")`},
+	}
+	svc1 := newDurablePortablePythonService(t, receiptDir)
+	_, _ = svc1.ExecuteTool(t.Context(), req)
+
+	_, wErr := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"},
+		BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true},
+		Bytes:        []byte("external-edit"),
+		Create:       true,
+	})
+	testutil.FailErr(t, "external write a.txt", wErr)
+
+	req.Settlement.StepHook = nil
+	failingStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
+	testutil.FailErr(t, "open failing receipt store", err)
+	failingStore.BeforeSave = func(d portablepython.SettlementDecision) error {
+		if d.Decision == portablepython.DatabasePartialSettlement {
+			return errors.New("injected file-only terminal save failure")
+		}
+		return nil
+	}
+	reqFail := req
+	reqFail.Settlement.Store = failingStore
+	svc2 := newDurablePortablePythonService(t, receiptDir)
+	if _, replayErr := svc2.ExecuteTool(t.Context(), reqFail); replayErr == nil {
+		t.Fatal("expected file-only replay to propagate terminal save failure, got nil")
+	}
+	checkStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
+	testutil.FailErr(t, "reopen store", err)
+	stillPending, ok, err := checkStore.Load(execID)
+	testutil.FailErr(t, "load still-pending receipt", err)
+	if !ok || stillPending.Decision != portablepython.DatabaseOverlayPending || !stillPending.OverlayPending {
+		t.Fatalf("expected file-only receipt to remain pending, got ok=%t dec=%+v", ok, stillPending)
+	}
+
+	svc3 := newDurablePortablePythonService(t, receiptDir)
+	resp, err := svc3.ExecuteTool(t.Context(), req)
+	testutil.FailErr(t, "file-only durable conflict recovery", err)
+	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
+		t.Fatalf("expected durable file-only partial settlement, got clean=%t db=%+v", resp.CleanCompletion, resp.Databases)
+	}
+	snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"})
+	if errno != 0 || string(snap.Bytes) != "external-edit" {
+		t.Fatalf("external edit overwritten: errno=%v bytes=%q", errno, string(snap.Bytes))
+	}
+}
