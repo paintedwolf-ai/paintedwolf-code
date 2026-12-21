@@ -29,7 +29,7 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 	defer func() { _ = tx.Rollback() }()
 	now := e.store.clock.Now()
 	var status string
-	err = tx.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id=? AND config_generation=? AND status IN ('pending','queued') AND reserved_at IS NULL`, run.RunID, sw.Revision).Scan(&status)
+	err = tx.QueryRowContext(ctx, reservableStandingRunSQL, run.RunID, sw.Revision).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -44,8 +44,7 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 		target = run.SessionID
 	}
 	var occupied bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM watch_runs
- WHERE (watch_id=? OR session_id=?) AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner')))`, sw.WatchID, target).Scan(&occupied); err != nil || occupied {
+	if err := tx.QueryRowContext(ctx, standingRunOccupiedSQL, sw.WatchID, target).Scan(&occupied); err != nil || occupied {
 		return false, err
 	}
 	if target != "" {

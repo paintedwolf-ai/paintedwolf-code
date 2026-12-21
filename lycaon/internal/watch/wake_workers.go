@@ -96,11 +96,7 @@ func (s *Store) runWake(ctx context.Context, id string) {
 	// A match may arrive after the reservation, during a held workflow, or
 	// while the model runs. Check durable demand after clearing the queue bit.
 	var due string
-	scanErr := s.db.QueryRowContext(ctx, `SELECT COALESCE(ss.wake_retry_due_at,'')
- FROM watch_session_state ss WHERE ss.session_id=? AND ss.stopped_at IS NULL
- AND EXISTS(SELECT 1 FROM watch_matches m JOIN watch_registrations r ON r.watch_id=m.watch_id
- WHERE r.session_id=ss.session_id AND r.owner_kind='session' AND r.delivery='wake'
- AND m.reservation_state IN ('pending','reserved'))`, id).Scan(&due)
+	scanErr := s.db.QueryRowContext(ctx, wakeWorkerRetryDemandSQL, id).Scan(&due)
 	if errors.Is(scanErr, sql.ErrNoRows) {
 		return
 	}
