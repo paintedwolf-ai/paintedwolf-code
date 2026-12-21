@@ -152,7 +152,6 @@ func TestShortActiveTurnStaysCanonicalAC_KV_02(t *testing.T) {
 }
 
 func TestLongTurnReplacesOnlyValidatedOlderRangeAC_KV_01(t *testing.T) {
-	t.Parallel()
 	cfg := compaction.DefaultCompactionConfig()
 	seeded := func(t *testing.T) (*Service, *store.Repositories, *api.Session, []api.Message) {
 		t.Helper()
@@ -216,7 +215,6 @@ func TestLongTurnReplacesOnlyValidatedOlderRangeAC_KV_01(t *testing.T) {
 }
 
 func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
-	t.Parallel()
 	t.Run("uncovered gap stays canonical while it fits", func(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
 		svc, sqlStore, sess := newTurnSession(t, cfg)
@@ -399,7 +397,6 @@ func requestFor(sess *api.Session, frame string, rows []api.Message) modelcall.C
 }
 
 func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
-	t.Parallel()
 	const providerWindow = 1_048_572
 	feed := &feedWindow{}
 	setup := func(t *testing.T, recall bool) (*Service, *store.Repositories, *api.Session) {

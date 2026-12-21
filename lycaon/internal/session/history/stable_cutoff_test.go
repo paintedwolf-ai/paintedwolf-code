@@ -240,7 +240,6 @@ func appendEditBurst(t *testing.T, sqlStore *store.Repositories, sessionID strin
 }
 
 func TestEightEditBurstDoesNotSlideTheTailAC_KV_06(t *testing.T) {
-	t.Parallel()
 	t.Run("without a view", func(t *testing.T) {
 		svc, sqlStore, sess := stableTurnSession(t, burstConfig())
 		seedTurn(t, sqlStore, sess.ID, 0, "")
@@ -433,7 +432,6 @@ func TestSecondCollapseSignatureHoldsBehindAViewAC_KV_07(t *testing.T) {
 }
 
 func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
-	t.Parallel()
 	cfg := compaction.DefaultCompactionConfig()
 	setup := func(t *testing.T) (*Service, *store.Repositories, *api.Session) {
 		t.Helper()
