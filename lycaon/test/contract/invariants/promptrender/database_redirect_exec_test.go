@@ -27,14 +27,24 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
+type stagedFrame struct {
+	frame *workspace.Frame
+	refs  []projectroot.RootRef
+}
+
 type redirectExecHarness struct {
 	fixture *programtest.Fixture
 	runtime *toolhost.Runtime
-	calls   int
+	frames  map[struct {
+		count    int
+		writable bool
+	}]stagedFrame
+	calls int
 }
 
 func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *redirectExecHarness {
@@ -52,11 +62,25 @@ func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *r
 		Provenance:     f.Runtime.Provenance,
 		SourceObserver: f.Runtime.SourceObserver,
 	}))
-	return &redirectExecHarness{fixture: f, runtime: rt}
+	return &redirectExecHarness{
+		fixture: f,
+		runtime: rt,
+		frames: map[struct {
+			count    int
+			writable bool
+		}]stagedFrame{},
+	}
 }
 
 func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writable bool) (*workspace.Frame, []projectroot.RootRef) {
 	t.Helper()
+	key := struct {
+		count    int
+		writable bool
+	}{visibleCount, writable}
+	if cached, ok := h.frames[key]; ok {
+		return cached.frame, cached.refs
+	}
 	dir := filepath.Join(t.TempDir(), "private")
 	contractcheck.FailErr(t, "mkdir private", os.MkdirAll(dir, 0o700))
 	wsDir := workspace.NewDirectory(dir, nil)
@@ -82,6 +106,7 @@ func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writabl
 	scope := workspace.Scope{Project: testdbseed.DefaultProjectID, Session: h.fixture.Session, Actor: "agent"}
 	frame, err := wsDir.Capture(t.Context(), fixtureRegistry{workspace.Inventory{Scope: scope, Roots: roots}}, scope)
 	contractcheck.FailErr(t, "capture workspace frame", err)
+	h.frames[key] = stagedFrame{frame: frame, refs: refs}
 	return frame, refs
 }
 
@@ -101,15 +126,21 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 	callCtx := toolreach.WithRequest(ctx, reach)
 
 	args := map[string]any{}
-	switch exec.Tool {
-	case "command":
-		args["command"] = exec.Command
-	case "python":
-		args["module"] = exec.Module
-	case toolreach.LoaderTool:
-		args["need"] = exec.Need
-	default:
-		return fmt.Errorf("unsupported delivered tool %q", exec.Tool)
+	if exec.ArgsJSON != "" {
+		if uerr := json.Unmarshal([]byte(exec.ArgsJSON), &args); uerr != nil {
+			return fmt.Errorf("decode delivered args %q: %w", exec.ArgsJSON, uerr)
+		}
+	} else {
+		switch exec.Tool {
+		case "command":
+			args["command"] = exec.Command
+		case "python":
+			args["module"] = exec.Module
+		case toolreach.LoaderTool:
+			args["need"] = exec.Need
+		default:
+			return fmt.Errorf("unsupported delivered tool %q", exec.Tool)
+		}
 	}
 
 	h.calls++
@@ -133,7 +164,11 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 	tc.Invocation.ID = parent.ID
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = h.fixture.ScratchDir, h.fixture.OutputDir
 	tc.Host.Databases = frame
+	tc.Turn.TurnSurfaceID = exec.SurfaceID
 	tc.Turn.TurnOfferedToolNames = []string{"command", "python", toolreach.LoaderTool}
+	if exec.Tool == toolreach.LoaderTool {
+		tc.Turn.TurnToolPlan = toolsurface.Compile([]string{toolreach.LoaderTool}, []string{exec.Need})
+	}
 
 	raw, err := h.runtime.Executor.Invoke(callCtx, exec.Tool, args, tc)
 	if err != nil {

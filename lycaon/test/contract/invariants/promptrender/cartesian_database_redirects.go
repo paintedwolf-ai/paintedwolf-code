@@ -2,6 +2,7 @@ package promptrender
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -45,6 +46,7 @@ type DatabaseRedirectExecution struct {
 	Command      string
 	Module       string
 	Need         string
+	ArgsJSON     string
 	VisibleCount int
 	Save         bool
 	Writable     bool
@@ -134,6 +136,10 @@ func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harn
 			cmd, _ := call.Args["command"].(string)
 			mod, _ := call.Args["module"].(string)
 			need, _ := call.Args["need"].(string)
+			rawArgs, err := json.Marshal(call.Args)
+			if err != nil {
+				return fmt.Errorf("%s: marshal call args: %w", label, err)
+			}
 			sum.addDatabaseRedirectCall(DatabaseRedirectExecution{
 				Role:         cell.Role,
 				ProfileID:    cell.ProfileID,
@@ -143,6 +149,7 @@ func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harn
 				Command:      cmd,
 				Module:       mod,
 				Need:         need,
+				ArgsJSON:     string(rawArgs),
 				VisibleCount: visibleCount,
 				Save:         facts.Save,
 				Writable:     facts.Writable,
