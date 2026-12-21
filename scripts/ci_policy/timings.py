@@ -65,16 +65,64 @@ def test_durations(root):
     return [{"package": package, "test": name, "seconds": seconds} for (package, name), seconds in tests.items()]
 
 
-def record(root, run):
-    """Write the lane's elapsed time and slowest tests beside its receipts; a sharded lane adds its
-    Go packages' durations."""
-    packages = {}
-    if run["shard"]:
-        for events in sorted((root / "verification").glob("*/stage-*-events.jsonl")):
-            for line in events.read_text().splitlines():
+def interval(row, start, finish):
+    first, last = row.get(start), row.get(finish)
+    if valid_seconds(first, allow_zero=True) and valid_seconds(last) and last >= first:
+        return last - first
+    return None
+
+
+def stage_durations(root):
+    for path in sorted((root / "verification").glob("*/stages.json")):
+        for stage in json.loads(path.read_text()):
+            elapsed = interval(stage, "started_at", "finished_at")
+            if elapsed is not None:
+                yield {"names": stage["names"], "seconds": round(elapsed, 3), "workers": stage["workers"]}
+
+
+def vitest_durations(root):
+    """Vitest reports milliseconds and absolute paths inside a disposable source snapshot."""
+    path = root / "last-run" / "den-test.json"
+    try:
+        report = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    files = {}
+    rows = report.get("testResults") if isinstance(report, dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            continue
+        elapsed = interval(row, "startTime", "endTime")
+        _, marker, relative = ("/" + row["name"]).rpartition("/lycaon-den/")
+        if elapsed is not None and marker and relative and ".." not in Path(relative).parts:
+            files["lycaon-den/" + relative] = round(elapsed / 1000, 3)
+    return files
+
+
+def package_timings(root, sharded):
+    """Keep planner weights separate from per-binary costs, including repeated runs of a package."""
+    packages, costs = {}, []
+    for events in sorted((root / "verification").glob("*/stage-*-events.jsonl")):
+        for line in events.read_text().splitlines():
+            try:
                 event = json.loads(line)
-                if isinstance(event.get("package"), str) and type(event.get("elapsed")) in (int, float):
-                    packages[event["package"]] = packages.get(event["package"], 0) + event["elapsed"]
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            name, elapsed = event.get("package"), event.get("elapsed")
+            if not isinstance(name, str) or not valid_seconds(elapsed, allow_zero=True):
+                continue
+            if sharded:
+                packages[name] = packages.get(name, 0) + elapsed
+            if "cpu" in event:
+                costs.append({"package": name, "seconds": elapsed, **event["cpu"]})
+    return {name: round(seconds, 3) for name, seconds in sorted(packages.items())}, costs
+
+
+def record(root, run):
+    """Write lane, stage, package and test durations beside the job's receipts."""
+    packages, costs = package_timings(root, run["shard"])
     job_start = run.get('job_started_at')
     complete = valid_seconds(job_start, allow_zero=True) and job_start <= run['started_at']
     start = job_start if complete else run['started_at']
@@ -82,8 +130,15 @@ def record(root, run):
                 # A signal tears the job down part-way, so its time measures only where it stopped.
                 "finished": type(run.get("exit_code")) is int and run["exit_code"] >= 0,
                 "seconds": round(run["finished_at"] - start, 1),
-                "packages": {name: round(seconds, 3) for name, seconds in sorted(packages.items())},
+                "packages": packages,
                 "tests": slowest(test_durations(root))}
+    if costs:
+        measured["package_cpu"] = costs
+    stages = list(stage_durations(root))
+    if stages:
+        measured["stages"] = stages
+    if any("den:test" in stage["names"] for stage in stages):
+        measured["vitest"] = vitest_durations(root)
     (root / "ci" / "timings.json").write_text(json.dumps(measured, indent=2) + "\n")
 
 

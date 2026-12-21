@@ -46,6 +46,48 @@ class MeasuredTimingsTests(unittest.TestCase):
             timings.record(root, {**run, "lane": LINT, "shard": ""})
             self.assertEqual(json.loads((root / "ci/timings.json").read_text())["packages"], {})
 
+    def test_lane_costs_separate_repeated_binaries_and_count_shared_stages_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ci").mkdir()
+            costs = [{"user_seconds": 8.2, "system_seconds": 1.1}, {"user_seconds": .5, "system_seconds": 0}]
+            events(root, "a", [{"package": "p", "elapsed": 4, "cpu": cost} for cost in costs])
+            batch = root / "verification/a"
+            with (batch / "stage-001-events.jsonl").open("a") as stream:
+                stream.write('null\n{"package":')
+            stages = [{"names": ["a", "b"], "workers": 4, "started_at": 100, "finished_at": 112},
+                      {"names": ["cancelled"], "queued_at": 100, "finished_at": 102}]
+            (batch / "stages.json").write_text(json.dumps(stages))
+            run = {"lane": BEHAVIOR, "shard": "1/2", "status": "failed", "exit_code": 1,
+                   "started_at": 99, "finished_at": 115}
+            for shard, weights in (("1/2", {"p": 8}), ("", {})):
+                timings.record(root, {**run, "shard": shard})
+                measured = json.loads((root / "ci/timings.json").read_text())
+                self.assertEqual(measured["packages"], weights)
+                self.assertEqual(measured["package_cpu"], [{"package": "p", "seconds": 4, **c} for c in costs])
+                self.assertEqual(measured["stages"], [{"names": ["a", "b"], "workers": 4, "seconds": 12}])
+
+    def test_frontend_file_times_exclude_unfinished_files_and_unrelated_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path in ("ci", "last-run", "verification/a"):
+                (root / path).mkdir(parents=True)
+            report = root / "last-run/den-test.json"
+            file = {"name": "/tmp/snapshot/lycaon-den/src/example.test.ts", "startTime": 1000, "endTime": 1250}
+            report.write_text(json.dumps({"testResults": [file, {}, {**file, "endTime": None},
+                                                          {**file, "name": "/tmp/outside.ts"}]}))
+            run = {"lane": DEN, "shard": "", "status": "passed", "exit_code": 0, "started_at": 1, "finished_at": 2}
+            timings.record(root, run)
+            output = root / "ci/timings.json"
+            self.assertNotIn("vitest", json.loads(output.read_text()))
+            stage = {"names": ["den:test"], "workers": 4, "started_at": 1, "finished_at": 2}
+            (root / "verification/a/stages.json").write_text(json.dumps([stage]))
+            timings.record(root, run)
+            self.assertEqual(json.loads(output.read_text())["vitest"], {"lycaon-den/src/example.test.ts": .25})
+            report.write_text("{")
+            timings.record(root, run)
+            self.assertEqual(json.loads(output.read_text())["vitest"], {})
+
     def test_execution_only_history_cannot_mix_with_setup_inclusive_estimates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

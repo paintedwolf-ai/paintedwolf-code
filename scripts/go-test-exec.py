@@ -35,7 +35,7 @@ def write_all(data):
         view = view[os.write(1, view):]
 
 
-def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None):
+def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None, *, cpu=None):
     """Run the binary with combined output streamed through.
 
     Returns (wait status, output, forked, resource violation, leaked processes, memory observation).
@@ -112,9 +112,12 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
         if monitor and monitor.sample():
             # The PID was forked above and has not been reaped, so it cannot have been reused.
             os.kill(pid, signal.SIGKILL)
-        finished, code = os.waitpid(pid, os.WNOHANG)
+        finished, code, usage = os.wait4(pid, os.WNOHANG)
         if finished:
             status, running = code, False
+            # Charge this binary and its reaped children, excluding the wrapper's cleanup.
+            if cpu is not None:
+                cpu.update(user_seconds=usage.ru_utime, system_seconds=usage.ru_stime)
     drain_forks()
     observed = forked if watch is not None else None
     leaked = settle() if observed is not False else {}
@@ -221,6 +224,7 @@ def main():
     limit = budget(package, race)
     entry = f"{OWNER_ENV}={os.getpid()}-{os.urandom(8).hex()}"
     scan = {}
+    cpu = {}
 
     def settle():
         scan_started = time.monotonic()
@@ -234,7 +238,7 @@ def main():
             emit(starts, {"package": package, "workers": workers})
         status, output, forked, resource_limit, leaked, memory = execute(
             binary, arguments, {**runtime_environment(child_environment, heap_limit), OWNER_ENV: entry.partition("=")[2]},
-            owner, fork_observable(), settle, limit)
+            owner, fork_observable(), settle, limit, cpu=cpu)
     elapsed = time.monotonic() - started
     code = os.waitstatus_to_exitcode(status)
     if resource_limit:
@@ -249,7 +253,7 @@ def main():
         diagnostic = f"\npackage left child processes: {package}: {leaked_names}\n".encode()
         output += diagnostic
         write_all(diagnostic)
-    event = {"package": package, "exit_code": code, "elapsed": round(elapsed, 3), "forked": forked}
+    event = {"package": package, "exit_code": code, "elapsed": round(elapsed, 3), "forked": forked, "cpu": cpu}
     if "PW_TEST_PACKAGE_WORKERS" in environment:
         event["gomaxprocs"] = int(child_environment["GOMAXPROCS"])
     if scan:
