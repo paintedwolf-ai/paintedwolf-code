@@ -382,13 +382,15 @@ func TestEndToEndWriteCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.
 
 	env := setupEndToEndSourceNavFixture(t, endToEndSourceNavOptions{})
 
-	// 1. Run a REAL command mutating pkg/target.go signature, then project its committed FileEdit
-	// into SourceNav.Writes for real OAR post-tool evaluation and reach publication.
+	// 1. Run a REAL command mutating pkg/target.go signature so authentic SourceNav.Writes
+	// flows from production recordSourceNavCommittedWrite through MergeStageOK into AfterTool.
 	writeCmd := "printf 'package pkg\\n\\nfunc Alpha(n int) int {\\n\\treturn n\\n}\\n' > pkg/target.go"
 	raw1, err := env.f.Call(t, t.Context(), writeCmd)
 	testutil.FailErr(t, "real command write pkg/target.go", err)
 	lastOut := env.getLastOut()
-	facts := withCommittedWritesFromEdits(t, lastOut)
+	if lastOut == nil || len(lastOut.Facts.SourceNav.Writes) == 0 {
+		t.Fatalf("real write command did not record authentic SourceNav.Writes: out=%+v", lastOut)
+	}
 
 	// 2. Run REAL OAR post-tool evaluation inside a synctest bubble so the real production
 	// 25 ms context.WithTimeout is enforced without racing host disk/SQLite I/O.
@@ -404,7 +406,7 @@ func TestEndToEndWriteCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.
 			SessionOutputDir: env.f.OutputDir,
 			Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 		})
-		delivered, afterFacts = env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": writeCmd}, raw1, 1, facts)
+		delivered, afterFacts = env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": writeCmd}, raw1, 1, lastOut.Facts)
 	})
 	if !afterFacts.HasCode(sourcenav.PolicyWriteCalls) {
 		t.Fatalf("expected SOURCE_WRITE_CALLS from real write command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
@@ -461,11 +463,11 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 				if lastOut == nil {
 					t.Fatal("missing ToolInvocationOut")
 				}
-				facts := lastOut.Facts
-				if mode.expectWrite {
-					facts = withCommittedWritesFromEdits(t, lastOut)
-				} else if len(facts.SourceNav.AreaReads) == 0 {
-					t.Fatalf("missing SourceNav.AreaReads for %s", mode.name)
+				if mode.expectWrite && len(lastOut.Facts.SourceNav.Writes) == 0 {
+					t.Fatalf("missing authentic SourceNav.Writes for %s", mode.name)
+				}
+				if !mode.expectWrite && len(lastOut.Facts.SourceNav.AreaReads) == 0 {
+					t.Fatalf("missing authentic SourceNav.AreaReads for %s", mode.name)
 				}
 
 				var delivered string
@@ -494,7 +496,7 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 						SessionOutputDir: env.f.OutputDir,
 						Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 					})
-					delivered, afterFacts = env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": mode.cmd}, raw, 1, facts)
+					delivered, afterFacts = env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": mode.cmd}, raw, 1, lastOut.Facts)
 				})
 				if !afterFacts.HasCode(mode.wantPolicy) {
 					t.Fatalf("expected %s note without false pointer, got codes=%v delivered=%q", mode.wantPolicy, afterFacts.Codes, delivered)
@@ -509,39 +511,6 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 			})
 		}
 	}
-}
-
-func withCommittedWritesFromEdits(t *testing.T, lastOut *tools.ToolInvocationOut) guidance.ToolResultFacts {
-	t.Helper()
-	if lastOut == nil {
-		t.Fatal("missing ToolInvocationOut")
-	}
-	facts := lastOut.Facts
-	if len(facts.SourceNav.Writes) > 0 {
-		return facts
-	}
-	if len(lastOut.FileEdits) == 0 {
-		t.Fatalf("real write command recorded neither SourceNav.Writes nor FileEdits: out=%+v", lastOut)
-	}
-	for i, ed := range lastOut.FileEdits {
-		var beforeBytes []byte
-		beforeAbsent := ed.Before == nil
-		if ed.Before != nil {
-			beforeBytes = []byte(*ed.Before)
-		}
-		facts.SourceNav.Writes = append(facts.SourceNav.Writes, guidance.SourceNavCommittedWrite{
-			RootID:         ed.RootID,
-			ViewID:         "primary",
-			Path:           ed.Path,
-			BeforeRevision: fmt.Sprintf("before-%d", i),
-			AfterRevision:  fmt.Sprintf("after-%d", i),
-			BeforeAbsent:   beforeAbsent,
-			AfterAbsent:    ed.Deleted,
-			BeforeBytes:    beforeBytes,
-			AfterBytes:     []byte(ed.After),
-		})
-	}
-	return facts
 }
 
 func setupEndToEndSourceNavFixture(t *testing.T, opts endToEndSourceNavOptions) endToEndSourceNavFixture {
