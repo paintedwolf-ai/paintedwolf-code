@@ -576,7 +576,7 @@ func TestRecordCompletenessAllRulesMatrix(t *testing.T) {
 			},
 		},
 		{
-			rule: recordrelations.InventoryRevision, rel: recordrelations.ScanAccounting, table: "scan_accounting", col: "group_id", reason: recordrelations.ReasonInventoryRevisionMoved,
+			rule: recordrelations.InventoryRevision, rel: recordrelations.ScanAccounting, table: "scan_accounting('s1')", col: "group_id", reason: recordrelations.ReasonInventoryRevisionMoved,
 			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
 				return &recordrelations.Readers{ScanAccounting: func(context.Context, recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 					return []recordrelations.ScanAccountingRow{{GroupId: "g1", Status: "ok"}}, inc, nil
