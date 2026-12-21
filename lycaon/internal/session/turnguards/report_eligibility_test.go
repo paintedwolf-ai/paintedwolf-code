@@ -351,8 +351,8 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 	})
 	if err := svcGated.AssertCompletion(t.Context(), sessGated, promptresult.CompletionBarrierBlockedReport); err == nil {
 		t.Fatal("blocked report must fail when an independent workflow gate is open")
-	} else if reject, ok := guidance.RefusalFromError(err); !ok || reject.Code() != policycode.WorkflowGatesOpen {
-		t.Fatalf("open workflow gate refusal = %v, want %s", err, policycode.WorkflowGatesOpen)
+	} else if reject, ok := guidance.RefusalFromError(err); !ok || reject.Code() != policycode.WorkflowGatesOpenBeforeCloseout {
+		t.Fatalf("open workflow gate refusal = %v, want %s", err, policycode.WorkflowGatesOpenBeforeCloseout)
 	}
 	wantCompletionErr := errors.New("workflow phase incomplete")
 	svcCompErr, sessCompErr, _ := newEligibilityTestService(t, idleState, snapOnlyFailed)

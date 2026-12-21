@@ -21,7 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 )
 
 func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
@@ -168,7 +168,7 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 		gc := oar.NewGuardContext()
 		gc.ObserveToolCall("read", map[string]any{"path": "README.md"})
 		gc.DeriveToolClassFacts()
-		gc.ObservedRejectCode = policycode.Code{Name: code}
+		gc.ObservedRejectCode = policycodetest.Resolve(t, code)
 		gc.PutRejectData(code, map[string]any{"cwd": "/etc"})
 		res, evalErr := pipeline.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)
 		contractcheck.FailErr(t, "evaluate unlisted tool "+code, evalErr)

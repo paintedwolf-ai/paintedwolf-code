@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -214,18 +213,18 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 }
 
 func TestPublicationAndCredentialPolicyReplacement(t *testing.T) {
-	const outside = policycode.PythonPathOutsideFolders
-	const refs = toolrejection.SecretReferenceNotResolvedCode
-	const literal = "WEAK_CREDENTIAL_LITERAL"
+	outside := policycode.PythonPathOutsideFolders
+	refs := policycode.SecretReferenceNotResolved
+	literal := policycode.WeakCredentialLiteral
 	const original = "original tool result"
 	for _, tc := range []struct {
 		name, block string
-		want        []string
+		want        []policycode.Code
 	}{
-		{"inline", "", []string{outside, refs, literal}},
-		{"post", outside, []string{outside}},
-		{"publication", refs, []string{refs}},
-		{"assignment", literal, []string{literal}},
+		{"inline", "", []policycode.Code{outside, refs, literal}},
+		{"post", outside.String(), []policycode.Code{outside}},
+		{"publication", refs.String(), []policycode.Code{refs}},
+		{"assignment", literal.String(), []policycode.Code{literal}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, _ := newWeakSecretMintGuidanceManager(t)
@@ -250,8 +249,8 @@ func TestPublicationAndCredentialPolicyReplacement(t *testing.T) {
 			if facts.ContentReplaced != blocked || facts.Succeeded() == blocked || strings.Contains(out, original) == blocked {
 				t.Fatalf("replacement=%v outcome=%v", facts.ContentReplaced, facts.Outcome)
 			}
-			for _, code := range []string{outside, refs, literal} {
-				if strings.Contains(out, code) != slices.Contains(tc.want, code) {
+			for _, code := range []policycode.Code{outside, refs, literal} {
+				if strings.Contains(out, code.String()) != slices.Contains(tc.want, code) {
 					t.Errorf("inconsistent delivery of %s", code)
 				}
 			}
@@ -260,8 +259,8 @@ func TestPublicationAndCredentialPolicyReplacement(t *testing.T) {
 }
 
 func TestReplacingPostToolPolicySupersedesRaisedBannersAtEnrichment(t *testing.T) {
-	const outside = policycode.PythonPathOutsideFolders
-	const raisedCode = toolrejection.CommandNotFoundCode
+	outside := policycode.PythonPathOutsideFolders
+	raisedCode := policycode.CommandNotFound
 	const original = "original tool result"
 	outsidePaths := &guidance.PythonOutsidePaths{
 		Summary:    &pythonruntime.OutsidePathSummary{Attempts: 1, Samples: []pythonruntime.OutsidePathSample{outsidePathSample("/private")}},
@@ -270,15 +269,15 @@ func TestReplacingPostToolPolicySupersedesRaisedBannersAtEnrichment(t *testing.T
 	for _, tc := range []struct {
 		name      string
 		effect    oarcore.Effect
-		wantCodes []string
+		wantCodes []policycode.Code
 	}{
-		{"warning keeps raised banners", "", []string{raisedCode, outside}},
-		{"replacement keeps only its own banners", oarcore.EffectBlock, []string{outside}},
+		{"warning keeps raised banners", "", []policycode.Code{raisedCode, outside}},
+		{"replacement keeps only its own banners", oarcore.EffectBlock, []policycode.Code{outside}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, _ := newWeakSecretMintGuidanceManager(t)
 			if tc.effect != "" {
-				rule, ok := mgr.ToolPolicy.Pipeline.Rules().Get(outside)
+				rule, ok := mgr.ToolPolicy.Pipeline.Rules().Get(outside.String())
 				if !ok {
 					t.Fatalf("missing policy %s", outside)
 				}

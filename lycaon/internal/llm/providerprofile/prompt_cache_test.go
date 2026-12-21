@@ -93,7 +93,7 @@ func TestValidatePromptCacheChecksEveryProfileARuleNames(t *testing.T) {
 	}{
 		{"no profiles", PromptCacheRule{Prefixes: []string{"x"}}, "profiles is required"},
 		{"no models or prefixes", PromptCacheRule{Profiles: []string{"automatic"}}, "models or prefixes is required"},
-		{"legacy match", PromptCacheRule{Profiles: []string{"automatic"}, LegacyPrefixes: []string{"x"}}, "match is not supported"},
+		{"legacy match", PromptCacheRule{Profiles: []string{"automatic"}, LegacyMatch: []string{"x"}}, "match is not supported"},
 		{"unknown profile", PromptCacheRule{Profiles: []string{"missing"}, Prefixes: []string{"x"}}, "unknown profile"},
 		{"marker on local", PromptCacheRule{Profiles: []string{"automatic", "local"}, Prefixes: []string{"x"}, Marker: &marker}, `on "local"`},
 	}

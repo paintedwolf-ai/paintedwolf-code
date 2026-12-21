@@ -155,7 +155,7 @@ if __name__ == '__main__':
 				if outsideAttempts(t, result) < 1 {
 					t.Fatal("missing denied operation")
 				}
-				for _, code := range []string{policycode.SecretReferenceNotResolved, toolrejection.PythonPathOutsideFoldersCode} {
+				for _, code := range []string{policycode.SecretReferenceNotResolved.String(), policycode.PythonPathOutsideFolders.String()} {
 					if strings.Count(result.Content, hostmarker.CodeLine+" "+code) != 1 {
 						t.Fatalf("expected one inline advisory for %s", code)
 					}
