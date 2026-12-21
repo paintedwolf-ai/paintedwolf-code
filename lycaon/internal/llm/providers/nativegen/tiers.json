@@ -1,0 +1,50 @@
+[
+  {
+    "id": "gemma4-e4b-paintedwolf",
+    "short_name": "e4b",
+    "name": "Small",
+    "description": "Leaves the most memory for your other apps.",
+    "unified": {
+      "minimum_bytes": 8589934592,
+      "recommended_bytes": 8589934592,
+      "working_set_bytes": 5368709120
+    },
+    "discrete": {
+      "minimum_bytes": 8589934592,
+      "recommended_bytes": 8589934592,
+      "working_set_bytes": 5368709120
+    }
+  },
+  {
+    "id": "gemma4-12b-paintedwolf",
+    "short_name": "12b",
+    "name": "Medium",
+    "description": "A balance of model size and memory use for everyday coding.",
+    "unified": {
+      "minimum_bytes": 17179869184,
+      "recommended_bytes": 25769803776,
+      "working_set_bytes": 8589934592
+    },
+    "discrete": {
+      "minimum_bytes": 12884901888,
+      "recommended_bytes": 17179869184,
+      "working_set_bytes": 8589934592
+    }
+  },
+  {
+    "id": "gemma4-26b-paintedwolf",
+    "short_name": "26b",
+    "name": "Large",
+    "description": "The most parameters, for devices with more memory.",
+    "unified": {
+      "minimum_bytes": 25769803776,
+      "recommended_bytes": 34359738368,
+      "working_set_bytes": 16106127360
+    },
+    "discrete": {
+      "minimum_bytes": 0,
+      "recommended_bytes": 25769803776,
+      "working_set_bytes": 16646471680
+    }
+  }
+]

@@ -648,6 +648,11 @@ const HOST_WIRE_MIRRORS: &[Entry] = &[
         binding: Binding::NotHostWire { reason: SHARED_CONTRACT },
     },
     Entry {
+        file: "src/sidecar/startup.rs",
+        rust_type: "StartupFailureCodes",
+        binding: Binding::NotHostWire { reason: SHARED_CONTRACT },
+    },
+    Entry {
         file: "src/diagnostic_log.rs",
         rust_type: "FilesTransportFailure",
         binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
