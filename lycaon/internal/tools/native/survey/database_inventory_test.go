@@ -167,27 +167,17 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 		t.Fatalf("initial pinned files = %+v, want [base.go]", pinnedFiles)
 	}
 
-	assertCatalogStillStale := func(step string) {
+	observeReady := func(step string) sourcecatalog.Snapshot {
 		t.Helper()
 		if !repochange.Coverage(root).Complete {
 			t.Fatalf("%s: expected complete watch coverage", step)
 		}
 		snap, err := warmCatalog.Observe(ctx, "p", roots)
-		testutil.FailErr(t, step+": observe stale catalog", err)
+		testutil.FailErr(t, step+": observe catalog", err)
 		if snap.State != sourcecatalog.StateReady || snap.Moving || snap.Refreshing {
 			t.Fatalf("%s: warm catalog state=%v moving=%v refreshing=%v, want StateReady/false/false", step, snap.State, snap.Moving, snap.Refreshing)
 		}
-		var stalePaths []string
-		testutil.FailErr(t, step+": walk stale catalog", snap.Walk(ctx, roots[0].ID, ".", func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
-			if !e.IsDir && filepath.Ext(e.Path) == ".go" {
-				stalePaths = append(stalePaths, e.Path)
-			}
-			return sourcecatalog.WalkContinue
-		}))
-		slices.Sort(stalePaths)
-		if !slices.Equal(stalePaths, []string{"base.go", "ignored/skip.go", "link.go"}) {
-			t.Fatalf("%s: warm catalog unexpectedly advanced to %v", step, stalePaths)
-		}
+		return snap
 	}
 
 	readView := func(label string, cat *sourcecatalog.Catalog) map[string]string {
@@ -206,9 +196,12 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 		return out
 	}
 
-	assertMatchesLive := func(step string, wantPaths []string, wantContent map[string]string) {
+	assertMatchesLive := func(step string, prevRev uint64, wantPaths []string, wantContent map[string]string) uint64 {
 		t.Helper()
-		assertCatalogStillStale(step)
+		stale := observeReady(step + "/before")
+		if stale.Revision != prevRev {
+			t.Fatalf("%s: warm catalog unexpectedly advanced revision %d -> %d while delivery was withheld", step, prevRev, stale.Revision)
+		}
 		warm := readView(step+"/warm", warmCatalog)
 		var gotPaths []string
 		for p := range warm {
@@ -224,25 +217,27 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 				t.Fatalf("%s: %s got=%q want=%q", step, p, warm[p], want)
 			}
 		}
+		return observeReady(step + "/after").Revision
 	}
 
 	// 1. External file creation adding a second-file reference to Target.
+	rev := observeReady("initial").Revision
 	const usageV1 = "package p\n\nfunc Use() { Target() }\n"
 	write("usage.go", usageV1)
-	assertMatchesLive("create", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV1})
+	rev = assertMatchesLive("create", rev, []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV1})
 
 	// 2. External replacement of usage.go.
 	const usageV2 = "package p\n\nfunc UseAgain() { Target() }\n"
 	write("usage.go", usageV2)
-	assertMatchesLive("replace", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV2})
+	rev = assertMatchesLive("replace", rev, []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV2})
 
 	// 3. External move (rename) usage.go -> moved.go.
 	testutil.FailErr(t, "rename", os.Rename(filepath.Join(root, "usage.go"), filepath.Join(root, "moved.go")))
-	assertMatchesLive("move", []string{"base.go", "moved.go"}, map[string]string{"moved.go": usageV2})
+	rev = assertMatchesLive("move", rev, []string{"base.go", "moved.go"}, map[string]string{"moved.go": usageV2})
 
 	// 4. External unlink of moved.go must not fail or return partial results.
 	testutil.FailErr(t, "unlink", os.Remove(filepath.Join(root, "moved.go")))
-	assertMatchesLive("unlink", []string{"base.go"}, map[string]string{"base.go": "package p\n\nfunc Target() {}\n"})
+	_ = assertMatchesLive("unlink", rev, []string{"base.go"}, map[string]string{"base.go": "package p\n\nfunc Target() {}\n"})
 
 	// 5. Already active pinned reader retains its original pin intact.
 	stillPinned, err := pinned.Files(ctx)

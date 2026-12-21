@@ -57,7 +57,7 @@ func newFreshnessRoutes(t *testing.T) *freshnessRoutes {
 	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "root", f.Dir)
 	_, err := f.Database.ExecContext(ctx, "UPDATE project_roots SET variable=label WHERE project_id=? AND kind!='outside'", testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "assign project variable", err)
-	_, err = f.Database.ExecContext(ctx, "UPDATE sessions SET scratch_name='freshness1' WHERE id=?", f.Session)
+	_, err = f.Database.ExecContext(ctx, "UPDATE sessions SET scratch_name='freshness2' WHERE id=?", f.Session)
 	testutil.FailErr(t, "folder assignment", err)
 
 	sessions := sessionstore.NewSQL(f.Database).Sessions
