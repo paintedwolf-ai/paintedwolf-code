@@ -98,6 +98,162 @@ rules:
 	}
 }
 
+func findToolCallMessage(t *testing.T, messages []wire.Message, callID string) wire.Message {
+	t.Helper()
+	for _, message := range messages {
+		if result := message.ToolResult; result != nil && result.ToolCallID == callID {
+			return message
+		}
+	}
+	t.Fatalf("tool call %q has no tool result message", callID)
+	return wire.Message{}
+}
+
+func assertPathAbsent(t *testing.T, label, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("%s unexpectedly exists at %s: %v", label, path, err)
+	}
+}
+
+// effectiveWorkerRoot resolves the worker's current root from the queued job.
+// ApplyEnqueueDefaults binds WorkspacePath to the project root, and EnsureBranch
+// lazily allocates WorkspaceRoot on the first admitted mutation. Failing if the
+// job or binding is missing prevents silently falling back to the parent path.
+func effectiveWorkerRoot(t *testing.T, h *wiring.Harness, jobID, childID string) string {
+	t.Helper()
+	stored, ok := h.Workers.Queue.Get(jobID)
+	if !ok {
+		t.Fatalf("worker job %q missing from queue", jobID)
+	}
+	if stored.ChildSessionID != childID {
+		t.Fatalf("worker job %q child_session_id = %q, want %q", jobID, stored.ChildSessionID, childID)
+	}
+	if stored.WorkspaceRoot != "" {
+		return stored.WorkspaceRoot
+	}
+	if stored.WorkspacePath != "" {
+		return stored.WorkspacePath
+	}
+	t.Fatalf("worker job %q has neither WorkspaceRoot nor WorkspacePath", jobID)
+	return ""
+}
+
+func TestProjectRuleBlocksNativeCommandWriteInProductionWiring(t *testing.T) {
+	const readSentinel = "ct14-read-sentinel-bytes\n"
+	mock := newScriptedLLM().
+		on("project_rule_native_write",
+			toolStep("", call("write-denied", "command", map[string]any{"command": "printf x > out.txt"})),
+			textStep("The project rule blocked the native write."),
+		).
+		on("project_rule_native_read",
+			toolStep("", call("read-allowed", "command", map[string]any{"command": "cat existing.txt"})),
+			textStep("Read completed."),
+		).
+		on("project_rule_native_write_control",
+			toolStep("", call("write-control", "command", map[string]any{"command": "printf x > out.txt"})),
+			textStep("Control write completed."),
+		)
+	recording := llmtest.NewRecordingClient(mock)
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
+	srv := h.Server
+	projectDir := t.TempDir()
+	testutil.FailErr(t, "seed existing file", os.WriteFile(filepath.Join(projectDir, "existing.txt"), []byte(readSentinel), 0o644))
+	rulesDir := filepath.Join(projectDir, settingsoverlay.DirName(), "rules")
+	rulesFile := filepath.Join(rulesDir, "rules.yaml")
+	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
+	testutil.FailErr(t, "write project rules", os.WriteFile(rulesFile, []byte(`
+rules:
+  - when: tool_is_write
+    code: PROJECT_DENY_WRITE
+    message: blocked
+`), 0o644))
+
+	openBody := `{"roots":[{"path":"` + projectDir + `"}]}`
+	req := AuthedRequest(t, http.MethodPost, "/v1/projects", strings.NewReader(openBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body = %s", w.Code, w.Body.String())
+	}
+	var p wire.Project
+	testutil.FailErr(t, "unmarshal JSON document", json.Unmarshal(w.Body.Bytes(), &p))
+
+	ctx := context.Background()
+	parent := CreateSessionForProjectHTTP(t, srv, p.ID, wire.SessionPostureBuild)
+	task := wire.WorkerTask{
+		ParentSessionID: parent.ID,
+		AgentType:       "implementer",
+		Prompt:          "attempt project write",
+		Brief:           "fixture",
+		Status:          wire.WorkerStatusPending,
+		SpawnReason:     wire.SpawnReasonHumanRequest,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
+	}
+	testutil.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task,
+		project.ProjectScope{ProjectID: p.ID, WorkspacePath: projectDir}, worker.DefaultWorkersConfig()))
+	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
+	testutil.FailErr(t, "enqueue worker job", err)
+	child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, wire.SpawnChildRequest{
+		AgentType:   "implementer",
+		Prompt:      "attempt project write",
+		WorkerJobID: jobID,
+	})
+	testutil.FailErr(t, "spawn implementer", err)
+	testutil.FailErr(t, "link child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
+	workerCtx := workercontext.WithJob(ctx, jobID)
+
+	// 1. Under when: tool_is_write, native write via command is rejected with exact code PROJECT_DENY_WRITE
+	// and writes neither the parent project directory nor the worker's effective root.
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_native_write]] attempt project write")
+	testutil.FailErr(t, "prompt denied native write", err)
+	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read denied tool result", err)
+	deniedMsg := findToolCallMessage(t, messages, "write-denied")
+	if r := deniedMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeRejected || !slices.Equal(r.Codes, []string{"PROJECT_DENY_WRITE"}) {
+		t.Fatalf("project-denied native write result = %+v, want exact code [PROJECT_DENY_WRITE]", r)
+	}
+	assertPathAbsent(t, "denied native write in project dir", filepath.Join(projectDir, "out.txt"))
+	assertPathAbsent(t, "denied native write in worker scope", filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), "out.txt"))
+
+	// 2. Under the exact same rule, a read-only native command completes and returns the exact seeded bytes.
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_native_read]] read existing file")
+	testutil.FailErr(t, "prompt allowed native read", err)
+	messages, err = h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read allowed tool result", err)
+	readMsg := findToolCallMessage(t, messages, "read-allowed")
+	if r := readMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
+		t.Fatalf("read-only native command unexpectedly failed = %+v", r)
+	}
+	readOutcome := h.SettledCommandOutcome(t, child.ID, readMsg.Content)
+	if readOutcome.State != "completed" || readOutcome.Status != 0 || readOutcome.Stdout != readSentinel {
+		t.Fatalf("read-only native command outcome = %+v, want state=completed status=0 stdout=%q", readOutcome, readSentinel)
+	}
+
+	// 3. Control: removing the project rule proves the same write-scope worker's native write path is viable
+	// and lands the exact bytes in the worker's effective root (re-read after the admitted write because
+	// EnsureBranch lazily claims WorkspaceRoot on the first admitted mutation).
+	testutil.FailErr(t, "remove project rules for control", os.Remove(rulesFile))
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_native_write_control]] control write without rule")
+	testutil.FailErr(t, "prompt control native write", err)
+	messages, err = h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read control tool result", err)
+	controlMsg := findToolCallMessage(t, messages, "write-control")
+	if r := controlMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
+		t.Fatalf("control native write without project rule failed = %+v", r)
+	}
+	controlOutcome := h.SettledCommandOutcome(t, child.ID, controlMsg.Content)
+	if controlOutcome.State != "completed" || controlOutcome.Status != 0 {
+		t.Fatalf("control native write outcome = %+v, want state=completed status=0", controlOutcome)
+	}
+	got, err := os.ReadFile(filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), "out.txt"))
+	testutil.FailErr(t, "read control write in worker scope", err)
+	if string(got) != "x" {
+		t.Fatalf("control write bytes = %q, want %q", string(got), "x")
+	}
+}
+
 func TestSessionPreparationRejectsInvalidProjectRules(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	srv := h.Server

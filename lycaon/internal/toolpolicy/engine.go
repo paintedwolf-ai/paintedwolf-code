@@ -61,6 +61,15 @@ func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, p
 	return auth.IsScratchWriteAllowed(ctx, sess, profileID)
 }
 
+// NativeOperationRuleEvaluator evaluates project rules for a reached native effect operation.
+type NativeOperationRuleEvaluator interface {
+	EvaluateNativeOperation(ctx context.Context, sess *api.Session, bound toolcontract.BoundOperation, args map[string]any) error
+}
+
+type projectRuleEvaluator interface {
+	EvaluateProjectOverlay(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
+}
+
 // RuleEvaluator evaluates scaffold rules before tool execution.
 type RuleEvaluator interface {
 	Evaluate(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
@@ -160,6 +169,32 @@ func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName
 	return nil
 }
 
+<<<<<<<
+func (e *engine) EvaluateNativeOperation(ctx context.Context, sess *api.Session, bound toolcontract.BoundOperation, args map[string]any) error {
+	if e == nil || sess == nil || e.deps.Rules == nil {
+		return nil
+	}
+	projectRules, ok := e.deps.Rules.(projectRuleEvaluator)
+	if !ok {
+		return nil
+	}
+	facts, err := capturePolicyFacts(ctx, e.deps, sess)
+	if err != nil {
+		return err
+	}
+	evalCtx := facts.forNativeOperation(sess, bound, args)
+	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
+	if err != nil {
+		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(evalCtx.ToolName, args) {
+			return nil
+		}
+		return err
+	}
+	if outcome != nil && !outcome.Allowed {
+		return e.rejectRuleOutcome(ctx, sess, evalCtx.ToolName, args, evalCtx, *outcome)
+	}
+	return nil
+=======
 func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool {
 	if e == nil || sess == nil {
 		return false
@@ -194,6 +229,7 @@ func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, p
 		return false
 	}
 	return e.IsOperationVisible(ctx, sess, "write")
+>>>>>>>
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.

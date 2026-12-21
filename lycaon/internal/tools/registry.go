@@ -446,6 +446,8 @@ type InvocationEffects struct {
 	// CheckMutationProgress admits a reached project file creation or edit.
 	// Command programs install this at their native write boundary.
 	CheckMutationProgress func(context.Context, string, string) error
+	// EvaluateNativeRules evaluates project rules for a reached native effect operation.
+	EvaluateNativeRules func(context.Context, toolcontract.BoundOperation, map[string]any) error
 	// ReportProgress publishes host-measured work on this invocation's activity.
 	ReportProgress func(api.ToolProgress)
 	// ArgsTruncated marks arguments cut before parsing.

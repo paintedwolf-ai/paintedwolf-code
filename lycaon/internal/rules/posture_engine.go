@@ -110,19 +110,25 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if outcome != nil && !outcome.Allowed {
 		return outcome, nil
 	}
-	if e.Overlay != nil && e.projectSettingsApply(ctx, eval) {
-		hasOverlay := len(eval.OverlayRootPaths) > 0 || strings.TrimSpace(eval.ProjectDir) != ""
-		if hasOverlay {
-			overlayOutcome, err := e.Overlay.Evaluate(e.Registry, eval)
-			if err != nil {
-				return nil, err
-			}
-			if overlayOutcome != nil && !overlayOutcome.Allowed {
-				return overlayOutcome, nil
-			}
-		}
+	overlayOutcome, err := e.EvaluateProjectOverlay(ctx, eval)
+	if err != nil {
+		return nil, err
+	}
+	if overlayOutcome != nil && !overlayOutcome.Allowed {
+		return overlayOutcome, nil
 	}
 	return outcome, nil
+}
+
+// EvaluateProjectOverlay applies only project overlay rules when project settings apply.
+func (e *PostureRuleEngine) EvaluateProjectOverlay(ctx context.Context, eval EvalContext) (*RuleOutcome, error) {
+	if e == nil || e.Overlay == nil || !e.projectSettingsApply(ctx, eval) {
+		return &RuleOutcome{Allowed: true}, nil
+	}
+	if len(eval.OverlayRootPaths) == 0 && strings.TrimSpace(eval.ProjectDir) == "" {
+		return &RuleOutcome{Allowed: true}, nil
+	}
+	return e.Overlay.Evaluate(e.Registry, eval)
 }
 
 func (e *PostureRuleEngine) rulesForPaths(paths []string) ([]RuleEntry, error) {
