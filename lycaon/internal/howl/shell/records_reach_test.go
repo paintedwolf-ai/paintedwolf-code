@@ -878,4 +878,56 @@ func TestRecordsAskPreflightBoundedToExecutableScript(t *testing.T) {
 	if shell.Kind(err) != shell.BudgetExceeded || len(calls) != 0 || reviewReads != 0 {
 		t.Fatalf("stdin overflow: err=%v (kind %q) calls=%v reads=%d", err, shell.Kind(err), calls, reviewReads)
 	}
+
+	// 6. Invalid dot command (.headers invalid) before ask query: fails at line 1 with ZERO prompts and ZERO reader calls.
+	calls = nil
+	reviewReads = 0
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader(".headers invalid\nSELECT run_id FROM review_runs;\n"),
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err == nil || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("invalid dot command before ask: err=%v calls=%v reads=%d", err, calls, reviewReads)
+	}
+
+	// 7. Contrast: valid dot command (.headers on) before ask query prompts once and succeeds.
+	calls = nil
+	reviewReads = 0
+	out.Reset()
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader(".headers on\nSELECT run_id FROM review_runs;\n"),
+		Stdout: &out,
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
+		t.Fatalf("valid dot command before ask: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
+	}
+
+	// 8. Malformed metadata query before ask query: stops preflight with ZERO prompts and ZERO reader calls.
+	calls = nil
+	reviewReads, processReads = 0, 0
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT name FROM sqlite_schema JOIN review_runs; SELECT pid FROM processes;"},
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err == nil || len(calls) != 0 || reviewReads != 0 || processReads != 0 {
+		t.Fatalf("malformed metadata query before ask: err=%v calls=%v reads=(%d,%d)", err, calls, reviewReads, processReads)
+	}
+
+	// 9. Unrelated compile error after CREATE TEMP TABLE: stops preflight with ZERO prompts and ZERO reader calls.
+	calls = nil
+	reviewReads = 0
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "CREATE TEMP TABLE t(x); SELECT * FROM nonexistent_table; SELECT run_id FROM review_runs;"},
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err == nil || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("compile error after CREATE TEMP before ask: err=%v calls=%v reads=%d", err, calls, reviewReads)
+	}
 }
