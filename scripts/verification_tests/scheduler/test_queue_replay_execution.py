@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from verification_lifecycle.queue_trace import observations, read_trace
-from verification_replay import compare, prepare
+from verification_replay import compare, prepare, replay
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -60,6 +60,9 @@ class QueueReplayTests(unittest.TestCase):
                       (6, {"r.resource": dict(work, state="running", started_at=6)}),
                       (7, {"c.lease": request("c", "pending", 7)}),
                       (8, {"r.resource": None, "a.lease": None, "b.lease": None, "group.lease": None}))
+        with patch("verification_resources.capacity"), patch("verification_batch.blocked_reason"):
+            in_process = replay(lines)
+        self.assertEqual({t for t, row in in_process.items() if row["wait"] is not None}, {"a", "b"})
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample"
             path.write_text("\n".join(lines))
@@ -78,6 +81,24 @@ class QueueReplayTests(unittest.TestCase):
         self.assertEqual(work["workers"], 4)
         self.assertEqual([width for _, width in work["releases"]], [3, 1])
         self.assertIsNone(withdrawn["actual"])
+
+    def test_only_a_compatible_reservation_can_use_released_workers(self):
+        busy = dict(stage("r", "a", "work", 4), state="running", started_at=1, order=1)
+        queued = dict(stage("q", "b", "waiting", 3), floor=2, order=2)
+        subscriber = {"kind": "invocation", "ticket": "b", "state": "queued", "name": "waiting",
+                      "queued_at": 3, "workers": 3}
+        for locks, remaining, paused, admitted in (
+                ([], 2, False, True), ([], 3, False, False), (["go"], 2, False, False), ([], 2, True, False)):
+            with self.subTest(locks=locks, remaining=remaining, paused=paused):
+                work = dict(queued, locks=locks)
+                lines = trace((2, {"r.resource": busy, "paused": paused}),
+                              (3, {"q.resource": work, "b.lease": subscriber}),
+                              (4, {"r.resource": dict(busy, workers=remaining)}),
+                              (5, {"q.resource": dict(work, state="running", started_at=5, workers=2)}),
+                              (6, {}))
+                with patch("verification_resources.capacity"), patch("verification_batch.blocked_reason"):
+                    projected = replay(lines)
+                self.assertEqual(projected["b"]["wait"] is not None, admitted)
 
     def test_invalid_records_never_reach_scheduling(self):
         for lines in ([], ["{}"], ["{"], trace((1, {})), trace((2, {}), (1, {})),
