@@ -124,10 +124,11 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
                 patch.object(coverage_changes, "exempt_packages", return_value=[]), \
                 patch.object(coverage_changes.verification_plan, "catalog",
                              return_value={"go": {"test:short": {"exclude": "^$"}}}), \
-                patch.object(coverage_changes.change_report, "changed_lines", return_value={"lycaon/a/a.go": {1, 2, 3, 4}}), \
+                patch.object(coverage_changes.change_report, "changed_lines",
+                             return_value={"lycaon/a/a.go": set(range(1, 21))}), \
                 patch.object(coverage_changes, "measure_go",
-                             side_effect=[{"lycaon/a/a.go": [("1.1", "4.1", 4, False)]},
-                                          {"lycaon/a/a.go": [("1.1", "4.1", 4, True)]}]) as measure:
+                             side_effect=[{"lycaon/a/a.go": [("1.1", "20.1", 20, False)]},
+                                          {"lycaon/a/a.go": [("1.1", "20.1", 20, True)]}]) as measure:
             coverage_changes.run_go(scope)
         self.assertEqual([(c.args[0], c.kwargs["final"]) for c in measure.call_args_list],
                          [("changes-go", False), ("changes-go-importers", True)])
@@ -135,6 +136,7 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
 
 class NestedGoNarrowingBatchTests(BatchFixture):
     def test_two_nested_runs_keep_grant_on_first_and_narrow_on_second_preserving_lock_and_result(self):
+        self.env.pop("GOFLAGS", None)
         self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6")
         self.catalog["resources"]["nested"] = {"workers": 6, "locks": ["nested-lock"]}
         self.catalog["resources"]["waiter"] = {"workers": 4, "locks": ["other-lock"]}
