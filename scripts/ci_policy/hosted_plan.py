@@ -37,7 +37,7 @@ COMPUTED_AREAS = {"always", "go", "go-code", "den", "den-tests"}
 # a change affects, or the Go packages whose source it edits. Each belongs to one lane.
 PHASES = {"admission", "admission-tests", "affected-packages", "changed-packages"}
 # Setup inputs are the catalog's `provisions`, each a workflow matrix field; `engine_free` names targets that
-# need no runtime engines, and the two analysis inputs combine into the analysis setup's one choice.
+# need no runtime engines, and the profile choices below collect the inputs for each setup.
 ENGINE_FREE = "engine_free"
 ANALYSIS = ("analysis_lint", "analysis_vulnerabilities")
 # The check gate's own platform: a lane there repeating a gate stage would run it twice.
@@ -269,7 +269,8 @@ def validate_provisions(values, targets):
     """Each provision names real targets and packages, and some lane needs it."""
     declared = targets | set(catalog()["groups"]) | set(catalog()["go"]) | set(catalog()["tasks"])
     workflow = (ROOT / ".github" / "workflows" / "verification.yml").read_text()
-    unread = sorted(name for name in inputs() if name not in ANALYSIS and f"matrix.{name}" not in workflow)
+    choices = {**dict.fromkeys(ANALYSIS, "analysis"), "python_suites": "ci_input_profile"}
+    unread = sorted(name for name in inputs() if f"matrix.{choices.get(name, name)}" not in workflow)
     if unread:
         raise ValueError(f"the verification workflow reads no matrix field for provisions {', '.join(unread)}")
     needed = {name: False for name in catalog()["provisions"]}
@@ -327,7 +328,7 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
                 early = provisioned({"targets": run[:1], "arguments": run[2:] if run[1:2] == ["--"] else run[1:]},
                                     profile)
                 needs = {name: used or name != "runtime_engines" and early[name] for name, used in needs.items()}
-        ci_input_profile = "go-tests" if lane.get("phases") == "admission-tests" else "verification"
+        ci_input_profile = "verification" if needs.pop("python_suites", False) else "go-tests"
         for index in range(1, count + 1):
             result.append({"lane": name, "packages": shares[index - 1],
                            "timing_row": row_key(name, f"{index}/{count}" if count > 1 else ""),
