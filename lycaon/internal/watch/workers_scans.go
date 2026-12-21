@@ -102,9 +102,11 @@ func DecisionOccurrenceID(jobID string, req api.WorkerDecisionRequest) string {
 	return "worker_decision:" + strings.TrimSpace(jobID) + ":" + hex.EncodeToString(sum[:8])
 }
 
-// decisionStatusOpen is the only decision status a worker watch records: a
-// decision the worker is still waiting on.
-const decisionStatusOpen = "open"
+// Worker watch decision cursor statuses.
+const (
+	decisionStatusOpen   = "open"
+	decisionStatusClosed = "closed"
+)
 
 func decisionStatusCursorKey(workerHandle string) string {
 	return "decision_status:" + strings.TrimSpace(workerHandle)

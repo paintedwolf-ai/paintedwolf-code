@@ -316,14 +316,22 @@ func TestPromptListingDoesNotFireRejectionRules(t *testing.T) {
 }
 
 func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.T) {
+	root := t.TempDir()
+	subRoot := filepath.Join(root, "sub", "project")
+	outsideRoot := t.TempDir()
+
 	eng := NewEngine(EngineDeps{
 		Rules: staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+		OverlayRootPaths: func(context.Context, *api.Session) []string {
+			return []string{root, subRoot}
+		},
 	})
-	sess := &api.Session{ID: "s1"}
+	sess := &api.Session{ID: "s1", WorkspacePath: root}
 
 	for _, path := range []string{
 		settingsoverlay.Rel(settingsoverlay.FormatFileName),
 		settingsoverlay.Rel(settingsoverlay.BasenameIgnores),
+		filepath.Join(root, filepath.FromSlash(settingsoverlay.Rel(settingsoverlay.FormatFileName))),
 		"sub/project/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
 		"sub/project/" + settingsoverlay.Rel(settingsoverlay.BasenameIgnores),
 	} {
@@ -334,12 +342,27 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 		}
 	}
 
-	if err := eng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": "src/main.go"}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
-		t.Fatalf("expected ErrFormatInvalid for src/main.go, got %v", err)
+	for _, denied := range []string{
+		"src/main.go",
+		"vendor/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
+		"../other/" + settingsoverlay.Rel(settingsoverlay.FormatFileName),
+		filepath.Join(outsideRoot, filepath.FromSlash(settingsoverlay.Rel(settingsoverlay.FormatFileName))),
+	} {
+		if err := eng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": denied}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+			t.Fatalf("expected ErrFormatInvalid for %s, got %v", denied, err)
+		}
 	}
 
 	if err := eng.EvaluateInvoke(context.Background(), sess, "read", map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
 		t.Fatalf("expected ErrFormatInvalid for read, got %v", err)
+	}
+
+	unboundEng := NewEngine(EngineDeps{
+		Rules: staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+	})
+	unboundSess := &api.Session{ID: "s2"}
+	if err := unboundEng.EvaluateInvoke(context.Background(), unboundSess, "write", map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+		t.Fatalf("expected ErrFormatInvalid when no project/overlay root is bound, got %v", err)
 	}
 }
 
