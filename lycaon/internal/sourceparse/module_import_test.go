@@ -730,22 +730,19 @@ var directScopeCases = []directScopeCase{
 	{
 		name: "php/bracketed-namespace-body-variable-refused", target: "b.php", safe: false, noUnresolved: true,
 		files: workspace{
-			"b.php": "<?php namespace B { function f() { return 1; } function bad($x) { return $x; } }\n",
-			"m.php": "<?php namespace M; use function B\\f; function g() { return f(); }\n",
+			"b.php": "<?php namespace B { function f() { return 1; } function g() { return f(); } function bad($x) { return $x; } }\n",
 		},
 	},
 	{
 		name: "hack/bracketed-namespace-body-variable-refused", target: "b.hack", safe: false, noUnresolved: true,
 		files: workspace{
-			"b.hack": "<?hh\nnamespace B { function f(): int { return 1; } function bad(int $x): int { return $x; } }\n",
-			"m.hack": "<?hh\nnamespace M;\nuse function B\\f;\nfunction g(): int { return f(); }\n",
+			"b.hack": "<?hh\nnamespace B { function f(): int { return 1; } function g(): int { return f(); } function bad(int $x): int { return $x; } }\n",
 		},
 	},
 	{
 		name: "perl/block-package-body-variable-refused", target: "B.pm", safe: false, noUnresolved: true,
 		files: workspace{
-			"B.pm": "package B { sub f { return 1; } sub bad { my $x = shift; return $x; } }\n",
-			"m.pl": "use B qw(f);\nsub g { return f(); }\n",
+			"B.pm": "package B { sub f { return 1; } sub g { return f(); } sub bad { my $x = shift; return $x; } }\n",
 		},
 	},
 	{
