@@ -24,6 +24,7 @@ const (
 	waitCatalog       = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
 	waitToolSchema    = toolSchemasDir + "/wait.yaml"
 	redactionSourceIn = "internal/secretmatch"
+	retryReasonsIn    = "internal/llm/providerretry"
 )
 
 var enumRules = []invariants.Invariant{
@@ -34,6 +35,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "grouped-vocabularies-match-generated-go-and-den", Anchors: []invariants.Anchor{invariants.Dir("docs/openapi/vocab"), invariants.File(denVocabGroupsPath), apiPkg}, Check: groupedVocabulariesMatchGenerated},
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
 	{Name: "secret-screen-surfaces-match-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl(redactionSourceIn, "ScreenSurface"), invariants.Decl("pkg/api", "ApprovalSecretSurface")}, Check: secretScreenSurfacesMatchTheWire},
+	{Name: "retry-reasons-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(retryReasonsIn, "RetryReason"), invariants.Decl("pkg/api", "LLMRetryReason")}, Check: retryReasonsMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
@@ -114,6 +116,21 @@ func secretScreenSurfacesMatchTheWire(r *invariants.Run) {
 	for _, v := range checkSecretScreenSurfaces(openAPIValues, goSurfaces) {
 		r.Report("%s", v.detail)
 	}
+}
+
+// LLM call events republish the provider retry reason through a string cast,
+// so the provider reasons and the wire values are one set: each reason is a
+// wire value and each wire value has a producer.
+func retryReasonsMatchTheWire(r *invariants.Run) {
+	values := func(dir, typeName string) []string {
+		var out []string
+		for _, value := range stringConsts(r, dir, typeName) {
+			out = append(out, value)
+		}
+		return out
+	}
+	r.Diff("providerretry.RetryReason vs api.LLMRetryReason",
+		values(retryReasonsIn, "RetryReason"), values("pkg/api", "LLMRetryReason"))
 }
 
 type secretSurfaceViolationKind int

@@ -11,14 +11,17 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,6 +59,36 @@ func (m *Service) RequiredLoadedTools(sessionID string) map[string]bool {
 	return m.Ledger.RequiredActive(sessionID)
 }
 
+// OfferOrder preserves the relative order of surviving tools a session offers
+// across floor/joined membership changes.
+func (m *Service) OfferOrder(sessionID string, present []string) []string {
+	var ledger *turnload.Ledger
+	if m != nil {
+		ledger = m.Ledger
+	}
+	return ledger.OfferOrder(sessionID, present)
+}
+
+// StandingActivations returns the active request_tools activations bound to
+// current standing membership for sessionID without consuming them.
+func (m *Service) StandingActivations(sessionID string) []modelcall.StandingActivation {
+	if m == nil {
+		return nil
+	}
+	records := m.Ledger.StandingActivations(sessionID)
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]modelcall.StandingActivation, len(records))
+	for i, rec := range records {
+		out[i] = modelcall.StandingActivation{
+			ID:    rec.ID,
+			Tools: rec.Tools,
+		}
+	}
+	return out
+}
+
 func (m *Service) Decider() decide.Decider {
 	if m == nil || m.decider == nil {
 		return decide.Absent{}
@@ -82,37 +115,57 @@ type Decision struct {
 }
 
 // turnToolSets lists what a turn offers on every call and what it could load,
-// with the cards the decision reads for the loadable part.
-func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (floor, loadable []string, cards []turnload.ToolCard) {
+// with policy-filtered authorized names, catalog identities, and cards for the
+// loadable part.
+func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (surf turnload.Surface, cards []turnload.ToolCard) {
 	if m == nil || m.policy == nil {
-		return nil, nil, nil
+		return turnload.Surface{}, nil
 	}
 	policy := m.policy()
 	if policy == nil {
-		return nil, nil, nil
+		return turnload.Surface{}, nil
 	}
 	listCtx := ctx
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
 	metas := policy.ListForPrompt(listCtx, sess, profileID)
+	webEnabled := m.webSearchEnabled == nil || m.webSearchEnabled()
 	byName := make(map[string]tools.ToolMeta, len(metas))
+	identities := make(map[string]string, len(metas))
+	authorized := make([]string, 0, len(metas))
 	for _, meta := range metas {
+		if !webEnabled && (meta.Name == webresearch.SearchToolName || meta.Name == webresearch.FetchURLToolName) {
+			continue
+		}
+		id, known := meta.BindingIdentity()
+		if !known {
+			continue
+		}
 		byName[meta.Name] = meta
+		authorized = append(authorized, meta.Name)
+		if id != "" {
+			identities[meta.Name] = id
+		}
 	}
+	surf.Authorized = authorized
+	surf.Identities = identities
 	card := func(name string) turnload.ToolCard {
 		return turnload.ToolCard{Name: name, Description: byName[name].Description}
 	}
 	if !guard.IsCoordinatorProfile(profileID) {
 		for _, meta := range metas {
+			if _, permitted := byName[meta.Name]; !permitted {
+				continue
+			}
 			if meta.Deferred {
-				loadable = append(loadable, meta.Name)
+				surf.Loadable = append(surf.Loadable, meta.Name)
 				cards = append(cards, card(meta.Name))
 			} else {
-				floor = append(floor, meta.Name)
+				surf.Immediate = append(surf.Immediate, meta.Name)
 			}
 		}
-		return floor, loadable, cards
+		return surf, cards
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
 	if sess != nil {
@@ -120,73 +173,84 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
-		return nil, nil, nil
+		return turnload.Surface{}, nil
 	}
-	floor = plan.ImmediateNames()
+	for _, name := range plan.ImmediateNames() {
+		if _, permitted := byName[name]; !permitted {
+			continue
+		}
+		surf.Immediate = append(surf.Immediate, name)
+	}
 	for _, name := range plan.DeferredNames() {
 		if _, permitted := byName[name]; !permitted {
 			continue
 		}
-		loadable = append(loadable, name)
+		surf.Loadable = append(surf.Loadable, name)
 		cards = append(cards, card(name))
 	}
 	if plan.Immediate("request_tools") {
 		for _, meta := range metas {
-			if meta.IsMCP() && !meta.AlwaysLoad {
-				loadable = append(loadable, meta.Name)
+			if _, permitted := byName[meta.Name]; !permitted || !meta.IsMCP() {
+				continue
+			}
+			if meta.AlwaysLoad {
+				surf.Immediate = append(surf.Immediate, meta.Name)
+			} else {
+				surf.Loadable = append(surf.Loadable, meta.Name)
 				cards = append(cards, card(meta.Name))
 			}
 		}
 	}
-	return floor, loadable, cards
+	return surf, cards
 }
 
-// Begin runs the turn decision once per human request, or per worker
-// leg's brief, when the governing workflow run declares turn decisions, and
-// records it on the ledger. A host turn decides only for a request that has
-// no decision yet; otherwise it keeps the request's loads. openingMessageID
-// names the user message that opened the turn; a continuation passes none and
-// the turn keeps the newest user message.
+// Begin ranks tools for a new opening and reconciles visibility on replay.
 func (m *Service) Begin(
-	ctx context.Context, sess *api.Session, sessionID string, in promptinput.Input, history []api.Message, surfaceID, profileID, openingMessageID string,
+	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
 ) *Decision {
 	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
 		return nil
 	}
+	sessionID := sess.ID
 	rootCount := m.Workspace.RootCount(ctx, sess)
-	floor, loadable, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	var availability turnload.RankingFailure
 	if !m.Decider().Available() {
 		availability = turnload.RankingUnavailable
 	}
 	request, err := m.ResolvedRequest(ctx, sess)
 	if err != nil {
-		// The turn still decides for its own instruction or the history's newest one.
 		turnLoadLog.Warn("workflow request unreadable", "session_id", sessionID, "error", err)
+		// Without a run binding, only the newly admitted input can identify its turn.
+		source = nil
+		request = workflowfacts.ResolvedWorkflowRequest{}
 	}
-	openingMessageID, text, ok := m.Request(ctx, in, history, openingMessageID, request)
+	if sess.IsWorkerChild() && in.WorkerJobID == "" && openingMessageID == "" {
+		// A reused child cannot infer its job from the previous assignment.
+		source = nil
+	}
+	openingMessageID, text, ok := m.Request(ctx, in, source, openingMessageID, request)
 	if !ok {
-		opening, _ := RequestOpening(history, request)
-		m.reconcileVisibility(ctx, sess, opening, surfaceID, floor, loadable, availability)
+		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
 		return nil
 	}
 	if sess.IsWorkerChild() {
-		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, history)
+		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
 		if !ok {
-			m.beginUndecidedTurn(ctx, sess, history, surfaceID, profileID, openingMessageID)
+			m.beginUndecidedTurn(ctx, sess, surfaceID, profileID, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)
 			return nil
 		}
 	}
 	catalog, err := turnload.LoadCatalog()
 	if err != nil {
-		m.Ledger.ReconcileCatalog(sessionID, loadable, turnload.RankingUnavailable)
+		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("decision catalog unavailable", "error", err)
 		return nil
 	}
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
-		m.Ledger.ReconcileCatalog(sessionID, loadable, turnload.RankingUnavailable)
+		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("extension catalog unavailable", "error", err)
 		return nil
 	}
@@ -195,8 +259,8 @@ func (m *Service) Begin(
 		host = promptunit.HostCoordinator
 	}
 	decision := &Decision{host: host, catalog: catalog, revision: eff.Revision, started: time.Now()}
-	decision.floor = floor
-	decision.loadable = loadable
+	decision.floor = surf.Immediate
+	decision.loadable = surf.Loadable
 	candidates := turnload.ToolCandidates(cards)
 	stateSurface := surfaceID
 	if host == promptunit.HostWorker {
@@ -221,12 +285,15 @@ func (m *Service) Begin(
 	finishDeciding := m.beginDeciding(ctx, sess, sessionID, api.TurnLoadTriggerTurn, "")
 	m.decideTurn(ctx, sess, profileID, text, decision, candidates)
 	finishDeciding()
-	_, found := m.RecordedStanding(ctx, sessionID)
+	decidedBefore := m.DecidedBefore(ctx, sessionID)
 	decision.opening = turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
 		Request:          decision.state.User,
-		Loadable:         loadable,
-		Boundary:         m.Boundary(ctx, sess, found),
+		Immediate:        surf.Immediate,
+		Loadable:         surf.Loadable,
+		Authorized:       surf.Authorized,
+		Identities:       surf.Identities,
+		Boundary:         m.Boundary(ctx, sess, decidedBefore),
 		HistoryEpoch:     epoch,
 	}
 	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
@@ -242,12 +309,6 @@ func (m *Service) decideTurn(ctx context.Context, sess *api.Session, profileID, 
 	defer release()
 	decision.decision = turnload.Decide(ctx, d, decision.catalog.Turn, decision.state, candidates)
 	m.selectSkillPreload(ctx, sess, profileID, text, decision)
-}
-
-// NewestUserMessageID is the id of the last message a person wrote.
-func NewestUserMessageID(history []api.Message) string {
-	msg, _ := NewestUserInstruction(history)
-	return strings.TrimSpace(msg.ID)
 }
 
 func nameSet(names []string) map[string]bool {
@@ -318,6 +379,20 @@ func (m *Service) LatestDecision(ctx context.Context, sessionID string) (store.T
 		return store.TurnLoadReceipt{}, false, nil
 	}
 	return m.turnStore.LatestTurnLoadReceipt(ctx, sessionID)
+}
+
+// DecidedBefore reports whether the chat recorded a turn decision; receipts
+// that only record visibility changes do not count.
+func (m *Service) DecidedBefore(ctx context.Context, sessionID string) bool {
+	if m == nil || (m.sessionStore == nil || m.compactionStore == nil || m.turnStore == nil) {
+		return false
+	}
+	decided, err := m.turnStore.HasTurnDecision(ctx, sessionID)
+	if err != nil {
+		turnLoadLog.Warn("turn decisions unreadable", "session_id", sessionID, "error", err)
+		return false
+	}
+	return decided
 }
 
 // RecordedStanding returns the standing surface the session's latest

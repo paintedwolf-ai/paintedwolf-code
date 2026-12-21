@@ -1,6 +1,41 @@
 import { parseFilesTreeIntentState } from "../../files/tree/files-tree-intent-state.ts";
 import { parseComposerAttachmentDrafts } from "../../chat/composer/composer-attachment-persistence.ts";
-import { DEFAULT_SESSION_TITLE, DEN_FILES_TREE_LEVELS, APP_STATE_VERSION, EMPTY_APP_STATE_V1, RECENTS_CAP, CACHED_PROJECTS_CAP, TRANSCRIPT_ROW_HEIGHTS_SESSION_CAP, COMPOSER_DRAFTS_SESSION_CAP, CHAT_LIST_SORTS, type CachedProject, type DenAppStateV1, type DenDebugPrefs, type DenChatPrefs, type DenChatListPrefs, type DenContextNavPrefs, type DenDisplayPrefs, type DenEditorPrefs, type DenEditorAgentActivityKinds, type DenEditorScrollbarTickKinds, type DenExternalOpenPrefs, type DenFirstTimeTipsPrefs, type DenNotificationPrefs, type DenOnboardingPrefs, type DenWhatsNewPrefs, type DenAppearancePrefs, isProductTextScale, type DenShortcutPrefs, type DenLayoutPrefs, type DenListPanePrefs, type DenListPanesPrefs, type RecentSession, type SplitPane, type StagePlacement } from "../../../shared/app-state-types.ts";
+import { isPendingSessionId } from "../../chat/session/session-scope.ts";
+import {
+  DEFAULT_SESSION_TITLE,
+  DEN_FILES_TREE_LEVELS,
+  APP_STATE_VERSION,
+  EMPTY_APP_STATE_V1,
+  RECENTS_CAP,
+  CACHED_PROJECTS_CAP,
+  TRANSCRIPT_ROW_HEIGHTS_SESSION_CAP,
+  COMPOSER_DRAFTS_SESSION_CAP,
+  CHAT_LIST_SORTS,
+  type CachedProject,
+  type DenAppStateV1,
+  type DenDebugPrefs,
+  type DenChatPrefs,
+  type DenChatListPrefs,
+  type DenContextNavPrefs,
+  type DenDisplayPrefs,
+  type DenEditorPrefs,
+  type DenEditorAgentActivityKinds,
+  type DenEditorScrollbarTickKinds,
+  type DenExternalOpenPrefs,
+  type DenFirstTimeTipsPrefs,
+  type DenNotificationPrefs,
+  type DenOnboardingPrefs,
+  type DenWhatsNewPrefs,
+  type DenAppearancePrefs,
+  isProductTextScale,
+  type DenShortcutPrefs,
+  type DenLayoutPrefs,
+  type DenListPanePrefs,
+  type DenListPanesPrefs,
+  type RecentSession,
+  type SplitPane,
+  type StagePlacement,
+} from "../../../shared/app-state-types.ts";
 import { SYSTEM_FONT, sanitizeFontFamily } from "../../fonts/font-catalog.ts";
 import { isFirstTimeTipId } from "../../first-time-tips/first-time-tips-catalog.ts";
 import { parseTranscriptRowHeightsSessions } from "../../chat/transcript/layout/transcript-row-heights-persist.ts";
@@ -600,6 +635,7 @@ function capState(state: DenAppStateV1): DenAppStateV1 {
     version: APP_STATE_VERSION,
     recents: state.recents.slice(0, RECENTS_CAP),
     lastActiveProjectId: state.lastActiveProjectId,
+    lastActiveSessionId: state.lastActiveSessionId,
     cachedProjects: state.cachedProjects?.slice(0, CACHED_PROJECTS_CAP),
     lastSessionSnapshot: state.lastSessionSnapshot,
     transcriptRowHeights: state.transcriptRowHeights?.slice(
@@ -683,11 +719,20 @@ function parseCurrentAppState(doc: AppStateDoc): DenAppStateV1 {
     typeof doc.lastActiveProjectId === "string" && doc.lastActiveProjectId.trim()
       ? doc.lastActiveProjectId
       : undefined;
+  const rawLastActiveSessionId =
+    typeof doc.lastActiveSessionId === "string" ? doc.lastActiveSessionId.trim() : "";
+  const lastActiveSessionId =
+    rawLastActiveSessionId && !isPendingSessionId(rawLastActiveSessionId)
+      ? rawLastActiveSessionId
+      : undefined;
 
   return capState({
     version: APP_STATE_VERSION,
     recents,
     ...(lastActiveProjectId !== undefined ? { lastActiveProjectId } : {}),
+    ...(lastActiveProjectId !== undefined && lastActiveSessionId !== undefined
+      ? { lastActiveSessionId }
+      : {}),
     ...(cachedProjects !== undefined ? { cachedProjects } : {}),
     ...(doc.lastSessionSnapshot !== undefined
       ? { lastSessionSnapshot: doc.lastSessionSnapshot }

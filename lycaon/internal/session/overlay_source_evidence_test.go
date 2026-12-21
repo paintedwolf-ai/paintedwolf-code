@@ -167,6 +167,8 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 	if !won {
 		t.Fatal("completion claim lost")
 	}
+	// Real host wakes run after outcome delivery is acknowledged.
+	testutil.FailErr(t, "mark outcome delivered", q.MarkOutcomeDelivered(ctx, jobID))
 
 	state := mgr.Workers.State.ForSession(ctx, parent)
 	if len(state.PendingOverlayIDs) != 1 || state.PendingOverlayIDs[0] != jobID {
@@ -330,6 +332,7 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		JobID:          "job-dec",
+		Attempt:        1,
 		ChildSessionID: child.ID,
 		AgentType:      "implementer",
 		Status:         "complete",
@@ -343,13 +346,8 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 	testutil.FailErr(t, "parent messages", err)
 	var content string
 	for _, m := range msgs {
-		if m.ID == "t1" {
-			if m.WorkerSummary != nil {
-				content = m.WorkerSummary.Envelope
-			}
-			if content == "" {
-				content = m.Content
-			}
+		if m.WorkerSummary != nil && m.WorkerSummary.WorkerID == "job-dec" {
+			content = m.WorkerSummary.Envelope
 			break
 		}
 	}

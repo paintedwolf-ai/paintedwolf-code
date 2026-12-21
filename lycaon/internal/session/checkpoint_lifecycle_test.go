@@ -19,7 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
@@ -38,7 +39,7 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	testutil.FailErr(t, "create live session", err)
 	liveSessionID := live.ID
 
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, sessions.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, sessions.Checkpoints)
 	_, err = store.Open(t.Context(), liveSessionID, "anchor-live")
 	testutil.FailErr(t, "open live anchor", err)
 	dead, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -53,19 +54,19 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	if _, err := store.Load(t.Context(), liveSessionID, "anchor-live"); err != nil {
 		t.Fatalf("removed a checkpoint whose session is still live: %v", err)
 	}
-	if _, err := store.Load(t.Context(), dead.ID, "anchor-dead"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
+	if _, err := store.Load(t.Context(), dead.ID, "anchor-dead"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatal("orphan checkpoint survived cleanup")
 	}
 }
 
 func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
-	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	_, err := checkpoint.Open(t.Context(), sessionID, "anchor")
 	testutil.FailErr(t, "open checkpoint", err)
 
 	testutil.FailErr(t, "delete session", mgr.Chats.Delete(t.Context(), sessionID))
-	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
+	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("checkpoint survived session deletion: %v", err)
 	}
 }
@@ -73,9 +74,8 @@ func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
 func TestCompactionUsesObservedTokenOverhead(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 100000
 	cfg.BudgetTriggerPct = 70
-	cfg.HardCeilingTokens = 85000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 100000, HardCeilingPct: 85})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -137,7 +137,7 @@ func TestCompactionColdStartReservesStaticStack(t *testing.T) {
 func TestSessionContextUsesCorrectedEstimate(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 100000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 100000})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -168,8 +168,7 @@ func TestSessionContextUsesCorrectedEstimate(t *testing.T) {
 func TestCompactionFitThenReplace(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 50000
-	cfg.TargetTokens = 8000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 38, HardCeilingPct: 38, TargetPct: 6})
 	cfg.ChunkTokenThreshold = 500
 	cfg.ChunkMinSavingsTokens = 100
 	mgr, store := newCompactionManager(t, cfg)

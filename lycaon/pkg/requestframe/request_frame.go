@@ -24,6 +24,9 @@ type State struct {
 	Role Role
 	// ModelProjected prevents repeated data marking within one request.
 	ModelProjected bool
+	// NoticeMessageID preserves the persisted notice message ID on a projected
+	// live tail kick without exposing it on the wire.
+	NoticeMessageID string
 }
 
 var roleProperties = map[Role]Properties{

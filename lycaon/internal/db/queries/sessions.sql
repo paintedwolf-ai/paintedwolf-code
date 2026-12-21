@@ -254,6 +254,19 @@ WHERE session_id = ? AND worker_job_id = ?
 ORDER BY ord DESC
 LIMIT ?;
 
+-- name: GetLatestWorkerSummaryMessage :one
+SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
+       progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
+       evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
+FROM messages INDEXED BY idx_messages_worker_job_ord
+WHERE session_id = sqlc.arg(session_id)
+  AND worker_job_id = sqlc.arg(worker_job_id)
+  AND worker_summary_json IS NOT NULL
+  AND worker_summary_json != ''
+ORDER BY ord DESC, seq DESC, id DESC
+LIMIT 1;
+
 -- name: ListWorkerJobMessagesBeforeOrd :many
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
@@ -364,6 +377,15 @@ UPDATE messages SET navigation_refs_json = ?, seq = ? WHERE session_id = ? AND i
 -- name: PatchLiveProjection :execrows
 UPDATE messages SET content = ?, tool_calls_json = COALESCE(?, tool_calls_json)
 WHERE session_id = ? AND id = ?;
+
+-- name: GetMessageOrdAndDraftStatus :one
+SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?;
+
+-- name: GetSessionTailMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1;
+
+-- name: SetMessageSeq :exec
+UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?;
 
 -- GetMessageOrdAndTS also returns tool_result_json so an update can carry
 -- forward a settled checkpoint decision the updating producer never saw.
@@ -548,6 +570,10 @@ UNION
 SELECT DISTINCT r.project_id, r.rel_path
 FROM compaction_spill_refs r
 JOIN tree t ON t.id = r.session_id
+UNION
+SELECT DISTINCT r.project_id, r.rel_path
+FROM pending_compaction_spill_refs r
+JOIN tree t ON t.id = r.session_id
 ORDER BY r.project_id, r.rel_path;
 
 -- name: ListSessionSpillRefsFromOrd :many
@@ -564,6 +590,9 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM compaction_spill_refs cref
     WHERE cref.project_id = sqlc.arg(target_project_id) AND cref.rel_path = sqlc.arg(target_rel_path)
+) + (
+    SELECT COUNT(*) FROM pending_compaction_spill_refs pref
+    WHERE pref.project_id = sqlc.arg(target_project_id) AND pref.rel_path = sqlc.arg(target_rel_path)
 ) AS count;
 
 

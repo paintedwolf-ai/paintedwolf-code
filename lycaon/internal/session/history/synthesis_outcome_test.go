@@ -88,8 +88,8 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create synthesis session", err)
 	testutil.FailErr(t, "append canonical observations", mem.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: "First observation"},
-		api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: "Second observation"}))
+		api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: strings.Repeat("First observation. ", 90)},
+		api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: strings.Repeat("Second observation. ", 90)}))
 	rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read canonical observations", err)
 	second := rows[1]
@@ -117,14 +117,14 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 	case "canceled":
 		cancel()
 	case "unchanged source":
-		unit.enrichment().run(ctx, token, c, info, rows, baseline)
+		unit.continuationEnricher().run(ctx, token, c, info, rows, baseline)
 		if model.calls == 0 {
 			t.Fatal("the first pass must attempt synthesis")
 		}
 		output.Reset()
 		model.calls = 0
 	}
-	unit.enrichment().run(ctx, token, c, info, rows, baseline)
+	unit.continuationEnricher().run(ctx, token, c, info, rows, baseline)
 	logs := readSynthesisLog(t, output.String())
 	expected := "published"
 	if reason != "" {
@@ -181,6 +181,6 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 		case "provider error":
 			return "", errors.New("fixture provider error")
 		}
-		return `{"facts":["Accepted observation"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+		return `{"facts":["Accepted observation"],"completed":[],"reacquire":[]}`, nil
 	}}
 }

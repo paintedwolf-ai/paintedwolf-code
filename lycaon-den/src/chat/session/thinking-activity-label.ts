@@ -36,8 +36,10 @@ import {
 } from "../transcript/projection/message-transcript.ts";
 import { isWorkerTaskActive } from "./session-activity.ts";
 import {
+  filterForegroundCandidateActivities,
   formatDecidingActivity,
   formatIndexingCredentialsActivity,
+  formatPreparingContextActivity,
   isWaitResultSettled,
   isWaitTool,
   terminalWaitDeliveryLabel,
@@ -77,6 +79,8 @@ export type ActivityLabelCandidate = {
   label: string;
   weight: number;
   source: ActivityLabelSource;
+  /** Preserve exact sentence punctuation without appending trailing ellipsis. */
+  preserveText?: boolean;
 };
 
 /** Relative activity priority. Higher values win. */
@@ -86,6 +90,8 @@ export const ACTIVITY_LABEL_WEIGHTS = {
   deciding: 105,
   boundWait: 102,
   runningTool: 100,
+  indexingCredentials: 94,
+  preparingContextStalled: 92,
   preparingContext: 90,
   startingWorkflow: 90,
   pendingWait: 85,
@@ -161,6 +167,8 @@ export type ThinkingActivityInput = {
   providers?: readonly ProviderMeta[];
   /** Provider kinds — the canonical name behind an instance id. */
   providerKinds?: readonly ProviderKindTemplate[];
+  /** Current clock instant (ms since epoch) for formatting host retry timestamps. */
+  nowMs?: number;
 };
 
 /** Returns the generated label for a batch phase. */
@@ -351,26 +359,22 @@ function toolPartForActivity(
   return undefined;
 }
 
-function compareActivityRecency(a: ActivityEvent, b: ActivityEvent): number {
-  const aTime = Date.parse(a.started_at);
-  const bTime = Date.parse(b.started_at);
-  const safeA = Number.isNaN(aTime) ? 0 : aTime;
-  const safeB = Number.isNaN(bTime) ? 0 : bTime;
-  if (safeA !== safeB) return safeB - safeA;
-  return a.activity_id.localeCompare(b.activity_id);
-}
-
 function singleHostActivityCandidate(
   activity: ActivityEvent,
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
+  extraIndexingRoots: number,
 ): ActivityLabelCandidate | undefined {
   if (activity.kind === ACTIVITY_KIND.PREPARING_CONTEXT) {
-    return { label: "Preparing context", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
+    return {
+      label: formatPreparingContextActivity(activity),
+      weight: activity.stalled === true ? ACTIVITY_LABEL_WEIGHTS.preparingContextStalled : ACTIVITY_LABEL_WEIGHTS.preparingContext,
+      source: "host_activity",
+    };
   }
-  const indexingLabel = formatIndexingCredentialsActivity(activity);
+  const indexingLabel = formatIndexingCredentialsActivity(activity, extraIndexingRoots);
   if (indexingLabel) {
-    return { label: indexingLabel, weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
+    return { label: indexingLabel, weight: ACTIVITY_LABEL_WEIGHTS.indexingCredentials, source: "host_activity" };
   }
   if (activity.kind === ACTIVITY_KIND.DECIDING) {
     return { label: formatDecidingActivity(activity), weight: ACTIVITY_LABEL_WEIGHTS.deciding, source: "host_activity" };
@@ -425,25 +429,28 @@ function singleHostActivityCandidate(
   return undefined;
 }
 
-/** Collects active host leases in recency order so blocking phases beat pending waits. */
+/** Select the highest-priority current lease per kind for the status label. */
 function hostActivityCandidates(
   activities: readonly ActivityEvent[] | undefined,
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
   sessionId?: string,
 ): ActivityLabelCandidate[] {
-  const sid = sessionId?.trim();
-  const active = (activities ?? []).filter(
-    (c) => c.status === ACTIVITY_STATUS.ACTIVE && (!sid || !c.session_id?.trim() || c.session_id.trim() === sid),
+  const pool = filterForegroundCandidateActivities(activities, sessionId);
+  if (!pool.length) return [];
+  const indexingRoots = new Set(
+    pool
+      .filter((a) => a.kind === ACTIVITY_KIND.INDEXING_CREDENTIALS && !!a.indexing)
+      .map((a) => a.indexing?.root_id ?? a.activity_id),
   );
-  if (!active.length) return [];
-  active.sort(compareActivityRecency);
+
   const seenKinds = new Set<string>();
   const out: ActivityLabelCandidate[] = [];
-  for (const item of active) {
+  for (const item of pool) {
     const key = item.kind === ACTIVITY_KIND.RUNNING_TOOL && isWaitTool(item.tool_name ?? "") ? "running_wait" : item.kind;
     if (seenKinds.has(key)) continue;
-    const candidate = singleHostActivityCandidate(item, messages, getResults);
+    const extraIndexingRoots = item.kind === "indexing_credentials" ? Math.max(0, indexingRoots.size - 1) : 0;
+    const candidate = singleHostActivityCandidate(item, messages, getResults, extraIndexingRoots);
     if (candidate) {
       seenKinds.add(key);
       out.push(candidate);
@@ -569,19 +576,52 @@ function workerCandidate(
   };
 }
 
+/** Format a host next_retry_at timestamp into a countdown without asserting a send at zero. */
+function formatCapacityBackoffLabel(
+  nextRetryAt: string | undefined,
+  nowMs: number = Date.now(),
+): string {
+  const parsed = nextRetryAt ? Date.parse(nextRetryAt) : Number.NaN;
+  const remainingSec = Number.isFinite(parsed)
+    ? Math.max(0, Math.ceil((parsed - nowMs) / 1000))
+    : 0;
+  const unit = remainingSec === 1 ? "second" : "seconds";
+  return `Provider temporarily unavailable. Retrying in ${remainingSec} ${unit}.`;
+}
+
 /** Provider waits span the host's active request lease. */
 function providerWaitCandidate(
   llmTurnActivity: LlmTurnActivity | undefined,
   providers: readonly ProviderMeta[] | undefined,
   kinds: readonly ProviderKindTemplate[] | undefined,
+  nowMs?: number,
 ): ActivityLabelCandidate | undefined {
   if (llmTurnActivity?.status !== "active") return undefined;
+  if (llmTurnActivity.waitPhase === "capacity_backoff") {
+    return {
+      label: formatCapacityBackoffLabel(llmTurnActivity.nextRetryAt, nowMs),
+      weight: ACTIVITY_LABEL_WEIGHTS.providerWait,
+      source: "provider_wait",
+      preserveText: true,
+    };
+  }
+  if (llmTurnActivity.waitPhase === "awaiting_response") {
+    return {
+      label: "Waiting for a response",
+      weight: ACTIVITY_LABEL_WEIGHTS.providerWait,
+      source: "provider_wait",
+      preserveText: true,
+    };
+  }
+  // When waitPhase is absent (e.g. between response headers and first output),
+  // preserve normal activity unless an explicit non-capacity retry is active.
+  const retry = providerRetryNote(llmTurnActivity.retry);
+  if (!retry) return undefined;
   const provider = providerLabelForId(llmTurnActivity.provider, providers, kinds);
   if (!provider) return undefined;
-  const retry = providerRetryNote(llmTurnActivity.retry);
   const label = `${THINKING_PROVIDER_WAIT_VERB} ${provider}`;
   return {
-    label: retry ? `${label} · ${retry}` : label,
+    label: `${label} · ${retry}`,
     weight: ACTIVITY_LABEL_WEIGHTS.providerWait,
     source: "provider_wait",
   };
@@ -592,19 +632,22 @@ function providerRetryNote(
   retry: LlmTurnActivity["retry"],
 ): string | undefined {
   if (!retry?.attempt) return undefined;
+  const count = retry.maxAttempts && retry.maxAttempts > 0
+    ? `${retry.attempt}/${retry.maxAttempts}`
+    : `${retry.attempt}`;
   if (retry.reason === LLM_RETRY_REASON.HOLD || retry.reason === LLM_RETRY_REASON.COOLDOWN) {
     return THINKING_BUSY_VERB;
   }
   if (retry.reason === LLM_RETRY_REASON.SILENT) {
     const quiet = formatSilence(retry.silenceMs);
     return quiet
-      ? `${THINKING_WENT_QUIET_VERB} ${quiet}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`
-      : `${THINKING_WENT_QUIET_VERB}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;
+      ? `${THINKING_WENT_QUIET_VERB} ${quiet}, ${THINKING_RETRY_VERB} ${count}`
+      : `${THINKING_WENT_QUIET_VERB}, ${THINKING_RETRY_VERB} ${count}`;
   }
   if (retry.reason === LLM_RETRY_REASON.UNREACHABLE) {
-    return `${THINKING_NO_ANSWER_VERB}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;
+    return `${THINKING_NO_ANSWER_VERB}, ${THINKING_RETRY_VERB} ${count}`;
   }
-  return `${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;
+  return `${THINKING_RETRY_VERB} ${count}`;
 }
 
 /** Silence durations display in whole seconds. */
@@ -634,6 +677,7 @@ export function collectThinkingActivityCandidates(
     input.llmTurnActivity,
     input.providers,
     input.providerKinds,
+    input.nowMs,
   );
   if (providerWait) candidates.push(providerWait);
 
@@ -744,6 +788,14 @@ export function resolveThinkingActivityLabel(
   input: ThinkingActivityInput,
 ): string {
   const sorted = sortCandidates(collectThinkingActivityCandidates(input));
+  const combined = maybeCombineBatchPhase(sorted[0], sorted[1]);
+  if (sorted[0].preserveText && combined === sorted[0].label) {
+    const chars = Array.from(combined);
+    if (chars.length > THINKING_LABEL_MAX) {
+      return `${chars.slice(0, THINKING_LABEL_MAX - 1).join("").trimEnd()}…`;
+    }
+    return combined;
+  }
   // Labels share one truncation and marker pass.
-  return formatThinkingLabel(maybeCombineBatchPhase(sorted[0], sorted[1]));
+  return formatThinkingLabel(combined);
 }

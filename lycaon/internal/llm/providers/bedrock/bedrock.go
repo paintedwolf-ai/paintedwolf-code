@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -27,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Provider calls the Converse API.
@@ -133,7 +135,7 @@ func (p *Provider) ensureClient(ctx context.Context) (*bedrockruntime.Client, er
 // observed request.
 func (p *Provider) runtimeOptions() []func(*bedrockruntime.Options) {
 	return append(providerauth.BedrockRuntimeOptions(p.apiKey), func(o *bedrockruntime.Options) {
-		o.HTTPClient = providerhttp.NewStreamingClient(p.profile.CompleteResponseHeaderTimeout)
+		o.HTTPClient = newBedrockCaptureClient(providerhttp.NewCompleteClient(p.profile.CompleteResponseHeaderTimeout))
 		o.Retryer = aws.NopRetryer{}
 	})
 }
@@ -144,21 +146,63 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		return nil, err
 	}
 	model := p.ResolveModel(req)
-	input := p.buildConverseInput(req, model)
+	input := p.buildConverseInputWithProvenance(&req, model)
+	ctx = withBedrockCaptureBinding(ctx, req)
+	budget := providerretry.RequestDeliveryBudget(ctx, nil)
+	attempt := providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}
 	var lastErr error
 	var fault providerretry.Fault
-	var attempts int
+	var retryAfter time.Duration
 	retries := 0
-	for attempt := 0; ; attempt++ {
-		attempts = attempt + 1
-		admission, admitErr := (providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}).Admission(ctx)
+	for {
+		retryAfter = 0
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		admission, capExpired, admitErr := attempt.AdmitWithinCapacity(ctx, budget)
 		if admitErr != nil {
 			return nil, admitErr
 		}
+		if capExpired {
+			lastCapFault, lastCapRetryAfter, ok := budget.CapacityFaultState()
+			if !ok {
+				return nil, providerretry.ExhaustedHTTPError(p.id, model, http.StatusServiceUnavailable, budget.Attempts(), providerretry.ErrCapacityWindowExpired)
+			}
+			var detail error
+			if lastCapFault.Err != nil {
+				detail = fmt.Errorf("bedrock: converse: %w", lastCapFault.Err)
+			}
+			err := providerretry.ExhaustedHTTPError(p.id, model, lastCapFault.Status, budget.Attempts(), detail)
+			p.httpRetry.ApplyRetryAfter(err, lastCapFault, lastCapRetryAfter)
+			return nil, err
+		}
 		obsCtx, readObs := httpclient.Observe(ctx)
+		var wroteThisAttempt atomic.Bool
+		obsCtx = httpclient.WithRoundTripWaitHooks(
+			obsCtx,
+			func() {
+				wroteThisAttempt.Store(true)
+				providerretry.ObserveWait(ctx, providerretry.WaitEvent{
+					Phase:  providerretry.WaitPhaseAwaitingResponse,
+					Writes: budget.Writes() + 1,
+				})
+			},
+			func() {
+				writes := budget.Writes()
+				if wroteThisAttempt.Load() {
+					writes++
+				}
+				providerretry.ObserveWait(ctx, providerretry.WaitEvent{
+					Phase:  providerretry.WaitPhaseCleared,
+					Writes: writes,
+				})
+			},
+		)
 		started := time.Now()
 		out, err := client.Converse(obsCtx, input)
+		obs := readObs()
 		if err == nil {
+			budget.ObserveAttemptOutcome(obs.Delivered(), true)
 			if err := admission.Succeeded(ctx); err != nil {
 				return nil, err
 			}
@@ -182,40 +226,67 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		}
 		lastErr = err
 		if refusal := bedrockModelRefusal(p.id, model, err); refusal != nil {
+			budget.ObserveAttemptOutcome(obs.Delivered(), true)
 			return nil, refusal
 		}
 		if bedrockInterruptedResponse(err) {
+			budget.ObserveAttemptOutcome(obs.Delivered(), true)
 			return nil, failure.InterruptedResponse(ctx, p.id, model, err)
 		}
 		var sent bool
-		fault, sent = classifyConverse(ctx, readObs(), time.Since(started), err)
+		fault, sent = classifyConverse(ctx, obs, time.Since(started), err)
 		if fault.Kind == providerretry.FaultCanceled {
+			budget.ObserveAttemptOutcome(obs.Delivered(), bedrockAnswered(err))
 			return nil, fault.Err
 		}
 		if !sent {
 			return nil, fmt.Errorf("bedrock: converse: %w", err)
 		}
+		fault.Delivery = budget.ObserveAttemptOutcome(obs.Delivered(), bedrockAnswered(err))
 		if fault.Kind == providerretry.FaultRateLimited && admission != nil {
-			if err := admission.Limited(ctx, nil, p.httpRetry); err != nil {
+			if err := admission.Limited(ctx, fault.Header, p.httpRetry); err != nil {
 				return nil, err
 			}
 			if p.httpRetry.RateLimit.Adaptive {
 				continue
 			}
 		}
+		if fault.Kind == providerretry.FaultCapacity {
+			delay, wakeAt, allowed, plannedRetryAfter := p.httpRetry.PlanCapacityRetry(ctx, budget, p.id, model, fault)
+			budget.NoteCapacityFault(fault, plannedRetryAfter)
+			retryAfter = plannedRetryAfter
+			if !allowed {
+				break
+			}
+			expired, waitErr := p.httpRetry.WaitCapacityRetry(ctx, budget, p.id, model, fault, delay, wakeAt)
+			if waitErr != nil {
+				return nil, waitErr
+			}
+			if expired {
+				break
+			}
+			continue
+		}
 		if !providerretry.ShouldRetryFault(p.httpRetry, retries, fault) {
 			break
 		}
-		if waitErr := providerretry.AwaitFaultRetry(ctx, p.httpRetry, retries, fault); waitErr != nil {
+		delay := providerretry.WaitForFault(p.httpRetry, retries, fault)
+		if waitErr := attempt.AwaitFaultWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
+			if errors.Is(waitErr, providerretry.ErrCapacityWindowExpired) {
+				break
+			}
 			return nil, waitErr
 		}
 		retries++
 	}
+	attempts := budget.Attempts()
 	if fault.Transport() {
 		return nil, providerretry.TransportFaultError(p.id, model, fault, attempts)
 	}
 	wrapped := fmt.Errorf("bedrock: converse: %w", lastErr)
-	return nil, providerretry.ExhaustedHTTPError(p.id, model, fault.Status, attempts, wrapped)
+	err = providerretry.ExhaustedHTTPError(p.id, model, fault.Status, attempts, wrapped)
+	p.httpRetry.ApplyRetryAfter(err, fault, retryAfter)
+	return nil, err
 }
 
 // classifyConverse maps a Converse failure onto providerretry's fault kinds:
@@ -227,6 +298,7 @@ func classifyConverse(ctx context.Context, obs httpclient.RequestObservation, el
 	}
 	if bedrockAnswered(err) {
 		fault = providerretry.FaultForStatus(bedrockAnsweredStatus(err), err)
+		fault.Header = bedrockResponseHeaders(err)
 		fault.Elapsed = elapsed
 		return fault, true
 	}
@@ -309,15 +381,49 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	return ch, nil
 }
 
-func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
+func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
 	// The model family's policy decides whether checkpoints are sent.
-	req.Model = model
-	proj := providerwire.ProjectPromptCacheWith(req.EffectiveCatalogRules(), req, p.profile.PromptCache, entry.EffectiveCapabilities())
-	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
-	system, messages := ProjectMessages(req.Messages, checkpoints, vision, req.Debug.SessionID)
+	rules := req.EffectiveCatalogRules()
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	projReq.Model = model
+	if req.ControlCapture != nil {
+		req.ControlCapture.RecordCredentialGeneration(nonsecretBedrockCredentialDigest(p.region, p.apiKey))
+	}
+	var system []brtypes.SystemContentBlock
+	var messages []brtypes.Message
+	if rules.PromptCacheForModel(p.profile.PromptCache, model).Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
+		var sysOrigins []int
+		var msgOrigins []bedrockBlockOrigin
+		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, nil, vision, req.Debug.SessionID)
+		positions := bedrockProjectedWirePositions(system, messages, sysOrigins, msgOrigins)
+		proj := providerwire.ProjectPromptCacheForRouteWith(rules, p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities(), positions...)
+		checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
+		system, messages = applyBedrockCheckpoints(system, messages, sysOrigins, msgOrigins, checkpoints)
+		if req.Provenance != nil {
+			attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		}
+		if req.ControlCapture != nil {
+			markedHistCount := 0
+			lastHistIdx := -1
+			for _, bp := range checkpoints {
+				if bp.Tier == api.PromptCacheTierHistory && bp.Index >= 0 && bp.Index < len(preparedMsgs) && bedrockMsgEmittedOnWire(bp.Index, msgOrigins) {
+					markedHistCount++
+					lastHistIdx = bp.Index
+				}
+			}
+			if lastHistIdx >= 0 {
+				req.ControlCapture.RecordEmittedHistoryBoundary(lastHistIdx, preparedMsgs[lastHistIdx].ID, markedHistCount)
+			}
+		}
+	} else {
+		proj := providerwire.ProjectPromptCacheForRouteWith(rules, p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+		checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
+		system, messages = ProjectMessages(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
+	}
 
 	var temperature *float32
 	if entry.ID != "" {
@@ -326,7 +432,7 @@ func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model str
 			temperature = &t
 		}
 	}
-	maxTokens := modelcall.CompletionTokenLimit(req, entry.MaxTokens, providerprofile.DefaultAnthropicMaxTokens, modelcall.ThinkOff, false)
+	maxTokens := modelcall.CompletionTokenLimit(projReq, entry.MaxTokens, providerprofile.DefaultAnthropicMaxTokens, modelcall.ThinkOff, false)
 	req.RecordBudget(maxTokens, nil, nil)
 
 	input := &bedrockruntime.ConverseInput{
@@ -425,6 +531,15 @@ func bedrockResponseStatus(err error) int {
 	return 0
 }
 
+// bedrockResponseHeaders recovers HTTP headers (e.g. Retry-After) when the SDK wrapped a response.
+func bedrockResponseHeaders(err error) http.Header {
+	var responseErr *smithyhttp.ResponseError
+	if errors.As(err, &responseErr) && responseErr.Response != nil {
+		return responseErr.Response.Header
+	}
+	return nil
+}
+
 // bedrockRetryStatus maps typed Converse faults onto the statuses the
 // http_retry allowlist understands (429 throttle, 503 unavailable), or 0 when
 // no typed fault applies.
@@ -471,8 +586,15 @@ func (p *Provider) CloseIdleConnections() {
 	p.clientMu.Lock()
 	defer p.clientMu.Unlock()
 	if p.client != nil {
-		if client, ok := p.client.Options().HTTPClient.(*http.Client); ok {
+		switch client := p.client.Options().HTTPClient.(type) {
+		case *http.Client:
 			providerhttp.Retire(client)
+		case *bedrockCaptureClient:
+			if client != nil {
+				if hc, ok := client.base.(*http.Client); ok && hc != nil {
+					providerhttp.Retire(hc)
+				}
+			}
 		}
 	}
 }

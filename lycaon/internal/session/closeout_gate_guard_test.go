@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -152,7 +153,7 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 					t.Fatalf("recovery omitted the actual overlay: %s", reject.Body)
 				}
 			}
-			if err := mgr.Coordinator.Guards.AssertCompletion(t.Context(), sess); !errors.Is(err, guidance.ErrCloseoutStopped) {
+			if err := mgr.Coordinator.Guards.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary); !errors.Is(err, guidance.ErrCloseoutStopped) {
 				t.Fatalf("host-assembled completion bypassed pending delivery: %v", err)
 			}
 		})

@@ -236,17 +236,16 @@ func TestCrossMountEXDEVAndDirectoryOverlaySemantics(t *testing.T) {
 	adapter := NewOverlayAdapter(OverlayConfig{
 		Store: store,
 		Roots: []RootSpec{
-			{ID: "root-a", Label: "alpha", Default: true},
-			{ID: "root-b", Label: "beta"},
-		},
-		ReadOnlyFiles: map[CanonicalKey][]byte{
-			{Namespace: pythonruntime.NamespaceRuntime, RootID: "runtime", RelPath: "stdlib.py"}: []byte("# stdlib"),
+			{ID: "root-a", Label: "alpha", GuestPath: "/alpha", Default: true},
+			{ID: "root-b", Label: "beta", GuestPath: "/beta"},
+			{ID: "scratch", Label: "scratch", GuestPath: "/session-scratch"},
+			{ID: "output", Label: "output", GuestPath: "/session-output", ReadOnly: true},
 		},
 	})
 
 	// Create scratch file and attempt cross-mount rename into workspace -> EXDEV.
 	sf, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "/scratch/temp-1234",
+		Path:  "/session-scratch/temp-1234",
 		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate,
 	})
 	if errno != pythonruntime.ErrnoSuccess {
@@ -255,19 +254,19 @@ func TestCrossMountEXDEVAndDirectoryOverlaySemantics(t *testing.T) {
 	_, _ = sf.Write([]byte("scratch"))
 	_ = sf.Close()
 
-	if errno := adapter.Rename(ctx, "/scratch/temp-1234", "a.txt"); errno != pythonruntime.ErrnoEXDEV {
+	if errno := adapter.Rename(ctx, "/session-scratch/temp-1234", "/alpha/a.txt"); errno != pythonruntime.ErrnoEXDEV {
 		t.Fatalf("scratch->workspace Rename = %s, want EXDEV", errno)
 	}
-	if errno := adapter.Rename(ctx, "@alpha/a.txt", "@beta/a.txt"); errno != pythonruntime.ErrnoEXDEV {
+	if errno := adapter.Rename(ctx, "/alpha/a.txt", "/beta/a.txt"); errno != pythonruntime.ErrnoEXDEV {
 		t.Fatalf("cross-root Rename = %s, want EXDEV", errno)
 	}
 
-	// Read-only runtime namespace refuses writes with EROFS.
+	// Read-only output mount refuses writes with EROFS.
 	if _, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "/runtime/stdlib.py",
-		Flags: pythonruntime.OpenWrite,
+		Path:  "/session-output/stdlib.py",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate,
 	}); errno != pythonruntime.ErrnoEROFS {
-		t.Fatalf("write to /runtime = %s, want EROFS", errno)
+		t.Fatalf("write to read-only output = %s, want EROFS", errno)
 	}
 
 	// /dev/null accepts writes and returns EOF on read.

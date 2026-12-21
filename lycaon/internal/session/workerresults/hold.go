@@ -14,6 +14,7 @@ type HoldInput struct {
 	JobID          string
 	AgentType      string
 	ChildSessionID string
+	OccurrenceID   string
 	Report         api.WorkerChangeReport
 }
 
@@ -65,5 +66,5 @@ func (m *Cards) Hold(ctx context.Context, parentID string, in HoldInput) error {
 		Status:         api.WorkerSummaryStatusHeld,
 		Envelope:       envelope,
 	}
-	return m.Project(ctx, parentID, in.JobID, ws)
+	return m.ProjectOccurrence(ctx, parentID, in.JobID, strings.TrimSpace(in.OccurrenceID), ws)
 }

@@ -31,8 +31,7 @@ func tieredMessages() []api.Message {
 	}
 }
 
-// Each boundary carries the lifetime its tier takes; the request-level
-// marker covers the growing tail and takes the history lifetime.
+// Each boundary carries the lifetime its tier takes.
 func TestProjectPromptCacheExplicitBreakpointsCarryTierLifetimes(t *testing.T) {
 	proj := ProjectPromptCache(modelcall.CompletionRequest{Messages: tieredMessages()}, explicitPolicy, modelinfo.ModelCapabilities{})
 	want := []PromptCacheBreakpoint{
@@ -41,9 +40,6 @@ func TestProjectPromptCacheExplicitBreakpointsCarryTierLifetimes(t *testing.T) {
 	}
 	if len(proj.Breakpoints) != 2 || proj.Breakpoints[0] != want[0] || proj.Breakpoints[1] != want[1] {
 		t.Fatalf("breakpoints = %+v, want %+v", proj.Breakpoints, want)
-	}
-	if !proj.RequestMarker || proj.RequestLifetime != 5*time.Minute {
-		t.Fatalf("request marker = %v %v", proj.RequestMarker, proj.RequestLifetime)
 	}
 }
 
@@ -89,9 +85,8 @@ func TestSystemPreambleKeepsPromptCacheBreakpoint(t *testing.T) {
 // per-part marker only where the model's rule gives one.
 func TestProjectPromptCacheAutomaticFollowsTheModelRule(t *testing.T) {
 	marker := providerprofile.PromptCacheMarkerCacheControl
-	requestMarker := true
 	providerprofile.PublishCatalogRules(nil, nil, nil, []providerprofile.PromptCacheRule{
-		{Profiles: []string{"router"}, Prefixes: []string{"anthropic/"}, Marker: &marker, RequestMarker: &requestMarker},
+		{Profiles: []string{"router"}, Prefixes: []string{"anthropic/"}, Marker: &marker},
 	})
 	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 	req := modelcall.CompletionRequest{Model: "anthropic/claude-sonnet-5", Messages: tieredMessages(), Debug: modelcall.RequestDebug{SessionID: "sess-or"}}
@@ -99,7 +94,7 @@ func TestProjectPromptCacheAutomaticFollowsTheModelRule(t *testing.T) {
 	if proj.PromptCacheKey != "sess-or" || proj.SessionAffinityHeader != "x-session-id" || proj.SessionAffinityValue != "sess-or" {
 		t.Fatalf("routing = %+v", proj)
 	}
-	if proj.Marker != providerprofile.PromptCacheMarkerCacheControl || !proj.RequestMarker || len(proj.Breakpoints) != 2 || proj.Breakpoints[0].Lifetime != 0 {
+	if proj.Marker != providerprofile.PromptCacheMarkerCacheControl || len(proj.Breakpoints) != 2 || proj.Breakpoints[0].Lifetime != 0 {
 		t.Fatalf("markers = %+v", proj)
 	}
 	req.Model = "deepseek/deepseek-v4"
@@ -129,7 +124,7 @@ func TestProjectPromptCacheLocalAndNone(t *testing.T) {
 	if proj := ProjectPromptCache(req, local, modelinfo.ModelCapabilities{}); proj.KeepAlive != "24h" || len(proj.Breakpoints) != 0 {
 		t.Fatalf("local = %+v", proj)
 	}
-	if proj := ProjectPromptCache(req, providerprofile.PromptCachePolicy{}, modelinfo.ModelCapabilities{}); proj.KeepAlive != "" || len(proj.Breakpoints) != 0 || proj.RequestMarker {
+	if proj := ProjectPromptCache(req, providerprofile.PromptCachePolicy{}, modelinfo.ModelCapabilities{}); proj.KeepAlive != "" || len(proj.Breakpoints) != 0 {
 		t.Fatalf("unattached policy sent controls: %+v", proj)
 	}
 }

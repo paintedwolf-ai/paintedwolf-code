@@ -21,8 +21,9 @@ import {
   closeCurrentPeerWindow,
   finishItemWindowDrag,
   moveItemWindowDrag,
+  supportsNativeFileTabTransfer,
 } from "../../platform/windows/item-windows.ts";
-import { isTauriRuntime, tauriPlatform } from "../../platform/runtime.ts";
+import { isTauriRuntime } from "../../platform/runtime.ts";
 import { windowSubject } from "../../platform/windows/window-subject.ts";
 import { type ProjectSummary } from "../../project/project-summary.ts";
 import { type ProjectContextSection } from "../../settings/settings-nav-model.ts";
@@ -224,7 +225,7 @@ export function WorkspaceStage(props: Props) {
                 move: moveItemWindowDrag,
                 finish: finishItemWindowDrag,
                 cancel: cancelItemWindowDrag,
-                transfer: tauriPlatform() === TAURI_PLATFORM.LINUX ? transferFileTab : undefined,
+                transfer: supportsNativeFileTabTransfer() ? transferFileTab : undefined,
             }
             : undefined,
         restoreFilesHotExit: itemSubject?.kind !== "file",

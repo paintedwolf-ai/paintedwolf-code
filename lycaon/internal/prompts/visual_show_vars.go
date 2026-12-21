@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -16,20 +17,26 @@ var (
 // publishVisualShowFacts publishes visual capture availability and requestable flags
 // from offered and requestable tool sets. Requestable flags require request_tools
 // and a mutation-capable agent.
-func publishVisualShowFacts(visPub *ReaderSourcePublisher, offered, requestable []string) error {
+func publishVisualShowFacts(visPub *ReaderSourcePublisher, offered, requestable []string, deps *factToolRecorder) error {
 	set := toolNameSet(offered)
 	loadable := toolNameSet(requestable)
-	page := anyPresent(visualShowPageTools, set)
-	terminal := anyPresent(visualShowTerminalTools, set)
+	pageTools := orderedEnabledTools(visualShowPageTools, set)
+	terminalTools := orderedEnabledTools(visualShowTerminalTools, set)
+	page := len(pageTools) > 0
+	terminal := len(terminalTools) > 0
 	canRequest := set[toolcontract.ToolRequestTools] && (hasMutationRole(set) || hasMutationRole(loadable))
 	needsRequest := !page && canRequest && anyPresent(visualShowPageTools, loadable)
 	terminalNeedsRequest := canRequest && !set[toolcontract.ToolTerminalOpen] && allPresent(visualShowHeldTerminalTools, loadable)
+	availContributors := slices.Concat(pageTools, terminalTools)
+	if needsRequest || terminalNeedsRequest {
+		availContributors = append(availContributors, toolcontract.ToolRequestTools)
+	}
 	return firstErr(
-		PublishReaderScalar(visPub, ReaderFactVisualShowPage, page),
-		PublishReaderScalar(visPub, ReaderFactVisualShowTerminal, terminal),
-		PublishReaderScalar(visPub, ReaderFactVisualShowNeedsRequest, needsRequest),
-		PublishReaderScalar(visPub, ReaderFactVisualShowTerminalNeedsRequest, terminalNeedsRequest),
-		PublishReaderScalar(visPub, ReaderFactVisualShowAvailable, page || terminal || needsRequest || terminalNeedsRequest),
+		PublishReaderScalar(visPub, ReaderFactVisualShowPage, deps.bool(string(ReaderFactVisualShowPage), page, pageTools...)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowTerminal, deps.bool(string(ReaderFactVisualShowTerminal), terminal, terminalTools...)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowNeedsRequest, deps.bool(string(ReaderFactVisualShowNeedsRequest), needsRequest, toolcontract.ToolRequestTools)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowTerminalNeedsRequest, deps.bool(string(ReaderFactVisualShowTerminalNeedsRequest), terminalNeedsRequest, toolcontract.ToolRequestTools)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowAvailable, deps.bool(string(ReaderFactVisualShowAvailable), page || terminal || needsRequest || terminalNeedsRequest, availContributors...)),
 	)
 }
 

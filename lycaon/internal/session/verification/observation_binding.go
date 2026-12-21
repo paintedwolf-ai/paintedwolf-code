@@ -48,51 +48,6 @@ func (o *ObservationBindings) EvaluateCheckFreshness(
 	return tracker.EvaluateReceiptFreshness(binding, checkpointID), binding, true
 }
 
-// PendingTrunkChangedNotice returns any pending trunk.changed notice for sess without granting authority.
-func (o *ObservationBindings) PendingTrunkChangedNotice(ctx context.Context, sess *api.Session) (*observation.TrunkChangedNotice, bool) {
-	if o == nil || o.svc == nil {
-		return nil, false
-	}
-	tracker, _ := resolveSessionTracker(o.svc, ctx, sess)
-	if tracker == nil {
-		return nil, false
-	}
-	if notice, ok := tracker.PendingTrunkChangedNotice(); ok {
-		return notice, true
-	}
-	return tracker.LastTrunkChangedNotice()
-}
-
-// PromotionPreviewHints returns structured stale-observation review hints for sess.
-func (o *ObservationBindings) PromotionPreviewHints(ctx context.Context, sess *api.Session) []observation.StaleObservationHint {
-	if o == nil || o.svc == nil {
-		return nil
-	}
-	tracker, _ := resolveSessionTracker(o.svc, ctx, sess)
-	if tracker == nil {
-		return nil
-	}
-	return tracker.BuildPromotionPreviewHints()
-}
-
-func applyObservedFreshness(m *Service, ctx context.Context, sess *api.Session, check *SourceCheckObservation) {
-	if m == nil || check == nil || check.CheckID == "" {
-		return
-	}
-	res, binding, ok := m.EvaluateCheckFreshness(ctx, sess, check.CheckID)
-	if !ok {
-		return
-	}
-	check.AttributionCompleteness = binding.ReadAttributionCompleteness
-	check.UncertainOverflow = res.UncertainOverflow
-	if res.Stale {
-		check.Match = SourceChanged
-		check.StaleReason = res.StaleReason
-		check.InvalidatingPaths = res.InvalidatingPaths
-		check.ObservationRefs = res.ObservationRefs
-	}
-}
-
 func checkStaleByObservation(m *Service, ctx context.Context, sess *api.Session, checkID string) bool {
 	res, _, ok := m.EvaluateCheckFreshness(ctx, sess, checkID)
 	return ok && res.Stale

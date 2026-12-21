@@ -19,7 +19,7 @@ func WakeResult(reason api.WakeReason) Result {
 		r.Reason = api.ContinuationReasonAdmissionDenied
 	case api.WakeReasonPromptInterrupted, api.WakeReasonUserStopped, api.WakeReasonRewound:
 		r.Reason = api.ContinuationReasonUserInterrupted
-	case api.WakeReasonStaleBatch, api.WakeReasonPrecedenceBusy, api.WakeReasonJobTerminal, api.WakeReasonTurnSettled, api.WakeReasonBatchClosed, api.WakeReasonTurnRearm:
+	case api.WakeReasonDuplicate, api.WakeReasonStaleBatch, api.WakeReasonPrecedenceBusy, api.WakeReasonJobTerminal, api.WakeReasonTurnSettled, api.WakeReasonBatchClosed, api.WakeReasonTurnRearm:
 		r.Reason = api.ContinuationReasonActionInterrupted
 	case api.WakeReasonLookupFailed:
 		return Result{State: api.ContinuationStateFailed, FailureCode: string(api.HostContinuationFailureHostLookupFailed)}
@@ -41,7 +41,7 @@ func reasonState(reason api.WakeReason) api.WakeState {
 		return api.WakeStateSkipped
 	case api.WakeReasonLoopDisabled, api.WakeReasonWrongSessionRole, api.WakeReasonEscalated, api.WakeReasonPolicyDenied:
 		return api.WakeStateDenied
-	case api.WakeReasonStaleBatch, api.WakeReasonPrecedenceBusy, api.WakeReasonJobTerminal, api.WakeReasonBudgetExhausted, api.WakeReasonSessionClosed, api.WakeReasonSessionMissing, api.WakeReasonNoActiveRun, api.WakeReasonLookupFailed, api.WakeReasonPromptInterrupted, api.WakeReasonUserStopped, api.WakeReasonRewound, api.WakeReasonTurnSettled, api.WakeReasonDefect:
+	case api.WakeReasonDuplicate, api.WakeReasonStaleBatch, api.WakeReasonPrecedenceBusy, api.WakeReasonJobTerminal, api.WakeReasonBudgetExhausted, api.WakeReasonSessionClosed, api.WakeReasonSessionMissing, api.WakeReasonNoActiveRun, api.WakeReasonLookupFailed, api.WakeReasonPromptInterrupted, api.WakeReasonUserStopped, api.WakeReasonRewound, api.WakeReasonTurnSettled, api.WakeReasonDefect:
 		return api.WakeStateDropped
 	default:
 		return ""

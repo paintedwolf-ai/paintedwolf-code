@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
@@ -95,8 +94,8 @@ func resolveConditions(raw any) (waitSubscription, error) {
 				handles = append(handles, parsed...)
 			}
 		}
-		if trigger == WaitTriggerWatchMatch && (len(condition.Handles) == 0 || len(condition.Handles) > watch.MaxAlternatives) {
-			return waitSubscription{}, fmt.Errorf("watch_match requires 1 to 8 handles")
+		if trigger == WaitTriggerWatchMatch && (len(condition.Handles) == 0 || len(condition.Handles) > watch.MaxWaitHandles) {
+			return waitSubscription{}, fmt.Errorf("watch_match requires 1 to %d handles", watch.MaxWaitHandles)
 		}
 		switch trigger {
 		case WaitTriggerHTTPReady:
@@ -146,6 +145,11 @@ func ParseHTTPReadyCondition(obj map[string]any) (awaitstore.Condition, error) {
 	if declared.Fragment != "" {
 		return awaitstore.Condition{}, fmt.Errorf("http_ready url cannot contain a fragment")
 	}
+	if declared.Port() != "" || strings.HasSuffix(declared.Host, ":") {
+		if _, err := parseHTTPWaitPort(declared); err != nil {
+			return awaitstore.Condition{}, err
+		}
+	}
 	if portRaw, ok := obj["port"]; ok {
 		portVal := intValue(portRaw, 0)
 		if portVal <= 0 || portVal > 65535 {
@@ -160,9 +164,9 @@ func ParseHTTPReadyCondition(obj map[string]any) (awaitstore.Condition, error) {
 			rawURL = declared.String()
 		}
 	}
-	target, err := outboundhttp.NormalizeURL(rawURL)
+	target, _, err := parseHTTPWaitTarget(rawURL)
 	if err != nil {
-		return awaitstore.Condition{}, fmt.Errorf("http_ready: %w", err)
+		return awaitstore.Condition{}, err
 	}
 	method, _ := obj["method"].(string)
 	method = strings.ToUpper(strings.TrimSpace(method))

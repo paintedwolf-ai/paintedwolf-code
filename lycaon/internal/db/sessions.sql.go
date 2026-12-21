@@ -144,6 +144,9 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM compaction_spill_refs cref
     WHERE cref.project_id = ?1 AND cref.rel_path = ?2
+) + (
+    SELECT COUNT(*) FROM pending_compaction_spill_refs pref
+    WHERE pref.project_id = ?1 AND pref.rel_path = ?2
 ) AS count
 `
 
@@ -350,6 +353,133 @@ func (q *Queries) GetCompactionView(ctx context.Context, sessionID string) (GetC
 		&i.TokensAfter,
 		&i.CreatedAt,
 	)
+	return i, err
+}
+
+const getLatestWorkerSummaryMessage = `-- name: GetLatestWorkerSummaryMessage :one
+SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
+       progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
+       evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
+FROM messages INDEXED BY idx_messages_worker_job_ord
+WHERE session_id = ?1
+  AND worker_job_id = ?2
+  AND worker_summary_json IS NOT NULL
+  AND worker_summary_json != ''
+ORDER BY ord DESC, seq DESC, id DESC
+LIMIT 1
+`
+
+type GetLatestWorkerSummaryMessageParams struct {
+	SessionID   string         `json:"session_id"`
+	WorkerJobID sql.NullString `json:"worker_job_id"`
+}
+
+type GetLatestWorkerSummaryMessageRow struct {
+	ID                      string         `json:"id"`
+	Role                    string         `json:"role"`
+	Content                 string         `json:"content"`
+	Origin                  string         `json:"origin"`
+	Authority               string         `json:"authority"`
+	TrustTier               string         `json:"trust_tier"`
+	AuthorPersonID          sql.NullString `json:"author_person_id"`
+	ContentPartsJson        sql.NullString `json:"content_parts_json"`
+	HostSecretRedactionJson sql.NullString `json:"host_secret_redaction_json"`
+	Kind                    string         `json:"kind"`
+	HostSignalID            string         `json:"host_signal_id"`
+	WorkerJobID             sql.NullString `json:"worker_job_id"`
+	WorkflowRunID           sql.NullString `json:"workflow_run_id"`
+	WorkflowBoundaryJson    sql.NullString `json:"workflow_boundary_json"`
+	ProgressCompleteJson    sql.NullString `json:"progress_complete_json"`
+	ProgressUpdateJson      sql.NullString `json:"progress_update_json"`
+	WorkflowFeedbackJson    sql.NullString `json:"workflow_feedback_json"`
+	WorkflowExplainJson     sql.NullString `json:"workflow_explain_json"`
+	IndexWarmingJson        sql.NullString `json:"index_warming_json"`
+	BlueprintJson           sql.NullString `json:"blueprint_json"`
+	ArtifactIdsJson         sql.NullString `json:"artifact_ids_json"`
+	EvidenceHandlesJson     sql.NullString `json:"evidence_handles_json"`
+	ToolCallsJson           sql.NullString `json:"tool_calls_json"`
+	ToolResultJson          sql.NullString `json:"tool_result_json"`
+	WorkerSummaryJson       sql.NullString `json:"worker_summary_json"`
+	GroundingJson           sql.NullString `json:"grounding_json"`
+	NavigationRefsJson      sql.NullString `json:"navigation_refs_json"`
+	CompactedChunkJson      sql.NullString `json:"compacted_chunk_json"`
+	CompactionCheckpoint    int64          `json:"compaction_checkpoint"`
+	Visibility              string         `json:"visibility"`
+	DraftVersionCount       int64          `json:"draft_version_count"`
+	DraftStatus             string         `json:"draft_status"`
+	Seq                     int64          `json:"seq"`
+	Ord                     int64          `json:"ord"`
+	Ts                      string         `json:"ts"`
+	ReasoningJson           sql.NullString `json:"reasoning_json"`
+	CompletionReportJson    sql.NullString `json:"completion_report_json"`
+	NoteCarrierID           string         `json:"note_carrier_id"`
+}
+
+func (q *Queries) GetLatestWorkerSummaryMessage(ctx context.Context, arg GetLatestWorkerSummaryMessageParams) (GetLatestWorkerSummaryMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, getLatestWorkerSummaryMessage, arg.SessionID, arg.WorkerJobID)
+	var i GetLatestWorkerSummaryMessageRow
+	err := row.Scan(
+		&i.ID,
+		&i.Role,
+		&i.Content,
+		&i.Origin,
+		&i.Authority,
+		&i.TrustTier,
+		&i.AuthorPersonID,
+		&i.ContentPartsJson,
+		&i.HostSecretRedactionJson,
+		&i.Kind,
+		&i.HostSignalID,
+		&i.WorkerJobID,
+		&i.WorkflowRunID,
+		&i.WorkflowBoundaryJson,
+		&i.ProgressCompleteJson,
+		&i.ProgressUpdateJson,
+		&i.WorkflowFeedbackJson,
+		&i.WorkflowExplainJson,
+		&i.IndexWarmingJson,
+		&i.BlueprintJson,
+		&i.ArtifactIdsJson,
+		&i.EvidenceHandlesJson,
+		&i.ToolCallsJson,
+		&i.ToolResultJson,
+		&i.WorkerSummaryJson,
+		&i.GroundingJson,
+		&i.NavigationRefsJson,
+		&i.CompactedChunkJson,
+		&i.CompactionCheckpoint,
+		&i.Visibility,
+		&i.DraftVersionCount,
+		&i.DraftStatus,
+		&i.Seq,
+		&i.Ord,
+		&i.Ts,
+		&i.ReasoningJson,
+		&i.CompletionReportJson,
+		&i.NoteCarrierID,
+	)
+	return i, err
+}
+
+const getMessageOrdAndDraftStatus = `-- name: GetMessageOrdAndDraftStatus :one
+SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?
+`
+
+type GetMessageOrdAndDraftStatusParams struct {
+	SessionID string `json:"session_id"`
+	ID        string `json:"id"`
+}
+
+type GetMessageOrdAndDraftStatusRow struct {
+	Ord         int64  `json:"ord"`
+	DraftStatus string `json:"draft_status"`
+}
+
+func (q *Queries) GetMessageOrdAndDraftStatus(ctx context.Context, arg GetMessageOrdAndDraftStatusParams) (GetMessageOrdAndDraftStatusRow, error) {
+	row := q.db.QueryRowContext(ctx, getMessageOrdAndDraftStatus, arg.SessionID, arg.ID)
+	var i GetMessageOrdAndDraftStatusRow
+	err := row.Scan(&i.Ord, &i.DraftStatus)
 	return i, err
 }
 
@@ -685,6 +815,17 @@ func (q *Queries) GetSessionProjectID(ctx context.Context, id string) (string, e
 	var project_id string
 	err := row.Scan(&project_id)
 	return project_id, err
+}
+
+const getSessionTailMessageOrd = `-- name: GetSessionTailMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1
+`
+
+func (q *Queries) GetSessionTailMessageOrd(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getSessionTailMessageOrd, sessionID)
+	var ord int64
+	err := row.Scan(&ord)
+	return ord, err
 }
 
 const getSessionTranscriptOrd = `-- name: GetSessionTranscriptOrd :one
@@ -2570,6 +2711,10 @@ UNION
 SELECT DISTINCT r.project_id, r.rel_path
 FROM compaction_spill_refs r
 JOIN tree t ON t.id = r.session_id
+UNION
+SELECT DISTINCT r.project_id, r.rel_path
+FROM pending_compaction_spill_refs r
+JOIN tree t ON t.id = r.session_id
 ORDER BY r.project_id, r.rel_path
 `
 
@@ -3534,6 +3679,21 @@ func (q *Queries) SessionSeenCrossesLatestFinish(ctx context.Context, arg Sessio
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const setMessageSeq = `-- name: SetMessageSeq :exec
+UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?
+`
+
+type SetMessageSeqParams struct {
+	Seq       int64  `json:"seq"`
+	SessionID string `json:"session_id"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) SetMessageSeq(ctx context.Context, arg SetMessageSeqParams) error {
+	_, err := q.db.ExecContext(ctx, setMessageSeq, arg.Seq, arg.SessionID, arg.ID)
+	return err
 }
 
 const setRewindOperationPhase = `-- name: SetRewindOperationPhase :execrows

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -25,7 +26,7 @@ func (l *promptContext) compileRuntimeToolPlan(
 	openWorld bool,
 	sess *api.Session,
 ) toolsurface.Plan {
-	return l.compileRuntimeToolPlanForSurface(context.Background(), plan, toolcontract.SurfaceImplementInvestigate, runCtx, metas, activated, mcpPlan, openWorld, sess)
+	return l.compileRuntimeToolPlanForSurface(context.Background(), newOfferSelection(), plan, toolcontract.SurfaceImplementInvestigate, runCtx, metas, activated, mcpPlan, openWorld, sess)
 }
 
 func TestCompiledSurfaceOffersCommandOnInvestigateFloor(t *testing.T) {
@@ -58,7 +59,7 @@ func TestCompiledSurfaceLiveResourceAddsWaitOnInvestigate(t *testing.T) {
 	sess := &api.Session{ID: "s1", WorkspacePath: "/tmp/repo"}
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceImplementInvestigate}, 1)
 	testutil.FailErr(t, "compile tool plan", err)
-	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, toolcontract.SurfaceImplementInvestigate, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
+	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), plan, toolcontract.SurfaceImplementInvestigate, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
 	for _, name := range []string{"command_output", "command_stop", "wait"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("investigate + live jobs missing immediate %s: %v", name, plan.ImmediateNames())
@@ -78,7 +79,8 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_park"}, 1)
 	testutil.FailErr(t, "compile tool plan", err)
 	active := loop.Context.activeDeferredTools(sess)
-	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, "implement_park", api.CoordinatorRunContext{}, nil, active, tools.MCPToolPlan{}, false, sess)
+	permitted := []tools.ToolMeta{{Name: "mcp_github_create_pr", SourceID: "github"}}
+	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), plan, "implement_park", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
@@ -93,7 +95,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 
 	closed, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "workflow_compose"}, 1)
 	testutil.FailErr(t, "compile workflow compose plan", err)
-	closed = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), closed, "workflow_compose", api.CoordinatorRunContext{}, nil, active, tools.MCPToolPlan{}, false, sess)
+	closed = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), closed, "workflow_compose", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
 	if !closed.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass workflow compose: %v", closed.ImmediateNames())
 	}
@@ -219,7 +221,7 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 			for _, name := range plan.AddressableNames() {
 				metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 			}
-			offered := trimCoordinatorToolMetasForPlan(plan, metas, nil, nil)
+			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, surfaceID, metas, nil, nil, nil)
 			for _, name := range plan.ImmediateNames() {
 				if !containsMeta(offered, name) {
 					t.Fatalf("immediate tool %q omitted when profile metadata marks it deferred", name)
@@ -230,7 +232,82 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 					t.Fatalf("deferred tool %q was offered before activation", name)
 				}
 			}
+			if plan.Addressable("task") {
+				assertSpawnWithdrawal(t, plan, metas)
+			}
 		})
+	}
+}
+
+func assertSpawnWithdrawal(t *testing.T, floor toolsurface.Plan, metas []tools.ToolMeta) {
+	t.Helper()
+	project := func(allowed []string) *modelcall.PromptProvenance {
+		selection := newOfferSelection()
+		plan := selection.promote(floor, modelcall.ToolActivation, "task")
+		selection.withhold(plan, metas)
+		plan = filterToolPlanForPermitted(plan, metas, allowed, selection.decisions)
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, "", metas, nil, allowed, nil)
+		if containsMeta(offered, "task") != (len(allowed) > 0) || plan.Addressable("task") != (len(allowed) > 0) {
+			t.Fatalf("spawn availability and projection disagree with roster %v", allowed)
+		}
+		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "agent", "same")
+		prov.ToolSelection = selection.decisions
+		return prov
+	}
+	open, closed := project([]string{"observer"}), project([]string{})
+	before := make(map[string]modelcall.PromptSourceEntry)
+	for _, src := range open.Sources {
+		before[src.SourceID] = src
+	}
+	changes := closed.ToolSelection.TransitionReceipts(open.ToolSelection, before, closed.Sources)
+	if !slices.ContainsFunc(changes, func(r modelcall.PromptChangeReceipt) bool {
+		return r.CoversRemoval(before["tool:task"], "same") && r.Reason == string(modelcall.ToolSpawnScope)
+	}) {
+		t.Fatalf("missing spawn withdrawal: %v", changes)
+	}
+}
+
+func TestCommandSurfaceEffectsTransitionUsesUnprojectedInput(t *testing.T) {
+	unprojected := tools.ToolMeta{
+		Name:        "command",
+		Description: "Run a command.",
+		ArgsSchema:  map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
+	}
+	rawLookup := func(name string) (tools.ToolMeta, bool) {
+		if name == "command" {
+			return unprojected, true
+		}
+		return tools.ToolMeta{}, false
+	}
+	project := func(surfaceID, projectedDesc string) *modelcall.PromptProvenance {
+		t.Helper()
+		plan := toolsurface.Compile([]string{"command", "update_progress"}, nil)
+		selection := newOfferSelection()
+		all := []tools.ToolMeta{
+			{Name: "command", Description: projectedDesc, ArgsSchema: unprojected.ArgsSchema},
+			{Name: "update_progress", Description: "Update progress.", ArgsSchema: map[string]any{"type": "object"}},
+		}
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup, nil, nil)
+		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "coordinator", "same")
+		prov.ToolSelection = selection.decisions
+		return prov
+	}
+	investigate := project("implement_investigate", "Run a command. Mutation and external.")
+	park := project("implement_park", "Run a command.")
+	before := map[string]modelcall.PromptSourceEntry{}
+	for _, src := range investigate.Sources {
+		before[src.SourceID] = src
+	}
+	changes := park.ToolSelection.TransitionReceipts(investigate.ToolSelection, before, park.Sources)
+	if !slices.ContainsFunc(changes, func(r modelcall.PromptChangeReceipt) bool {
+		return r.SourceID == "tool:command" && r.Reason == string(modelcall.ToolCommandEffects)
+	}) {
+		t.Fatalf("command surface transition receipts = %+v, want %s receipt for tool:command", changes, modelcall.ToolCommandEffects)
+	}
+	// A failed declared-surface lookup must not silently fall back to progress authority.
+	undeclared := project("undeclared_surface", "Run a command.")
+	if got := undeclared.ToolSelection["tool:command"].Schema; got != "" {
+		t.Fatalf("failed declared-surface lookup fell back to schema authority %q, want empty", got)
 	}
 }
 
@@ -250,7 +327,7 @@ func TestCompiledTurnPlanIncludesMCPOnInvestigate(t *testing.T) {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
 	testutil.FailErr(t, "compile investigate plan", err)
 	metas := reg.List()
-	mcpPlan := loop.Context.mcpToolPlan(context.Background(), sess, metas, nil)
+	mcpPlan := tools.PlanMCPTools(metas, nil)
 	plan = loop.Context.compileRuntimeToolPlan(plan, api.CoordinatorRunContext{}, metas, nil, mcpPlan, true, sess)
 	if !plan.Addressable("mcp_coropa_intel_search") {
 		t.Fatalf("investigate must allow MCP invoke without request_tools: %v", plan.AddressableNames())
@@ -263,49 +340,62 @@ func TestCompiledTurnPlanIncludesMCPOnInvestigate(t *testing.T) {
 	}
 }
 
-func TestCoordinatorToolsForTurnDefersRegistryMCPMissingFromList(t *testing.T) {
+func TestCoordinatorMCPAuthorityAcrossLoadingModes(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register mcp", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "mcp_coropa_intel_search", Source: tools.ToolSourceMCP, SourceID: "coropa", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.External("mcp:coropa"),
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
+	const name = "mcp_catalog_lookup"
+	meta := tools.ToolMeta{Name: name, Source: tools.ToolSourceMCP, SourceID: "catalog", AlwaysLoad: true, ArgsSchema: map[string]any{"type": "object"}}
+	testutil.FailErr(t, "register", reg.RegisterDefinition(tools.Definition{
+		Meta: meta, Contract: toolcontract.External("mcp:catalog"),
+		Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
 	}))
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}}},
-			Tools:  reg,
-		},
-	})
-	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
-	got, plan := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-	if containsMeta(got, "mcp_coropa_intel_search") {
-		t.Fatalf("automatic registry MCP must not be eager: %v", namesOf(got))
-	}
-	if !plan.Deferred("mcp_coropa_intel_search") {
-		t.Fatalf("investigate must append registry MCP as deferred: %v", plan.DeferredNames())
+	for _, tc := range []struct {
+		label                     string
+		authorized, active, eager bool
+	}{
+		{"missing", false, false, false},
+		{"withdrawn", false, true, false},
+		{"eager", true, false, true},
+		{"activated", true, true, false},
+		{"deferred", true, false, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			permitted := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}}
+			if tc.authorized {
+				permitted = append(permitted, reg.List()...)
+			}
+			loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
+				Policy: registryTestPolicy{metas: permitted}, Tools: reg,
+				LoadedTools: func(string) map[string]bool {
+					if tc.active {
+						return map[string]bool{name: true}
+					}
+					return nil
+				},
+				ContextSurfaceDeps: ContextSurfaceDeps{MCPAlwaysLoad: func(context.Context, *api.Session) map[string]bool { return map[string]bool{meta.SourceID: tc.eager} }},
+			}})
+			sess := &api.Session{ID: "session", AgentType: prompts.CoordinatorProfileID, WorkspacePath: t.TempDir(), Posture: api.SessionPostureBuild}
+			got, plan := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
+			want := tc.authorized && (tc.active || tc.eager)
+			if containsMeta(got, name) != want || plan.Immediate(name) != want || plan.Addressable(name) != tc.authorized {
+				t.Fatalf("wire=%v immediate=%v deferred=%v", namesOf(got), plan.ImmediateNames(), plan.DeferredNames())
+			}
+		})
 	}
 }
 
-func TestCoordinatorToolsForTurnAlwaysLoadedRegistryMCPIsEager(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register mcp", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "mcp_coropa_intel_search", Source: tools.ToolSourceMCP, SourceID: "coropa", AlwaysLoad: true, ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.External("mcp:coropa"),
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
-	}))
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}}},
-			Tools:  reg,
-		},
-	})
-	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
-	got, plan := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-	if !containsMeta(got, "mcp_coropa_intel_search") {
-		t.Fatalf("always-loaded MCP must be eager in wire tools: %v", namesOf(got))
-	}
-	if !plan.Immediate("mcp_coropa_intel_search") {
-		t.Fatalf("always-loaded MCP must be immediate in plan: %v", plan.AddressableNames())
+func TestAskMCPRequiresEnabledProvider(t *testing.T) {
+	meta := tools.ToolMeta{Name: "mcp_catalog_lookup", Source: tools.ToolSourceMCP, SourceID: "catalog", ReadOnlyHint: true, AlwaysLoad: true}
+	sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, AgentType: prompts.CoordinatorProfileID, WorkspacePath: t.TempDir()}
+	deps := ContextDeps{Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "request_tools"}, meta}}, LoadedTools: func(string) map[string]bool { return map[string]bool{meta.Name: true} }}
+	for _, modes := range []map[string]bool{nil, {}, {meta.SourceID: false}, {meta.SourceID: true}} {
+		if modes != nil {
+			deps.MCPAlwaysLoad = func(context.Context, *api.Session) map[string]bool { return modes }
+		}
+		loop := NewPromptLoopForTest(PromptLoopDeps{Context: deps})
+		got, plan := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
+		if _, enabled := modes[meta.SourceID]; containsMeta(got, meta.Name) != enabled || plan.Addressable(meta.Name) != enabled {
+			t.Fatalf("modes=%v offered=%v addressable=%v", modes, namesOf(got), plan.AddressableNames())
+		}
 	}
 }
 
@@ -314,8 +404,8 @@ func TestCoordinatorToolsForTurnDefersAutomaticMCPSet(t *testing.T) {
 		Context: ContextDeps{
 			Policy: registryTestPolicy{metas: []tools.ToolMeta{
 				{Name: "request_tools"},
-				{Name: "mcp_alpha_read", Source: tools.ToolSourceMCP},
-				{Name: "mcp_beta_read", Source: tools.ToolSourceMCP},
+				{Name: "mcp_alpha_read", Source: tools.ToolSourceMCP, SourceID: "alpha"},
+				{Name: "mcp_beta_read", Source: tools.ToolSourceMCP, SourceID: "beta"},
 			}},
 		},
 	})
@@ -369,29 +459,6 @@ func TestCoordinatorToolsForTurnHidesMCPOnPark(t *testing.T) {
 	got, _ := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
 	if containsMeta(got, "mcp_coropa_intel_search") {
 		t.Fatalf("park must not offer unactivated MCP: %v", namesOf(got))
-	}
-}
-
-func TestCoordinatorToolsForTurnAppendsActivatedMissingFromList(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register mcp", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "mcp_coropa_intel_search", Description: "search", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.External("mcp:coropa"),
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
-	}))
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "read"}}},
-			Tools:  reg,
-			LoadedTools: func(string) map[string]bool {
-				return map[string]bool{"mcp_coropa_intel_search": true}
-			},
-		},
-	})
-	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
-	got, _ := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-	if !containsMeta(got, "mcp_coropa_intel_search") {
-		t.Fatalf("activated MCP missing from ListForPrompt must still be offered: %v", namesOf(got))
 	}
 }
 

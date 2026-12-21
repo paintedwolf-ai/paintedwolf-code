@@ -360,6 +360,12 @@ tasks:
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:wiring -- {{.CLI_ARGS}}
 
+  test:prompt-cache:qualify:
+    desc: 'Judge candidate prompt-cache wire captures against base captures (-- -base DIR -candidate DIR [-negative DIR] [-out FILE])'
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./test/wiring/promptcache/qualify/cmd/promptcache-qualify {{.CLI_ARGS}}
+
   test:integration:
     desc: Assembled Go component tests and randomized SQLite lifecycle properties
     cmds:
@@ -549,7 +555,7 @@ tasks:
       - bash {{.SCRIPTS_DIR}}/gocache-trim.sh
 
   test:security:
-    desc: Security HTTP journey E2E (test/security; full run, not -short)
+    desc: Security HTTP journey E2E and escape suite (test/security; full run, not -short)
     # HTTP journeys need a wider per-package budget.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:security -- {{.CLI_ARGS}}
@@ -1790,6 +1796,7 @@ tasks:
       - lycaon-den/src/api/types.ts
       - lycaon-den/src/api/operations.generated.ts
       - lycaon-den/src/api/vocab.generated.ts
+      - lycaon-den/src/api/schema-bounds.generated.ts
       - lycaon/internal/api/operations.generated.go
       - lycaon/pkg/api/types.generated.go
       - lycaon/pkg/api/types_index.generated_test.go

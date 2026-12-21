@@ -7,4 +7,5 @@ values:
   - id: person
   - id: consecutive_failures
   - id: target_unavailable
+  - id: source_unavailable
   - id: owner_access_revoked

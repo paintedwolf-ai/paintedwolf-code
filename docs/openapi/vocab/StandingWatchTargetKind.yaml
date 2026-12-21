@@ -1,6 +1,9 @@
 # StandingWatchTargetKind — the chat a standing watch run is delivered to.
 name: StandingWatchTargetKind
+description: Where a standing watch run delivers its work.
 go_const_prefix: StandingWatchTargetKind
 values:
   - id: new_chat
+    comment: "starts a new project chat for each run."
   - id: existing_chat
+    comment: "delivers each run to one existing project chat."

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -14,7 +15,8 @@ import (
 
 func TestSynthesisCanPublishWithoutAnAcceptedBaseline(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.TargetTokens, cfg.KeepRecentMessages, cfg.SessionMinSavingsTokens = 10000, 1, 1
+	cfg.KeepRecentMessages, cfg.SessionMinSavingsTokens = 1, 1
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 8})
 	cfg.ChunkTokenThreshold = 1_000_000
 	svc, sqlStore := newCompactionManager(t, cfg)
 	defer func() {
@@ -25,7 +27,7 @@ func TestSynthesisCanPublishWithoutAnAcceptedBaseline(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	prior := &messageview.Continuation{Format: 1, Window: cfg.ModelContextWindow, ThroughOrd: 1, SummaryThroughOrd: 1}
 	for range 8 {
-		prior.Summary.Facts = append(prior.Summary.Facts, strings.Repeat("earlier clue ", 12))
+		prior.Summary.Facts = append(prior.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("earlier clue ", 12), StartOrd: 1, EndOrd: 1})
 	}
 	text, err := compaction.RenderContinuation(t.Context(), prior, false, 0)
 	testutil.FailErr(t, "render previous continuation", err)

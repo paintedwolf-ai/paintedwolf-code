@@ -460,3 +460,107 @@ func TestManagedRootRequiresAnExplicitCacheDir(t *testing.T) {
 		t.Fatal("ManagedBinary(\"\") resolved a binary without a named cache")
 	}
 }
+
+func writeZipFixture(t *testing.T, path string, entries []struct {
+	name string
+	body string
+	mode os.FileMode
+}) {
+	t.Helper()
+	f, err := os.Create(path)
+	testutil.FailErr(t, "create zip fixture", err)
+	zw := zip.NewWriter(f)
+	for _, entry := range entries {
+		hdr := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
+		if entry.mode != 0 {
+			hdr.SetMode(entry.mode)
+		}
+		w, err := zw.CreateHeader(hdr)
+		testutil.FailErr(t, "create zip header", err)
+		if entry.body != "" {
+			_, err = w.Write([]byte(entry.body))
+			testutil.FailErr(t, "write zip entry", err)
+		}
+	}
+	testutil.FailErr(t, "close zip writer", zw.Close())
+	testutil.FailErr(t, "close zip file", f.Close())
+}
+
+func TestUnzipFlatRejectsEntriesEscapingTheDestination(t *testing.T) {
+	t.Run("pre-existing symlink alias", func(t *testing.T) {
+		outside := t.TempDir()
+		outsideFile := filepath.Join(outside, "victim.txt")
+		testutil.FailErr(t, "seed outside file", os.WriteFile(outsideFile, []byte("untouched"), 0o600))
+
+		dest := t.TempDir()
+		testutil.FailErr(t, "create alias symlink", os.Symlink(outside, filepath.Join(dest, "sub")))
+
+		zipPath := filepath.Join(t.TempDir(), "archive.zip")
+		writeZipFixture(t, zipPath, []struct {
+			name string
+			body string
+			mode os.FileMode
+		}{
+			{name: "sub/victim.txt", body: "overwritten", mode: 0o644},
+		})
+		if err := unzipFlat(zipPath, dest); err == nil {
+			t.Fatal("unzipFlat succeeded through pre-existing symlink alias")
+		}
+		got, err := os.ReadFile(outsideFile)
+		testutil.FailErr(t, "read outside file", err)
+		if string(got) != "untouched" {
+			t.Fatalf("outside file modified: %q", string(got))
+		}
+	})
+
+	t.Run("symlink member", func(t *testing.T) {
+		zipPath := filepath.Join(t.TempDir(), "symlink.zip")
+		writeZipFixture(t, zipPath, []struct {
+			name string
+			body string
+			mode os.FileMode
+		}{
+			{name: "link", body: "../outside", mode: os.ModeSymlink | 0o777},
+		})
+		if err := unzipFlat(zipPath, t.TempDir()); err == nil {
+			t.Fatal("unzipFlat accepted symlink zip entry")
+		}
+	})
+}
+
+func TestEnsureManagedFailedExtractionPublishesNothing(t *testing.T) {
+	plat, err := cftPlatform()
+	if err != nil {
+		t.Skip(err)
+	}
+	zipPath := filepath.Join(t.TempDir(), "bad.zip")
+	writeZipFixture(t, zipPath, []struct {
+		name string
+		body string
+		mode os.FileMode
+	}{
+		{name: "dir/ok.txt", body: "ok", mode: 0o644},
+		{name: "../escape.txt", body: "bad", mode: 0o644},
+	})
+	zipBytes, err := os.ReadFile(zipPath)
+	testutil.FailErr(t, "read bad zip", err)
+	pinFixtureHash(t, plat, zipBytes)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(zipBytes)
+	}))
+	t.Cleanup(srv.Close)
+	prev := chromeForTestingBase
+	chromeForTestingBase = srv.URL + "/chrome-for-testing-public"
+	t.Cleanup(func() { chromeForTestingBase = prev })
+	t.Setenv(EnvBrowserBin, "")
+	t.Setenv(EnvBrowserSkipDownload, "0")
+
+	cache := t.TempDir()
+	if _, err := ensureManaged(context.Background(), cache); err == nil {
+		t.Fatal("ensureManaged succeeded on escaping archive")
+	}
+	if _, err := os.Stat(managedRoot(cache)); !os.IsNotExist(err) {
+		t.Fatalf("managed root exists after failed extraction: err=%v", err)
+	}
+}

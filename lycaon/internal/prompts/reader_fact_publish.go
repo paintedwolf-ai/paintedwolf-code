@@ -57,12 +57,13 @@ func publishAllReaderFamilies(
 	vocab ReaderFactVocabulary,
 	webSearch bool,
 	offeredSet, rawCanRequest, reachHeld map[string]bool,
+	deps *factToolRecorder,
 ) error {
 	profileHasPub, err := pub.ForSource(readerSourceProfileHas)
 	if err != nil {
 		return err
 	}
-	if err := publishProfileHasFamily(profileHasPub, vocab, webSearch, offeredSet); err != nil {
+	if err := publishProfileHasFamily(profileHasPub, vocab, webSearch, offeredSet, deps); err != nil {
 		return err
 	}
 	canRequestPub, err := pub.ForSource(readerSourceProfileCanRequest)
@@ -90,7 +91,7 @@ func publishAllReaderFamilies(
 	if err != nil {
 		return err
 	}
-	if err := publishCanRunFamily(canRunPub, reachHeld); err != nil {
+	if err := publishCanRunFamily(canRunPub, reachHeld, deps); err != nil {
 		return err
 	}
 	skillPub, err := pub.ForSource(readerSourceAgentHasSkill)
@@ -105,6 +106,7 @@ func publishProfileHasFamily(
 	vocab ReaderFactVocabulary,
 	webSearch bool,
 	offeredSet map[string]bool,
+	deps *factToolRecorder,
 ) error {
 	seen := make(map[string]bool, len(vocab.Tools))
 	for name := range vocab.Tools {
@@ -115,6 +117,9 @@ func publishProfileHasFamily(
 		offered := offeredSet[name]
 		if !webSearch && (name == "fetch_url" || name == "web_search") {
 			offered = false
+		}
+		if offered {
+			deps.record("profile_has_"+name, name)
 		}
 		if err := PublishReaderFamilyMember(profileHasPub, ReaderFamilyProfileHas, name, offered); err != nil {
 			return err
@@ -130,6 +135,9 @@ func publishProfileHasFamily(
 		offered := true
 		if !webSearch && (name == "fetch_url" || name == "web_search") {
 			offered = false
+		}
+		if offered {
+			deps.record("profile_has_"+name, name)
 		}
 		if err := PublishReaderFamilyMember(profileHasPub, ReaderFamilyProfileHas, name, offered); err != nil {
 			return err
@@ -181,9 +189,10 @@ func publishReceiptKindFamily(
 func publishCanRunFamily(
 	canRunPub *ReaderSourcePublisher,
 	reachHeld map[string]bool,
+	deps *factToolRecorder,
 ) error {
 	for _, program := range toolcontract.DeclaredCommandPrograms() {
-		reachable := toolcontract.CommandLanguageReachable(program, reachHeld)
+		reachable := deps.bool("can_run."+program, toolcontract.CommandLanguageReachable(program, reachHeld), "command")
 		if err := PublishReaderFamilyMember(canRunPub, ReaderFamilyCanRun, program, reachable); err != nil {
 			return err
 		}

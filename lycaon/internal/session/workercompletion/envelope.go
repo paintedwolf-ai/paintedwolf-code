@@ -169,6 +169,55 @@ func parseParentProofJSON(proofJSON string) (WorkerCompletionProof, bool) {
 	return proof, true
 }
 
+// ParseMessageEnvelope parses the structured worker completion envelope carried
+// on a transcript message and stamps its job and child-session identities.
+func ParseMessageEnvelope(msg api.Message) (WorkerCompletionEnvelope, bool) {
+	if msg.WorkerSummary == nil {
+		return WorkerCompletionEnvelope{}, false
+	}
+	env, ok := ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
+	if ok {
+		env.JobID, env.ChildSessionID = msg.WorkerSummary.WorkerID, msg.WorkerSummary.ChildSessionID
+	}
+	return env, ok
+}
+
+// EffectiveLegStatus returns the normalized leg status, falling back to envelope state.
+func EffectiveLegStatus(env WorkerCompletionEnvelope) string {
+	if leg := strings.ToLower(strings.TrimSpace(env.Report.LegStatus)); leg != "" {
+		return leg
+	}
+	return strings.ToLower(strings.TrimSpace(env.State))
+}
+
+// CompleteActionableResults selects committed results whose completed,
+// decision-free structured envelopes appear after the latest user intent boundary.
+func CompleteActionableResults(messages []api.Message) []api.WorkerResultRef {
+	since := api.UserIntentBoundary(messages)
+	var ids []api.WorkerResultRef
+	seen := map[string]struct{}{}
+	for i := since; i < len(messages); i++ {
+		msg := messages[i]
+		if msg.WorkerSummary == nil || msg.WorkerSummary.DecisionRequest != nil || msg.WorkerSummary.Status != api.WorkerSummaryStatusComplete {
+			continue
+		}
+		env, ok := ParseMessageEnvelope(msg)
+		if !ok || EffectiveLegStatus(env) != LegStatusComplete {
+			continue
+		}
+		id := strings.TrimSpace(msg.WorkerSummary.ResultHandle)
+		if id == "" || strings.TrimSpace(env.JobID) == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, api.WorkerResultRef{JobID: env.JobID, ResultID: id})
+	}
+	return ids
+}
+
 func defaultWorkerCompletionSummary(state, agentType string) string {
 	agent := strings.TrimSpace(agentType)
 	if agent == "" {
@@ -199,4 +248,51 @@ func defaultWorkerCompletionSummary(state, agentType string) string {
 func parsedEnvelopeState(raw string) string {
 	status, _ := api.ParseWorkerSummaryStatus(strings.TrimSpace(raw))
 	return string(status)
+}
+
+// CurrentWorkerNotices selects host data retained in this decision's request.
+func CurrentWorkerNotices(messages []api.Message) []string {
+	boundary := api.LastHistoricalKickBoundaryBy(len(messages), func(i int) api.Message { return messages[i] })
+	var deliveredJobs map[string]struct{}
+	for _, msg := range messages {
+		jobID := api.TerminalCompletionRecordJobID(msg)
+		if jobID == "" {
+			continue
+		}
+		if deliveredJobs == nil {
+			deliveredJobs = make(map[string]struct{})
+		}
+		deliveredJobs[jobID] = struct{}{}
+	}
+	var ids []string
+	seen := map[string]struct{}{}
+	addID := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, msg := range messages[boundary+1:] {
+		if msg.Kind != api.MessageKindHostKick {
+			continue
+		}
+		if msg.ID != "" {
+			for _, part := range msg.ContentParts {
+				if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
+					addID(msg.ID)
+					break
+				}
+			}
+		}
+		if noticeID := strings.TrimSpace(msg.RequestAssembly.NoticeMessageID); noticeID != "" {
+			if _, ok := deliveredJobs[strings.TrimSpace(msg.WorkerID)]; ok {
+				addID(noticeID)
+			}
+		}
+	}
+	return ids
 }

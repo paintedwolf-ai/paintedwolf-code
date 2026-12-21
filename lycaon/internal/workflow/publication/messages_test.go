@@ -21,6 +21,10 @@ func (s *publicationSessions) AppendMessages(_ context.Context, _ string, msgs .
 	s.rows = append(s.rows, msgs...)
 	return nil
 }
+func (s *publicationSessions) AppendWorkerNotice(_ context.Context, _ string, msg api.Message, _ api.WorkerResultRef) (api.Message, error) {
+	s.rows = append(s.rows, msg)
+	return msg, nil
+}
 func (s *publicationSessions) MessageEventsOutboxed() bool { return s.outboxed }
 
 type publicationRuns struct{ runstate.RunsRepository }

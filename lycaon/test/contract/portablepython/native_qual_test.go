@@ -296,6 +296,8 @@ type zeroEntropy struct{}
 
 func (z zeroEntropy) Reader() io.Reader { return z }
 
+func (zeroEntropy) ScratchDirSeed() uint64 { return 0 }
+
 func (zeroEntropy) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil

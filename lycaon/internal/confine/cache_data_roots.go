@@ -10,6 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
+// platformRootLayout declares platform user cache and state roots once per OS
+// so confinement defaults and outside-observation exclusions share one
+// authoritative definition without altering OS write permissions.
 type platformRootLayout struct {
 	Cache []string
 	State []string
@@ -109,4 +112,28 @@ func (r *FilesystemRules) closeTemporaryCacheOverlap(c Confinement, roots []stri
 		}
 		r.add(fsRule{op: opWrite, matches: []fsMatch{{subpath: location, except: except, layer: FloorOutsideWriteRoots}}})
 	}
+}
+
+// OutsideObservationExcludedRoots returns host-defined roots excluded from
+// outside-project recording and directory observation: key material,
+// credential stores, configured read-deny roots, platform cache/state stores,
+// toolchain state, and environment write roots.
+func OutsideObservationExcludedRoots() []string {
+	home, _ := os.UserHomeDir()
+	layout := platformRoots(home)
+	var roots []string
+	roots = append(roots, KeyMaterialWritePaths()...)
+	roots = append(roots, KeyMaterialReadDenyPaths()...)
+	roots = append(roots, CredentialStorePaths()...)
+	if !secretReadDenyDisabled() {
+		roots = append(roots, configuredReadDenyRoots()...)
+	}
+	roots = append(roots, layout.Cache...)
+	roots = append(roots, layout.State...)
+	if userCache := strings.TrimSpace(platformUserCache()); filepath.IsAbs(userCache) {
+		roots = append(roots, userCache)
+	}
+	roots = append(roots, toolchain.ResidualRoots()...)
+	roots = append(roots, environmentWriteRoots()...)
+	return roots
 }

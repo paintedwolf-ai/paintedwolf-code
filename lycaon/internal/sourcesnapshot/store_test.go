@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -409,7 +410,7 @@ func TestPublishConvergesWhileTheEpochMovesContinuously(t *testing.T) {
 			case <-stop:
 				return
 			case <-ticker.C:
-				repochange.Advance(root)
+				repochange.Notify(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged})
 			}
 		}
 	}()
@@ -506,7 +507,7 @@ func TestIsCurrentIgnoresWritesOutsideTheAdmittedSet(t *testing.T) {
 	testutil.FailErr(t, "publish snapshot", err)
 
 	writeSource(t, root, "node_modules/dep/index.js", "module.exports = 2\n")
-	repochange.Advance(root)
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "node_modules/dep/index.js", Kind: repochange.WorktreeChangeContent}}})
 	current, err := store.IsCurrent(t.Context(), snapshot.ID)
 	testutil.FailErr(t, "check currency", err)
 	if !current {
@@ -577,7 +578,7 @@ func TestSurveyForgetsVanishedPaths(t *testing.T) {
 func TestDeltaForgetsDroppedPaths(t *testing.T) {
 	store := openSnapshotStore(t)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "a.go", "package a\n")
 	writeSource(t, root, "gone/b.go", "package b\n")
 	request := Request{Roots: []Root{{Path: root}}}

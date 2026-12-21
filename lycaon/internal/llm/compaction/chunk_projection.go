@@ -3,12 +3,15 @@ package compaction
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 func (c *SimpleCompactor) chunkRevision(ctx context.Context, info SessionInfo, msg ContextMessage, ch ContentChunk, minSavings int) string {
@@ -51,7 +54,7 @@ func (c *SimpleCompactor) projectChunk(ctx context.Context, info SessionInfo, ch
 			if prior.Meta == nil {
 				return chunkProjectionResult{Message: msg}
 			}
-			projected := applyChunkProjection(msg, prior)
+			projected := applyChunkProjection(msg, prior, chunkMessageAreas(info, msg))
 			slog.DebugContext(ctx, "chunk projection reused", "session_id", info.ID, "message_id", msg.ID, "source_revision", revision)
 			return chunkProjectionResult{Message: projected, Accepted: true}
 		}
@@ -70,7 +73,7 @@ func (c *SimpleCompactor) projectChunk(ctx context.Context, info SessionInfo, ch
 		}
 	}
 	if accepted {
-		accepted, err = c.usefulCompaction(info, []ContextMessage{msg}, []ContextMessage{applyChunkProjection(msg, projection)}, max(1, minSavings))
+		accepted, err = c.usefulCompaction(info, []ContextMessage{msg}, []ContextMessage{applyChunkProjection(msg, projection, chunkMessageAreas(info, msg))}, max(1, minSavings))
 		if !accepted {
 			projection.Content, projection.Meta = "", nil
 		}
@@ -87,12 +90,19 @@ func (c *SimpleCompactor) projectChunk(ctx context.Context, info SessionInfo, ch
 	if !accepted {
 		return chunkProjectionResult{Message: msg, Attempted: true}
 	}
-	return chunkProjectionResult{Message: applyChunkProjection(msg, projection), Accepted: true, Attempted: true}
+	return chunkProjectionResult{Message: applyChunkProjection(msg, projection, chunkMessageAreas(info, msg)), Accepted: true, Attempted: true}
 }
 
-func applyChunkProjection(msg ContextMessage, projection messageview.ChunkProjection) ContextMessage {
+func chunkMessageAreas(info SessionInfo, msg ContextMessage) projectroot.SessionAreas {
+	if msg.WorkerSummary != nil && strings.TrimSpace(msg.WorkerSummary.ChildSessionID) != "" && info.AreasForSession != nil {
+		return info.AreasForSession(strings.TrimSpace(msg.WorkerSummary.ChildSessionID))
+	}
+	return info.SessionAreas
+}
+
+func applyChunkProjection(msg ContextMessage, projection messageview.ChunkProjection, areas projectroot.SessionAreas) ContextMessage {
 	meta := projection.Meta
-	msg.SourceContext = sourceref.Mentioned(sourceref.Mentioned(msg.SourceContext, msg.Content), projection.Content)
+	msg.SourceContext = sourceref.MentionedWithAreas(sourceref.MentionedWithAreas(msg.SourceContext, msg.Content, areas), projection.Content, areas)
 	msg.Content = projection.Content
 	msg.TrustTier = compactedTrustFloor([]ContextMessage{msg}, nil)
 	if meta.Strategy == string(ChunkStrategySummarize) {
@@ -101,7 +111,7 @@ func applyChunkProjection(msg ContextMessage, projection messageview.ChunkProjec
 	msg.Authority = api.ContentAuthorityNone
 	msg.ContentParts = []api.MessageContentPart{{Content: msg.Content, Origin: msg.Origin,
 		Authority: msg.Authority, TrustTier: msg.TrustTier, Source: api.ContentSourceCompactedChunk}}
-	msg.ModelProjected = false
+	msg.RequestAssembly = requestframe.State{}
 	msg.CompactedChunk = &CompactedChunkMeta{OriginalTokens: meta.OriginalTokens,
 		CompactedTokens: meta.CompactedTokens, Kind: ChunkKind(meta.Kind), Strategy: meta.Strategy, At: meta.CompactedAt}
 	if msg.ToolImageTokens > 0 {

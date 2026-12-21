@@ -384,9 +384,21 @@ const (
 	// missing or invalid overlay_format
 	ApiErrorCodeOverlayFormatInvalid ApiErrorCode = "overlay_format_invalid"
 	// ApiErrorCodeProjectSettingsNeedRepair the project's
-	// .paintedwolf/limits.yaml, verify.yaml, or review.yaml could not be read;
-	// saving would replace it, so the file must be fixed first
+	// .paintedwolf/limits.yaml, verify.yaml, or review.yaml has content the host
+	// did not apply; saving would replace it, so the file must be fixed first
 	ApiErrorCodeProjectSettingsNeedRepair ApiErrorCode = "project_settings_need_repair"
+	// ApiErrorCodeProjectLimitsDeviceOnly a project-scope limits patch set limits
+	// that only the device setting holds; details.fields lists them and nothing
+	// was saved
+	ApiErrorCodeProjectLimitsDeviceOnly ApiErrorCode = "project_limits_device_only"
+	// ApiErrorCodeProjectSpendLooser a project-scope limits patch would loosen the
+	// device's spend guardrail (a higher or disabled ceiling, or a soft landing
+	// the device turned off); details.field names the field and nothing was saved
+	ApiErrorCodeProjectSpendLooser ApiErrorCode = "project_spend_looser"
+	// ApiErrorCodeProjectSpendCeilingRequired a project-scope limits patch changed
+	// a spend setting a project holds only with its spend ceiling on;
+	// details.field names the field and nothing was saved
+	ApiErrorCodeProjectSpendCeilingRequired ApiErrorCode = "project_spend_ceiling_required"
 	// ApiErrorCodeProjectApprovalsNeedRepair the project's
 	// .paintedwolf/approvals.yaml has parts the host did not apply; saving would
 	// replace them, so the file must be fixed first
@@ -1039,6 +1051,9 @@ const (
 	// ApiErrorCodeWatchConditionInvalid standing watch condition, gate, or field
 	// failed domain validation
 	ApiErrorCodeWatchConditionInvalid ApiErrorCode = "watch_condition_invalid"
+	// ApiErrorCodeWatchCapacityReached the shared watch sampler cannot reserve all
+	// requested probes
+	ApiErrorCodeWatchCapacityReached ApiErrorCode = "watch_capacity_reached"
 )
 
 var allApiErrorCodeValues = []ApiErrorCode{
@@ -1174,6 +1189,9 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeOverlayFormatUnsupported,
 	ApiErrorCodeOverlayFormatInvalid,
 	ApiErrorCodeProjectSettingsNeedRepair,
+	ApiErrorCodeProjectLimitsDeviceOnly,
+	ApiErrorCodeProjectSpendLooser,
+	ApiErrorCodeProjectSpendCeilingRequired,
 	ApiErrorCodeProjectApprovalsNeedRepair,
 	ApiErrorCodeRootNotFound,
 	ApiErrorCodeRootBusy,
@@ -1417,6 +1435,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWatchNotPersonOwned,
 	ApiErrorCodeWatchKeepUnavailable,
 	ApiErrorCodeWatchConditionInvalid,
+	ApiErrorCodeWatchCapacityReached,
 }
 
 // AllApiErrorCodeValues returns every ApiErrorCode in vocab order.
@@ -1894,6 +1913,9 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeInvalidWorkflowReplacementTarget,
 		ApiErrorCodeBlueprintLaunchIncompatible,
 		ApiErrorCodeBlueprintLaunchUnsupported,
+		ApiErrorCodeProjectLimitsDeviceOnly,
+		ApiErrorCodeProjectSpendLooser,
+		ApiErrorCodeProjectSpendCeilingRequired,
 		ApiErrorCodeExtensionCandidateRejected,
 		ApiErrorCodeInvocationScopeMismatch,
 		ApiErrorCodePathMissing,
@@ -2155,7 +2177,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWatchDailyCapReached,
 		ApiErrorCodeWatchNameTaken,
 		ApiErrorCodeWatchNotPersonOwned,
-		ApiErrorCodeWatchKeepUnavailable:
+		ApiErrorCodeWatchKeepUnavailable,
+		ApiErrorCodeWatchCapacityReached:
 		return 409
 	case ApiErrorCodeArtifactUnavailable,
 		ApiErrorCodeArtifactDeleted,

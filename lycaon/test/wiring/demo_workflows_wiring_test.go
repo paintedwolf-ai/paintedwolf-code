@@ -91,6 +91,19 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 	if !out.Valid || !out.Terminal {
 		t.Fatalf("challenge verdict = %+v, want valid terminal outcome", out)
 	}
+	required := map[string]string{skepticChild: "skeptic", researcherChild: "web-researcher"}
+	for _, id := range out.AcceptedWorkerJobs {
+		job, ok := h.Workers.Queue.Lookup(ctx, id)
+		if !ok || job.ParentSessionID != sess.ID || job.ResultHandle == "" || job.ResultDisposition != api.WorkerResultAccounted {
+			t.Fatalf("accepted result %q not accounted for: %+v", id, job)
+		}
+		if required[job.ChildSessionID] == job.AgentType {
+			delete(required, job.ChildSessionID)
+		}
+	}
+	if len(required) > 0 {
+		t.Fatalf("missing accepted challenge results: %v", required)
+	}
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "report")
 
 	deliverTopologyReport(t, h, ctx, sess, run.ID)

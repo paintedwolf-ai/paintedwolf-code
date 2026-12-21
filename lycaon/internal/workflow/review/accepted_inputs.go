@@ -4,7 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -56,6 +61,36 @@ func (r Assignments) retainAccepted(ctx context.Context, active *api.WorkflowRun
 			return reviewValidation{}, err
 		}
 		validated.Vars = runstate.SetHostVar(validated.Vars, "accepted_review_subjects."+active.CurrentPhase, string(raw))
+		validated.Outcome.AcceptedWorkerJobs = acceptedCoverageWorkerJobs(facts, snapshot.Workers, accepted.ResultJobs)
 	}
 	return validated, nil
+}
+
+// Coverage can bind earlier work as well as the current reviewers.
+func acceptedCoverageWorkerJobs(facts reviewcoverage.Facts, workers []api.WorkerTask, reviewResultJobs []string) []string {
+	completedByID := make(map[string]struct{}, len(workers))
+	for _, task := range workers {
+		if task.Status == api.WorkerStatusComplete && api.WorkerTaskLegStatus(task) == workercompletion.LegStatusComplete {
+			completedByID[strings.TrimSpace(task.ID)] = struct{}{}
+		}
+	}
+	var out []string
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	for _, id := range reviewResultJobs {
+		add(id)
+	}
+	for _, fact := range facts.Obligations {
+		for _, id := range fact.Tasks {
+			if _, ok := completedByID[strings.TrimSpace(id)]; ok {
+				add(id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }

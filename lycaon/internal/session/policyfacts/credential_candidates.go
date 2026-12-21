@@ -151,7 +151,7 @@ func (m *Service) candidateContext(ctx context.Context, sess *api.Session, tool 
 }
 
 // evaluateCredentialCandidates emits one occurrence per literal assignment.
-func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string) (string, guidance.ToolResultFacts) {
+func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Session, tool string, args map[string]any, original, output string) (string, guidance.ToolResultFacts) {
 	facts := guidance.ToolResultFacts{}
 	if m.credentialSlots == nil || m.Pipeline == nil || !m.Pipeline.AnchorEnforced(oar.AnchorCredentialAssignment) {
 		return output, facts
@@ -159,7 +159,7 @@ func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Se
 	inspector := m.credentialSlots(ctx, sess)
 	for _, candidate := range inspector.Inspect(tool, args) {
 		gc := m.candidateContext(ctx, sess, tool, args, candidate)
-		gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: tool}})
+		gc.SetContentSegments(toolSegments(tool, original))
 		res, err := m.Pipeline.EvaluateBlock(ctx, oar.AnchorCredentialAssignment, gc)
 		if err == nil && res != nil && res.Decision != nil && m.secretFP != nil {
 			m.credentialDecisions.record(sess.ID, m.secretFP.Fingerprint(candidate.Value))
@@ -170,7 +170,7 @@ func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Se
 		}
 		var contribution guidance.ToolResultFacts
 		output, contribution = m.feedback.DeliverPostToolResult(ctx, oar.AnchorCredentialAssignment, output, res)
-		facts = facts.Merge(contribution)
+		facts = facts.Then(contribution)
 		if !facts.Succeeded() {
 			break
 		}

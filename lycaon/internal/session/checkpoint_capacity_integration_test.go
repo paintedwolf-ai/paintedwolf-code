@@ -46,7 +46,7 @@ func TestOverCapTurnMarksTheCheckpointTruncated(t *testing.T) {
 		mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", rel)
 	}
 
-	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind).Load(t.Context(), sessionID, anchor)
+	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints).Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load manifest", err)
 	if len(man.Paths) != sessioncheckpoint.MaxPaths {
 		t.Fatalf("captured %d paths, want the cap %d", len(man.Paths), sessioncheckpoint.MaxPaths)
@@ -160,7 +160,7 @@ func TestPolicyFeedbackRetriesRenderingAndPersistenceWithoutLoss(t *testing.T) {
 }
 
 func TestPolicyAdvisoryRoutingAtEveryHostBoundary(t *testing.T) {
-	anchors := []string{oar.AnchorToolPreInvoke, oar.AnchorCoordinatorPreInvoke, oar.AnchorSessionPreInvoke, oar.AnchorToolHandler, oar.AnchorToolRejected, oar.AnchorCoordinatorPostTurn, oar.AnchorCoordinatorCloseoutCheck, oar.AnchorWorkerReportCheck, oar.AnchorWorkerFinalize, oar.AnchorToolPost, oar.AnchorCredentialAssignment, oar.AnchorContentInput, oar.AnchorContentOutput, oar.AnchorContentToolResult}
+	anchors := []string{oar.AnchorToolPreInvoke, oar.AnchorCoordinatorPreInvoke, oar.AnchorSessionPreInvoke, oar.AnchorToolHandler, oar.AnchorToolRejected, oar.AnchorCoordinatorPostTurn, oar.AnchorCoordinatorCloseoutCheck, oar.AnchorWorkerReportCheck, oar.AnchorWorkerFinalize, oar.AnchorToolPost, oar.AnchorCredentialAssignment, oar.AnchorReferencePublication, oar.AnchorContentInput, oar.AnchorContentOutput, oar.AnchorContentToolResult}
 	for _, anchor := range anchors {
 		for _, effect := range []oarcore.Effect{oarcore.EffectWarn, oarcore.EffectNudge} {
 			t.Run(anchor+"/"+string(effect), func(t *testing.T) {
@@ -176,7 +176,7 @@ func TestPolicyAdvisoryRoutingAtEveryHostBoundary(t *testing.T) {
 				if res.Decision == nil || res.Decision.Effect != effect {
 					t.Fatalf("decision = %#v", res.Decision)
 				}
-				inline := anchor == oar.AnchorWorkerFinalize || effect == oarcore.EffectWarn && (anchor == oar.AnchorToolPost || anchor == oar.AnchorCredentialAssignment)
+				inline := anchor == oar.AnchorWorkerFinalize || effect == oarcore.EffectWarn && (anchor == oar.AnchorToolPost || anchor == oar.AnchorCredentialAssignment || anchor == oar.AnchorReferencePublication)
 				queued := mgr.Coordinator.Runtime.Kicks().LeasePolicyFeedback("session")
 				if (len(queued.Entries) == 0) != inline {
 					t.Fatalf("inline=%v queued=%d", inline, len(queued.Entries))

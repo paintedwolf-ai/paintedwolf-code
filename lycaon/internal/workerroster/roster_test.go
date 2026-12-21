@@ -211,16 +211,16 @@ func TestResultNoticeDescribesTheSettledRound(t *testing.T) {
 	testutil.FailErr(t, "queue instruction", err)
 	f.settle(t, fixer, "job-f1", "checkpoint-f1", []string{"src/enc.go"})
 
-	notice, ok, err := f.source.ResultNotice(t.Context(), "job-f1")
+	notice, _, err := f.source.ResultNotice(t.Context(), "job-f1")
 	testutil.FailErr(t, "result notice", err)
-	if !ok || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
+	if notice == nil || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
 		t.Fatalf("notice = %+v", notice)
 	}
 	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) || !slices.Equal(notice["not_applied"].([]string), []string{"check the encoder too"}) {
 		t.Fatalf("notice paths/instructions = %+v", notice)
 	}
-	if _, ok, err := f.source.ResultNotice(t.Context(), "job-unknown"); ok || err != nil {
-		t.Fatalf("job without a round: ok=%v err=%v", ok, err)
+	if got, _, err := f.source.ResultNotice(t.Context(), "job-unknown"); got != nil || err != nil {
+		t.Fatalf("job without a round: notice=%v err=%v", got, err)
 	}
 }
 

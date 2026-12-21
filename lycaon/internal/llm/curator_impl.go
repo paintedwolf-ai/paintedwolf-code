@@ -123,7 +123,7 @@ func (r *RegistrySummarizer) curateComplete(ctx context.Context, p modelcall.Pro
 		}),
 		// The purpose label plus the session identity stamped at the utility
 		// funnel make this call's capture row self-attributing.
-		Debug:        modelcall.RequestDebug{Purpose: "curate"},
+		Debug:        modelcall.RequestDebug{Purpose: "curate", ProducerKind: modelcall.ProducerCurate},
 		CatalogRules: rules,
 		// Structured selection over a bounded snapshot: thinking-mode
 		// deliberation only adds latency and cost.

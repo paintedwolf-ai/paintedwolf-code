@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -116,7 +117,7 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 	base.Configure = func(tc *tools.ToolContext) {
 		tc.Source.AskMode, tc.Source.ReadOnly = af.askMode, af.askMode
 		if !af.noReach && len(tc.Turn.TurnOfferedToolNames) == 0 && !tc.Turn.TurnToolPlan.Compiled() && tc.Turn.TurnPrograms == nil {
-			tc.Turn.TurnOfferedToolNames = []string{"command"}
+			toolstest.OfferNative(t, &tc.Turn, "command")
 			tc.Turn.TurnPrograms = toolreach.TableFromPrograms(func(string) bool { return true })
 		}
 	}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -114,7 +114,7 @@ func TestCommandFailureLoopAdmitsRecordedSourceRepair(t *testing.T) {
 					t.Fatalf("expected real failure: %s", raw)
 				}
 			}
-			repochange.Advance(dir)
+			repochangetest.Touch(t, dir)
 			_, err := runner.Run(t.Context(), args, tctx)
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.CommandFailureLoop || reject.Data["failure_source_unchanged"] != true {

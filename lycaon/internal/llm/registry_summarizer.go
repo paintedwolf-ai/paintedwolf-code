@@ -34,6 +34,8 @@ type RegistrySummarizer struct {
 	Cost cost.CostTracker
 	// Purpose labels utility calls in captures and cost rows only.
 	Purpose string
+	// ProducerKind identifies the typed session producer for this summarizer.
+	ProducerKind modelcall.SessionProducerKind
 	// Class controls fallback, urgency and health behaviour.
 	Class UtilityClass
 	// Plane coordinates utility calls.

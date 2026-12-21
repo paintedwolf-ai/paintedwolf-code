@@ -58,9 +58,6 @@ func exitHelper(code int) {
 	os.Exit(code)
 }
 
-// helperRefusalFDArg is the refusal pipe this helper was given, or -1.
-var helperRefusalFDArg = -1
-var helperSettleFDArg = -1
 var helperPinnedCwdFDArg = -1
 var helperPinnedReadyFDArg = -1
 var helperPinnedEntryArg string
@@ -73,8 +70,7 @@ var helperProcessAttributes ProcessAttributes
 // runHelper applies an inherited profile before replacing the process.
 func runHelper(args []string) error {
 	profileFD, lineageFD := -1, -1
-	helperRefusalFDArg = -1
-	helperSettleFDArg = -1
+	resetHelperReportFDs()
 	helperPinnedCwdFDArg, helperPinnedReadyFDArg = -1, -1
 	helperPinnedEntryArg = ""
 	helperPinnedExecutableFDArg = -1
@@ -101,7 +97,7 @@ func runHelper(args []string) error {
 			case lineageFDFlag:
 				lineageFD = fd
 			case settleFDFlag:
-				helperSettleFDArg = fd
+				setHelperSettleFD(fd)
 			case pinCwdFDFlag:
 				helperPinnedCwdFDArg = fd
 			case pinReadyFDFlag:
@@ -111,7 +107,7 @@ func runHelper(args []string) error {
 			case pinReleaseFDFlag:
 				helperPinnedReleaseFDArg = fd
 			default:
-				helperRefusalFDArg = fd
+				setHelperRefusalFD(fd)
 			}
 			i++
 		case pinEntryFlag:

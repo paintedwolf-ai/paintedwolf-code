@@ -146,6 +146,46 @@
         }
       ]
     },
+    "project": {
+      "source": "pkg/api.Project",
+      "examples": [
+        {
+          "cover_artifact_id": "cover_artifact_id",
+          "cover_root_session_id": "cover_root_session_id",
+          "cover_source": "cover_source",
+          "cover_updated_at": "2026-01-02T03:04:05Z",
+          "created_at": "2026-01-02T03:04:05Z",
+          "id": "id",
+          "is_draft": true,
+          "last_activity_at": "2026-01-02T03:04:05Z",
+          "last_opened_at": "2026-01-02T03:04:05Z",
+          "name": "name",
+          "outside_root_id": "outside_root_id",
+          "promotion": {
+            "destination_path": "destination_path",
+            "init_git": true,
+            "last_error": "last_error",
+            "phase": "phase",
+            "updated_at": "2026-01-02T03:04:05Z"
+          },
+          "roots": [
+            {
+              "added_at": "2026-01-02T03:04:05Z",
+              "credential_screening_issue": "credential_screening_issue",
+              "git_remote_hash": "git_remote_hash",
+              "id": "id",
+              "is_primary": true,
+              "kind": "kind",
+              "label": "label",
+              "path": "path"
+            }
+          ],
+          "roots_generation": 1,
+          "session_count": 1,
+          "starred": true
+        }
+      ]
+    },
     "project_background_process": {
       "source": "pkg/api.ProjectBackgroundProcess",
       "examples": [
@@ -167,6 +207,122 @@
           "started_at": "2026-01-02T03:04:05Z",
           "termination_reason": "termination_reason",
           "working_dir": "working_dir"
+        }
+      ]
+    },
+    "project_event": {
+      "source": "pkg/api.ProjectEvent",
+      "examples": [
+        {
+          "action": "action",
+          "id": "id",
+          "project": {
+            "cover_artifact_id": "cover_artifact_id",
+            "cover_root_session_id": "cover_root_session_id",
+            "cover_source": "cover_source",
+            "cover_updated_at": "2026-01-02T03:04:05Z",
+            "created_at": "2026-01-02T03:04:05Z",
+            "id": "id",
+            "is_draft": true,
+            "last_activity_at": "2026-01-02T03:04:05Z",
+            "last_opened_at": "2026-01-02T03:04:05Z",
+            "name": "name",
+            "outside_root_id": "outside_root_id",
+            "promotion": {
+              "destination_path": "destination_path",
+              "init_git": true,
+              "last_error": "last_error",
+              "phase": "phase",
+              "updated_at": "2026-01-02T03:04:05Z"
+            },
+            "roots": [
+              {
+                "added_at": "2026-01-02T03:04:05Z",
+                "credential_screening_issue": "credential_screening_issue",
+                "git_remote_hash": "git_remote_hash",
+                "id": "id",
+                "is_primary": true,
+                "kind": "kind",
+                "label": "label",
+                "path": "path"
+              }
+            ],
+            "roots_generation": 1,
+            "session_count": 1,
+            "starred": true
+          }
+        }
+      ]
+    },
+    "project_event_envelope": {
+      "source": "pkg/api.EventEnvelope carrying pkg/api.ProjectEvent",
+      "examples": [
+        {
+          "cursor": "cursor",
+          "data": {
+            "action": "action",
+            "id": "id",
+            "project": {
+              "cover_artifact_id": "cover_artifact_id",
+              "cover_root_session_id": "cover_root_session_id",
+              "cover_source": "cover_source",
+              "cover_updated_at": "2026-01-02T03:04:05Z",
+              "created_at": "2026-01-02T03:04:05Z",
+              "id": "id",
+              "is_draft": true,
+              "last_activity_at": "2026-01-02T03:04:05Z",
+              "last_opened_at": "2026-01-02T03:04:05Z",
+              "name": "name",
+              "outside_root_id": "outside_root_id",
+              "promotion": {
+                "destination_path": "destination_path",
+                "init_git": true,
+                "last_error": "last_error",
+                "phase": "phase",
+                "updated_at": "2026-01-02T03:04:05Z"
+              },
+              "roots": [
+                {
+                  "added_at": "2026-01-02T03:04:05Z",
+                  "credential_screening_issue": "credential_screening_issue",
+                  "git_remote_hash": "git_remote_hash",
+                  "id": "id",
+                  "is_primary": true,
+                  "kind": "kind",
+                  "label": "label",
+                  "path": "path"
+                }
+              ],
+              "roots_generation": 1,
+              "session_count": 1,
+              "starred": true
+            }
+          },
+          "entity_revision": 1,
+          "event_id": "event_id",
+          "published_at": "2026-01-02T03:04:05Z",
+          "scope": {
+            "kind": "kind",
+            "project_id": "project_id",
+            "session_id": "session_id"
+          },
+          "topic": "project",
+          "v": 1
+        }
+      ]
+    },
+    "project_root": {
+      "source": "pkg/api.ProjectRoot",
+      "examples": [
+        {
+          "added_at": "2026-01-02T03:04:05Z",
+          "credential_screening_issue": "credential_screening_issue",
+          "git_remote_hash": "git_remote_hash",
+          "id": "id",
+          "is_primary": true,
+          "kind": "kind",
+          "label": "label",
+          "path": "path"
         }
       ]
     },

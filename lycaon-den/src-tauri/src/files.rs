@@ -2,6 +2,7 @@
 
 pub(crate) mod picked_file;
 pub(crate) mod pick_path;
+pub(crate) mod project_roots;
 #[cfg(target_os = "linux")]
 mod linux_path_picker;
 #[cfg(target_os = "linux")]

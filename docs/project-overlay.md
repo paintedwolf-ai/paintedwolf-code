@@ -18,7 +18,7 @@ Two consequences follow. Session rewind may restore overlay files a turn changed
 
 Every overlay file a trust surface loads (settings, postures, rules, workflows, scan configuration, skills, prompt overrides, the overlay `AGENTS.md`) is agent policy. An agent may read it and propose a change; the change reaches the `agent_policy_change` gate with its exact diff through every write door. The sandbox keeps these files unwritable for commands that did not declare them, including files that do not exist yet. Files no trust surface loads, such as blueprints, are ordinary.
 
-This is what makes "repository policy may tighten but never grant" hold in practice. An agent that could edit `approvals.yaml` unreviewed could relax the project's own rules; one that could edit `extensions.lock.yaml` could change what code loads next turn. Review of the exact bytes is the enforcement; the merge algebra below is only the reading half. Explicitly approved [host execution](security.md#host-processes-and-exceptional-execution) removes the command sandbox, this restriction included.
+Review of the exact bytes is what makes "repository policy may tighten but never grant" hold: an agent editing `approvals.yaml` unreviewed could relax the project's rules, and one editing `extensions.lock.yaml` could change what code loads next turn. The merge algebra below is only the reading half. Explicitly approved [host execution](security.md#host-processes-and-exceptional-execution) removes the command sandbox, this restriction included.
 
 ## Merge order and algebras
 
@@ -57,14 +57,14 @@ applies(surface, project)
   = device_enabled(surface) AND project_enabled(surface, project)
 ```
 
-Opening a project does not ask for permission, because the switches admit content, not authority. The effect boundary stays independent of them:
+Opening a project asks for no permission: the switches admit content, not authority. The effect boundary stays independent of them:
 
 - project approval rules and posture may tighten device policy but cannot grant, save, or widen authority;
 - project MCP may select only device-configured loopback providers and cannot add remote endpoints or credentials;
 - project workflows and rules use the host's closed vocabularies;
 - confinement, egress, protected paths, and approvals govern every action.
 
-An unknown surface id is refused rather than given a fallback meaning. Read baselines drive only the change marker: adding, editing, or removing a file marks the surface changed, and reading never pauses or authorizes anything. Extension suggestions are inert until a person selects one; acceptance binds to the exact proposal and catalog revisions and installs at device scope.
+An unknown surface id is refused rather than given a fallback meaning. Read baselines drive only the change marker; reading never pauses or authorizes anything. Extension suggestions are inert until a person selects one; acceptance binds to the exact proposal and catalog revisions and installs at device scope.
 
 ## Policy files
 
@@ -74,15 +74,19 @@ A repository `approvals.yaml` may add ask and deny rules, raise the posture, tur
 
 The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
 
+### `limits.yaml` — spend tightening only
+
+A project `limits.yaml` holds only a spend guardrail (`session_spend_ceiling_usd`, `spend_ceiling_enabled`, `spend_warning_ratio`, `spend_soft_stop`) and can only tighten the device's: arm or lower a ceiling, set the warning share, or turn the soft landing off. Other limits are device settings. An earlier release's file that sets them still loads with its guardrail; those keys are ignored and reported as `project_fields_forbidden`, and the host will not save over them.
+
 ### Detection packs — project enable-only
 
 A project may enable a detection pack already installed on the device (`.paintedwolf/detection-packs.yaml`, rows of `id` and `enabled`). It cannot disable one, define rules, or install a pack.
 
-Enabling is the only direction because it is the additive one: it can raise more asks and silence nothing. A clone arrives with its overlay in the tree and the trust surface on by default, so a row that turned a pack off would let unread repository content decide which rules a person never sees fire. Such a row is refused and shown as ignored. Rule bodies stay device-scoped: a repository may say a pack is relevant, but it cannot author the matcher that judges its own commands. See [Detection packs](detection-packs.md).
+Enabling only adds asks. A clone arrives with its overlay and the trust surface on, so a row turning a pack off would let unread repository content silence rules; it is refused and shown as ignored. Rule bodies stay device-scoped: a repository may call a pack relevant but cannot author the matcher that judges its own commands. See [Detection packs](detection-packs.md).
 
 ## Scan overlays
 
-Scan configuration separates device integration from repository meaning. These files apply only while the project's scan-configuration trust surface is on, because they change what scans see and report.
+Scan configuration separates device integration from repository meaning. These files apply only while the scan-configuration trust surface is on, because they change what scans see and report.
 
 - `scan-hints.yaml` maps scanner rule ids or namespaces to agent-public guidance codes, layered stock, device, then project. Matching is declared identifiers (exact id, longest namespace prefix, scan kind, default), never prose.
 - `source-scope.yaml` declares what the host's own observation of the tree admits; semantics in [Scan findings § Source scope](scan-findings.md#source-scope).
@@ -136,5 +140,4 @@ Overlay files are `user-repo` surfaces ([Compatibility](compatibility.md)). The 
 - Agents change agent-policy files only through review of the exact diff.
 - Every trust surface needs both device and project enablement; last-read stamps never grant authority.
 - Each artifact family declares its merge algebra, and one resolver supplies the effective view to every consumer.
-- Every build channel shares the same `.paintedwolf/`.
 - Incomplete warming is explicit, never an authoritative empty result.

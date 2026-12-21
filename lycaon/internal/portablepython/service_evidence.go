@@ -116,6 +116,9 @@ func (s *Service) finalizeResponse(
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
 	submittedSource := req.Code
 	if submittedSource == "" {
+		submittedSource = req.SubmittedScript
+	}
+	if submittedSource == "" {
 		submittedSource = req.Script
 	}
 	if submittedSource == "" {
@@ -226,6 +229,20 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
 	resp.UnresolvedPlaces = unresolvedPlaces(screenedStdout, screenedStderr, docs, scr)
 	redactedTotal := redStdout + redStderr
+
+	if !resp.OutsidePaths.Empty() {
+		screenedOutside := resp.OutsidePaths.Clone()
+		for i := range screenedOutside.Samples {
+			if screenedOutside.Samples[i].Withheld {
+				screenedOutside.Samples[i].Path = ""
+				continue
+			}
+			screenedPath, red := pythonevidence.ScreenText(scr, screenedOutside.Samples[i].Path)
+			screenedOutside.Samples[i].Path = screenedPath
+			redactedTotal += red
+		}
+		resp.OutsidePaths = screenedOutside
+	}
 
 	if resp.Stop != nil && resp.Stop.Reason != "" {
 		cp := *resp.Stop

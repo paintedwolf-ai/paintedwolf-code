@@ -72,10 +72,6 @@ func orderedEnabledTools(order []string, enabled map[string]bool) []string {
 	return out
 }
 
-func profileHasScanDrilldownTools(enabled map[string]bool) bool {
-	return len(scanDrilldownToolsForCheck(enabled)) > 0
-}
-
 var (
 	currentToolNamesOnce sync.Once
 	currentToolNamesList []string
@@ -438,14 +434,16 @@ func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
 	return out
 }
 
-// profileHasRetrievalTool detects tools that can import content.
-func profileHasRetrievalTool(enabled map[string]bool) bool {
+// offeredRetrievalTools returns the sorted offered tools that can import content.
+func offeredRetrievalTools(enabled map[string]bool) []string {
+	var out []string
 	for name, on := range enabled {
 		if on && ingestion.IsRetrievalTool(name) {
-			return true
+			out = append(out, name)
 		}
 	}
-	return false
+	slices.Sort(out)
+	return out
 }
 
 func progressGatedOfferedTools(enabled map[string]bool, commandMutates bool) []string {
@@ -457,13 +455,15 @@ func progressGatedOfferedTools(enabled map[string]bool, commandMutates bool) []s
 	return append(out, orderedEnabledTools(nativeProgressGatedTools, enabled)...)
 }
 
-func hasToolFamily(enabled map[string]bool, family string) bool {
+func enabledToolFamilyMembers(enabled map[string]bool, family string) []string {
+	var out []string
 	for name, on := range enabled {
 		if on {
 			if got, ok := toolcontract.FamilyOf(name); ok && got == family {
-				return true
+				out = append(out, name)
 			}
 		}
 	}
-	return false
+	slices.Sort(out)
+	return out
 }

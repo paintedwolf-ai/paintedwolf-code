@@ -113,9 +113,6 @@ type Network struct {
 	// SocketGrants connect through retained descriptors owned by the outer helper.
 	SocketGrants         []SocketGrant                  `json:"socket_grants,omitempty"`
 	CredentialReadPolicy *linuxbus.CredentialReadPolicy `json:"credential_read_policy,omitempty"`
-	// beforeSocketConnect is an in-process synchronization seam; it is never
-	// read from a plan or configuration and carries no authorization.
-	beforeSocketConnect func() `json:"-"`
 	// Resolvers are the host's resolvers, in order, that direct IP reaches
 	// names through.
 	Resolvers []string `json:"resolvers,omitempty"`

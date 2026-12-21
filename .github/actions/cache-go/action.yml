@@ -7,6 +7,9 @@ inputs:
   save:
     description: Publish prepared caches (main only); the default restores without saving
     default: 'false'
+  exact-key:
+    description: Require an exact cache key match with no prefix fallback
+    default: 'false'
 outputs:
   cache-hit:
     description: Whether the exact key for the current sources was restored
@@ -40,7 +43,7 @@ runs:
           ${{ steps.paths.outputs.gocache }}
         key: ${{ steps.paths.outputs.key_prefix }}${{ steps.identity.outputs.sources }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
-        restore-keys: ${{ inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.key_prefix || '' }}
+        restore-keys: ${{ inputs.exact-key != 'true' && inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.key_prefix || '' }}
     - if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       id: save
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -116,45 +115,6 @@ func NewSQLRecorder(database db.Handle) *SQLRecorder {
 		return &SQLRecorder{}
 	}
 	return &SQLRecorder{database: database, queries: db.New(database)}
-}
-
-// Begin records a call before control crosses into its subsystem owner.
-func (r *SQLRecorder) Begin(ctx context.Context, in Start) (*api.InvocationReceipt, error) {
-	if r == nil || r.queries == nil {
-		return nil, fmt.Errorf("invocation recorder is not configured")
-	}
-	if strings.TrimSpace(in.ProjectID) == "" || strings.TrimSpace(in.SessionID) == "" ||
-		strings.TrimSpace(in.ToolCallID) == "" || strings.TrimSpace(in.ToolName) == "" {
-		return nil, fmt.Errorf("invocation identity is incomplete")
-	}
-	if strings.TrimSpace(in.Contract.Owner) == "" {
-		return nil, fmt.Errorf("invocation contract subsystem owner is required")
-	}
-	argsDigest, err := ToolArgsDigest(in.ToolName, in.Args)
-	if err != nil {
-		return nil, err
-	}
-	started := time.Now().UTC()
-	id := uuid.NewString()
-	err = r.queries.CreateInvocationReceipt(ctx, db.CreateInvocationReceiptParams{
-		ID: id, ProjectID: in.ProjectID, SessionID: in.SessionID,
-		AssistantMessageID: nullableString(in.AssistantMessageID), ToolCallID: in.ToolCallID,
-		ToolName: in.ToolName, ContractDigest: in.Contract.Digest(), ArgsDigest: argsDigest,
-		Owner: in.Contract.Owner, Lifecycle: in.Contract.Lifecycle.String(),
-		Reversibility: in.Contract.Reversibility.String(), EvidencePolicy: string(in.Contract.Evidence()),
-		RecoveryPolicy: string(in.Contract.Recovery()), StartedAt: started.Format(time.RFC3339Nano),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("begin invocation receipt: %w", err)
-	}
-	return &api.InvocationReceipt{
-		ID: id, Tool: in.ToolName, ToolCallID: in.ToolCallID,
-		ContractDigest: in.Contract.Digest(), ArgsDigest: argsDigest,
-		Owner: in.Contract.Owner, Lifecycle: in.Contract.Lifecycle.String(),
-		Reversibility: in.Contract.Reversibility.String(), EvidencePolicy: string(in.Contract.Evidence()),
-		RecoveryPolicy: string(in.Contract.Recovery()), Status: api.InvocationStatusRunning,
-		Evidence: api.InvocationEvidence{Kind: "pending"}, StartedAt: started,
-	}, nil
 }
 
 // Settle records one terminal outcome exactly once. A settlement the ledger

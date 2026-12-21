@@ -21,7 +21,7 @@ func openTestWatchStore(t *testing.T) (*Store, *testutil.FakeClock, db.Handle, O
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC))
-	store := NewStore(database, clock)
+	store := NewStore(database, clock, ProjectRootAuthority(database))
 	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clock, database, owner
 }
@@ -174,7 +174,7 @@ func TestCrashRecoveryTieBreakingAndLegacyWaitsIntact(t *testing.T) {
 
 	// Simulate restart after dueTogether: handle w1 expiry beats call timeout, and w2 remains active.
 	clock.Set(dueTogether.Add(time.Second))
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	var settled []wokeLease
 	restarted.SetLeaseWakeHandler(func(_ context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 		settled = append(settled, wokeLease{lease: lease, winner: winner})

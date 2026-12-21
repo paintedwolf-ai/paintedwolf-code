@@ -126,14 +126,26 @@ var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelc
 var driverFactories = catalogruntime.NewFactorySet(driverConstructors, nil)
 
 func newProviderForEntry(ctx context.Context, entry CatalogEntry, apiKey string, retry providerretry.ProviderHTTPRetry, usage *openaicompat.CloudflareUsageCache, discoveryClient *http.Client, localRuntime *nativegenprovider.Runtime) (modelcall.Provider, error) {
-	p, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: localRuntime, cloudflareUsage: usage, discoveryClient: discoveryClient, entry: entry, apiKey: apiKey})
+	p, err := newDriverForEntry(ctx, providerBuild{localRuntime: localRuntime, cloudflareUsage: usage, discoveryClient: discoveryClient, entry: entry, apiKey: apiKey})
+	if err != nil {
+		return nil, err
+	}
+	return attachHTTPRetry(p, retry), nil
+}
+
+// newDriverForEntry builds the driver that shapes an entry's request body.
+// Dispatch and offline rendering both start here, so a rendered request is
+// the body dispatch sends.
+func newDriverForEntry(ctx context.Context, build providerBuild) (modelcall.Provider, error) {
+	entry := build.entry
+	p, err := driverFactories.Build(ctx, entry.Kind, build)
 	if err != nil {
 		return nil, err
 	}
 	if err := configureReasoningWire(p, entry.ReasoningWire); err != nil {
 		return nil, fmt.Errorf("provider %q: %w", entry.ID, err)
 	}
-	return attachToolCallRejections(attachHTTPRetry(attachPromptCache(p, entry.PromptCache), retry), entry.ToolCallRejections), nil
+	return attachToolCallRejections(attachPromptCache(p, entry.PromptCache), entry.ToolCallRejections), nil
 }
 
 // attachToolCallRejections gives drivers whose parser drops calls the kind's

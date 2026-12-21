@@ -33,7 +33,10 @@ type SessionLimits interface {
 	Effective(context.Context, *api.Session) settings.SessionLimits
 }
 
+type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (attempt int, presented bool, err error)
+
 type Results struct {
+	presentation   WorkerPresentation
 	tasks          TaskReader
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
@@ -50,10 +53,11 @@ type Results struct {
 }
 
 // ResultNotices describes a settled worker round for its coordinator's
-// notice; ok is false for a job that runs no worker round.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, ok bool, err error)
+// notice. The attempt identifies the job claim that produced it.
+type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
 
 type ResultPorts struct {
+	Presentation   WorkerPresentation
 	Tasks          TaskReader
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
@@ -67,7 +71,7 @@ type ResultPorts struct {
 }
 
 func NewResults(ports ResultPorts) *Results {
-	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
+	return &Results{presentation: ports.Presentation, tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
 func (m *Results) SetWorkers(tasks TaskReader)              { m.tasks = tasks }
@@ -191,6 +195,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 	}
 	out := SummaryInput{
 		JobID:           task.ID,
+		Attempt:         task.Attempt,
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,
@@ -240,7 +245,7 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 		risk = strings.TrimSpace(failure.Error())
 	}
 	report := task.Report
-	report.LegStatus = string(api.CompletionLegStatusBlocked)
+	report.LegStatus = workercompletion.LegStatusBlocked
 	if report.Brief == "" {
 		report.Brief = "Worker coverage is incomplete."
 	}

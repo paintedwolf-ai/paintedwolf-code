@@ -16,23 +16,31 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
-// A capture settles through the watcher barrier up to QuietWait, falling back
-// to a QuietGrace timed wait when a root's barrier cannot be proven. Every
-// reader of the source tree that settles on the watcher uses these.
-const (
-	QuietGrace = 150 * time.Millisecond
-	QuietWait  = 750 * time.Millisecond
-)
+// QuietWait bounds the watcher settle barrier before a watched capture.
+// Every reader of the source tree that settles on the watcher uses this.
+const QuietWait = 750 * time.Millisecond
 
 type rootCapture struct {
-	candidate *rootCandidate
-	plan      deltaPlan
+	candidate       *rootCandidate
+	plan            deltaPlan
+	confirmRequired bool
+}
+
+func storeCoverageComplete(s *Store, path string) bool {
+	if s != nil && s.coverageComplete != nil {
+		return s.coverageComplete(path)
+	}
+	return repochange.Coverage(path).Complete
 }
 
 func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (Snapshot, uint64, bool, error) {
 	if !req.Unwatched {
 		for _, root := range req.Roots {
-			repochange.EnsureRoot(ctx, root.Path)
+			if s.ensureRoot != nil {
+				s.ensureRoot(ctx, root.Path)
+			} else {
+				repochange.EnsureRoot(ctx, root.Path)
+			}
 		}
 	}
 	rootRelease, err := s.acquireRootStorage(ctx, req.Roots, true)
@@ -55,37 +63,52 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	for _, root := range req.Roots {
 		rootReq := req
 		var plan deltaPlan
-		// Content verification reads every file; incremental capture settles the watcher first.
-		if req.Verify == VerifyContent {
-			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
-		} else if req.Unwatched {
-			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
+		confirmRequired := false
+		if req.Unwatched {
+			reason := SurveyIncompleteWatcher
+			if req.Verify == VerifyContent {
+				reason = SurveyExplicitVerifyContent
+			}
+			plan = deltaPlan{upTo: s.deltas.sequence(), reason: reason}
 		} else {
-			switch repochange.SettleRootStatus(ctx, root.Path, QuietWait) {
+			settle := s.settleRoot
+			if settle == nil {
+				settle = repochange.SettleRootStatus
+			}
+			switch settle(ctx, root.Path, QuietWait) {
 			case repochange.SettleQuiet, repochange.SettleUnwatched:
-				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
-			case repochange.SettleUnproven:
-				if req.Settle {
-					// No sentinel barrier covers every stream for this root: verify
-					// admitted content directly instead of trusting the watcher.
-					rootReq.Verify = VerifyContent
-					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
+				if req.Verify == VerifyContent {
+					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
 				} else {
-					if !repochange.WaitQuiet(ctx, root.Path, QuietGrace, QuietWait) {
-						unsettledWait = true
-					}
 					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
 				}
+			case repochange.SettleUnproven:
+				// The watcher cannot prove causal filesystem order: do not rely
+				// on a timed quiet wait or incremental deltas. Verify admitted
+				// content directly and require a confirming survey (including
+				// for explicit VerifyContent requests), and never promote a
+				// trusted delta baseline.
+				rootReq.Verify = VerifyContent
+				reason := SurveyIncompleteWatcher
+				if req.Verify == VerifyContent {
+					reason = SurveyExplicitVerifyContent
+				}
+				plan = deltaPlan{upTo: s.deltas.sequence(), reason: reason}
+				confirmRequired = true
 			default:
 				unsettledWait = true
-				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
+				if req.Verify == VerifyContent {
+					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
+				} else {
+					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
+				}
 			}
 		}
 		candidate, err := s.candidate(ctx, rootReq, root, plan)
 		if err != nil {
 			return Snapshot{}, 0, false, err
 		}
-		captures = append(captures, rootCapture{candidate: candidate, plan: plan})
+		captures = append(captures, rootCapture{candidate: candidate, plan: plan, confirmRequired: confirmRequired})
 	}
 
 	stalled := 0
@@ -98,10 +121,14 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 			switch {
 			case c.unstableFiles():
 				moved = true
-			case req.Unwatched || !repochange.Coverage(root.Path).Complete:
-				// Incomplete watcher coverage requires a confirming survey.
+			case req.Unwatched || capture.confirmRequired || !storeCoverageComplete(s, root.Path):
+				// Incomplete watcher coverage or an unproven barrier requires a confirming survey.
 				if c.surveyed && !c.confirmed {
-					reads, err := s.confirm(ctx, req, c)
+					confirmReq := req
+					if capture.confirmRequired {
+						confirmReq.Verify = VerifyContent
+					}
+					reads, err := s.confirm(ctx, confirmReq, c)
 					if err != nil {
 						return Snapshot{}, 0, false, err
 					}
@@ -149,7 +176,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	for _, capture := range captures {
 		c := capture.candidate
 		unstable += len(c.unstable)
-		if len(c.unstable) > 0 || req.Unwatched || !repochange.Coverage(c.root.Path).Complete {
+		if len(c.unstable) > 0 || req.Unwatched || capture.confirmRequired || !storeCoverageComplete(s, c.root.Path) {
 			quality = CaptureObserved
 		}
 	}
@@ -274,7 +301,6 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 	if err := s.resurvey(ctx, req, c, SurveyPhaseConfirm, SurveyIncompleteWatcher); err != nil {
 		return 0, err
 	}
-	c.confirmed = true
 	after, err := c.manifest(ctx, s)
 	if err != nil {
 		return 0, err
@@ -282,12 +308,26 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 	if before.id != after.id {
 		return 1, nil
 	}
+	if req.Verify == VerifyContent {
+		c.confirmed = true
+		return 0, nil
+	}
+	if c.baseline.reads == 0 {
+		c.confirmed = true
+	}
 	return c.baseline.reads, nil
 }
 
 // applyDelta surveys changed subtrees and removes vanished paths.
 func (s *Store) applyDelta(ctx context.Context, req Request, c *rootCandidate, paths []string) error {
-	for _, rel := range collapsePaths(paths) {
+	resolved, reason, err := resolveDeltaPaths(ctx, s, c, paths)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return s.resurvey(ctx, req, c, SurveyPhaseResurvey, reason)
+	}
+	for _, rel := range resolved {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -402,7 +442,7 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 		}
 		for i, capture := range captures {
 			c := capture.candidate
-			exact := quality == CaptureExact && repochange.Coverage(c.root.Path).Complete
+			exact := quality == CaptureExact && !capture.confirmRequired && storeCoverageComplete(s, c.root.Path)
 			if !exact {
 				allExact = false
 			}

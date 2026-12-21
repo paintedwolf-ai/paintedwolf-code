@@ -44,7 +44,7 @@ type Turns interface {
 type WorkerStop interface {
 	CancelWorkersByRunID(context.Context, string, string) error
 	SettleWorkerCancellationsByRunID(context.Context, string, string) error
-	HoldPendingWorkersByRunID(context.Context, string) error
+	HoldPendingWorkersByRunID(context.Context, string, string) error
 	WithdrawPlannedWorkersByRunID(context.Context, string) error
 }
 

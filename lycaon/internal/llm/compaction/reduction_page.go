@@ -25,7 +25,7 @@ func (c *SimpleCompactor) reductionPage(ctx context.Context, info SessionInfo, a
 	var page reductionPage
 	for len(bounded) > 0 {
 		prefix := oldestCompactionPrefix(bounded, min(limit, len(bounded)))
-		sources, _, _ := continuationSegments(prefix, c.cfg.SummaryMessageTokens)
+		sources, _, _ := prepareContinuationSources(prefix)
 		record := continuationFor(info, prefix, priorSummary(info.PriorContinuation), sources, ErrNoLiteProvider)
 		record.Window = c.cfg.ModelContextWindow
 		text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
@@ -33,7 +33,7 @@ func (c *SimpleCompactor) reductionPage(ctx context.Context, info SessionInfo, a
 			return reductionPage{}, err
 		}
 		page = reductionPage{source: prefix, retained: remainingCompactionRows(all, retainedMessageIDs(prefix))}
-		page.replacement = compactionReplacement(prefix, nil, priorSummary(info.PriorContinuation), text)
+		page.replacement = compactionReplacement(prefix, nil, priorSummary(info.PriorContinuation), text, info.SessionAreas)
 		useful, err := c.usefulCompaction(info, prefix, page.replacement, c.cfg.SessionMinSavingsTokens)
 		if err != nil || useful || len(prefix) == len(bounded) {
 			return page, err

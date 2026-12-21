@@ -2,13 +2,17 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,26 +26,27 @@ type WaitSubscriptionsDeps struct {
 	ProcessState              func(sessionID, handle string) (known, running bool)
 	ProcessSubject            func(sessionID, handle string) string
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
-	WorkerCycleIdle           WorkerCycleIdle
 	WorkerName                func(ctx context.Context, jobID string) string
-	CompletionOwed            func(ctx context.Context, sessionID, jobID string) (bool, error)
+	ObserveCompletion         func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error)
 }
 type WaitSubscriptions struct {
 	Policy *HostWakePolicy
 
-	depsMu     sync.RWMutex
-	deps       WaitSubscriptionsDeps
-	waitStore  *awaitstore.Store
-	watchStore *watch.Store
-	clockVal   commandprogram.Clock
+	depsMu       sync.RWMutex
+	deps         WaitSubscriptionsDeps
+	waitStore    *awaitstore.Store
+	watchStore   *watch.Store
+	clockVal     commandprogram.Clock
+	cacheRefresh *cacherefresh.Manager
 	// parkedPrograms holds each session's parked command call.
-	parkedPrograms    sync.Map
-	lostProgramResult func(ctx context.Context, sessionID, programID string) (string, error)
-	Nudges            *Nudges
-	Facts             *SessionFacts
-	Deliveries        *WaitDeliveries
-	Waits             *Waits
-	Cycles            *WorkerCycles
+	parkedPrograms            sync.Map
+	lostProgramResult         func(ctx context.Context, sessionID, programID string) (string, error)
+	recoveredRecheckBaseDelay time.Duration
+	Nudges                    *Nudges
+	Facts                     *SessionFacts
+	Deliveries                *WaitDeliveries
+	Waits                     *Waits
+	Cycles                    *WorkerCycles
 }
 
 func (l *WaitSubscriptions) setDeps(deps WaitSubscriptionsDeps) {
@@ -73,6 +78,22 @@ func (l *WaitSubscriptions) SetClock(c commandprogram.Clock) {
 	l.clockVal = c
 	l.depsMu.Unlock()
 }
+func (l *WaitSubscriptions) SetCacheRefresh(mgr *cacherefresh.Manager) {
+	if l == nil {
+		return
+	}
+	l.depsMu.Lock()
+	l.cacheRefresh = mgr
+	l.depsMu.Unlock()
+}
+func (l *WaitSubscriptions) cacheRefreshManager() *cacherefresh.Manager {
+	if l == nil {
+		return nil
+	}
+	l.depsMu.RLock()
+	defer l.depsMu.RUnlock()
+	return l.cacheRefresh
+}
 func (l *WaitSubscriptions) clock() commandprogram.Clock {
 	if l == nil {
 		return commandprogram.SystemClock()
@@ -96,7 +117,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 ) (handled, preserveSleep bool) {
 	wake, legID, completingJobID, env := pending.wake, pending.legID, pending.completingJobID, pending.env
 	if owed, err := l.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
-		l.Nudges.deferForReadRetry(ctx, sessionID, pending)
+		l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
 		return true, true
 	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
@@ -106,65 +127,96 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	if store == nil {
 		return false, false
 	}
-	lease, active, err := store.ForSession(ctx, sessionID)
-	if err != nil {
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-		return true, false
-	}
-	if !active {
-		return false, false
-	}
-	// The durable subscription exists before its sleep projection is armed.
-	triggers, processHandles := triggersFromConditions(lease.Conditions)
-	condition, matched := waitConditionForWake(triggers, waitMatchInput{
-		Wake: wake, CompletingJobID: completingJobID, Subject: legID,
-		Worker:            l.workerName(ctx, completingJobID, legID),
-		ProcessHandles:    processHandles,
-		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
-		WorkerHandles:     workerHandlesFromConditions(lease.Conditions),
-		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID),
-		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
-		NeedsDecision:     env.HasWorkerDecision(),
-	})
-	condition.Report = processWakeReport(wake, env)
-	if strings.TrimSpace(lease.WorkerJobID) != "" {
-		// Only a subscribed event settles a worker-owned wait.
-		if !matched {
+	for attempt := range maxGenerationCommitAttempts {
+		lease, active, err := store.ForSession(ctx, sessionID)
+		if err != nil {
+			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
+			return true, false
+		}
+		if !active {
+			return false, false
+		}
+		// The durable subscription exists before its sleep projection is armed.
+		triggers, processHandles := triggersFromConditions(lease.Conditions)
+		proj, hasGen, readErr := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
+		condition, matched := waitConditionForWake(triggers, waitMatchInput{
+			Wake: wake, CompletingJobID: completingJobID, Subject: legID,
+			Worker:            l.workerName(ctx, completingJobID, legID),
+			ProcessHandles:    processHandles,
+			RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
+			WorkerHandles:     workerHandlesFromConditions(lease.Conditions),
+			WholeSet:          proj,
+			CycleIdle:         proj.Known && proj.Satisfied,
+			OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
+			NeedsDecision:     env.HasWorkerDecision(),
+		})
+		if report := processWakeReport(wake, env); report != "" {
+			condition.Report = report
+		}
+		if condition.Outcome == "" {
+			condition.Outcome = awaitstore.OutcomeSatisfied
+		}
+		if strings.TrimSpace(lease.WorkerJobID) != "" {
+			// Only a subscribed event settles a worker-owned wait.
+			if !matched {
+				pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
+				return true, false
+			}
+			won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
+			if settleErr != nil || !won {
+				pending.recordLeaseRefusal(settleErr)
+				return true, false
+			}
+			l.settleRefreshLease(lease)
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
+			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
 			return true, false
 		}
-		won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
-		if settleErr != nil || !won {
-			pending.recordLeaseRefusal(settleErr)
+		if !matched {
+			if readErr != nil && shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) {
+				l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
+				return true, true
+			}
+			if _, parksProgram := leaseProgram(lease); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
+				// The wake proceeds; its turn receives the interrupted program's result.
+				return false, false
+			}
+			// An unrelated wake may be non-actionable, deferred or refused. Keep
+			// the original durable deadline and its timer until an actual new
+			// wait replaces it, or an admitted user turn explicitly interrupts.
+			if wake == anchor.WorkerTaskFinished && !env.HasWorkerDecision() && shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) {
+				l.Nudges.deferNudge(ctx, sessionID, pending)
+				return true, true
+			}
+			if isAlwaysWakeInform(pending.inform) || isAlwaysWakeNudge(wake) {
+				return false, true
+			}
+			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
+			return true, true
+		}
+		var won bool
+		if hasGen && conditionDependsOnWorkerGeneration(condition) {
+			won, err = store.SettleLeaseIfGeneration(ctx, lease.ID, "resolved", condition, awaitstore.ParentGenerationGuard{
+				ParentSessionID: sessionID,
+				Expected:        proj.Generation,
+			})
+			if errors.Is(err, awaitstore.ErrGenerationMismatch) {
+				if attempt+1 == maxGenerationCommitAttempts {
+					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+					return true, true
+				}
+				continue
+			}
+		} else {
+			won, err = store.SettleLease(ctx, lease.ID, "resolved", condition)
+		}
+		if err != nil || !won {
+			pending.recordLeaseRefusal(err)
 			return true, false
 		}
-		pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
-		l.Waits.breakSleep(ctx, sessionID, string(wake), true)
-		return true, false
-	}
-	var won bool
-	if matched {
-		won, err = store.SettleLease(ctx, lease.ID, "resolved", condition)
-	} else if _, parksProgram := leaseProgram(lease); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
-		// The wake proceeds; its turn receives the interrupted program's result.
-		return false, false
-	} else {
-		// An unrelated wake may be non-actionable, deferred or refused. Keep
-		// the original durable deadline and its timer until an actual new
-		// wait replaces it, or an admitted user turn explicitly interrupts.
-		if isAlwaysWakeInform(pending.inform) || isAlwaysWakeNudge(wake) {
-			return false, true
-		}
-		pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
-		return true, true
-	}
-	if err != nil || !won {
-		pending.recordLeaseRefusal(err)
-		return true, false
-	}
-	if matched {
+		l.settleRefreshLease(lease)
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
-		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ID, condition, activity)
+		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity, pending)
 		pending.ticket.Routed(lease.ID, &winner.handoff)
 		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
@@ -180,25 +232,44 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	if owed, err := l.completionOwed(ctx, sessionID, jobID); err != nil || !owed {
 		return
 	}
-	lease, active, err := store.ForSession(ctx, sessionID)
-	if err != nil || !active || lease.WorkerJobID != "" {
+	for range maxGenerationCommitAttempts {
+		lease, active, err := store.ForSession(ctx, sessionID)
+		if err != nil || !active || lease.WorkerJobID != "" {
+			return
+		}
+		triggers, _ := triggersFromConditions(lease.Conditions)
+		proj, hasGen, _ := l.Cycles.WholeSetWait(ctx, sessionID, jobID)
+		winner, matched := waitConditionForWake(triggers, waitMatchInput{
+			Wake: anchor.WorkerTaskFinished, CompletingJobID: jobID,
+			Worker:        l.workerName(ctx, jobID, ""),
+			WorkerHandles: workerHandlesFromConditions(lease.Conditions),
+			WholeSet:      proj,
+			CycleIdle:     proj.Known && proj.Satisfied,
+		})
+		if !matched {
+			return
+		}
+		if winner.Outcome == "" {
+			winner.Outcome = awaitstore.OutcomeSatisfied
+		}
+		var won bool
+		if hasGen && conditionDependsOnWorkerGeneration(winner) {
+			won, err = store.SettleLeaseIfGeneration(ctx, lease.ID, "resolved", winner, awaitstore.ParentGenerationGuard{
+				ParentSessionID: sessionID,
+				Expected:        proj.Generation,
+			})
+			if errors.Is(err, awaitstore.ErrGenerationMismatch) {
+				continue
+			}
+		} else {
+			won, err = store.SettleLease(ctx, lease.ID, "resolved", winner)
+		}
+		if err != nil || !won {
+			return
+		}
+		l.resumeResolvedLease(ctx, lease, winner)
 		return
 	}
-	triggers, _ := triggersFromConditions(lease.Conditions)
-	winner, matched := waitConditionForWake(triggers, waitMatchInput{
-		Wake: anchor.WorkerTaskFinished, CompletingJobID: jobID,
-		Worker:    l.workerName(ctx, jobID, ""),
-		CycleIdle: l.Cycles.workerCycleIdle(ctx, sessionID, jobID),
-	})
-	if !matched {
-		return
-	}
-	winner.Outcome = awaitstore.OutcomeSatisfied
-	won, err := store.SettleLease(ctx, lease.ID, "resolved", winner)
-	if err != nil || !won {
-		return
-	}
-	l.resumeResolvedLease(ctx, lease, winner)
 }
 func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, sessionID string, condition awaitstore.Condition) (awaitstore.Condition, bool) {
 	deps := l.loopDeps()
@@ -305,7 +376,11 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 	if !l.Waits.IsSleeping(sessionID) {
 		return true
 	}
+	if isOwedParentWorkerWake(wake, completingJobID) && l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID) {
+		return l.completionAdmittedNow(ctx, sessionID, wake, completingJobID)
+	}
 	triggers := l.Waits.Triggers(sessionID)
+	proj, _, _ := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
 	in := waitMatchInput{
 		Wake:              wake,
 		CompletingJobID:   completingJobID,
@@ -314,7 +389,8 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 		ProcessHandles:    l.Waits.ActiveProcessHandles(sessionID),
 		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WorkerHandles:     l.Waits.activeWorkerHandles(sessionID),
-		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID),
+		WholeSet:          proj,
+		CycleIdle:         proj.Known && proj.Satisfied,
 		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 		NeedsDecision:     env.HasWorkerDecision(),
 		CompletionNotOwed: !l.completionAdmittedNow(ctx, sessionID, wake, completingJobID),
@@ -325,12 +401,14 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 	if !l.Waits.IsSleeping(sessionID) {
 		return false
 	}
+	proj, _, _ := l.Cycles.WholeSetWait(ctx, sessionID, pending.completingJobID)
 	_, matched := waitConditionForWake(l.Waits.Triggers(sessionID), waitMatchInput{
 		Wake: pending.wake, CompletingJobID: pending.completingJobID, Subject: pending.legID,
 		Worker:         l.workerName(ctx, pending.completingJobID, pending.legID),
 		ProcessHandles: l.Waits.ActiveProcessHandles(sessionID), WorkerHandles: l.Waits.activeWorkerHandles(sessionID),
 		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
-		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, pending.completingJobID),
+		WholeSet:          proj,
+		CycleIdle:         proj.Known && proj.Satisfied,
 		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID), NeedsDecision: pending.env.HasWorkerDecision(),
 		CompletionNotOwed: !l.completionAdmittedNow(ctx, sessionID, pending.wake, pending.completingJobID),
 	})
@@ -341,18 +419,64 @@ func (l *WaitSubscriptions) completionAdmittedNow(ctx context.Context, sessionID
 	owed, err := l.checkWorkerCompletion(ctx, sessionID, wake, completingJobID)
 	return err == nil && owed
 }
+func isOwedParentWorkerWake(wake anchor.ID, completingJobID string) bool {
+	if strings.TrimSpace(completingJobID) != "" {
+		return true
+	}
+	switch wake {
+	case anchor.WorkerTaskFinished, anchor.LegFinished, anchor.WorkerRoundNotice, anchor.WorkerPrerequisiteBlocked, anchor.WorkerMessageReceived:
+		return true
+	default:
+		return false
+	}
+}
+
+func holdReasonForKind(kind SleepHoldKind) api.WakeReason {
+	switch kind {
+	case SleepHoldPendingAsk:
+		return api.WakeReasonPendingUserInput
+	case SleepHoldHumanApproval:
+		return api.WakeReasonHumanApprovalAwaiting
+	case SleepHoldHostObligation:
+		return api.WakeReasonHostObligationHeld
+	default:
+		return api.WakeReasonActiveHold
+	}
+}
+
 func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
 	if l.resumePendingWait(ctx, sessionID, pending) {
 		return true
 	}
+	// A stale idle-after-host sleep must yield immediately to an owed parent
+	// worker result so the coordinator reaches an ordinary decision without
+	// user input. Genuine asks, approvals, host obligations, and active durable
+	// leases never classify as stale idle-after-host.
+	if isOwedParentWorkerWake(wake, completingJobID) && l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID) {
+		if l.completionAdmittedNow(ctx, sessionID, wake, completingJobID) {
+			l.Waits.breakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
+			return false
+		}
+	}
 	triggers := l.Waits.Triggers(sessionID)
 	if !l.waitWakeAccepted(ctx, sessionID, wake, inform, legID, completingJobID, env) {
-		if shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) && !l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID) {
-			l.Nudges.deferNudge(ctx, sessionID, pending)
-		} else {
-			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", "")
+		if shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) {
+			proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
+			if readErr != nil || !proj.Known {
+				l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
+				return true
+			}
+			if !proj.Satisfied {
+				l.Nudges.deferNudge(ctx, sessionID, pending)
+				return true
+			}
 		}
+		if holdKind := l.Waits.activeGenuineHoldKind(ctx, sessionID); holdKind != SleepHoldNone && isOwedParentWorkerWake(wake, completingJobID) {
+			l.Nudges.holdWakeUntilRelease(ctx, sessionID, pending, holdReasonForKind(holdKind))
+			return true
+		}
+		pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", "")
 		return true
 	}
 	if l.Waits.IsSleeping(sessionID) || alwaysBreaksSleep(wake, completingJobID) {
@@ -367,7 +491,12 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 	return false
 }
 func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
+	l.Deliveries.deliveryMu.Lock()
 	winner, ready := l.Deliveries.waitWinner(sessionID)
+	if ready && winner.claims != nil {
+		pending.addClaim(winner.claims)
+	}
+	l.Deliveries.deliveryMu.Unlock()
 	if !ready {
 		return false
 	}
@@ -377,22 +506,20 @@ func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID str
 	return true
 }
 func (l *WaitSubscriptions) CloseCompletedWorkflowWait(ctx context.Context, sessionID string) (bool, error) {
-	deps := l.loopDeps()
-	if deps.WorkerCycleIdle != nil {
-		if deps.GetSession == nil {
-			return false, fmt.Errorf("session lookup not configured")
-		}
-		sess, err := deps.GetSession(ctx, sessionID)
-		if err != nil {
-			return false, err
-		}
-		if sess == nil {
-			return false, fmt.Errorf("session %q not found", sessionID)
-		}
-		idle, err := deps.WorkerCycleIdle(ctx, sess, "")
-		if err != nil || !idle {
-			return false, err
-		}
+	deps := l.Cycles.loopDeps()
+	if deps.GetSession == nil {
+		return false, fmt.Errorf("session lookup not configured")
+	}
+	sess, err := deps.GetSession(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if sess == nil {
+		return false, fmt.Errorf("session %q not found", sessionID)
+	}
+	proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, "")
+	if err != nil || !proj.Known || !proj.Satisfied {
+		return false, err
 	}
 	if l.Facts.sessionHasPendingUserInput(ctx, sessionID) {
 		return false, nil

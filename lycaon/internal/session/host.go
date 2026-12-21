@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -188,7 +189,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		}
 		turnCuration.SetModelSources(policy, providers)
 	}
-	m.Coordinator.PolicyIndex = policyindex.New(store.Sessions, m.Workspace)
+	m.Coordinator.PolicyIndex = policyindex.New(store.Sessions, m.Workspace, governance.ListIndex)
 	m.SourceBriefs = sourcebrief.New(store.Transcript, store.Turns, store.Evidence, m.Workspace)
 	m.ViewContexts = viewcontext.New(store.Transcript)
 	m.Limits = sessionlimits.New(cfg, m.Workspace)
@@ -224,7 +225,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		}
 		m.Limits.SetModelSources(policy, windows)
 	}
-	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Rewind, m.Workspace)
+	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Checkpoints, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
 	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
 		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
@@ -244,7 +245,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	workerDigests := workeroutcomes.NewDigests()
 	workerCancellations := workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Sessions: store.Sessions, Execution: turnExecution, Stops: m.Stops, Graceful: workerCancel, Cards: workerCards})
 	workerDelivery := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Sessions: store.Sessions, Profiles: m.Profiles, Facts: m.ToolPolicy, Feedback: m.Coordinator.Feedback})
-	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests, Closure: m.Coordinator.ProgressClosure})
+	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Presentation: store.WorkerPresentation, Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests, Closure: m.Coordinator.ProgressClosure})
 	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Digests: workerDigests, InspectChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
 		return InspectOverlayChanges(ctx, task, roots, "")
 	}, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
@@ -266,9 +267,9 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnSettlement.Clocks = turnClocks
 	m.Coordinator.Nudges = turnnudges.New(m.Coordinator.Loading.Ledger, turnSpend)
 	turnInstructions := instructions.New(store.Sessions, store.Transcript, turnTranscript, captures, m.Coordinator.Guidance.DeliverPending)
-	turnInstructions.SetWaitEnds(func(sessionID string) []string {
+	turnInstructions.SetWaitEnds(func(ctx context.Context, sessionID string) []string {
 		var texts []string
-		for _, ended := range m.Coordinator.Runtime.CoordinatorLoop().Deliveries.TakeEndedWaits(sessionID) {
+		for _, ended := range m.Coordinator.Runtime.CoordinatorLoop().Deliveries.TakeEndedWaits(ctx, sessionID) {
 			texts = append(texts, loopwake.WaitEndedText(ended))
 		}
 		return texts
@@ -285,6 +286,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Profiles.SetPostureObserver(m.ProjectControl.ObserveSessionPosture)
 	m.Profiles.SetExternalObserver(m.ProjectControl.ObserveSessionCommandExternal)
 	m.Coordinator.Guards = turnguards.New(store.Sessions, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)
+	turnSettlement.BindReportDelivery(store.Sessions, m.Coordinator.Guards)
 	m.Coordinator.Guards.PythonSource = m.Workers.Workspaces.PythonSource
 	m.Coordinator.Loading.SetPolicy(m.Coordinator.Guards.Policy)
 	m.Resources.State.Settlement = turnSettlement
@@ -316,6 +318,9 @@ func (m *Host) BeginEngineShutdown() {
 	m.Runner.Settlement.BeginShutdown()
 	m.Coordinator.Runtime.StopSleepTimers()
 	m.Catalog.Stop()
+	if m.Coordinator.PolicyIndex != nil {
+		m.Coordinator.PolicyIndex.Stop()
+	}
 	if m.Workers != nil && m.Workers.Workspaces != nil {
 		m.Workers.Workspaces.Close()
 	}
@@ -342,5 +347,8 @@ func (m *Host) WaitForEngineShutdown(ctx context.Context) error {
 		errs = append(errs, m.Runner.History.Runner.WaitContext(ctx))
 	}
 	errs = append(errs, m.Catalog.Wait(ctx))
+	if m.Coordinator.PolicyIndex != nil {
+		errs = append(errs, m.Coordinator.PolicyIndex.Wait(ctx))
+	}
 	return errors.Join(errs...)
 }

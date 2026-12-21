@@ -34,7 +34,6 @@ type Service struct {
 	policy   ModelPolicySource
 	windows  llm.ContextLengthLookup
 	fallback ConfigSource
-	runSpend func(ctx context.Context, sessionID string) (float64, bool)
 }
 
 func New(defaults settings.SessionLimits, roots Roots) *Service {
@@ -80,11 +79,6 @@ func (m *Service) SetFallback(config ConfigSource) {
 	defer m.mu.Unlock()
 	m.fallback = config
 }
-func (m *Service) SetRunSpendLookup(fn func(ctx context.Context, sessionID string) (float64, bool)) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.runSpend = fn
-}
 func (m *Service) SetMaxIterations(n int) {
 	if n > 0 {
 		m.mu.Lock()
@@ -95,7 +89,7 @@ func (m *Service) SetMaxIterations(n int) {
 
 func (m *Service) Effective(ctx context.Context, sess *api.Session) settings.SessionLimits {
 	m.mu.RLock()
-	lim, provider, roots, runSpend := m.defaults, m.provider, m.roots, m.runSpend
+	lim, provider, roots := m.defaults, m.provider, m.roots
 	m.mu.RUnlock()
 	projectDir := ""
 	var rootPaths []string
@@ -106,16 +100,8 @@ func (m *Service) Effective(ctx context.Context, sess *api.Session) settings.Ses
 	if provider != nil && sess != nil {
 		lim = provider.SessionLimits(projectDir)
 	}
-	_, derived := m.ResolveRoots(rootPaths)
+	_, derived := m.resolveForSession(rootPaths, sess)
 	eff := settings.ApplyDerivedSessionLimits(lim, derived)
-	if runSpend != nil && sess != nil && sess.ID != "" {
-		if runCeiling, ok := runSpend(ctx, sess.ID); ok && runCeiling > 0 {
-			if !eff.SpendCeilingEnabled || eff.SessionSpendCeilingUSD <= 0 || runCeiling < eff.SessionSpendCeilingUSD {
-				eff.SpendCeilingEnabled = true
-				eff.SessionSpendCeilingUSD = runCeiling
-			}
-		}
-	}
 	return eff
 }
 
@@ -124,21 +110,7 @@ func (m *Service) Compaction(ctx context.Context, sess *api.Session) compaction.
 	if m.roots != nil {
 		paths = m.roots.SettingsRoots(ctx, sess)
 	}
-	cfg, _, configured := m.resolveRoots(paths)
-	if sess == nil || sess.Model == "" {
-		return cfg
-	}
-	m.mu.RLock()
-	lookup := m.windows
-	m.mu.RUnlock()
-	// The session's window derives each limit configuration leaves unset, not
-	// the window of the project's coordinator model.
-	base := cfg
-	base.MaxWorkerSummaryChars = configured.MaxWorkerSummaryChars
-	policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: sess.ProviderID, Model: sess.Model}}
-	if resolved, _, err := llm.ApplyLiveBudget(base, policy, lookup, modelinfo.DefaultModelContextWindows()); err == nil {
-		return resolved
-	}
+	cfg, _ := m.resolveForSession(paths, sess)
 	return cfg
 }
 
@@ -148,13 +120,23 @@ func (m *Service) WorkerSummaryMaxChars(ctx context.Context, parent *api.Session
 	return m.Compaction(ctx, parent).MaxWorkerSummaryChars
 }
 
-func (m *Service) ResolveRoots(projectDirs []string) (compaction.CompactionConfig, llm.SessionLimitFields) {
-	cfg, derived, _ := m.resolveRoots(projectDirs)
+func (m *Service) resolveForSession(projectDirs []string, sess *api.Session) (compaction.CompactionConfig, llm.SessionLimitFields) {
+	cfg, derived := m.ResolveRoots(projectDirs)
+	if sess == nil || sess.Model == "" {
+		return cfg, derived
+	}
+	m.mu.RLock()
+	lookup, fallbackConfig := m.windows, m.fallback
+	m.mu.RUnlock()
+	base := baseConfig(fallbackConfig)
+	policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: sess.ProviderID, Model: sess.Model}}
+	if resolved, resolvedDerived, err := llm.ApplyLiveBudget(base, policy, lookup, modelinfo.DefaultModelContextWindows()); err == nil {
+		return resolved, resolvedDerived
+	}
 	return cfg, derived
 }
 
-// resolveRoots also returns the configuration the budget was derived from.
-func (m *Service) resolveRoots(projectDirs []string) (compaction.CompactionConfig, llm.SessionLimitFields, compaction.CompactionConfig) {
+func (m *Service) ResolveRoots(projectDirs []string) (compaction.CompactionConfig, llm.SessionLimitFields) {
 	var policySource ModelPolicySource
 	var lookup llm.ContextLengthLookup
 	var fallbackConfig ConfigSource
@@ -163,30 +145,36 @@ func (m *Service) resolveRoots(projectDirs []string) (compaction.CompactionConfi
 		policySource, lookup, fallbackConfig = m.policy, m.windows, m.fallback
 		m.mu.RUnlock()
 	}
+	base := baseConfig(fallbackConfig)
 	if policySource == nil {
-		return fallbackBudget(fallbackConfig)
+		return fallbackBudget(base)
 	}
 	policy, err := policySource.GetForProjectRoots(projectDirs)
 	if err != nil {
-		return fallbackBudget(fallbackConfig)
+		return fallbackBudget(base)
 	}
-	configured := compaction.DefaultCompactionConfig()
-	cfg, derived, err := llm.ApplyLiveBudget(configured, policy, lookup, modelinfo.DefaultModelContextWindows())
+	cfg, derived, err := llm.ApplyLiveBudget(base, policy, lookup, modelinfo.DefaultModelContextWindows())
 	if err != nil {
-		return fallbackBudget(fallbackConfig)
+		return fallbackBudget(base)
 	}
-	return cfg, derived, configured
+	return cfg, derived
 }
 
-func fallbackBudget(source ConfigSource) (compaction.CompactionConfig, llm.SessionLimitFields, compaction.CompactionConfig) {
-	configured := compaction.DefaultCompactionConfig()
+func baseConfig(source ConfigSource) compaction.CompactionConfig {
 	if source != nil {
-		configured = source.Config()
+		return source.Config()
 	}
-	cfg := configured
-	derived := llm.CappedSessionLimits(configured)
-	if cfg.MaxWorkerSummaryChars <= 0 {
-		cfg.MaxWorkerSummaryChars = derived.MaxWorkerSummaryChars
+	return compaction.DefaultCompactionConfig()
+}
+
+// fallbackBudget applies the live budget with no model policy, which sizes
+// from the fallback true window. A base the derivation refuses falls back to
+// the bundled defaults, which are validated when loaded.
+func fallbackBudget(base compaction.CompactionConfig) (compaction.CompactionConfig, llm.SessionLimitFields) {
+	windows := modelinfo.DefaultModelContextWindows()
+	if cfg, derived, err := llm.ApplyLiveBudget(base, llm.ModelPolicy{}, nil, windows); err == nil {
+		return cfg, derived
 	}
-	return cfg, derived, configured
+	cfg, derived, _ := llm.ApplyLiveBudget(compaction.DefaultCompactionConfig(), llm.ModelPolicy{}, nil, windows)
+	return cfg, derived
 }

@@ -42,11 +42,13 @@ type continuationEnrichment struct {
 	runner      *Runner
 	model       func(context.Context, *api.Session) (string, string)
 	attempts    *scopedstore.LRU[synthesisSource]
+	pending     *pendingEnrichment
+	cutoffs     *cutoffTracker
 }
 
-func (m *Service) enrichment() continuationEnrichment {
+func (m *Service) continuationEnricher() continuationEnrichment {
 	return continuationEnrichment{sessions: m.sessionStore, compactions: m.compactionStore, gate: m.Gate,
-		runner: m.Runner, model: m.Model, attempts: &m.synthesisAttempts}
+		runner: m.Runner, model: m.Model, attempts: &m.synthesisAttempts, pending: &m.enrichment, cutoffs: &m.cutoffs}
 }
 
 // schedule starts optional enrichment for the published baseline.
@@ -87,6 +89,11 @@ func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, s
 	calls := 0
 	var err error
 	defer func() { logSynthesisOutcome(ctx, info.ID, snapshot.Generation, source, calls, err) }()
+	chunkRevision, revErr := e.pending.nextRevision(ctx, e.compactions, info.ID)
+	if revErr != nil {
+		err = revErr
+		return
+	}
 	beforeCall := func(callCtx context.Context) error {
 		if err := e.checkSnapshot(callCtx, info, snapshot); err != nil {
 			return err
@@ -110,7 +117,7 @@ func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, s
 			if !e.gate.MayDrain(token) {
 				return synthesisStale
 			}
-			return e.publish(publishCtx, info, snapshot, enriched)
+			return e.publishWithRevision(publishCtx, info, snapshot, enriched, chunkRevision)
 		})
 	})
 }
@@ -152,7 +159,11 @@ func (e continuationEnrichment) checkSnapshot(ctx context.Context, info compacti
 	return err
 }
 
-func (e continuationEnrichment) publish(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
+func (m *Service) publishSynthesisWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
+	return m.continuationEnricher().publishWithRevision(ctx, info, snapshot, enriched, chunkRevision)
+}
+
+func (e continuationEnrichment) publishWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
 	if err := e.checkSnapshot(ctx, info, snapshot); err != nil {
 		return err
 	}
@@ -172,7 +183,7 @@ func (e continuationEnrichment) publish(ctx context.Context, info compaction.Ses
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
 		return err
 	}
-	return e.compactions.PutCompactionView(ctx, info.ID, *view)
+	return e.pending.stage(ctx, e.compactions, !e.cutoffs.hasSession(info.ID), info, snapshot, view, chunkRevision)
 }
 
 // fitSynthesisProjection builds the replacement on a detached view.

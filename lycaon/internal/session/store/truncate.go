@@ -30,6 +30,17 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	if err := qtx.DeleteCompactionView(ctx, sessionID); err != nil {
 		return 0, nil, nil, err
 	}
+	pendingRows, err := qtx.ListSessionPendingCompactionSpillRefs(ctx, sessionID)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	spillRefs = append(spillRefs, spillRefsFromPendingCompactionRows(pendingRows)...)
+	if err := qtx.DeletePendingCompactionSpillRefs(ctx, sessionID); err != nil {
+		return 0, nil, nil, err
+	}
+	if err := qtx.DeletePendingCompactionEnrichment(ctx, sessionID); err != nil {
+		return 0, nil, nil, err
+	}
 	if err := qtx.DeleteEvidenceIndexFromMessageOrd(ctx, db.DeleteEvidenceIndexFromMessageOrdParams{
 		SessionID: sql.NullString{String: sessionID, Valid: true}, SessionID_2: sessionID, Ord: anchorOrd,
 	}); err != nil {

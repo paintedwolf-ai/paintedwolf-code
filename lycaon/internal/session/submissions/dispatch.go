@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,6 +49,12 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string
 }
 
 func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID string, winner awaitstore.Condition, onAdmitted func() error) (*promptresult.Result, error) {
+	ctx, release := m.LockDispatch(ctx, id)
+	defer release()
+	winner, err := m.WatchStore.PresentWait(ctx, id, jobID, winner)
+	if err != nil {
+		return nil, err
+	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		TurnKind:     turnkind.HostSignal,
 		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner),
@@ -65,6 +72,23 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 	if !delivery.Pending() {
 		return nil, nil
 	}
+	if delivery.Condition.Outcome == string(workeroutcomes.WaitInterruptUnknown) {
+		if delivery.Admitted != nil {
+			if err := delivery.Admitted(); err != nil {
+				return nil, err
+			}
+		}
+		return nil, &workeroutcomes.ReadUnknownError{
+			Kind:      workeroutcomes.ReadUnknownReadFailed,
+			SessionID: strings.TrimSpace(id),
+			Detail:    delivery.Condition.Report,
+		}
+	}
+	winner, err := m.WatchStore.PresentWait(ctx, id, "", delivery.Condition)
+	if err != nil {
+		return nil, err
+	}
+	delivery.Condition = winner
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		TurnKind:     turnkind.HostSignal,
 		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition),
@@ -72,8 +96,8 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 	}, m.waitObservation(ctx, id, strings.TrimSpace(delivery.LeaseID), delivery.Condition, delivery.Admitted))
 }
 
-func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition, acknowledge func() error) func() error {
-	return func() error {
+func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition, acknowledge func() error) *store.SubmissionAdmission {
+	return &store.SubmissionAdmission{AfterCommit: func() error {
 		if acknowledge != nil {
 			if err := acknowledge(); err != nil {
 				return err
@@ -93,7 +117,7 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 		})
 		loopwake.ObserveProcessWait(sessionID, winner, m.observeProcess)
 		return nil
-	}
+	}}
 }
 
 func (m *Service) LoopWake(ctx context.Context, id string) (*promptresult.Result, error) {
@@ -113,7 +137,10 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 		return false, false
 	}
 	sess, err := m.sessionStore.Get(ctx, id)
-	if err != nil || sess == nil || sess.IsWorkerChild() {
+	if err != nil {
+		return false, !errors.Is(err, store.ErrSessionNotFound)
+	}
+	if sess == nil || sess.ArchivedAt != nil || sess.IsWorkerChild() {
 		return false, false
 	}
 	if sess.Status != api.SessionStatusIdle {
@@ -140,10 +167,15 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 }
 
 // AmbientWatchWake admits and executes an ambient watch turn behind a stable batch receipt.
-func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text string, onAdmitted func() error) (*promptresult.Result, error) {
-	ctx = Detached(ctx)
-	ctx, release := m.LockDispatch(ctx, id)
-	defer release()
+func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text string, admission *store.SubmissionAdmission) (*promptresult.Result, error) {
+	if !DispatchHeld(ctx, id) {
+		lock := m.dispatch.Acquire(id)
+		if err := lock.LockContext(ctx); err != nil {
+			return nil, err
+		}
+		defer lock.Unlock()
+		ctx = context.WithValue(ctx, promptSubmissionDispatchContextKey{}, id)
+	}
 	if eligible, _ := m.AmbientWakeEligible(ctx, id); !eligible {
 		return nil, nil
 	}
@@ -152,7 +184,7 @@ func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text s
 		SubmissionID: strings.TrimSpace(submissionID),
 		Text:         strings.TrimSpace(text),
 		HostSignal:   &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
-	}, onAdmitted)
+	}, admission)
 }
 
 func (m *Service) Input(ctx context.Context, id string, in promptinput.Input) (*promptresult.Result, error) {

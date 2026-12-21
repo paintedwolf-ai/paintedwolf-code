@@ -1,6 +1,10 @@
 package workercompletion
 
-import "github.com/lycaon/lycaon/pkg/api"
+import (
+	"slices"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // A leg status is the worker's own verdict on its assignment, distinct from
 // api.LegStatus, the host's record of the leg's execution. The set is closed;
@@ -27,4 +31,10 @@ var legStatuses = func() []string {
 // LegStatuses returns the closed set as a copy, so no caller reorders it.
 func LegStatuses() []string {
 	return append([]string(nil), legStatuses...)
+}
+
+// IsLegStatus reports whether status is a member of the closed set: the worker
+// delivered its own verdict.
+func IsLegStatus(status string) bool {
+	return slices.Contains(legStatuses, status)
 }

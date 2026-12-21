@@ -494,8 +494,8 @@ func TestNudgeCoordinatorScanDoneWakesOnlyTheSessionThatRequestedTheScan(t *test
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	deadline := time.Now().UTC().Add(10 * time.Minute)
 	scanTriggers := []loopwake.WaitTrigger{loopwake.WaitTriggerTimer, loopwake.WaitTriggerScanDone}
-	loop.Waits.EnterSleep(context.Background(), requester.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost)
-	loop.Waits.EnterSleep(context.Background(), sameProject.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), requester.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
+	loop.Waits.EnterSleep(context.Background(), sameProject.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 
 	mgr.Coordinator.Scans.Finished(context.Background(), api.CodeScan{
 		ID:            "scan-1",
@@ -592,7 +592,7 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 			}
 		}
 		admitted := false
-		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{TurnKind: turnkind.HostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}, func() error { admitted = true; return nil })
+		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{TurnKind: turnkind.HostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}, &store.SubmissionAdmission{AfterCommit: func() error { admitted = true; return nil }})
 		testutil.FailErr(t, "held automatic turn", err)
 		if admitted || failures != attempt {
 			t.Fatalf("automatic retry: admitted=%v failures=%d", admitted, failures)

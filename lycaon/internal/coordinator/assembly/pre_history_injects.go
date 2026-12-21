@@ -186,7 +186,7 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 		}
 		if block, ok := e.turnStateInject(ctx, sess, frame, history, turn); ok {
 			tail = append(tail, api.Message{
-				Role: api.MessageRoleSystem, Content: block,
+				ID: hostmarker.TurnStateBlockID, Role: api.MessageRoleSystem, Content: block,
 				Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
 			})
 		}

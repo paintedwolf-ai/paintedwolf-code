@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Register validates and stores a watch subscription, or replays an existing invocation receipt.
@@ -20,67 +21,87 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	if !s.Configured() {
 		return RegisterReceipt{}, fmt.Errorf("watch store is not configured")
 	}
+	if err := bindAgentSources(&req); err != nil {
+		return RegisterReceipt{}, err
+	}
+	return s.registerBound(ctx, req)
+}
+
+func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (RegisterReceipt, error) {
 	now := s.clock.Now()
 	normalized, err := normalizeRegisterRequest(req, now)
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
+	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
+		return RegisterReceipt{}, err
+	}
 	if isTreeStopping(s, normalized.Owner.SessionID) {
 		return RegisterReceipt{}, ErrSessionStopped
 	}
-	initialMatches, err := collectInitialProcessMatches(ctx, s, normalized)
+	baseMatches, err := collectInitialProcessMatches(ctx, s, normalized)
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
-	if normalized.Repeat || len(initialMatches) == 0 {
+	if normalized.Repeat || len(baseMatches) == 0 {
 		outMatches, oErr := collectInitialProcessOutputMatches(ctx, s, &normalized)
 		if oErr != nil {
 			return RegisterReceipt{}, oErr
 		}
-		initialMatches = append(initialMatches, outMatches...)
-	}
-	if normalized.Repeat || len(initialMatches) == 0 {
-		coordMatches, coordCursors, cErr := collectInitialCoordinatorMatches(ctx, s, normalized)
-		if cErr != nil {
-			return RegisterReceipt{}, cErr
-		}
-		for k, v := range coordCursors {
-			normalized.Cursors[k] = v
-		}
-		initialMatches = append(initialMatches, coordMatches...)
+		baseMatches = append(baseMatches, outMatches...)
 	}
 	initialManifests, gapMatch, sourceLostOnInit, bErr := initFileAndGitBaselines(ctx, s, &normalized)
 	if bErr != nil {
 		return RegisterReceipt{}, bErr
 	}
-	if gapMatch != nil {
-		initialMatches = append(initialMatches, *gapMatch)
-	}
-	if !normalized.Repeat && len(initialMatches) > 1 {
-		initialMatches = initialMatches[:1]
+	baseCursors := make(map[string]string, len(normalized.Cursors))
+	for k, v := range normalized.Cursors {
+		baseCursors[k] = v
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return RegisterReceipt{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
+	var (
+		receipt        RegisterReceipt
+		reg            Registration
+		replayed       bool
+		initialMatches []MatchInput
+	)
+	for attempt := range maxWatchGenerationAttempts {
+		normalized.Cursors = make(map[string]string, len(baseCursors))
+		for k, v := range baseCursors {
+			normalized.Cursors[k] = v
+		}
+		initialMatches = append([]MatchInput(nil), baseMatches...)
+		var coordGuard *awaitstore.ParentGenerationGuard
+		if normalized.Repeat || len(initialMatches) == 0 {
+			coordMatches, coordCursors, guard, cErr := collectInitialCoordinatorMatches(ctx, s, normalized)
+			if cErr != nil {
+				return RegisterReceipt{}, cErr
+			}
+			coordGuard = guard
+			for k, v := range coordCursors {
+				normalized.Cursors[k] = v
+			}
+			initialMatches = append(initialMatches, coordMatches...)
+		}
+		if gapMatch != nil {
+			initialMatches = append(initialMatches, *gapMatch)
+		}
+		if !normalized.Repeat && len(initialMatches) > 1 {
+			initialMatches = initialMatches[:1]
+		}
 
-	if stopped, err := isStoppedTx(ctx, tx, normalized.Owner.SessionID); err != nil {
-		return RegisterReceipt{}, err
-	} else if stopped {
-		return RegisterReceipt{}, ErrSessionStopped
-	}
-
-	receipt, reg, replayed, err := registerWatchTx(ctx, tx, normalized, now, initialMatches)
-	if err != nil {
-		return RegisterReceipt{}, err
-	}
-	if !replayed {
-		publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision)
-	}
-	if err := tx.Commit(); err != nil {
-		return RegisterReceipt{}, err
+		var commitErr error
+		receipt, reg, replayed, commitErr = commitRegisteredWatchTx(ctx, s, normalized, now, initialMatches, coordGuard)
+		if errors.Is(commitErr, awaitstore.ErrGenerationMismatch) {
+			if attempt+1 == maxWatchGenerationAttempts {
+				return RegisterReceipt{}, commitErr
+			}
+			continue
+		}
+		if commitErr != nil {
+			return RegisterReceipt{}, commitErr
+		}
+		break
 	}
 	if !replayed {
 		NotifyEvents(s)
@@ -98,6 +119,16 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	}
 	if !replayed && len(initialMatches) > 0 {
 		receipt = reconcileInitialProcessClaims(s, ctx, reg, receipt, initialMatches)
+		if receipt.PendingMatches > 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
+			s.OfferAmbientWake(reg.Owner.SessionID)
+		}
+	}
+	if !replayed && !sourceLostOnInit && (reg.Lifecycle.State == StateLive || len(extractDecisionStatusMap(reg.Cursors)) > 0) && hasReplaySource(reg.Conditions) {
+		replayAfterSubscription(ctx, s, reg)
+		receipt, err = readRegistrationReceipt(ctx, s, reg.WatchID)
+		if err != nil {
+			return RegisterReceipt{}, err
+		}
 	}
 	if receipt.StandingDraft {
 		overlaps := s.Standing().Overlapping(ctx, normalized.Owner.ProjectID, normalized.Conditions)
@@ -133,7 +164,7 @@ func reconcileInitialProcessClaims(s *Store, ctx context.Context, reg Registrati
 				slog.WarnContext(ctx, "mark initial watch match delivered", "watch_id", reg.WatchID, "err", err)
 			}
 			if _, err := s.db.ExecContext(ctx, `UPDATE watch_registrations
-				SET slot_released = CASE WHEN state = 'terminal' THEN 1 ELSE slot_released END
+				SET slot_released = CASE WHEN state = 'terminal' AND NOT EXISTS(SELECT 1 FROM watch_matches WHERE watch_id=watch_registrations.watch_id AND reservation_state IN ('pending','reserved')) THEN 1 ELSE slot_released END
 				WHERE watch_id = ?`, reg.WatchID); err != nil {
 				slog.WarnContext(ctx, "release terminal initial watch slot", "watch_id", reg.WatchID, "err", err)
 			}
@@ -152,6 +183,9 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	}
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
 	req.DerivedCommandHandle = strings.TrimSpace(req.DerivedCommandHandle)
+	if req.Owner.Kind == OwnerPerson || req.Owner.OwnerPersonID != "" {
+		return RegisterRequest{}, invalidField("owner", "agent watches require a session or job")
+	}
 	if req.Owner.SessionID == "" || req.Owner.ProjectID == "" {
 		return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner", Message: "session and project are required"}
 	}
@@ -170,8 +204,8 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 		}
 		req.Delivery = DeliveryCollect
 	}
-	if len(req.Conditions) == 0 || len(req.Conditions) > MaxAlternatives {
-		return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "conditions", Message: "conditions must contain 1 to 8 items"}
+	if len(req.Conditions) < api.AgentWatchConditionsMinItems || len(req.Conditions) > api.AgentWatchConditionsMaxItems {
+		return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "conditions", Message: fmt.Sprintf("conditions must contain %d to %d items", api.AgentWatchConditionsMinItems, api.AgentWatchConditionsMaxItems)}
 	}
 	allTerminal := true
 	hasTimer := false
@@ -318,7 +352,7 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	if err != nil {
 		return RegisterReceipt{}, Registration{}, false, err
 	}
-	handle := fmt.Sprintf("watch-%d", seq)
+	handle := watchHandle(seq)
 	watchID := uuid.NewString()
 	condBytes, err := json.Marshal(req.Conditions)
 	if err != nil {
@@ -361,8 +395,31 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	}
 
 	for _, match := range initial {
-		if _, _, err := insertMatchTx(ctx, tx, watchID, match, nil, now); err != nil {
+		alreadyAdmitted := false
+		existingReceipt := ""
+		if match.ClaimPresentation {
+			decision, err := claimPresentationTx(ctx, tx, now, req.Owner, match.OccurrenceID, ClaimWatchEvidence, false, "")
+			if err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
+			if decision.AlreadyAdmitted {
+				alreadyAdmitted = true
+				existingReceipt = decision.ExistingReceiptID
+				match.RetainedRef = existingReceipt
+			} else if !decision.Granted {
+				continue
+			}
+		}
+		recorded, inserted, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
+		if err != nil {
 			return RegisterReceipt{}, Registration{}, false, err
+		}
+		if inserted && alreadyAdmitted {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
+				existingReceipt, recorded.MatchID); err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
 		}
 	}
 	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)
@@ -382,16 +439,13 @@ func buildRegisterReceipt(reg Registration, pending int) RegisterReceipt {
 		state = "matched"
 	}
 	out := RegisterReceipt{
-		WatchID:     reg.WatchID,
-		Handle:      reg.Handle,
-		State:       state,
-		Delivery:    reg.Lifecycle.Delivery,
-		Destination: reg.Owner.Destination(),
-		ExpiresAt:   reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
-		WaitCondition: awaitstore.Condition{
-			Kind:    ConditionWatchMatch,
-			Handles: []string{reg.Handle},
-		},
+		WatchID:        reg.WatchID,
+		Handle:         reg.Handle,
+		State:          state,
+		Delivery:       reg.Lifecycle.Delivery,
+		Destination:    reg.Owner.Destination(),
+		ExpiresAt:      reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
+		WaitCondition:  watchMatchCondition(reg.Handle),
 		PendingMatches: pending,
 		Hint:           "When you need this result, pass this condition to wait.",
 	}
@@ -460,6 +514,16 @@ func enforceExplicitCapacityTx(ctx context.Context, tx *sql.Tx, owner Owner) err
 		}
 	}
 	return nil
+}
+
+// watchHandle is the session-scoped handle of the watch allocated seq.
+func watchHandle(seq int) string {
+	return fmt.Sprintf("watch-%d", seq)
+}
+
+// watchMatchCondition is the wait condition a registration receipt offers.
+func watchMatchCondition(handle string) awaitstore.Condition {
+	return awaitstore.Condition{Kind: ConditionWatchMatch, Handles: []string{handle}}
 }
 
 func allocateWatchSeqTx(ctx context.Context, tx *sql.Tx, sessionID string) (int, error) {

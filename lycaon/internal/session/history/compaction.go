@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -81,7 +82,8 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	bounds := canonicalTailBounds(cfg)
 	budgetEst := m.BudgetTokens(ctx, sess, compaction.EstimateMessagesTokens(working))
 	rowPressure := hasMore || len(working) > bounds.maxRows
-	needed := compaction.ShouldCompactSession(budgetEst, cfg.ModelContextWindow, cfg) || rowPressure
+	overBudget := compaction.ShouldCompactSession(budgetEst, cfg.ModelContextWindow, cfg)
+	needed := overBudget || rowPressure
 	var compactErr error
 	if needed {
 		maxTokens := cfg.TargetTokens
@@ -140,13 +142,15 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 	if err != nil || !current {
 		return
 	}
-	m.enrichment().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, *view)
+	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, *view)
 }
 
 func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {
 	var base []api.Message
 	var coveredThroughOrd, sourceSeq int64
 	var coveredThroughID string
+	var viewCheckOrd, viewCheckSeq int64
+	var viewCheckID string
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil {
 		return nil, 0, "", 0, false, err
@@ -157,10 +161,29 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 			return nil, 0, "", 0, false, currentErr
 		}
 		if current {
-			base = append(base, view.Messages...)
-			coveredThroughOrd = view.CoveredThroughOrd
-			coveredThroughID = view.CoveredThroughID
-			sourceSeq = view.SourceSeq
+			effective := viewEffectiveCoveredThrough(view, nil)
+			if effective > 0 && effective < view.CoveredThroughOrd {
+				for _, msg := range view.Messages {
+					if msg.Ord <= 0 || msg.Ord <= effective {
+						base = append(base, msg)
+						if msg.Seq > sourceSeq {
+							sourceSeq = msg.Seq
+						}
+					}
+				}
+				coveredThroughOrd = effective
+				viewCheckOrd = view.CoveredThroughOrd
+				viewCheckID = view.CoveredThroughID
+				viewCheckSeq = view.SourceSeq
+			} else if effective == view.CoveredThroughOrd {
+				base = append(base, view.Messages...)
+				coveredThroughOrd = view.CoveredThroughOrd
+				coveredThroughID = view.CoveredThroughID
+				sourceSeq = view.SourceSeq
+				viewCheckOrd = view.CoveredThroughOrd
+				viewCheckID = view.CoveredThroughID
+				viewCheckSeq = view.SourceSeq
+			}
 		}
 	}
 	bounds := canonicalTailBounds(m.compactionConfig(ctx, sess))
@@ -168,9 +191,45 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 	if err != nil {
 		return nil, 0, "", 0, false, err
 	}
-	suffix, trimmedUnsettled := trimUnsettledCompactionSuffix(suffix)
-	if trimmedUnsettled {
-		hasMore = false
+	if repairOrd, needRepair := orphanToolRepairOrd(base, suffix); needRepair {
+		trimmedBase := make([]api.Message, 0, len(base))
+		sourceSeq = 0
+		for _, msg := range base {
+			if msg.Ord <= 0 || msg.Ord <= repairOrd {
+				trimmedBase = append(trimmedBase, msg)
+				if msg.Seq > sourceSeq {
+					sourceSeq = msg.Seq
+				}
+			}
+		}
+		base = trimmedBase
+		coveredThroughOrd = repairOrd
+		coveredThroughID = ""
+		suffix, hasMore, err = m.readBoundedSuffix(ctx, sess.ID, coveredThroughOrd, bounds)
+		if err != nil {
+			return nil, 0, "", 0, false, err
+		}
+	}
+	for {
+		var trimmedUnsettled, trimmedIncomplete bool
+		suffix, trimmedUnsettled = trimUnsettledCompactionSuffix(suffix)
+		if trimmedUnsettled {
+			hasMore = false
+		}
+		suffix, trimmedIncomplete = trimIncompleteCompactionSuffix(suffix)
+		if !trimmedUnsettled && !trimmedIncomplete {
+			break
+		}
+	}
+	if missing := firstGroupUnansweredCalls(suffix); len(missing) > 0 {
+		var stillInFlight bool
+		suffix, hasMore, stillInFlight, err = completeFirstToolGroup(ctx, m.transcriptStore, sess.ID, suffix, missing, hasMore, bounds)
+		if err != nil {
+			return nil, 0, "", 0, false, err
+		}
+		if stillInFlight {
+			return nil, 0, "", 0, false, nil
+		}
 	}
 	if len(suffix) == 0 && len(base) > 0 {
 		return nil, 0, "", 0, false, nil
@@ -178,7 +237,7 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 	if len(base) > 0 {
 		// Recheck after reading the suffix: its newer rows would otherwise mask
 		// an edit to the compacted prefix made in between.
-		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, coveredThroughOrd, coveredThroughID, sourceSeq)
+		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, viewCheckOrd, viewCheckID, viewCheckSeq)
 		if err != nil {
 			return nil, 0, "", 0, false, err
 		}
@@ -259,6 +318,8 @@ func (m *Service) ScheduleChunks(ctx context.Context, sess *api.Session) error {
 	return nil
 }
 
+// Wait blocks until in-flight baseline compaction passes finish. Callers that
+// require asynchronous continuation synthesis to settle use Runner.WaitContext.
 func (m *Service) Wait() {
 	if m != nil && m.Runner != nil {
 		m.Runner.Wait()
@@ -294,6 +355,14 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
 	info.ModelIDNamespace, info.ProviderNamespaceKnown = m.Limits.ProviderNamespace(info.ProviderID)
+	if m.scratch != nil {
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			areas, _ := m.scratch.SessionAreasFor(ctx, id)
+			return areas
+		})
+		info.SessionAreas = areasFor(sess.ID)
+		info.AreasForSession = areasFor
+	}
 	if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
 		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
 		if err == nil && current {

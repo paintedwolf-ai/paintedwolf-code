@@ -11,6 +11,8 @@ values:
     groups: [process, awaits_publication]
   - id: stderr
     groups: [process, awaits_publication]
+  - id: effects
+    groups: [awaits_publication]
   - id: detail
     groups: [awaits_publication]
   - id: source

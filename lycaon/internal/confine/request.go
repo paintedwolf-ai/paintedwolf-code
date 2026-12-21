@@ -36,14 +36,6 @@ const (
 	EgressDirectIP
 )
 
-// SocketGrant is one host-approved exact AF_UNIX connect literal.
-type SocketGrant struct {
-	ApprovedPath   string
-	ResolvedPath   string
-	Binding        socketref.Binding `json:"socket_binding,omitempty,omitzero"`
-	credentialRead bool
-}
-
 // SocketScope describes an exact socket at review or use.
 type SocketScope string
 
@@ -85,7 +77,6 @@ func (s SocketScope) LedgerValue() string {
 	}
 	return string(s)
 }
-
 // SocketGrantDropReason is a stable machine reason a grant was not applied.
 type SocketGrantDropReason string
 

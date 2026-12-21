@@ -3,13 +3,16 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,7 +33,7 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 		},
 	})
 	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "command_output", Deferred: true}, {Name: "terminal_read", Deferred: true}, {Name: "scan_query", Deferred: true}}
-	plan := loop.Context.compileWorkerToolPlan(t.Context(), &api.Session{ID: "worker"}, metas, map[string]bool{"scan_query": true, "git_commit": true})
+	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, metas, map[string]bool{"scan_query": true, "git_commit": true})
 	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "command_output", "terminal_read", "scan_query"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("missing eligible tool %s", name)
@@ -55,7 +58,7 @@ func TestWorkerPlanDoesNotRestoreDisabledResearch(t *testing.T) {
 		},
 	})
 	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "web_search", Deferred: true}, {Name: "fetch_url", Deferred: true}}
-	plan := loop.Context.compileWorkerToolPlan(t.Context(), &api.Session{ID: "worker"}, metas, map[string]bool{"web_search": true, "fetch_url": true})
+	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, metas, map[string]bool{"web_search": true, "fetch_url": true})
 	if !plan.Immediate("read") || !plan.Immediate("request_tools") || plan.Addressable("web_search") || plan.Addressable("fetch_url") {
 		t.Fatalf("disabled research remained reachable: %v", plan.AddressableNames())
 	}
@@ -125,26 +128,93 @@ Code: WORKFLOW_GATE_BLOCKED`
 }
 
 func TestToolSchemaOrderIsStableAcrossCatalogEnumeration(t *testing.T) {
-	a := tools.ToolMeta{Name: "read", ArgsSchema: map[string]any{"type": "object"}}
-	b := tools.ToolMeta{Name: "command", ArgsSchema: map[string]any{"type": "object"}}
-	plan := toolsurface.Compile([]string{"read", "command"}, nil)
-	for _, project := range []func([]tools.ToolMeta) []tools.ToolMeta{
-		trimPromptToolMetas,
-		func(metas []tools.ToolMeta) []tools.ToolMeta {
-			return trimCoordinatorToolMetasForPlan(plan, metas, nil, nil)
-		},
-	} {
-		first, err := json.Marshal(project([]tools.ToolMeta{a, b}))
+	schema := map[string]any{"type": "object"}
+	metas := []tools.ToolMeta{
+		{Name: "read", ArgsSchema: schema}, {Name: "command", ArgsSchema: schema},
+		{Name: "web_search", ArgsSchema: schema}, {Name: "git_commit", ArgsSchema: schema},
+	}
+	floor := toolsurface.Compile([]string{"read", "command"}, []string{"web_search", "git_commit"})
+	sess := &api.Session{ID: "s"}
+	var want string
+	for _, enumeration := range [][]int{{0, 1, 2, 3}, {3, 2, 1, 0}, {2, 0, 3, 1}} {
+		listed := make([]tools.ToolMeta, 0, len(metas))
+		for _, i := range enumeration {
+			listed = append(listed, metas[i])
+		}
+		pc := &promptContext{Deps: ContextDeps{OfferOrder: turnload.NewLedger().OfferOrder}}
+		got, err := json.Marshal(pc.orderOffered(sess, trimPromptToolMetas(listed), floor))
 		if err != nil {
 			t.Fatalf("marshal tool schemas: %v", err)
 		}
-		second, err := json.Marshal(project([]tools.ToolMeta{b, a}))
-		if err != nil {
-			t.Fatalf("marshal tool schemas: %v", err)
+		if want == "" {
+			want = string(got)
 		}
-		if string(first) != string(second) {
-			t.Fatalf("schema order depends on catalog enumeration: %s != %s", first, second)
+		if string(got) != want {
+			t.Fatalf("schema order depends on catalog enumeration: %s != %s", got, want)
 		}
+	}
+}
+
+func TestOrderOfferedPreservesRelativeOrderAcrossMembershipChanges(t *testing.T) {
+	namesOf := func(metas []tools.ToolMeta) []string {
+		out := make([]string, len(metas))
+		for i, m := range metas {
+			out[i] = m.Name
+		}
+		return out
+	}
+	metasFor := func(names ...string) []tools.ToolMeta {
+		out := make([]tools.ToolMeta, len(names))
+		for i, name := range names {
+			out[i] = tools.ToolMeta{Name: name}
+		}
+		return out
+	}
+
+	pc := &promptContext{Deps: ContextDeps{OfferOrder: turnload.NewLedger().OfferOrder}}
+	sess := &api.Session{ID: "order-session"}
+
+	// Deterministic first offer: floor sorted alphabetically before joined sorted alphabetically.
+	first := pc.orderOffered(sess, metasFor("zeta", "delta", "beta", "alpha"), toolsurface.Compile([]string{"delta", "beta"}, []string{"zeta", "alpha"}))
+	if got, want := namesOf(first), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("first offer = %v, want %v", got, want)
+	}
+
+	// Retry with the same set in scrambled input order is idempotent.
+	retry := pc.orderOffered(sess, metasFor("alpha", "zeta", "beta", "delta"), toolsurface.Compile([]string{"delta", "beta"}, []string{"zeta", "alpha"}))
+	if got, want := namesOf(retry), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("retry offer = %v, want %v", got, want)
+	}
+
+	// Promotion: alpha moves from joined onto the floor, ahead of beta alphabetically,
+	// yet keeps its existing position after delta.
+	promoted := pc.orderOffered(sess, metasFor("alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"alpha", "beta", "delta"}, []string{"zeta"}))
+	if got, want := namesOf(promoted), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("promoted offer = %v, want %v", got, want)
+	}
+
+	// Demotion: beta leaves the floor for joined yet keeps its existing position ahead of delta.
+	demoted := pc.orderOffered(sess, metasFor("alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"alpha", "delta"}, []string{"beta", "zeta"}))
+	if got, want := namesOf(demoted), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("demoted offer = %v, want %v", got, want)
+	}
+
+	// Additions: new floor tool (aardvark) and new joined tool (omega) append after survivors.
+	added := pc.orderOffered(sess, metasFor("omega", "aardvark", "alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"aardvark", "alpha", "delta"}, []string{"beta", "omega", "zeta"}))
+	if got, want := namesOf(added), []string{"beta", "delta", "alpha", "zeta", "aardvark", "omega"}; !slices.Equal(got, want) {
+		t.Fatalf("added offer = %v, want %v", got, want)
+	}
+
+	// Withdrawal: dropping delta and zeta preserves relative order of all remaining survivors.
+	withdrawn := pc.orderOffered(sess, metasFor("omega", "aardvark", "alpha", "beta"), toolsurface.Compile([]string{"aardvark", "alpha"}, []string{"beta", "omega"}))
+	if got, want := namesOf(withdrawn), []string{"beta", "alpha", "aardvark", "omega"}; !slices.Equal(got, want) {
+		t.Fatalf("withdrawn offer = %v, want %v", got, want)
+	}
+
+	// Re-addition after withdrawal appends at the end without reordering survivors.
+	readded := pc.orderOffered(sess, metasFor("delta", "omega", "aardvark", "alpha", "beta"), toolsurface.Compile([]string{"aardvark", "alpha", "delta"}, []string{"beta", "omega"}))
+	if got, want := namesOf(readded), []string{"beta", "alpha", "aardvark", "omega", "delta"}; !slices.Equal(got, want) {
+		t.Fatalf("readded offer = %v, want %v", got, want)
 	}
 }
 
@@ -164,7 +234,7 @@ func TestReviewPhaseOffersItsVerdictSchema(t *testing.T) {
 	metas := []tools.ToolMeta{{Name: "submit_verdict", ArgsSchema: catalog}, {Name: "read", ArgsSchema: map[string]any{"type": "object"}}}
 	frame := inject.CoordinatorTurnFrame{Runtime: inject.WorkflowRuntimeSnapshot{PhaseExit: &inject.PhaseExitView{SubmitVerdictArgsSchema: phase}}}
 
-	offered := trimCoordinatorToolMetasForPlan(toolsurface.Compile([]string{"submit_verdict", "read"}, nil), metas, nil, phaseVerdictSchema(frame))
+	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), toolsurface.Compile([]string{"submit_verdict", "read"}, nil), "", metas, nil, nil, phaseVerdictSchema(frame))
 	var verdict tools.ToolMeta
 	for _, meta := range offered {
 		if meta.Name == "submit_verdict" {
@@ -248,9 +318,9 @@ func TestBR09OffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 					DirectWorkReturns:    dwr,
 				},
 			}
-			code := offSurfaceCode("write", surf)
+			code := turnDenialCode(sess, &tctx, "write")
 			if code != policycode.CoordinatorOrchestrateWriteDenied {
-				t.Fatalf("%s: offSurfaceCode(write) = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, code)
+				t.Fatalf("%s: turnDenialCode(write) = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, code)
 			}
 			ref := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{ID: "tc-1", Name: "write"}, tctx, code, nil)
 			if ref == nil || ref.Code() != policycode.CoordinatorOrchestrateWriteDenied {
@@ -335,7 +405,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 	sess := &api.Session{ID: "s-batch", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild}
 	st := &promptLoopTurnState{
 		turnToolPlan:     plan,
-		offeredToolNames: nil, // leave nil so offSurfaceCode handles the off-surface write call
+		offeredToolNames: nil,
 	}
 	baseTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
@@ -505,4 +575,125 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 			}
 		})
 	}
+}
+
+// offerSequence drives one session through tool joins and returns the tool
+// names of every request, plus the ledger's standing record at the end.
+type offerSequence struct {
+	sess    *api.Session
+	profile string
+	metas   []tools.ToolMeta
+	ledger  *turnload.Ledger
+	jobs    bool
+	last    *modelcall.PromptProvenance
+}
+
+func (o *offerSequence) loop() *PromptLoop {
+	return NewPromptLoop(PromptLoopDeps{Context: ContextDeps{
+		Policy:      registryTestPolicy{metas: o.metas},
+		LoadedTools: o.ledger.Active,
+		OfferOrder:  o.ledger.OfferOrder,
+		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
+			return toolcontract.ResourcePresence{CommandJobs: o.jobs}
+		},
+	}})
+}
+
+func (o *offerSequence) request(t *testing.T) ([]string, []string) {
+	t.Helper()
+	turn, err := o.loop().Context.coordinatorToolsForTurn(context.Background(), o.sess, o.profile, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
+	testutil.FailErr(t, "project request tools", err)
+	sent := modelcall.BuildPromptProvenance(nil, turn.Metas, o.sess.ID, o.profile, "turn")
+	sent.ToolSelection = turn.selection
+	if o.last != nil {
+		previous := map[string]modelcall.PromptSourceEntry{}
+		for _, src := range o.last.Sources {
+			previous[src.SourceID] = src
+		}
+		changes := sent.ToolSelection.TransitionReceipts(o.last.ToolSelection, previous, sent.Sources)
+		if len(changes) != len(sent.Sources)-len(previous) {
+			t.Fatalf("tool joins do not match the recorded transitions: %v", changes)
+		}
+		for _, change := range changes {
+			if _, prior := previous[change.SourceID]; prior || !slices.ContainsFunc(sent.Sources, change.Covers) ||
+				(change.Reason != string(modelcall.ToolActivation) && change.Reason != string(modelcall.ToolResource)) {
+				t.Fatalf("unexpected offer transition: %+v", change)
+			}
+		}
+	}
+	o.last = sent
+	return namesOf(turn.Metas), turn.Plan.DeferredNames()
+}
+
+// assertJoinsAppend loads every loadable tool one at a time, in reverse name
+// order so a name sort would insert each mid-list, with a live job appearing
+// halfway. Each request's tools must extend the previous request's, and a
+// restored session must offer the last request's order.
+func assertJoinsAppend(t *testing.T, o *offerSequence) {
+	t.Helper()
+	prev, loadable := o.request(t)
+	if len(loadable) < 2 {
+		t.Fatalf("fixture offers too few loadable tools: %v", loadable)
+	}
+	slices.Sort(loadable)
+	slices.Reverse(loadable)
+	for i, name := range loadable {
+		if i == len(loadable)/2 {
+			o.jobs = true
+		}
+		o.ledger.Activate(o.sess.ID, []string{name}, "need "+name)
+		next, _ := o.request(t)
+		if len(next) < len(prev) || !slices.Equal(next[:len(prev)], prev) {
+			t.Fatalf("loading %s rewrote the offered prefix:\nbefore %v\nafter  %v", name, prev, next)
+		}
+		if !slices.Contains(next, name) {
+			t.Fatalf("loaded %s is not offered: %v", name, next)
+		}
+		prev = next
+	}
+
+	recorded := o.ledger.Standing(o.sess.ID)
+	o.ledger = turnload.NewLedger()
+	o.ledger.Restore(o.sess.ID, recorded, nil)
+	o.ledger.BeginUndecidedTurn(o.sess.ID, turnload.TurnOpening{Loadable: loadable})
+	restored, _ := o.request(t)
+	if !slices.Equal(restored, prev) {
+		t.Fatalf("restored session reordered its tools:\nbefore %v\nafter  %v", prev, restored)
+	}
+}
+
+func TestJoinedToolsExtendTheOfferedPrefix(t *testing.T) {
+	t.Run("coordinator", func(t *testing.T) {
+		catalog, err := surfacecatalog.Load()
+		testutil.FailErr(t, "load coordinator surfaces", err)
+		seen := map[string]bool{}
+		var metas []tools.ToolMeta
+		for _, surfaceID := range catalog.SurfaceIDs() {
+			row, _ := catalog.Surface(surfaceID)
+			for _, name := range slices.Concat(row.FloorTools(), row.LoadableTools()) {
+				if !seen[name] {
+					seen[name] = true
+					metas = append(metas, tools.ToolMeta{Name: name})
+				}
+			}
+		}
+		assertJoinsAppend(t, &offerSequence{
+			sess:    &api.Session{ID: "coordinator", AgentType: prompts.CoordinatorProfileID, WorkspacePath: t.TempDir(), Posture: api.SessionPostureBuild},
+			profile: prompts.CoordinatorProfileID,
+			metas:   metas,
+			ledger:  turnload.NewLedger(),
+		})
+	})
+	t.Run("worker", func(t *testing.T) {
+		metas := []tools.ToolMeta{{Name: "command"}, {Name: "edit"}}
+		for _, name := range []string{"alpha_lookup", "command_output", "command_stop", "git_commit", "scan_query", "web_search"} {
+			metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
+		}
+		assertJoinsAppend(t, &offerSequence{
+			sess:    &api.Session{ID: "worker", ParentSessionID: "coordinator"},
+			profile: "implementer",
+			metas:   metas,
+			ledger:  turnload.NewLedger(),
+		})
+	})
 }

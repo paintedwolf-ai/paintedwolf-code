@@ -34,6 +34,7 @@ type ContextMessageProvenance struct {
 	Execution           *messageview.ContinuationExecution  `json:"recorded_execution,omitempty"`
 	CompletionOpening   string                              `json:"completion_opening,omitempty"`
 	Seq                 int64
+	Kind                api.MessageKind
 	Origin              api.MessageOrigin
 	Authority           api.ContentAuthority
 	TrustTier           api.ContentTrustTier
@@ -45,9 +46,8 @@ type ContextMessageProvenance struct {
 	PromptCacheBreakpoint api.PromptCacheTier
 	// DraftRecoveryTarget names the reused assistant draft this recovery row precedes.
 	DraftRecoveryTarget string
-	RequestFrame        requestframe.Role `json:"-"`
-	// ModelProjected prevents duplicate data markers after an IR round trip.
-	ModelProjected bool
+	// RequestAssembly carries host-only prompt-assembly and projection metadata across IR round trips.
+	RequestAssembly requestframe.State `json:"-"`
 }
 
 // ContextMessageCompaction holds compaction state, diet stamps, and visual token estimates.
@@ -81,6 +81,7 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 		EvidenceHandles: append([]string(nil), m.EvidenceHandles...),
 		ContextMessageProvenance: ContextMessageProvenance{
 			Seq:                   m.Seq,
+			Kind:                  m.Kind,
 			Origin:                m.Origin,
 			Authority:             m.Authority,
 			TrustTier:             m.TrustTier,
@@ -89,8 +90,7 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 			DraftRecoveryTarget:   api.DraftRecoveryTarget(m),
 			SourceContext:         m.SourceContext,
 			HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
-			RequestFrame:          m.RequestAssembly.Role,
-			ModelProjected:        m.RequestAssembly.ModelProjected,
+			RequestAssembly:       m.RequestAssembly,
 			ModelReasoning:        m.ModelReasoning,
 		},
 		ContextMessageCompaction: ContextMessageCompaction{
@@ -141,6 +141,7 @@ func ContextMessageToAPI(m ContextMessage) api.Message {
 		Content:               m.Content,
 		Origin:                m.Origin,
 		Authority:             m.Authority,
+		Kind:                  m.Kind,
 		TrustTier:             m.TrustTier,
 		ContentParts:          append([]api.MessageContentPart(nil), m.ContentParts...),
 		Visibility:            m.Visibility,
@@ -153,7 +154,7 @@ func ContextMessageToAPI(m ContextMessage) api.Message {
 		SourceContext:         m.SourceContext,
 		HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
 		Diet:                  m.Diet,
-		RequestAssembly:       requestframe.State{Role: m.RequestFrame, ModelProjected: m.ModelProjected},
+		RequestAssembly:       m.RequestAssembly,
 		ModelReasoning:        m.ModelReasoning,
 	}
 	if m.Role == string(api.MessageRoleTool) {

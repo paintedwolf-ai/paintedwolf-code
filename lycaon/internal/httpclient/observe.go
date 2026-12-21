@@ -55,3 +55,32 @@ func Observe(ctx context.Context) (context.Context, func() RequestObservation) {
 
 // Delivered reports a complete request write.
 func (o RequestObservation) Delivered() bool { return o.WroteRequest }
+
+// RoundTripWaitHooks observe the transport-level request-write and final
+// response-header boundaries for one HTTP attempt.
+type RoundTripWaitHooks struct {
+	OnWroteRequest func()
+	OnFinalHeaders func()
+}
+
+type roundTripWaitHooksKey struct{}
+
+// WithRoundTripWaitHooks attaches transport-level wait hooks to ctx.
+func WithRoundTripWaitHooks(ctx context.Context, onWroteRequest, onFinalHeaders func()) context.Context {
+	if onWroteRequest == nil && onFinalHeaders == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, roundTripWaitHooksKey{}, RoundTripWaitHooks{
+		OnWroteRequest: onWroteRequest,
+		OnFinalHeaders: onFinalHeaders,
+	})
+}
+
+// RoundTripWaitHooksFromContext retrieves transport-level wait hooks from ctx.
+func RoundTripWaitHooksFromContext(ctx context.Context) (RoundTripWaitHooks, bool) {
+	if ctx == nil {
+		return RoundTripWaitHooks{}, false
+	}
+	h, ok := ctx.Value(roundTripWaitHooksKey{}).(RoundTripWaitHooks)
+	return h, ok && (h.OnWroteRequest != nil || h.OnFinalHeaders != nil)
+}
