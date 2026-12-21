@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -68,6 +69,30 @@ func TestProjectWatchStopReportsUndrainedCallbackAndSealsCopies(t *testing.T) {
 	}
 }
 
+// stagePendingHeadMovedForTest installs a pending head-moved batch on c without
+// arming a wall-clock timer, preserving admission and drain accounting so only
+// c.close can publish and drain it.
+func stagePendingHeadMovedForTest(c *changeConverger) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.headMoved = true
+	if c.first.IsZero() {
+		c.first = time.Now()
+		if c.active == 0 {
+			c.idle = make(chan struct{})
+		}
+		c.active++
+	}
+	c.generation++
+	if c.onAdmit != nil {
+		c.onAdmit.Add(1)
+	}
+}
+
 func TestProjectWatchReplacementFlushesPendingChangeWithoutBlockingOnHeldCallback(t *testing.T) {
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
@@ -102,15 +127,25 @@ func TestProjectWatchReplacementFlushesPendingChangeWithoutBlockingOnHeldCallbac
 	go func() { defer close(done); watch.flushExternalChanges(t.Context(), pendingExternalBatch{resync: true}) }()
 	testutil.AwaitClosed(t, "held callback entered", entered)
 
-	// Queue a pending change on the old converger before replacing the binding so
-	// replacement synchronously flushes it through changeConverger.close while
-	// the held callback is still active.
-	watch.changes.queueHeadMoved(t.Context())
+	// Stage a pending batch directly on the old converger with no armed timer so
+	// replacement synchronously flushes and drains it through changeConverger.close
+	// while the held callback is still active.
+	stagePendingHeadMovedForTest(watch.changes)
+	if !watch.changes.busy() {
+		t.Fatal("staged pending batch did not mark converger busy")
+	}
+	if got := headMovedFlushes.Load(); got != 0 {
+		t.Fatalf("head-moved flushes before replacement = %d, want 0", got)
+	}
 	EnsureProjectWatch(t.Context(), nil, projectID, "", []RootSpec{{ID: "new-root", WorkspaceID: "workspace", Path: t.TempDir()}}, nil)
 
 	if got := headMovedFlushes.Load(); got != 1 {
 		t.Fatalf("pending head-moved flushes during replacement = %d, want 1", got)
 	}
+	if watch.changes.busy() {
+		t.Fatal("replaced converger remained busy after close")
+	}
+	testutil.FailErr(t, "wait drained replaced converger", watch.changes.wait(t.Context()))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
