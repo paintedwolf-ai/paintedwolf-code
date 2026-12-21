@@ -2,6 +2,7 @@ package declindex
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -24,14 +25,15 @@ const (
 	defaultDeclForegroundBatchSize = 512
 )
 
-// declRevisionMatches compares a stored revision_key (size:mtime:ctime:mode)
-// against a discovered file's RevisionKey.
+// declRevisionMatches compares a stored full revision_key
+// (size:mtime:ctime:mode:dev:ino) against a non-catalog-only discovered file.
+// Catalog-only entries carry only a (size:mtime:) prefix and must be verified
+// against live Lstat metadata before reuse.
 func declRevisionMatches(stored string, f DiscoveredFile) bool {
-	if !f.CatalogMetaOnly {
-		return stored == f.RevisionKey
+	if f.CatalogMetaOnly {
+		return false
 	}
-	// Catalog entries carry (size, mtime) without ctime; stored keys are size:mtime:ctime:mode.
-	return strings.HasPrefix(stored, f.RevisionKey)
+	return stored == f.RevisionKey
 }
 
 // scanBatches scans stale files in bounded batches using root-relative held
@@ -114,6 +116,7 @@ func scanBatches(
 			return commitErr
 		}
 		lastRev = rev
+		m.racy.record(store.file, verified)
 		store.markPathsCleaned(published, verifiedSeq)
 		return nil
 	}
@@ -178,7 +181,7 @@ func scanBatches(
 		}
 
 		updates, chunkScanned, cancelErr := scanChunk(
-			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
+			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, &m.racy, store.file, scanWorkers,
 		)
 		scanned += chunkScanned
 
@@ -217,8 +220,20 @@ func scanChunk(
 	maxBytes int64,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
+	racy *racyDigestCache,
+	storeFile string,
 	workers int,
 ) ([]fileUpdate, int, error) {
+	canSkipCurrent := func(f DiscoveredFile) bool {
+		rec, ok := currentFiles[f.Path]
+		if !ok || rec.parserVersion != parserVersion || rec.verifiedSeq < verifiedSeq || !declRevisionMatches(rec.revisionKey, f) {
+			return false
+		}
+		if _, isRacy := racy.lookup(storeFile, f.Path, rec.revisionKey); isRacy {
+			return false
+		}
+		return true
+	}
 	if workers <= 1 || len(chunk) <= 1 {
 		updates := make([]fileUpdate, 0, len(chunk))
 		scanned := 0
@@ -226,10 +241,7 @@ func scanChunk(
 			if err := ctx.Err(); err != nil {
 				return updates, scanned, err
 			}
-			if rec, ok := currentFiles[f.Path]; ok &&
-				rec.parserVersion == parserVersion &&
-				rec.verifiedSeq >= verifiedSeq &&
-				declRevisionMatches(rec.revisionKey, f) {
+			if canSkipCurrent(f) {
 				continue
 			}
 			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
@@ -260,10 +272,7 @@ func scanChunk(
 					return
 				}
 				f := chunk[i]
-				if rec, ok := currentFiles[f.Path]; ok &&
-					rec.parserVersion == parserVersion &&
-					rec.verifiedSeq >= verifiedSeq &&
-					declRevisionMatches(rec.revisionKey, f) {
+				if canSkipCurrent(f) {
 					continue
 				}
 				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
@@ -487,7 +496,8 @@ func scanOneFile(
 			writeGen:    writeGen,
 		}
 	}
-	revKey := FormatRevisionKey(openedInfo, stampOf(openedInfo))
+	openedStamp := stampOf(openedInfo)
+	revKey := FormatRevisionKey(openedInfo, openedStamp)
 	if !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return fileUpdate{
 			path:        f.Path,
@@ -523,6 +533,12 @@ func scanOneFile(
 		}
 	}
 
+	var racyDigest *[32]byte
+	if isRacyStamp(openedStamp, time.Now().UnixNano()) {
+		sum := sha256.Sum256(data)
+		racyDigest = &sum
+	}
+
 	ext := extractor.ExtractDeclarations(ctx, f.Path, data)
 	if ctx.Err() != nil {
 		return fileUpdate{}
@@ -550,6 +566,7 @@ func scanOneFile(
 			writeGen:    writeGen,
 			openedInfo:  openedInfo,
 			readBytes:   int64(len(data)),
+			racyDigest:  racyDigest,
 		}
 	}
 	rows := buildExtractedRows(f.Path, revKey, ext.Declarations)
@@ -562,6 +579,7 @@ func scanOneFile(
 			writeGen:    writeGen,
 			openedInfo:  openedInfo,
 			readBytes:   int64(len(data)),
+			racyDigest:  racyDigest,
 		}
 	}
 	return fileUpdate{
@@ -573,6 +591,7 @@ func scanOneFile(
 		rows:        rows,
 		openedInfo:  openedInfo,
 		readBytes:   int64(len(data)),
+		racyDigest:  racyDigest,
 	}
 }
 

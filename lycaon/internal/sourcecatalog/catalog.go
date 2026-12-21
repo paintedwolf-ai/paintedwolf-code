@@ -244,11 +244,10 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 
 const declarationStoreDirName = "declarations-v1"
 
-// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode)
+// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
 // for a live os.FileInfo so callers can verify cached declaration freshness.
 func FileRevisionKey(info os.FileInfo) string {
-	stamp := directoryStampOf(info)
-	return declindex.FormatRevisionKey(info, declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed})
+	return declindex.FormatRevisionKey(info, fileStampOf(info))
 }
 
 // DeclarationQuery selects declarations from a root's declaration inventory.
@@ -302,10 +301,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 				})
 			},
-			StampOf: func(info os.FileInfo) declindex.FileStamp {
-				stamp := directoryStampOf(info)
-				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
-			},
+			StampOf: fileStampOf,
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
 					return false

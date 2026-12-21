@@ -29,6 +29,7 @@ type Manager struct {
 	stores      map[string]*Store
 	extractor   DeclarationExtractor
 	openDBCount atomic.Int64
+	racy        racyDigestCache
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.
@@ -68,7 +69,7 @@ func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	if m != nil && m.host.StampOf != nil {
 		return m.host.StampOf(info)
 	}
-	return FileStamp{Modified: info.ModTime().UnixNano(), Changed: info.ModTime().UnixNano()}
+	return defaultFileStamp(info)
 }
 
 func (m *Manager) pathAllowed(rel string, scope Scope) bool {
@@ -285,6 +286,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
 	}
 	for _, e := range entries {
 		e.store.drainAndCloseDB()
+		m.racy.clearStore(e.store.file)
 		unlinked := false
 		for {
 			e.store.mu.Lock()

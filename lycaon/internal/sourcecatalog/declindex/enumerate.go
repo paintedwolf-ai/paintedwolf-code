@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -337,17 +338,21 @@ func (m *Manager) reconcileStore(
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr
 		}
 		revision = rev
+		m.racy.deletePaths(store.file, published)
 		store.markPathsCleaned(published, dirty.seq)
 		for _, p := range published {
 			delete(existing, p)
 		}
 	}
 
-	stale, reused := partitionStaleFiles(broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion)
 	maxBytes := req.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
 	}
+	stale, reused := partitionStaleFiles(
+		osRoot, opener, broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion,
+		m.stampOf, &m.racy, store.file, maxBytes,
+	)
 
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
@@ -389,15 +394,22 @@ func (m *Manager) reconcileStore(
 }
 
 func partitionStaleFiles(
+	osRoot *os.Root,
+	opener *rootFileOpener,
 	broadFiles []DiscoveredFile,
 	admittedSet map[string]struct{},
 	draftPaths map[string]struct{},
 	existing map[string]fileRecord,
 	dirty dirtySnapshot,
 	parserVersion string,
+	stampOf func(os.FileInfo) FileStamp,
+	racy *racyDigestCache,
+	storeFile string,
+	maxBytes int64,
 ) ([]DiscoveredFile, int) {
 	var stale []DiscoveredFile
 	reused := 0
+	nowNano := time.Now().UnixNano()
 	for _, f := range broadFiles {
 		if _, inCallerScope := admittedSet[f.Path]; !inCallerScope {
 			continue
@@ -411,13 +423,62 @@ func partitionStaleFiles(
 			f.RevisionKey != "" &&
 			rec.parserVersion == parserVersion &&
 			rec.verifiedSeq >= reqSeq &&
-			declRevisionMatches(rec.revisionKey, f) {
+			canReuseFileRecord(osRoot, opener, f, rec, stampOf, racy, storeFile, maxBytes, nowNano) {
 			reused++
 			continue
 		}
 		stale = append(stale, f)
 	}
 	return stale, reused
+}
+
+func canReuseFileRecord(
+	osRoot *os.Root,
+	opener *rootFileOpener,
+	f DiscoveredFile,
+	rec fileRecord,
+	stampOf func(os.FileInfo) FileStamp,
+	racy *racyDigestCache,
+	storeFile string,
+	maxBytes int64,
+	nowNano int64,
+) bool {
+	var liveStamp FileStamp
+	hasLiveStamp := false
+	if f.CatalogMetaOnly {
+		if !strings.HasPrefix(rec.revisionKey, f.RevisionKey) {
+			return false
+		}
+		fi, err := lstatInRoot(osRoot, opener, filepath.FromSlash(f.Path))
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			return false
+		}
+		liveStamp = stampOf(fi)
+		hasLiveStamp = true
+		if rec.revisionKey != FormatRevisionKey(fi, liveStamp) {
+			return false
+		}
+	} else if rec.revisionKey != f.RevisionKey {
+		return false
+	}
+
+	expected, isRacy := racy.lookup(storeFile, f.Path, rec.revisionKey)
+	if !isRacy {
+		return true
+	}
+	if !fileMatchesRacyDigest(osRoot, opener, f.Path, expected, maxBytes) {
+		return false
+	}
+	if !hasLiveStamp {
+		if fi, err := lstatInRoot(osRoot, opener, filepath.FromSlash(f.Path)); err == nil {
+			liveStamp = stampOf(fi)
+			hasLiveStamp = true
+		}
+	}
+	if hasLiveStamp && !isRacyStamp(liveStamp, nowNano) {
+		racy.clearPath(storeFile, f.Path, rec.revisionKey)
+	}
+	return true
 }
 
 func computeTombstones(

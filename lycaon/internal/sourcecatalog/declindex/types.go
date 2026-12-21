@@ -119,6 +119,8 @@ func (s Scope) Mask() int {
 type FileStamp struct {
 	Modified int64
 	Changed  int64
+	Device   uint64
+	Inode    uint64
 }
 
 // BoundaryFunc identifies a lazy indexing boundary for a root-relative path.
@@ -215,6 +217,9 @@ type fileUpdate struct {
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64
+	// racyDigest records the SHA-256 digest of bytes read within the coarse-tick
+	// racy window so same-tick in-place replacements are detected without false re-parses.
+	racyDigest *[32]byte
 }
 
 // DiscoveredFile is one regular file discovered from a clean index or root walk.
@@ -272,9 +277,9 @@ func sortRows(rows []DeclarationRow) {
 	slices.SortFunc(rows, CompareDeclarationOrder)
 }
 
-// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode).
+// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode:dev:ino).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
-	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
+	return fmt.Sprintf("%d:%d:%d:%x:%x:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
 }
 
 // CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.
