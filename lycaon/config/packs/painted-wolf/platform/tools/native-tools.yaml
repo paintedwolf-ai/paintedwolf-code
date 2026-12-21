@@ -105,8 +105,7 @@ multi_root:
     - promote_overlay
     - reject_overlay
     - preview_overlay
-    - adjust_worker
-  - answer_decision
+    - answer_decision
     - instruct_worker
     - adjust_worker
     - shelve_overlay

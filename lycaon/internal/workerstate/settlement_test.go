@@ -34,24 +34,30 @@ func TestDecideSettlementTable(t *testing.T) {
 										for _, changed := range []bool{false, true} {
 											for _, sealed := range []bool{false, true} {
 												for _, ref := range refusals {
-													f := workerstate.SettlementFacts{
-														JobCanceled:             jobCanceled,
-														JobFailed:               jobFailed,
-														Asking:                  asking,
-														StopRequested:           stopRequested,
-														Provenance:              prov,
-														LegStatus:               leg,
-														OutstandingInstructions: outstanding,
-														WorkerClosed:            closed,
-														WorkerRecovering:        recovering,
-														ChangedFiles:            changed,
-														ResultSealed:            sealed,
-														Refusal:                 ref,
-													}
-													got := workerstate.DecideSettlement(f)
-													want := expectedSettlement(f)
-													if got != want {
-														t.Fatalf("DecideSettlement(%+v) = %+v, want %+v", f, got, want)
+													for _, ahead := range []int{0, 2} {
+														for _, unhandled := range []int{0, 1, 2, 3} {
+															f := workerstate.SettlementFacts{
+																JobCanceled:             jobCanceled,
+																JobFailed:               jobFailed,
+																Asking:                  asking,
+																StopRequested:           stopRequested,
+																Provenance:              prov,
+																LegStatus:               leg,
+																OutstandingInstructions: outstanding,
+																WorkerClosed:            closed,
+																WorkerRecovering:        recovering,
+																ChangedFiles:            changed,
+																ResultSealed:            sealed,
+																Refusal:                 ref,
+																ResultsAhead:            ahead,
+																UnhandledResults:        unhandled,
+															}
+															got := workerstate.DecideSettlement(f)
+															want := expectedSettlement(f)
+															if got != want {
+																t.Fatalf("DecideSettlement(%+v) = %+v, want %+v", f, got, want)
+															}
+														}
 													}
 												}
 											}
@@ -85,6 +91,9 @@ func expectedSettlement(f workerstate.SettlementFacts) workerstate.SettlementDec
 	}
 	if f.Refusal != workerstate.RefusalNone {
 		return workerstate.SettlementDecision{Refused: f.Refusal}
+	}
+	if f.OutstandingInstructions == 0 && f.UnhandledResults > f.ResultsAhead {
+		return workerstate.SettlementDecision{Refused: workerstate.RefusalResultsWaiting}
 	}
 	return workerstate.SettlementDecision{AdmitNext: true, StartedBy: startedBy}
 }

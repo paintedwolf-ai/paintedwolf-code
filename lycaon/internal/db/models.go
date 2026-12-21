@@ -2727,6 +2727,8 @@ type Workers struct {
 	ClosedReason      string         `json:"closed_reason"`
 	NextRoundOrdinal  int64          `json:"next_round_ordinal"`
 	NextMessageSeq    int64          `json:"next_message_seq"`
+	ResultsAhead      int64          `json:"results_ahead"`
+	StopRequestedAt   sql.NullString `json:"stop_requested_at"`
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
