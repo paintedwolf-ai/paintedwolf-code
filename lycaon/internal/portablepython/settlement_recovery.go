@@ -14,6 +14,35 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
+// durableConflictError marks a terminal file conflict whose settlement decision
+// (and any associated mixed outbox acknowledgement) was durably persisted.
+type durableConflictError struct {
+	conflict *pythondocuments.RevisionConflictError
+}
+
+func (e *durableConflictError) Error() string { return e.conflict.Error() }
+func (e *durableConflictError) Unwrap() error { return e.conflict }
+
+// settlementPersistenceError reports a receipt persistence or outbox cleanup
+// failure during recovery; it intentionally never wraps RevisionConflictError
+// so replay callers cannot suppress persistence failures or delete an
+// unacknowledged outbox.
+type settlementPersistenceError struct {
+	op  string
+	err error
+}
+
+func (e *settlementPersistenceError) Error() string { return fmt.Sprintf("%s: %v", e.op, e.err) }
+func (e *settlementPersistenceError) Unwrap() error { return e.err }
+
+func isDurableTerminalConflict(prior *SettlementDecision, err error) bool {
+	var dc *durableConflictError
+	return prior != nil &&
+		prior.Decision == DatabasePartialSettlement &&
+		!prior.OutboxCleanupPending &&
+		errors.As(err, &dc)
+}
+
 func mutationKey(m pythondocuments.StagedFileMutation) string {
 	return pythondocuments.CanonicalTargetKey(m.Target)
 }
@@ -243,23 +272,25 @@ func RetryPendingOverlay(
 
 	var conflictErr *pythondocuments.RevisionConflictError
 	if errors.As(pubErr, &conflictErr) {
-		dec.Decision = DatabasePartialSettlement
-		dec.OverlayPending = false
-		dec.OverlayMutations = nil
-		dec.OutboxCleanupPending = outboxID != ""
-		dec.Reason = "file_conflict"
-		if len(dec.RootOutcomes) > 0 || (report != nil && len(report.Published) > 0) {
-			dec.RestoreAvailable = true
-			for i := range dec.RootOutcomes {
-				if dec.RootOutcomes[i].Outcome == DatabasePublished {
-					dec.RootOutcomes[i].RestoreAvailable = true
-					dec.RootOutcomes[i].RestoreGeneration = dec.RootOutcomes[i].Generation
+		terminal := *dec
+		terminal.Decision = DatabasePartialSettlement
+		terminal.OverlayPending = false
+		terminal.OverlayMutations = nil
+		terminal.OutboxCleanupPending = outboxID != ""
+		terminal.Reason = "file_conflict"
+		if len(terminal.RootOutcomes) > 0 || (report != nil && len(report.Published) > 0) {
+			terminal.RestoreAvailable = true
+			for i := range terminal.RootOutcomes {
+				if terminal.RootOutcomes[i].Outcome == DatabasePublished {
+					terminal.RootOutcomes[i].RestoreAvailable = true
+					terminal.RootOutcomes[i].RestoreGeneration = terminal.RootOutcomes[i].Generation
 				}
 			}
 		}
-		if saveErr := receipts.Save(*dec); saveErr != nil {
-			return dec, fmt.Errorf("save partial settlement receipt: %w", errors.Join(pubErr, saveErr))
+		if saveErr := receipts.Save(terminal); saveErr != nil {
+			return dec, &settlementPersistenceError{op: "save partial settlement receipt", err: saveErr}
 		}
+		*dec = terminal
 		if outboxID != "" {
 			if delErr := shell.DeleteOverlayOutbox(context.WithoutCancel(ctx), shell.Invocation{
 				Args:        []string{dbOperand},
@@ -267,14 +298,14 @@ func RetryPendingOverlay(
 				Budget:      budget,
 				OperationID: executionID + ":outbox-del",
 			}, outboxID); delErr != nil {
-				return dec, fmt.Errorf("delete conflicted overlay outbox %q: %w", outboxID, errors.Join(pubErr, delErr))
+				return dec, &settlementPersistenceError{op: fmt.Sprintf("delete conflicted overlay outbox %q", outboxID), err: delErr}
 			}
 			dec.OutboxCleanupPending = false
 			if saveErr := receipts.Save(*dec); saveErr != nil {
-				return dec, fmt.Errorf("clear conflicted outbox cleanup flag: %w", errors.Join(pubErr, saveErr))
+				return dec, &settlementPersistenceError{op: "clear conflicted outbox cleanup flag", err: saveErr}
 			}
 		}
-		return dec, pubErr
+		return dec, &durableConflictError{conflict: conflictErr}
 	}
 
 	if saveErr := receipts.Save(*dec); saveErr != nil {
@@ -469,11 +500,8 @@ func replayOrReconcileSettlement(
 		if reconciled != nil {
 			prior = reconciled
 		}
-		if recErr != nil {
-			var conflictErr *pythondocuments.RevisionConflictError
-			if !(prior.Decision == DatabasePartialSettlement && errors.As(recErr, &conflictErr)) {
-				return nil, recErr
-			}
+		if recErr != nil && !isDurableTerminalConflict(prior, recErr) {
+			return nil, recErr
 		}
 	} else if prior.OverlayPending {
 		var dbBroker shell.Broker
@@ -490,11 +518,8 @@ func replayOrReconcileSettlement(
 		if updated != nil {
 			prior = updated
 		}
-		if retryErr != nil {
-			var conflictErr *pythondocuments.RevisionConflictError
-			if !(prior.Decision == DatabasePartialSettlement && errors.As(retryErr, &conflictErr)) {
-				return nil, retryErr
-			}
+		if retryErr != nil && !isDurableTerminalConflict(prior, retryErr) {
+			return nil, retryErr
 		}
 	}
 
