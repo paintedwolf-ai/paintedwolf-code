@@ -577,6 +577,118 @@ func TestStagedReviewRetainedAndPeakMemoryBudget(t *testing.T) {
 	}
 }
 
+// TestStagedReviewPeakScratchAndOverlappingRoots proves:
+//  1. A tight budget covering raw row bytes but insufficient for screening
+//     scratch fails safely with BudgetExceeded before materialization and
+//     leaves zero held bytes.
+//  2. Wide escaped values succeed via bounded streaming without JSON blowup.
+//  3. Two overlapping roots sharing one constrained budget contend on retained
+//     + peak memory and release cleanly on every exit.
+func TestStagedReviewPeakScratchAndOverlappingRoots(t *testing.T) {
+	escapedWide := strings.Repeat(`"\"\\`+"\n", 5000) // ~25 KiB raw, expands heavily if JSON-escaped
+	seed := "CREATE TABLE wide(id INTEGER PRIMARY KEY, body TEXT)"
+	h := newPublishHarness(t, seed)
+	stage, err := h.stager.Stage(t.Context(), h.operand)
+	testutil.FailErr(t, "stage", err)
+	defer func() { _ = stage.Close() }()
+	execStagedSQL(t, h, stage, fmt.Sprintf("INSERT INTO wide VALUES(1, '%s')", strings.ReplaceAll(escapedWide, "'", "''")))
+
+	// Raw input (~25 KiB) fits, but 3x screening scratch (~75 KiB) exceeds budget.
+	tightScratch := &cappedBudget{limit: (32 << 20) + 40_000}
+	_, err = shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+		Invocation: shell.Invocation{
+			Args: []string{h.operand}, Broker: h.broker, Budget: tightScratch, OperationID: "scratch-tight",
+			AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		},
+		Stage:  stage,
+		Screen: func(s string) (string, int) { return s, 0 },
+	})
+	if err == nil || shell.Kind(err) != shell.BudgetExceeded {
+		t.Fatalf("tight scratch preflight = %v (kind=%q), want BudgetExceeded", err, shell.Kind(err))
+	}
+	if tightScratch.held != 0 {
+		t.Fatalf("tight scratch leaked held=%d", tightScratch.held)
+	}
+
+	// Bounded streaming succeeds for escaped wide rows without JSON blowup.
+	streamBudget := &cappedBudget{limit: (32 << 20) + 120_000}
+	streamPrep, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+		Invocation: shell.Invocation{
+			Args: []string{h.operand}, Broker: h.broker, Budget: streamBudget, OperationID: "stream-ok",
+			AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		},
+		Stage: stage,
+	})
+	testutil.FailErr(t, "bounded streaming escaped wide row", err)
+	streamPrep.Release()
+	if streamBudget.held != 0 {
+		t.Fatalf("streaming release leaked held=%d", streamBudget.held)
+	}
+
+	// Overlapping roots sharing one constrained budget.
+	hA := newPublishHarness(t, seed)
+	stageA, err := hA.stager.Stage(t.Context(), hA.operand)
+	testutil.FailErr(t, "stage A", err)
+	defer func() { _ = stageA.Close() }()
+	hB := newPublishHarness(t, seed)
+	stageB, err := hB.stager.Stage(t.Context(), hB.operand)
+	testutil.FailErr(t, "stage B", err)
+	defer func() { _ = stageB.Close() }()
+	chunk := strings.Repeat("X", 6000)
+	for i := 1; i <= 4; i++ {
+		execStagedSQL(t, hA, stageA, fmt.Sprintf("INSERT INTO wide VALUES(%d, '%s')", i, chunk))
+		execStagedSQL(t, hB, stageB, fmt.Sprintf("INSERT INTO wide VALUES(%d, '%s')", i, chunk))
+	}
+
+	// Measure single-root retained footprint, then cap shared budget so root A
+	// fits while root A + root B peak exceeds the shared limit.
+	probeBudget := &cappedBudget{limit: (32 << 20) + (1 << 20)}
+	probePrep, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+		Invocation: shell.Invocation{Args: []string{hA.operand}, Broker: hA.broker, Budget: probeBudget, OperationID: "probe-a", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
+		Stage:      stageA,
+	})
+	testutil.FailErr(t, "probe root A", err)
+	retainedA := probeBudget.held
+	probePrep.Release()
+	if retainedA <= 0 || probeBudget.held != 0 {
+		t.Fatalf("unexpected probeA retained=%d afterRelease=%d", retainedA, probeBudget.held)
+	}
+
+	shared := &cappedBudget{limit: (32 << 20) + retainedA + 80_000}
+	prepA, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+		Invocation: shell.Invocation{Args: []string{hA.operand}, Broker: hA.broker, Budget: shared, OperationID: "overlap-a", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
+		Stage:      stageA,
+	})
+	testutil.FailErr(t, "preflight root A on shared budget", err)
+	heldAfterA := shared.held
+
+	if _, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+		Invocation: shell.Invocation{Args: []string{hB.operand}, Broker: hB.broker, Budget: shared, OperationID: "overlap-b", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
+		Stage:      stageB,
+	}); err == nil || shell.Kind(err) != shell.BudgetExceeded {
+		prepA.Release()
+		t.Fatalf("overlapping root B = %v (kind=%q), want BudgetExceeded", err, shell.Kind(err))
+	}
+	if shared.held != heldAfterA {
+		prepA.Release()
+		t.Fatalf("failed root B altered held budget: got %d want %d", shared.held, heldAfterA)
+	}
+
+	prepA.Release()
+	if shared.held != 0 {
+		t.Fatalf("shared budget leaked after releasing root A: held=%d", shared.held)
+	}
+	prepB, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+		Invocation: shell.Invocation{Args: []string{hB.operand}, Broker: hB.broker, Budget: shared, OperationID: "overlap-b-after", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
+		Stage:      stageB,
+	})
+	testutil.FailErr(t, "preflight root B after root A release", err)
+	prepB.Release()
+	if shared.held != 0 {
+		t.Fatalf("shared budget leaked after releasing root B: held=%d", shared.held)
+	}
+}
+
 // TestStagedReviewRealWriteGateFlow exercises the real workspace.Frame
 // WriteGate challenge/pending/grant/deny lifecycle and verifies screened
 // review details (sample, resulting rows, file effects) are carried onto the

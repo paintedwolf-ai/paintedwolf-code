@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -281,6 +283,86 @@ type digestSeqEntry struct {
 	Seq  int64  `json:"seq"`
 }
 
+type countingWriter struct{ n int64 }
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
+}
+
+// estimateReviewJSONBytes returns a conservative upper bound on the JSON
+// serialized size of r (accounting for worst-case \uXXXX string escaping)
+// before any encoding buffer is allocated.
+func estimateReviewJSONBytes(r StagedReviewRecord) int64 {
+	var total int64 = 512 + int64(len(r.RootID)+len(r.Digest))*6
+	total += int64(len(r.InvocationBases)) * 96
+	for _, o := range r.Objects {
+		total += int64(len(o))*6 + 16
+	}
+	for k, v := range r.Effects {
+		total += int64(len(k)+len(v))*6 + 16
+	}
+	total += int64(len(r.PriorRows)+len(r.ResultingRows)) * 64
+	for _, s := range r.Sample {
+		total += int64(len(s.Table))*6 + 128
+		for _, col := range s.Columns {
+			total += int64(len(col))*6 + 8
+		}
+		for _, row := range s.Rows {
+			total += 16
+			for _, cell := range row {
+				if str, ok := cell.(string); ok {
+					total += int64(len(str))*6 + 8
+				} else {
+					total += 40
+				}
+			}
+		}
+	}
+	for _, fe := range r.FileEffects {
+		total += int64(len(fe.Op)+len(fe.RootID)+len(fe.Path)+len(fe.OldPath))*6 + 96
+	}
+	return total
+}
+
+func writeStreamAtom(h hash.Hash, atom digestAtom) {
+	var buf [64]byte
+	_, _ = io.WriteString(h, atom.Kind)
+	_, _ = h.Write([]byte{':'})
+	switch v := atom.Value.(type) {
+	case nil:
+	case int64:
+		_, _ = h.Write(strconv.AppendInt(buf[:0], v, 10))
+	case int:
+		_, _ = h.Write(strconv.AppendInt(buf[:0], int64(v), 10))
+	case float64:
+		_, _ = h.Write(strconv.AppendFloat(buf[:0], v, 'g', -1, 64))
+	case string:
+		_, _ = h.Write(strconv.AppendInt(buf[:0], int64(len(v)), 10))
+		_, _ = h.Write([]byte{':'})
+		_, _ = io.WriteString(h, v)
+	}
+	if atom.KeyedHash != "" {
+		_, _ = h.Write([]byte{'#'})
+		_, _ = io.WriteString(h, atom.KeyedHash)
+	}
+	_, _ = h.Write([]byte{'\n'})
+}
+
+func queryMaxRowBytes(ctx context.Context, c *sql.Conn, tableName string, selectExprs []string) (int64, error) {
+	parts := make([]string, len(selectExprs))
+	for i, expr := range selectExprs {
+		parts[i] = "COALESCE(length(CAST(" + expr + " AS BLOB)),0)"
+	}
+	// #nosec G202 -- quote escapes verified table name; selectExprs are quoted verified columns.
+	q := "SELECT COALESCE(MAX(" + strings.Join(parts, "+") + "), 0) FROM main." + quote(tableName)
+	var maxBytes int64
+	if err := c.QueryRowContext(ctx, q).Scan(&maxBytes); err != nil {
+		return 0, err
+	}
+	return maxBytes, nil
+}
+
 func writeHashJSON(h hash.Hash, tag string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -387,12 +469,21 @@ func buildStagedReviewAndDigest(
 		FileEffects:     reviewFiles,
 		ScreenedCount:   screenedTotal,
 	}
-	serialized, err := json.Marshal(summary.Review)
-	if err != nil {
-		return nil, err
-	}
-	if err := hold.reserve(ctx, int64(len(serialized))); err != nil {
-		return nil, err
+	estSerialized := estimateReviewJSONBytes(summary.Review)
+	if budget != nil && estSerialized > 0 {
+		peakRel, err := budget.Reserve(ctx, summary.RootID, estSerialized)
+		if err != nil {
+			return nil, fail(BudgetExceeded, "staged review serialized memory limit exceeded")
+		}
+		var counter countingWriter
+		encErr := json.NewEncoder(&counter).Encode(summary.Review)
+		peakRel()
+		if encErr != nil {
+			return nil, encErr
+		}
+		if err := hold.reserve(ctx, counter.n); err != nil {
+			return nil, err
+		}
 	}
 	committed = true
 	return hold.releaseAll, nil
@@ -538,6 +629,24 @@ func streamTableDigest(
 		return sample, 0, err
 	}
 
+	// Account worst-case per-row working memory (scan + optional screening scratch)
+	// BEFORE scanning any row value into Go heap.
+	maxRowBytes, err := queryMaxRowBytes(ctx, c, ti.Name, selectExprs)
+	if err != nil {
+		return sample, 0, err
+	}
+	peakRowWork := int64(256) + maxRowBytes
+	if screen != nil {
+		peakRowWork = int64(256) + maxRowBytes*3
+	}
+	if budget != nil {
+		releaseWork, err := budget.Reserve(ctx, rootID, peakRowWork)
+		if err != nil {
+			return sample, 0, fail(BudgetExceeded, "staged review memory limit exceeded")
+		}
+		defer releaseWork()
+	}
+
 	rows, err := c.QueryContext(ctx, q)
 	if err != nil {
 		return sample, 0, err
@@ -553,32 +662,28 @@ func streamTableDigest(
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
-	atoms := make([]digestAtom, len(colNames))
 
 	var rowCount int64
+	var numBuf [64]byte
 	totalScreened := 0
 	sampleExhausted := false
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			return sample, 0, err
 		}
-		var rowBytes int64 = 128
-		for _, v := range vals {
-			rowBytes += estimateValueBytes(v)
-		}
-		var releaseRow func()
-		if budget != nil {
-			releaseRow, err = budget.Reserve(ctx, rootID, rowBytes)
-			if err != nil {
-				return sample, 0, fail(BudgetExceeded, "staged review memory limit exceeded")
-			}
-		}
-
 		offset := 0
-		var rowID any
 		if includeRowID {
-			rowID = vals[0]
+			_, _ = io.WriteString(h, "row:id:")
+			switch idv := vals[0].(type) {
+			case int64:
+				_, _ = h.Write(strconv.AppendInt(numBuf[:0], idv, 10))
+			default:
+				_, _ = io.WriteString(h, fmt.Sprint(idv))
+			}
+			_, _ = h.Write([]byte{'\n'})
 			offset = 1
+		} else {
+			_, _ = io.WriteString(h, "row:\n")
 		}
 		var displayRow []any
 		var displayBytes int64
@@ -588,7 +693,7 @@ func streamTableDigest(
 		}
 		for j := range colNames {
 			disp, atom, n := screenCellValue(vals[offset+j], screen, key)
-			atoms[j] = atom
+			writeStreamAtom(h, atom)
 			totalScreened += n
 			if displayRow != nil {
 				bounded, cellTrunc := boundSampleDisplay(disp)
@@ -599,32 +704,16 @@ func streamTableDigest(
 				displayBytes += estimateValueBytes(bounded)
 			}
 		}
-		hashErr := writeHashJSON(h, "row", struct {
-			RowID any          `json:"rowid,omitempty"`
-			Cells []digestAtom `json:"cells"`
-		}{rowID, atoms})
-
-		var retainErr error
-		if hashErr == nil && displayRow != nil {
+		if displayRow != nil {
 			if remainingSampleBytes != nil && displayBytes > *remainingSampleBytes {
 				sampleExhausted = true
 				sample.Truncated = true
 				displayRow = nil
-			} else {
-				retainErr = hold.reserve(ctx, displayBytes)
-				if retainErr == nil && remainingSampleBytes != nil {
-					*remainingSampleBytes -= displayBytes
-				}
+			} else if err := hold.reserve(ctx, displayBytes); err != nil {
+				return sample, 0, err
+			} else if remainingSampleBytes != nil {
+				*remainingSampleBytes -= displayBytes
 			}
-		}
-		if releaseRow != nil {
-			releaseRow()
-		}
-		if hashErr != nil {
-			return sample, 0, hashErr
-		}
-		if retainErr != nil {
-			return sample, 0, retainErr
 		}
 		if displayRow != nil {
 			sample.Rows = append(sample.Rows, displayRow)
