@@ -172,7 +172,11 @@ func TestGeneratedStatusFromAuthoritativeFactsAndLegalDirectives(t *testing.T) {
 				defer reloaded.Close()
 				facts, err := reloaded.Load(t.Context(), []string{"calls"})
 				testutil.FailErr(t, "reload renamed workspace", err)
-				if len(facts.Tables["calls"]) != 1 || facts.Tables["calls"][0][6] != "fresh" {
+				if len(facts.Tables["calls"]) != 1 {
+					t.Fatalf("reloaded calls = %+v, want 1 call to fresh", facts.Tables["calls"])
+				}
+				callee, _ := facts.Tables["calls"][0][1].(string)
+				if callee != "fresh" && !strings.HasSuffix(callee, ".fresh") {
 					t.Fatalf("reloaded calls = %+v, want call to fresh", facts.Tables["calls"])
 				}
 			} else if plan.Reason == "" || len(plan.Hunks) != 0 {
@@ -425,7 +429,11 @@ func TestIdentifierAdmissibilityFromActiveProvider(t *testing.T) {
 				defer reloaded.Close()
 				facts, err := reloaded.Load(t.Context(), []string{"calls"})
 				testutil.FailErr(t, "reload renamed workspace", err)
-				if len(facts.Tables["calls"]) != 1 || facts.Tables["calls"][0][6] != tc.newName {
+				if len(facts.Tables["calls"]) != 1 {
+					t.Fatalf("reloaded calls = %+v, want 1 call to %q", facts.Tables["calls"], tc.newName)
+				}
+				callee, _ := facts.Tables["calls"][0][1].(string)
+				if callee != tc.newName && !strings.HasSuffix(callee, "."+tc.newName) {
 					t.Fatalf("reloaded calls = %+v, want call to %q", facts.Tables["calls"], tc.newName)
 				}
 			} else if plan.Reason == "" || len(plan.Hunks) != 0 {

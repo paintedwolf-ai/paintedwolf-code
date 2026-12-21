@@ -2,14 +2,11 @@ package graph
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
-
-var pep263Encoding = regexp.MustCompile(`coding[:=][ \t]*[-_.a-zA-Z0-9]+`)
 
 // Only classify substitutions inside existing line comments. Preserve
 // whitespace, punctuation, literal text and the exact statement boundaries.
@@ -190,7 +187,7 @@ func (u *unit) pythonDocumentationComment(c CommentSpan) bool {
 	if c.Line == 1 && c.Column == 1 && strings.HasPrefix(raw, "#!") {
 		return false
 	}
-	if c.Line <= 2 && pep263Encoding.MatchString(raw) {
+	if c.Line <= 2 && isPythonEncodingComment(raw) {
 		return false
 	}
 	if c.Column == 1 && u.beforeFirstNode(c) && isPythonGeneratedDirective(raw) {
@@ -224,4 +221,30 @@ func isPythonSemanticComment(body string) bool {
 		}
 	}
 	return false
+}
+
+// isPythonEncodingComment matches PEP 263: coding[:=][ \t]*[-_.a-zA-Z0-9]+
+func isPythonEncodingComment(raw string) bool {
+	for idx := 0; idx < len(raw); {
+		pos := strings.Index(raw[idx:], "coding")
+		if pos < 0 {
+			return false
+		}
+		j := idx + pos + len("coding")
+		if j < len(raw) && (raw[j] == ':' || raw[j] == '=') {
+			j++
+			for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t') {
+				j++
+			}
+			if j < len(raw) && isPEP263Char(raw[j]) {
+				return true
+			}
+		}
+		idx += pos + len("coding")
+	}
+	return false
+}
+
+func isPEP263Char(b byte) bool {
+	return b == '-' || b == '_' || b == '.' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
