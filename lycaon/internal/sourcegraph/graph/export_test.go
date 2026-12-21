@@ -124,8 +124,9 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	id := view.Identity()
 	s := NewSourceWithBudget(cache, view, p, nil)
 	defer func() { _ = s.Close() }()
+	root := fingerprint(id.RootID, id.Visibility, id.SnapshotID, p.Version())
 	v := &moduleView{
-		root:       id.RootID,
+		root:       root,
 		byPath:     map[string]*fileSummary{},
 		modules:    map[namespace][]*fileSummary{},
 		pkgEntries: map[namespace][]pkgDeclEntry{},
@@ -176,7 +177,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	out := SummaryBindOut{Unresolved: map[string]int{}}
 	note := func(string, string) {}
 	for _, m := range v.docs {
-		prefix := filePrefix(id.RootID, m.exports.file)
+		prefix := filePrefix(root, m.exports.file)
 		for _, b := range m.exports.decls {
 			out.Defs = append(out.Defs, SummaryDefRow{
 				ID:            nodeID(prefix, b.index, b.node),
