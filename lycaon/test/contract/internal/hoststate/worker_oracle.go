@@ -107,7 +107,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		}
 		postLoadSchemas := turn.DeferredSchemas
 		offered := toolMetaNames(offeredMetas)
-		projectedSchemas := toolMetaSchemas(offeredMetas)
+		projectedSchemas := store.freezeSchemas(offeredMetas, postLoadSchemas)
 		schemasDigest, encErr := digestAdmittedValue(projectedSchemas)
 		proj = projectedTurnToolsEntry{
 			metas:            offeredMetas,

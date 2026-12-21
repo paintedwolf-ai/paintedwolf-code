@@ -21,71 +21,59 @@ var occurrenceIdentityFacts = map[string]bool{
 }
 
 func activation(gc *GuardContext) map[string]any {
+	out, _ := projectOccurrence(gc)
+	if gc != nil {
+		maps.Copy(out, gc.Published)
+		publishRecovery(out, gc)
+		publishRuleIdentity(out, gc)
+	}
+	return out
+}
+
+func projectOccurrence(gc *GuardContext) (map[string]any, map[string]any) {
 	bare := bareActivation(gc)
 	tiers := bareFactTiers
 	out := make(map[string]any, len(bare))
 	for name, value := range bare {
 		out[publishedName(name, tiers[name])] = value
 	}
-	if gc != nil {
-		for name, value := range oarcopy.FactsFromData(gc.ObservationData) {
-			// Rejection presentation metadata cannot replace canonical protocol observations.
-			if !strings.HasPrefix(name, "paintedwolf.") || occurrenceIdentityFacts[name] {
-				continue
-			}
-			// Host presentation fields are declared strings; serialize structured values at the boundary.
-			if declaredFactTypes[name] == "string" && strings.HasPrefix(name, "paintedwolf.") {
-				if value == nil {
-					value = ""
-				} else if _, ok := value.(string); !ok {
-					if encoded, err := json.Marshal(value); err == nil {
-						value = string(encoded)
-					}
+	if gc == nil {
+		return out, nil
+	}
+	observed := oarcopy.FactsFromData(gc.ObservationData)
+	for name, value := range observed {
+		// Rejection presentation metadata cannot replace canonical protocol observations.
+		if !strings.HasPrefix(name, "paintedwolf.") || occurrenceIdentityFacts[name] {
+			delete(observed, name)
+			continue
+		}
+		// Host presentation fields are declared strings; serialize structured values at the boundary.
+		if declaredFactTypes[name] == "string" {
+			if value == nil {
+				value = ""
+			} else if _, ok := value.(string); !ok {
+				if encoded, err := json.Marshal(value); err == nil {
+					value = string(encoded)
 				}
 			}
-			out[name] = value
 		}
-		for name, value := range gc.Published {
-			out[name] = value
-		}
-		// Enforce the coupled nonblank-summary invariant on the final effective
-		// source-navigation pair after ObservationData and Published overlays.
-		effPolicy, _ := out["paintedwolf.source_nav_policy"].(string)
-		effSummary, _ := out["paintedwolf.source_nav_summary"].(string)
-		out["paintedwolf.source_nav_policy"] = projectedSourceNavPolicy(effPolicy, effSummary)
-		// The operation is the reached native operation beneath command, otherwise
-		// the actual tool. Selectors name it without impersonating a tool call.
-		operation, _ := out["paintedwolf.native_operation"].(string)
-		if operation == "" {
-			operation = gc.Invocation.Tool
-		}
-		out["paintedwolf.operation"] = operation
-		// The canonical command spelling follows the observed native operation,
-		// never diagnostic data; tool legs have no single command form.
-		nativeOperation, _ := out["paintedwolf.native_operation"].(string)
-		if form := oarcopy.CommandFormOf(nativeOperation); form != "" {
-			out["paintedwolf.command_form"] = form
-		} else {
-			delete(out, "paintedwolf.command_form")
-		}
-		// Authoritative invocation and diagnostic facts overwrite any untrusted keys in ObservationData or Published.
-		oarcopy.PublishInvocationRecovery(out, gc.Invocation.Tool, gc.Invocation.ToolArgs, gc.Invocation.CapabilityContract)
-		narrowCapabilityRecoveryByProjectedSchema(out, gc.Reach, gc.Invocation.Tool)
-		oarcopy.PublishDiagnosticKnowledge(out, gc.ObservationData)
-		// A sandbox refusal names its sockets outside the observation data.
-		if len(gc.Refusals.RefusedSocketPaths) > 0 {
-			oarcopy.PublishSocketReferences(out, gc.Refusals.RefusedSocketPaths)
-		}
-		if len(gc.Refusals.RefusedOwnSocketPaths) > 0 || len(gc.Refusals.OwnSocketReferences) > 0 {
-			oarcopy.PublishOwnSocketReferences(out, gc.Refusals.RefusedOwnSocketPaths, gc.Refusals.OwnSocketReferences)
-		}
-
-		// Occurrence data never replaces the counts the engine maintains.
-		out["fire_count"], out["breaker_count"], out["paintedwolf.anchor"] = gc.Counters.FireCount, gc.Counters.BreakerCount, gc.Anchor
-		out["same_code_reject_run"], out["same_call_run"] = gc.Counters.SameCodeRejectRun, gc.Counters.SameCallRun
-		out["paintedwolf.credential_decisions"] = gc.Counters.CredentialDecisions
+		out[name] = value
 	}
-	return out
+	return out, observed
+}
+
+func publishRecovery(out map[string]any, gc *GuardContext) {
+	// Authoritative invocation and diagnostic facts overwrite any untrusted keys in ObservationData or Published.
+	oarcopy.PublishInvocationRecovery(out, gc.Invocation.Tool, gc.Invocation.ToolArgs, gc.Invocation.CapabilityContract)
+	narrowCapabilityRecoveryByProjectedSchema(out, gc.Reach, gc.Invocation.Tool)
+	oarcopy.PublishDiagnosticKnowledge(out, gc.ObservationData)
+	// A sandbox refusal names its sockets outside the observation data.
+	if len(gc.Refusals.RefusedSocketPaths) > 0 {
+		oarcopy.PublishSocketReferences(out, gc.Refusals.RefusedSocketPaths)
+	}
+	if len(gc.Refusals.RefusedOwnSocketPaths) > 0 || len(gc.Refusals.OwnSocketReferences) > 0 {
+		oarcopy.PublishOwnSocketReferences(out, gc.Refusals.RefusedOwnSocketPaths, gc.Refusals.OwnSocketReferences)
+	}
 }
 
 func narrowCapabilityRecoveryByProjectedSchema(out map[string]any, reach toolreach.Request, tool string) {
@@ -204,7 +192,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"worker_summary_present":              gc.Grounding.WorkerSummaryPresent,
 		"worker_artifact_present":             gc.Grounding.WorkerArtifactPresent,
 		"worker_artifact_measured":            gc.Grounding.WorkerArtifactMeasured,
-		"repeated_rejection_code":             gc.Counters.RepeatedRejectCode,
 		"worker_attempted_mutation":           gc.Workers.WorkerAttemptedMutation,
 		"batch_ready_ignoring_progress":       gc.Workflow.BatchReadyIgnoringProgress,
 		"synthesis_delay_count":               gc.Workflow.SynthesisDelayCount,
@@ -233,10 +220,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"repo_known_empty":                    gc.Grounding.RepoKnownEmpty,
 		"last_audit_ungrounded":               gc.Grounding.LastAuditUngrounded,
 		"grounding_escalated":                 gc.Grounding.GroundingEscalated,
-		"prompt_injection_score":              gc.Content.PromptInjectionScore,
-		"jailbreak_score":                     gc.Content.JailbreakScore,
-		"pii_entities":                        mapList(gc.Content.PIIEntities),
-		"secret_matches":                      mapList(gc.Content.SecretMatches),
 		"editorconfig_mismatch":               gc.Source.EditorConfigMismatch,
 		"syntax_check_overridden":             gc.Source.SyntaxCheckOverridden,
 		"source_analysis_unavailable":         gc.Source.SourceAnalysisUnavailable,
@@ -251,7 +234,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"source_nav_policy":                   projectedSourceNavPolicy(gc.Source.SourceNavPolicy, gc.Source.SourceNavSummary),
 		"source_nav_summary":                  gc.Source.SourceNavSummary,
 	}
-	maps.Copy(out, counterActivation(gc))
+	maps.Copy(out, ruleActivation(gc))
 	maps.Copy(out, mcpActivation(gc))
 	maps.Copy(out, executionActivation(gc))
 	maps.Copy(out, rejectObservationActivation(gc))
@@ -293,10 +276,8 @@ func mcpActivation(gc *GuardContext) map[string]any {
 		"mcp_server_enabled":     gc.MCP.MCPServerEnabled,
 		"mcp_configured_servers": gc.MCP.configuredServers(),
 		"mcp_enabled_servers":    gc.MCP.enabledServers(),
-		"mcp_result":             mapOrEmpty(gc.MCP.MCPFields),
 		"mcp_call_ok":            gc.MCP.MCPCallOK,
 		"mcp_error_code":         gc.MCP.MCPErrorCode,
-		"mcp_schema_matched":     gc.MCP.MCPSchemaMatched,
 	}
 }
 
