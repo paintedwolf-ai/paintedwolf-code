@@ -60,7 +60,7 @@ func (l *modelTurn) projectRequestReaderAndProcedures(
 	var err error
 	messages, err = l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
 	if err == nil && l.Context.Deps.ToolProcedureInputs != nil {
-		procedureTools, err = l.Context.Deps.ToolProcedureInputs(reader)
+		procedureTools, err = l.Context.Deps.ToolProcedureInputs(readerCtx, reader)
 	}
 	readerSpan.End(err)
 	if err != nil {

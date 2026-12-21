@@ -430,7 +430,12 @@ func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans
 			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState { return surfaceState },
 			StandingActivations:   func(string) []modelcall.StandingActivation { return activations },
 			ContextSurfaceDeps: ContextSurfaceDeps{
-				ToolProcedureInputs: func(prompts.Reader) ([]string, error) { return []string{"task"}, nil },
+				ToolProcedureInputs: func(ctx context.Context, _ prompts.Reader) ([]string, error) {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					return []string{"task"}, nil
+				},
 			},
 		},
 	})
