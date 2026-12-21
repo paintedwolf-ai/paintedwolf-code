@@ -146,7 +146,7 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 	}
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
-	warmCatalog := sourcecatalog.New()
+	warmCatalog := sourcecatalog.Process()
 	roots := []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}}
 	_, err := warmCatalog.Snapshot(ctx, "p", roots)
 	testutil.FailErr(t, "warm catalog snapshot", err)

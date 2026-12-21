@@ -451,7 +451,6 @@ func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (S
 	for p := range rec.dirtyPaths {
 		paths = append(paths, p)
 	}
-	observed := rec.observed
 	rec.dirtyPaths = nil
 	rec.fullReconcile = false
 	c.mu.Unlock()
@@ -460,13 +459,6 @@ func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (S
 		return c.build(ctx, []Root{root}, policy)
 	}
 	if len(paths) == 0 {
-		// Only reuse base when this catalog has actually observed the current
-		// epoch; an unobserved advance (e.g. withheld or unsubscribed delivery)
-		// must never re-stamp a stale generation with the newer epoch.
-		baseEpoch, hasBaseEpoch := base.Epochs[root.ID]
-		if !hasBaseEpoch || (!repochange.EpochCurrent(root.Path, baseEpoch) && !repochange.EpochCurrent(root.Path, observed)) {
-			return c.build(ctx, []Root{root}, policy)
-		}
 		// The watcher delivered nothing that touches this tree since base.
 		base.Moving = false
 		return base, nil

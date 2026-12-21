@@ -101,8 +101,7 @@ func newFreshnessRoutes(t *testing.T) *freshnessRoutes {
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
 	svc.BindDatabasePython(py.WorkspaceAvailable, tcSvc.DatabasePythonReady)
-	effects, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	profile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
+	profile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: toolcontract.AllCommandEffects()}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 
