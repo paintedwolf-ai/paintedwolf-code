@@ -6,11 +6,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -22,10 +22,7 @@ func TestWorkflowPersistE2E(t *testing.T) {
 	proj := CreateProjectHTTP(t, srv, t.TempDir())
 	sess := CreateSessionForProjectHTTP(t, srv, proj.ID, wire.SessionPostureBuild)
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	file := testpath.CallerFile()
 	manifestPath := filepath.Join(filepath.Dir(file), "..", "contract", "testdata", "workflow", "compose_session_plan.yaml")
 	manifestYAML, err := os.ReadFile(manifestPath)
 	testutil.FailErr(t, "read file", err)
