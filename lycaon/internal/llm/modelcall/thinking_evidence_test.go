@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,11 +32,9 @@ func TestUnsupportedReasoningOmitsControlsAcrossTransports(t *testing.T) {
 }
 
 func TestThinkingEvidencePrecedence(t *testing.T) {
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	providerprofile.PublishCatalogRules(nil, []modelinfo.ThinkingRule{{Prefixes: []string{"family"}, Style: "effort_levels", AlwaysOn: true,
+	providerprofiletest.Publish(t, nil, []modelinfo.ThinkingRule{{Prefixes: []string{"family"}, Style: "effort_levels", AlwaysOn: true,
 		Controls: &modelinfo.ThinkingCapabilities{State: "supported", Efforts: []string{"high"}},
 	}}, nil, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 	unsupported := modelinfo.Evidence(modelinfo.CapabilityUnsupported, "fixture")
 	for _, tc := range []struct {
 		name   string

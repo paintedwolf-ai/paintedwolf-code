@@ -12,14 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func withThinkingRules(t *testing.T, rules []modelinfo.ThinkingRule) {
 	t.Helper()
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	providerprofile.PublishCatalogRules(nil, rules, nil, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
+	providerprofiletest.Publish(t, nil, rules, nil, nil)
 }
 
 func bundledThinkingRules(t *testing.T) []modelinfo.ThinkingRule {
@@ -226,7 +225,7 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 	testutil.FailErr(t, "load bundled provider config", err)
 	kinds, err := providerkind.Load()
 	testutil.FailErr(t, "load provider kinds", err)
-	providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
+	providerprofiletest.Publish(t, kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 
 	// 1. model_thinking: exact, else longest prefix, else uniform default; order-independent.
 	revThinking := slices.Clone(cfg.ModelThinking)
@@ -310,10 +309,8 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 					probes = append(probes, "us."+tok)
 				}
 				for _, probe := range probes {
-					providerprofile.PublishCatalogRules(nil, cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
-					got := base.ForModel(probe)
-					providerprofile.PublishCatalogRules(nil, nil, nil, revCache)
-					rev := base.ForModel(probe)
+					got := base.ForModelIn(probe, cfg.ModelPromptCache)
+					rev := base.ForModelIn(probe, revCache)
 					if got != rev {
 						t.Fatalf("prompt cache profile %q probe %q order-dependent: %+v vs %+v", profileName, probe, got, rev)
 					}
@@ -321,7 +318,6 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 			}
 		}
 	}
-	providerprofile.PublishCatalogSnapshot(nil)
 }
 
 func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) {
@@ -331,7 +327,7 @@ func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) 
 	testutil.FailErr(t, "load provider kinds", err)
 	windows, err := modelinfo.LoadModelContextWindows()
 	testutil.FailErr(t, "load bundled context windows", err)
-	providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
+	providerprofiletest.Publish(t, kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 	withThinkingRules(t, cfg.ModelThinking)
 	setCutoffRules(t, []modelinfo.CutoffRule{
 		{Models: []string{"gpt-5.6-sol"}, Cutoff: "2026-01"},
@@ -381,14 +377,13 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	testutil.FailErr(t, "load bundled provider config", err)
 	windows, err := modelinfo.LoadModelContextWindows()
 	testutil.FailErr(t, "load bundled context windows", err)
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	providerprofile.PublishCatalogRules(
+	providerprofiletest.Publish(
+		t,
 		nil,
 		cfg.ModelThinking,
 		[]modelinfo.CutoffRule{{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"}},
 		cfg.ModelPromptCache,
 	)
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 
 	foreignIDs := []string{
 		"accounts/fireworks/models/kimi-k2p7-code",

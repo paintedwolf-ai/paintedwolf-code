@@ -9,13 +9,13 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestLocalRulePublicationOverridesShippedSelectors(t *testing.T) {
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
+	providerprofiletest.RestoreOnCleanup(t)
 	cfg, err := LoadProviderConfig()
 	testutil.FailErr(t, "load bundled provider config", err)
 
@@ -63,8 +63,7 @@ model_prompt_cache:
 }
 
 func TestDeviceModelRulesRetainOnlySupportedSelectors(t *testing.T) {
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
+	providerprofiletest.RestoreOnCleanup(t)
 	cfg, err := LoadProviderConfig()
 	testutil.FailErr(t, "load shipped settings", err)
 	openaiPolicy := cfg.PromptCacheProfiles["openai"]
@@ -216,8 +215,7 @@ model_prompt_cache:
 
 func TestLocalModelRulesDoNotRelaxOtherSelectorValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "providers.local.yaml")
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
+	providerprofiletest.RestoreOnCleanup(t)
 	for table, field := range map[string]string{"model_thinking": "style: none", "model_cutoff": "cutoff: \"2025-01\""} {
 		for _, mixed := range []string{"", "    match: [example]\n"} {
 			valid := "providers: []\n" + table + ":\n  - models: [example]\n    " + field + "\n" + mixed
