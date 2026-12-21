@@ -1137,6 +1137,10 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					return "@output/reach/should-not-publish.txt", true
 				}}
 				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), stubManifests{manifest: slowManifest, ok: true}, pub)
+				defer func() {
+					svc.ClearSession("s-preexp")
+					synctest.Wait()
+				}()
 				pExp, okExp := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 					SessionID: "s-preexp", ProjectID: "proj-exp", SessionOutputDir: "/out",
 					TurnID: "t1", CallerID: "c1", Observation: pol.obs,

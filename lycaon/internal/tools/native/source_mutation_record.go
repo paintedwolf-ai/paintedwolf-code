@@ -379,6 +379,34 @@ func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
 	})
 }
 
+func recordEditorSourceNavWrite(tctx tools.ToolContext, absPath string, before, after tools.EditorDocumentText) {
+	op := api.SourceChangeOpWrite
+	if before.Absent {
+		op = api.SourceChangeOpCreate
+	}
+	var beforeBytes []byte
+	if !before.Absent {
+		beforeBytes = []byte(before.Text)
+	}
+	afterBytes := []byte(after.Text)
+	beforeSHA := before.SHA256
+	if beforeSHA == "" && !before.Absent {
+		beforeSHA = textfile.SHA256(beforeBytes)
+	}
+	afterSHA := after.SHA256
+	if afterSHA == "" {
+		afterSHA = textfile.SHA256(afterBytes)
+	}
+	recordSourceNavCommittedWrite(tctx, agentMutation{
+		Op:           op,
+		AbsPath:      absPath,
+		Before:       beforeBytes,
+		After:        afterBytes,
+		BeforeSHA256: beforeSHA,
+		AfterSHA256:  afterSHA,
+	})
+}
+
 func recordCommittedOutsideMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, operationID string) bool {
 	outsideID := tc.Source.OutsideRoot.ID
 	if tc.Effects.Out == nil || outsideID == "" || mutation.IsDir || mutation.IsLink || operationID == "" {
