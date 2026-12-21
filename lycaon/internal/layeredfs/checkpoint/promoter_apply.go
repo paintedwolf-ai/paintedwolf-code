@@ -40,6 +40,7 @@ type PromotionJournalRecord struct {
 	RefImportStatus     EffectStatus              `json:"ref_import_status"`
 	ImportedRefs        map[string]string         `json:"imported_refs,omitempty"`
 	AppliedPaths        []layeredfs.QualifiedPath `json:"applied_paths,omitempty"`
+	TargetRoots         map[string]string         `json:"target_roots,omitempty"`
 	UpdatedAt           time.Time                 `json:"updated_at"`
 }
 
@@ -134,7 +135,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	}
 	rec := PromotionJournalRecord{
 		TransactionID: txID, CheckpointID: m.CheckpointID, PreviewID: req.Preview.PreviewID, State: PromotionStateApplied,
-		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus, UpdatedAt: time.Now().UTC(),
+		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus, TargetRoots: normalizeTargetRoots(pr.cfg.TargetRoots), UpdatedAt: time.Now().UTC(),
 	}
 	for _, change := range req.Preview.PlannedChanges {
 		rec.AppliedPaths = append(rec.AppliedPaths, change.Path)
@@ -197,4 +198,22 @@ func sameTargetObservation(a, b TargetObservation) bool {
 	default:
 	}
 	return false
+}
+
+func normalizeTargetRoots(roots map[string]string) map[string]string {
+	if len(roots) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(roots))
+	for id, dir := range roots {
+		if id == "" || dir == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(dir); err == nil {
+			out[id] = filepath.Clean(abs)
+		} else {
+			out[id] = filepath.Clean(dir)
+		}
+	}
+	return out
 }

@@ -190,6 +190,7 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 		TransactionID: "tx-cp-parent-A",
 		WorkerID:      "worker-parent",
 		ProjectID:     "proj-stack",
+		TargetRoots:   map[string]string{"primary": trunkSeq},
 	})
 
 	planSeq, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
