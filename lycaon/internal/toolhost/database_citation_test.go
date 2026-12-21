@@ -331,7 +331,7 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 	if len(cutDel) != 0 {
 		t.Fatalf("partial multiline row unexpectedly earned credit: %+v", cutDel)
 	}
-	evidence.BindUncreditedCommandHandle(f.Session, cutOut.Receipt.ID, "command#1")
+	evidence.BindUncreditedCommandHandle(f.Session, cutOut.ProgramID, "command#1")
 	if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string) bool { return true }); !ok || res.Reason != "cut" {
 		t.Fatalf("partial multiline cut provenance = %+v ok=%v, want cut", res, ok)
 	}
@@ -418,7 +418,7 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 			evidence.ClearUncreditedRecords(f.Session)
 			recOut, recDel := runRecordsCommand(t, f, baseSQL+stage.pipe)
 			_, fileDel := runRecordsCommand(t, f, `cat rows.txt`+stage.pipe)
-			evidence.BindUncreditedCommandHandle(f.Session, recOut.Receipt.ID, "command#1")
+			evidence.BindUncreditedCommandHandle(f.Session, recOut.ProgramID, "command#1")
 
 			var gotIDs []string
 			var recBytes int64
@@ -513,7 +513,7 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			if len(del) != 0 {
 				t.Fatalf("uncredited query unexpectedly delivered %+v", del)
 			}
-			evidence.BindUncreditedCommandHandle(f.Session, out.Receipt.ID, "command#1")
+			evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
 
 			// Authorized recipient receives structured reason + executable direct query.
 			auth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel string) bool {
@@ -587,7 +587,7 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		if len(del) != 0 {
 			t.Fatalf("mixed uncredited command unexpectedly delivered %+v", del)
 		}
-		evidence.BindUncreditedCommandHandle(f.Session, out.Receipt.ID, "command#1")
+		evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
 
 		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string) bool { return true })
 		if !ok || m1.Reason != "cut" {
@@ -676,7 +676,7 @@ func TestScalarVsAggregateMinMaxRecordCredit(t *testing.T) {
 			if len(del) != 0 {
 				t.Fatalf("%s unexpectedly delivered %+v", tc.name, del)
 			}
-			evidence.BindUncreditedCommandHandle(f.Session, out.Receipt.ID, "command#1")
+			evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
 			res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string) bool { return true })
 			if !ok || res.Reason != "aggregated" {
 				t.Fatalf("%s uncredited provenance = %+v ok=%v, want aggregated", tc.name, res, ok)
