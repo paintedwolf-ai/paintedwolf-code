@@ -36,11 +36,11 @@ release rehearsal children receive only the
 ./task gitengine:fetch   # in each fresh worktree, before tests that use Git
 ```
 
-Setup installs Den dependencies and distribution tools (`--ci-inputs repository-tools`);
-missing inputs fail with `HostSetupRequired`. Verification copies staged inputs
-without fetching them, so prepare fresh worktrees first. Hosted and offline hosts
-use `./task setup-dev -- --ci-inputs` (`--summary setup-dev` lists modes). Run
-`./task` from the repo root; direnv allows `.envrc`.
+Setup installs Den and distribution tools (`--ci-inputs repository-tools`), raising
+`HostSetupRequired` if missing. Verification copies staged inputs without fetching;
+prepare worktrees first. Hosted/offline hosts use `./task setup-dev -- --ci-inputs`
+(`./task --summary setup-dev` lists modes). With direnv, setup authorizes `.envrc`;
+run `./task` from repo root.
 
 ### Apple silicon hosts
 
