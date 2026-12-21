@@ -11,7 +11,7 @@ import (
 // racyStatWindow bounds how close a file's latest metadata timestamp can be to
 // scan time before a same-tick in-place replacement could collide with the
 // recorded revision key (for example on Linux's coarse kernel clock ticks).
-const racyStatWindow = 50 * time.Millisecond
+const racyStatWindow = 250 * time.Millisecond
 
 type racyKey struct {
 	storeFile string

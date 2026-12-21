@@ -196,16 +196,23 @@ func scanBatches(
 			return finishPipeline(cancelErr)
 		}
 		if backgroundWarm && end < len(stale) {
-			timer := time.NewTimer(2 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return scanned, lastRev, pubErrors, pubReasons, ctx.Err()
-			case <-timer.C:
+			if err := waitBackgroundYield(ctx); err != nil {
+				return scanned, lastRev, pubErrors, pubReasons, err
 			}
 		}
 	}
 	return finishPipeline(nil)
+}
+
+func waitBackgroundYield(ctx context.Context) error {
+	timer := time.NewTimer(2 * time.Millisecond)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func scanChunk(
