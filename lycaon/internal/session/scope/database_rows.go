@@ -92,7 +92,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	if m.databases == nil {
 		return
 	}
-	f, _ := m.databaseFrame(ctx, sess, profile, nil)
+	f := m.databaseFrame(ctx, sess, profile, nil)
 	if f == nil {
 		return
 	}

@@ -53,22 +53,20 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 // DatabaseFrame shares the root session's spelling ledger. Workers have separate
 // saved investigations. A changed session or worktree cannot reuse a lease.
 func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
-	frame, _ := m.databaseFrame(ctx, sess, profile, nil)
-	return frame
+	return m.databaseFrame(ctx, sess, profile, nil)
 }
 
 // InvestigationFrame permits a reviewed transfer on exactly the selected
 // attempt. The ordinary execution and prompt paths exclude settled jobs.
 func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
-	frame, _ := m.databaseFrame(ctx, sess, profile, task)
-	return frame
+	return m.databaseFrame(ctx, sess, profile, task)
 }
 
 // Project prompt capabilities through the same actor used to capture the
 // frame. The caller may be a parent session or an earlier queued kick.
-func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, context.Context) {
+func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
-		return nil, ctx
+		return nil
 	}
 	actor := sess.ID
 	if profile == "" {
@@ -76,17 +74,17 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 	}
 	assignment, ok := m.databaseAssignment(ctx, sess)
 	if !ok {
-		return nil, ctx
+		return nil
 	}
 	if task != nil {
 		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.mode == api.SessionModeAsk {
-			return nil, ctx
+			return nil
 		}
 	} else if assignment.status == api.WorkerStatusComplete {
-		return nil, ctx
+		return nil
 	}
 	ctx = assignment.bind(ctx, actor, profile)
-	return m.captureDatabaseFrame(ctx, sess, profile, assignment), ctx
+	return m.captureDatabaseFrame(ctx, sess, profile, assignment)
 }
 
 func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, profile string, assignment databaseAssignment) *workspace.Frame {
