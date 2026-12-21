@@ -33,10 +33,16 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 		}
 	}
 	observing := pongoplain.ObservingOutput(ctx)
-	renderedCopy, emittedBindings := renderRuleCopy(r, facts, observing)
+	var renderedCopy map[string]string
 	var emittedValues map[string][]pongoplain.EmittedValue
-	if observing && len(emittedBindings) > 0 {
-		emittedValues = resolveRuleEmittedValues(emittedBindings, gc, data, stepSpans)
+	if observing {
+		var emittedBindings map[string][]oarcore.EmittedBinding
+		renderedCopy, emittedBindings = renderRuleCopy(r, facts, true)
+		if len(emittedBindings) > 0 {
+			emittedValues = resolveRuleEmittedValues(emittedBindings, gc, data, stepSpans)
+		}
+	} else {
+		renderedCopy = RenderRuleCopy(r, facts)
 	}
 	return Decision{
 		Effect:            r.Effect,
