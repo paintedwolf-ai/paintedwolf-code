@@ -32,7 +32,7 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
-func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin) {
+func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink) {
 	relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
 	if !ok {
 		return
@@ -47,6 +47,7 @@ func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin) 
 		EvidenceKind: string(rel.Evidence.Kind),
 		RecordID:     id,
 		DirectQuery:  shell.DirectRecordQuery(rel),
+		Sink:         sink,
 	})
 }
 
@@ -140,9 +141,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
+				sink := tools.RecordSinkFromContext(ctx)
 				output := &databaseOutput{
 					sink:        streams.Output,
-					onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin) },
+					onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin, sink) },
 				}
 				identity := tc.Identity
 				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}

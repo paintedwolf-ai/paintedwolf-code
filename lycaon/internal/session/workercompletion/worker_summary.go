@@ -194,8 +194,8 @@ func decideWorkerSummary(
 	report WorkerCompletionReport,
 ) (WorkerSummaryEvalResult, error) {
 	data := guidance.OffenderHintData(obs.Offenders)
+	roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
 	if audit != nil {
-		roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
 		report.Findings = append([]WorkerFinding(nil), report.Findings...)
 		for i, finding := range report.Findings {
 			report.Findings[i].Cite = guidance.FindingCitation(roots, audit.ev, finding.Path, finding.Line, finding.Excerpt)
@@ -218,7 +218,7 @@ func decideWorkerSummary(
 	gc.Session.WorkerLeg = true
 	tools.RegisterRecoveryFacts(toolreach.WithRequest(ctx, in.Reach), gc)
 	publishWorkerSummaryFacts(gc, in.AgentType, obs)
-	putWorkerRejectData(gc, in.ChildSessionID, in.Reach, obs, data)
+	putWorkerRejectData(gc, in.ChildSessionID, api.UserTurnOrdinal(in.ChildMessages), in.Reach, roots.HasVisibleRoot(), obs, data)
 	var code string
 	var effect oarcore.Effect
 	var copy map[string]string
@@ -275,7 +275,7 @@ func publishWorkerSummaryFacts(gc *oar.GuardContext, agentType string, obs worke
 	}
 }
 
-func putWorkerRejectData(gc *oar.GuardContext, sessionID string, reach toolreach.Request, obs workerSummaryObs, data map[string]any) {
+func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int, reach toolreach.Request, hasVisibleRoot bool, obs workerSummaryObs, data map[string]any) {
 	if gc == nil {
 		return
 	}
@@ -305,8 +305,8 @@ func putWorkerRejectData(gc *oar.GuardContext, sessionID string, reach toolreach
 		if handleData == nil {
 			handleData = map[string]any{}
 		}
-		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, obs.UnobservedCitedHandles, func(string) bool {
-			return reach.ProgramMode("sqlite3", "query")
+		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, obs.UnobservedCitedHandles, func(relation string) bool {
+			return reach.RecordRelation(relation, hasVisibleRoot)
 		}); ok {
 			handleData["citation_uncredited_reason"] = resolved.Reason
 			if resolved.DirectQuery != "" {

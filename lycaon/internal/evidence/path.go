@@ -24,6 +24,16 @@ type CitationRoots struct {
 	ProjectDir string
 }
 
+// HasVisibleRoot reports whether at least one non-outside project root is visible.
+func (r CitationRoots) HasVisibleRoot() bool {
+	for _, root := range r.Roots {
+		if !root.Outside {
+			return true
+		}
+	}
+	return strings.TrimSpace(r.ProjectDir) != ""
+}
+
 // NormalizeLedgerPath is the ByPath key for a path token. Folds \ to /.
 func NormalizeLedgerPath(token string) string {
 	token = strings.TrimSpace(token)

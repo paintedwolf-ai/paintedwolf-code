@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -126,10 +127,13 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 	return outputStreamClass{piped: true}
 }
 
-// countingStreamWriter records whether a producer wrote to its stream.
+// countingStreamWriter records whether a producer wrote to its stream and which
+// record:<relation>/<identity> mappings it projected onto that stream.
 type countingStreamWriter struct {
-	w     io.Writer
-	bytes atomic.Int64
+	w              io.Writer
+	bytes          atomic.Int64
+	recordMu       sync.Mutex
+	recordMappings map[string]bool
 }
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
@@ -138,6 +142,27 @@ func (c *countingStreamWriter) Write(p []byte) (int, error) {
 		c.bytes.Add(int64(n))
 	}
 	return n, err
+}
+
+func (c *countingStreamWriter) noteRecordMapping(sourceID string) {
+	c.recordMu.Lock()
+	if c.recordMappings == nil {
+		c.recordMappings = map[string]bool{}
+	}
+	c.recordMappings[sourceID] = true
+	c.recordMu.Unlock()
+}
+
+func (c *countingStreamWriter) hasRecordMapping(sourceID string) bool {
+	c.recordMu.Lock()
+	defer c.recordMu.Unlock()
+	return c.recordMappings[sourceID]
+}
+
+func (c *countingStreamWriter) hasAnyRecordMapping() bool {
+	c.recordMu.Lock()
+	defer c.recordMu.Unlock()
+	return len(c.recordMappings) > 0
 }
 
 // countingMappedWriter counts a sink that keeps source mappings. Producers
@@ -152,6 +177,9 @@ func (c countingMappedWriter) Write(p []byte) (int, error) {
 }
 
 func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSourceMapping) error {
+	if strings.HasPrefix(mapping.Source.SourceID, "record:") {
+		c.counter.noteRecordMapping(mapping.Source.SourceID)
+	}
 	return c.mappings.RecordSourceMapping(mapping)
 }
 

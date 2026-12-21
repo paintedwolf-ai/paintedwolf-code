@@ -42,6 +42,7 @@ type programProvenanceState struct {
 	activeTrackers       []*opProvenanceTracker
 	custodyErr           error
 	printedPages         []evidence.DeliveredPage
+	recordDispositions   map[string]string
 }
 
 type opProvenanceTracker struct {
@@ -211,12 +212,74 @@ func (r *programRun) beginOpTracker() *opProvenanceTracker {
 }
 
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
+	mappedIn, _ := streams.Input.(commandprogram.MappedInput)
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output)
 	streams.Error, errCounter = countProducerStream(streams.Error)
 	return streams, func() {
+		r.recordStageDispositions(ctx, mappedIn, outClass, outCounter)
 		r.finishOpTracker(ctx, tracker, outClass, outCounter.bytes.Load() > 0, errClass, errCounter.bytes.Load() > 0)
 	}
+}
+
+func (r *programRun) recordStageDispositions(ctx context.Context, mappedIn commandprogram.MappedInput, outClass outputStreamClass, outCounter *countingStreamWriter) {
+	if r == nil || mappedIn == nil || outCounter == nil {
+		return
+	}
+	upstream, err := mappedIn.SettledSourceMappings(ctx)
+	if err != nil || len(upstream) == 0 {
+		return
+	}
+	var recordSources []string
+	seen := map[string]bool{}
+	for _, m := range upstream {
+		if strings.HasPrefix(m.Source.SourceID, "record:") && !seen[m.Source.SourceID] {
+			seen[m.Source.SourceID] = true
+			recordSources = append(recordSources, m.Source.SourceID)
+		}
+	}
+	if len(recordSources) == 0 {
+		return
+	}
+	outWrote := outCounter.bytes.Load() > 0
+	projectedAny := outCounter.hasAnyRecordMapping()
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	if r.provenance.recordDispositions == nil {
+		r.provenance.recordDispositions = map[string]string{}
+	}
+	for _, sourceID := range recordSources {
+		switch {
+		case outCounter.hasRecordMapping(sourceID):
+			if outClass.redirectPath != "" {
+				r.provenance.recordDispositions[sourceID] = "cut"
+			}
+		case outClass.redirectPath != "":
+			r.provenance.recordDispositions[sourceID] = "cut"
+		case projectedAny:
+			r.provenance.recordDispositions[sourceID] = "cut"
+		case outWrote:
+			r.provenance.recordDispositions[sourceID] = "transformed"
+		default:
+			r.provenance.recordDispositions[sourceID] = "cut"
+		}
+	}
+}
+
+func (r *programRun) snapshotRecordDispositions() map[string]string {
+	if r == nil {
+		return nil
+	}
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	if len(r.provenance.recordDispositions) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(r.provenance.recordDispositions))
+	for k, v := range r.provenance.recordDispositions {
+		out[k] = v
+	}
+	return out
 }
 
 func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceTracker, outClass outputStreamClass, outWrote bool, errClass outputStreamClass, errWrote bool) {

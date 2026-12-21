@@ -152,7 +152,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		}
 	}
 	if !settledStdoutRecords {
-		settleRecordProvenance(run, false, nil, nil)
+		settleRecordProvenance(run, nil, nil)
 	}
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err
@@ -339,15 +339,11 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	}
 	defer resolved.Close()
 	creditedRecords := map[string]bool{}
-	hasData := false
 	for _, part := range output.ranges {
-		if len(part.data) > 0 {
-			hasData = true
-		}
 		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}}, creditedRecords)
 	}
 	if window.Stream == "stdout" {
-		settleRecordProvenance(run, hasData, resolved.Mappings, creditedRecords)
+		settleRecordProvenance(run, resolved.Mappings, creditedRecords)
 		commitProgramWindows(ctx, r.SourceObserver, run, program, window.Ref, output.ranges)
 	}
 	if output.spill != nil {

@@ -148,7 +148,25 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 	if err != nil {
 		return nil, err
 	}
-	return toolreach.NewProgramTable(reachable, modes).WithRedirectPublication(redirectAllowed), nil
+	table := toolreach.NewProgramTable(reachable, modes).WithRedirectPublication(redirectAllowed)
+	if authorizer := recordRelationAuthorizer(ctx, e.policy, filter); authorizer != nil {
+		table = table.WithRecordRelations(authorizer)
+	}
+	return table, nil
+}
+
+func recordRelationAuthorizer(ctx context.Context, policy any, filter platform.ToolFilter) toolreach.RecordRelations {
+	checker, ok := policy.(interface {
+		RecordRelationAllowed(ctx context.Context, profileID, relation string) (bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	profileID := filter.ProfileID
+	return func(relation string) bool {
+		allowed, err := checker.RecordRelationAllowed(ctx, profileID, relation)
+		return err == nil && allowed
+	}
 }
 
 func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, bool, error) {

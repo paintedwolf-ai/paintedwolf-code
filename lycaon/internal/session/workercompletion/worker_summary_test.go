@@ -784,19 +784,25 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
 		DirectQuery:  directQuery,
+		ProgramID:    "prog-1",
+		Turn:         0,
 	})
+	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
 
 	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(programs)
+	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
+		programs.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
+	)
 
-	// Associated recall#1 with authorized reach populates reason + direct query.
+	// Bound command#1 with authorized reach populates reason + direct query.
 	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
 		Reach:          authReach,
 		Report: workercompletion.WorkerCompletionReport{
 			Brief:    "Checked message history.",
-			Findings: []workercompletion.WorkerFinding{{Note: "observed", Evidence: "recall#1"}},
+			Findings: []workercompletion.WorkerFinding{{Note: "observed", Evidence: "command#1"}},
 		},
 	}))
 	testutil.FailErr(t, "evaluate authorized worker summary", err)
@@ -807,33 +813,35 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		t.Fatalf("authorized HintData = %+v want reason=aggregated + directQuery", eval.HintData)
 	}
 
-	// Unauthorized reach omits direct query while keeping reason.
-	evalUnauth, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+	// Narrowed reader (sqlite3 still offered, messages denied) omits direct query.
+	evalNarrowed, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
-		Reach:          toolreach.Offered([]string{"read_file"}),
+		Reach:          narrowedReach,
 		Report: workercompletion.WorkerCompletionReport{
 			Brief:    "Checked message history.",
-			Findings: []workercompletion.WorkerFinding{{Note: "observed", Evidence: "recall#1"}},
+			Findings: []workercompletion.WorkerFinding{{Note: "observed", Evidence: "command#1"}},
 		},
 	}))
-	testutil.FailErr(t, "evaluate unauthorized worker summary", err)
-	if evalUnauth.HintData["citation_uncredited_reason"] != "aggregated" || evalUnauth.HintData["citation_uncredited_query"] != nil {
-		t.Fatalf("unauthorized HintData = %+v want reason only", evalUnauth.HintData)
+	testutil.FailErr(t, "evaluate narrowed worker summary", err)
+	if evalNarrowed.HintData["citation_uncredited_reason"] != "aggregated" || evalNarrowed.HintData["citation_uncredited_query"] != nil {
+		t.Fatalf("narrowed HintData = %+v want reason only", evalNarrowed.HintData)
 	}
 
-	// Unrelated file citation read#9 omits reason and query.
-	evalUnrelated, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
-		AgentType:      orchestration.ProfilePathExplorer,
-		ChildSessionID: sessID,
-		Reach:          authReach,
-		Report: workercompletion.WorkerCompletionReport{
-			Brief:    "Checked source file.",
-			Findings: []workercompletion.WorkerFinding{{Note: "observed", Evidence: "read#9"}},
-		},
-	}))
-	testutil.FailErr(t, "evaluate unrelated worker summary", err)
-	if _, hasReason := evalUnrelated.HintData["citation_uncredited_reason"]; hasReason {
-		t.Fatalf("unrelated read#9 should omit citation_uncredited_reason: %+v", evalUnrelated.HintData)
+	// Unrelated command#999999, same-kind recall#99, and read#9 omit reason and query.
+	for _, h := range []string{"command#999999", "recall#99", "read#9"} {
+		evalUnrelated, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+			AgentType:      orchestration.ProfilePathExplorer,
+			ChildSessionID: sessID,
+			Reach:          authReach,
+			Report: workercompletion.WorkerCompletionReport{
+				Brief:    "Checked source file.",
+				Findings: []workercompletion.WorkerFinding{{Note: "observed", Evidence: h}},
+			},
+		}))
+		testutil.FailErr(t, "evaluate unrelated worker summary "+h, err)
+		if _, hasReason := evalUnrelated.HintData["citation_uncredited_reason"]; hasReason {
+			t.Fatalf("unrelated %s should omit citation_uncredited_reason: %+v", h, evalUnrelated.HintData)
+		}
 	}
 }

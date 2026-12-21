@@ -13,6 +13,7 @@ import (
 type ProgramTable struct {
 	programs            Programs
 	modes               ProgramModes
+	recordRelations     RecordRelations
 	redirectPublication bool
 }
 
@@ -44,6 +45,25 @@ func (t *ProgramTable) WithRedirectPublication(allowed bool) *ProgramTable {
 // write owner is admitted in the table.
 func (t *ProgramTable) RedirectPublication() bool {
 	return t != nil && t.redirectPublication
+}
+
+// WithRecordRelations returns a copy of t with per-relation record read
+// authority attached (used by narrowed readers and relation-reach policies).
+func (t *ProgramTable) WithRecordRelations(relations RecordRelations) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.recordRelations = relations
+	return &cp
+}
+
+// RecordRelations returns the per-relation record read predicate attached to t, if any.
+func (t *ProgramTable) RecordRelations() RecordRelations {
+	if t == nil {
+		return nil
+	}
+	return t.recordRelations
 }
 
 // TableFromPrograms wraps a program predicate without assuming mutating modes.

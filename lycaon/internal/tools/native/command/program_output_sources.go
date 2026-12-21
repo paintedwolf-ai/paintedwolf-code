@@ -155,11 +155,42 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 	}
 }
 
-func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []toolcontract.StreamSourceMapping, creditedRecords map[string]bool) {
+func recordSinkForClass(cls outputStreamClass) tools.RecordSink {
+	switch {
+	case cls.topLevel:
+		return tools.RecordSinkStdout
+	case cls.redirectPath != "":
+		return tools.RecordSinkRedirected
+	case cls.piped:
+		return tools.RecordSinkPiped
+	default:
+		return tools.RecordSinkUnknown
+	}
+}
+
+func reasonForEmittedRecordPin(pin tools.EmittedRecordPin, inFinal map[string]bool, dispositions map[string]string) string {
+	if inFinal[pin.SourceID] {
+		return "cut"
+	}
+	if reason := dispositions[pin.SourceID]; reason != "" {
+		return reason
+	}
+	switch pin.Sink {
+	case tools.RecordSinkStdout, tools.RecordSinkRedirected:
+		return "cut"
+	default:
+		return ""
+	}
+}
+
+func settleRecordProvenance(run *programRun, finalMappings []toolcontract.StreamSourceMapping, creditedRecords map[string]bool) {
 	if run == nil || run.tc.Effects.Out == nil {
 		return
 	}
 	sessionID := run.tc.Identity.SessionID
+	programID := run.root.Identity.ProgramID
+	turn := run.tc.Identity.UserTurn
+	dispositions := run.snapshotRecordDispositions()
 	inFinal := map[string]bool{}
 	for _, m := range finalMappings {
 		if strings.HasPrefix(m.Source.SourceID, "record:") {
@@ -184,6 +215,8 @@ func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []too
 			Reason:       u.Reason,
 			RecordID:     u.RecordID,
 			DirectQuery:  u.DirectQuery,
+			ProgramID:    programID,
+			Turn:         turn,
 		})
 	}
 	seenUncredited := map[string]bool{}
@@ -191,9 +224,9 @@ func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []too
 		if creditedRecords[pin.SourceID] {
 			continue
 		}
-		reason := "cut"
-		if len(inFinal) == 0 && hasStdout {
-			reason = "transformed"
+		reason := reasonForEmittedRecordPin(pin, inFinal, dispositions)
+		if reason == "" {
+			continue
 		}
 		seenUncredited[pin.SourceID] = true
 		read := tools.UncreditedRecordRead{
@@ -210,6 +243,8 @@ func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []too
 			Reason:       read.Reason,
 			RecordID:     read.RecordID,
 			DirectQuery:  read.DirectQuery,
+			ProgramID:    programID,
+			Turn:         turn,
 		})
 	}
 	for _, m := range finalMappings {
@@ -238,6 +273,8 @@ func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []too
 			Reason:       read.Reason,
 			RecordID:     read.RecordID,
 			DirectQuery:  read.DirectQuery,
+			ProgramID:    programID,
+			Turn:         turn,
 		})
 	}
 }

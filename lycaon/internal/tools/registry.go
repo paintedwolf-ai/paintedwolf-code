@@ -221,6 +221,35 @@ type UncreditedRecordRead struct {
 	DirectQuery  string
 }
 
+// RecordSink classifies the immediate stdout destination of a sqlite3 stage.
+type RecordSink string
+
+const (
+	RecordSinkUnknown    RecordSink = ""
+	RecordSinkStdout     RecordSink = "stdout"
+	RecordSinkRedirected RecordSink = "redirected"
+	RecordSinkPiped      RecordSink = "piped"
+)
+
+type recordSinkContextKey struct{}
+
+// WithRecordSink attaches a stage's stdout sink classification to ctx.
+func WithRecordSink(ctx context.Context, sink RecordSink) context.Context {
+	if ctx == nil || sink == RecordSinkUnknown {
+		return ctx
+	}
+	return context.WithValue(ctx, recordSinkContextKey{}, sink)
+}
+
+// RecordSinkFromContext returns the stage's stdout sink classification, if any.
+func RecordSinkFromContext(ctx context.Context) RecordSink {
+	if ctx == nil {
+		return RecordSinkUnknown
+	}
+	sink, _ := ctx.Value(recordSinkContextKey{}).(RecordSink)
+	return sink
+}
+
 // EmittedRecordPin records a record:<relation>/<identity> pin emitted by
 // sqlite3 before downstream pipeline stages, screening, or redirection.
 type EmittedRecordPin struct {
@@ -229,6 +258,7 @@ type EmittedRecordPin struct {
 	EvidenceKind string
 	RecordID     string
 	DirectQuery  string
+	Sink         RecordSink
 }
 
 // InvocationSource carries the source workspace and mutation services.
