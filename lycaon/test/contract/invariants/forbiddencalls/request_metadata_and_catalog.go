@@ -79,12 +79,8 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 		invariants.Func("internal/llm/modelinfo", "StoreCatalogSnapshot"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/llm/modelinfo/model_match_test.go", Reason: "low-level unit tests for modelinfo.StoreCatalogSnapshot"},
-		{Key: "internal/llm/providerprofile/prompt_cache_test.go", Reason: "package-internal unit tests for providerprofile publication"},
-		{Key: "internal/llm/provider_config_small_test.go", Reason: "low-level catalog reload and empty-namespace unit tests"},
-		{Key: "internal/llm/provider_catalog_rules_test.go", Reason: "low-level catalog rule generation unit tests"},
-		{Key: "internal/llm/model_thinking_test.go", Reason: "concurrent publication race test exercising raw PublishCatalogRules/PublishCatalogSnapshot"},
-		{Key: "internal/llm/discovery/ollama_thinking_test.go", Reason: "low-level discovery test directly exercising modelinfo snapshot"},
+		{Key: "internal/llm/modelinfo/model_match_test.go", Reason: "package-internal unit test for modelinfo.StoreCatalogSnapshot (cannot import providerprofiletest); captures and restores exact prior snapshot"},
+		{Key: "internal/llm/providerprofile/prompt_cache_test.go", Reason: "package-internal unit test for providerprofile.PublishCatalogRules (cannot import providerprofiletest); captures and restores exact prior snapshot"},
 	},
 	Check: func(r *invariants.Run) {
 		files := r.GoFiles(invariants.Tests, testDirs...)
