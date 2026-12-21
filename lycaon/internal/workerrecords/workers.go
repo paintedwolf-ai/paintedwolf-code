@@ -321,6 +321,9 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: w.ID}); err != nil {
 			return CloseReceipt{}, err
 		}
+		if _, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: actor.PrincipalID, ClosedAt: nullString(now), WorkerID: w.ID}); err != nil {
+			return CloseReceipt{}, err
+		}
 		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
 	})
 }

@@ -15,5 +15,15 @@ schema:
     agent_type:
       type: string
       description: Change the worker's agent between rounds, such as a surveyor becoming the implementer. Scope follows the agent. Refused while it works, for reviewers and plan-bound workers, and from write to read while its changes are open.
+    reply_to:
+      description: Earlier worker message number or numbers this instruction answers.
+      anyOf:
+        - type: integer
+          minimum: 1
+        - type: array
+          minItems: 1
+          items:
+            type: integer
+            minimum: 1
   required: [worker, instructions]
   additionalProperties: false

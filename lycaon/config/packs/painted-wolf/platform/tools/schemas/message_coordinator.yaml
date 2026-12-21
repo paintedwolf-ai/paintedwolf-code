@@ -9,8 +9,14 @@ schema:
       type: boolean
       description: Ask the coordinator to answer. Leave unset for information it can read at its next turn.
     reply_to:
-      type: integer
-      minimum: 1
-      description: The number of the coordinator message you are answering.
+      description: Earlier coordinator message number or numbers you are answering.
+      anyOf:
+        - type: integer
+          minimum: 1
+        - type: array
+          minItems: 1
+          items:
+            type: integer
+            minimum: 1
   required: [text]
   additionalProperties: false

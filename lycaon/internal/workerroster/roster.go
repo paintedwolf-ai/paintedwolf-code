@@ -46,6 +46,7 @@ type Row struct {
 	ParkedUntilAt      string
 	ShelveReason       string
 	UnreadMessageCount int
+	RepliesWaiting     int
 	// About is what the worker is on: its latest instruction, else its brief.
 	About string
 	// Question is the pending decision a worker in asking waits on.
@@ -124,7 +125,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 			StateLabel: row.StateLabel, WorkspaceLabel: row.WorkspaceLabel, UpdatedAt: row.UpdatedAt,
 			About: row.About, Question: row.Question,
 			ParkedReason: row.ParkedReason, ParkedUntilAt: row.ParkedUntilAt,
-			ShelveReason: row.ShelveReason, UnreadMessageCount: row.UnreadMessageCount,
+			ShelveReason: row.ShelveReason, UnreadMessageCount: row.UnreadMessageCount, RepliesWaiting: row.RepliesWaiting,
 			ReadPaths: row.Read.Shown, ReadOmitted: row.Read.Omitted,
 			ChangedPaths: row.Changed.Shown, ChangedOmitted: row.Changed.Omitted,
 		}
@@ -238,6 +239,11 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		return Row{}, err
 	}
 	row.UnreadMessageCount = unread
+	repliesWaiting, err := s.Reader.Records.RepliesWaitingCount(ctx, actor, w.ID)
+	if err != nil {
+		return Row{}, err
+	}
+	row.RepliesWaiting = repliesWaiting
 	about, err := s.about(ctx, actor, snap)
 	if err != nil {
 		return Row{}, err

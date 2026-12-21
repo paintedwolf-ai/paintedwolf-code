@@ -27,9 +27,11 @@ type Message struct {
 	RoundOrdinal  int64  `json:"round_ordinal,omitempty"`
 	Body          string `json:"body,omitempty"`
 	ArtifactRef   string `json:"artifact_ref,omitempty"`
-	ReplyToSeq    int64  `json:"reply_to_seq,omitempty"`
-	NeedsReply    bool   `json:"needs_reply"`
-	CreatedAt     string `json:"created_at"`
+	ReplyToSeq    int64      `json:"reply_to_seq,omitempty"`
+	ReplyTo       []int64    `json:"reply_to,omitempty"`
+	NeedsReply    bool       `json:"needs_reply"`
+	ReplyState    ReplyState `json:"reply_state,omitempty"`
+	CreatedAt     string     `json:"created_at"`
 }
 
 func messageFromRow(m db.WorkerMessages) Message {
@@ -43,10 +45,11 @@ func messageFromRow(m db.WorkerMessages) Message {
 // MessageSpec is a message's content. Sender, recipient and originating
 // round come from the caller's identity and the worker's state.
 type MessageSpec struct {
-	Body        string `json:"body,omitempty"`
-	ArtifactRef string `json:"artifact_ref,omitempty"`
-	ReplyToSeq  int64  `json:"reply_to_seq,omitempty"`
-	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	Body        string  `json:"body,omitempty"`
+	ArtifactRef string  `json:"artifact_ref,omitempty"`
+	ReplyToSeq  int64   `json:"reply_to_seq,omitempty"`
+	ReplyTo     []int64 `json:"reply_to,omitempty"`
+	NeedsReply  bool    `json:"needs_reply,omitempty"`
 }
 
 // MessageReceipt names a stored message.
@@ -65,6 +68,12 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 	if strings.TrimSpace(spec.Body) == "" && spec.ArtifactRef == "" {
 		return MessageReceipt{}, ErrInvalidMessage
 	}
+	replyTargets, err := normalizeReplyTargets(spec.ReplyToSeq, spec.ReplyTo)
+	if err != nil {
+		return MessageReceipt{}, err
+	}
+	spec.ReplyToSeq = firstReplySeq(replyTargets)
+	spec.ReplyTo = replyTargets
 	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (MessageReceipt, error) {
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
 		if err != nil {
@@ -90,10 +99,8 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if sd == sideWorker {
 			recipient = RoleCoordinator
 		}
-		if spec.ReplyToSeq != 0 {
-			if spec.ReplyToSeq < 0 || spec.ReplyToSeq >= w.NextMessageSeq {
-				return MessageReceipt{}, ErrReplyUnknown
-			}
+		if err := validateReplyTargets(ctx, q, w, sd, replyTargets); err != nil {
+			return MessageReceipt{}, err
 		}
 		now := s.stamp()
 		seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
@@ -110,6 +117,9 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			RecipientRole: string(recipient), RoundOrdinal: round, Body: spec.Body, ArtifactRef: spec.ArtifactRef,
 			ReplyToSeq: nullInt(spec.ReplyToSeq), NeedsReply: needs, OperationID: op.ID, CreatedAt: now,
 		}); err != nil {
+			return MessageReceipt{}, err
+		}
+		if err := recordMessageReplies(ctx, q, w, actor, seq, spec.NeedsReply, replyTargets, now); err != nil {
 			return MessageReceipt{}, err
 		}
 		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64}, nil
@@ -303,6 +313,9 @@ func (s *Store) History(ctx context.Context, actor Actor, workerID string, befor
 	for _, m := range rows {
 		out = append(out, messageFromRow(m))
 	}
+	if err := attachReplyMetadata(ctx, s.q, w.ID, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -348,6 +361,9 @@ func (s *Store) HistoryBounded(ctx context.Context, actor Actor, workerID string
 		}
 		out = append(out, m)
 		usedBytes += msgBytes
+	}
+	if err := attachReplyMetadata(ctx, s.q, w.ID, out); err != nil {
+		return nil, 0, err
 	}
 	var nextBefore int64
 	if len(rows) > len(out) && len(out) > 0 {
@@ -421,6 +437,9 @@ func (s *Store) NotApplied(ctx context.Context, actor Actor, workerID string, or
 	out := make([]Message, 0, len(rows))
 	for _, m := range rows {
 		out = append(out, messageFromRow(m))
+	}
+	if err := attachReplyMetadata(ctx, s.q, w.ID, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
