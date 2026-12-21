@@ -345,6 +345,7 @@ var (
 	operationStopBackgroundProcess              = generatedOperation{ID: "stopBackgroundProcess", Method: "POST", Path: "/v1/sessions/{id}/background/{process_id}/stop", Params: []string{"id", "process_id"}, RecordsPersonAction: true}
 	operationStopHomeStart                      = generatedOperation{ID: "stopHomeStart", Method: "POST", Path: "/v1/home-starts/{launch_id}/stop", Params: []string{"launch_id"}, RecordsPersonAction: true}
 	operationStopProjectBackgroundProcess       = generatedOperation{ID: "stopProjectBackgroundProcess", Method: "POST", Path: "/v1/projects/{id}/background/{process_id}/stop", Params: []string{"id", "process_id"}, RecordsPersonAction: true}
+	operationStopWorker                         = generatedOperation{ID: "stopWorker", Method: "POST", Path: "/v1/workers/{id}/stop", Params: []string{"id"}, RecordsPersonAction: true}
 	operationStreamSession                      = generatedOperation{ID: "streamSession", Method: "GET", Path: "/v1/sessions/{id}/stream", Params: []string{"id"}, Streams: true}
 	operationSubmitEditorDocumentUpdate         = generatedOperation{ID: "submitEditorDocumentUpdate", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/updates", Params: []string{"id", "document_id"}}
 	operationSubscribeEvents                    = generatedOperation{ID: "subscribeEvents", Method: "GET", Path: "/v1/events", Streams: true}
@@ -719,6 +720,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationStopBackgroundProcess,
 	operationStopHomeStart,
 	operationStopProjectBackgroundProcess,
+	operationStopWorker,
 	operationStreamSession,
 	operationSubmitEditorDocumentUpdate,
 	operationSubscribeEvents,

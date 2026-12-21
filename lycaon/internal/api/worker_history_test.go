@@ -508,10 +508,17 @@ func TestWorkerHistoryWireMatchesStoreAndStaysTrueAfterClose(t *testing.T) {
 
 	enqueue := func(jobID string, status wire.WorkerStatus) {
 		t.Helper()
+		var res *wire.WorkerResult
+		if status == wire.WorkerStatusComplete {
+			res = &wire.WorkerResult{
+				Status:           "complete",
+				CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
+			}
+		}
 		_, err := env.queue.Enqueue(ctx, wire.WorkerTask{
 			ID: jobID, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
 			AgentType: "implementer", Status: status, ExecutionTarget: wire.ExecutionTargetLocal,
-			Prompt: "work " + jobID, Brief: "Deliver in parts",
+			Prompt: "work " + jobID, Brief: "Deliver in parts", Result: res,
 		})
 		testutil.FailErr(t, "enqueue "+jobID, err)
 	}

@@ -1515,6 +1515,8 @@ type BoardWorker struct {
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
 	// Worker messages not yet delivered to a coordinator turn.
 	UnreadMessageCount int `json:"unread_message_count,omitempty"`
+	// Maximum unhandled results the worker may deliver before automatic continuation stops.
+	ResultsAhead *int `json:"results_ahead,omitempty"`
 	// Most recent activity timestamp for recency ordering.
 	UpdatedAt      string   `json:"updated_at,omitempty"`
 	ReadPaths      []string `json:"read_paths,omitempty"`
@@ -13033,17 +13035,19 @@ type WorkerHistoryMessage struct {
 
 // WorkerHistoryResponse
 type WorkerHistoryResponse struct {
-	WorkerID       string                 `json:"worker_id"`
-	Name           string                 `json:"name"`
-	AgentType      string                 `json:"agent_type"`
-	Brief          string                 `json:"brief,omitempty"`
-	ChildSessionID string                 `json:"child_session_id,omitempty"`
-	State          WorkerState            `json:"state"`
-	Reason         WorkerStateReason      `json:"reason,omitempty"`
-	Rounds         []WorkerHistoryRound   `json:"rounds"`
-	Messages       []WorkerHistoryMessage `json:"messages"`
-	Before         int                    `json:"before,omitempty"`
-	BeforeRound    int                    `json:"before_round,omitempty"`
+	WorkerID       string            `json:"worker_id"`
+	Name           string            `json:"name"`
+	AgentType      string            `json:"agent_type"`
+	Brief          string            `json:"brief,omitempty"`
+	ChildSessionID string            `json:"child_session_id,omitempty"`
+	State          WorkerState       `json:"state"`
+	Reason         WorkerStateReason `json:"reason,omitempty"`
+	// Maximum unhandled results the worker may deliver before automatic continuation stops.
+	ResultsAhead *int                   `json:"results_ahead,omitempty"`
+	Rounds       []WorkerHistoryRound   `json:"rounds"`
+	Messages     []WorkerHistoryMessage `json:"messages"`
+	Before       int                    `json:"before,omitempty"`
+	BeforeRound  int                    `json:"before_round,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -13193,6 +13197,19 @@ type WorkerResult struct {
 type WorkerResultBriefingTarget struct {
 	// Settled worker round result handle.
 	ResultHandle string `json:"result_handle"`
+}
+
+// WorkerStopResponse
+type WorkerStopResponse struct {
+	// Durable worker record identity.
+	WorkerID string `json:"worker_id"`
+	// Canonical worker name on the session roster.
+	WorkerName string `json:"worker_name"`
+	// Active round job identity stopped, when one was unsettled.
+	JobID  string       `json:"job_id,omitempty"`
+	Status WorkerStatus `json:"status,omitempty"`
+	// True when a planned or waiting worker was withdrawn and closed.
+	Withdrawn bool `json:"withdrawn,omitempty"`
 }
 
 // WorkerSummaryMeta

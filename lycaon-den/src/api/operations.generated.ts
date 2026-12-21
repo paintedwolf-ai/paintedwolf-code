@@ -795,6 +795,7 @@ export const API_OPERATIONS = {
   stopBackgroundProcess: { method: "POST", path: "/v1/sessions/{id}/background/{process_id}/stop" },
   stopHomeStart: { method: "POST", path: "/v1/home-starts/{launch_id}/stop" },
   stopProjectBackgroundProcess: { method: "POST", path: "/v1/projects/{id}/background/{process_id}/stop" },
+  stopWorker: { method: "POST", path: "/v1/workers/{id}/stop" },
   streamSession: { method: "GET", path: "/v1/sessions/{id}/stream", query: [
     {"name":"message","type":"string"},
   ] },
@@ -1208,6 +1209,7 @@ export type OperationPathParameters = {
   stopBackgroundProcess: { id: string | number; process_id: string | number; };
   stopHomeStart: { launch_id: string | number; };
   stopProjectBackgroundProcess: { id: string | number; process_id: string | number; };
+  stopWorker: { id: string | number; };
   streamSession: { id: string | number; };
   submitEditorDocumentUpdate: { id: string | number; document_id: string | number; };
   subscribeEvents: Record<string, never>;
