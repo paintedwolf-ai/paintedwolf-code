@@ -2,8 +2,61 @@
 
 import json
 import math
+import subprocess
 
 from verification_lifecycle.go_flags import go_flags
+
+
+GO_TEST_VALUE_FLAGS = {
+    "-asmflags", "-bench", "-benchtime", "-blockprofile", "-count", "-covermode", "-coverpkg", "-coverprofile",
+    "-cpu", "-cpuprofile", "-exec", "-fuzz", "-fuzzminimizetime", "-fuzztime", "-gcflags", "-ldflags", "-list",
+    "-memprofile", "-mod", "-modfile", "-mutexprofile", "-o", "-outputdir", "-overlay", "-p", "-parallel",
+    "-pkgdir", "-run", "-shuffle", "-skip", "-tags", "-test.bench", "-test.benchtime", "-test.count", "-test.cpu",
+    "-test.list", "-test.parallel", "-test.run", "-test.shuffle", "-test.skip", "-test.timeout", "-timeout",
+    "-toolexec", "-trace", "-vet",
+}
+
+
+def nested_go_selection(arguments, *, tags="", race=False, cwd=None):
+    """Resolve the package import paths a nested Go run will execute, or None when it should not narrow."""
+    flags = [*([f"-race"] if race else []), *arguments]
+    if go_flags({}, flags).fixed_width:
+        return None
+    patterns = []
+    effective_tags = tags
+    index = 0
+    while index < len(arguments):
+        token = arguments[index]
+        if token in {"-args", "--args"}:
+            break
+        if token == "--":
+            patterns.extend(arguments[index + 1:])
+            break
+        if token.startswith("-"):
+            name, separator, value = token.partition("=")
+            if name.startswith("--"):
+                name = name[1:]
+            if name in GO_TEST_VALUE_FLAGS:
+                if not separator:
+                    index += 1
+                    value = arguments[index] if index < len(arguments) else ""
+                if name == "-tags" and value:
+                    effective_tags = value
+            index += 1
+            continue
+        patterns.append(token)
+        index += 1
+    if not patterns:
+        patterns = ["."]
+    if any(p.startswith(".") or "..." in p or p in {"all", "std", "cmd"} for p in patterns):
+        command = ["go", "list", *([f"-tags={effective_tags}"] if effective_tags else []), "--", *patterns]
+        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+        if result.returncode != 0:
+            return None
+        packages = sorted({line.strip() for line in result.stdout.splitlines() if line.strip()})
+    else:
+        packages = sorted(set(patterns))
+    return packages or None
 
 
 def package_workers(workers, packages, durations):

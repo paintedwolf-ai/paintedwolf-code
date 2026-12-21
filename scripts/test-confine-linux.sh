@@ -82,9 +82,14 @@ run_leg() {
 
 # A failed leg outranks an unverified one.
 STATUS=0
-for leg in "${LEGS[@]}"; do
+for ((i = 0; i < ${#LEGS[@]}; i++)); do
+  leg="${LEGS[i]}"
   set +e
-  run_leg "${leg}"
+  if ((i + 1 < ${#LEGS[@]})); then
+    PW_TEST_PACKAGE_STARTS="" run_leg "${leg}"
+  else
+    run_leg "${leg}"
+  fi
   rc=$?
   set -e
   if ((rc == 2)); then

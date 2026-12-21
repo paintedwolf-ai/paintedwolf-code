@@ -235,6 +235,18 @@ python3 "${MANIFEST_TOOL}" create \
 
 # Shared stages run each test binary through the early-outcome program; the replay manifest keeps
 # the plain invocation, which does not depend on this snapshot's scripts.
+if [[ -z "${PW_TEST_STAGE_RESULT:-}" && -z "${REPLAY_MANIFEST}" && -n "${PW_TEST_PACKAGE_STARTS:-}" && -n "${PW_TEST_STAGE_RAW:-}" ]]; then
+  NESTED_SELECTION="$(python3 "${ROOT}/scripts/test-execution.py" nested-go-selection \
+    --tags "${BUILD_TAGS}" ${RACE_FLAG[@]+"--race"} \
+    --go-test-p "${P_PKGS}" --gomaxprocs "${EFFECTIVE_GOMAXPROCS}" \
+    -- "${PKGS[@]}")"
+  if [[ -n "${NESTED_SELECTION}" ]]; then
+    printf '%s\n' "${NESTED_SELECTION}" >>"${PW_TEST_PACKAGE_STARTS}"
+    GO_RAW="${PW_TEST_STAGE_RAW}"
+  else
+    unset PW_TEST_PACKAGE_STARTS
+  fi
+fi
 EXEC_ARGS=()
 if [[ -n "${PW_TEST_STAGE_EVENTS:-}" ]]; then
   EXEC_ARGS=(-exec "${ROOT}/scripts/go-test-exec.py")
