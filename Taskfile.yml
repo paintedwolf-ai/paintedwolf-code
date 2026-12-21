@@ -938,8 +938,10 @@ tasks:
       Replay preserves observed batch membership and runtimes. Null means
       no matching start was observed or projected within the recording.
     silent: true
+    env:
+      PYTHONPATH: '{{.SCRIPTS_DIR}}'
     cmds:
-      - python3 -B {{.SCRIPTS_DIR}}/verification_replay.py {{.CLI_ARGS}}
+      - python3 -B -m verification_lifecycle.queue_replay {{.CLI_ARGS}}
 
   debug:tail:
     desc: 'Follow sidecar slog capture log (LYCAON_LOG_FILE or latest session sidecar.log)'

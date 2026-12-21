@@ -1,13 +1,16 @@
 """Exercise queue recording and replay without accessing the machine's queue."""
 
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from verification_lifecycle.queue_trace import observations, read_trace
-from verification_replay import compare, prepare, replay
+from verification_lifecycle.queue_replay import compare, main, prepare, replay
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -29,6 +32,38 @@ def trace(*changes):
 
 
 class QueueReplayTests(unittest.TestCase):
+    def test_record_command_reads_the_selected_queue_and_reports_a_withdrawal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lease = Path(directory) / "r.resource"
+            lease.write_text(json.dumps(stage("r", "a", "waiting")))
+            output = io.StringIO()
+            with patch.dict(os.environ, PW_TEST_EXECUTION_ROOT=directory), \
+                    patch("sys.argv", ["queue-replay", "--record", "1"]), \
+                    patch("verification_lifecycle.queue_trace.capacity", return_value=7), \
+                    patch("verification_lifecycle.queue_trace.time.monotonic", side_effect=[0, 0, 1]), \
+                    patch("verification_lifecycle.queue_trace.time.time", side_effect=[10, 11]), \
+                    patch("verification_lifecycle.queue_trace.time.sleep", side_effect=lambda _: lease.unlink()), \
+                    redirect_stdout(output):
+                main()
+            capacity, _, _, events = read_trace(output.getvalue().splitlines())
+            self.assertEqual(capacity, 7)
+            _, jobs = prepare(events)
+            withdrawn, = jobs
+            self.assertEqual(withdrawn["ticket"], "r")
+            self.assertIsNone(withdrawn["actual"])
+            self.assertIsNotNone(withdrawn["end"])
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_cli_rejects_incomplete_comparisons_and_unbounded_or_mixed_recordings(self):
+        for args in ([], ["trace", "a"], ["--record", "inf"], ["--record", "-1"],
+                     ["--record", "1", "trace", "a", "b"]):
+            with self.subTest(args=args), patch("sys.argv", ["queue-replay", *args]), \
+                    redirect_stderr(io.StringIO()), patch("verification_lifecycle.queue_trace.record") as record:
+                with self.assertRaises(SystemExit) as error:
+                    main()
+                self.assertEqual(error.exception.code, 2)
+                record.assert_not_called()
+
     def test_recorder_retains_selectors_and_omits_environment_without_reaping_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

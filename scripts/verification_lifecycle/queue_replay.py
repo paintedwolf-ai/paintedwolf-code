@@ -190,7 +190,7 @@ def compare(path, checkouts):
 
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--project":
-        sys.path[:0] = [sys.argv[2], str(Path(__file__).parent)]
+        sys.path[:0] = [sys.argv[2], str(Path(__file__).resolve().parents[1])]
         print(json.dumps(replay(sys.stdin)))
         return
     parser = argparse.ArgumentParser(description=__doc__)
