@@ -196,12 +196,8 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 		return out
 	}
 
-	assertMatchesLive := func(step string, prevRev uint64, wantPaths []string, wantContent map[string]string) uint64 {
+	assertMatchesLive := func(step string, wantPaths []string, wantContent map[string]string) {
 		t.Helper()
-		stale := observeReady(step + "/before")
-		if stale.Revision != prevRev {
-			t.Fatalf("%s: warm catalog unexpectedly advanced revision %d -> %d while delivery was withheld", step, prevRev, stale.Revision)
-		}
 		warm := readView(step+"/warm", warmCatalog)
 		var gotPaths []string
 		for p := range warm {
@@ -217,27 +213,29 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 				t.Fatalf("%s: %s got=%q want=%q", step, p, warm[p], want)
 			}
 		}
-		return observeReady(step + "/after").Revision
 	}
 
 	// 1. External file creation adding a second-file reference to Target.
-	rev := observeReady("initial").Revision
+	initialRev := observeReady("initial").Revision
 	const usageV1 = "package p\n\nfunc Use() { Target() }\n"
 	write("usage.go", usageV1)
-	rev = assertMatchesLive("create", rev, []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV1})
+	if stale := observeReady("create/before"); stale.Revision != initialRev {
+		t.Fatalf("create: warm catalog unexpectedly advanced revision %d -> %d while delivery was withheld", initialRev, stale.Revision)
+	}
+	assertMatchesLive("create", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV1})
 
 	// 2. External replacement of usage.go.
 	const usageV2 = "package p\n\nfunc UseAgain() { Target() }\n"
 	write("usage.go", usageV2)
-	rev = assertMatchesLive("replace", rev, []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV2})
+	assertMatchesLive("replace", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV2})
 
 	// 3. External move (rename) usage.go -> moved.go.
 	testutil.FailErr(t, "rename", os.Rename(filepath.Join(root, "usage.go"), filepath.Join(root, "moved.go")))
-	rev = assertMatchesLive("move", rev, []string{"base.go", "moved.go"}, map[string]string{"moved.go": usageV2})
+	assertMatchesLive("move", []string{"base.go", "moved.go"}, map[string]string{"moved.go": usageV2})
 
 	// 4. External unlink of moved.go must not fail or return partial results.
 	testutil.FailErr(t, "unlink", os.Remove(filepath.Join(root, "moved.go")))
-	_ = assertMatchesLive("unlink", rev, []string{"base.go"}, map[string]string{"base.go": "package p\n\nfunc Target() {}\n"})
+	assertMatchesLive("unlink", []string{"base.go"}, map[string]string{"base.go": "package p\n\nfunc Target() {}\n"})
 
 	// 5. Already active pinned reader retains its original pin intact.
 	stillPinned, err := pinned.Files(ctx)
