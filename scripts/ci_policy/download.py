@@ -164,6 +164,7 @@ def _read_body(
     deadline: float,
     monotonic,
 ) -> tuple[int, str]:
+    read_once = getattr(response, "read1", response.read)
     digest = hashlib.sha256()
     total = 0
     while True:
@@ -171,7 +172,7 @@ def _read_body(
         if remaining <= 0:
             raise TimeoutError("download exceeded total timeout")
         _set_response_timeout(response, min(socket_timeout, remaining))
-        chunk = response.read(chunk_size)
+        chunk = read_once(chunk_size)
         if monotonic() > deadline:
             raise TimeoutError("download exceeded total timeout")
         if not chunk:

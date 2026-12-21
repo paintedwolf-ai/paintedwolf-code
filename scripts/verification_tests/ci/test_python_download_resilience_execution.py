@@ -291,6 +291,55 @@ class DownloadResilienceTests(unittest.TestCase):
                 )
         self.assertEqual(stalled_timeouts, [5.0])
 
+        # Real HTTP/1.1 trickling response: 1 byte per server tick with 1 MiB chunk_size
+        # must return control via read1 between transport reads and enforce total_timeout.
+        send_second = threading.Event()
+        release_server = threading.Event()
+
+        def trickle_handle(req, _attempt):
+            req.send_response(200)
+            req.send_header("Content-Length", "100")
+            req.end_headers()
+            try:
+                req.wfile.write(b"a")
+                req.wfile.flush()
+                if send_second.wait(5.0):
+                    req.wfile.write(b"b")
+                    req.wfile.flush()
+                release_server.wait(5.0)
+            except OSError:
+                pass
+
+        ticks = [0.0, 0.0, 0.0, 3.0, 3.0, 6.0]
+        tick_index = 0
+
+        def trickling_clock() -> float:
+            nonlocal tick_index
+            value = ticks[min(tick_index, len(ticks) - 1)]
+            tick_index += 1
+            if tick_index == 4:
+                send_second.set()
+            return value
+
+        with _FixtureServer(trickle_handle) as server, tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "trickle-http.bin"
+            try:
+                with self.assertRaises(TimeoutError):
+                    dl.download_file(
+                        server.url + "/trickle",
+                        dest,
+                        chunk_size=1 << 20,
+                        socket_timeout=10.0,
+                        total_timeout=5.0,
+                        max_attempts=1,
+                        monotonic=trickling_clock,
+                    )
+            finally:
+                send_second.set()
+                release_server.set()
+            self.assertFalse(dest.exists())
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_cross_origin_redirect_strips_credentials_while_same_origin_preserves(self):
         def target_handle(req, _attempt):
             req.send_response(200)
