@@ -61,6 +61,7 @@ func TestClassifyWatcherWriteUsesStatFacts(t *testing.T) {
 }
 
 func TestUseDebounceDeliversPendingBurstsAcrossTheSwap(t *testing.T) {
+	holdWatcherLifetime(t)
 	dir := t.TempDir()
 	wantDir := canonicalDir(dir)
 	var mu sync.Mutex

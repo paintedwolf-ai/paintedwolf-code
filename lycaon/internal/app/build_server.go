@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
@@ -207,7 +208,8 @@ func (b *serveBuilder) wireServer() error {
 		return nil
 	})
 	watch := b.server.Server.Sources.Watch
-	b.startup.resources.Track("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
+	b.startup.resources.TrackDependent("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) },
+		repochange.WatcherLifetimeResource)
 	return registerServerHooks(b, extensionJournal)
 }
 
@@ -329,7 +331,8 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	if b.worker.merge != nil {
 		b.worker.merge.Documents = editorDocuments
 	}
-	b.startup.resources.Track("editor-documents", 86, editorDocuments.Close)
+	// Closing documents waits for an in-flight save, which posts its worktree change.
+	b.startup.resources.TrackDependent("editor-documents", 86, editorDocuments.Close, repochange.WatcherLifetimeResource)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "editor-documents", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		// Editor recovery follows settled source mutations.
