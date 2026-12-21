@@ -6,6 +6,8 @@ import (
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,5 +130,43 @@ func TestSharedProviderMeasuresEachRootIndependently(t *testing.T) {
 	}
 	if branchBrief.Partial || mainBrief.Partial {
 		t.Fatalf("partial briefs: branch=%v primary=%v", branchBrief.Partial, mainBrief.Partial)
+	}
+}
+
+func TestProviderResolvesCatalogIdentityAtomically(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
+	catalog := sourcecatalog.New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	var (
+		mu       sync.Mutex
+		observed []sourcecatalog.CoverageChange
+	)
+	unobserve := catalog.Trees.ObserveCoverage(func(change sourcecatalog.CoverageChange) {
+		mu.Lock()
+		observed = append(observed, change)
+		mu.Unlock()
+	})
+	t.Cleanup(unobserve)
+
+	var calls atomic.Int32
+	provider := repoinfo.NewProvider(catalog.Trees, func(_ context.Context, _ string) (repoinfo.CatalogRoot, bool, error) {
+		if calls.Add(1) == 1 {
+			return repoinfo.CatalogRoot{ProjectID: "project-uuid", RootID: "root-uuid"}, true, nil
+		}
+		return repoinfo.CatalogRoot{}, false, nil
+	}, "")
+	t.Cleanup(func() { _ = provider.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	_, err := repotest.AwaitBrief(ctx, provider, dir)
+	testutil.FailErr(t, "measure root", err)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, change := range observed {
+		if change.ProjectID == "project-uuid" && change.RootID != "root-uuid" {
+			t.Fatalf("torn catalog identity: project=%q root=%q", change.ProjectID, change.RootID)
+		}
 	}
 }
