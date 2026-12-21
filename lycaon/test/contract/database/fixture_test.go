@@ -52,6 +52,7 @@ type databaseFixture struct {
 func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFixture {
 	t.Helper()
 	pf := toolfixture.NewProgramFixture(t)
+	pf.Host.Commands.SetBackgroundRegistry(pf.Seed.Background)
 	for _, name := range toolsEnabled {
 		if name == "http_request" {
 			testutil.FailErr(t, "register HTTP owner", pf.Host.RegisterHTTP(httpaction.Deps{Boundary: pf.Host.Boundary}))

@@ -254,6 +254,10 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
 	defer f.Boundary.SetProfileSource(nil)
 
+	initialRootScope, err := f.Boundary.CompileReadScope(context.Background(), f.Dir, "fixture")
+	testutil.FailErr(t, "initial root scope", err)
+	initialPeerScope, err := f.Boundary.CompileReadScope(context.Background(), peer, "fixture")
+	testutil.FailErr(t, "initial peer scope", err)
 	reg := &dynamicDatabaseRegistry{fn: func(_ context.Context) (workspace.Inventory, error) {
 		rootScope, err := f.Boundary.CompileReadScope(context.Background(), f.Dir, "fixture")
 		if err != nil {
@@ -273,7 +277,17 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 	}}
 	private := filepath.Join(t.TempDir(), "databases", "session")
 	testutil.FailErr(t, "prepare private dir", os.MkdirAll(private, 0700))
-	d := workspace.NewDirectory(private, nil)
+	d := workspace.NewDirectory(private, func() error {
+		rootScope, err := f.Boundary.CompileReadScope(context.Background(), f.Dir, "fixture")
+		if err != nil || rootScope.Key != initialRootScope.Key {
+			return workspace.ErrStale
+		}
+		peerScope, err := f.Boundary.CompileReadScope(context.Background(), peer, "fixture")
+		if err != nil || peerScope.Key != initialPeerScope.Key {
+			return workspace.ErrStale
+		}
+		return nil
+	})
 	defer func() { testutil.FailErr(t, "close directory", d.Close()) }()
 	frame, err := d.Capture(ctx, reg, workspace.Scope{Project: "p", Session: f.Session, Actor: "fixture"})
 	testutil.FailErr(t, "capture inventory", err)

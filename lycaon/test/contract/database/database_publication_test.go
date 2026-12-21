@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -22,7 +23,7 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 	t.Helper()
 	for _, mode := range []string{"both", "second-edited", "revoked", "cancelled", "history-changed"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := sandbox.WithSessionID(t.Context(), tc.Identity.SessionID)
 			before := "package src\nvar Original = 1\n"
 			after := strings.Replace(before, "Original", "Replacement", 1)
 			changed := "package src\nvar Unrelated = 1\n"
