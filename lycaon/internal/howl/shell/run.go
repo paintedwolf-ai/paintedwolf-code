@@ -197,7 +197,7 @@ func (s *session) checkRecordsAsk(ctx context.Context, p *admit.Plan) error {
 	var order []*recordrelations.Reach
 	groups := map[*recordrelations.Reach]*askGroup{}
 	for obj := range p.Reads {
-		reach := s.records.Reach(strings.ToLower(obj.Alias))
+		reach := s.records.Reach(strings.ToLower(obj.DB))
 		if reach == nil {
 			continue
 		}
