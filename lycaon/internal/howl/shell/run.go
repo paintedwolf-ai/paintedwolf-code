@@ -235,10 +235,11 @@ func (s *session) collectRecordsAsk(p *admit.Plan, order *[]*recordrelations.Rea
 var errPreflightStop = errors.New("preflight stop")
 
 // precheckRecordsAsk combines known ask demand across reachable, bounded
-// statements in one invocation before statement 1 executes. It enforces the
-// same stop semantics (.quit), statement budget (MaxStatements), byte limits,
-// lease validation, cancellation, and statement meter as execution so
-// unreachable or over-budget statements never trigger approval prompts.
+// statements in one invocation before statement 1 executes. It shares the
+// exact side-effect-free dot and metadata validation with execution and
+// enforces the same statement budget (MaxStatements), byte limits, lease
+// validation, cancellation, and statement meter so unreachable or rejected
+// statements never trigger approval prompts.
 func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) error {
 	if s == nil || s.records == nil || !s.records.HasAnyAsk() {
 		return nil
@@ -246,7 +247,6 @@ func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) erro
 	var order []*recordrelations.Reach
 	groups := map[*recordrelations.Reach]*recordsAskGroup{}
 	planned := 0
-	sawTempDDL := false
 	stopped := false
 	for _, script := range scripts {
 		if stopped {
@@ -257,11 +257,11 @@ func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) erro
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if len(line) > sqlconn.MaxSQL {
-					return errPreflightStop
-				}
-				fields := strings.Fields(line)
-				if len(fields) == 0 {
+				_, present, parseErr := s.parseDot(line)
+				if !present {
+					if parseErr != nil {
+						return errPreflightStop
+					}
 					return nil
 				}
 				planned++
@@ -271,7 +271,7 @@ func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) erro
 				if err := s.store.leases["main"].Validate(ctx); err != nil {
 					return err
 				}
-				if fields[0] == ".quit" {
+				if parseErr != nil {
 					return errPreflightStop
 				}
 				return nil
@@ -294,10 +294,9 @@ func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) erro
 				if first == "attach" || first == "detach" {
 					return nil
 				}
-				if first == "create" {
-					sawTempDDL = true
-				}
-				if _, query, err := metadataQuery(toks); err != nil || query != "" {
+				if _, query, err := metadataQuery(toks); err != nil {
+					return errPreflightStop
+				} else if query != "" {
 					return nil
 				}
 				var p *admit.Plan
@@ -314,10 +313,7 @@ func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) erro
 					return ctx.Err()
 				}
 				if compileErr != nil {
-					if !sawTempDDL {
-						return errPreflightStop
-					}
-					return nil
+					return errPreflightStop
 				}
 				s.collectRecordsAsk(p, &order, groups)
 				return nil

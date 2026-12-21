@@ -766,9 +766,16 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT 1'`); got.Status != 0 || cpMgr.cards.Load() != beforeOrdinary {
 		t.Fatalf("ordinary read prompted or failed: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
 	}
-	// Unreachable demand after .quit or past MaxStatements produces zero checkpoint cards through the real command route.
+	// Unreachable demand after .quit, invalid dot commands, malformed metadata, or past MaxStatements
+	// produces zero checkpoint cards through the real command route.
 	if got := callComposedProgram(t, f, "sqlite3 \"$db/records.db\" '.quit\nSELECT COUNT(*) FROM review_runs'"); got.Status != 0 || cpMgr.cards.Load() != beforeOrdinary {
 		t.Fatalf("unreachable after .quit prompted or failed: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
+	}
+	if got := callComposedProgram(t, f, "sqlite3 \"$db/records.db\" '.headers invalid\nSELECT COUNT(*) FROM review_runs'"); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
+		t.Fatalf("invalid dot command before ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
+	}
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT name FROM sqlite_schema JOIN review_runs; SELECT COUNT(*) FROM workers'`); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
+		t.Fatalf("malformed metadata before ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
 	}
 	overLimitSQL := strings.Repeat("SELECT 1;", shell.MaxStatements) + "SELECT COUNT(*) FROM review_runs;"
 	if got := callComposedProgram(t, f, fmt.Sprintf("sqlite3 \"$db/records.db\" '%s'", overLimitSQL)); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
