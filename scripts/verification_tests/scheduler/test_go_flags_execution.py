@@ -3,7 +3,7 @@
 import shlex
 import unittest
 
-from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.go_flags import go_flags, without_trimpath
 from verification_plan import catalog, execution_environment, expand
 from verification_resources import bounded_environment
 
@@ -63,3 +63,19 @@ class GoFlagTests(unittest.TestCase):
         self.assertFalse(go_flags({}, patterns).fixed_width)
         env = {"GOFLAGS": shlex.join(["--p", "8", *patterns, "-p=10"])}
         self.assertEqual(shlex.split(bounded_environment(env, 2)["GOFLAGS"]), ["-trimpath", *patterns, "-p=2"])
+
+    def test_without_trimpath_removes_only_trimpath_and_preserves_other_flags_and_operands(self):
+        base = {"PATH": "/usr/bin"}
+        self.assertEqual(without_trimpath(base), base)
+        self.assertNotIn("GOFLAGS", without_trimpath({"GOFLAGS": "-trimpath --trimpath=true"}))
+        self.assertNotIn("GOFLAGS", without_trimpath({"GOFLAGS": ""}))
+
+        other = ["-tags=integration", "-ldflags=-s -w", "-run", "-trimpath", "-p=4"]
+        for trim in (["-trimpath"], ["--trimpath"], ["-trimpath=true"], ["--trimpath=false"], ["-trimpath=0"]):
+            with self.subTest(trim=trim):
+                original = {"GOFLAGS": shlex.join([*trim, *other, *trim]), "GOCACHE": "/tmp/cache"}
+                scoped = without_trimpath(original)
+                self.assertEqual(shlex.split(scoped["GOFLAGS"]), other)
+                self.assertEqual(scoped["GOCACHE"], "/tmp/cache")
+                # Input environment is not mutated.
+                self.assertEqual(shlex.split(original["GOFLAGS"]), [*trim, *other, *trim])

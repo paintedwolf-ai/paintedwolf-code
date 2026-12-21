@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from verification_lifecycle.go_flags import without_trimpath
 from verification_plan import go_selection, validate_selection
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,10 +44,16 @@ def commands(mode, binary, arguments):
     return [[binary, 'run', f'--concurrency={width}', *flags, *packages]]
 
 
+def lint_environment(environment=None):
+    """Keep all inherited Go options for lint except -trimpath so cgo //line paths stay local."""
+    return without_trimpath(os.environ if environment is None else environment)
+
+
 def main(arguments):
     mode, binary, *extra = arguments
+    env = lint_environment()
     for command in commands(mode, binary, extra):
-        result = subprocess.call(command, cwd=ROOT / 'lycaon')
+        result = subprocess.call(command, cwd=ROOT / 'lycaon', env=env)
         if result:
             return result
     return 0
