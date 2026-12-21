@@ -717,9 +717,14 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	for _, r := range allTC.Source.Roots {
 		allRoots = append(allRoots, pythondocuments.HostRootConfig{ID: r.ID, Dir: r.Path})
 	}
-	allDBs := pythonDatabases(ctx, f.Boundary, allTC, allRoots, "python")
-	if allDBs == nil || !slices.Equal(allDBs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
-		t.Fatalf("all-roots host boundary order: %+v", allDBs)
+	allProvider := pythonDatabases(ctx, f.Boundary, allTC, allRoots, "python")
+	if allProvider == nil {
+		t.Fatal("all-roots host boundary returned nil provider")
+	}
+	allDBs, err := allProvider(ctx, "all-boundary-check")
+	testutil.FailErr(t, "all-roots host boundary", err)
+	if !slices.Equal(allDBs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
+		t.Fatalf("all-roots host boundary order: %+v", allDBs.Order)
 	}
 
 	// Real Portable Python guest: all roots + records.db side by side with exact
@@ -802,9 +807,14 @@ func verifyNarrowedAndShadowedRecords(t *testing.T, ctx context.Context, f *prog
 		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
 	}
 	f.Configure(&narrowTC)
-	narrowDBs := pythonDatabases(ctx, f.Boundary, narrowTC, allRoots[:1], "python")
-	if narrowDBs == nil || !slices.Equal(narrowDBs.Order, []string{"root.db", workspace.RecordsName}) || narrowDBs.Roots["peer.db"] != "" {
-		t.Fatalf("narrowed host boundary order/roots: %+v", narrowDBs)
+	narrowProvider := pythonDatabases(ctx, f.Boundary, narrowTC, allRoots[:1], "python")
+	if narrowProvider == nil {
+		t.Fatal("narrowed host boundary returned nil provider")
+	}
+	narrowDBs, err := narrowProvider(ctx, "narrow-boundary-check")
+	testutil.FailErr(t, "narrowed host boundary", err)
+	if !slices.Equal(narrowDBs.Order, []string{"root.db", workspace.RecordsName}) || narrowDBs.Roots["peer.db"] != "" {
+		t.Fatalf("narrowed host boundary order/roots: %+v %+v", narrowDBs.Order, narrowDBs.Roots)
 	}
 	narrowCode := `import os, sqlite3
 from pathlib import Path
@@ -940,8 +950,13 @@ print("rootless-ok")
 		Host:     tools.InvocationHost{Databases: noRootFrame, SessionScratchDir: t.TempDir()},
 	}
 	req := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
-	if req.WorkspaceHelp != nil || req.Databases == nil || !slices.Equal(req.Databases.Order, []string{workspace.RecordsName}) {
-		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%+v, want nil help and records-only Databases", req.WorkspaceHelp != nil, req.Databases)
+	if req.WorkspaceHelp != nil || req.Databases == nil {
+		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%v, want nil help and non-nil Databases", req.WorkspaceHelp != nil, req.Databases != nil)
+	}
+	rootlessDBs, err := req.Databases(ctx, "rootless-boundary-check")
+	testutil.FailErr(t, "rootless host boundary", err)
+	if !slices.Equal(rootlessDBs.Order, []string{workspace.RecordsName}) {
+		t.Fatalf("rootless host boundary order: %+v", rootlessDBs.Order)
 	}
 	helpRootless := runRecordsGuest(t, ctx, f, runner, map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
 	if helpRootless.Stdout != ordinaryHelp {
