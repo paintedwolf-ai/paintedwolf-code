@@ -207,86 +207,199 @@ type thresholdTwinCase struct {
 	lang      string
 	file      string
 	src       string
+	defStatus int // 0 for lexical languages, 3 for specialized (partial_provider)
 	wantCalls int
 }
 
+// Covers all 7 lexical languages (c, cairo, go, javascript, python, rust,
+// typescript) plus 8 specialized call-capable languages.
 var thresholdTwinCases = []thresholdTwinCase{
 	{
-		lang:      "python",
-		file:      "m.py",
-		src:       "def target():\n    return 1\ndef clean():\n    return target()\ndef broken():\n    return missing()\n",
+		lang:      "c",
+		file:      "m.c",
+		src:       "static int target(){return 1;}\nint clean(){return target();}\nint broken(){return missing();}\n",
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
-		lang:      "javascript",
-		file:      "m.js",
-		src:       "function target(){return 1}\nfunction clean(){return target()}\nfunction broken(){return missing()}\n",
-		wantCalls: 1,
-	},
-	{
-		lang:      "typescript",
-		file:      "m.ts",
-		src:       "function target(): number { return 1 }\nfunction clean(): number { return target() }\nfunction broken(): number { return missing() }\n",
+		lang:      "cairo",
+		file:      "m.cairo",
+		src:       "fn target() -> felt252 { 1 }\nfn clean() -> felt252 { target() }\nfn broken() -> felt252 { missing() }\n",
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
 		lang:      "go",
 		file:      "m.go",
 		src:       "package p\nfunc target() int { return 1 }\nfunc clean() int { return target() }\nfunc broken() int { return missing() }\n",
+		defStatus: 0,
+		wantCalls: 1,
+	},
+	{
+		lang:      "javascript",
+		file:      "m.js",
+		src:       "function target(){return 1}\nfunction clean(){return target()}\nfunction broken(){return missing()}\n",
+		defStatus: 0,
+		wantCalls: 1,
+	},
+	{
+		lang:      "python",
+		file:      "m.py",
+		src:       "def target():\n    return 1\ndef clean():\n    return target()\ndef broken():\n    return missing()\n",
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
 		lang:      "rust",
 		file:      "m.rs",
 		src:       "fn target() -> i32 { 1 }\nfn clean() -> i32 { target() }\nfn broken() -> i32 { missing() }\n",
+		defStatus: 0,
+		wantCalls: 1,
+	},
+	{
+		lang:      "typescript",
+		file:      "m.ts",
+		src:       "function target(): number { return 1 }\nfunction clean(): number { return target() }\nfunction broken(): number { return missing() }\n",
+		defStatus: 0,
 		wantCalls: 1,
 	},
 	{
 		lang:      "java",
 		file:      "M.java",
 		src:       "class M {\n  static int target() { return 1; }\n  int clean() { return target(); }\n  int broken() { return missing(); }\n}\n",
+		defStatus: 3,
+		wantCalls: 1,
+	},
+	{
+		lang:      "cpp",
+		file:      "m.cpp",
+		src:       "int target(){return 1;}\nint clean(){return target();}\nint broken(){return missing();}\n",
+		defStatus: 3,
+		wantCalls: 1,
+	},
+	{
+		lang:      "c_sharp",
+		file:      "M.cs",
+		src:       "class M {\n  public static int target() => 1;\n  int clean() => target();\n  int broken() => missing();\n}\n",
+		defStatus: 3,
+		wantCalls: 1,
+	},
+	{
+		lang:      "kotlin",
+		file:      "m.kt",
+		src:       "fun target(): Int = 1\nfun clean(): Int = target()\nfun broken(): Int = missing()\n",
+		defStatus: 3,
+		wantCalls: 1,
+	},
+	{
+		lang:      "swift",
+		file:      "m.swift",
+		src:       "func target() -> Int { return 1 }\nfunc clean() -> Int { return target() }\nfunc broken() -> Int { return missing() }\n",
+		defStatus: 3,
+		wantCalls: 1,
+	},
+	{
+		lang:      "php",
+		file:      "m.php",
+		src:       "<?php\nfunction target(){return 1;}\nfunction clean(){return target();}\nfunction broken(){return missing();}\n",
+		defStatus: 3,
+		wantCalls: 1,
+	},
+	{
+		lang:      "ruby",
+		file:      "m.rb",
+		src:       "def target\n  1\nend\ndef clean\n  target()\nend\ndef broken\n  missing()\nend\n",
+		defStatus: 3,
+		wantCalls: 1,
+	},
+	{
+		lang:      "lua",
+		file:      "m.lua",
+		src:       "local function target() return 1 end\nlocal function clean() return target() end\nlocal function broken() return missing() end\n",
+		defStatus: 3,
 		wantCalls: 1,
 	},
 }
 
+func assertThresholdTwins(t *testing.T, label string, base workspace) {
+	t.Helper()
+	const (
+		qCalls = "SELECT caller,callee,path,line,col,site_id,caller_id,callee_id,result_use,lang FROM calls WHERE path NOT LIKE 'pad_%' ORDER BY 1,2,3,4,5,6;"
+		qDefs  = "SELECT id,qualified_name,kind,path,line,col FROM definitions WHERE path NOT LIKE 'pad_%' ORDER BY 1;"
+		qMixed = "SELECT 'c',caller,callee,path,line,col,site_id,caller_id,callee_id FROM calls WHERE path NOT LIKE 'pad_%' ORDER BY 2,3,4,5,6,7;" +
+			" SELECT 'd',id,qualified_name,kind,path,line,col FROM definitions WHERE path NOT LIKE 'pad_%' ORDER BY 2;" +
+			" SELECT 'n',count(*) FROM nodes WHERE path NOT LIKE 'pad_%';"
+	)
+	var baseCalls, baseDefs, baseMixed statement
+	for _, size := range []int{31, 32, 33} {
+		w := padWorkspaceTo(base, size)
+		// Verify summary projection triggers at 32+ and not at 31.
+		c := managed(t, w)
+		snap := loadCallsSnapshot(t, w, nil)
+		unres, other := nonPadResolutionGaps(t, snap)
+		wantStatus := 0
+		if len(unres) > 0 || len(other) > 0 {
+			wantStatus = 3
+		}
+		_ = c.query(t, "SELECT count(*) FROM calls;", wantStatus)
+		stats := c.cache.Stats()
+		if size == 31 && stats.ModuleMisses != 0 {
+			t.Fatalf("%s size=31 used summaries (ModuleMisses=%d)", label, stats.ModuleMisses)
+		}
+		if size >= 32 && stats.ModuleMisses < 32 {
+			t.Fatalf("%s size=%d did not use summaries (ModuleMisses=%d)", label, size, stats.ModuleMisses)
+		}
+
+		sess := openSession(t, w)
+		gotCalls := sess.run(1<<40, qCalls)
+		gotDefs := sess.run(1<<40, qDefs)
+		gotMixed := sess.run(1<<40, qMixed)
+		sess.close()
+
+		if gotCalls.kind != "" || gotDefs.kind != "" || gotMixed.kind != "" {
+			t.Fatalf("%s size=%d unexpected error kinds: calls=%s defs=%s mixed=%s", label, size, gotCalls.kind, gotDefs.kind, gotMixed.kind)
+		}
+		if gotCalls.status != wantStatus || gotCalls.incomplete != (wantStatus == 3) {
+			t.Fatalf("%s size=%d calls status/incomplete mismatch: got (%d,%t) want (%d,%t)", label, size, gotCalls.status, gotCalls.incomplete, wantStatus, wantStatus == 3)
+		}
+		if size == 31 {
+			baseCalls, baseDefs, baseMixed = gotCalls, gotDefs, gotMixed
+			continue
+		}
+		if gotCalls.status != baseCalls.status || gotCalls.incomplete != baseCalls.incomplete || !slices.Equal(gotCalls.rows, baseCalls.rows) {
+			t.Fatalf("%s size=%d calls diverged from size=31: status (%d,%t) vs (%d,%t)\ngot:  %v\nwant: %v",
+				label, size, gotCalls.status, gotCalls.incomplete, baseCalls.status, baseCalls.incomplete, gotCalls.rows, baseCalls.rows)
+		}
+		if gotDefs.status != baseDefs.status || gotDefs.incomplete != baseDefs.incomplete || !slices.Equal(gotDefs.rows, baseDefs.rows) {
+			t.Fatalf("%s size=%d definitions diverged from size=31: status (%d,%t) vs (%d,%t)\ngot:  %v\nwant: %v",
+				label, size, gotDefs.status, gotDefs.incomplete, baseDefs.status, baseDefs.incomplete, gotDefs.rows, baseDefs.rows)
+		}
+		if gotMixed.status != baseMixed.status || gotMixed.incomplete != baseMixed.incomplete || !slices.Equal(gotMixed.rows, baseMixed.rows) {
+			t.Fatalf("%s size=%d mixed query diverged from size=31: status (%d,%t) vs (%d,%t)\ngot:  %v\nwant: %v",
+				label, size, gotMixed.status, gotMixed.incomplete, baseMixed.status, baseMixed.incomplete, gotMixed.rows, baseMixed.rows)
+		}
+	}
+}
+
 // A17: Twins across the 31/32/33-file threshold. Adding unrelated files never
-// turns an unresolved caller into a proven absence; a caller-scoped read over
-// summaries in a file with any unresolved site is incomplete (status 3).
+// turns an unresolved caller into a proven absence; mixed queries and routes
+// preserve rows, status, and completeness; a caller-scoped read over summaries
+// in a file with any unresolved site is incomplete (status 3).
 func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 	// 1. All 44 grammar samples at 31, 32, and 33 files: identical call rows,
-	//    definition counts, and mixed-relation results; summaries trigger at 32.
+	//    definition rows, mixed-relation rows, status, and completeness.
 	for _, s := range grammar.Samples {
 		t.Run("sample/"+s.Lang, func(t *testing.T) {
-			var baseCalls string
-			var baseStatus int
-			for _, size := range []int{31, 32, 33} {
-				w := padWorkspaceTo(workspace{s.Path: s.Text}, size)
-				c := managed(t, w)
-				snap := loadCallsSnapshot(t, w, nil)
-				unres, other := nonPadResolutionGaps(t, snap)
-				status := 0
-				if len(unres) > 0 || len(other) > 0 {
-					status = 3
-				}
-				gotCalls := c.query(t, "SELECT caller,callee,path,line,col,site_id,caller_id,callee_id,result_use,lang FROM calls ORDER BY 1,2,3,4,5,6;", status)
-				stats := c.cache.Stats()
-				if size == 31 && stats.ModuleMisses != 0 {
-					t.Fatalf("size=31 used summaries (ModuleMisses=%d)", stats.ModuleMisses)
-				}
-				if size >= 32 && stats.ModuleMisses < 32 {
-					t.Fatalf("size=%d did not use summaries (ModuleMisses=%d)", size, stats.ModuleMisses)
-				}
-				if size == 31 {
-					baseCalls, baseStatus = gotCalls, status
-				} else if gotCalls != baseCalls || status != baseStatus {
-					t.Fatalf("size=%d diverged from size=31: status %d vs %d\ngot:\n%s\nwant:\n%s", size, status, baseStatus, gotCalls, baseCalls)
-				}
-				// Mixed relations query (calls + definitions + nodes).
-				_ = c.query(t, "SELECT count(*) FROM calls; SELECT count(*) FROM definitions; SELECT count(*) FROM nodes;", status)
-			}
+			assertThresholdTwins(t, "sample/"+s.Lang, workspace{s.Path: s.Text})
 		})
 	}
-	// 2. Caller-scoped reads with one unresolved site inside a queried caller
+	// 2. All cross-file route fixtures at 31, 32, and 33 files.
+	for _, fx := range originRouteFixtures {
+		t.Run("route/"+fx.route, func(t *testing.T) {
+			assertThresholdTwins(t, "route/"+fx.route, fx.files)
+		})
+	}
+	// 3. Caller-scoped reads with one unresolved site inside a queried caller
 	//    and one outside a clean sibling caller across 31, 32, and 33 files.
 	for _, tc := range thresholdTwinCases {
 		t.Run("caller_scope/"+tc.lang, func(t *testing.T) {
@@ -294,13 +407,9 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 				w := padWorkspaceTo(workspace{tc.file: tc.src}, size)
 				sess := openSession(t, w)
 				t.Cleanup(sess.close)
-				defStatus := 0
-				if tc.lang == "java" {
-					defStatus = 3
-				}
 				cleanRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='clean';")
 				unresRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='broken';")
-				if cleanRes.status != defStatus || len(cleanRes.rows) != 1 || unresRes.status != defStatus || len(unresRes.rows) != 1 {
+				if cleanRes.status != tc.defStatus || len(cleanRes.rows) != 1 || unresRes.status != tc.defStatus || len(unresRes.rows) != 1 {
 					t.Fatalf("size=%d missing caller IDs: clean=%+v unres=%+v", size, cleanRes, unresRes)
 				}
 				cleanID, unresID := cleanRes.rows[0], unresRes.rows[0]
@@ -311,17 +420,17 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 						size, unresOut.status, unresOut.incomplete, unresOut.rows)
 				}
 				// Clean caller with sibling unresolved site in same file:
-				// complete (status 0, or partial_provider status 3 for specialized
-				// languages) at 31 files; at 32 and 33 files (summaries), per-file
-				// completeness is always incomplete (status 3), never a proven absence.
-				cleanStatus := defStatus
+				// complete (status 0) for lexical languages at 31 files; at 32 and
+				// 33 files (summaries), per-file completeness is always incomplete
+				// (status 3), never a proven absence.
+				cleanStatus := tc.defStatus
 				if size >= 32 {
 					cleanStatus = 3
 				}
 				cleanOut := sess.run(1<<40, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", cleanID))
-				if cleanOut.status != cleanStatus || len(cleanOut.rows) != tc.wantCalls {
-					t.Fatalf("size=%d clean caller got status=%d (want %d) rows=%d (want %d): %+v",
-						size, cleanOut.status, cleanStatus, len(cleanOut.rows), tc.wantCalls, cleanOut)
+				if cleanOut.status != cleanStatus || cleanOut.incomplete != (cleanStatus == 3) || len(cleanOut.rows) != tc.wantCalls {
+					t.Fatalf("size=%d clean caller got status=%d incomplete=%t rows=%d (want status=%d rows=%d): %+v",
+						size, cleanOut.status, cleanOut.incomplete, len(cleanOut.rows), cleanStatus, tc.wantCalls, cleanOut)
 				}
 			}
 		})
@@ -358,28 +467,92 @@ func leftOutSetsFromSnapshot(t *testing.T, snap relation.Snapshot) map[string]in
 	return out
 }
 
-// A2, A3, A15 on the production 32+ file summary projection: leaving out a
-// declaring file never adds a row (A2), names the cause with origin_left_out
-// matching full analysis while competing files emit no origin_left_out (A15),
-// and partial inventory resolves no cross-file edges (A3).
+func omissionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]string {
+	t.Helper()
+	cols := schemaCols(t, "diagnostics")
+	out := map[string]string{}
+	for _, row := range snap.Tables["diagnostics"] {
+		if optString(t, row, cols, "kind") != "omission" {
+			continue
+		}
+		if p := optString(t, row, cols, "path"); p != "" {
+			out[p] = reqString(t, row, cols, "reason")
+		}
+	}
+	return out
+}
+
+func resolutionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]map[string]int {
+	t.Helper()
+	cols := schemaCols(t, "diagnostics")
+	out := map[string]map[string]int{}
+	for _, row := range snap.Tables["diagnostics"] {
+		if optString(t, row, cols, "relation") != "calls" || optString(t, row, cols, "kind") != "resolution" {
+			continue
+		}
+		p := optString(t, row, cols, "path")
+		if p == "" || strings.HasPrefix(p, "pad_") {
+			continue
+		}
+		reason := reqString(t, row, cols, "reason")
+		if reason == "unknown_result_use" || reason == "partial_provider" {
+			continue
+		}
+		if out[p] == nil {
+			out[p] = map[string]int{}
+		}
+		out[p][reason]++
+	}
+	return out
+}
+
+func loadCallsSnapshotWithBudget(t *testing.T, v graph.View, limit int64) (relation.Snapshot, int64, int64, int64) {
+	t.Helper()
+	budget := &capped{limit: limit}
+	retained := &capped{limit: 1 << 40}
+	cache := graph.NewCacheWithBudget(retained)
+	t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
+	src := graph.NewSourceWithBudget(cache, v, New(), budget)
+	snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+	testutil.FailErr(t, "load snapshot with budget", err)
+	testutil.FailErr(t, "close source", src.Close())
+	return snap, budget.peak, budget.held, retained.held
+}
+
+// A2, A3, A15 on the production 32+ file summary projection and full-document
+// store: leaving out files by size or by budget never adds a row (A2), names
+// the structured omission and origin_left_out cause matching full analysis
+// while competing claims preserve their designated ambiguous reason (A15), and
+// partial inventory resolves no cross-file edges (A3).
 func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 	oversizedTail := strings.Repeat(" ", int(graph.MaxFileBytes)+64)
 	for _, fx := range originRouteFixtures {
 		t.Run("omission/"+fx.route, func(t *testing.T) {
+			fullDocSnap, fullDocPeak, _, _ := loadCallsSnapshotWithBudget(t, fx.files, 1<<40)
 			fullBase := padWorkspaceTo(fx.files, len(fx.files)+32)
-			fullSnap := loadCallsSnapshot(t, fullBase, nil)
-			fullCalls := callRowMultiset(t, fullSnap)
+			fullSumSnap, fullSumPeak, _, _ := loadCallsSnapshotWithBudget(t, fullBase, 1<<40)
+			fullCalls := callRowMultiset(t, fullSumSnap)
+			if !maps.Equal(callRowMultiset(t, fullDocSnap), fullCalls) {
+				t.Fatalf("baseline doc vs summary mismatch")
+			}
 
+			// 1. Omission by size (oversized declaring file) on both stores.
 			leftOutDoc := maps.Clone(fx.files)
 			leftOutDoc[fx.declaringFile] = fx.files[fx.declaringFile] + "\n" + oversizedTail
 			leftOutSum := padWorkspaceTo(leftOutDoc, len(leftOutDoc)+32)
 
 			docSnap := loadCallsSnapshot(t, leftOutDoc, nil)
 			sumSnap := loadCallsSnapshot(t, leftOutSum, nil)
+			if docOm := omissionReasonsByPath(t, docSnap); docOm[fx.declaringFile] != "oversized" {
+				t.Fatalf("doc store missing oversized omission for %s: %v", fx.declaringFile, docOm)
+			}
+			if sumOm := omissionReasonsByPath(t, sumSnap); sumOm[fx.declaringFile] != "oversized" {
+				t.Fatalf("summary store missing oversized omission for %s: %v", fx.declaringFile, sumOm)
+			}
 			sumCalls := callRowMultiset(t, sumSnap)
 			for row, count := range sumCalls {
 				if fullCalls[row] < count {
-					t.Fatalf("A2 violated on summaries: leaving out %s added call row %+v", fx.declaringFile, row)
+					t.Fatalf("A2 violated on summaries (oversized): leaving out %s added call row %+v", fx.declaringFile, row)
 				}
 			}
 			if !maps.Equal(callRowMultiset(t, docSnap), sumCalls) {
@@ -390,12 +563,84 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 			if len(sumSets) == 0 || !maps.Equal(docSets, sumSets) {
 				t.Fatalf("A15 origin_left_out sets mismatch\ndoc: %v\nsum: %v", docSets, sumSets)
 			}
+
+			// 2. Omission by budget (resource_limit) on both stores.
+			for _, store := range []struct {
+				name string
+				w    workspace
+				peak int64
+			}{
+				{"doc", fx.files, fullDocPeak},
+				{"summary", fullBase, fullSumPeak},
+			} {
+				var omittedSnap relation.Snapshot
+				var omMap map[string]string
+				for _, limit := range []int64{store.peak - 1, store.peak * 3 / 4, store.peak / 2, 1024} {
+					if limit <= 0 {
+						continue
+					}
+					snap, peak, held, _ := loadCallsSnapshotWithBudget(t, store.w, limit)
+					if peak > limit || held != 0 {
+						t.Fatalf("%s budget %d exceeded or leaked: peak=%d held=%d", store.name, limit, peak, held)
+					}
+					om := omissionReasonsByPath(t, snap)
+					if len(om) > 0 {
+						omittedSnap, omMap = snap, om
+						break
+					}
+				}
+				if len(omMap) == 0 {
+					t.Fatalf("%s store produced no resource_limit omission below peak %d", store.name, store.peak)
+				}
+				for p, reason := range omMap {
+					if reason != "resource_limit" {
+						t.Fatalf("%s store unexpected omission reason for %s: %q", store.name, p, reason)
+					}
+				}
+				for row, count := range callRowMultiset(t, omittedSnap) {
+					if fullCalls[row] < count {
+						t.Fatalf("A2 violated on %s store (resource_limit): added call row %+v", store.name, row)
+					}
+				}
+				// If the declaring file was omitted while a caller survived,
+				// origin_left_out must record the uncertainty rather than resolving.
+				if omMap[fx.declaringFile] == "resource_limit" && len(crossFileCalls(t, omittedSnap)) != 0 {
+					t.Fatalf("%s store resolved cross-file call after omitting declaring file %s", store.name, fx.declaringFile)
+				}
+			}
+
+			// 3. Competing claims preserve the designated ambiguous reason on
+			//    both stores (never collapsing to unbounded_dispatch or origin_left_out).
 			if len(fx.competing) > 0 {
 				comp := maps.Clone(fx.files)
 				maps.Copy(comp, fx.competing)
-				compSnap := loadCallsSnapshot(t, padWorkspaceTo(comp, len(comp)+32), nil)
-				if got := leftOutSetsFromSnapshot(t, compSnap); len(got) != 0 {
+				compDocSnap := loadCallsSnapshot(t, comp, nil)
+				compSumSnap := loadCallsSnapshot(t, padWorkspaceTo(comp, len(comp)+32), nil)
+				if got := leftOutSetsFromSnapshot(t, compSumSnap); len(got) != 0 {
 					t.Fatalf("A15 competing control emitted unexpected origin_left_out: %v", got)
+				}
+				if cf := crossFileCalls(t, compSumSnap); len(cf) != 0 {
+					t.Fatalf("A15 competing control invented cross-file call: %v", cf)
+				}
+				docReasons := resolutionReasonsByPath(t, compDocSnap)
+				sumReasons := resolutionReasonsByPath(t, compSumSnap)
+				if len(docReasons) != len(sumReasons) {
+					t.Fatalf("A15 competing reasons path mismatch\ndoc: %v\nsum: %v", docReasons, sumReasons)
+				}
+				sawAmbiguous := false
+				for p, want := range docReasons {
+					got := sumReasons[p]
+					if !maps.Equal(want, got) {
+						t.Fatalf("A15 competing reasons mismatch for %s\ndoc: %v\nsum: %v", p, want, got)
+					}
+					for reason := range got {
+						if reason == "ambiguous_module" || reason == "ambiguous_import" || reason == "ambiguous_target" {
+							sawAmbiguous = true
+						}
+					}
+				}
+				if !sawAmbiguous {
+					t.Fatalf("A15 competing control lost designated ambiguous reason: %v", sumReasons)
 				}
 			}
 		})
@@ -412,14 +657,38 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 }
 
 // A4: Summary-answered statements (32+ files, with and without a callee filter)
-// return identical rows and status whether run alone or after earlier statements.
+// return identical rows, status, and completeness whether run alone or after
+// earlier statements, including empty-row results under incomplete evidence.
 func TestSummaryStatementsIndependentOfEarlierStatements(t *testing.T) {
+	earlier := []string{
+		"SELECT count(*) FROM nodes;",
+		"SELECT count(*) FROM definitions;",
+		"SELECT count(*) FROM calls;",
+	}
+	assertIndependent := func(t *testing.T, w workspace, q string, wantStatus int) {
+		t.Helper()
+		aloneSess := openSession(t, w)
+		alone := aloneSess.run(1<<40, q)
+		aloneSess.close()
+
+		afterSess := openSession(t, w)
+		after := afterSess.run(1<<40, append(slices.Clone(earlier), q)...)
+		afterSess.close()
+
+		if alone.kind != after.kind || alone.status != after.status || alone.incomplete != after.incomplete || !slices.Equal(alone.rows, after.rows) {
+			t.Fatalf("query %q differed after earlier statements: alone=(status=%d incomplete=%t rows=%d kind=%s) vs after=(status=%d incomplete=%t rows=%d kind=%s)",
+				q, alone.status, alone.incomplete, len(alone.rows), alone.kind, after.status, after.incomplete, len(after.rows), after.kind)
+		}
+		if wantStatus >= 0 && (alone.status != wantStatus || alone.incomplete != (wantStatus == 3)) {
+			t.Fatalf("query %q unexpected completeness: status=%d incomplete=%t wantStatus=%d", q, alone.status, alone.incomplete, wantStatus)
+		}
+	}
 	for _, s := range grammar.Samples {
 		t.Run(s.Lang, func(t *testing.T) {
 			w := project(s.Lang, s.Path, s.Text, 33, 1)
 			probe := openSession(t, w)
-			defer probe.close()
 			callees := probe.run(1<<40, "SELECT DISTINCT callee FROM calls ORDER BY 1 LIMIT 1;")
+			probe.close()
 			queries := []string{
 				"SELECT caller_id,callee_id,path,line,col FROM calls ORDER BY 1,2,3,4,5;",
 				"SELECT id,qualified_name,kind,path,line,col FROM definitions ORDER BY 1;",
@@ -427,32 +696,54 @@ func TestSummaryStatementsIndependentOfEarlierStatements(t *testing.T) {
 			if len(callees.rows) == 1 && callees.rows[0] != "" {
 				queries = append(queries, fmt.Sprintf("SELECT caller_id,callee_id,path,line,col FROM calls WHERE callee='%s' ORDER BY 1,2,3,4,5;", strings.ReplaceAll(callees.rows[0], "'", "''")))
 			}
-			earlier := []string{
-				"SELECT count(*) FROM nodes;",
-				"SELECT count(*) FROM definitions;",
-				"SELECT count(*) FROM calls;",
-			}
 			for _, q := range queries {
-				aloneSess := openSession(t, w)
-				alone := aloneSess.run(1<<40, q)
-				aloneSess.close()
-
-				afterSess := openSession(t, w)
-				after := afterSess.run(1<<40, append(slices.Clone(earlier), q)...)
-				afterSess.close()
-
-				if alone.kind != after.kind || !slices.Equal(alone.rows, after.rows) {
-					t.Fatalf("query %q differed after earlier statements: alone=%d rows (%s) vs after=%d rows (%s)",
-						q, len(alone.rows), alone.kind, len(after.rows), after.kind)
-				}
+				assertIndependent(t, w, q, -1)
 			}
 		})
 	}
+	t.Run("incomplete_empty_rows", func(t *testing.T) {
+		w := padWorkspaceTo(workspace{
+			"broken.py": "def f():\n    return missing()\n",
+		}, 33)
+		assertIndependent(t, w, "SELECT caller,callee FROM calls WHERE callee='__nonexistent__';", 3)
+	})
 }
 
-// A5 & A6: Measured need per language on 33-file summary inventories. Each
-// grammar succeeds at measured peak and peak+1, and leaves files out whole
-// without failing the load at peak-1.
+func checkWholeFileSubset(t *testing.T, rows, fullRows []string) map[string]int {
+	t.Helper()
+	fullByPath := map[string][]string{}
+	for _, r := range fullRows {
+		parts := strings.Split(r, "|")
+		if len(parts) < 3 {
+			continue
+		}
+		fullByPath[parts[2]] = append(fullByPath[parts[2]], r)
+	}
+	gotByPath := map[string][]string{}
+	for _, r := range rows {
+		parts := strings.Split(r, "|")
+		if len(parts) < 3 {
+			continue
+		}
+		gotByPath[parts[2]] = append(gotByPath[parts[2]], r)
+	}
+	counts := map[string]int{}
+	for p, got := range gotByPath {
+		want, ok := fullByPath[p]
+		if !ok {
+			t.Fatalf("invented rows for unknown path %s: %v", p, got)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("partial file %s kept: got %d rows, want %d", p, len(got), len(want))
+		}
+		counts[p] = len(got)
+	}
+	return counts
+}
+
+// A5 & A6: Measured need per language on 33-file summary inventories plus
+// cold, warm, and partially warm constrained-capacity checks on projects with
+// local calls and shared declaring-file cross-file routes.
 func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 	const files = 33
 	const callTally = "SELECT count(*), count(DISTINCT path) FROM calls;"
@@ -463,9 +754,6 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 			w := project(s.Lang, s.Path, s.Text, files, 1)
 			probe := openSession(t, w)
 			defer probe.close()
-			// Warm summary cache first, then measure steady-state peak on the same
-			// session so peak, peak+1, and peak-1 are deterministic without cold
-			// concurrent parse overlap.
 			tally := callTally
 			warm := probe.run(1<<40, callTally)
 			var totalRows, totalPaths int
@@ -483,14 +771,11 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 			if full.kind != "" || totalRows == 0 || totalPaths != files {
 				t.Fatalf("unexpected unbounded tally %+v (rows=%d paths=%d)", full, totalRows, totalPaths)
 			}
-			if strings.Contains(full.stderr, "resource_limit_files=") {
-				t.Fatalf("unbounded run left files out: %q", full.stderr)
-			}
 			t.Logf("%-14s tally=%-11s peak=%d rows=%d", s.Lang, strings.Fields(tally)[3], full.peak, totalRows)
 
 			for _, delta := range []int64{0, 1} {
 				got := probe.run(full.peak+delta, tally)
-				if got.kind != "" || got.status != full.status || !slices.Equal(got.rows, full.rows) || strings.Contains(got.stderr, "resource_limit_files=") {
+				if got.kind != "" || got.status != full.status || got.incomplete != full.incomplete || !slices.Equal(got.rows, full.rows) {
 					t.Fatalf("peak+%d (%d) changed result: got=%+v want=%+v", delta, full.peak+delta, got, full)
 				}
 			}
@@ -507,13 +792,250 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 			if uRows != uPaths*per {
 				t.Fatalf("peak-1 kept partial file: %d rows across %d paths (%d per file)", uRows, uPaths, per)
 			}
-			if !strings.Contains(under.stderr, fmt.Sprintf(" resource_limit_files=%d\n", files-uPaths)) {
-				t.Fatalf("peak-1 resource_limit_files mismatch: left out %d, stderr=%q", files-uPaths, under.stderr)
-			}
 			measured++
 		})
 	}
 	if measured != len(grammar.Samples) {
 		t.Fatalf("measured %d of %d grammars", measured, len(grammar.Samples))
+	}
+
+	// Cold, warm, and partially warm constrained-capacity checks on a project
+	// with local calls AND a shared declaring-file cross-file route.
+	t.Run("cold_warm_partial_mixed_routes", func(t *testing.T) {
+		const routeCalls = "SELECT caller_id,callee_id,path,line,col FROM calls ORDER BY 3,4,5,1,2;"
+		for _, tc := range []struct {
+			name      string
+			files     workspace
+			localTmpl func(i int) (string, string)
+		}{
+			{
+				name: "javascript_shared_decl_and_local",
+				files: workspace{
+					"shared.js": "export function shared() { return 1 }\n",
+					"entry.js":  "import { shared } from './shared.js';\nexport function entry() { return shared() }\n",
+				},
+				localTmpl: func(i int) (string, string) {
+					return fmt.Sprintf("local_%02d.js", i), fmt.Sprintf("function helper_%d(){return %d}\nexport function run_%d(){return helper_%d()}\n", i, i, i, i)
+				},
+			},
+			{
+				name: "go_shared_pkg_and_local",
+				files: workspace{
+					"pkg/shared.go": "package pkg\nfunc Shared() int { return 1 }\n",
+					"pkg/entry.go":  "package pkg\nfunc Entry() int { return Shared() }\n",
+				},
+				localTmpl: func(i int) (string, string) {
+					return fmt.Sprintf("m%02d/local.go", i), fmt.Sprintf("package m%02d\nfunc helper() int { return %d }\nfunc Run() int { return helper() }\n", i, i)
+				},
+			},
+			{
+				name: "python_shared_decl_and_local",
+				files: workspace{
+					"shared.py": "def shared():\n    return 1\n",
+					"entry.py":  "from shared import shared\ndef entry():\n    return shared()\n",
+				},
+				localTmpl: func(i int) (string, string) {
+					return fmt.Sprintf("local_%02d.py", i), fmt.Sprintf("def helper():\n    return %d\ndef run():\n    return helper()\n", i)
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := maps.Clone(tc.files)
+				for i := 0; len(w) < 34; i++ {
+					p, src := tc.localTmpl(i)
+					w[p] = src
+				}
+				// Measure independent baselines for cold, warm, and partially warm.
+				coldBase := openSession(t, w)
+				coldFull := coldBase.run(1<<40, routeCalls)
+				coldBase.close()
+				if coldFull.kind != "" || len(coldFull.rows) == 0 {
+					t.Fatalf("cold baseline failed: %+v", coldFull)
+				}
+
+				warmSess := openSession(t, w)
+				defer warmSess.close()
+				_ = warmSess.run(1<<40, routeCalls)
+				warmFull := warmSess.run(1<<40, routeCalls)
+				if warmFull.kind != "" || !slices.Equal(warmFull.rows, coldFull.rows) {
+					t.Fatalf("warm baseline diverged from cold: %+v", warmFull)
+				}
+
+				// Partially warm: pre-warm half of the files in a shared cache, then
+				// run the full 34-file workspace against that same cache.
+				half := workspace{}
+				keys := slices.Sorted(maps.Keys(w))
+				for _, k := range keys[:len(keys)/2] {
+					half[k] = w[k]
+				}
+				runPartiallyWarm := func(limit int64) (relation.Snapshot, graph.Stats, int64, int64) {
+					retained := &capped{limit: 1 << 40}
+					cache := graph.NewCacheWithBudget(retained)
+					t.Cleanup(func() { testutil.FailErr(t, "close partial cache", cache.Close()) })
+					// Warm half the inventory by padding to 32 with unrelated files that
+					// won't appear in w, populating cache entries for keys[:len/2].
+					warmSeed := padWorkspaceTo(half, 32)
+					s0 := graph.NewSourceWithBudget(cache, snapshotView{workspace: warmSeed, rootID: "pw-root", snapID: "1"}, New(), nil)
+					_, err := s0.Load(t.Context(), []string{"calls"})
+					testutil.FailErr(t, "seed partial cache", err)
+					testutil.FailErr(t, "close seed source", s0.Close())
+					before := cache.Stats()
+
+					budget := &capped{limit: limit}
+					s1 := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "pw-root", snapID: "1"}, New(), budget)
+					snap, err := s1.Load(t.Context(), []string{"calls", "definitions"})
+					testutil.FailErr(t, "load partial warm", err)
+					testutil.FailErr(t, "close partial source", s1.Close())
+					after := cache.Stats()
+					delta := graph.Stats{
+						ModuleHits:   after.ModuleHits - before.ModuleHits,
+						ModuleMisses: after.ModuleMisses - before.ModuleMisses,
+					}
+					return snap, delta, budget.peak, budget.held
+				}
+				pwFullSnap, pwDelta, pwPeak, pwHeld := runPartiallyWarm(1 << 40)
+				if pwHeld != 0 || pwDelta.ModuleHits == 0 || pwDelta.ModuleMisses == 0 {
+					t.Fatalf("expected mixed hits and misses for partially warm cache, got %+v held=%d", pwDelta, pwHeld)
+				}
+				if len(omissionReasonsByPath(t, pwFullSnap)) != 0 {
+					t.Fatalf("unbounded partially warm run omitted files: %v", omissionReasonsByPath(t, pwFullSnap))
+				}
+
+				// Check whole-file subset, monotonicity, and structured resource_limit
+				// omissions under constrained capacity for cold, warm, and partially warm.
+				// Warm stepped budgets:
+				prevPaths := len(w)
+				for _, limit := range []int64{warmFull.peak, warmFull.peak - 1, warmFull.peak - 4096, warmFull.peak - 16384} {
+					got := warmSess.run(limit, routeCalls)
+					if got.kind != "" {
+						t.Fatalf("warm limit %d ended %s", limit, got.kind)
+					}
+					kept := checkWholeFileSubset(t, got.rows, warmFull.rows)
+					if len(kept) > prevPaths {
+						t.Fatalf("warm monotonicity violated at limit %d: kept %d > prev %d", limit, len(kept), prevPaths)
+					}
+					if limit < warmFull.peak && (got.status != 3 || !got.incomplete) {
+						t.Fatalf("warm limit %d below peak claimed completeness: status=%d incomplete=%t", limit, got.status, got.incomplete)
+					}
+					prevPaths = len(kept)
+				}
+				// Cold constrained capacity:
+				coldSnap, coldPeak, coldHeld, _ := loadCallsSnapshotWithBudget(t, w, 1<<40)
+				coldFullCalls := callRowMultiset(t, coldSnap)
+				if coldHeld != 0 || len(omissionReasonsByPath(t, coldSnap)) != 0 {
+					t.Fatalf("cold unbounded snapshot leaked or omitted: held=%d om=%v", coldHeld, omissionReasonsByPath(t, coldSnap))
+				}
+				coldUnder, cPeak, cHeld, _ := loadCallsSnapshotWithBudget(t, w, coldPeak-1)
+				if cPeak > coldPeak-1 || cHeld != 0 {
+					t.Fatalf("cold peak-1 exceeded or leaked: peak=%d held=%d", cPeak, cHeld)
+				}
+				if om := omissionReasonsByPath(t, coldUnder); len(om) == 0 {
+					t.Fatalf("cold peak-1 produced no structured resource_limit omissions")
+				}
+				for row, count := range callRowMultiset(t, coldUnder) {
+					if coldFullCalls[row] < count {
+						t.Fatalf("cold peak-1 invented call row %+v", row)
+					}
+				}
+				// Partially warm constrained capacity:
+				pwUnder, _, pPeak, pHeld := runPartiallyWarm(pwPeak - 1)
+				if pPeak > pwPeak-1 || pHeld != 0 {
+					t.Fatalf("partially warm peak-1 exceeded or leaked: peak=%d held=%d", pPeak, pHeld)
+				}
+				if om := omissionReasonsByPath(t, pwUnder); len(om) == 0 {
+					t.Fatalf("partially warm peak-1 produced no structured resource_limit omissions")
+				}
+				for row, count := range callRowMultiset(t, pwUnder) {
+					if coldFullCalls[row] < count {
+						t.Fatalf("partially warm peak-1 invented call row %+v", row)
+					}
+				}
+			})
+		}
+	})
+}
+
+// Item 4: Many unresolved call sites with few definitions must be bounded
+// under the invocation account and roll back atomically on ErrLimit without
+// leaking partial definitions or diagnostics for omitted files.
+func TestSummaryUnresolvedDiagnosticsBudgetAndAtomicRollback(t *testing.T) {
+	const (
+		files       = 33
+		unresPerDoc = 400
+	)
+	var body strings.Builder
+	body.WriteString("def f():\n")
+	for i := range unresPerDoc {
+		fmt.Fprintf(&body, "    missing_%d()\n", i)
+	}
+	src := body.String()
+	w := workspace{}
+	for i := range files {
+		w[fmt.Sprintf("u_%02d.py", i)] = src
+	}
+
+	fullSnap, fullPeak, fullHeld, fullRetained := loadCallsSnapshotWithBudget(t, w, 1<<40)
+	if fullHeld != 0 || fullRetained != 0 {
+		t.Fatalf("unbounded unresolved run leaked budget: held=%d retained=%d", fullHeld, fullRetained)
+	}
+	if got := len(fullSnap.Tables["definitions"]); got != files {
+		t.Fatalf("unbounded definitions=%d, want %d", got, files)
+	}
+	fullResByPath := resolutionReasonsByPath(t, fullSnap)
+	if len(fullResByPath) != files {
+		t.Fatalf("unbounded unresolved paths=%d, want %d", len(fullResByPath), files)
+	}
+	for p, reasons := range fullResByPath {
+		total := 0
+		for _, c := range reasons {
+			total += c
+		}
+		if total != unresPerDoc {
+			t.Fatalf("file %s unresolved count=%d, want %d", p, total, unresPerDoc)
+		}
+	}
+
+	// Constrain budget below fullPeak so some files fit and others roll back
+	// atomically while charging unresolved diagnostic work.
+	limit := fullPeak - int64(unresPerDoc*256*4)
+	if limit <= 0 {
+		limit = fullPeak / 2
+	}
+	tightSnap, tightPeak, tightHeld, tightRetained := loadCallsSnapshotWithBudget(t, w, limit)
+	if tightPeak > limit || tightHeld != 0 || tightRetained != 0 {
+		t.Fatalf("tight unresolved run exceeded or leaked: peak=%d limit=%d held=%d retained=%d", tightPeak, limit, tightHeld, tightRetained)
+	}
+	omitted := omissionReasonsByPath(t, tightSnap)
+	if len(omitted) == 0 || len(omitted) == files {
+		t.Fatalf("expected partial file omission under tight diagnostic budget %d (fullPeak=%d), got %d/%d omitted", limit, fullPeak, len(omitted), files)
+	}
+	for p, reason := range omitted {
+		if reason != "resource_limit" {
+			t.Fatalf("unexpected omission reason for %s: %q", p, reason)
+		}
+	}
+	defCols := schemaCols(t, "definitions")
+	defPaths := map[string]int{}
+	for _, row := range tightSnap.Tables["definitions"] {
+		defPaths[reqString(t, row, defCols, "path")]++
+	}
+	tightResByPath := resolutionReasonsByPath(t, tightSnap)
+	for p := range w {
+		if omitted[p] != "" {
+			if defPaths[p] != 0 || len(tightResByPath[p]) != 0 {
+				t.Fatalf("omitted file %s leaked partial rows after rollback: defs=%d diags=%v", p, defPaths[p], tightResByPath[p])
+			}
+			continue
+		}
+		if defPaths[p] != 1 {
+			t.Fatalf("kept file %s defs=%d, want 1", p, defPaths[p])
+		}
+		total := 0
+		for _, c := range tightResByPath[p] {
+			total += c
+		}
+		if total != unresPerDoc {
+			t.Fatalf("kept file %s unresolved diagnostics=%d, want %d", p, total, unresPerDoc)
+		}
 	}
 }

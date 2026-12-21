@@ -3,6 +3,8 @@ package graph
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -156,16 +158,36 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	return s.filter(ctx, a.rows, name)
 }
 
+func unresolvedReason(options []decl, basis string) string {
+	switch {
+	case len(options) > MaxCandidates:
+		return "candidate_overflow"
+	case len(options) > 1:
+		return "ambiguous_target"
+	case len(options) == 1:
+		return "unknown_callable"
+	case basis != "":
+		return basis
+	default:
+		return "unbounded_dispatch"
+	}
+}
+
 func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand, root string, m *fileSummary) error {
 	chargeMark := len(s.releases)
 	defMark := len(a.rows["definitions"])
 	callMark := len(a.rows["calls"])
 	diagMark := len(a.rows["diagnostics"])
+	clearRows := func(rel string, mark int) {
+		slice := a.rows[rel]
+		clear(slice[mark:])
+		a.rows[rel] = slice[:mark]
+	}
 	rollbackFile := func() {
 		s.rollback(chargeMark)
-		a.rows["definitions"] = a.rows["definitions"][:defMark]
-		a.rows["calls"] = a.rows["calls"][:callMark]
-		a.rows["diagnostics"] = a.rows["diagnostics"][:diagMark]
+		clearRows("definitions", defMark)
+		clearRows("calls", callMark)
+		clearRows("diagnostics", diagMark)
 		for rel := range requested {
 			delete(a.counts, scope{m.exports.file.Path, rel})
 		}
@@ -197,34 +219,51 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 	if !requested["calls"] {
 		return nil
 	}
-	unresolved := m.sites.unresolved
-	leftOutUnresolved := 0
+	var unresolvedByReason map[string]int
+	if m.sites.unresolved > 0 {
+		if err := s.charge(ctx, int64(256*m.sites.unresolved)); err != nil {
+			if errors.Is(err, ErrLimit) {
+				rollbackFile()
+				return nil
+			}
+			return err
+		}
+		unresolvedByReason = map[string]int{"unbounded_dispatch": m.sites.unresolved}
+	}
 	var leftOutSets []namespace
 	noteLeftOut := func(lang, set string) {
 		leftOutSets = append(leftOutSets, namespace{lang, set})
 	}
 	for _, site := range m.sites.calls {
 		var target decl
+		var options []decl
 		var resolved bool
 		var basis string
 		if site.target >= 0 {
 			d := m.exports.decls[site.target]
 			target = s.compact.declFrom(m.exports.file, d)
+			options = []decl{target}
 			resolved = target.kind == "function"
 		} else if site.deferred.kind != deferNone {
-			options, b := bindDeferred(s.compact, noteLeftOut, m.exports.module, site.deferred)
-			basis = b
+			opts, b := bindDeferred(s.compact, noteLeftOut, m.exports.module, site.deferred)
+			options, basis = opts, b
 			if len(options) == 1 && options[0].kind == "function" {
 				target = options[0]
 				resolved = true
 			}
 		}
 		if !resolved {
-			if basis == "origin_left_out" {
-				leftOutUnresolved++
-			} else {
-				unresolved++
+			if err := s.charge(ctx, 256); err != nil {
+				if errors.Is(err, ErrLimit) {
+					rollbackFile()
+					return nil
+				}
+				return err
 			}
+			if unresolvedByReason == nil {
+				unresolvedByReason = map[string]int{}
+			}
+			unresolvedByReason[unresolvedReason(options, basis)]++
 			continue
 		}
 
@@ -243,16 +282,24 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 		}
 		a.emit("calls", owner.qualified, target.qualified, m.exports.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), target.id, int64(n.Column), site.use, m.exports.file.Lang)
 	}
-	// One row per site keeps the unresolved count without retaining sites,
-	// separating origin_left_out from other unresolved sites.
-	for _, ns := range leftOutSets {
-		a.noteLeftOut(ns.lang, ns.name)
+	if len(leftOutSets) > 0 {
+		if err := s.charge(ctx, int64(256*len(leftOutSets))); err != nil {
+			if errors.Is(err, ErrLimit) {
+				rollbackFile()
+				return nil
+			}
+			return err
+		}
+		for _, ns := range leftOutSets {
+			a.noteLeftOut(ns.lang, ns.name)
+		}
 	}
-	for range unresolved {
-		a.gap(m.exports.file, "calls", "unbounded_dispatch", "resolution", nil, nil, nil)
-	}
-	for range leftOutUnresolved {
-		a.gap(m.exports.file, "calls", "origin_left_out", "resolution", nil, nil, nil)
+	// One row per unresolved site keeps the unresolved count and exact reason
+	// without retaining sites.
+	for _, reason := range slices.Sorted(maps.Keys(unresolvedByReason)) {
+		for range unresolvedByReason[reason] {
+			a.gap(m.exports.file, "calls", reason, "resolution", nil, nil, nil)
+		}
 	}
 	return nil
 }
