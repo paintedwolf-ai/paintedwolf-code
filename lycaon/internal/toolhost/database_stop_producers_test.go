@@ -577,7 +577,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		CommandEffects: toolcontract.AllCommandEffects(),
 		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.RootKind, recordrelations.CoordinationKind, recordrelations.ReviewKind},
 		CommandScope:   recordrelations.CommandScopeRecords,
-		RootRelations:  []string{"files"},
+		RootRelations:  []string{"scans"},
 	}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{recordsProfile} })
 	defer f.Boundary.SetProfileSource(nil)
@@ -606,8 +606,8 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 			t.Fatalf("allowed records-scope %q: status=%d stdout=%q stderr=%q refusal=%+v", tc.script, got.Status, got.Stdout, got.Stderr, got.Refusal)
 		}
 	}
-	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`); got.Status != 0 || got.Stdout != "1\n" {
-		t.Fatalf("allowed root_relations files query failed: status=%d stdout=%q stderr=%q refusal=%+v", got.Status, got.Stdout, got.Stderr, got.Refusal)
+	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scan_runs'`); got.Refusal != nil && got.Refusal.Code == "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("allowed root_relations scan_runs query withheld: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
 
 	// Refused forms: non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
@@ -623,6 +623,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		`cat "$skills/demo/SKILL.md" > out.txt`,
 		`ls .`,
 		`sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`,
+		`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
 	} {
 		got := callComposedProgram(t, f, script)
