@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // MaxPageMessages and MaxHistoryPageBytes bound message pages by count and bytes.
@@ -41,20 +42,24 @@ func messageFromRow(m db.WorkerMessages) Message {
 }
 
 // MessageSpec is a message's content. Sender, recipient and originating
-// round come from the caller's identity and the worker's state.
+// round come from the caller's identity and the worker's state. When Goal is
+// non-empty on a coordinator instruction, the worker's charter updates in the
+// same transaction as the message.
 type MessageSpec struct {
 	Body        string `json:"body,omitempty"`
 	ArtifactRef string `json:"artifact_ref,omitempty"`
 	ReplyToSeq  int64  `json:"reply_to_seq,omitempty"`
 	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	Goal        string `json:"goal,omitempty"`
 }
 
-// MessageReceipt names a stored message.
+// MessageReceipt names a stored message and the round it was recorded in.
 type MessageReceipt struct {
 	MessageID    string `json:"message_id"`
 	WorkerID     string `json:"worker_id"`
 	Seq          int64  `json:"seq"`
 	RoundOrdinal int64  `json:"round_ordinal,omitempty"`
+	JobID        string `json:"job_id,omitempty"`
 }
 
 // AppendMessage stores a message on a worker. The coordinator's session
@@ -62,6 +67,7 @@ type MessageReceipt struct {
 // from its unsettled round.
 func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID string, spec MessageSpec) (MessageReceipt, error) {
 	spec.ArtifactRef = strings.TrimSpace(spec.ArtifactRef)
+	spec.Goal = strings.TrimSpace(spec.Goal)
 	if strings.TrimSpace(spec.Body) == "" && spec.ArtifactRef == "" {
 		return MessageReceipt{}, ErrInvalidMessage
 	}
@@ -73,15 +79,20 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if w.ClosedAt.Valid {
 			return MessageReceipt{}, ErrWorkerClosed
 		}
+		if spec.Goal != "" && sd != sideCoordinator {
+			return MessageReceipt{}, ErrCoordinatorOnly
+		}
 		// Every message belongs to the round it was sent during. A coordinator
 		// instructs a running round here; a stopped worker starts one with
 		// AdmitRound instead.
 		recipient := RoleWorker
 		var round sql.NullInt64
+		var jobID string
 		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 		switch {
 		case err == nil:
 			round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
+			jobID = r.JobID
 		case !db.IsNoRows(err):
 			return MessageReceipt{}, err
 		case sd == sideCoordinator:
@@ -101,6 +112,17 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 				return MessageReceipt{}, err
 			}
 		}
+		if spec.Goal != "" {
+			charterJSON, err := encodeCharter(api.WorkerTaskCharter{Goal: spec.Goal})
+			if err != nil {
+				return MessageReceipt{}, err
+			}
+			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{
+				AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID,
+			}); err != nil {
+				return MessageReceipt{}, err
+			}
+		}
 		seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
 		if err != nil {
 			return MessageReceipt{}, err
@@ -117,90 +139,142 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}); err != nil {
 			return MessageReceipt{}, err
 		}
-		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64}, nil
+		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64, JobID: jobID}, nil
 	})
 }
 
-// Page is the outstanding delivery page for one recipient session.
-type Page struct {
-	ID       string    `json:"id"`
+// MessageRef identifies one stored message on a worker.
+type MessageRef struct {
+	WorkerID string `json:"worker_id"`
+	Seq      int64  `json:"seq"`
+}
+
+// ReadSource records how a message's complete body reached its recipient's model.
+type ReadSource string
+
+const (
+	ReadSourcePresented ReadSource = "presented"
+	ReadSourceQuery     ReadSource = "query"
+)
+
+func (r ReadSource) valid() bool {
+	return r == ReadSourcePresented || r == ReadSourceQuery
+}
+
+// BlockReason records why a message could not be shown whole to its recipient.
+type BlockReason string
+
+const (
+	BlockReasonScreened BlockReason = "screened"
+)
+
+func (b BlockReason) valid() bool {
+	return b == BlockReasonScreened
+}
+
+// MessageRead is one recorded read fact for a message by its recipient session.
+type MessageRead struct {
+	WorkerID        string     `json:"worker_id"`
+	Seq             int64      `json:"seq"`
+	ReaderSessionID string     `json:"reader_session_id"`
+	ReadAt          string     `json:"read_at"`
+	Source          ReadSource `json:"source"`
+	Ref             string     `json:"ref,omitempty"`
+}
+
+// OutstandingPage is a bounded slice of outstanding messages for one recipient.
+type OutstandingPage struct {
 	Messages []Message `json:"messages"`
 	More     bool      `json:"more,omitempty"`
 }
 
-// OpenPageBounded opens or replays an undelivered page bounded by message
-// count and byte budget, always delivering at least one message when unread
-// messages exist so oversized bodies never stall delivery.
-func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID string, generation int64, limit, maxBytes int) (Page, error) {
+// OutstandingOptions bounds an outstanding-message lookup.
+type OutstandingOptions struct {
+	Limit                int
+	MaxBytes             int
+	ExcludeRoundOpenings bool
+}
+
+// ListOutstanding lists outstanding messages addressed to the actor's side
+// within a count cap and a hard byte bound. A message is outstanding when it is
+// addressed to the recipient, has no read row for the actor's session, and has
+// no block for the actor's session.
+func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID string, opts OutstandingOptions) (OutstandingPage, error) {
 	if err := actor.check(); err != nil {
-		return Page{}, err
+		return OutstandingPage{}, err
 	}
-	if generation < 0 {
-		return Page{}, ErrPageStale
-	}
-	if maxBytes <= 0 {
-		maxBytes = MaxHistoryPageBytes
-	}
-	countCap := min(max(limit, 1), MaxPageMessages)
-	tx, err := s.handle.BeginTx(ctx, nil)
+	w, sd, err := loadWorker(ctx, s.q, actor, workerID)
 	if err != nil {
-		return Page{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
-	w, sd, err := loadWorker(ctx, q, actor, workerID)
-	if err != nil {
-		return Page{}, err
+		return OutstandingPage{}, err
 	}
 	recipient := RoleWorker
 	if sd == sideCoordinator {
 		recipient = RoleCoordinator
 	}
-	// A worker reads only its running round's instructions after those the
-	// round started with, which reached it in the round's prompt. One that
-	// missed its round stays undelivered and is reported as not applied.
 	var round sql.NullInt64
-	after := int64(0)
-	if recipient == RoleWorker {
-		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
+	excludeOpenings := false
+	if recipient == RoleWorker && opts.ExcludeRoundOpenings {
+		r, err := s.q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {
-			return Page{}, nil
+			return OutstandingPage{}, nil
 		}
 		if err != nil {
-			return Page{}, err
+			return OutstandingPage{}, err
 		}
-		round, after = sql.NullInt64{Int64: r.Ordinal, Valid: true}, r.InstructionLastSeq.Int64
+		round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
+		excludeOpenings = true
 	}
-	key := db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation}
-	state, err := q.GetWorkerMessageDelivery(ctx, key)
-	if err != nil && !db.IsNoRows(err) {
-		return Page{}, err
+	return listOutstandingWithQueries(ctx, s.q, w.ID, recipient, actor.SessionID, round, excludeOpenings, opts.Limit, opts.MaxBytes)
+}
+
+// ListOutstandingWorkerInstructionsTx lists a worker's outstanding coordinator
+// instructions inside a caller-owned transaction using the single definition
+// of outstanding messages.
+func (s *Store) ListOutstandingWorkerInstructionsTx(ctx context.Context, tx *sql.Tx, workerID string, limit, maxBytes int) (OutstandingPage, error) {
+	q := s.q.WithTx(tx)
+	w, err := q.GetWorker(ctx, strings.TrimSpace(workerID))
+	if db.IsNoRows(err) {
+		return OutstandingPage{}, ErrWorkerNotFound
 	}
-	// A coordinator's compaction starts a generation without replaying what
-	// it was already shown; a worker's round instructions are shown again.
-	if db.IsNoRows(err) && recipient == RoleCoordinator {
-		if state.DeliveredThroughSeq, err = q.GetWorkerMessageDeliveredThrough(ctx, db.GetWorkerMessageDeliveredThroughParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID}); err != nil {
-			return Page{}, err
-		}
+	if err != nil {
+		return OutstandingPage{}, err
 	}
-	if err == nil && state.PageID != "" {
-		msgs, more, err := pageMessages(ctx, q, w.ID, recipient, round, state.PageFirstSeq.Int64-1, state.PageLastSeq.Int64)
-		if err != nil {
-			return Page{}, err
-		}
-		return Page{ID: state.PageID, Messages: msgs, More: more}, tx.Commit()
+	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, w.ChildSessionID.String, sql.NullInt64{}, false, limit, maxBytes)
+}
+
+func listOutstandingWithQueries(
+	ctx context.Context,
+	q *db.Queries,
+	workerID string,
+	recipient Role,
+	readerSessionID string,
+	round sql.NullInt64,
+	excludeOpenings bool,
+	limit, maxBytes int,
+) (OutstandingPage, error) {
+	if maxBytes <= 0 {
+		maxBytes = MaxHistoryPageBytes
 	}
-	rows, err := q.ListWorkerMessagesAfter(ctx, db.ListWorkerMessagesAfterParams{
-		WorkerID: w.ID, AfterSeq: max(state.DeliveredThroughSeq, after), RecipientRole: string(recipient),
-		RoundOrdinal: round, PageLimit: int64(countCap + 1),
+	countCap := min(max(limit, 1), MaxPageMessages)
+	excludeFlag := int64(0)
+	if excludeOpenings {
+		excludeFlag = 1
+	}
+	rows, err := q.ListOutstandingWorkerMessages(ctx, db.ListOutstandingWorkerMessagesParams{
+		WorkerID:        workerID,
+		RecipientRole:   string(recipient),
+		RoundOrdinal:    round,
+		ExcludeOpenings: excludeFlag,
+		ReaderSessionID: readerSessionID,
+		PageLimit:       int64(countCap + 1),
 	})
 	if err != nil {
-		return Page{}, err
+		return OutstandingPage{}, err
 	}
 	if len(rows) == 0 {
-		return Page{}, nil
+		return OutstandingPage{}, nil
 	}
-	page := Page{ID: uuid.Must(uuid.NewV7()).String()}
+	var page OutstandingPage
 	usedBytes := 0
 	for i, row := range rows {
 		if i >= countCap {
@@ -209,51 +283,109 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 		}
 		m := messageFromRow(row)
 		msgBytes := messageByteLen(m)
-		if len(page.Messages) > 0 && usedBytes+msgBytes > maxBytes {
+		if usedBytes+msgBytes > maxBytes {
 			page.More = true
 			break
 		}
 		page.Messages = append(page.Messages, m)
 		usedBytes += msgBytes
 	}
-	lastSeq := page.Messages[len(page.Messages)-1].Seq
-	if _, err := q.OpenWorkerMessagePage(ctx, db.OpenWorkerMessagePageParams{
-		WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation, PageID: page.ID,
-		PageFirstSeq: nullInt(rows[0].Seq), PageLastSeq: nullInt(lastSeq), UpdatedAt: s.stamp(),
-	}); err != nil {
-		return Page{}, err
-	}
-	return page, tx.Commit()
-}
-
-func pageMessages(ctx context.Context, q *db.Queries, workerID string, recipient Role, round sql.NullInt64, after, last int64) ([]Message, bool, error) {
-	rows, err := q.ListWorkerMessagesAfter(ctx, db.ListWorkerMessagesAfterParams{
-		WorkerID: workerID, AfterSeq: after, RecipientRole: string(recipient), RoundOrdinal: round, PageLimit: MaxPageMessages + 1,
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	var out []Message
-	more := false
-	for _, m := range rows {
-		if m.Seq > last {
-			more = true
-			break
-		}
-		out = append(out, messageFromRow(m))
-	}
-	return out, more, nil
+	return page, nil
 }
 
 func messageByteLen(m Message) int {
 	return len(m.Body) + len(m.ArtifactRef)
 }
 
-// CommitPage records that a response including the page succeeded.
-// Committing a page already committed is a no-op; any other page is stale.
-func (s *Store) CommitPage(ctx context.Context, actor Actor, workerID string, generation int64, pageID string) error {
+// RecordReads records read facts for an exact set of message identities using
+// the actor's session and host time. Every message must exist and be addressed
+// to the actor's side; the first read stands and repeats are no-ops. Returns
+// the number of newly written read rows.
+func (s *Store) RecordReads(ctx context.Context, actor Actor, refs []MessageRef, source ReadSource, ref string) (int, error) {
+	if err := actor.check(); err != nil {
+		return 0, err
+	}
+	if !source.valid() {
+		return 0, ErrInvalidRead
+	}
+	if len(refs) == 0 {
+		return 0, nil
+	}
+	ref = strings.TrimSpace(ref)
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	now := s.stamp()
+	type workerSide struct {
+		w  db.Workers
+		sd side
+	}
+	workers := make(map[string]workerSide, 1)
+	seen := make(map[MessageRef]struct{}, len(refs))
+	inserted := 0
+	for _, item := range refs {
+		workerID := strings.TrimSpace(item.WorkerID)
+		if workerID == "" || item.Seq <= 0 {
+			return 0, ErrInvalidRead
+		}
+		key := MessageRef{WorkerID: workerID, Seq: item.Seq}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		ws, ok := workers[workerID]
+		if !ok {
+			w, sd, err := loadWorker(ctx, q, actor, workerID)
+			if err != nil {
+				return 0, err
+			}
+			ws = workerSide{w: w, sd: sd}
+			workers[workerID] = ws
+		}
+		expected := RoleWorker
+		if ws.sd == sideCoordinator {
+			expected = RoleCoordinator
+		}
+		msg, err := q.GetWorkerMessageBySeq(ctx, db.GetWorkerMessageBySeqParams{WorkerID: ws.w.ID, Seq: item.Seq})
+		if db.IsNoRows(err) {
+			return 0, ErrMessageNotFound
+		}
+		if err != nil {
+			return 0, err
+		}
+		if msg.RecipientRole != string(expected) {
+			return 0, ErrNotRecipient
+		}
+		n, err := q.InsertWorkerMessageRead(ctx, db.InsertWorkerMessageReadParams{
+			WorkerID:        ws.w.ID,
+			Seq:             item.Seq,
+			ReaderSessionID: actor.SessionID,
+			ReadAt:          now,
+			Source:          string(source),
+			Ref:             ref,
+		})
+		if err != nil {
+			return 0, err
+		}
+		inserted += int(n)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+// RecordBlock records that a message could not be shown whole to the actor's
+// session. The message must exist and be addressed to the actor's side.
+func (s *Store) RecordBlock(ctx context.Context, actor Actor, workerID string, seq int64, reason BlockReason) error {
 	if err := actor.check(); err != nil {
 		return err
+	}
+	if seq <= 0 || !reason.valid() {
+		return ErrInvalidBlock
 	}
 	tx, err := s.handle.BeginTx(ctx, nil)
 	if err != nil {
@@ -261,25 +393,32 @@ func (s *Store) CommitPage(ctx context.Context, actor Actor, workerID string, ge
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
-	w, _, err := loadWorker(ctx, q, actor, workerID)
+	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return err
 	}
-	n, err := q.CommitWorkerMessagePage(ctx, db.CommitWorkerMessagePageParams{
-		UpdatedAt: s.stamp(), WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation, PageID: strings.TrimSpace(pageID),
-	})
+	expected := RoleWorker
+	if sd == sideCoordinator {
+		expected = RoleCoordinator
+	}
+	msg, err := q.GetWorkerMessageBySeq(ctx, db.GetWorkerMessageBySeqParams{WorkerID: w.ID, Seq: seq})
+	if db.IsNoRows(err) {
+		return ErrMessageNotFound
+	}
 	if err != nil {
 		return err
 	}
-	if n == 0 {
-		state, err := q.GetWorkerMessageDelivery(ctx, db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation})
-		if err != nil && !db.IsNoRows(err) {
-			return err
-		}
-		if err != nil || state.PageID != "" {
-			return ErrPageStale
-		}
-		return tx.Commit()
+	if msg.RecipientRole != string(expected) {
+		return ErrNotRecipient
+	}
+	if _, err := q.InsertWorkerMessageBlock(ctx, db.InsertWorkerMessageBlockParams{
+		WorkerID:        w.ID,
+		Seq:             seq,
+		ReaderSessionID: actor.SessionID,
+		Reason:          string(reason),
+		At:              s.stamp(),
+	}); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -378,7 +517,7 @@ func (s *Store) PendingCoordinatorMessageWorkers(ctx context.Context, actor Acto
 		return nil, ErrCoordinatorOnly
 	}
 	rows, err := s.q.ListPendingCoordinatorMessageWorkers(ctx, db.ListPendingCoordinatorMessageWorkersParams{
-		SessionID: actor.SessionID, RecipientSessionID: actor.SessionID,
+		SessionID: actor.SessionID, ReaderSessionID: actor.SessionID,
 	})
 	if err != nil {
 		return nil, err
@@ -386,46 +525,6 @@ func (s *Store) PendingCoordinatorMessageWorkers(ctx context.Context, actor Acto
 	out := make([]PendingMessageWorker, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, PendingMessageWorker{ID: r.ID, Name: r.Name})
-	}
-	return out, nil
-}
-
-// NotApplied lists the instructions queued for a round that its worker never
-// received before the round ended. They start nothing; the coordinator sees
-// them with the round's result and decides whether to send them again.
-func (s *Store) NotApplied(ctx context.Context, actor Actor, workerID string, ordinal int64) ([]Message, error) {
-	if err := actor.check(); err != nil {
-		return nil, err
-	}
-	w, err := coordinatorWorkerAnyState(ctx, s.q, actor, workerID)
-	if err != nil {
-		return nil, err
-	}
-	r, err := s.q.GetWorkerRound(ctx, db.GetWorkerRoundParams{WorkerID: w.ID, Ordinal: ordinal})
-	if db.IsNoRows(err) {
-		return nil, ErrRoundNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !r.SettledAt.Valid {
-		return nil, nil
-	}
-	delivered := int64(0)
-	if w.ChildSessionID.Valid {
-		if delivered, err = s.q.GetWorkerDeliveredThrough(ctx, db.GetWorkerDeliveredThroughParams{WorkerID: w.ID, RecipientSessionID: w.ChildSessionID.String}); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
-		WorkerID: w.ID, RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, AfterSeq: max(delivered, r.InstructionLastSeq.Int64),
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Message, 0, len(rows))
-	for _, m := range rows {
-		out = append(out, messageFromRow(m))
 	}
 	return out, nil
 }
@@ -441,25 +540,41 @@ func (s *Store) UnreadCoordinatorCount(ctx context.Context, actor Actor, workerI
 		return 0, err
 	}
 	n, err := s.q.CountUnreadCoordinatorWorkerMessages(ctx, db.CountUnreadCoordinatorWorkerMessagesParams{
-		WorkerID: w.ID, RecipientSessionID: actor.SessionID,
+		WorkerID: w.ID, ReaderSessionID: actor.SessionID,
 	})
 	return int(n), err
 }
 
-// DeliveredThrough reports the highest message sequence delivered to recipientSessionID.
-func (s *Store) DeliveredThrough(ctx context.Context, actor Actor, workerID, recipientSessionID string) (int64, error) {
+// MessageReads returns recorded reads for a worker's messages by readerSessionID,
+// keyed by message sequence number.
+func (s *Store) MessageReads(ctx context.Context, actor Actor, workerID, readerSessionID string) (map[int64]MessageRead, error) {
 	if err := actor.check(); err != nil {
-		return 0, err
+		return nil, err
 	}
 	w, _, err := loadWorker(ctx, s.q, actor, workerID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	recipientSessionID = strings.TrimSpace(recipientSessionID)
-	if recipientSessionID == "" {
-		return 0, nil
+	readerSessionID = strings.TrimSpace(readerSessionID)
+	if readerSessionID == "" {
+		return map[int64]MessageRead{}, nil
 	}
-	return s.q.GetWorkerDeliveredThrough(ctx, db.GetWorkerDeliveredThroughParams{
-		WorkerID: w.ID, RecipientSessionID: recipientSessionID,
+	rows, err := s.q.ListWorkerMessageReadsByReader(ctx, db.ListWorkerMessageReadsByReaderParams{
+		WorkerID: w.ID, ReaderSessionID: readerSessionID,
 	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]MessageRead, len(rows))
+	for _, r := range rows {
+		out[r.Seq] = MessageRead{
+			WorkerID:        r.WorkerID,
+			Seq:             r.Seq,
+			ReaderSessionID: r.ReaderSessionID,
+			ReadAt:          r.ReadAt,
+			Source:          ReadSource(r.Source),
+			Ref:             r.Ref,
+		}
+	}
+	return out, nil
 }

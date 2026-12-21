@@ -12,7 +12,6 @@ components:
       - retry
       - human_request
       - closeout
-      - continuation
     WorkerResult:
       x-go-generate: true
       type: object
@@ -738,7 +737,6 @@ components:
       enum:
       - applied
       - queued
-      - not_applied
     WorkerRoundStartedBy:
       type: string
       enum:

@@ -140,8 +140,8 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 		if task == nil {
 			return nil, fmt.Errorf("worker queue: claim returned no task")
 		}
-		if task.SpawnReason == api.SpawnReasonContinuation && q.store.settlementCheck != nil {
-			refusal, checkErr := q.recheckContinuationAdmission(ctx, task)
+		if task.SpawnReason == api.SpawnReasonCloseout && q.store.settlementCheck != nil {
+			refusal, checkErr := recheckContinuationAdmission(ctx, q.store, task)
 			if checkErr != nil {
 				_, _ = q.Retry(ctx, task, checkErr)
 				return nil, checkErr
@@ -156,16 +156,16 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 	}
 }
 
-func (q *SQLQueue) recheckContinuationAdmission(ctx context.Context, task *api.WorkerTask) (workerstate.NextRefusal, error) {
-	if q.store.records == nil {
+func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *api.WorkerTask) (workerstate.NextRefusal, error) {
+	if store == nil || store.records == nil {
 		return workerstate.RefusalNone, nil
 	}
-	round, ok, err := q.store.records.RoundByJob(ctx, task.ID)
+	round, ok, err := store.records.RoundByJob(ctx, task.ID)
 	if err != nil || !ok {
 		return workerstate.RefusalNone, err
 	}
 	scope := task.EffectiveScope()
-	return q.store.settlementCheck(ctx, SettlementAdmissionRequest{
+	return store.settlementCheck(ctx, SettlementAdmissionRequest{
 		ParentSessionID: task.ParentSessionID,
 		ChildSessionID:  task.ChildSessionID,
 		ProjectID:       task.ProjectID,

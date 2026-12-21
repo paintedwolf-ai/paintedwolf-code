@@ -39,8 +39,6 @@ export function workerInstructionStatusLabel(status: WorkerInstructionStatus): s
       return "Applied";
     case "queued":
       return "Queued";
-    case "not_applied":
-      return "Not applied";
   }
 }
 

@@ -116,12 +116,12 @@ func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing
 
 	replayed, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
 	testutil.FailErr(t, "replay after restart", err)
-	if len(replayed.Pages) != 2 || replayed.Pages[0].PageID != first.Pages[0].PageID || replayed.Pages[1].PageID != first.Pages[1].PageID || len(replayed.Lines) != 31 || replayed.Lines[0].Seq != 1 {
-		t.Fatalf("replay = %+v, want pages %+v", replayed, first.Pages)
+	if len(replayed.Pending) != len(first.Pending) || replayed.Pending[0] != first.Pending[0] || len(replayed.Lines) != 31 || replayed.Lines[0].Seq != 1 {
+		t.Fatalf("replay = %+v, want pending %+v", replayed, first.Pending)
 	}
 
 	// Commit page 1; page 2 delivers the remaining 24 alpha messages.
-	testutil.FailErr(t, "commit page 1", restartedDelivery.CommitMessages(t.Context(), "coord", replayed))
+	testutil.FailErr(t, "commit page 1", restartedDelivery.CommitMessages(t.Context(), "coord", "resp-c1", replayed.Pending))
 	second, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
 	testutil.FailErr(t, "prepare second", err)
 	if len(second.Lines) != 24 || second.More {
@@ -130,13 +130,13 @@ func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing
 	if second.Lines[0].Worker != "alpha" || second.Lines[0].Seq != 17 || !second.Lines[23].NeedsReply || second.Lines[23].Seq != 40 {
 		t.Fatalf("second page ordering = first:%+v last:%+v", second.Lines[0], second.Lines[23])
 	}
-	testutil.FailErr(t, "commit page 2", restartedDelivery.CommitMessages(t.Context(), "coord", second))
+	testutil.FailErr(t, "commit page 2", restartedDelivery.CommitMessages(t.Context(), "coord", "resp-c2", second.Pending))
 
 	// Compaction generations do not replay committed coordinator pages.
 	for _, gen := range []int{1, 2} {
 		after, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord", CompactionGeneration: gen})
 		testutil.FailErr(t, "after compaction", err)
-		if len(after.Lines) != 0 || len(after.Pages) != 0 {
+		if len(after.Lines) != 0 || len(after.Pending) != 0 {
 			t.Fatalf("gen %d replayed committed messages: %+v", gen, after)
 		}
 	}
@@ -160,14 +160,14 @@ func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T
 		t.Fatalf("worker page 1 = len %d more=%v", len(page1.Lines), page1.More)
 	}
 
-	// Provider failure + restart replays page 1 identically; CommitMessages advances to seq 64.
+	// Provider failure + restart replays page 1 identically; CommitMessages records reads through seq 64.
 	restarted := &workermessaging.Delivery{Records: workerrecords.New(f.sqlDB)}
 	replay1, err := restarted.PrepareMessages(t.Context(), alphaSess)
 	testutil.FailErr(t, "replay worker page 1", err)
-	if len(replay1.Pages) != 1 || replay1.Pages[0].PageID != page1.Pages[0].PageID {
-		t.Fatalf("worker replay mismatch: %+v vs %+v", replay1.Pages, page1.Pages)
+	if len(replay1.Pending) != len(page1.Pending) || replay1.Pending[0] != page1.Pending[0] {
+		t.Fatalf("worker replay mismatch: %+v vs %+v", replay1.Pending, page1.Pending)
 	}
-	testutil.FailErr(t, "commit worker page 1", restarted.CommitMessages(t.Context(), alphaSess.ID, replay1))
+	testutil.FailErr(t, "commit worker page 1", restarted.CommitMessages(t.Context(), alphaSess.ID, "resp-w1", replay1.Pending))
 
 	// Open page 2 (seq 65..70) without committing, then race round delivery settlement.
 	page2, err := restarted.PrepareMessages(t.Context(), alphaSess)
@@ -187,10 +187,12 @@ func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T
 		t.Fatalf("settle round 1 touched %d rows", n)
 	}
 
-	unapplied, err := f.records.NotApplied(t.Context(), f.coord, f.alphaID, 1)
-	testutil.FailErr(t, "not applied", err)
-	if len(unapplied) != 6 || unapplied[0].Seq != 65 || unapplied[5].Seq != 70 {
-		t.Fatalf("unapplied = %+v, want seq 65..70", unapplied)
+	outstanding, err := f.records.ListOutstanding(t.Context(), f.alpha, f.alphaID, workerrecords.OutstandingOptions{
+		Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
+	})
+	testutil.FailErr(t, "outstanding after settle", err)
+	if len(outstanding.Messages) != 6 || outstanding.Messages[0].Seq != 65 || outstanding.Messages[5].Seq != 70 {
+		t.Fatalf("outstanding = %+v, want seq 65..70", outstanding.Messages)
 	}
 
 	// Settled worker receives neither round frame nor undelivered round-1 pages.
@@ -281,13 +283,13 @@ func TestFindingsAndMessagesStreamsNeverStarveOrCrossAcknowledge(t *testing.T) {
 		eng.BeginPromptTurn(sess.ID)
 		msgs, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "work"}}, nil)
 		testutil.FailErr(t, "assemble turn 1", err)
-		assertWorkerStreamParts(t, msgs, "finding-page-one", "instruction-token-1", "instruction-token-70")
+		assertWorkerStreamParts(t, msgs, "finding-page-one", "instruction-token-1", "Fix parser alpha")
 		if findings.committed != 0 {
 			t.Fatalf("attempt %d committed findings before response", attempt)
 		}
 	}
 
-	// Commit turn 1: findings and messages advance to page 2 while RoundFrame retains active instructions.
+	// Commit turn 1: findings and messages advance to page 2 while RoundFrame retains the brief.
 	testutil.FailErr(t, "commit turn 1", eng.CommitTurnContext(t.Context(), sess.ID, "resp-1"))
 	if findings.committed != 1 {
 		t.Fatalf("findings committed = %d, want 1", findings.committed)
@@ -296,7 +298,7 @@ func TestFindingsAndMessagesStreamsNeverStarveOrCrossAcknowledge(t *testing.T) {
 	eng.BeginPromptTurn(sess.ID)
 	msgs2, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil)
 	testutil.FailErr(t, "assemble turn 2", err)
-	assertWorkerStreamParts(t, msgs2, "finding-page-two", "instruction-token-65", "instruction-token-1")
+	assertWorkerStreamParts(t, msgs2, "finding-page-two", "instruction-token-65", "Fix parser alpha")
 	testutil.FailErr(t, "commit turn 2", eng.CommitTurnContext(t.Context(), sess.ID, "resp-2"))
 	if findings.committed != 2 {
 		t.Fatalf("findings committed = %d, want 2", findings.committed)
@@ -307,6 +309,9 @@ func assertWorkerStreamParts(t *testing.T, msgs []api.Message, wantFinding, want
 	t.Helper()
 	var sawFinding, sawMessagePage, sawRoundFrame bool
 	for _, msg := range msgs {
+		if msg.ContextPinned && strings.Contains(msg.Content, wantRoundToken) {
+			sawRoundFrame = true
+		}
 		for _, part := range msg.ContentParts {
 			switch part.Source {
 			case "sibling_notes":
@@ -318,11 +323,7 @@ func assertWorkerStreamParts(t *testing.T, msgs []api.Message, wantFinding, want
 				if part.Authority != api.ContentAuthorityUser || part.TrustTier != api.ContentTrustTierTrusted {
 					t.Fatalf("worker_messages authority = %+v", part)
 				}
-				if strings.Contains(part.Content, "Instructions this round:") {
-					sawRoundFrame = sawRoundFrame || strings.Contains(part.Content, wantRoundToken)
-				} else {
-					sawMessagePage = sawMessagePage || strings.Contains(part.Content, wantPageToken)
-				}
+				sawMessagePage = sawMessagePage || strings.Contains(part.Content, wantPageToken)
 			}
 		}
 	}

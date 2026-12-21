@@ -92,8 +92,8 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 		t.Fatalf("paged rounds count=%d pages=%d first=%d last=%d", len(pagedOrdinals), roundPages, pagedOrdinals[0], pagedOrdinals[len(pagedOrdinals)-1])
 	}
 
-	// HistoryBounded enforces byte limits, returns oversized single messages, and never advances unread cursors.
-	deliveriesBefore := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_deliveries WHERE worker_id = ?`, w.WorkerID)
+	// HistoryBounded enforces byte limits, returns oversized single messages, and never records reads.
+	readsBefore := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = ?`, w.WorkerID)
 	hist1, next1, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, workerrecords.MaxHistoryPageBytes)
 	testutil.FailErr(t, "history bounded 1", err)
 	if len(hist1) != 1 || next1 == 0 || len(hist1[0].Body) <= workerrecords.MaxHistoryPageBytes {
@@ -104,9 +104,9 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 	if len(hist2) == 0 || len(hist2) >= 50 || next2 == 0 {
 		t.Fatalf("byte-capped history page 2: len=%d next=%d", len(hist2), next2)
 	}
-	deliveriesAfter := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_deliveries WHERE worker_id = ?`, w.WorkerID)
-	if deliveriesAfter != deliveriesBefore {
-		t.Fatalf("HistoryBounded mutated deliveries: before=%d after=%d", deliveriesBefore, deliveriesAfter)
+	readsAfter := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = ?`, w.WorkerID)
+	if readsAfter != readsBefore {
+		t.Fatalf("HistoryBounded mutated reads: before=%d after=%d", readsBefore, readsAfter)
 	}
 
 	// Verify RoundFrame bounds and revision cache hit/invalidation.
@@ -134,14 +134,14 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 		t.Fatalf("expected cache hit: hits %d->%d misses %d->%d", hits1, hits2, misses1, misses2)
 	}
 
-	// Appending a new instruction invalidates the revision key immediately.
+	// Appending a mid-round instruction invalidates the revision key while RoundFrame keeps only opening instructions.
 	_, err = f.store.AppendMessage(t.Context(), f.coord, op("steer-121-new"), w.WorkerID, workerrecords.MessageSpec{Body: "final tweak"})
 	testutil.FailErr(t, "append invalidating steer", err)
 	frame3, ok, err := f.store.RoundFrame(t.Context(), child)
 	testutil.FailErr(t, "round frame 3", err)
 	_, misses3 := f.store.RoundFrameCacheStats()
-	if !ok || misses3 != misses2+1 || frame3.Instructions[len(frame3.Instructions)-1].Body != "final tweak" {
-		t.Fatalf("cache did not invalidate on new instruction: misses %d->%d last=%q", misses2, misses3, frame3.Instructions[len(frame3.Instructions)-1].Body)
+	if !ok || misses3 != misses2+1 || len(frame3.Instructions) != 1 || frame3.Instructions[0].Body != "round 121 anchor instruction" {
+		t.Fatalf("cache/frame after mid-round instruction: misses %d->%d instructions=%+v", misses2, misses3, frame3.Instructions)
 	}
 
 	// Settling the round evicts the entry and EarlierResults stays bounded to MaxFrameEarlierResults.
@@ -225,19 +225,21 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 		t.Fatalf("pending order = %+v, want [%s %s]", pending, wB.WorkerID, wA.WorkerID)
 	}
 
-	page1, err := f.store.OpenPageBounded(t.Context(), f.coord, wB.WorkerID, 0, 10, 12000)
-	testutil.FailErr(t, "open bounded page 1", err)
+	page1, err := f.store.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
+	testutil.FailErr(t, "list bounded page 1", err)
 	if len(page1.Messages) != 1 || !page1.More {
 		t.Fatalf("page1 len=%d more=%v", len(page1.Messages), page1.More)
 	}
-	testutil.FailErr(t, "commit page 1", f.store.CommitPage(t.Context(), f.coord, wB.WorkerID, 0, page1.ID))
+	_, err = f.store.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	testutil.FailErr(t, "record page 1", err)
 
-	page2, err := f.store.OpenPageBounded(t.Context(), f.coord, wB.WorkerID, 0, 10, 12000)
-	testutil.FailErr(t, "open bounded page 2", err)
+	page2, err := f.store.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
+	testutil.FailErr(t, "list bounded page 2", err)
 	if len(page2.Messages) != 1 || page2.More {
 		t.Fatalf("page2 len=%d more=%v", len(page2.Messages), page2.More)
 	}
-	testutil.FailErr(t, "commit page 2", f.store.CommitPage(t.Context(), f.coord, wB.WorkerID, 0, page2.ID))
+	_, err = f.store.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page2.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-2")
+	testutil.FailErr(t, "record page 2", err)
 
 	pendingAfter, err := f.store.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
 	testutil.FailErr(t, "pending after beta drained", err)
@@ -262,20 +264,20 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 		t.Fatal("expected unknown worker error on UnreadCoordinatorCount")
 	}
 
-	deliveredB, err := f.store.DeliveredThrough(t.Context(), f.coord, wB.WorkerID, f.coord.SessionID)
-	testutil.FailErr(t, "delivered through beta", err)
-	if deliveredB != 2 {
-		t.Fatalf("delivered through beta = %d, want 2", deliveredB)
+	readsB, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, f.coord.SessionID)
+	testutil.FailErr(t, "reads beta", err)
+	if len(readsB) != 2 {
+		t.Fatalf("reads beta = %d, want 2", len(readsB))
 	}
-	emptyRecipient, err := f.store.DeliveredThrough(t.Context(), f.coord, wB.WorkerID, " ")
-	testutil.FailErr(t, "delivered through empty recipient", err)
-	if emptyRecipient != 0 {
-		t.Fatalf("delivered through empty recipient = %d, want 0", emptyRecipient)
+	emptyReader, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, " ")
+	testutil.FailErr(t, "reads empty reader", err)
+	if len(emptyReader) != 0 {
+		t.Fatalf("reads empty reader = %d, want 0", len(emptyReader))
 	}
-	if _, err := f.store.DeliveredThrough(t.Context(), workerrecords.Actor{}, wB.WorkerID, f.coord.SessionID); err == nil {
-		t.Fatal("expected actor check error on DeliveredThrough")
+	if _, err := f.store.MessageReads(t.Context(), workerrecords.Actor{}, wB.WorkerID, f.coord.SessionID); err == nil {
+		t.Fatal("expected actor check error on MessageReads")
 	}
-	if _, err := f.store.DeliveredThrough(t.Context(), f.coord, "wkr-missing", f.coord.SessionID); err == nil {
-		t.Fatal("expected unknown worker error on DeliveredThrough")
+	if _, err := f.store.MessageReads(t.Context(), f.coord, "wkr-missing", f.coord.SessionID); err == nil {
+		t.Fatal("expected unknown worker error on MessageReads")
 	}
 }

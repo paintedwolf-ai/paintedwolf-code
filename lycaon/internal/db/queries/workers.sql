@@ -125,26 +125,62 @@ INSERT INTO worker_messages (
     body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
--- name: ListWorkerMessagesAfter :many
+-- name: GetWorkerMessageBySeq :one
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
        body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
 FROM worker_messages
-WHERE worker_id = sqlc.arg(worker_id) AND seq > sqlc.arg(after_seq) AND recipient_role = sqlc.arg(recipient_role)
-  AND (sqlc.narg(round_ordinal) IS NULL OR round_ordinal = sqlc.narg(round_ordinal))
-ORDER BY seq LIMIT sqlc.arg(page_limit);
+WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
 
--- name: ListRoundInstructionsAfter :many
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-FROM worker_messages
-WHERE worker_id = sqlc.arg(worker_id) AND round_ordinal = sqlc.arg(round_ordinal)
-  AND recipient_role = 'worker' AND seq > sqlc.arg(after_seq)
+-- name: ListOutstandingWorkerMessages :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+FROM worker_messages m
+LEFT JOIN worker_round_openings o
+  ON o.worker_id = m.worker_id AND o.round = sqlc.narg(round_ordinal) AND o.seq = m.seq
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
+WHERE m.worker_id = sqlc.arg(worker_id)
+  AND m.recipient_role = sqlc.arg(recipient_role)
+  AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
+  AND r.seq IS NULL
+  AND b.seq IS NULL
+ORDER BY m.seq LIMIT sqlc.arg(page_limit);
+
+-- name: InsertWorkerMessageRead :execrows
+INSERT OR IGNORE INTO worker_message_reads (
+    worker_id, seq, reader_session_id, read_at, source, ref
+) VALUES (
+    sqlc.arg(worker_id), sqlc.arg(seq), sqlc.arg(reader_session_id),
+    sqlc.arg(read_at), sqlc.arg(source), sqlc.arg(ref)
+);
+
+-- name: ListWorkerMessageReadsByReader :many
+SELECT worker_id, seq, reader_session_id, read_at, source, ref
+FROM worker_message_reads
+WHERE worker_id = sqlc.arg(worker_id) AND reader_session_id = sqlc.arg(reader_session_id)
 ORDER BY seq;
 
--- name: GetWorkerDeliveredThrough :one
-SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq
-FROM worker_message_deliveries
-WHERE worker_id = sqlc.arg(worker_id) AND recipient_session_id = sqlc.arg(recipient_session_id);
+-- name: InsertWorkerMessageBlock :execrows
+INSERT OR IGNORE INTO worker_message_blocks (
+    worker_id, seq, reader_session_id, reason, at
+) VALUES (
+    sqlc.arg(worker_id), sqlc.arg(seq), sqlc.arg(reader_session_id),
+    sqlc.arg(reason), sqlc.arg(at)
+);
+
+-- name: InsertWorkerRoundOpening :exec
+INSERT OR IGNORE INTO worker_round_openings (worker_id, round, seq)
+VALUES (sqlc.arg(worker_id), sqlc.arg(round), sqlc.arg(seq));
+
+-- name: ListWorkerRoundOpeningMessages :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+FROM worker_round_openings o
+JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
+WHERE o.worker_id = sqlc.arg(worker_id) AND o.round = sqlc.arg(round)
+ORDER BY m.seq;
 
 -- name: UpdateWorkerProfile :execrows
 UPDATE workers SET agent_type = sqlc.arg(agent_type), scope_mode = sqlc.arg(scope_mode), charter_json = sqlc.arg(charter_json),
@@ -162,43 +198,12 @@ FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
 
--- name: GetWorkerMessageDelivery :one
-SELECT worker_id, recipient_session_id, generation, delivered_through_seq,
-       page_id, page_first_seq, page_last_seq, updated_at
-FROM worker_message_deliveries
-WHERE worker_id = ? AND recipient_session_id = ? AND generation = ?;
-
 -- name: DeleteRoundlessWorker :execrows
 DELETE FROM workers WHERE id = ?
   AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
 
 -- name: DeleteWorkerOperation :exec
 DELETE FROM worker_operations WHERE operation_id = ?;
-
--- name: GetWorkerMessageDeliveredThrough :one
--- How far any earlier generation delivered a worker's messages to a session.
-SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq
-FROM worker_message_deliveries WHERE worker_id = ? AND recipient_session_id = ?;
-
--- name: OpenWorkerMessagePage :execrows
-INSERT INTO worker_message_deliveries (
-    worker_id, recipient_session_id, generation, delivered_through_seq,
-    page_id, page_first_seq, page_last_seq, updated_at
-) VALUES (
-    sqlc.arg(worker_id), sqlc.arg(recipient_session_id), sqlc.arg(generation), 0,
-    sqlc.arg(page_id), sqlc.arg(page_first_seq), sqlc.arg(page_last_seq), sqlc.arg(updated_at)
-)
-ON CONFLICT (worker_id, recipient_session_id, generation) DO UPDATE SET
-    page_id = excluded.page_id, page_first_seq = excluded.page_first_seq,
-    page_last_seq = excluded.page_last_seq, updated_at = excluded.updated_at
-WHERE worker_message_deliveries.page_id = '';
-
--- name: CommitWorkerMessagePage :execrows
-UPDATE worker_message_deliveries
-SET delivered_through_seq = page_last_seq, page_id = '', page_first_seq = NULL, page_last_seq = NULL,
-    updated_at = sqlc.arg(updated_at)
-WHERE worker_id = sqlc.arg(worker_id) AND recipient_session_id = sqlc.arg(recipient_session_id)
-  AND generation = sqlc.arg(generation) AND page_id = sqlc.arg(page_id);
 
 -- name: GetWorkerResultDisposition :one
 SELECT result_id, worker_id, accounted_operation_id, accounted_at, change_state,
@@ -518,13 +523,14 @@ WHERE r.job_id = ?;
 SELECT w.id, w.name, CAST(COALESCE(MIN(m.created_at), '') AS TEXT) AS oldest_unread_at
 FROM workers w
 JOIN worker_messages m ON m.worker_id = w.id
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE w.session_id = sqlc.arg(session_id)
   AND m.recipient_role = 'coordinator'
-  AND m.seq > COALESCE((
-      SELECT MAX(md.delivered_through_seq)
-      FROM worker_message_deliveries md
-      WHERE md.worker_id = w.id AND md.recipient_session_id = sqlc.arg(recipient_session_id)
-  ), 0)
+  AND r.seq IS NULL
+  AND b.seq IS NULL
 GROUP BY w.id, w.name, w.created_at
 ORDER BY oldest_unread_at, w.created_at, w.id;
 
@@ -552,13 +558,14 @@ ORDER BY created_at DESC, id DESC LIMIT 1;
 -- name: CountUnreadCoordinatorWorkerMessages :one
 SELECT COUNT(*)
 FROM worker_messages m
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'coordinator'
-  AND m.seq > COALESCE((
-      SELECT MAX(md.delivered_through_seq)
-      FROM worker_message_deliveries md
-      WHERE md.worker_id = m.worker_id AND md.recipient_session_id = sqlc.arg(recipient_session_id)
-  ), 0);
+  AND r.seq IS NULL
+  AND b.seq IS NULL;
 
 -- name: SetWorkerResultsAhead :execrows
 UPDATE workers

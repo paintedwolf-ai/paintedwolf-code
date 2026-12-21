@@ -197,6 +197,17 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}
 		firstSeq, lastSeq = seq, seq
 	}
+	var opening OutstandingPage
+	if spec.Instruction == "" {
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, w.ChildSessionID.String, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes)
+		if err != nil {
+			return RoundReceipt{}, err
+		}
+		if firstSeq == 0 && len(opening.Messages) > 0 {
+			firstSeq = opening.Messages[0].Seq
+			lastSeq = opening.Messages[len(opening.Messages)-1].Seq
+		}
+	}
 	ordinal, err := q.AllocateWorkerRoundOrdinal(ctx, db.AllocateWorkerRoundOrdinalParams{UpdatedAt: now, ID: w.ID})
 	if err != nil {
 		return RoundReceipt{}, err
@@ -215,6 +226,17 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 			ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
 			RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: spec.Instruction,
 			OperationID: opID, CreatedAt: now,
+		}); err != nil {
+			return RoundReceipt{}, err
+		}
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, w.ChildSessionID.String, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes)
+		if err != nil {
+			return RoundReceipt{}, err
+		}
+	}
+	for _, m := range opening.Messages {
+		if err := q.InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
+			WorkerID: w.ID, Round: ordinal, Seq: m.Seq,
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
@@ -419,6 +441,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 	})
 	round.ResultID = r.ResultID
 	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}

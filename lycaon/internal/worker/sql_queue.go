@@ -97,7 +97,7 @@ func (q *SQLQueue) SetRoundDeliveryHooks(
 // SetSettlementContinuation wires worker records and policy checks used when
 // settlement admits a worker's next round and when a continuation job is
 // claimed.
-func (q *SQLQueue) SetSettlementContinuation(records *workerrecords.Store, check SettlementAdmissionCheck) {
+func SetSettlementContinuation(q *SQLQueue, records *workerrecords.Store, check SettlementAdmissionCheck) {
 	if q == nil || q.store == nil {
 		return
 	}

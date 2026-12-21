@@ -8,33 +8,40 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// MessageDeliveryRecorder prepares the undelivered message page for a
-// session's next request and commits it after a successful response.
+// MessageDeliveryRecorder prepares the outstanding messages for a session's
+// next request and records reads after a successful response.
 type MessageDeliveryRecorder interface {
 	PrepareMessages(ctx context.Context, sess *api.Session) (MessageDelivery, error)
-	CommitMessages(ctx context.Context, sessionID string, delivery MessageDelivery) error
+	CommitMessages(ctx context.Context, sessionID, responseID string, pending []PendingMessageRead) error
 	// RoundFrame reads a worker session's running round; ok is false for a
 	// coordinator or a worker with no running round.
-	RoundFrame(ctx context.Context, sess *api.Session) (frame inject.WorkerRoundFrame, ok bool, err error)
+	RoundFrame(ctx context.Context, sess *api.Session) (frame WorkerRoundDelivery, ok bool, err error)
 }
 
-// MessageDelivery is one request's message page. Pages name the outstanding
-// delivery page per worker, so a failed request replays them.
+// PendingMessageRead identifies one message whose complete body was placed in
+// the current request and will be recorded as read if the provider answers.
+type PendingMessageRead struct {
+	WorkerID  string
+	Seq       int64
+	Recipient string
+}
+
+// MessageDelivery is one request's outstanding message slice.
 type MessageDelivery struct {
 	Recipient string
 	Lines     []inject.WorkerMessageLine
 	More      bool
-	Pages     []MessagePageRef
+	Pending   []PendingMessageRead
 }
 
-// MessagePageRef names one worker's outstanding page.
-type MessagePageRef struct {
-	WorkerID   string
-	PageID     string
-	Generation int64
+// WorkerRoundDelivery pairs a worker's running round frame with the opening
+// message identities shown in it.
+type WorkerRoundDelivery struct {
+	Frame   inject.WorkerRoundFrame
+	Pending []PendingMessageRead
 }
 
-// workerMessagesInject renders the page the recorder prepared, for a
+// workerMessagesInject renders the messages the recorder prepared, for a
 // coordinator or a worker alike.
 func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) (api.Message, bool, error) {
 	recorder := e.deps.Deliveries.Messages
@@ -45,12 +52,12 @@ func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *a
 	if err != nil {
 		return api.Message{}, false, err
 	}
-	if turn != nil {
-		turn.PendingMessages = delivery
-	}
 	block := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, sess.ID, delivery.Recipient, delivery.Lines, delivery.More)
 	if block.Header == "" {
 		return api.Message{}, false, nil
+	}
+	if turn != nil && len(delivery.Pending) > 0 {
+		turn.PendingMessages = append(turn.PendingMessages, delivery.Pending...)
 	}
 	return api.Message{
 		Role: api.MessageRoleSystem, Content: strings.TrimSpace(block.Header + "\n\n" + block.Messages),
@@ -60,18 +67,21 @@ func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *a
 }
 
 // workerRoundInject renders a worker's standing round frame.
-func (e *turnContextAssembler) workerRoundInject(ctx context.Context, sess *api.Session) (api.Message, bool, error) {
+func (e *turnContextAssembler) workerRoundInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) (api.Message, bool, error) {
 	recorder := e.deps.Deliveries.Messages
 	if recorder == nil || sess == nil || !sess.IsWorkerChild() {
 		return api.Message{}, false, nil
 	}
-	frame, ok, err := recorder.RoundFrame(ctx, sess)
+	delivery, ok, err := recorder.RoundFrame(ctx, sess)
 	if err != nil || !ok {
 		return api.Message{}, false, err
 	}
-	block := inject.RenderWorkerRoundBlock(ctx, e.deps.Injects, sess.ID, frame)
+	block := inject.RenderWorkerRoundBlock(ctx, e.deps.Injects, sess.ID, delivery.Frame)
 	if block.Header == "" {
 		return api.Message{}, false, nil
+	}
+	if turn != nil && len(delivery.Pending) > 0 {
+		turn.PendingMessages = append(turn.PendingMessages, delivery.Pending...)
 	}
 	return api.Message{
 		Role: api.MessageRoleSystem, Content: strings.TrimSpace(block.Header + "\n\n" + block.Messages),
