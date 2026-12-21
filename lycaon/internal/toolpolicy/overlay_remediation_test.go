@@ -20,9 +20,8 @@ type stubPathArgsLister struct {
 	pathArgs map[string][]string
 }
 
-func (s stubPathArgsLister) List() []tools.ToolMeta                                   { return nil }
-func (s stubPathArgsLister) ListForProfile(context.Context, platform.ToolFilter) []tools.ToolMeta {
-	return nil
+func (s stubPathArgsLister) List(context.Context, platform.ToolFilter) ([]tools.ToolMeta, error) {
+	return nil, nil
 }
 func (s stubPathArgsLister) PathArguments(_ context.Context, _ string, tool string) []string {
 	return s.pathArgs[tool]
