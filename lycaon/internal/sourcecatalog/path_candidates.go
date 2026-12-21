@@ -437,6 +437,7 @@ type PathCandidateIterator struct {
 	stats         PathCandidateStats
 	dirBaselines  map[string]os.FileInfo
 	afterReadHook func()
+	openDirHook   func(*os.Root, string) (*os.File, error)
 	lastEmitted   string
 	invalidated   bool
 
