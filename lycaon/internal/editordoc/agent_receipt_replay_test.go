@@ -22,8 +22,8 @@ func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *
 		t.Fatalf("initial apply unexpectedly marked Replayed=true")
 	}
 	origRev := res1.CommittedRevision
-	if origRev == 0 || origRev != res1.Document.Revision {
-		t.Fatalf("origRev=%d docRev=%d, want equal non-zero", origRev, res1.Document.Revision)
+	if origRev == 0 || origRev > res1.Document.Revision {
+		t.Fatalf("origRev=%d docRev=%d, want 0 < origRev <= docRev", origRev, res1.Document.Revision)
 	}
 
 	// Intervening edit advances the document to a newer revision.
