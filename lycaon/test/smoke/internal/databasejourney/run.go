@@ -93,6 +93,9 @@ func signalGroupIgnoreDone(inc osprocess.Incarnation, sig syscall.Signal) error 
 	if err == nil || errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone) {
 		return nil
 	}
+	if errors.Is(err, syscall.EPERM) && groupHasNoLiveMembers(inc.PID) {
+		return nil
+	}
 	return err
 }
 

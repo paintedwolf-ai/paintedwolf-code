@@ -22,3 +22,5 @@ func awaitLeaderExit(pid int) {
 		}
 	}
 }
+
+func groupHasNoLiveMembers(int) bool { return false }

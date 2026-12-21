@@ -46,3 +46,19 @@ func leaderAlreadyExited(pid int) bool {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	return err != nil || info == nil || int(info.Proc.P_pid) != pid || info.Proc.P_stat == darwinZombieStat
 }
+
+// groupHasNoLiveMembers reports whether pgid has no non-zombie members.
+// XNU's kill(-pgid, sig) returns EPERM when the only remaining member of a
+// process group is an unreaped zombie leader.
+func groupHasNoLiveMembers(pgid int) bool {
+	members, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid)
+	if err != nil {
+		return errors.Is(err, unix.ESRCH)
+	}
+	for _, m := range members {
+		if m.Proc.P_stat != darwinZombieStat {
+			return false
+		}
+	}
+	return true
+}
