@@ -109,12 +109,12 @@ WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 -- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-    body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    body, artifact_ref, needs_reply, operation_id, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListWorkerMessagesAfter :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq > sqlc.arg(after_seq) AND recipient_role = sqlc.arg(recipient_role)
   AND (sqlc.narg(round_ordinal) IS NULL OR round_ordinal = sqlc.narg(round_ordinal))
@@ -122,7 +122,7 @@ ORDER BY seq LIMIT sqlc.arg(page_limit);
 
 -- name: ListRoundInstructionsAfter :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND round_ordinal = sqlc.arg(round_ordinal)
   AND recipient_role = 'worker' AND seq > sqlc.arg(after_seq)
@@ -144,7 +144,7 @@ WHERE id = sqlc.arg(id) AND parent_session_id = sqlc.arg(parent_session_id);
 
 -- name: ListWorkerMessagesBefore :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
@@ -536,7 +536,7 @@ WHERE m.worker_id = sqlc.arg(worker_id)
 
 -- name: GetWorkerMessageBySeq :one
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
 

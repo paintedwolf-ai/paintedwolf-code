@@ -61,8 +61,12 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		if err != nil {
 			return "", fmt.Errorf("resolve worker: %w", err)
 		}
+		var replyTargets []int64
+		if replyTo > 0 {
+			replyTargets = []int64{replyTo}
+		}
 		receipt, err := deps.Records.AppendMessage(ctx, actor, workerrecords.Op{ID: "message_coordinator:" + child + ":" + callID}, worker.ID,
-			workerrecords.MessageSpec{Body: text, ReplyToSeq: replyTo, NeedsReply: needsReply})
+			workerrecords.MessageSpec{Body: text, ReplyTo: replyTargets, NeedsReply: needsReply})
 		if errors.Is(err, workerrecords.ErrReplyUnknown) {
 			return "", &toolrejection.ToolReject{Code: "MESSAGE_COORDINATOR_REPLY_UNKNOWN", Data: map[string]any{"reply_to": replyTo}}
 		}

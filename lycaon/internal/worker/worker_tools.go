@@ -281,10 +281,8 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if m.ReplyState != "" {
 				row["reply_state"] = m.ReplyState
 			}
-			if len(m.ReplyTo) > 1 {
+			if len(m.ReplyTo) > 0 {
 				row["reply_to"] = m.ReplyTo
-			} else if m.ReplyToSeq > 0 {
-				row["reply_to"] = m.ReplyToSeq
 			}
 			messages = append(messages, row)
 		}

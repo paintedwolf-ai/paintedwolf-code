@@ -71,8 +71,6 @@ type Instruction struct {
 	Goal string
 	// AgentType changes the agent between rounds; scope mode follows its lane.
 	AgentType string
-	// ReplyTo names earlier worker messages this instruction answers.
-	ReplyTo []int64
 }
 
 // RoundJob is the job a new round runs on.
@@ -201,18 +199,13 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	} else {
 		in.AgentType = ""
 	}
-	if len(in.ReplyTo) > 0 {
-		if err := s.Reader.Records.ValidateReplyTargets(ctx, actor, w.ID, in.ReplyTo); err != nil {
-			return Receipt{}, err
-		}
-	}
 	if view.State == workerstate.Working {
 		if in.Goal != "" {
 			if _, err := s.Reader.Records.SetCharter(ctx, actor, workerrecords.Op{ID: op.ID + ":brief"}, w.ID, api.WorkerTaskCharter{Goal: in.Goal}); err != nil {
 				return Receipt{}, err
 			}
 		}
-		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{Body: in.Instructions, ReplyTo: in.ReplyTo})
+		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{Body: in.Instructions})
 		if err != nil {
 			return Receipt{}, err
 		}
@@ -230,7 +223,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	}
 	start, err := s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
 		JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-		ReviewSubject: reviewSubject(snap), ReplyTo: in.ReplyTo,
+		ReviewSubject: reviewSubject(snap),
 	})
 	if err != nil {
 		return Receipt{}, err

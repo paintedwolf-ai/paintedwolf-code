@@ -81,9 +81,9 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 	if err == nil {
 		t.Fatal("message edited in place")
 	}
-	_, err = f.store.AppendMessage(t.Context(), f.coord, op("reply-bad"), w.WorkerID, workerrecords.MessageSpec{Body: "reply", ReplyToSeq: 999})
+	_, err = f.store.AppendMessage(t.Context(), f.coord, op("reply-bad"), w.WorkerID, workerrecords.MessageSpec{Body: "reply", ReplyTo: []int64{999}})
 	wantErr(t, "reply to nothing", err, workerrecords.ErrReplyUnknown)
-	_, err = f.store.AppendMessage(t.Context(), f.coord, op("reply"), w.WorkerID, workerrecords.MessageSpec{Body: "reply", ReplyToSeq: int64(total + 1)})
+	_, err = f.store.AppendMessage(t.Context(), f.coord, op("reply"), w.WorkerID, workerrecords.MessageSpec{Body: "reply", ReplyTo: []int64{int64(total + 1)}})
 	testutil.FailErr(t, "reply", err)
 }
 

@@ -386,7 +386,6 @@ func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, h
 		Body:         m.Body,
 		ArtifactRef:  m.ArtifactRef,
 		NeedsReply:   m.NeedsReply,
-		ReplyToSeq:   int(m.ReplyToSeq),
 		ReplyTo:      replyTo,
 		ReplyState:   wire.WorkerReplyState(m.ReplyState),
 		CreatedAt:    m.CreatedAt,

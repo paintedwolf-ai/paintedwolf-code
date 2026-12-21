@@ -103,8 +103,12 @@ func (d *Delivery) openPage(ctx context.Context, actor workerrecords.Actor, work
 	addedBytes := 0
 	for _, m := range page.Messages {
 		addedBytes += len(m.Body) + len(m.ArtifactRef)
+		var replyToSeq int64
+		if len(m.ReplyTo) > 0 {
+			replyToSeq = m.ReplyTo[0]
+		}
 		out.Lines = append(out.Lines, inject.WorkerMessageLine{
-			Worker: workerName, Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, NeedsReply: m.NeedsReply,
+			Worker: workerName, Seq: m.Seq, ReplyToSeq: replyToSeq, NeedsReply: m.NeedsReply,
 			Body: m.Body, ArtifactRef: m.ArtifactRef,
 		})
 	}
@@ -143,7 +147,11 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (inject.Wo
 	}
 	out := inject.WorkerRoundFrame{Ordinal: frame.Ordinal, Charter: frame.Charter, Workspace: frame.Workspace, PriorChange: frame.PriorChange, EarlierResults: frame.EarlierResults}
 	for _, m := range frame.Instructions {
-		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})
+		var replyToSeq int64
+		if len(m.ReplyTo) > 0 {
+			replyToSeq = m.ReplyTo[0]
+		}
+		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: replyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})
 	}
 	return out, true, nil
 }

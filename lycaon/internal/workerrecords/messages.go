@@ -27,7 +27,6 @@ type Message struct {
 	RoundOrdinal  int64      `json:"round_ordinal,omitempty"`
 	Body          string     `json:"body,omitempty"`
 	ArtifactRef   string     `json:"artifact_ref,omitempty"`
-	ReplyToSeq    int64      `json:"reply_to_seq,omitempty"`
 	ReplyTo       []int64    `json:"reply_to,omitempty"`
 	NeedsReply    bool       `json:"needs_reply"`
 	ReplyState    ReplyState `json:"reply_state,omitempty"`
@@ -38,7 +37,7 @@ func messageFromRow(m db.WorkerMessages) Message {
 	return Message{
 		ID: m.ID, WorkerID: m.WorkerID, Seq: m.Seq, SenderRole: Role(m.SenderRole), SenderID: m.SenderID,
 		RecipientRole: Role(m.RecipientRole), RoundOrdinal: m.RoundOrdinal.Int64, Body: m.Body,
-		ArtifactRef: m.ArtifactRef, ReplyToSeq: m.ReplyToSeq.Int64, NeedsReply: m.NeedsReply == 1, CreatedAt: m.CreatedAt,
+		ArtifactRef: m.ArtifactRef, NeedsReply: m.NeedsReply == 1, CreatedAt: m.CreatedAt,
 	}
 }
 
@@ -47,7 +46,6 @@ func messageFromRow(m db.WorkerMessages) Message {
 type MessageSpec struct {
 	Body        string  `json:"body,omitempty"`
 	ArtifactRef string  `json:"artifact_ref,omitempty"`
-	ReplyToSeq  int64   `json:"reply_to_seq,omitempty"`
 	ReplyTo     []int64 `json:"reply_to,omitempty"`
 	NeedsReply  bool    `json:"needs_reply,omitempty"`
 }
@@ -68,11 +66,10 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 	if strings.TrimSpace(spec.Body) == "" && spec.ArtifactRef == "" {
 		return MessageReceipt{}, ErrInvalidMessage
 	}
-	replyTargets, err := normalizeReplyTargets(spec.ReplyToSeq, spec.ReplyTo)
+	replyTargets, err := normalizeReplyTargets(spec.ReplyTo)
 	if err != nil {
 		return MessageReceipt{}, err
 	}
-	spec.ReplyToSeq = firstReplySeq(replyTargets)
 	spec.ReplyTo = replyTargets
 	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (MessageReceipt, error) {
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
@@ -115,7 +112,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
 			ID: id, WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
 			RecipientRole: string(recipient), RoundOrdinal: round, Body: spec.Body, ArtifactRef: spec.ArtifactRef,
-			ReplyToSeq: nullInt(spec.ReplyToSeq), NeedsReply: needs, OperationID: op.ID, CreatedAt: now,
+			NeedsReply: needs, OperationID: op.ID, CreatedAt: now,
 		}); err != nil {
 			return MessageReceipt{}, err
 		}
@@ -193,6 +190,9 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 		if err != nil {
 			return Page{}, err
 		}
+		if err := attachReplyMetadata(ctx, q, w.ID, msgs); err != nil {
+			return Page{}, err
+		}
 		return Page{ID: state.PageID, Messages: msgs, More: more}, tx.Commit()
 	}
 	rows, err := q.ListWorkerMessagesAfter(ctx, db.ListWorkerMessagesAfterParams{
@@ -220,6 +220,9 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 		}
 		page.Messages = append(page.Messages, m)
 		usedBytes += msgBytes
+	}
+	if err := attachReplyMetadata(ctx, q, w.ID, page.Messages); err != nil {
+		return Page{}, err
 	}
 	lastSeq := page.Messages[len(page.Messages)-1].Seq
 	if _, err := q.OpenWorkerMessagePage(ctx, db.OpenWorkerMessagePageParams{

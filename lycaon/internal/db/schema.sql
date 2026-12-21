@@ -4981,15 +4981,12 @@ CREATE TABLE worker_messages (
     round_ordinal INTEGER,
     body TEXT NOT NULL DEFAULT '',
     artifact_ref TEXT NOT NULL DEFAULT '',
-    reply_to_seq INTEGER,
     needs_reply INTEGER NOT NULL DEFAULT 0 CHECK (needs_reply IN (0, 1)),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     UNIQUE (worker_id, seq),
     CHECK (body != '' OR artifact_ref != ''),
-    CHECK (reply_to_seq IS NULL OR reply_to_seq < seq),
-    FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal),
-    FOREIGN KEY (worker_id, reply_to_seq) REFERENCES worker_messages(worker_id, seq)
+    FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal)
 ) STRICT;
 
 CREATE TRIGGER worker_messages_immutable BEFORE UPDATE ON worker_messages

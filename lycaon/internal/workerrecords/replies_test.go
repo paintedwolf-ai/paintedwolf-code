@@ -71,17 +71,21 @@ func TestReplyRequestLifecycle(t *testing.T) {
 		t.Fatalf("replies waiting after settle = %d, want 2", waitingCount)
 	}
 
-	// Answering q3 after the worker stopped via StartRound closes q3.
+	// Starting round 2 and answering q3 via AppendMessage closes q3 after the stop.
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
-	start2, err := f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{
-		JobID: "job-2", ExecutionTarget: "local", Instruction: "yes, update the fixture", ReplyTo: []int64{q3.Seq},
+	_, err = f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{
+		JobID: "job-2", ExecutionTarget: "local", Instruction: "resume work",
 	})
-	testutil.FailErr(t, "start round answering q3", err)
+	testutil.FailErr(t, "start round 2", err)
+	ans2, err := f.store.AppendMessage(t.Context(), f.coord, op("ans2"), w.WorkerID, workerrecords.MessageSpec{
+		Body: "yes, update the fixture", ReplyTo: []int64{q3.Seq},
+	})
+	testutil.FailErr(t, "answer q3 after stop", err)
 
 	waitingCount, err = f.store.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
-	testutil.FailErr(t, "waiting after start2", err)
+	testutil.FailErr(t, "waiting after ans2", err)
 	if waitingCount != 1 {
-		t.Fatalf("replies waiting after start2 = %d, want 1", waitingCount)
+		t.Fatalf("replies waiting after ans2 = %d, want 1", waitingCount)
 	}
 
 	// Settle round 2 and close the worker: q4 becomes ended; answered rows stay answered.
@@ -107,7 +111,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 	}{
 		{q1.Seq, workerrecords.ReplyStateAnswered, ans1.Seq},
 		{q2.Seq, workerrecords.ReplyStateAnswered, ans1.Seq},
-		{q3.Seq, workerrecords.ReplyStateAnswered, start2.InstructionSeq},
+		{q3.Seq, workerrecords.ReplyStateAnswered, ans2.Seq},
 		{q4.Seq, workerrecords.ReplyStateEnded, 0},
 	}
 	for i, want := range wantStates {
@@ -222,28 +226,6 @@ func TestReplyReferenceValidationRefusesWithoutStoring(t *testing.T) {
 			assertUnchanged(t, tc.name, beforeMsgs, wBefore.NextMessageSeq)
 		})
 	}
-
-	// Settle w1's round and test invalid references via StartRound.
-	f.settle(t, "job-1", "")
-	f.insertJob(t, "job-1b", coordSession, "child-1", "pending")
-	beforeRounds := countRows(t, f.db, `SELECT COUNT(*) FROM worker_rounds WHERE worker_id = ?`, w1.WorkerID)
-	for _, tc := range coordBad {
-		t.Run("coord-startround-"+tc.name, func(t *testing.T) {
-			_, err := f.store.StartRound(t.Context(), f.coord, op("bad-start-"+tc.name), w1.WorkerID, workerrecords.RoundStart{
-				JobID: "job-1b", ExecutionTarget: "local", Instruction: "should fail", Goal: "should not stick", ReplyTo: tc.refs,
-			})
-			wantErr(t, tc.name, err, workerrecords.ErrReplyUnknown)
-			assertUnchanged(t, tc.name, beforeMsgs, wBefore.NextMessageSeq)
-			if got := countRows(t, f.db, `SELECT COUNT(*) FROM worker_rounds WHERE worker_id = ?`, w1.WorkerID); got != beforeRounds {
-				t.Fatalf("%s created a round: %d want %d", tc.name, got, beforeRounds)
-			}
-			gotW, err := f.store.Worker(t.Context(), f.coord, w1.WorkerID)
-			testutil.FailErr(t, "reload w1", err)
-			if gotW.Charter.Goal == "should not stick" {
-				t.Fatalf("%s mutated worker charter", tc.name)
-			}
-		})
-	}
 }
 
 // TestInvariantI16ReplyRequestsCloseOnce runs deterministic generated
@@ -331,35 +313,34 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 						}
 					}
 				case 2: // Coordinator message (running -> AppendMessage, stopped -> StartRound)
-					targets := pickTargets(workerSeqs)
-					var seq int64
 					if running {
+						targets := pickTargets(workerSeqs)
 						needsReply := rng.Intn(3) == 0
 						rec, err := f.store.AppendMessage(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.MessageSpec{
 							Body: fmt.Sprintf("c-%d", step), NeedsReply: needsReply, ReplyTo: targets,
 						})
 						testutil.FailErr(t, "coord msg", err)
-						seq = rec.Seq
+						seq := rec.Seq
 						if needsReply {
 							model[seq] = &modelReq{state: workerrecords.ReplyStateWaiting, forCoord: false}
+						}
+						coordSeqs = append(coordSeqs, seq)
+						for _, tSeq := range targets {
+							if m := model[tSeq]; m != nil && m.state == workerrecords.ReplyStateWaiting {
+								m.state = workerrecords.ReplyStateAnswered
+								m.answerSeq = seq
+							}
 						}
 					} else {
 						roundNum++
 						jobID := fmt.Sprintf("job-%d", roundNum)
 						f.insertJob(t, jobID, coordSession, "child-1", "pending")
 						rec, err := f.store.StartRound(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.RoundStart{
-							JobID: jobID, ExecutionTarget: "local", Instruction: fmt.Sprintf("c-round-%d", step), ReplyTo: targets,
+							JobID: jobID, ExecutionTarget: "local", Instruction: fmt.Sprintf("c-round-%d", step),
 						})
 						testutil.FailErr(t, "start round", err)
-						seq = rec.InstructionSeq
+						coordSeqs = append(coordSeqs, rec.InstructionSeq)
 						running = true
-					}
-					coordSeqs = append(coordSeqs, seq)
-					for _, tSeq := range targets {
-						if m := model[tSeq]; m != nil && m.state == workerrecords.ReplyStateWaiting {
-							m.state = workerrecords.ReplyStateAnswered
-							m.answerSeq = seq
-						}
 					}
 				case 3: // Settle/stop running round (leaves all waiting requests waiting)
 					if running {
