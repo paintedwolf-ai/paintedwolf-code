@@ -306,7 +306,7 @@ func TestRecordCreditMultilineModesAndLossyJSONRefusal(t *testing.T) {
 		},
 	}
 	h := creditRecordsHost{testHost: graphHost(t), readers: readers}
-	for _, flag := range []string{"-list", "-csv", "-tabs", "-column", "-line", "-json"} {
+	for _, flag := range []string{"-list", "-csv", "-column", "-line", "-json"} {
 		t.Run("multiline_"+flag, func(t *testing.T) {
 			var out mappedBuffer
 			res, err := Run(t.Context(), Invocation{

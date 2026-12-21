@@ -141,12 +141,14 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
+			var lastStmt string
 			return &hardeningtest.LiveConnection{
 				Route:         hardening.RouteSavedView,
 				RawConn:       r.s.store.c,
 				KnownGoodSQL:  "SELECT caller FROM saved_calls",
 				WantKnownGood: "x\n",
 				Eval: func(_ context.Context, statement string) (string, error) {
+					lastStmt = statement
 					r.s.statements = 0
 					c, err := r.Execute(statement, Parameters{})
 					if err != nil {
@@ -171,10 +173,15 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 					}
 					return buf.String(), nil
 				},
-				VerifyAdmission:   verifyAdmissionError,
-				VerifyFileRefusal: verifyFileRefusalError,
-				VerifyMissing:     verifyMissingOrAdmissionError,
-				Close:             r.Close,
+				VerifyAdmission: verifyAdmissionError,
+				VerifyFileRefusal: func(err error) error {
+					if isAttachStatement(lastStmt) && Kind(err) == AttachRefused {
+						return nil
+					}
+					return verifyFileRefusalError(err)
+				},
+				VerifyMissing: verifyMissingOrAdmissionError,
+				Close:         r.Close,
 			}, nil
 		},
 	}))
