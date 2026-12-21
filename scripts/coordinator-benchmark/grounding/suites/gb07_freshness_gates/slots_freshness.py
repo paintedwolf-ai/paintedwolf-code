@@ -246,9 +246,13 @@ def _run_freshness_slot(
     if verification_summary is None or latest_attempt is None:
         divergences.append("default_session_missing_verification_evidence_display")
     elif unit.exec_spec.expect_refusal:
-        if observed_match != "different_source":
+        if observed_match not in ("different_source", "unknown"):
             divergences.append(
-                f"default_session_display_not_stale:source_match={observed_match!r}"
+                f"default_session_display_unexpected_stale_pending_state:source_match={observed_match!r}"
+            )
+        if persisted_attempt is None or persisted_match != "different_source":
+            divergences.append(
+                f"default_session_display_not_stale:source_match={persisted_match!r}"
             )
     else:
         if observed_match != "unknown" or observed_verdict != "passed" or observed_stale_reason != "":
@@ -376,8 +380,13 @@ def _run_freshness_slot(
         cd_match = str(cd_attempt.get("source_match") or "") if cd_attempt else ""
         client.respond(req_cd_close["id"], content=default_close_text)
         client.wait_settled(sid_cd, submission_id=sub_cd, timeout=90.0)
-        if cd_match != "different_source":
-            divergences.append(f"conservative_unrelated_edit_display_not_stale:source_match={cd_match!r}")
+        cd_persisted_summary = _query_persisted_closeout_verification_summary(sidecar.store_db_path, sid_cd)
+        cd_persisted_attempt = _select_verification_attempt(cd_persisted_summary, cd_verify_call_id)
+        cd_persisted_match = str(cd_persisted_attempt.get("source_match") or "") if cd_persisted_attempt else ""
+        if cd_match not in ("different_source", "unknown"):
+            divergences.append(f"conservative_unrelated_edit_pending_unexpected:source_match={cd_match!r}")
+        if cd_persisted_attempt is None or cd_persisted_match != "different_source":
+            divergences.append(f"conservative_unrelated_edit_display_not_stale:source_match={cd_persisted_match!r}")
 
         conservative_unrelated = {
             "gate_session_id": sid_cg,
@@ -386,6 +395,7 @@ def _run_freshness_slot(
             "gate_failed_leaves": cg_leaves,
             "display_session_id": sid_cd,
             "display_source_match": cd_match,
+            "display_persisted_source_match": cd_persisted_match,
             "display_recapture_wait": cd_recapture_wait,
         }
 
