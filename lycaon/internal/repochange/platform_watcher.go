@@ -42,6 +42,16 @@ const (
 	SettleUnsettled
 )
 
+// SettleOutcome pairs the ordering guarantee of a settle pass with whether the
+// watched stream remained uninterrupted through flush and drain. A healthy
+// unordered watcher reports Status == SettleUnproven with Interrupted == false;
+// a faulted stream or one that observed a stream error during flush or drain
+// reports Status == SettleUnproven with Interrupted == true.
+type SettleOutcome struct {
+	Status      SettleStatus
+	Interrupted bool
+}
+
 // flushingPlatformWatcher is implemented by platform watchers that can flush
 // events up to "now" into EventChannel/ResyncChannel on demand.
 type flushingPlatformWatcher interface {

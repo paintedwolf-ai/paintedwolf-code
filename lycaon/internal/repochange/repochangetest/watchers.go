@@ -106,6 +106,13 @@ func SettleRootStatus(t testing.TB, root string) repochange.SettleStatus {
 	return repochange.SettleRootStatus(deadlineContext(t), root, time.Duration(math.MaxInt64))
 }
 
+// SettleRootOutcome settles root using the shared test deadline and reports
+// both ordering status and stream health.
+func SettleRootOutcome(t testing.TB, root string) repochange.SettleOutcome {
+	t.Helper()
+	return repochange.SettleRootOutcome(deadlineContext(t), root, time.Duration(math.MaxInt64))
+}
+
 // DisableSentinel forces the watcher to report that it cannot prove delivery.
 func DisableSentinel(t testing.TB) {
 	t.Helper()
@@ -212,22 +219,33 @@ func RebindableWatch(t testing.TB) (root string, replace func()) {
 	}
 }
 
-func expectedSettleStatus(barrierOrdered bool) repochange.SettleStatus {
-	if barrierOrdered {
-		return repochange.SettleQuiet
+func checkSettleWatch(outcome repochange.SettleOutcome, barrierOrdered bool, cov repochange.WatchCoverage) error {
+	if outcome.Interrupted {
+		return fmt.Errorf("watcher stream interrupted during settle (status=%v coverage=%+v)", outcome.Status, cov)
 	}
-	return repochange.SettleUnproven
+	if !cov.Watching || !cov.Complete || cov.Faulted {
+		return fmt.Errorf("watcher coverage not healthy (status=%v coverage=%+v)", outcome.Status, cov)
+	}
+	if barrierOrdered {
+		if outcome.Status != repochange.SettleQuiet {
+			return fmt.Errorf("ordered watcher did not prove quiet: status=%v", outcome.Status)
+		}
+		return nil
+	}
+	if outcome.Status != repochange.SettleQuiet && outcome.Status != repochange.SettleUnproven {
+		return fmt.Errorf("unordered watcher did not settle: status=%v", outcome.Status)
+	}
+	return nil
 }
 
-// SettleWatch requires the platform's strongest settle guarantee and observer
-// delivery: SettleQuiet where the platform barrier is ordered, and
-// SettleUnproven where the platform cannot prove stream ordering (still
-// draining in-process debouncer and observer deliveries). The harness controls
-// cancellation, including tests without a wall deadline.
+// SettleWatch requires a healthy watcher settle and observer delivery. Ordered
+// platforms must prove SettleQuiet; unordered platforms accept SettleUnproven
+// only when the stream remained uninterrupted and coverage stayed intact. The
+// harness controls cancellation, including tests without a wall deadline.
 func SettleWatch(t testing.TB, root string) {
 	t.Helper()
-	want := expectedSettleStatus(repochange.PlatformBarrierOrdered)
-	if status := SettleRootStatus(t, root); status != want {
-		t.Fatalf("settle %q: got %v, want %v", root, status, want)
+	outcome := SettleRootOutcome(t, root)
+	if err := checkSettleWatch(outcome, repochange.PlatformBarrierOrdered, repochange.Coverage(root)); err != nil {
+		t.Fatalf("settle %q: %v", root, err)
 	}
 }

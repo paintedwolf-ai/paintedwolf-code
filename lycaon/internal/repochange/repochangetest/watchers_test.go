@@ -3,7 +3,9 @@ package repochangetest
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,12 +173,50 @@ func TestSuiteCleanupRunsUnboundedWithoutSharedDeadline(t *testing.T) {
 	}
 }
 
-func TestExpectedSettleStatusMatchesBarrierOrdering(t *testing.T) {
-	t.Parallel()
-	if got := expectedSettleStatus(true); got != repochange.SettleQuiet {
-		t.Fatalf("expectedSettleStatus(true) = %v, want SettleQuiet", got)
+func TestSettleWatchDrainsHealthySetupAndRejectsInterruptedOrIncompleteStreams(t *testing.T) {
+	root := t.TempDir()
+	Watch(t, root)
+
+	var mu sync.Mutex
+	var delivered []string
+	unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(root) {
+			return
+		}
+		mu.Lock()
+		for _, change := range ev.Changes {
+			delivered = append(delivered, change.Path)
+		}
+		mu.Unlock()
+	})
+	t.Cleanup(unregister)
+
+	repochange.NotifyWorktreeChangesDebounced(t.Context(), root, []repochange.WorktreeChange{{Path: "setup.go", Kind: repochange.WorktreeChangeContent}}, repochange.SourceMutation)
+	SettleWatch(t, root)
+	mu.Lock()
+	gotDelivered := append([]string(nil), delivered...)
+	mu.Unlock()
+	if len(gotDelivered) != 1 || gotDelivered[0] != "setup.go" {
+		t.Fatalf("SettleWatch did not drain observer delivery: delivered=%v", gotDelivered)
 	}
-	if got := expectedSettleStatus(false); got != repochange.SettleUnproven {
-		t.Fatalf("expectedSettleStatus(false) = %v, want SettleUnproven", got)
+
+	healthyCov := repochange.WatchCoverage{Watching: true, Complete: true}
+	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven}, false, healthyCov); err != nil {
+		t.Fatalf("healthy unordered settle rejected: %v", err)
+	}
+	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven}, true, healthyCov); err == nil {
+		t.Fatal("ordered platform accepted SettleUnproven")
+	}
+	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven, Interrupted: true}, false, healthyCov); err == nil {
+		t.Fatal("interrupted unordered stream accepted as healthy setup")
+	}
+	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven}, false, repochange.WatchCoverage{Watching: true, Complete: true, Faulted: true}); err == nil {
+		t.Fatal("faulted watcher coverage accepted as healthy setup")
+	}
+	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven}, false, repochange.WatchCoverage{Watching: true, Complete: false}); err == nil {
+		t.Fatal("incomplete watcher coverage accepted as healthy setup")
+	}
+	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnsettled}, false, healthyCov); err == nil {
+		t.Fatal("unsettled watcher accepted as healthy setup")
 	}
 }
