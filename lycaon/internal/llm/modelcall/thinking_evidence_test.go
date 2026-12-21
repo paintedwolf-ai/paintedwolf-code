@@ -32,10 +32,11 @@ func TestUnsupportedReasoningOmitsControlsAcrossTransports(t *testing.T) {
 }
 
 func TestThinkingEvidencePrecedence(t *testing.T) {
+	prevCatalog := providerprofile.ActiveCatalogRules()
 	providerprofile.PublishCatalogRules(nil, []modelinfo.ThinkingRule{{Prefixes: []string{"family"}, Style: "effort_levels", AlwaysOn: true,
 		Controls: &modelinfo.ThinkingCapabilities{State: "supported", Efforts: []string{"high"}},
 	}}, nil, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 	unsupported := modelinfo.Evidence(modelinfo.CapabilityUnsupported, "fixture")
 	for _, tc := range []struct {
 		name   string

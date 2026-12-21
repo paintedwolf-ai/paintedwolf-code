@@ -88,6 +88,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	wireQueries,
 	workflowVersion,
 	citationSurfaces,
+	requestMetadataAndCatalog,
 	groundingEscalation,
 	persistenceSharedDirs,
 	typedProofNotFSShape,
