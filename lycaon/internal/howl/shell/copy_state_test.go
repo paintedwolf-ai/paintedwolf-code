@@ -56,7 +56,7 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 	return &Lease{
 		RootID:        b.rootID,
 		Path:          b.dbPath,
-		Source:        &stubSource{},
+		Source:        &staticSource{},
 		RecordReaders: b.readers,
 		ReadOnly:      readonly,
 		New:           isNew,
@@ -91,14 +91,15 @@ func (b *copyFixtureBroker) Guard(_ context.Context, rootIDs []string, fn func()
 }
 
 func sd07TestReaders() *recordrelations.Readers {
-	msgBody := "protected transcript body"
+	msgKind := "chat"
 	webSnip := "web observation payload"
 	localSnip := "local file snippet"
-	scanSummary := "screened finding summary [REDACTED]"
+	scanRoot := "root-A"
+	scanPath := "main.go"
 	return &recordrelations.Readers{
 		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
 			return []recordrelations.MessagesRow{
-				{MessageId: "m1", Ord: 1, Role: "user", Kind: "chat", CreatedAt: "2026-01-01T00:00:00Z", Body: &msgBody, RowUntrusted: true},
+				{MessageId: "m1", Ord: 1, Role: "user", Kind: &msgKind, CreatedAt: "2026-01-01T00:00:00Z", Body: "protected transcript body", RowUntrusted: true},
 			}, nil
 		},
 		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
@@ -119,7 +120,7 @@ func sd07TestReaders() *recordrelations.Readers {
 		},
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
 			return []recordrelations.ScanFindingsRow{
-				{Fingerprint: "fp1", ScanId: "scan1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "warning", Severity: "medium", SeverityRank: 2, State: "open", RootId: "root-A", Path: "main.go", Summary: &scanSummary},
+				{Fingerprint: "fp1", ScanId: "scan1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "warning", Severity: "medium", SeverityRank: 2, State: "open", RootId: &scanRoot, Path: &scanPath, Summary: "screened finding summary [REDACTED]"},
 			}, nil
 		},
 	}
@@ -134,7 +135,7 @@ func runSQL(t *testing.T, broker Broker, cs *CopyState, opID, operand string, st
 		Stdout:      &out,
 		Stderr:      &errBuf,
 		Broker:      broker,
-		Budget:      noopBudget{},
+		Budget:      unlimitedBudget{},
 		OperationID: opID,
 		CopyState:   cs,
 		AdmitWrite:  func(context.Context, Write) error { return nil },
@@ -246,7 +247,7 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 	// Subcase 1: Connection A reads messages, closes A, then Connection B binds fetched value into INSERT.
 	t.Run("read-on-A-close-A-insert-on-B", func(t *testing.T) {
 		cs := NewCopyState()
-		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: noopBudget{}, CopyState: cs})
+		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: unlimitedBudget{}, CopyState: cs})
 		if err != nil {
 			t.Fatalf("open A: %v", err)
 		}
@@ -271,7 +272,7 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 		connB, err := OpenSession(t.Context(), Invocation{
 			Args:        []string{"root.db"},
 			Broker:      broker,
-			Budget:      noopBudget{},
+			Budget:      unlimitedBudget{},
 			OperationID: "py-insert-B",
 			CopyState:   cs,
 			AdmitWrite:  func(context.Context, Write) error { return nil },
@@ -295,7 +296,7 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 		connB, err := OpenSession(t.Context(), Invocation{
 			Args:        []string{"root.db"},
 			Broker:      broker,
-			Budget:      noopBudget{},
+			Budget:      unlimitedBudget{},
 			OperationID: "py-prep-B",
 			CopyState:   cs,
 			AdmitWrite:  func(context.Context, Write) error { return nil },
@@ -309,7 +310,7 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 			t.Fatalf("prepare B: %v", err)
 		}
 
-		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: noopBudget{}, CopyState: cs})
+		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: unlimitedBudget{}, CopyState: cs})
 		if err != nil {
 			t.Fatalf("open A: %v", err)
 		}
@@ -354,7 +355,7 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 	conn, err := OpenSession(t.Context(), Invocation{
 		Args:        []string{"root.db"},
 		Broker:      broker,
-		Budget:      noopBudget{},
+		Budget:      unlimitedBudget{},
 		OperationID: "py-discard",
 		CopyState:   cs,
 		AdmitWrite:  func(context.Context, Write) error { return nil },
