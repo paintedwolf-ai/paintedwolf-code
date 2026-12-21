@@ -194,7 +194,7 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		return
 	}
 	defer winner.deliveryActive.Store(false)
-	if winner.Condition.Outcome == string(workeroutcomes.WaitInterruptUnknown) {
+	if winner.Condition.Outcome == awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown) {
 		l.deliverUnknownWaitFailure(ctx, sessionID, winner)
 		return
 	}
