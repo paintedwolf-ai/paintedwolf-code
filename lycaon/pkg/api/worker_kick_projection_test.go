@@ -703,3 +703,66 @@ func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *te
 		}
 	})
 }
+
+func TestHistoricalSignalProjection_InconsistentKindAndPayload(t *testing.T) {
+	t.Parallel()
+
+	// Non-kick kind carrying a kick_instruction part must not be projected or promoted.
+	nonKickWithKickPart := Message{
+		ID:           "nudge-1",
+		Role:         MessageRoleUser,
+		Origin:       MessageOriginHost,
+		Authority:    ContentAuthoritySystem,
+		Visibility:   MessageVisibilityInternal,
+		Kind:         MessageKindHostNudge,
+		HostSignalID: "worker.task.finished",
+		Content:      "Nudge text.",
+		ContentParts: []MessageContentPart{{
+			Content:   "Act now.",
+			Origin:    MessageOriginHost,
+			Authority: ContentAuthoritySystem,
+			TrustTier: ContentTrustTierTrusted,
+			Source:    ContentSourceKickInstruction,
+		}},
+	}
+	if needsHistoricalSignalProjection(nonKickWithKickPart) {
+		t.Fatal("non-kick kind with kick_instruction part must not need historical signal projection")
+	}
+	if tail := LiveHostSignalTailMessages([]Message{nonKickWithKickPart}); len(tail) != 0 {
+		t.Fatalf("non-kick kind promoted into live tail: %+v", tail)
+	}
+
+	// Loop wake with historical_wait_event and unset Authority fails closed to Effective() == ContentAuthorityNone.
+	wakeUnsetAuth := Message{
+		ID:         "wake-unset",
+		Role:       MessageRoleUser,
+		Origin:     MessageOriginHost,
+		Visibility: MessageVisibilityInternal,
+		Kind:       MessageKindHostLoopWake,
+		Content:    "Resolved wait.",
+		ContentParts: []MessageContentPart{{
+			Content: "Resolved wait.",
+			Origin:  MessageOriginHost,
+			Source:  ContentSourceHistoricalWaitEvent,
+		}},
+	}
+	if needsHistoricalSignalProjection(wakeUnsetAuth) {
+		t.Fatal("already-projected historical_wait_event with unset authority must fail closed and not re-project")
+	}
+	if tail := LiveHostSignalTailMessages([]Message{wakeUnsetAuth}); len(tail) != 0 {
+		t.Fatalf("already-projected historical_wait_event with unset authority must not re-promote to live tail: %+v", tail)
+	}
+
+	// Loop wake with historical_wait_event but System authority still needs demotion.
+	wakeSystemAuth := wakeUnsetAuth
+	wakeSystemAuth.ID = "wake-sys"
+	wakeSystemAuth.ContentParts = []MessageContentPart{{
+		Content:   "Resolved wait.",
+		Origin:    MessageOriginHost,
+		Authority: ContentAuthoritySystem,
+		Source:    ContentSourceHistoricalWaitEvent,
+	}}
+	if !needsHistoricalSignalProjection(wakeSystemAuth) {
+		t.Fatal("historical_wait_event with system authority must still be demoted")
+	}
+}

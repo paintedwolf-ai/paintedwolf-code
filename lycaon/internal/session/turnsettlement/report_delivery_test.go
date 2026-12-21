@@ -265,3 +265,37 @@ func TestBlockedDeliveryReadRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestCommittedReportForPhase_InconsistentKindAndPayload(t *testing.T) {
+	t.Parallel()
+
+	base := api.Message{
+		ID:            "r-1",
+		Role:          api.MessageRoleAssistant,
+		DraftStatus:   api.DraftStatusCommitted,
+		WorkflowRunID: "run-1",
+	}
+
+	// Payload present without completion_report kind must fail closed.
+	wrongKind := base
+	wrongKind.Kind = api.MessageKindDraft
+	wrongKind.CompletionReport = &api.CompletionReportMeta{Phase: "deliver", SurfaceID: "s-1"}
+	if got, ok := committedReportForPhase(wrongKind, "r-1", "run-1", "deliver"); ok || got != nil {
+		t.Fatalf("wrong kind with payload = (%+v, %v), want (nil, false)", got, ok)
+	}
+
+	// completion_report kind with nil payload must fail closed without panic.
+	nilPayload := base
+	nilPayload.Kind = api.MessageKindCompletionReport
+	if got, ok := committedReportForPhase(nilPayload, "r-1", "run-1", "deliver"); ok || got != nil {
+		t.Fatalf("completion_report kind with nil payload = (%+v, %v), want (nil, false)", got, ok)
+	}
+
+	// Consistent kind and payload succeeds.
+	valid := base
+	valid.Kind = api.MessageKindCompletionReport
+	valid.CompletionReport = &api.CompletionReportMeta{Phase: "deliver", SurfaceID: "s-1"}
+	if got, ok := committedReportForPhase(valid, "r-1", "run-1", "deliver"); !ok || got == nil || got.SurfaceID != "s-1" {
+		t.Fatalf("valid completion report = (%+v, %v), want SurfaceID s-1", got, ok)
+	}
+}
