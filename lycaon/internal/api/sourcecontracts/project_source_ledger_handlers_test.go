@@ -478,6 +478,7 @@ func TestProjectSourcePresentationStopsAtDisplayedRevision(t *testing.T) {
 	ledger, ledgerDB, withLedger := contractfixture.TestSourceLedger(t)
 	srv := contractfixture.NewTestServer(t, withLedger)
 	p := contractfixture.CreateProjectForTest(t, srv, t.TempDir())
+	contractfixture.PrepareLedgerInventory(t, srv, ledger, p)
 	rootID := p.Roots[0].ID
 
 	for _, after := range []string{"first\n", "second\n"} {
@@ -487,15 +488,36 @@ func TestProjectSourcePresentationStopsAtDisplayedRevision(t *testing.T) {
 			Op:             wire.SourceChangeOpWrite, Origin: wire.SourceChangeOriginAgent,
 			After: []byte(after)}))
 	}
-	var effectID, fileID string
-	var ordinal int64
-	testutil.FailErr(t, "read first revision", ledgerDB.QueryRowContext(t.Context(), `
+	type recordedEffect struct {
+		id      string
+		fileID  string
+		ordinal int64
+	}
+	rows, err := ledgerDB.QueryContext(t.Context(), `
 		SELECT id, file_id, ordinal FROM source_effects
 		WHERE project_id = ? AND root_id = ? AND path = ?
-		ORDER BY ordinal ASC LIMIT 1
-	`, p.ID, rootID, "a.go").Scan(&effectID, &fileID, &ordinal))
+		ORDER BY ordinal ASC
+	`, p.ID, rootID, "a.go")
+	testutil.FailErr(t, "read recorded revisions", err)
+	defer func() { _ = rows.Close() }()
+	var effects []recordedEffect
+	for rows.Next() {
+		var eff recordedEffect
+		testutil.FailErr(t, "scan recorded revision", rows.Scan(&eff.id, &eff.fileID, &eff.ordinal))
+		effects = append(effects, eff)
+	}
+	testutil.FailErr(t, "iterate recorded revisions", rows.Err())
+	if len(effects) != 2 {
+		t.Fatalf("recorded revisions = %+v, want 2", effects)
+	}
+	first, second := effects[0], effects[1]
+	if first.fileID != second.fileID || second.ordinal <= first.ordinal {
+		t.Fatalf("recorded revisions = %+v, want two ordered revisions on one file", effects)
+	}
+	fileID := first.fileID
+
 	body, err := json.Marshal(wire.SourcePresentationCompletion{
-		FileID: fileID, EffectID: effectID, Ordinal: ordinal,
+		FileID: fileID, EffectID: first.id, Ordinal: first.ordinal,
 	})
 	testutil.FailErr(t, "encode presentation", err)
 	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/seen", bytes.NewReader(body))
@@ -504,13 +526,36 @@ func TestProjectSourcePresentationStopsAtDisplayedRevision(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
 	}
-	var unpresented int
-	testutil.FailErr(t, "count unpresented revisions", ledgerDB.QueryRowContext(t.Context(), `
-		SELECT count(*) FROM source_agent_presentations
+
+	pendingRows, err := ledgerDB.QueryContext(t.Context(), `
+		SELECT effect_id, ordinal FROM source_agent_presentations
 		WHERE project_id = ? AND file_id = ?
-	`, p.ID, fileID).Scan(&unpresented))
-	if unpresented != 1 {
-		t.Fatalf("unpresented revisions = %d want 1", unpresented)
+		ORDER BY ordinal ASC
+	`, p.ID, fileID)
+	testutil.FailErr(t, "read unpresented revisions", err)
+	defer func() { _ = pendingRows.Close() }()
+	var pending []recordedEffect
+	for pendingRows.Next() {
+		var eff recordedEffect
+		eff.fileID = fileID
+		testutil.FailErr(t, "scan unpresented revision", pendingRows.Scan(&eff.id, &eff.ordinal))
+		pending = append(pending, eff)
+	}
+	testutil.FailErr(t, "iterate unpresented revisions", pendingRows.Err())
+	if len(pending) != 1 || pending[0].id != second.id || pending[0].ordinal != second.ordinal {
+		t.Fatalf("unpresented revisions = %+v, want only later effect %q at ordinal %d", pending, second.id, second.ordinal)
+	}
+
+	var displayedEffectID string
+	var throughOrdinal, seenAfterOrdinal int64
+	testutil.FailErr(t, "read presentation watermark", ledgerDB.QueryRowContext(t.Context(), `
+		SELECT displayed_effect_id, through_ordinal, seen_after_ordinal
+		FROM source_presentation_watermarks
+		WHERE project_id = ? AND file_id = ?
+	`, p.ID, fileID).Scan(&displayedEffectID, &throughOrdinal, &seenAfterOrdinal))
+	if displayedEffectID != first.id || throughOrdinal != first.ordinal || seenAfterOrdinal != 0 {
+		t.Fatalf("watermark = (displayed=%q through=%d seen_after=%d), want (displayed=%q through=%d seen_after=0)",
+			displayedEffectID, throughOrdinal, seenAfterOrdinal, first.id, first.ordinal)
 	}
 }
 
