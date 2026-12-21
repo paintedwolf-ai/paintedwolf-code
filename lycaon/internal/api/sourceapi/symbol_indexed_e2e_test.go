@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -40,16 +41,10 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 		testutil.FailErr(t, "write cohort", os.WriteFile(file, []byte("package p\nfunc ScopedDeclaration() {}\n"), 0o600))
 	}
 
-	repochangetest.Watch(t, root)
-	testutil.WaitFor(t, "watcher coverage complete", func() bool {
-		cov := repochange.Coverage(root)
-		return cov.Watching && cov.Complete && !cov.Faulted
-	})
-
 	reg := projecttest.NewRegistry(t)
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
 	testutil.FailErr(t, "create project", err)
-	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+	watchProjectRoot(t, p)
 
 	exec := NewSymbolExecutor(reg)
 	leg := search.PlanLeg{
@@ -96,6 +91,19 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 		}
 	}
 	checkExpandedDeclarations(t, exec, leg, true)
+}
+
+// watchProjectRoot watches the project's canonical root. A temporary path can
+// be an alias of that root, and its watcher does not cover the attached root.
+func watchProjectRoot(t *testing.T, p *project.Project) {
+	t.Helper()
+	root := p.Roots[0]
+	repochangetest.Watch(t, root.Path)
+	testutil.WaitFor(t, "watcher coverage complete", func() bool {
+		cov := repochange.Coverage(root.Path)
+		return cov.Watching && cov.Complete && !cov.Faulted
+	})
+	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
 }
 
 func checkExpandedDeclarations(t *testing.T, exec *SymbolExecutor, base search.PlanLeg, warm bool) {
@@ -184,16 +192,10 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 				"package p\n\nfunc ParseConfig() {}\nfunc ParseCfg() {}\nfunc MyParseCfgHelper() {}\nfunc CaféHandler() {}\n",
 			), 0o600))
 
-			repochangetest.Watch(t, root)
-			testutil.WaitFor(t, "watcher coverage complete", func() bool {
-				cov := repochange.Coverage(root)
-				return cov.Watching && cov.Complete && !cov.Faulted
-			})
-
 			reg := projecttest.NewRegistry(t)
 			p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
 			testutil.FailErr(t, "create project", err)
-			testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+			watchProjectRoot(t, p)
 
 			exec := NewSymbolExecutor(reg)
 			leg := search.PlanLeg{
