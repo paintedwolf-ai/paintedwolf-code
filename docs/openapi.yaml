@@ -19474,12 +19474,13 @@ components:
         - error
     LLMCallWaitPhase:
       type: string
+      description: Host-authoritative wait phase for an active logical model call. awaiting_response begins when a request write is observed on the wire and clears when response headers arrive; capacity_backoff begins on a classified capacity rejection and carries next_retry_at. Omitted once headers arrive, during normal streaming between headers and first output, or on terminal status.
       enum:
         - awaiting_response
         - capacity_backoff
-      description: Host-authoritative wait phase for an active logical model call. awaiting_response begins when a request write is observed on the wire and clears when response headers arrive; capacity_backoff begins on a classified capacity rejection and carries next_retry_at. Omitted once headers arrive, during normal streaming between headers and first output, or on terminal status.
     LLMCallTerminalCause:
       type: string
+      description: Structured host cause when a logical model call reaches a terminal status. Omitted while status is active.
       enum:
         - ok
         - canceled
@@ -19487,7 +19488,6 @@ components:
         - response_header_timeout
         - uncertain_delivery
         - provider_error
-      description: Structured host cause when a logical model call reaches a terminal status. Omitted while status is active.
     LLMRetryReason:
       type: string
       description: 'Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), cooldown (slot), unreachable (the request never reached the provider), silent (the provider took the request and sent no response headers), empty_completion (the provider completed without assistant text or a tool call), or interrupted (the response failed after its headers arrived). The last four carry no HTTP status, so a client must not expect one alongside them.'
@@ -30541,13 +30541,7 @@ components:
           format: int64
           minimum: 0
         watch_state:
-          type: string
-          enum:
-            - enabled
-            - paused
-            - disabled
-            - completed
-            - deleted
+          $ref: '#/components/schemas/WatchRunWatchState'
         reserved_at:
           x-go-pointer: true
           type: string
@@ -33435,6 +33429,13 @@ components:
         - failed
         - unverifiable
         - skipped
+    VerificationSourceMatch:
+      type: string
+      description: Whether a recorded verification observation matches the session's current source revision and root.
+      enum:
+        - current
+        - different_source
+        - unknown
     VerificationCoverage:
       type: string
       description: What a verification attempt covers, derived from its run disposition.
@@ -33486,11 +33487,7 @@ components:
           x-go-pointer: true
           type: boolean
         source_match:
-          type: string
-          enum:
-            - current
-            - different_source
-            - unknown
+          $ref: '#/components/schemas/VerificationSourceMatch'
         coverage:
           $ref: '#/components/schemas/VerificationCoverage'
         prior_user_intent:
@@ -35508,6 +35505,7 @@ components:
           description: Explains binary, oversized, or metadata-only previews.
     ApprovalSecretSurface:
       type: string
+      description: Host-mediated outbound seam that raised the secret approval.
       enum:
         - web_search
         - fetch_url
@@ -35518,8 +35516,6 @@ components:
         - command
         - terminal
         - file
-      description: |
-        Host-mediated outbound seam that raised the secret approval.
     ApprovalSecretDestinationKind:
       type: string
       enum:
@@ -45085,6 +45081,12 @@ components:
         detail:
           type: string
           description: What was wrong, for display beside the row.
+    ProjectSettingsRejectCode:
+      type: string
+      description: Why a project settings overlay file was not fully applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
+      enum:
+        - project_unreadable
+        - project_fields_forbidden
     ProjectSettingsRejectedRow:
       x-go-generate: true
       type: object
@@ -45094,12 +45096,7 @@ components:
       additionalProperties: false
       properties:
         code:
-          type: string
-          enum:
-            - project_unreadable
-            - project_fields_forbidden
-          description: |
-            Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
+          $ref: '#/components/schemas/ProjectSettingsRejectCode'
         detail:
           type: string
           description: What was wrong, naming the file.
@@ -47859,6 +47856,14 @@ components:
           maximum: 9007199254740991
         complete:
           type: boolean
+    SourceViewFailureCode:
+      type: string
+      description: Closed failure classification for a source view that could not be prepared or retained.
+      enum:
+        - unavailable
+        - resource_limit
+        - preparation_failed
+        - expired
     SourceViewFailure:
       x-go-generate: true
       type: object
@@ -47868,12 +47873,7 @@ components:
         - message
       properties:
         code:
-          type: string
-          enum:
-            - unavailable
-            - resource_limit
-            - preparation_failed
-            - expired
+          $ref: '#/components/schemas/SourceViewFailureCode'
         message:
           type: string
           maxLength: 4096
@@ -48942,6 +48942,15 @@ components:
           format: uuid
         view:
           $ref: '#/components/schemas/SourceView'
+    WatchRunWatchState:
+      type: string
+      description: Projected state of the standing watch that owns a watch run (WatchState.person_owned plus deleted).
+      enum:
+        - enabled
+        - paused
+        - disabled
+        - completed
+        - deleted
     StandingWatchUpdateState:
       type: string
       description: State a standing watch update may request.
