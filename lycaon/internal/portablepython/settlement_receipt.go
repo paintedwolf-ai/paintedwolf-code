@@ -189,6 +189,7 @@ type SettlementReceiptStore struct {
 	ops              map[string]pythondocuments.OperationRecord
 	inflight         map[string]*inflightSlot
 	OnLockContention func(executionID string)
+	BeforeSave       func(decision SettlementDecision) error
 }
 
 // NewSettlementReceiptStore opens or creates a disk-backed receipt store at
@@ -308,6 +309,11 @@ func (s *SettlementReceiptStore) Save(decision SettlementDecision) error {
 	decision.Scope = decision.Scope.Normalized()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.BeforeSave != nil {
+		if err := s.BeforeSave(decision); err != nil {
+			return err
+		}
+	}
 	if s.dir == "" {
 		s.inMem[decision.ExecutionID] = decision
 		return nil
