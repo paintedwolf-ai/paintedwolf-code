@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -113,5 +114,43 @@ func TestUnreadReportFencePrecedesArtifactEmbed(t *testing.T) {
 	testutil.FailErr(t, "observe unread fence with embed", err)
 	if observed.facts.Rejection.RejectObservation != guidance.ReportDocumentObservation(guidance.ReportFenceUnreadableCode) {
 		t.Fatalf("unread fence was masked by embed: %s", observed.facts.Rejection.RejectObservation)
+	}
+}
+
+func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
+	const sessID = "closeout-uncredited-scope"
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	evidence.ClearUncreditedRecords(sessID)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
+	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "aggregated",
+		DirectQuery:  directQuery,
+	})
+
+	loop := NewPromptLoopForTest(PromptLoopDeps{})
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(programs)
+
+	// Associated recall#1 with authorized reach attaches both reason and direct query.
+	readMatch := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed [recall#1].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
+	obsMatch, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: sessID}, nil, "implement_investigate", readMatch, false, authReach)
+	testutil.FailErr(t, "observe closeout with recall#1", err)
+	if obsMatch.facts == nil || obsMatch.facts.Rejection.RejectData == nil {
+		t.Fatalf("missing reject data: %+v", obsMatch.facts)
+	}
+	data := obsMatch.facts.Rejection.RejectData[guidance.InvestHandleNotObservedCode]
+	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != directQuery {
+		t.Fatalf("associated reject data = %+v, want aggregated + directQuery", data)
+	}
+
+	// Unrelated file citation read#9 omits citation_uncredited_reason.
+	readUnrelated := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed [read#9].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
+	obsUnrelated, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: sessID}, nil, "implement_investigate", readUnrelated, false, authReach)
+	testutil.FailErr(t, "observe closeout with read#9", err)
+	unrelatedData := obsUnrelated.facts.Rejection.RejectData[guidance.InvestHandleNotObservedCode]
+	if _, hasReason := unrelatedData["citation_uncredited_reason"]; hasReason {
+		t.Fatalf("unrelated read#9 should omit citation_uncredited_reason: %+v", unrelatedData)
 	}
 }
