@@ -100,11 +100,16 @@ class WorktreeInputResolutionTests(unittest.TestCase):
         needed, _ = required_worktree_inputs(["den:test:rust"], data=live)
         self.assertEqual(needed, ["shell_resources"])
 
-        # Unrelated, repair, and bootstrap scopes require no staged worktree inputs.
+        # Unrelated, repair, self-staging packaging, and bootstrap scopes require no pre-staged inputs.
         for target in ("lint:fast", "docs:links", "comments:check", "build", "decide:test",
-                       "gitengine:fetch", "setup-dev"):
+                       "gitengine:fetch", "setup-dev", "den:bundle", "den:webkit:atspi"):
             needed, _ = required_worktree_inputs([target], data=live)
             self.assertEqual(needed, [], target)
+        needed, _ = required_worktree_inputs(["den:bundle"], ["--pacman-container"], data=live)
+        self.assertEqual(needed, [])
+        # e2e:den:desktop self-stages gitengine via stage-engine.sh --minimal, so it only requires node_modules + shell_resources.
+        needed, _ = required_worktree_inputs(["e2e:den:desktop"], data=live)
+        self.assertEqual(needed, ["node_modules", "shell_resources"])
 
         # Leg-scoped target arguments: only matching legs require the input.
         leg_spec = {"targets": {"test:confine:linux": ["browser"]}}
@@ -287,13 +292,22 @@ class WorktreeInputAdmissionTests(BatchFixture):
             self.assertEqual(self._queue_entries(), [])
             self.assertFalse(self.calls.exists())
 
-    def test_unrelated_scopes_pass_on_empty_worktree(self):
+    def test_unrelated_and_producer_scopes_pass_on_empty_worktree(self):
+        # Producer/bootstrap targets (like den:bundle, which stages gitengine and notices itself)
+        # and unrelated scopes pass admission on a clean checkout, while consumers stay gated.
+        self.catalog["tasks"]["den:bundle"] = ["den:bundle"]
+        self.save_catalog()
+        self.git("add", "scripts/verification-plan.json")
+        self.git("-c", "user.name=Verification fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "Add producer task den:bundle")
         self.queue.resume()
         self.collect(self.start("build"), code=0)
         self.collect(self.start("lint"), code=0)
+        self.collect(self.start("den:bundle"), code=0)
         records = [json.loads(line) for line in self.calls.read_text().splitlines()]
         self.assertTrue(any(r.get("name") == "build" for r in records))
         self.assertTrue(any(r.get("name") == "lint" for r in records))
+        self.assertTrue(any(r.get("name") == "den:bundle" for r in records))
 
     def test_deletion_after_admission_fails_in_snapshot_without_child_execution(self):
         base = _stage_usable_gitengine(self.repo)

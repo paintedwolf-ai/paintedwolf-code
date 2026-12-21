@@ -2422,10 +2422,7 @@
         "den:harness:test": [],
         "den:harness:canary": [],
         "den:webkit:scroll": [],
-        "den:webkit:atspi": [],
-        "den:bundle": [],
         "e2e:den": [],
-        "e2e:den:desktop": [],
         "perf:sidecar": [],
         "perf:soak": [],
         "test:confine:linux": [],
@@ -2493,17 +2490,6 @@
             "vite"
           ]
         },
-        "den:webkit:atspi": {
-          "bins": [
-            "vite"
-          ]
-        },
-        "den:bundle": {
-          "bins": [
-            "tsc",
-            "vite"
-          ]
-        },
         "e2e:den": {
           "bins": [
             "vite",
@@ -2536,9 +2522,7 @@
     "shell_resources": {
       "targets": {
         "den:test:rust": [],
-        "den:bundle": [],
-        "e2e:den:desktop": [],
-        "den:webkit:scroll": []
+        "e2e:den:desktop": []
       }
     }
   }
