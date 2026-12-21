@@ -236,13 +236,18 @@ func (b agentBatchPlanner) commitAgentAcceptance(ctx context.Context, tx *sql.Tx
 func (b agentBatchPlanner) publishAgentAcceptance(ctx context.Context, item *agentAcceptance) *AgentEditResult {
 	s := b.s
 	d := item.document
-	result := &AgentEditResult{Document: s.withParticipants(ctx, d), Saved: !d.Dirty && !d.Diverged, HeldVersionID: d.HeldAgentVersionID}
+	result := &AgentEditResult{
+		Document:          s.withParticipants(ctx, d),
+		Saved:             !d.Dirty && !d.Diverged,
+		HeldVersionID:     d.HeldAgentVersionID,
+		CommittedRevision: d.Revision,
+	}
 	if item.mutation == nil {
 		return result
 	}
 	saved, err := s.finishMutation(ctx, item.project, d, item.mutation)
 	if err == nil {
-		result.Document, result.Saved = saved, true
+		result.Document, result.Saved, result.CommittedRevision = saved, true, saved.Revision
 		return result
 	}
 	current, getErr := s.store.Get(ctx, d.ID)

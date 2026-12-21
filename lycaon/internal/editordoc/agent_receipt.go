@@ -83,9 +83,51 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 	if err := s.replicaProjection(ctx, current, nil); err != nil {
 		return nil, err
 	}
-	result := &AgentEditResult{Document: s.withParticipants(ctx, current), Saved: saved, HeldVersionID: held}
+	origRev, err := s.originalAgentOperationRevision(ctx, d.ID, in.OperationID)
+	if err != nil {
+		return nil, err
+	}
+	result := &AgentEditResult{
+		Document:          s.withParticipants(ctx, current),
+		Saved:             saved,
+		HeldVersionID:     held,
+		Replayed:          true,
+		CommittedRevision: origRev,
+	}
 	if publicationError != "" {
 		result.PublicationError = errors.New(publicationError)
 	}
 	return result, nil
+}
+
+func (s *Service) originalAgentOperationRevision(ctx context.Context, documentID, operationID string) (int64, error) {
+	var rev int64
+	err := s.store.db.QueryRowContext(ctx,
+		`SELECT draft_revision FROM editor_mutations WHERE document_id=? AND id=?`,
+		documentID, operationID).Scan(&rev)
+	if err == nil && rev > 0 {
+		return rev, nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	err = s.store.db.QueryRowContext(ctx,
+		`SELECT revision FROM editor_replica_updates WHERE document_id=? AND operation_id=? ORDER BY revision DESC LIMIT 1`,
+		documentID, operationID).Scan(&rev)
+	if err == nil && rev > 0 {
+		return rev, nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	err = s.store.db.QueryRowContext(ctx,
+		`SELECT revision FROM source_text_contributions WHERE document_id=? AND operation_id=? ORDER BY revision DESC LIMIT 1`,
+		documentID, operationID).Scan(&rev)
+	if err == nil && rev > 0 {
+		return rev, nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	return 0, nil
 }
