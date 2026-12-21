@@ -122,3 +122,25 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 		t.Fatalf("SignalGroup on reaped leader = %v, want ESRCH", err)
 	}
 }
+
+func TestSignalOwnedChildGroupSignalsUnreapedLeader(t *testing.T) {
+	if err := SignalOwnedChildGroup(nil, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("SignalOwnedChildGroup(nil) = %v, want ESRCH", err)
+	}
+	cmd := exec.Command("cat")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("stdin pipe: %v", err)
+	}
+	defer func() { _ = stdin.Close() }()
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	if err := SignalOwnedChildGroup(cmd.Process, syscall.SIGKILL); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("SignalOwnedChildGroup: %v", err)
+	}
+	_ = cmd.Wait()
+}

@@ -342,3 +342,109 @@ finally:
 		t.Fatalf("expected structured unknown_op rejection, got %+v", bad)
 	}
 }
+
+func TestObservationErrorNotTreatedAsExit(t *testing.T) {
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "sidecar.log")
+	sup := newSidecarSupervisor()
+	sup.awaitExit = func(int) error {
+		return errors.New("injected kqueue failure")
+	}
+
+	resp := sup.handle(sidecarRequest{
+		Op:      "start",
+		Argv:    []string{"python3", "-c", "import time; time.sleep(300)"},
+		Cwd:     tmp,
+		LogPath: logPath,
+	})
+	if !resp.OK || resp.ID == 0 {
+		t.Fatalf("expected sidecar start to succeed, got %+v", resp)
+	}
+	sidecarInc, ok := osprocess.IncarnationOf(resp.PID)
+	if !ok {
+		t.Fatalf("sidecar pid %d not alive after start", resp.PID)
+	}
+	t.Cleanup(func() {
+		_ = sup.killAll()
+		_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
+	})
+
+	sc := sup.procs[resp.ID]
+	select {
+	case <-sc.observeFailed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("deadlock guard: observeFailed never closed")
+	}
+
+	// Observation failure must report observe_failed rather than Exited: true,
+	// and must not kill or reap the still-running sidecar.
+	st := sup.handle(sidecarRequest{Op: "status", ID: resp.ID})
+	if st.OK || st.Exited || st.Code != codeObserveFailed {
+		t.Fatalf("expected structured observe_failed without Exited, got %+v", st)
+	}
+	if err := osprocess.Signal(sidecarInc, 0); err != nil {
+		t.Fatalf("sidecar died on observation error: %v", err)
+	}
+
+	testutil.FailErr(t, "killAll after observation error", sup.killAll())
+	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("sidecar survived killAll: %v", err)
+	}
+}
+
+func TestKillGroupAndReapSurfacesSignalFailureWithoutBlocking(t *testing.T) {
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "sidecar.log")
+	sup := newSidecarSupervisor()
+
+	resp := sup.handle(sidecarRequest{
+		Op:      "start",
+		Argv:    []string{"python3", "-c", "import time; time.sleep(300)"},
+		Cwd:     tmp,
+		LogPath: logPath,
+	})
+	if !resp.OK || resp.ID == 0 {
+		t.Fatalf("expected sidecar start to succeed, got %+v", resp)
+	}
+	sidecarInc, ok := osprocess.IncarnationOf(resp.PID)
+	if !ok {
+		t.Fatalf("sidecar pid %d not alive after start", resp.PID)
+	}
+	t.Cleanup(func() {
+		sup.mu.Lock()
+		sup.signalGroup = signalOwnedGroupIgnoreDone
+		sup.mu.Unlock()
+		_ = sup.killAll()
+		_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
+	})
+
+	// Inject a signal failure; killAll must return the error immediately without
+	// blocking on cmd.Wait() for the still-running sidecar.
+	sup.mu.Lock()
+	sup.signalGroup = func(*os.Process, syscall.Signal) error {
+		return syscall.EPERM
+	}
+	sup.mu.Unlock()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- sup.killAll()
+	}()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, syscall.EPERM) {
+			t.Fatalf("expected EPERM from killAll, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deadlock guard: killAll blocked on cmd.Wait() after signal failure")
+	}
+
+	// Restore real signaling and confirm cleanup completes cleanly.
+	sup.mu.Lock()
+	sup.signalGroup = signalOwnedGroupIgnoreDone
+	sup.mu.Unlock()
+	testutil.FailErr(t, "killAll after restoring signalGroup", sup.killAll())
+	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("sidecar survived restored killAll: %v", err)
+	}
+}
