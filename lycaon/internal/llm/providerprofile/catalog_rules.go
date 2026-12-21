@@ -45,10 +45,18 @@ func PublishCatalogRules(
 	cutoffs []modelinfo.CutoffRule,
 	promptCache []PromptCacheRule,
 ) *CatalogRules {
-	rules := NewCatalogRules(namespaces, thinking, cutoffs, promptCache)
+	return PublishCatalogSnapshot(NewCatalogRules(namespaces, thinking, cutoffs, promptCache))
+}
+
+// PublishCatalogSnapshot atomically installs an immutable CatalogRules
+// generation as the active process-wide snapshot.
+func PublishCatalogSnapshot(rules *CatalogRules) *CatalogRules {
+	if rules == nil {
+		rules = &CatalogRules{}
+	}
 	catalogRulesWriteMu.Lock()
 	activeCatalogRules.Store(rules)
-	modelinfo.StoreCatalogSnapshot(rules.model)
+	modelinfo.StoreCatalogSnapshot(rules.modelSnapshot())
 	catalogRulesWriteMu.Unlock()
 	return rules
 }
