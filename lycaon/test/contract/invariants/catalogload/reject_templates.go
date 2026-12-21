@@ -44,7 +44,7 @@ var rejectTemplates = []invariants.Invariant{{
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						switch invariants.TypeName(kv.Key) {
 						case "Code":
-							code, _ = r.PolicyCodeID(f, kv.Value)
+							code, _ = invariants.PolicyCodeID(r, f, kv.Value)
 						case "Data":
 							data = kv.Value
 						}

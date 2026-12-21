@@ -81,7 +81,7 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 	for _, projection := range []struct{ file, binding, domain, group string }{
 		{"tools/native/command/program_child_output.go", "*programRun.childOutputs", "InvocationOutputStream", "process"},
 	} {
-		v, ok := r.Vocabularies().ByName(projection.domain)
+		v, ok := invariants.Vocabularies(r.Corpus).ByName(projection.domain)
 		if !ok {
 			r.Fatalf("missing %s vocabulary", projection.domain)
 		}
@@ -107,15 +107,15 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			r.Report("%s: found %d projections for %s, want one", projection.file, observed, projection.binding)
 		}
 	}
-	providerKinds, ok := r.Vocabularies().ByName("provider-kinds")
+	providerKinds, ok := invariants.Vocabularies(r.Corpus).ByName("provider-kinds")
 	if !ok {
 		r.Fatalf("missing provider-kinds vocabulary")
 	}
-	errors, ok := r.Vocabularies().ByName("ApiErrorCode")
+	errors, ok := invariants.Vocabularies(r.Corpus).ByName("ApiErrorCode")
 	if !ok {
 		r.Fatalf("missing API error vocabulary")
 	}
-	gates, ok := r.Vocabularies().ByName("ApprovalGate")
+	gates, ok := invariants.Vocabularies(r.Corpus).ByName("ApprovalGate")
 	if !ok || !gates.Values["incomplete_facts"] {
 		r.Fatalf("missing gate for incomplete evidence")
 	}

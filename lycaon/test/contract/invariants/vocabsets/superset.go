@@ -137,7 +137,7 @@ func strictSupersetDomains(vocabs *invariants.VocabIndex, s LiteralSet) []*invar
 }
 
 func literalSetsDoNotPadDeclaredVocabularies(r *invariants.Run) {
-	vocabs := r.Vocabularies()
+	vocabs := invariants.Vocabularies(r.Corpus)
 	r.Expect(len(vocabs.All()), "declared vocabularies")
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)

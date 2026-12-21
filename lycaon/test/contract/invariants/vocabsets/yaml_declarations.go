@@ -89,7 +89,7 @@ func promptCacheSelections(r *invariants.Run, doc *yaml.Node) map[string][]strin
 func retiredCodeSuccessors(r *invariants.Run, file string) map[string][]string {
 	rows, err := policycode.ParseRetired(r.Bytes(file))
 	r.Must(err)
-	codes, ok := r.Vocabularies().ByName("policy-codes")
+	codes, ok := invariants.Vocabularies(r.Corpus).ByName("policy-codes")
 	if !ok {
 		r.Fatalf("policy-codes vocabulary is not declared")
 	}

@@ -59,3 +59,19 @@ func (v InvocationOutputStream) IsProcess() bool {
 func InvocationOutputStreamProcessValues() []InvocationOutputStream {
 	return []InvocationOutputStream{InvocationOutputStreamStdout, InvocationOutputStreamStderr}
 }
+
+// IsPublicationFiles reports whether the value is in the publication_files
+// group: The stream carries a scoped file copy published with the program's
+// output.
+func (v InvocationOutputStream) IsPublicationFiles() bool {
+	switch v {
+	case InvocationOutputStreamStdout, InvocationOutputStreamStderr, InvocationOutputStreamEffects:
+		return true
+	}
+	return false
+}
+
+// InvocationOutputStreamPublicationFilesValues returns the publication_files group in vocab order.
+func InvocationOutputStreamPublicationFilesValues() []InvocationOutputStream {
+	return []InvocationOutputStream{InvocationOutputStreamStdout, InvocationOutputStreamStderr, InvocationOutputStreamEffects}
+}

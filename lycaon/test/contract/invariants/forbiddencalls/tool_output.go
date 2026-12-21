@@ -58,7 +58,7 @@ var toolOutput = []invariants.Invariant{{
 					return
 				}
 				arg, ok := call.Args[0].(*ast.Ident)
-				_, literal := r.PolicyCodeID(f, call.Args[1])
+				_, literal := invariants.PolicyCodeID(r, f, call.Args[1])
 				if !ok || !literal || !contentSniffArg.MatchString(arg.Name) {
 					return
 				}

@@ -14,7 +14,7 @@ const (
 // PolicyCodeID resolves expr to the code identifier it names: a string
 // literal, or a generated policycode variable or its String(), by the
 // identifier its generated declaration holds.
-func (r *Run) PolicyCodeID(f *GoFile, expr ast.Expr) (string, bool) {
+func PolicyCodeID(r *Run, f *GoFile, expr ast.Expr) (string, bool) {
 	if id, ok := StringLit(expr); ok {
 		return id, true
 	}
@@ -27,12 +27,12 @@ func (r *Run) PolicyCodeID(f *GoFile, expr ast.Expr) (string, bool) {
 	if !ok || pkg != policyCodePath {
 		return "", false
 	}
-	id, ok := r.policyCodeIDs()[name]
+	id, ok := policyCodeIDs(r)[name]
 	return id, ok
 }
 
 // policyCodeIDs maps each generated policycode variable to its identifier.
-func (r *Run) policyCodeIDs() map[string]string {
+func policyCodeIDs(r *Run) map[string]string {
 	return Part(r.Corpus, "policy-code-ids", func() (map[string]string, error) {
 		return policycodeid.Declared(r.GoFile(policyCodeGenerated).Syntax()), nil
 	})

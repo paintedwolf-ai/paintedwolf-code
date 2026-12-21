@@ -243,7 +243,7 @@ func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
 }
 
 func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
-	vocabs := r.Vocabularies()
+	vocabs := invariants.Vocabularies(r.Corpus)
 	r.Expect(len(vocabs.All()), "declared vocabularies")
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
@@ -284,7 +284,7 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 }
 
 func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
-	vocabs := r.Vocabularies()
+	vocabs := invariants.Vocabularies(r.Corpus)
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
 	checkPythonPolicyCodeValidations(vocabs, sets)

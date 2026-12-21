@@ -17,7 +17,7 @@ func TestLoadProviderKindsCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Shared: %v", err)
 	}
-	vocabs := corpus.Vocabularies()
+	vocabs := Vocabularies(corpus)
 	v, ok := vocabs.ByName("provider-kinds")
 	if !ok {
 		t.Fatal("missing provider-kinds vocabulary")
@@ -71,7 +71,7 @@ func TestLoadPolicyCodesCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Shared: %v", err)
 	}
-	vocabs := corpus.Vocabularies()
+	vocabs := Vocabularies(corpus)
 	v, ok := vocabs.ByName("policy-codes")
 	if !ok {
 		t.Fatal("missing policy-codes vocabulary")

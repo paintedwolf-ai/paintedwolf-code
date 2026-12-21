@@ -57,7 +57,7 @@ type VocabIndex struct {
 }
 
 // Vocabularies returns the indexed declared vocabularies and host catalogs.
-func (c *Corpus) Vocabularies() *VocabIndex {
+func Vocabularies(c *Corpus) *VocabIndex {
 	return Part(c, "declared vocabularies", func() (*VocabIndex, error) {
 		return loadVocabIndex(c)
 	})
