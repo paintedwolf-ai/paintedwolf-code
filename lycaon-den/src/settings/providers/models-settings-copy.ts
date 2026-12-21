@@ -145,7 +145,7 @@ export const MODELS_SETTINGS_COPY = {
     "A provider is ready, but no model is set to answer by default.",
   noDefaultModelCta: "Choose a model",
   modelPolicyIntro:
-    "Choose which models handle coordination, summarization, and delegated workers. Only ready AI providers are listed.",
+    "Choose which models handle coordination, summarization, and delegated workers. Leave a role unset to follow device settings.",
   catalogUnavailable: "Catalog unavailable",
   catalogStale: "Catalog stale",
   /** Connection testing reports the provider error omitted from model listings. */
