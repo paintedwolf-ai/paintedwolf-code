@@ -74,7 +74,7 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		if len(offenders) == 0 {
 			offenders = verdict.UnobservedHandles
 		}
-		verdict.HintData = attachUncreditedCitationFacts(sess.ID, currentUserTurn(sess, history), offenders, reach, roots.HasVisibleRoot(), verdict.HintData)
+		verdict.HintData = attachUncreditedCitationFacts(sess.ID, currentUserTurn(sess, history), offenders, reach, roots.VisibleRootIDs(), verdict.HintData)
 	}
 	guard.PublishCloseoutGrounding(gc, surfaceID, draft, verdict)
 	if closeoutHasCitationIssues(gc) {
@@ -97,9 +97,9 @@ func currentUserTurn(sess *api.Session, history []api.Message) int {
 // attachUncreditedCitationFacts scopes an uncredited record read reason and
 // authorized direct query onto rejection hint data when an unambiguous
 // association exists.
-func attachUncreditedCitationFacts(sessionID string, currentTurn int, offenders []string, reach toolreach.Request, hasVisibleRoot bool, data map[string]any) map[string]any {
-	resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, offenders, func(relation string) bool {
-		return reach.RecordRelation(relation, hasVisibleRoot)
+func attachUncreditedCitationFacts(sessionID string, currentTurn int, offenders []string, reach toolreach.Request, visibleRoots map[string]bool, data map[string]any) map[string]any {
+	resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, offenders, func(relation, rootID string) bool {
+		return reach.RecordRelation(relation, rootID, visibleRoots)
 	})
 	if !ok {
 		return data

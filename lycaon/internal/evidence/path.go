@@ -24,14 +24,17 @@ type CitationRoots struct {
 	ProjectDir string
 }
 
-// HasVisibleRoot reports whether at least one non-outside project root is visible.
-func (r CitationRoots) HasVisibleRoot() bool {
+// VisibleRootIDs returns the set of currently visible non-outside project root IDs.
+func (r CitationRoots) VisibleRootIDs() map[string]bool {
+	out := make(map[string]bool, len(r.Roots))
 	for _, root := range r.Roots {
 		if !root.Outside {
-			return true
+			if id := strings.TrimSpace(root.ID); id != "" {
+				out[id] = true
+			}
 		}
 	}
-	return strings.TrimSpace(r.ProjectDir) != ""
+	return out
 }
 
 // NormalizeLedgerPath is the ByPath key for a path token. Folds \ to /.

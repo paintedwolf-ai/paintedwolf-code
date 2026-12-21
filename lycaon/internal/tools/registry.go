@@ -219,6 +219,7 @@ type UncreditedRecordRead struct {
 	Reason       string
 	RecordID     string
 	DirectQuery  string
+	RootID       string
 }
 
 // RecordSink classifies the immediate stdout destination of a sqlite3 stage.
@@ -263,6 +264,7 @@ type EmittedRecordPin struct {
 	EvidenceKind string
 	RecordID     string
 	DirectQuery  string
+	RootID       string
 	Sink         RecordSink
 	Pipe         any
 }

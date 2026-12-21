@@ -87,16 +87,17 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
 
 	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	authCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string) bool { return true })))
+	authCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string, string) bool { return true })))
 	narrowedCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(
-		basePrograms.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
+		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
 	))
+	visibleRoots := map[string]bool{"root-a": true}
 
 	eval := guidance.VerdictGroundingEval{
 		Code:             guidance.VerdictCitationUngroundedCode,
 		UngroundedSample: []string{"command#1"},
 	}
-	attachVerdictUncredited(authCtx, sessID, 1, true, &eval)
+	attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &eval)
 	if eval.UncreditedReason != "transformed" || eval.UncreditedQuery != directQuery {
 		t.Fatalf("authorized verdict eval = %+v want transformed + directQuery", eval)
 	}
@@ -105,7 +106,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		Code:             guidance.VerdictCitationUngroundedCode,
 		UngroundedSample: []string{"command#1"},
 	}
-	attachVerdictUncredited(narrowedCtx, sessID, 1, true, &narrowed)
+	attachVerdictUncredited(narrowedCtx, sessID, 1, visibleRoots, &narrowed)
 	if narrowed.UncreditedReason != "transformed" || narrowed.UncreditedQuery != "" {
 		t.Fatalf("narrowed verdict eval = %+v want empty query", narrowed)
 	}
@@ -115,7 +116,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 			Code:             guidance.VerdictCitationUngroundedCode,
 			UngroundedSample: []string{h},
 		}
-		attachVerdictUncredited(authCtx, sessID, 1, true, &unrelated)
+		attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &unrelated)
 		if unrelated.UncreditedReason != "" || unrelated.UncreditedQuery != "" {
 			t.Fatalf("unrelated %s verdict eval = %+v want omitted", h, unrelated)
 		}
@@ -125,7 +126,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		Code:             guidance.VerdictCitationUngroundedCode,
 		UngroundedSample: []string{"command#1"},
 	}
-	attachVerdictUncredited(authCtx, sessID, 2, true, &laterTurn)
+	attachVerdictUncredited(authCtx, sessID, 2, visibleRoots, &laterTurn)
 	if laterTurn.UncreditedReason != "" || laterTurn.UncreditedQuery != "" {
 		t.Fatalf("later turn verdict eval = %+v want omitted", laterTurn)
 	}

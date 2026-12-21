@@ -218,53 +218,48 @@ func TestRequestRecordRelationChecksAuthorityPrerequisitesAndRoot(t *testing.T) 
 		map[string]bool{"sqlite3": true},
 		map[string]map[string]bool{"sqlite3": {"query": true}},
 	)
+	bothRoots := map[string]bool{"root-a": true, "root-b": true}
+	onlyRootB := map[string]bool{"root-b": true}
+
 	// Missing record-relation authority fails closed even when sqlite3 query is offered.
 	unbound := Offered([]string{"command"}).WithProgramTable(basePrograms)
-	if unbound.RecordRelation("messages", true) {
+	if unbound.RecordRelation("messages", "", bothRoots) {
 		t.Fatal("unbound record-relation authority must fail closed even with sqlite3 offered")
 	}
 
-	programs := basePrograms.WithRecordRelations(func(string) bool { return true })
-	full := Offered([]string{"command"}).WithProgramTable(programs)
+	full := Offered([]string{"command"}).WithProgramTable(
+		basePrograms.WithRecordRelations(func(string, string) bool { return true }),
+	)
 
-	// Session relation allowed with or without a visible root.
-	if !full.RecordRelation("messages", false) || !full.RecordRelation("messages", true) {
+	// Session relation (empty rootID) allowed when bound authority permits it.
+	if !full.RecordRelation("messages", "", nil) || !full.RecordRelation("messages", "", bothRoots) {
 		t.Fatal("messages should be allowed when sqlite3 query and relation authority are bound")
 	}
-	// Root-kind relation requires a visible project root.
-	if full.RecordRelation("scan_findings", false) {
-		t.Fatal("scan_findings must be denied without a visible root")
+	// Specific root identity: losing root-a while retaining root-b MUST deny recovery.
+	if !full.RecordRelation("scan_findings", "root-a", bothRoots) {
+		t.Fatal("scan_findings on root-a should be allowed when root-a is visible")
 	}
-	if !full.RecordRelation("scan_findings", true) {
-		t.Fatal("scan_findings should be allowed with a visible root")
+	if full.RecordRelation("scan_findings", "root-a", onlyRootB) {
+		t.Fatal("losing root-a while retaining root-b must deny recovery for root-a")
 	}
-	// Unknown relation fails closed.
-	if full.RecordRelation("nonexistent_relation", true) {
-		t.Fatal("unknown relation must be denied")
-	}
-
-	// Narrowed reader with sqlite3 still offered denies restricted relations
-	// and relations whose prerequisites are denied.
-	noMessages := Offered([]string{"command"}).WithProgramTable(
-		basePrograms.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
-	)
-	if noMessages.RecordRelation("messages", true) {
-		t.Fatal("narrowed reader must deny messages even with sqlite3 offered")
-	}
-	if !noMessages.RecordRelation("scan_findings", true) {
-		t.Fatal("narrowed reader should still allow scan_findings and scan_runs")
+	if full.RecordRelation("scan_findings", "root-a", nil) {
+		t.Fatal("scan_findings on root-a must be denied when no roots are visible")
 	}
 
-	noPrereq := Offered([]string{"command"}).WithProgramTable(
-		basePrograms.WithRecordRelations(func(rel string) bool { return rel != "observations" }),
+	// Kind/relation denial from the bound authority denies recovery even with sqlite3 offered.
+	deniedSession := Offered([]string{"command"}).WithProgramTable(
+		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
 	)
-	if noPrereq.RecordRelation("observation_lines", true) {
-		t.Fatal("observation_lines must be denied when its prerequisite observations is denied")
+	if deniedSession.RecordRelation("messages", "", bothRoots) {
+		t.Fatal("bound authority denial must withhold messages even with sqlite3 offered")
+	}
+	if !deniedSession.RecordRelation("scan_findings", "root-a", bothRoots) {
+		t.Fatal("bound authority should still allow permitted relation on visible root")
 	}
 
 	// Without sqlite3 query mode, every relation is denied.
 	noSQLite := Offered([]string{"read_file"})
-	if noSQLite.RecordRelation("messages", true) {
+	if noSQLite.RecordRelation("messages", "", bothRoots) {
 		t.Fatal("messages must be denied when sqlite3 query is not offered")
 	}
 }

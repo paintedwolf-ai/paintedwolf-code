@@ -218,7 +218,7 @@ func decideWorkerSummary(
 	gc.Session.WorkerLeg = true
 	tools.RegisterRecoveryFacts(toolreach.WithRequest(ctx, in.Reach), gc)
 	publishWorkerSummaryFacts(gc, in.AgentType, obs)
-	putWorkerRejectData(gc, in.ChildSessionID, api.UserTurnOrdinal(in.ChildMessages), in.Reach, roots.HasVisibleRoot(), obs, data)
+	putWorkerRejectData(gc, in.ChildSessionID, api.UserTurnOrdinal(in.ChildMessages), in.Reach, roots.VisibleRootIDs(), obs, data)
 	var code string
 	var effect oarcore.Effect
 	var copy map[string]string
@@ -275,7 +275,7 @@ func publishWorkerSummaryFacts(gc *oar.GuardContext, agentType string, obs worke
 	}
 }
 
-func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int, reach toolreach.Request, hasVisibleRoot bool, obs workerSummaryObs, data map[string]any) {
+func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int, reach toolreach.Request, visibleRoots map[string]bool, obs workerSummaryObs, data map[string]any) {
 	if gc == nil {
 		return
 	}
@@ -305,8 +305,8 @@ func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int
 		if handleData == nil {
 			handleData = map[string]any{}
 		}
-		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, obs.UnobservedCitedHandles, func(relation string) bool {
-			return reach.RecordRelation(relation, hasVisibleRoot)
+		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, obs.UnobservedCitedHandles, func(relation, rootID string) bool {
+			return reach.RecordRelation(relation, rootID, visibleRoots)
 		}); ok {
 			handleData["citation_uncredited_reason"] = resolved.Reason
 			if resolved.DirectQuery != "" {

@@ -134,9 +134,9 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
 	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string) bool { return true }))
+	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string, string) bool { return true }))
 	unboundReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms)
-	narrowedPrograms := basePrograms.WithRecordRelations(func(rel string) bool { return rel != "messages" })
+	narrowedPrograms := basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" })
 	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(narrowedPrograms)
 	turn1Sess := &api.Session{ID: sessID, CurrentTurn: 1}
 

@@ -790,9 +790,9 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
 
 	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string) bool { return true }))
+	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string, string) bool { return true }))
 	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
-		basePrograms.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
+		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
 	)
 
 	// Bound command#1 with authorized reach populates reason + direct query.

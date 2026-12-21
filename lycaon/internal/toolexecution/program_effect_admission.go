@@ -161,14 +161,14 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 
 func recordRelationAuthorizer(ctx context.Context, policy any, filter platform.ToolFilter) toolreach.RecordRelations {
 	checker, ok := policy.(interface {
-		RecordRelationAllowed(ctx context.Context, profileID, relation string) (bool, error)
+		RecordRelationReachable(ctx context.Context, profileID, relation, rootID string) (bool, error)
 	})
 	if !ok {
 		return nil
 	}
 	profileID := filter.ProfileID
-	return func(relation string) bool {
-		allowed, err := checker.RecordRelationAllowed(ctx, profileID, relation)
+	return func(relation, rootID string) bool {
+		allowed, err := checker.RecordRelationReachable(ctx, profileID, relation, rootID)
 		return err == nil && allowed
 	}
 }

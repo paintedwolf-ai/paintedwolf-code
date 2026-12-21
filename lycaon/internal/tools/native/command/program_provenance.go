@@ -45,19 +45,9 @@ type programProvenanceState struct {
 	pipeEdges            map[any]pipeStageDisposition
 }
 
-type pipeStageDisposition struct {
-	nextPipe        any
-	projected       map[string]bool
-	projectedAny    bool
-	allOutputMapped bool
-	inBytesRead     int64
-	outWrote        bool
-	redirected      bool
-	topLevel        bool
-}
-
 type opProvenanceTracker struct {
 	mu        sync.Mutex
+	stageKind pipeStageKind
 	exchanges []evidence.ExchangeProvenance
 	readPaths []string
 	// networkURLs are destinations an external process of the op reached;
@@ -230,12 +220,16 @@ func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvena
 	streams.Output, outCounter = countProducerStream(streams.Output)
 	streams.Error, errCounter = countProducerStream(streams.Error)
 	return streams, func() {
-		r.recordPipeStage(inPipe, outPipe, pipeBytesReadOf(inStream), outClass, outCounter)
+		var stageKind pipeStageKind
+		if tracker != nil {
+			stageKind = tracker.stageKind
+		}
+		r.recordPipeStage(inPipe, outPipe, stageKind, pipeBytesReadOf(inStream), outClass, outCounter)
 		r.finishOpTracker(ctx, tracker, outClass, outCounter.bytes.Load() > 0, errClass, errCounter.bytes.Load() > 0)
 	}
 }
 
-func (r *programRun) recordPipeStage(inPipe, outPipe any, inBytesRead int64, outClass outputStreamClass, outCounter *countingStreamWriter) {
+func (r *programRun) recordPipeStage(inPipe, outPipe any, stageKind pipeStageKind, inBytesRead int64, outClass outputStreamClass, outCounter *countingStreamWriter) {
 	if r == nil || inPipe == nil || outCounter == nil {
 		return
 	}
@@ -243,6 +237,7 @@ func (r *programRun) recordPipeStage(inPipe, outPipe any, inBytesRead int64, out
 	outBytes := outCounter.bytes.Load()
 	mappedBytes := outCounter.mappedBytes.Load()
 	edge := pipeStageDisposition{
+		stageKind:       stageKind,
 		nextPipe:        outPipe,
 		projected:       projected,
 		projectedAny:    len(projected) > 0,
