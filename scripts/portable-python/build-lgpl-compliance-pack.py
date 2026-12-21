@@ -284,6 +284,10 @@ def main() -> None:
 
     scripts_out = out_dir / "build-scripts"
     scripts_out.mkdir(parents=True, exist_ok=True)
+    ci_policy_out = scripts_out / "ci_policy"
+    ci_policy_out.mkdir(parents=True, exist_ok=True)
+    for name in ("__init__.py", "download.py"):
+        shutil.copy2(SCRIPT_DIR.parent / "ci_policy" / name, ci_policy_out / name)
     shutil.copytree(SCRIPT_DIR.parent / "license_policy", scripts_out / "license_policy", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("build-image.py", "image_assets.py", "lock.json", "stage-bundled.sh", "LGPL_COMPLIANCE.md"):

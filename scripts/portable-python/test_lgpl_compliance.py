@@ -98,6 +98,10 @@ class LGPLComplianceTests(unittest.TestCase):
             self.assertIn("_PW_FPDF_URL_DISABLED_MSG", diff.read_text())
             self.assertIn(f"{sha(diff)}  patches/fpdf2-image_parsing.patch", (out / "SHA256SUMS").read_text())
             self.assertEqual((out / "build-scripts/bundled-manifest.yaml").read_bytes(), selection.read_bytes())
+            for rel in ("build-scripts/ci_policy/__init__.py", "build-scripts/ci_policy/download.py"):
+                packaged = out / rel
+                self.assertTrue(packaged.is_file(), f"missing {rel} in compliance pack")
+                self.assertIn(f"{sha(packaged)}  {rel}", (out / "SHA256SUMS").read_text())
             self.assertEqual((out / "THIRD_PARTY_NOTICES.txt").read_bytes(), (image / "THIRD_PARTY_NOTICES.txt").read_bytes())
             self.assertIn("Complete corresponding source archives", (out / "THIRD_PARTY_NOTICES.txt").read_text())
 

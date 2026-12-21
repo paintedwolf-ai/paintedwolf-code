@@ -27,9 +27,13 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+SCRIPT_DIR = Path(__file__).resolve().parent
+for _path in (
+    *([] if SCRIPT_DIR.name == "build-scripts" else [str(SCRIPT_DIR.parent)]),
+    str(SCRIPT_DIR),
+):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 from ci_policy.download import download_file
 
@@ -132,7 +136,6 @@ def load_wasi_imports(path: Path) -> dict[str, str]:
 
 
 # The LGPL kit carries the same declaration next to the standalone builder.
-SCRIPT_DIR = Path(__file__).resolve().parent
 POLICY_DIR = (SCRIPT_DIR if SCRIPT_DIR.name == "build-scripts"
               else SCRIPT_DIR.parents[1] / "lycaon/internal/pythonruntime")
 WASI_IMPORTS = load_wasi_imports(POLICY_DIR / "wasi-imports.json")

@@ -78,7 +78,13 @@ def main():
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryFile() as archive:
             with tarfile.open(fileobj=archive, mode="w:gz") as bundle:
-                for name in ("scripts/release_semver.py", "packaging/release-platforms.json", "packaging/linux/support-matrix.json"):
+                for name in (
+                    "scripts/ci_policy/__init__.py",
+                    "scripts/ci_policy/download.py",
+                    "scripts/release_semver.py",
+                    "packaging/release-platforms.json",
+                    "packaging/linux/support-matrix.json",
+                ):
                     bundle.add(root / name, arcname=name)
                 for path in sorted((root / "scripts/linux_release").glob("*.py")):
                     bundle.add(path, arcname="scripts/linux_release/" + path.name)
