@@ -61,21 +61,68 @@ func decodeCompactionSummary(candidate string) (compactionSummary, bool) {
 	return out, true
 }
 
+type rawCompactionSummary struct {
+	Facts     []string `json:"facts"`
+	Completed []string `json:"completed"`
+	Reacquire []string `json:"reacquire"`
+}
+
+type compactionSummaryFieldSpec struct {
+	name          string
+	minItems      int
+	maxItems      int
+	minItemLength int
+	maxItemLength int
+	selectLines   func(*rawCompactionSummary) *[]string
+}
+
+const (
+	compactionSummaryItemMinChars = 1
+	compactionSummaryItemMaxChars = 160
+)
+
+// compactionSummaryFields is the single contract owner driving both
+// compactionSummarySchema and strictDecodeCompactionSummary.
+// Bounds keep small local models from writing paragraph-sized items that
+// exhaust the context before the closing brace. Only facts has a floor.
+var compactionSummaryFields = []compactionSummaryFieldSpec{
+	{
+		name:          "facts",
+		minItems:      1,
+		maxItems:      8,
+		minItemLength: compactionSummaryItemMinChars,
+		maxItemLength: compactionSummaryItemMaxChars,
+		selectLines:   func(r *rawCompactionSummary) *[]string { return &r.Facts },
+	},
+	{
+		name:          "completed",
+		minItems:      0,
+		maxItems:      5,
+		minItemLength: compactionSummaryItemMinChars,
+		maxItemLength: compactionSummaryItemMaxChars,
+		selectLines:   func(r *rawCompactionSummary) *[]string { return &r.Completed },
+	},
+	{
+		name:          "reacquire",
+		minItems:      0,
+		maxItems:      8,
+		minItemLength: compactionSummaryItemMinChars,
+		maxItemLength: compactionSummaryItemMaxChars,
+		selectLines:   func(r *rawCompactionSummary) *[]string { return &r.Reacquire },
+	},
+}
+
 func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(trimmed), &fields); err != nil {
 		return compactionSummary{}, err
 	}
-	for _, key := range []string{"facts", "completed", "reacquire"} {
-		if _, ok := fields[key]; !ok {
-			return compactionSummary{}, fmt.Errorf("missing %s", key)
+	for _, spec := range compactionSummaryFields {
+		if _, ok := fields[spec.name]; !ok {
+			return compactionSummary{}, fmt.Errorf("missing %s", spec.name)
 		}
 	}
-	var raw struct {
-		Facts     []string `json:"facts"`
-		Completed []string `json:"completed"`
-		Reacquire []string `json:"reacquire"`
-	}
+	var raw rawCompactionSummary
 	decoder := json.NewDecoder(strings.NewReader(trimmed))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&raw); err != nil {
@@ -87,27 +134,34 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 		}
 		return compactionSummary{}, err
 	}
-	if raw.Facts == nil || raw.Completed == nil || raw.Reacquire == nil {
-		return compactionSummary{}, fmt.Errorf("list fields must be arrays")
+	for _, spec := range compactionSummaryFields {
+		if *spec.selectLines(&raw) == nil {
+			return compactionSummary{}, fmt.Errorf("list fields must be arrays")
+		}
 	}
-	for _, field := range []struct {
-		name  string
-		lines *[]string
-		limit int
-	}{{"facts", &raw.Facts, 8}, {"completed", &raw.Completed, 5}, {"reacquire", &raw.Reacquire, 8}} {
-		lines := cleanSummaryLines(*field.lines)
-		if len(lines) > field.limit {
-			return compactionSummary{}, fmt.Errorf("%s exceeds %d items", field.name, field.limit)
+	for _, spec := range compactionSummaryFields {
+		linesPtr := spec.selectLines(&raw)
+		// Drop blank bullets before enforcing item counts and lengths.
+		lines := cleanSummaryLines(*linesPtr)
+		if len(lines) < spec.minItems {
+			if spec.minItems == 1 {
+				return compactionSummary{}, fmt.Errorf("%s must contain at least one item", spec.name)
+			}
+			return compactionSummary{}, fmt.Errorf("%s must contain at least %d items", spec.name, spec.minItems)
+		}
+		if len(lines) > spec.maxItems {
+			return compactionSummary{}, fmt.Errorf("%s exceeds %d items", spec.name, spec.maxItems)
 		}
 		for _, line := range lines {
-			if len([]rune(line)) > 160 {
-				return compactionSummary{}, fmt.Errorf("%s item exceeds 160 characters", field.name)
+			runeCount := len([]rune(line))
+			if runeCount < spec.minItemLength {
+				return compactionSummary{}, fmt.Errorf("%s item must be at least %d characters", spec.name, spec.minItemLength)
+			}
+			if runeCount > spec.maxItemLength {
+				return compactionSummary{}, fmt.Errorf("%s item exceeds %d characters", spec.name, spec.maxItemLength)
 			}
 		}
-		*field.lines = lines
-	}
-	if len(raw.Facts) == 0 {
-		return compactionSummary{}, fmt.Errorf("facts must contain at least one item")
+		*linesPtr = lines
 	}
 	return compactionSummary{
 		Facts:     summaryItemsFromStrings(raw.Facts, 0, 0),
@@ -251,20 +305,55 @@ func continuationOccurrence(ctx context.Context, summary compactionSummary, sour
 	}
 }
 
-var (
-	// Bounds keep small local models from writing paragraph-sized items that
-	// exhaust the context before the closing brace. Only facts has a floor.
-	compactionSummarySchema = json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["facts", "completed", "reacquire"],
-  "properties": {
-    "facts": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
-    "completed": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
-    "reacquire": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } }
-  }
-}`)
-)
+type summaryJSONSchema struct {
+	Type                 string                            `json:"type"`
+	AdditionalProperties bool                              `json:"additionalProperties"`
+	Required             []string                          `json:"required"`
+	Properties           map[string]summaryArrayJSONSchema `json:"properties"`
+}
+
+type summaryArrayJSONSchema struct {
+	Type     string                      `json:"type"`
+	MinItems int                         `json:"minItems,omitempty"`
+	MaxItems int                         `json:"maxItems"`
+	Items    summaryItemStringJSONSchema `json:"items"`
+}
+
+type summaryItemStringJSONSchema struct {
+	Type      string `json:"type"`
+	MinLength int    `json:"minLength"`
+	MaxLength int    `json:"maxLength"`
+}
+
+func buildCompactionSummarySchema(specs []compactionSummaryFieldSpec) json.RawMessage {
+	required := make([]string, 0, len(specs))
+	properties := make(map[string]summaryArrayJSONSchema, len(specs))
+	for _, spec := range specs {
+		required = append(required, spec.name)
+		properties[spec.name] = summaryArrayJSONSchema{
+			Type:     "array",
+			MinItems: spec.minItems,
+			MaxItems: spec.maxItems,
+			Items: summaryItemStringJSONSchema{
+				Type:      "string",
+				MinLength: spec.minItemLength,
+				MaxLength: spec.maxItemLength,
+			},
+		}
+	}
+	raw, err := json.Marshal(summaryJSONSchema{
+		Type:                 "object",
+		AdditionalProperties: false,
+		Required:             required,
+		Properties:           properties,
+	})
+	if err != nil {
+		panic(fmt.Sprintf("marshal compaction summary schema: %v", err))
+	}
+	return json.RawMessage(raw)
+}
+
+var compactionSummarySchema = buildCompactionSummarySchema(compactionSummaryFields)
 
 // CompactionSummaryResponseFormat constrains durable continuation synthesis.
 func CompactionSummaryResponseFormat() *modelcall.ResponseFormat {

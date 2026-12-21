@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultEol } from "../components/source/editor/eol.ts";
 import { TAURI_PLATFORMS, modPressed, shortcutPlatform } from "../shortcuts/platform.ts";
 import {
-  detectedPlatform,
   isTauriRuntime,
   tauriDragRegionProps,
   tauriPlatform,
@@ -28,8 +28,8 @@ describe("tauri platform chrome", () => {
     for (const unsupported of ["", "other", ...TAURI_PLATFORMS.map((name) => name + " ")]) {
       vi.stubEnv("TAURI_ENV_PLATFORM", unsupported);
       expect(tauriPlatform()).toBeNull();
-      expect(detectedPlatform()).toBeNull();
       expect(usesCustomWindowChrome()).toBe(false);
+      expect(defaultEol()).toBe("lf");
       expect(modPressed({ metaKey: true, ctrlKey: false })).toBe(true);
       expect(modPressed({ metaKey: false, ctrlKey: true })).toBe(false);
     }
@@ -47,14 +47,34 @@ describe("tauri platform chrome", () => {
     }
   });
 
-  it("falls back to navigator when build-time platform is missing in Tauri", () => {
+  it("returns explicit unknown instead of guessing from navigator when platform is undeclared", () => {
+    vi.stubEnv("TAURI_ENV_PLATFORM", "");
     vi.stubGlobal("window", { __TAURI__: {} });
+    for (const nav of [
+      { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel" },
+      { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux x86_64" },
+      { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", platform: "Win32" },
+    ]) {
+      vi.stubGlobal("navigator", nav);
+      expect(tauriPlatform()).toBeNull();
+      expect(usesCustomWindowChrome()).toBe(false);
+      expect(tauriDragRegionProps()).toEqual({});
+      expect(defaultEol()).toBe("lf");
+    }
+  });
+
+  it("selects editor EOL from the declared platform", () => {
     vi.stubGlobal("navigator", {
       userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)",
       platform: "MacIntel",
     });
-    expect(tauriPlatform()).toBe("macos");
-    expect(usesCustomWindowChrome()).toBe(true);
+    vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
+    expect(tauriPlatform()).toBe("windows");
+    expect(defaultEol()).toBe("crlf");
+
+    vi.stubEnv("TAURI_ENV_PLATFORM", "linux");
+    expect(tauriPlatform()).toBe("linux");
+    expect(defaultEol()).toBe("lf");
   });
 
   it("does not treat the build target alone as the desktop runtime", () => {

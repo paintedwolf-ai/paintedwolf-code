@@ -1,5 +1,5 @@
 import { CHORD_MODIFIER, CHORD_MODIFIERS, TAURI_PLATFORM, TAURI_PLATFORMS, type ChordModifier, type TauriPlatform } from "../../shared/shell-vocabulary.generated.ts";
-import { detectedPlatform } from "../platform/runtime.ts";
+import { tauriPlatform } from "../platform/runtime.ts";
 import {
   ASSISTIVE_RESERVED_KEYS,
   OS_INTERCEPTED_CHORDS,
@@ -19,7 +19,7 @@ export function setShortcutPlatformForTests(
 /** Returns the active shortcut platform. */
 export function shortcutPlatform(): TauriPlatform {
   if (injectedPlatform) return injectedPlatform;
-  const platform = detectedPlatform();
+  const platform = tauriPlatform();
   // A browser without platform metadata uses the Mac shortcut layout.
   return platform === null ? TAURI_PLATFORM.MACOS : platform;
 }

@@ -37,7 +37,7 @@ func ObservePythonOutsidePaths(ctx context.Context, gc *oar.GuardContext, obs *g
 	gc.Invocation.PythonOutsideReadRoute = p.readRoute
 	gc.PutRejectData(toolrejection.PythonPathOutsideFoldersCode, map[string]any{
 		"python_outside_attempts":   p.attempts,
-		"python_outside_read_route": p.readRoute,
+		"python_outside_read_route": string(p.readRoute),
 	})
 	gc.ObservationData["python_outside_paths_display"] = p.pathsDisplay
 	gc.ObservationData["python_outside_withheld"] = p.withheld
@@ -52,7 +52,7 @@ type pythonOutsideFacts struct {
 	pathsDisplay   string
 	withheld       bool
 	foldersDisplay string
-	readRoute      string
+	readRoute      oar.PythonOutsideReadRoute
 }
 
 // projectPythonOutsidePaths converts a tool invocation's aggregated
@@ -71,15 +71,15 @@ func projectPythonOutsidePaths(ctx context.Context, obs *guidance.PythonOutsideP
 	}
 }
 
-func pythonOutsideReadRoute(ctx context.Context) string {
+func pythonOutsideReadRoute(ctx context.Context) oar.PythonOutsideReadRoute {
 	reach := toolreach.FromContext(ctx)
 	if reach.Status(toolreach.ProgramTool) == toolreach.Callable && reach.Program(outsideReadProgram) {
-		return "command"
+		return oar.PythonOutsideReadRouteCommand
 	}
 	if reach.Status(toolreach.ReadTool) == toolreach.Callable {
-		return "read"
+		return oar.PythonOutsideReadRouteRead
 	}
-	return "attach"
+	return oar.PythonOutsideReadRouteAttach
 }
 
 // formatPythonOutsidePathsDisplay quotes the recorded paths within the

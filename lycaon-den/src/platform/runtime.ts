@@ -2,10 +2,7 @@ import { TAURI_PLATFORM, TAURI_PLATFORMS, type TauriPlatform } from "../../share
 
 export type { TauriPlatform };
 
-/**
- * True inside the desktop webview. The build target alone does not count: a
- * browser on the Tauri dev server shares it but has no native window or IPC.
- */
+/** True inside the desktop webview (a browser on the dev server lacks IPC globals). */
 export function isTauriRuntime(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -13,28 +10,11 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-function platformFromNavigator(): TauriPlatform | null {
-  if (typeof navigator === "undefined") return null;
-  const ua = navigator.userAgent.toLowerCase();
-  const plat = navigator.platform.toLowerCase();
-  if (plat.includes("mac") || ua.includes("mac os")) return TAURI_PLATFORM.MACOS;
-  if (plat.includes("linux") || ua.includes("linux")) return TAURI_PLATFORM.LINUX;
-  if (plat.includes("win") || ua.includes("windows")) return TAURI_PLATFORM.WINDOWS;
-  return null;
-}
-
-/** Desktop target platform, or null outside the desktop runtime. */
+/** Declared Tauri target platform, or null when undeclared or unrecognized. */
 export function tauriPlatform(): TauriPlatform | null {
   const platform = import.meta.env.TAURI_ENV_PLATFORM;
   const configured = TAURI_PLATFORMS.find((value) => value === platform);
-  if (configured) return configured;
-  if (isTauriRuntime()) return platformFromNavigator();
-  return null;
-}
-
-/** Platform detected from runtime metadata or browser identity. */
-export function detectedPlatform(): TauriPlatform | null {
-  return tauriPlatform() ?? platformFromNavigator();
+  return configured ?? null;
 }
 
 /** True when the target uses custom window chrome. */
