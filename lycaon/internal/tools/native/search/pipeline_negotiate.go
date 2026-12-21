@@ -195,7 +195,15 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 		sender.Decline("catalog_scope_unavailable")
 		return false, nil
 	}
-	query := buildRgCandidateQuery(r.candidatePlanSpec(dirEntry, catRel))
+	query := buildRgCandidateQuery(rgCandidatePlanSpec{
+		dirDisplay: dirEntry.display,
+		catRel:     catRel,
+		hidden:     r.selection.hidden,
+		follow:     r.follow,
+		globs:      r.selection.globs,
+		typeNames:  r.typeNames,
+		pageSize:   r.inv.owners.indexedPageSize,
+	})
 	it, status, err := r.inv.owners.Catalog.Trees.OpenPathCandidates(
 		r.inv.ctx,
 		r.inv.tc.Identity.ProjectID,
