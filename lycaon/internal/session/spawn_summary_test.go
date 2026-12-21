@@ -36,6 +36,7 @@ func TestAppendWorkerSummaryAndTags(t *testing.T) {
 	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
 	long := strings.Repeat("x", 5000)
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-1", child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        long,
@@ -74,6 +75,7 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	if len(long) <= max {
 		t.Fatalf("len(long)=%d max=%d", len(long), max)
 	}
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-over", child.ID)
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Report: workercompletion.WorkerCompletionReport{Brief: long, LegStatus: "complete"},
 		JobID:  "job-over", ChildSessionID: child.ID, AgentType: "security-reviewer",
@@ -84,20 +86,22 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
-	if len(msgs) != 2 || msgs[1].WorkerSummary == nil || msgs[1].WorkerSummary.Status != "partial" {
-		t.Fatalf("msgs = %+v want task call/result with partial worker_summary", msgs)
+	if len(msgs) != 3 || msgs[1].Role != api.MessageRoleTool || msgs[1].WorkerSummary != nil ||
+		msgs[2].Role != api.MessageRoleUser || msgs[2].Origin != api.MessageOriginHost ||
+		msgs[2].WorkerSummary == nil || msgs[2].WorkerSummary.Status != "partial" {
+		t.Fatalf("msgs = %+v want task call/tool dispatch + host partial worker_summary", msgs)
 	}
-	if !strings.Contains(msgs[1].Content, "<task") {
-		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[1].Content)
+	if !strings.Contains(msgs[2].Content, "<task") {
+		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[2].Content)
 	}
-	if msgs[1].WorkerSummary == nil || !strings.Contains(msgs[1].WorkerSummary.Envelope, "<task") {
-		t.Fatalf("envelope = %v want completion envelope", msgs[1].WorkerSummary)
+	if !strings.Contains(msgs[2].WorkerSummary.Envelope, "<task") {
+		t.Fatalf("envelope = %v want completion envelope", msgs[2].WorkerSummary)
 	}
-	if strings.Contains(msgs[1].WorkerSummary.Envelope, long) {
+	if strings.Contains(msgs[2].WorkerSummary.Envelope, long) {
 		t.Fatalf("envelope still contains the uncapped survey")
 	}
-	if !strings.Contains(msgs[1].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong.String()) {
-		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[1].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong)
+	if !strings.Contains(msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong.String()) {
+		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong)
 	}
 }
 
@@ -111,6 +115,7 @@ func TestAppendWorkerSummaryWithoutReportRaisesReportMissing(t *testing.T) {
 	testutil.FailErr(t, "create session in store", err)
 	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-empty", child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Status: string(api.WorkerSummaryStatusPartial),
 		JobID:  "job-empty", ChildSessionID: child.ID, AgentType: "implementer",
@@ -119,16 +124,15 @@ func TestAppendWorkerSummaryWithoutReportRaisesReportMissing(t *testing.T) {
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
-	if len(msgs) != 2 || msgs[1].WorkerSummary == nil || msgs[1].WorkerSummary.Status != "partial" {
-		t.Fatalf("msgs = %+v want task call/result with partial worker_summary", msgs)
+	if len(msgs) != 3 || msgs[1].Role != api.MessageRoleTool || msgs[1].WorkerSummary != nil ||
+		msgs[2].Role != api.MessageRoleUser || msgs[2].Origin != api.MessageOriginHost ||
+		msgs[2].WorkerSummary == nil || msgs[2].WorkerSummary.Status != "partial" {
+		t.Fatalf("msgs = %+v want task call/tool dispatch + host partial worker_summary", msgs)
 	}
-	if !strings.Contains(msgs[1].Content, "<task") {
-		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[1].Content)
+	if !strings.Contains(msgs[2].Content, "<task") {
+		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[2].Content)
 	}
-	toolEnvelope := ""
-	if msgs[1].WorkerSummary != nil {
-		toolEnvelope = msgs[1].WorkerSummary.Envelope
-	}
+	toolEnvelope := msgs[2].WorkerSummary.Envelope
 	if !strings.Contains(toolEnvelope, `hint_code="WORKER_COMPLETION_REPORT_MISSING"`) &&
 		!strings.Contains(toolEnvelope, "WORKER_COMPLETION_REPORT_MISSING") {
 		t.Fatalf("tool envelope = %q want WORKER_COMPLETION_REPORT_MISSING", toolEnvelope)
@@ -369,6 +373,7 @@ func TestAppendWorkerSummaryParentEnvelopeOmitsHostLedger(t *testing.T) {
 			},
 		},
 	}))
+	testdbseed.InsertWorkerJob(t, sessionStore.DB(), "job-survey", child.ID)
 	_, err = mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		JobID:          "job-survey",
 		ChildSessionID: child.ID,
