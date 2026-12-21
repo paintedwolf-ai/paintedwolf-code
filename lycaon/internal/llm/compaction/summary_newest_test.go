@@ -448,4 +448,57 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	if gen2Record.SummaryThroughOrd != 3 {
 		t.Fatalf("gen2 SummaryThroughOrd = %d, want 3", gen2Record.SummaryThroughOrd)
 	}
+	if gen2Record.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("gen2 Reason = %q, want %q", gen2Record.Reason, messageview.ContinuationReasonSummarized)
+	}
+}
+
+func TestApplySynthesisResultKeepsReferencesOnlyForUnprocessedEarlierGap(t *testing.T) {
+	prior := &messageview.Continuation{
+		Format:            messageview.ContinuationFormat,
+		ThroughOrd:        2,
+		SummaryThroughOrd: 2,
+		Reason:            messageview.ContinuationReasonReferencesOnly,
+		NextSummaryPageID: 2,
+		Sources: []messageview.ContinuationSource{
+			{MessageID: "m1", Ord: 1, Disposition: messageview.ContinuationSourceReference},
+			{MessageID: "m2", Ord: 2, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
+		},
+		Summary: messageview.ContinuationSummary{
+			Facts: []messageview.ContinuationSummaryItem{{Text: "m2 fact", PageID: 1, StartOrd: 2, EndOrd: 2}},
+		},
+	}
+
+	// Pass where m1 was offered and remained unprocessed (not evicted) while m2 stays summarized.
+	stillGapped, err := applySynthesisResult(prior, compactionSummary{
+		NextSummaryPageID: 2,
+		Facts:             prior.Summary.Facts,
+	}, []messageview.ContinuationSource{
+		{MessageID: "m1", Ord: 1, Disposition: messageview.ContinuationSourceReference},
+	}, nil)
+	testutil.FailErr(t, "applySynthesisResult with unprocessed gap", err)
+	if stillGapped.SummaryThroughOrd != 2 {
+		t.Fatalf("SummaryThroughOrd = %d, want 2", stillGapped.SummaryThroughOrd)
+	}
+	if stillGapped.Reason != messageview.ContinuationReasonReferencesOnly {
+		t.Fatalf("Reason = %q, want %q while unprocessed earlier gap remains", stillGapped.Reason, messageview.ContinuationReasonReferencesOnly)
+	}
+
+	// Pass that closes m1 transitions Reason to summarized while keeping SummaryThroughOrd at 2.
+	closed, err := applySynthesisResult(stillGapped, compactionSummary{
+		NextSummaryPageID: 3,
+		Facts: []messageview.ContinuationSummaryItem{
+			{Text: "m1 fact", PageID: 2, StartOrd: 1, EndOrd: 1},
+			{Text: "m2 fact", PageID: 1, StartOrd: 2, EndOrd: 2},
+		},
+	}, []messageview.ContinuationSource{
+		{MessageID: "m1", Ord: 1, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{2}, SummaryComplete: true},
+	}, nil)
+	testutil.FailErr(t, "applySynthesisResult closing gap", err)
+	if closed.SummaryThroughOrd != 2 {
+		t.Fatalf("closed SummaryThroughOrd = %d, want 2", closed.SummaryThroughOrd)
+	}
+	if closed.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("closed Reason = %q, want %q", closed.Reason, messageview.ContinuationReasonSummarized)
+	}
 }

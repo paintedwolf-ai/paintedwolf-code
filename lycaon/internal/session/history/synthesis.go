@@ -30,6 +30,7 @@ type synthesisSource struct {
 	first, last     attemptSource
 	through, from   int64
 	rows            int
+	references      int
 	provider, model string
 }
 
@@ -77,7 +78,8 @@ func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, s
 	source := synthesisSource{
 		rows: len(originals),
 		from: snapshot.Continuation.SummaryThroughOrd, through: snapshot.Continuation.ThroughOrd,
-		provider: info.ProviderID, model: info.Model,
+		references: referenceSourceCount(snapshot.Continuation.Sources),
+		provider:   info.ProviderID, model: info.Model,
 	}
 	if len(originals) > 0 {
 		source.first = attemptSource{ord: originals[0].Ord, id: originals[0].ID}
@@ -177,7 +179,7 @@ func (e continuationEnrichment) publishWithRevision(ctx context.Context, info co
 	if view.Generation != snapshot.Generation {
 		return synthesisStale
 	}
-	if view.Continuation.ThroughOrd != enriched.ThroughOrd || view.Continuation.SummaryThroughOrd >= enriched.SummaryThroughOrd {
+	if view.Continuation.ThroughOrd != enriched.ThroughOrd || !continuationAdvanced(view.Continuation, enriched) {
 		return synthesisNoAdvance
 	}
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
@@ -222,4 +224,36 @@ func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, vi
 	view.Generation++
 	view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(messages))
 	return nil
+}
+
+func referenceSourceCount(sources []messageview.ContinuationSource) int {
+	n := 0
+	for _, src := range sources {
+		if src.Disposition == messageview.ContinuationSourceReference {
+			n++
+		}
+	}
+	return n
+}
+
+func continuationAdvanced(prior, enriched *messageview.Continuation) bool {
+	if prior == nil || enriched == nil {
+		return false
+	}
+	if enriched.SummaryThroughOrd > prior.SummaryThroughOrd {
+		return true
+	}
+	if enriched.SummaryThroughOrd < prior.SummaryThroughOrd {
+		return false
+	}
+	priorDisp := make(map[string]string, len(prior.Sources))
+	for _, src := range prior.Sources {
+		priorDisp[src.MessageID] = src.Disposition
+	}
+	for _, src := range enriched.Sources {
+		if priorDisp[src.MessageID] == messageview.ContinuationSourceReference && src.Disposition != messageview.ContinuationSourceReference {
+			return true
+		}
+	}
+	return false
 }
