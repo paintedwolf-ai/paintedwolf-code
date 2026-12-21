@@ -73,17 +73,7 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		if len(offenders) == 0 {
 			offenders = verdict.UnobservedHandles
 		}
-		if resolved, ok := evidence.ResolveUncreditedCitation(sess.ID, offenders, func(string) bool {
-			return reach.ProgramMode("sqlite3", "query")
-		}); ok {
-			if verdict.HintData == nil {
-				verdict.HintData = map[string]any{}
-			}
-			verdict.HintData["citation_uncredited_reason"] = resolved.Reason
-			if resolved.DirectQuery != "" {
-				verdict.HintData["citation_uncredited_query"] = resolved.DirectQuery
-			}
-		}
+		verdict.HintData = attachUncreditedCitationFacts(sess.ID, offenders, reach, verdict.HintData)
 	}
 	guard.PublishCloseoutGrounding(gc, surfaceID, draft, verdict)
 	if closeoutHasCitationIssues(gc) {
@@ -94,6 +84,26 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		gc.PutRejectData(guidance.CloseoutNoNewEvidenceCode(surfaceID), guidance.OffenderHintData(offenders))
 	}
 	return observation, nil
+}
+
+// attachUncreditedCitationFacts scopes an uncredited record read reason and
+// authorized direct query onto rejection hint data when an unambiguous
+// association exists.
+func attachUncreditedCitationFacts(sessionID string, offenders []string, reach toolreach.Request, data map[string]any) map[string]any {
+	resolved, ok := evidence.ResolveUncreditedCitation(sessionID, offenders, func(string) bool {
+		return reach.ProgramMode("sqlite3", "query")
+	})
+	if !ok {
+		return data
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["citation_uncredited_reason"] = resolved.Reason
+	if resolved.DirectQuery != "" {
+		data["citation_uncredited_query"] = resolved.DirectQuery
+	}
+	return data
 }
 
 // putCitationDefect refuses on its own code, with the repair kick's choices.
