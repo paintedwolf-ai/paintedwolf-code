@@ -45,8 +45,8 @@ type ContextMessageProvenance struct {
 	PromptCacheBreakpoint api.PromptCacheTier
 	// DraftRecoveryTarget names the reused assistant draft this recovery row precedes.
 	DraftRecoveryTarget string
-	// ModelProjected prevents duplicate data markers after an IR round trip.
-	ModelProjected bool
+	// Projection carries host-only prompt-projection metadata across IR round trips.
+	Projection api.MessageProjectionMeta
 }
 
 // ContextMessageCompaction holds compaction state, diet stamps, and visual token estimates.
@@ -89,7 +89,7 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 			DraftRecoveryTarget:   api.DraftRecoveryTarget(m),
 			SourceContext:         m.SourceContext,
 			HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
-			ModelProjected:        m.Projection.ModelProjected,
+			Projection:            m.Projection,
 			ModelReasoning:        m.ModelReasoning,
 		},
 		ContextMessageCompaction: ContextMessageCompaction{
@@ -153,7 +153,7 @@ func ContextMessageToAPI(m ContextMessage) api.Message {
 		SourceContext:         m.SourceContext,
 		HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
 		Diet:                  m.Diet,
-		Projection:            api.MessageProjectionMeta{ModelProjected: m.ModelProjected},
+		Projection:            m.Projection,
 		ModelReasoning:        m.ModelReasoning,
 	}
 	if m.Role == string(api.MessageRoleTool) {

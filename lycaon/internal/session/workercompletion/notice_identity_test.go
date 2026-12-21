@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -103,6 +105,76 @@ func TestCurrentWorkerNoticesUsesTypedNoticeIdentityAndRejectsAbsentIDs(t *testi
 		req := append([]api.Message{{ID: "u-1", Role: api.MessageRoleUser, Content: "Go"}, heldComp}, tail...)
 		if got := CurrentWorkerNotices(req); len(got) != 0 {
 			t.Fatalf("CurrentWorkerNotices = %v, want empty for nonterminal completion record", got)
+		}
+	})
+
+	t.Run("real projection round trip preserves retained kick attribution and excludes removed jobs and compacted content", func(t *testing.T) {
+		termComp2 := termComp
+		termComp2.ID = "comp-term-removed"
+		termComp2.WorkerID = "job-removed"
+		ws2 := *termComp.WorkerSummary
+		ws2.WorkerID = "job-removed"
+		ws2.ChildSessionID = "child-removed"
+		ws2.ResultHandle = "r-removed"
+		termComp2.WorkerSummary = &ws2
+
+		durable := []api.Message{
+			{ID: "u-1", Role: api.MessageRoleUser, Content: "Go"},
+			termComp,
+			makeKick("notice-retained", "job-1"),
+			termComp2,
+			makeKick("notice-removed", "job-removed"),
+		}
+		assembled := append(api.FilterProviderPromptHistory(durable), api.LiveHostSignalTailMessages(durable)...)
+		projected := transcript.ProjectFor(transcript.AudienceCoordinator, assembled)
+
+		// Round-trip through compaction IR + canonical rehydration while dropping job-removed's completion row.
+		ir := compaction.ContextMessagesFromAPI(projected)
+		keptIR := slices.DeleteFunc(ir, func(m compaction.ContextMessage) bool { return m.ID == termComp2.ID })
+		roundTripped := compaction.ContextMessagesToAPI(keptIR, projected)
+
+		var sawRetained bool
+		for _, m := range roundTripped {
+			if m.ID == api.LiveHostSignalTailIDPrefix+"notice-retained" {
+				sawRetained = true
+				if !m.Projection.ModelProjected || m.Projection.NoticeMessageID != "notice-retained" {
+					t.Fatalf("retained kick lost projection metadata: %+v", m.Projection)
+				}
+			}
+		}
+		if !sawRetained {
+			t.Fatal("retained live kick missing after compaction IR round trip")
+		}
+		if got := CurrentWorkerNotices(roundTripped); !slices.Equal(got, []string{"notice-retained"}) {
+			t.Fatalf("CurrentWorkerNotices after IR round trip = %v, want [notice-retained]", got)
+		}
+
+		// Rehydrating a lossy retained kick restores NoticeMessageID while keeping ModelProjected;
+		// rehydrating a compacted or emptied kick clears NoticeMessageID so removed content is never credited.
+		var canonicalKick api.Message
+		for _, m := range projected {
+			if m.ID == api.LiveHostSignalTailIDPrefix+"notice-retained" {
+				canonicalKick = m
+				break
+			}
+		}
+		lossyRetained := canonicalKick
+		lossyRetained.Projection = api.MessageProjectionMeta{ModelProjected: false}
+		rehydrated := api.RehydrateTranscriptProjectionFields(lossyRetained, canonicalKick)
+		if rehydrated.Projection.ModelProjected || rehydrated.Projection.NoticeMessageID != "notice-retained" {
+			t.Fatalf("lossy retained rehydration = %+v, want ModelProjected=false NoticeMessageID=notice-retained", rehydrated.Projection)
+		}
+
+		compactedKick := canonicalKick
+		compactedKick.CompactedChunk = &api.CompactedChunkMeta{Kind: "summary"}
+		if got := api.RehydrateTranscriptProjectionFields(compactedKick, canonicalKick); got.Projection.NoticeMessageID != "" {
+			t.Fatalf("compacted kick retained NoticeMessageID %q", got.Projection.NoticeMessageID)
+		}
+
+		emptiedKick := canonicalKick
+		emptiedKick.Content = "   "
+		if got := api.RehydrateTranscriptProjectionFields(emptiedKick, canonicalKick); got.Projection.NoticeMessageID != "" {
+			t.Fatalf("emptied kick retained NoticeMessageID %q", got.Projection.NoticeMessageID)
 		}
 	})
 }
