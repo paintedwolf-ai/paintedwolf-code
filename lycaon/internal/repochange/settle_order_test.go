@@ -494,7 +494,7 @@ func TestSettleOutcomeDistinguishesHealthyUnorderedFromStreamInterruption(t *tes
 		t.Cleanup(r.CloseAll)
 		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
 		fw.flush = func(context.Context) SettleStatus {
-			fw.errors <- fsnotify.ErrEventOverflow
+			fw.errs <- fsnotify.ErrEventOverflow
 			testutil.WaitFor(t, "stream error processed during flush", func() bool {
 				w.mu.Lock()
 				defer w.mu.Unlock()
@@ -517,7 +517,7 @@ func TestSettleOutcomeDistinguishesHealthyUnorderedFromStreamInterruption(t *tes
 		t.Cleanup(r.CloseAll)
 		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
 		fw.flush = func(context.Context) SettleStatus {
-			fw.errors <- errors.New("stream fault during drain")
+			fw.errs <- errors.New("stream fault during drain")
 			return SettleUnproven
 		}
 		r.byDir[key] = w
