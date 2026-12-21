@@ -27,7 +27,6 @@ def download(url, destination, limit):
         url,
         destination,
         max_bytes=limit,
-        https_only=True,
         socket_timeout=60.0,
         total_timeout=900.0,
     )

@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 
 RETRYABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+DEFAULT_USER_AGENT = "painted-wolf-code/1"
 _CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
 _RETRYABLE_ERRNOS = frozenset(
     code
@@ -144,8 +145,15 @@ def _set_response_timeout(response, timeout: float) -> None:
         sock.settimeout(timeout)
 
 
+def _request_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    merged = dict(headers) if headers else {}
+    if not any(key.lower() == "user-agent" for key in merged):
+        merged["User-Agent"] = DEFAULT_USER_AGENT
+    return merged
+
+
 def _open_response(url: str, *, headers, no_redirect: bool, https_only: bool, timeout: float, opener):
-    target = urllib.request.Request(url, headers=headers) if headers else url
+    target = urllib.request.Request(url, headers=_request_headers(headers))
     if opener is not None:
         return opener.open(target, timeout=timeout)
     if no_redirect or https_only or _has_credential_headers(headers):

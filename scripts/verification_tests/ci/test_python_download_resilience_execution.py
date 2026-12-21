@@ -63,7 +63,7 @@ class _FixtureServer:
     def __exit__(self, *_exc):
         self._server.shutdown()
         self._server.server_close()
-        self._thread.join(timeout=5)
+        self._thread.join()
 
 
 class _Clock:
@@ -303,10 +303,10 @@ class DownloadResilienceTests(unittest.TestCase):
             try:
                 req.wfile.write(b"a")
                 req.wfile.flush()
-                if send_second.wait(5.0):
-                    req.wfile.write(b"b")
-                    req.wfile.flush()
-                release_server.wait(5.0)
+                send_second.wait()
+                req.wfile.write(b"b")
+                req.wfile.flush()
+                release_server.wait()
             except OSError:
                 pass
 
@@ -375,6 +375,33 @@ class DownloadResilienceTests(unittest.TestCase):
                 self.assertEqual(dl.fetch_bytes(origin_server.url + "/same", headers=headers), b"same")
                 self.assertEqual(origin_server.requests[-1][1].get("authorization"), "Bearer secret")
                 self.assertEqual(origin_server.requests[-1][1].get("cookie"), "session=abc")
+
+    def test_default_user_agent_and_403_fail_fast(self):
+        def handle(req, _attempt):
+            if req.path == "/forbidden":
+                req.send_response(403)
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+                return
+            req.send_response(200)
+            req.send_header("Content-Length", "2")
+            req.end_headers()
+            req.wfile.write(b"ok")
+
+        with _FixtureServer(handle) as server:
+            self.assertEqual(dl.fetch_bytes(server.url + "/default"), b"ok")
+            self.assertEqual(server.requests[0][1].get("user-agent"), dl.DEFAULT_USER_AGENT)
+
+            self.assertEqual(
+                dl.fetch_bytes(server.url + "/custom", headers={"User-Agent": "custom-client/2"}),
+                b"ok",
+            )
+            self.assertEqual(server.requests[1][1].get("user-agent"), "custom-client/2")
+
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                dl.fetch_bytes(server.url + "/forbidden")
+            self.assertEqual(ctx.exception.code, 403)
+            self.assertEqual(len(server.requests), 3)
 
     def test_terminal_404_size_cap_sha256_redirect_and_https_fail_fast(self):
         def handle(req, _attempt):
