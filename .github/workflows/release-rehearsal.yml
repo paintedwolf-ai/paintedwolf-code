@@ -18,6 +18,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
+  # Rehearsal uses one runner beside the two platform jobs.
   assembly:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -50,6 +51,8 @@ jobs:
 
   # Production control files, conffiles and maintainer scripts around a tiny payload, in the pinned image.
   packages:
+    needs: assembly
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -78,6 +81,8 @@ jobs:
           retention-days: 14
 
   repositories:
+    needs: packages
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -112,6 +117,8 @@ jobs:
           retention-days: 14
 
   pacman:
+    needs: repositories
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     container:
       image: archlinux:base-devel@sha256:061679925e5d5028f2df9395d441ce6c4b9accf0157ff3486c06b6962e014ef1
@@ -154,6 +161,8 @@ jobs:
 
   # The unsigned bundle needs no Developer ID; its updater archive is signed with a disposable key.
   macos:
+    needs: pacman
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     timeout-minutes: 150
     steps:

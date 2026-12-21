@@ -5,9 +5,15 @@ import hashlib
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
-import urllib.request
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 
 def unpack(archive, destination):
@@ -62,16 +68,14 @@ def ensure_source(pin, cache):
         with tempfile.TemporaryDirectory(prefix=".source-", dir=cache) as temporary:
             temporary = Path(temporary)
             archive = temporary / "source.tar.gz"
-            digest, size = hashlib.sha256(), 0
-            with urllib.request.urlopen(pin["url"], timeout=60) as source, archive.open("xb") as output:
-                for block in iter(lambda: source.read(1 << 20), b""):
-                    size += len(block)
-                    if size > 128 << 20:
-                        raise ValueError("runtime source download exceeds its bound")
-                    digest.update(block)
-                    output.write(block)
-            if digest.hexdigest() != pin["sha256"]:
-                raise ValueError("runtime source digest mismatch")
+            download_file(
+                pin["url"],
+                archive,
+                max_bytes=128 << 20,
+                sha256=pin["sha256"],
+                socket_timeout=60.0,
+                total_timeout=600.0,
+            )
             tree = temporary / "tree"
             tree.mkdir()
             unpack(archive, tree)
