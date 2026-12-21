@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -69,17 +68,7 @@ func (l *toolBatch) publishMidTurnText(
 			if st != nil {
 				reach = st.requestReach()
 			}
-			if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, audit.Offenders, func(string) bool {
-				return reach.ProgramMode("sqlite3", "query")
-			}); ok {
-				if audit.Data == nil {
-					audit.Data = map[string]any{}
-				}
-				audit.Data["citation_uncredited_reason"] = resolved.Reason
-				if resolved.DirectQuery != "" {
-					audit.Data["citation_uncredited_query"] = resolved.DirectQuery
-				}
-			}
+			audit.Data = attachUncreditedCitationFacts(sessionID, audit.Offenders, reach, audit.Data)
 		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
