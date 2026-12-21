@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import type { WorkerHistoryResponse, WorkerTask } from "../../api/types.ts";
+import type { BoardView, WorkerHistoryResponse, WorkerTask } from "../../api/types.ts";
 import {
   BRIEFING_DEBOUNCE_MS,
   resetBriefingLiveForTests,
@@ -58,8 +58,9 @@ describe("WorkerHistorySection", () => {
             sender_role: "coordinator",
             round_ordinal: 2,
             body: "Re-verify token expiry edge cases.",
-            delivered: true,
-            instruction_status: "applied",
+            read: true,
+            read_state: "read",
+            read_at: "2026-11-15T01:04:30Z",
             created_at: "2026-11-15T01:04:00Z",
           },
           {
@@ -68,7 +69,9 @@ describe("WorkerHistorySection", () => {
             round_ordinal: 2,
             body: "Should clock skew allow 30 seconds?",
             needs_reply: true,
-            delivered: false,
+            reply_state: "waiting",
+            read: false,
+            read_state: "unread",
             created_at: "2026-11-15T01:05:00Z",
           },
         ],
@@ -95,9 +98,10 @@ describe("WorkerHistorySection", () => {
             seq: 1,
             sender_role: "coordinator",
             round_ordinal: 1,
-            body: "Queued note before start.",
-            delivered: false,
-            instruction_status: "not_applied",
+            body: "Screened note before start.",
+            read: false,
+            read_state: "blocked",
+            blocked_reason: "screened",
             created_at: "2026-11-15T01:00:00Z",
           },
         ],
@@ -141,8 +145,8 @@ describe("WorkerHistorySection", () => {
     setFocus(null);
 
     expect(view.container.querySelector("input, textarea, form")).toBeNull();
-    expect(screen.getByText("Applied")).toBeTruthy();
-    expect(screen.getByText("Needs reply")).toBeTruthy();
+    expect(screen.getByText("Read")).toBeTruthy();
+    expect(screen.getByText("Waiting for a reply")).toBeTruthy();
     expect(screen.getByText("Unread")).toBeTruthy();
     expect(screen.getByTestId("worker-round-disposition").textContent).toBe("Not accounted for");
     expect(screen.getByTestId("worker-round-reviewed-subject").textContent).toContain(
@@ -164,9 +168,121 @@ describe("WorkerHistorySection", () => {
       .getAllByTestId("worker-history-message")
       .map((el) => Number(el.getAttribute("data-message-seq")));
     expect(seqOrder).toEqual([1, 2, 3]);
-    expect(screen.getByText("Not applied")).toBeTruthy();
+    expect(screen.getByText("Could not be shown")).toBeTruthy();
     expect(screen.getByText("Shelved · superseded by round 2")).toBeTruthy();
     expect(screen.queryByTestId("worker-history-load-more")).toBeNull();
+  });
+
+  it("refetches and invalidates earlier loaded pages when message_history_revision changes", async () => {
+    const getWorkerHistory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "working",
+        before: 2,
+        messages: [
+          {
+            seq: 2,
+            sender_role: "coordinator",
+            round_ordinal: 2,
+            body: "Check retry jitter.",
+            read: false,
+            read_state: "unread",
+            instruction_status: "queued",
+            created_at: "2026-11-15T01:04:00Z",
+          },
+        ],
+        rounds: [],
+      } satisfies WorkerHistoryResponse)
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "working",
+        messages: [
+          {
+            seq: 1,
+            sender_role: "worker",
+            round_ordinal: 1,
+            body: "Earlier question.",
+            needs_reply: true,
+            reply_state: "waiting",
+            read: true,
+            read_state: "read",
+            read_at: "2026-11-15T01:01:00Z",
+            created_at: "2026-11-15T01:00:00Z",
+          },
+        ],
+        rounds: [],
+      } satisfies WorkerHistoryResponse)
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "working",
+        before: 2,
+        messages: [
+          {
+            seq: 2,
+            sender_role: "coordinator",
+            round_ordinal: 2,
+            body: "Check retry jitter.",
+            read: true,
+            read_state: "read",
+            read_at: "2026-11-15T01:05:00Z",
+            created_at: "2026-11-15T01:04:00Z",
+          },
+        ],
+        rounds: [],
+      } satisfies WorkerHistoryResponse);
+
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    const makeBoard = (revision: number): BoardView => ({
+      summary: "",
+      repo: { languages: [], file_count: 0, generated_at: "2026-11-15T01:00:00Z" },
+      cost: null,
+      pack_content_hash: "h",
+      detail_level: "status",
+      board: "",
+      board_chars: 0,
+      truncated: false,
+      generated_at: "2026-11-15T01:00:00Z",
+      now_line: "",
+      workers: [
+        {
+          worker_id: "rec-1",
+          name: "reviewer-alpha",
+          agent_type: "reviewer",
+          state: "working",
+          round: 2,
+          unread_message_count: 0,
+          replies_waiting: 0,
+          message_history_revision: revision,
+        },
+      ],
+    });
+    const [board, setBoard] = createSignal<BoardView | undefined>(makeBoard(1));
+
+    render(() => (
+      <WorkerHistorySection worker={() => activeWorker} board={board} onSelect={vi.fn()} />
+    ));
+
+    await waitFor(() => expect(screen.getByText("Unread")).toBeTruthy());
+
+    // Load an earlier page, so both seq 1 and seq 2 are mounted.
+    fireEvent.click(screen.getByTestId("worker-history-load-more"));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(2));
+    expect(screen.queryByTestId("worker-history-load-more")).toBeNull();
+
+    // Advance only message_history_revision (unread_message_count, round, status unchanged).
+    setBoard(makeBoard(2));
+    await waitFor(() => expect(getWorkerHistory).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.getByText("Read")).toBeTruthy());
+    // Earlier loaded page (seq 1) was invalidated and the Load earlier control returns.
+    expect(screen.getAllByTestId("worker-history-message")).toHaveLength(1);
+    expect(screen.getByTestId("worker-history-load-more")).toBeTruthy();
   });
 
   it("loads an earlier round summary by result_handle only when expanded", async () => {

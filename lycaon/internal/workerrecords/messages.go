@@ -165,6 +165,16 @@ type MessageRead struct {
 	Ref             string     `json:"ref,omitempty"`
 }
 
+// MessageBlock is one recorded block fact for a message that could not be shown
+// whole to its recipient session.
+type MessageBlock struct {
+	WorkerID        string      `json:"worker_id"`
+	Seq             int64       `json:"seq"`
+	ReaderSessionID string      `json:"reader_session_id"`
+	Reason          BlockReason `json:"reason"`
+	At              string      `json:"at"`
+}
+
 // OutstandingPage is a bounded slice of outstanding messages for one recipient.
 type OutstandingPage struct {
 	Messages []Message `json:"messages"`
@@ -578,4 +588,72 @@ func (s *Store) MessageReads(ctx context.Context, actor Actor, workerID, readerS
 		}
 	}
 	return out, nil
+}
+
+// MessageBlocks returns recorded blocks for a worker's messages by
+// readerSessionID, keyed by message sequence number.
+func (s *Store) MessageBlocks(ctx context.Context, actor Actor, workerID, readerSessionID string) (map[int64]MessageBlock, error) {
+	if err := actor.check(); err != nil {
+		return nil, err
+	}
+	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	if err != nil {
+		return nil, err
+	}
+	readerSessionID = strings.TrimSpace(readerSessionID)
+	if readerSessionID == "" {
+		return map[int64]MessageBlock{}, nil
+	}
+	rows, err := s.q.ListWorkerMessageBlocksByReader(ctx, db.ListWorkerMessageBlocksByReaderParams{
+		WorkerID: w.ID, ReaderSessionID: readerSessionID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]MessageBlock, len(rows))
+	for _, r := range rows {
+		out[r.Seq] = MessageBlock{
+			WorkerID:        r.WorkerID,
+			Seq:             r.Seq,
+			ReaderSessionID: r.ReaderSessionID,
+			Reason:          BlockReason(r.Reason),
+			At:              r.At,
+		}
+	}
+	return out, nil
+}
+
+// LatestRoundOpenings returns the latest round whose opening set carried each
+// instruction sequence on workerID.
+func (s *Store) LatestRoundOpenings(ctx context.Context, actor Actor, workerID string) (map[int64]int64, error) {
+	if err := actor.check(); err != nil {
+		return nil, err
+	}
+	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListWorkerLatestRoundOpenings(ctx, w.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]int64, len(rows))
+	for _, r := range rows {
+		out[r.Seq] = r.OpenedRound
+	}
+	return out, nil
+}
+
+// MessageHistoryRevision returns a host-owned revision for workerID's message
+// history that advances on every message arrival, read, block, round opening,
+// and reply-state transition.
+func (s *Store) MessageHistoryRevision(ctx context.Context, actor Actor, workerID string) (int64, error) {
+	if err := actor.check(); err != nil {
+		return 0, err
+	}
+	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	if err != nil {
+		return 0, err
+	}
+	return s.q.GetWorkerMessageHistoryRevision(ctx, w.ID)
 }

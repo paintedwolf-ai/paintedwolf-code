@@ -60,8 +60,9 @@ type boardToolWorker struct {
 	ShelveReason       string                               `json:"shelve_reason,omitempty"`
 	DispositionLabel   string                               `json:"disposition_label,omitempty"`
 	WorkspaceLabel     string                               `json:"workspace_label,omitempty"`
-	UnreadMessageCount int                                  `json:"unread_message_count,omitempty"`
-	RepliesWaiting     int                                  `json:"replies_waiting,omitempty"`
+	UnreadMessageCount     int                                  `json:"unread_message_count,omitempty"`
+	RepliesWaiting         int                                  `json:"replies_waiting,omitempty"`
+	MessageHistoryRevision int64                                `json:"message_history_revision,omitempty"`
 	UpdatedAt          string                               `json:"updated_at,omitempty"`
 	ReadPaths          []string                             `json:"read_paths,omitempty"`
 	ReadOmitted        int                                  `json:"read_omitted,omitempty"`
@@ -143,8 +144,9 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 				ShelveReason:       w.ShelveReason,
 				DispositionLabel:   w.DispositionLabel,
 				WorkspaceLabel:     w.WorkspaceLabel,
-				UnreadMessageCount: w.UnreadMessageCount,
-				RepliesWaiting:     w.RepliesWaiting,
+				UnreadMessageCount:     w.UnreadMessageCount,
+				RepliesWaiting:         w.RepliesWaiting,
+				MessageHistoryRevision: w.MessageHistoryRevision,
 				UpdatedAt:          w.UpdatedAt,
 				ReadPaths:          w.ReadPaths,
 				ReadOmitted:        w.ReadOmitted,

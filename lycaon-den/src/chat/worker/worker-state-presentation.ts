@@ -133,7 +133,7 @@ export function workerDispositionPresentation(
   }
 }
 
-/** Unread worker messages awaiting coordinator turn delivery. */
+/** Unread worker messages not yet read by the coordinator. */
 export function workerUnreadPresentation(
   boardWorker?: BoardWorker,
 ): WorkerUnreadBadge | undefined {
@@ -142,6 +142,18 @@ export function workerUnreadPresentation(
   return {
     count,
     label: count === 1 ? "1 unread message" : `${count} unread messages`,
+  };
+}
+
+/** Open worker reply requests waiting for a coordinator answer. */
+export function workerRepliesWaitingPresentation(
+  boardWorker?: BoardWorker,
+): WorkerUnreadBadge | undefined {
+  const count = boardWorker?.replies_waiting ?? 0;
+  if (count <= 0) return undefined;
+  return {
+    count,
+    label: count === 1 ? "Waiting for a reply" : `${count} waiting for a reply`,
   };
 }
 

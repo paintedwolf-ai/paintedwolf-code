@@ -248,8 +248,8 @@ func TestInstructWorkerStartedQueuedAndNotApplied(t *testing.T) {
 		t.Fatalf("instruct completed preview = %+v", completed.Preview)
 	}
 
-	// Queued and not_applied instructions keep their stated fact permanently.
-	for _, state := range []string{"queued", "not_applied"} {
+	// Queued instructions keep their stated send outcome permanently.
+	for _, state := range []string{"queued"} {
 		t.Run(state, func(t *testing.T) {
 			d := ForResult(ResultInput{
 				Result: api.ToolResult{

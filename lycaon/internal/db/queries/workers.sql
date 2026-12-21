@@ -627,3 +627,28 @@ JOIN worker_messages m ON m.worker_id = r.worker_id AND m.seq = r.seq
 WHERE r.worker_id = sqlc.arg(worker_id)
   AND r.state = 'waiting'
   AND m.recipient_role = 'coordinator';
+
+-- name: ListWorkerMessageBlocksByReader :many
+SELECT worker_id, seq, reader_session_id, reason, at
+FROM worker_message_blocks
+WHERE worker_id = sqlc.arg(worker_id) AND reader_session_id = sqlc.arg(reader_session_id)
+ORDER BY seq;
+
+-- name: ListWorkerLatestRoundOpenings :many
+SELECT seq, CAST(MAX(round) AS INTEGER) AS opened_round
+FROM worker_round_openings
+WHERE worker_id = sqlc.arg(worker_id)
+GROUP BY seq
+ORDER BY seq;
+
+-- name: GetWorkerMessageHistoryRevision :one
+SELECT CAST(
+    (SELECT COUNT(*) FROM worker_messages WHERE worker_id = sqlc.arg(worker_id)) +
+    (SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = sqlc.arg(worker_id)) +
+    (SELECT COUNT(*) FROM worker_message_blocks WHERE worker_id = sqlc.arg(worker_id)) +
+    (SELECT COUNT(*) FROM worker_reply_requests WHERE worker_id = sqlc.arg(worker_id) AND state = 'waiting') +
+    2 * (SELECT COUNT(*) FROM worker_reply_requests WHERE worker_id = sqlc.arg(worker_id) AND state = 'answered') +
+    2 * (SELECT COUNT(*) FROM worker_reply_requests WHERE worker_id = sqlc.arg(worker_id) AND state = 'ended') +
+    (SELECT COUNT(*) FROM worker_round_openings WHERE worker_id = sqlc.arg(worker_id))
+    AS INTEGER
+) AS revision;

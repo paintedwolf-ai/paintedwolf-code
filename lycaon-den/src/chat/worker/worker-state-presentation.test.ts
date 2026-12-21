@@ -3,6 +3,7 @@ import type { BoardWorker, WorkerTask } from "../../api/types.ts";
 import {
   workerDispositionPresentation,
   workerFactActivityLine,
+  workerRepliesWaitingPresentation,
   workerStateBadgeLabel,
   workerUnreadPresentation,
 } from "./worker-state-presentation.ts";
@@ -123,6 +124,16 @@ describe("worker-state-presentation", () => {
     expect(workerUnreadPresentation(boardWorker({ unread_message_count: 3 }))).toEqual({
       count: 3,
       label: "3 unread messages",
+    });
+
+    expect(workerRepliesWaitingPresentation(boardWorker({ replies_waiting: 0 }))).toBeUndefined();
+    expect(workerRepliesWaitingPresentation(boardWorker({ replies_waiting: 1 }))).toEqual({
+      count: 1,
+      label: "Waiting for a reply",
+    });
+    expect(workerRepliesWaitingPresentation(boardWorker({ replies_waiting: 2 }))).toEqual({
+      count: 2,
+      label: "2 waiting for a reply",
     });
   });
 

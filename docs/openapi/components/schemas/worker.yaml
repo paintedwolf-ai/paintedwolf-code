@@ -724,10 +724,21 @@ components:
       - host
     WorkerInstructionStatus:
       type: string
+      description: Delivery queue state of an unread coordinator instruction on a running round.
       enum:
-      - applied
       - queued
-      - not_applied
+    WorkerMessageReadState:
+      type: string
+      description: Whether a message's complete body reached its recipient's model.
+      enum:
+      - read
+      - unread
+      - blocked
+    WorkerMessageBlockReason:
+      type: string
+      description: Why a message could not be shown whole to its recipient.
+      enum:
+      - screened
     WorkerReplyState:
       type: string
       description: Lifecycle state of a message's reply request.
@@ -799,7 +810,8 @@ components:
       - seq
       - sender_role
       - body
-      - delivered
+      - read
+      - read_state
       - created_at
       additionalProperties: false
       properties:
@@ -811,6 +823,10 @@ components:
         round_ordinal:
           type: integer
           minimum: 1
+        opened_round:
+          type: integer
+          minimum: 1
+          description: Latest later round whose opening set carried this instruction.
         body:
           type: string
         artifact_ref:
@@ -829,8 +845,19 @@ components:
         reply_state:
           $ref: worker.yaml#/components/schemas/WorkerReplyState
           description: Reply request state when needs_reply is true.
-        delivered:
+        read:
           type: boolean
+          description: True exactly when read_at is present.
+        read_state:
+          $ref: worker.yaml#/components/schemas/WorkerMessageReadState
+        read_at:
+          x-go-type: "string"
+          type: string
+          format: date-time
+          description: When the recipient's model read the complete body; absent until read.
+        blocked_reason:
+          $ref: worker.yaml#/components/schemas/WorkerMessageBlockReason
+          description: Why the message could not be shown whole when read_state is blocked.
         instruction_status:
           $ref: worker.yaml#/components/schemas/WorkerInstructionStatus
         created_at:

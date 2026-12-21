@@ -28,9 +28,7 @@ const OUTCOMES: Readonly<Record<string, string>> = {
 
 const WORKER_STATES: Readonly<Record<string, string>> = {
   started: "Started",
-  applied: "Applied",
   queued: "Queued",
-  not_applied: "Not applied",
   complete: "Finished",
   partial: "Partly finished",
   failed: "Failed",

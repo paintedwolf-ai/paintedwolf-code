@@ -2,7 +2,9 @@ import type {
   WorkerHistoryMessage,
   WorkerHistoryRound,
   WorkerInstructionStatus,
+  WorkerMessageReadState,
   WorkerMessageSenderRole,
+  WorkerReplyState,
 } from "../../api/types.ts";
 import {
   workerDispositionPresentation,
@@ -33,14 +35,43 @@ export function workerHistorySenderLabel(role: WorkerMessageSenderRole): string 
   }
 }
 
+export type WorkerMessageBadgeTone = "neutral" | "muted" | "warning";
+
+export type WorkerMessageBadge = {
+  label: string;
+  tone: WorkerMessageBadgeTone;
+};
+
 export function workerInstructionStatusLabel(status: WorkerInstructionStatus): string {
   switch (status) {
-    case "applied":
-      return "Applied";
     case "queued":
       return "Queued";
-    case "not_applied":
-      return "Not applied";
+  }
+}
+
+export function workerMessageReadStatePresentation(
+  state: WorkerMessageReadState,
+): WorkerMessageBadge {
+  switch (state) {
+    case "read":
+      return { label: "Read", tone: "muted" };
+    case "unread":
+      return { label: "Unread", tone: "neutral" };
+    case "blocked":
+      return { label: "Could not be shown", tone: "warning" };
+  }
+}
+
+export function workerReplyStatePresentation(
+  state: WorkerReplyState,
+): WorkerMessageBadge {
+  switch (state) {
+    case "waiting":
+      return { label: "Waiting for a reply", tone: "warning" };
+    case "answered":
+      return { label: "Answered", tone: "muted" };
+    case "ended":
+      return { label: "Ended", tone: "muted" };
   }
 }
 

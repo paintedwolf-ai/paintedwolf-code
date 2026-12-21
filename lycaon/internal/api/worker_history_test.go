@@ -22,7 +22,9 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -296,19 +298,19 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		if page.Rounds[1].ResultDisposition != wire.WorkerResultUnaccounted || page.Rounds[1].ResultHandle != res2 {
 			t.Fatalf("round 2 disposition = %+v", page.Rounds[1])
 		}
-		if page.Messages[0].Seq != int(started2.InstructionSeq) || page.Messages[0].InstructionStatus != wire.WorkerInstructionStatusApplied {
+		if page.Messages[0].Seq != int(started2.InstructionSeq) || !page.Messages[0].Read || page.Messages[0].ReadState != wire.WorkerMessageReadStateRead || page.Messages[0].ReadAt == "" || page.Messages[0].InstructionStatus != "" {
 			t.Fatalf("msg 0 = %+v", page.Messages[0])
 		}
-		if page.Messages[1].Seq != int(notApplied.Seq) || page.Messages[1].InstructionStatus != wire.WorkerInstructionStatusNotApplied {
+		if page.Messages[1].Seq != int(notApplied.Seq) || page.Messages[1].Read || page.Messages[1].ReadState != wire.WorkerMessageReadStateUnread || page.Messages[1].ReadAt != "" || page.Messages[1].InstructionStatus != "" {
 			t.Fatalf("msg 1 = %+v", page.Messages[1])
 		}
-		if page.Messages[2].Seq != int(started3.InstructionSeq) || page.Messages[2].InstructionStatus != wire.WorkerInstructionStatusApplied {
+		if page.Messages[2].Seq != int(started3.InstructionSeq) || !page.Messages[2].Read || page.Messages[2].ReadState != wire.WorkerMessageReadStateRead || page.Messages[2].ReadAt == "" || page.Messages[2].InstructionStatus != "" {
 			t.Fatalf("msg 2 = %+v", page.Messages[2])
 		}
-		if page.Messages[3].Seq != int(queued.Seq) || page.Messages[3].InstructionStatus != wire.WorkerInstructionStatusQueued {
+		if page.Messages[3].Seq != int(queued.Seq) || page.Messages[3].Read || page.Messages[3].ReadState != wire.WorkerMessageReadStateUnread || page.Messages[3].ReadAt != "" || page.Messages[3].InstructionStatus != wire.WorkerInstructionStatusQueued {
 			t.Fatalf("msg 3 = %+v", page.Messages[3])
 		}
-		if page.Messages[4].Seq != int(wmsg.Seq) || page.Messages[4].SenderRole != wire.WorkerMessageSenderWorker || page.Messages[4].Delivered {
+		if page.Messages[4].Seq != int(wmsg.Seq) || page.Messages[4].SenderRole != wire.WorkerMessageSenderWorker || page.Messages[4].Read || page.Messages[4].ReadState != wire.WorkerMessageReadStateUnread || page.Messages[4].ReplyState != wire.WorkerReplyStateWaiting {
 			t.Fatalf("msg 4 = %+v", page.Messages[4])
 		}
 	}
@@ -485,4 +487,234 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	if hist.Rounds[1].WorkerSummary == nil || hist.Rounds[1].WorkerSummary.Envelope != "Round 2 host-pair summary." || hist.Rounds[1].WorkerSummary.Status != wire.WorkerSummaryStatusPartial {
 		t.Fatalf("round 2 worker_summary = %+v", hist.Rounds[1].WorkerSummary)
 	}
+}
+
+func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
+	ctx := t.Context()
+	env := newWorkerHistoryTestEnv(t)
+	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
+	child := workerrecords.Actor{SessionID: env.childID, Role: workerrecords.RoleWorker, PrincipalID: env.childID}
+	roster := workerroster.Source{
+		Reader: workerops.Reader{Records: env.records, Jobs: env.queue},
+	}
+
+	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "i13-create"}, workerrecords.WorkerSpec{
+		Name:           "verify",
+		AgentType:      "implementer",
+		ScopeMode:      "write",
+		Charter:        wire.WorkerTaskCharter{Goal: "Check wire parity"},
+		ChildSessionID: env.childID,
+	})
+	testutil.FailErr(t, "create worker", err)
+
+	enqueue := func(jobID string, status wire.WorkerStatus) {
+		t.Helper()
+		_, err := env.queue.Enqueue(ctx, wire.WorkerTask{
+			ID: jobID, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
+			AgentType: "implementer", Status: status, ExecutionTarget: wire.ExecutionTargetLocal,
+			Prompt: "run " + jobID, Brief: "Check wire parity",
+		})
+		testutil.FailErr(t, "enqueue "+jobID, err)
+	}
+	settle := func(jobID string) {
+		t.Helper()
+		now := timelayout.Format(time.Now().UTC())
+		resID := uuid.NewString()
+		_, err := env.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resID, jobID, now)
+		testutil.FailErr(t, "insert result", err)
+		_, err = db.New(env.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+			SettledAt: db.NullString(now), JobID: jobID,
+		})
+		testutil.FailErr(t, "settle "+jobID, err)
+	}
+	boardRow := func() wire.BoardWorker {
+		t.Helper()
+		rows, err := roster.Board(ctx, env.sessionID)
+		testutil.FailErr(t, "board", err)
+		for _, r := range rows {
+			if r.WorkerID == created.WorkerID {
+				return r
+			}
+		}
+		t.Fatalf("worker %s missing from board", created.WorkerID)
+		return wire.BoardWorker{}
+	}
+	assertWireMatchesStore := func(step string) {
+		t.Helper()
+		rec, hist := env.getHistory(t, url.Values{
+			"project_id": {env.projectID},
+			"session_id": {env.sessionID},
+			"worker":     {created.WorkerID},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: history status %d: %s", step, rec.Code, rec.Body.String())
+		}
+		coordReads, err := env.records.MessageReads(ctx, coord, created.WorkerID, env.sessionID)
+		testutil.FailErr(t, step+" coord reads", err)
+		workerReads, err := env.records.MessageReads(ctx, coord, created.WorkerID, env.childID)
+		testutil.FailErr(t, step+" worker reads", err)
+		coordBlocks, err := env.records.MessageBlocks(ctx, coord, created.WorkerID, env.sessionID)
+		testutil.FailErr(t, step+" coord blocks", err)
+		workerBlocks, err := env.records.MessageBlocks(ctx, coord, created.WorkerID, env.childID)
+		testutil.FailErr(t, step+" worker blocks", err)
+		openings, err := env.records.LatestRoundOpenings(ctx, coord, created.WorkerID)
+		testutil.FailErr(t, step+" round openings", err)
+		replyReqs, err := env.records.ReplyRequests(ctx, coord, created.WorkerID)
+		testutil.FailErr(t, step+" reply requests", err)
+		replyBySeq := make(map[int64]workerrecords.ReplyState, len(replyReqs))
+		for _, r := range replyReqs {
+			replyBySeq[r.Seq] = r.State
+		}
+		for _, m := range hist.Messages {
+			seq := int64(m.Seq)
+			if m.Read != (m.ReadAt != "") {
+				t.Fatalf("%s: seq %d read=%v read_at=%q must agree", step, m.Seq, m.Read, m.ReadAt)
+			}
+			reads, blocks := coordReads, coordBlocks
+			if m.SenderRole == wire.WorkerMessageSenderCoordinator {
+				reads, blocks = workerReads, workerBlocks
+			}
+			if r, ok := reads[seq]; ok {
+				if !m.Read || m.ReadState != wire.WorkerMessageReadStateRead || m.ReadAt != r.ReadAt || m.BlockedReason != "" {
+					t.Fatalf("%s: seq %d read mismatch: wire=%+v store=%+v", step, m.Seq, m, r)
+				}
+			} else if b, ok := blocks[seq]; ok {
+				if m.Read || m.ReadState != wire.WorkerMessageReadStateBlocked || m.ReadAt != "" || m.BlockedReason != wire.WorkerMessageBlockReason(b.Reason) {
+					t.Fatalf("%s: seq %d block mismatch: wire=%+v store=%+v", step, m.Seq, m, b)
+				}
+			} else {
+				if m.Read || m.ReadState != wire.WorkerMessageReadStateUnread || m.ReadAt != "" || m.BlockedReason != "" {
+					t.Fatalf("%s: seq %d unread mismatch: wire=%+v", step, m.Seq, m)
+				}
+			}
+			wantOpened := 0
+			if m.SenderRole == wire.WorkerMessageSenderCoordinator {
+				if o := openings[seq]; o > 0 && int(o) != m.RoundOrdinal {
+					wantOpened = int(o)
+				}
+			}
+			if m.OpenedRound != wantOpened {
+				t.Fatalf("%s: seq %d opened_round=%d, want %d", step, m.Seq, m.OpenedRound, wantOpened)
+			}
+			wantReply := wire.WorkerReplyState(replyBySeq[seq])
+			if m.ReplyState != wantReply {
+				t.Fatalf("%s: seq %d reply_state=%q, want %q", step, m.Seq, m.ReplyState, wantReply)
+			}
+		}
+	}
+
+	rev0 := boardRow().MessageHistoryRevision
+	assertWireMatchesStore("initial")
+
+	// 1. Round 1 starts with instruction seq 1.
+	job1 := uuid.NewString()
+	enqueue(job1, wire.WorkerStatusRunning)
+	r1, err := env.records.StartRound(ctx, coord, workerrecords.Op{ID: "i13-r1"}, created.WorkerID, workerrecords.RoundStart{
+		JobID: job1, ExecutionTarget: "local", Instruction: "First instruction",
+	})
+	testutil.FailErr(t, "start round 1", err)
+	rev1 := boardRow().MessageHistoryRevision
+	if rev1 <= rev0 {
+		t.Fatalf("arrival did not advance revision: %d -> %d", rev0, rev1)
+	}
+	assertWireMatchesStore("after start round 1")
+
+	// 2. Worker reads seq 1; repeat read must not advance revision.
+	_, err = env.records.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1")
+	testutil.FailErr(t, "read seq 1", err)
+	rev2 := boardRow().MessageHistoryRevision
+	if rev2 <= rev1 {
+		t.Fatalf("read did not advance revision: %d -> %d", rev1, rev2)
+	}
+	_, err = env.records.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1b")
+	testutil.FailErr(t, "repeat read seq 1", err)
+	if revRepeat := boardRow().MessageHistoryRevision; revRepeat != rev2 {
+		t.Fatalf("repeat read changed revision: %d -> %d", rev2, revRepeat)
+	}
+	assertWireMatchesStore("after read seq 1")
+
+	// 3. Mid-round instruction seq 2 arrives, then is blocked by screening.
+	blockedMsg, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-msg2"}, created.WorkerID, workerrecords.MessageSpec{
+		Body: "Secret-bearing instruction",
+	})
+	testutil.FailErr(t, "append msg 2", err)
+	rev3 := boardRow().MessageHistoryRevision
+	if rev3 <= rev2 {
+		t.Fatalf("arrival msg 2 did not advance revision: %d -> %d", rev2, rev3)
+	}
+	testutil.FailErr(t, "block msg 2", env.records.RecordBlock(ctx, child, created.WorkerID, blockedMsg.Seq, workerrecords.BlockReasonScreened))
+	rev4 := boardRow().MessageHistoryRevision
+	if rev4 <= rev3 {
+		t.Fatalf("block did not advance revision: %d -> %d", rev3, rev4)
+	}
+	assertWireMatchesStore("after block msg 2")
+
+	// 4. Mid-round instruction seq 3 arrives unread, round 1 settles, round 2 opens carrying seq 3.
+	carriedMsg, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-msg3"}, created.WorkerID, workerrecords.MessageSpec{
+		Body: "Carry into next round",
+	})
+	testutil.FailErr(t, "append msg 3", err)
+	settle(job1)
+	job2 := uuid.NewString()
+	enqueue(job2, wire.WorkerStatusRunning)
+	_, err = env.records.StartRound(ctx, coord, workerrecords.Op{ID: "i13-r2"}, created.WorkerID, workerrecords.RoundStart{
+		JobID: job2, ExecutionTarget: "local", Instruction: "Round 2 instruction",
+	})
+	testutil.FailErr(t, "start round 2", err)
+	testutil.FailErr(t, "carry seq 3 into round 2 opening", db.New(env.sqlDB).InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
+		WorkerID: created.WorkerID, Round: 2, Seq: carriedMsg.Seq,
+	}))
+	rev5 := boardRow().MessageHistoryRevision
+	if rev5 <= rev4 {
+		t.Fatalf("round 2 + opening did not advance revision: %d -> %d", rev4, rev5)
+	}
+	assertWireMatchesStore("after carried opening")
+
+	// 5. Worker sends message with needs_reply=true; board reflects unread_message_count=1, replies_waiting=1.
+	wAsk, err := env.records.AppendMessage(ctx, child, workerrecords.Op{ID: "i13-wask"}, created.WorkerID, workerrecords.MessageSpec{
+		Body: "Need answer on API shape", NeedsReply: true,
+	})
+	testutil.FailErr(t, "worker needs_reply", err)
+	rowAsk := boardRow()
+	if rowAsk.UnreadMessageCount != 1 || rowAsk.RepliesWaiting != 1 || rowAsk.MessageHistoryRevision <= rev5 {
+		t.Fatalf("board after worker ask = %+v (prev rev %d)", rowAsk, rev5)
+	}
+	assertWireMatchesStore("after worker ask")
+
+	// 6. Coordinator reads wAsk: unread drops to 0, replies_waiting stays 1, revision advances.
+	_, err = env.records.RecordReads(ctx, coord, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: wAsk.Seq}}, workerrecords.ReadSourceQuery, "q-1")
+	testutil.FailErr(t, "coord read wAsk", err)
+	rowRead := boardRow()
+	if rowRead.UnreadMessageCount != 0 || rowRead.RepliesWaiting != 1 || rowRead.MessageHistoryRevision <= rowAsk.MessageHistoryRevision {
+		t.Fatalf("board after coord read = %+v (prev rev %d)", rowRead, rowAsk.MessageHistoryRevision)
+	}
+	assertWireMatchesStore("after coord read")
+
+	// 7. Coordinator answers wAsk: replies_waiting drops to 0, reply_state becomes answered, revision advances.
+	_, err = env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-answer"}, created.WorkerID, workerrecords.MessageSpec{
+		Body: "Use snake_case", ReplyTo: []int64{wAsk.Seq},
+	})
+	testutil.FailErr(t, "coord answer", err)
+	rowAnswered := boardRow()
+	if rowAnswered.RepliesWaiting != 0 || rowAnswered.MessageHistoryRevision <= rowRead.MessageHistoryRevision {
+		t.Fatalf("board after coord answer = %+v (prev rev %d)", rowAnswered, rowRead.MessageHistoryRevision)
+	}
+	assertWireMatchesStore("after coord answer")
+
+	// 8. Second worker question left unanswered, then worker closed -> reply_state becomes ended and revision advances.
+	_, err = env.records.AppendMessage(ctx, child, workerrecords.Op{ID: "i13-wask2"}, created.WorkerID, workerrecords.MessageSpec{
+		Body: "Another question", NeedsReply: true,
+	})
+	testutil.FailErr(t, "worker second ask", err)
+	revBeforeClose, err := env.records.MessageHistoryRevision(ctx, coord, created.WorkerID)
+	testutil.FailErr(t, "rev before close", err)
+	settle(job2)
+	_, err = env.records.CloseWorker(ctx, coord, workerrecords.Op{ID: "i13-close"}, created.WorkerID, "done")
+	testutil.FailErr(t, "close worker", err)
+	revAfterClose, err := env.records.MessageHistoryRevision(ctx, coord, created.WorkerID)
+	testutil.FailErr(t, "rev after close", err)
+	if revAfterClose <= revBeforeClose {
+		t.Fatalf("closing worker did not advance revision on reply end: %d -> %d", revBeforeClose, revAfterClose)
+	}
+	assertWireMatchesStore("after close")
 }
