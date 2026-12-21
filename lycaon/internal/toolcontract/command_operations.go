@@ -71,23 +71,15 @@ func ProgramResultTool(name string) bool {
 	return name == "command" || name == "verify" || CommandFormTool(name)
 }
 
-// preReleaseCommandFormTools records unshipped pre-release tools that ran as
-// tool-and-command-form on development branches prior to retirement (neither
-// dispositions.json nor CommandProgramReceipt existed at v1.0.2). Persisted
-// development-branch sessions retain exact-bound receipt restoration for these
-// tools without broadening trust to RetiredToCommand routine tools (such as
-// read, find, edit, replace_lines, or jq_edit).
-var preReleaseCommandFormTools = map[string]bool{
-	"code_rewrite": true,
-	"summarize":    true,
-	"survey_repo":  true,
-}
-
-// HistoricalCommandFormTool reports whether name is one of the retired
-// pre-release command-form tools whose persisted development sessions may carry
-// bound CommandProgram receipts.
+// HistoricalCommandFormTool reports whether name is a retired tool whose
+// authoritative retirement record in schemas/agent-public-retirements.json
+// preserves a prior tool-and-command-form disposition (distinct from shipped
+// v1.0.2 releases, and distinct from routine RetiredToCommand tools that never
+// ran as command-form programs).
 func HistoricalCommandFormTool(name string) bool {
-	return preReleaseCommandFormTools[name] && RetiredToCommand(name) && !CommandFormTool(name) && !IsCommandOperation(name)
+	r, ok := Retired(name)
+	return ok && r.PriorDisposition == DispositionToolAndCommandForm &&
+		RetiredToCommand(name) && !CommandFormTool(name) && !IsCommandOperation(name)
 }
 
 // ProgramResultProvenanceTool reports whether persisted or live tool results

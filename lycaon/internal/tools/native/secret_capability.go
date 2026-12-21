@@ -71,22 +71,20 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 	return string(encoded), err
 }
 
-// SecretUsageForTurn renders the secret usage hint strictly from the tools
-// offered in tctx's turn reach, never naming unoffered tools or surfaces.
-func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
-	reach := tools.TurnReach(tctx)
+type secretTurnChannels struct {
+	commandTools    []string
+	hasTerminalOpen bool
+	hasTerminalSend bool
+	hasArgumentTool bool
+}
+
+func resolveSecretTurnChannels(reach toolreach.Request) secretTurnChannels {
+	var ch secretTurnChannels
 	if !reach.Known() {
-		if variable != "" {
-			return fmt.Sprintf("Use \"$%s\" in a supported shell-program secret sink or pass the reference token in a supported tool field; the host resolves it only after policy and approval checks.", variable)
-		}
-		return "Use the reference token in a supported outbound tool field; the host resolves it only after policy and approval checks."
+		return ch
 	}
 	offered := reach.OfferedNames()
 	slices.Sort(offered)
-	var varTools []string
-	hasTerminalOpen := false
-	hasTerminalSend := false
-	hasArgTool := false
 	for _, name := range offered {
 		if reach.Status(name) != toolreach.Callable {
 			continue
@@ -97,32 +95,46 @@ func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 		}
 		switch c.SecretReferenceSurface {
 		case toolcontract.SecretSurfaceCommand:
-			varTools = append(varTools, name)
+			ch.commandTools = append(ch.commandTools, name)
 		case toolcontract.SecretSurfaceTerminal:
 			switch name {
 			case "terminal_open":
-				hasTerminalOpen = true
+				ch.hasTerminalOpen = true
 			case "terminal_send":
-				hasTerminalSend = true
+				ch.hasTerminalSend = true
 			}
 		case toolcontract.SecretSurfaceFile, toolcontract.SecretSurfaceHTTPRequest, toolcontract.SecretSurfaceMCP:
-			hasArgTool = true
+			ch.hasArgumentTool = true
 		}
 	}
-	var parts []string
-	if variable != "" && len(varTools) > 0 {
-		parts = append(parts, fmt.Sprintf("In %s (no env field), expand \"$%s\" in a supported secret sink.", strings.Join(varTools, " and "), variable))
+	return ch
+}
+
+// SecretUsageForTurn renders the secret usage hint strictly from the tools
+// offered in tctx's turn reach, never naming unoffered tools or surfaces.
+func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
+	reach := tools.TurnReach(tctx)
+	if !reach.Known() {
+		if variable != "" {
+			return fmt.Sprintf("Use \"$%s\" in a supported shell-program secret sink or pass the reference token in a supported tool field; the host resolves it only after policy and approval checks.", variable)
+		}
+		return "Use the reference token in a supported outbound tool field; the host resolves it only after policy and approval checks."
 	}
-	if hasTerminalOpen {
+	ch := resolveSecretTurnChannels(reach)
+	var parts []string
+	if variable != "" && len(ch.commandTools) > 0 {
+		parts = append(parts, fmt.Sprintf("In %s (no env field), expand \"$%s\" in a supported secret sink.", strings.Join(ch.commandTools, " and "), variable))
+	}
+	if ch.hasTerminalOpen {
 		envKey := variable
 		if envKey == "" {
 			envKey = "ADMIN_PASSWORD"
 		}
 		parts = append(parts, fmt.Sprintf("In terminal_open, pass the reference token in env (e.g. env: {%q: \"<reference>\"}) with argv command, not \"$%s\".", envKey, envKey))
-	} else if hasTerminalSend {
+	} else if ch.hasTerminalSend {
 		parts = append(parts, "In terminal_send, pass the reference token.")
 	}
-	if hasArgTool {
+	if ch.hasArgumentTool {
 		parts = append(parts, "In argument tools, pass the reference token.")
 	} else if len(parts) == 0 {
 		parts = append(parts, "Pass the reference token to a supported tool field.")

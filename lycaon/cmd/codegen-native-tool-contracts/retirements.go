@@ -10,10 +10,11 @@ import (
 )
 
 // toolRetirement is one tools entry of the retirement catalog: a successor
-// name list or a content contract.
+// name list or a content contract, plus any preserved prior command-form disposition.
 type toolRetirement struct {
-	Successors      []string
-	ContentContract string
+	Successors       []string
+	ContentContract  string
+	PriorDisposition string
 }
 
 func (r *toolRetirement) UnmarshalJSON(raw []byte) error {
@@ -40,7 +41,8 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 		return nil, fmt.Errorf("read retirements: %w", err)
 	}
 	var doc struct {
-		Vocabularies struct {
+		PriorToolDispositions map[string]string `json:"prior_tool_dispositions"`
+		Vocabularies          struct {
 			Tools map[string]toolRetirement `json:"tools"`
 		} `json:"vocabularies"`
 	}
@@ -51,6 +53,17 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 		if len(retirement.Successors) == 0 && retirement.ContentContract == "" {
 			return nil, fmt.Errorf("retired tool %s records no successor", name)
 		}
+	}
+	for name, disp := range doc.PriorToolDispositions {
+		entry, ok := doc.Vocabularies.Tools[name]
+		if !ok {
+			return nil, fmt.Errorf("prior_tool_dispositions names non-retired tool %q", name)
+		}
+		if disp != "tool-and-command-form" {
+			return nil, fmt.Errorf("prior_tool_dispositions[%q] has unsupported disposition %q", name, disp)
+		}
+		entry.PriorDisposition = disp
+		doc.Vocabularies.Tools[name] = entry
 	}
 	return doc.Vocabularies.Tools, nil
 }
@@ -80,6 +93,10 @@ func renderRetirements(b *bytes.Buffer, retirements map[string]toolRetirement) {
 				b.WriteString(strconv.Quote(successor))
 			}
 			b.WriteString("}")
+		}
+		if retirement.PriorDisposition != "" {
+			b.WriteString(", PriorDisposition: ")
+			b.WriteString(strconv.Quote(retirement.PriorDisposition))
 		}
 		b.WriteString("},\n")
 	}

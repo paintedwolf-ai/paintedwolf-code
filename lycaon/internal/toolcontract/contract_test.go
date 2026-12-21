@@ -1,8 +1,12 @@
 package toolcontract_test
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -153,21 +157,39 @@ func TestExternalContractIsHostDeclared(t *testing.T) {
 }
 
 func TestHistoricalCommandFormToolBoundary(t *testing.T) {
-	// Pre-release development-branch command-form tools retain bound receipt
-	// compatibility, while routine RetiredToCommand tools never gain trust.
-	for _, name := range []string{"code_rewrite", "summarize", "survey_repo"} {
-		if !toolcontract.HistoricalCommandFormTool(name) || !toolcontract.ProgramResultProvenanceTool(name) {
-			t.Fatalf("%q: expected HistoricalCommandFormTool and ProgramResultProvenanceTool to be true", name)
+	// Derive the expected prior command-form set directly from the authoritative
+	// schemas/agent-public-retirements.json catalog (zero repeated lists).
+	repoRoot := filepath.Dir(configlayout.FindModuleRoot())
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "schemas", "agent-public-retirements.json"))
+	if err != nil {
+		t.Fatalf("read retirements schema: %v", err)
+	}
+	var doc struct {
+		PriorToolDispositions map[string]string `json:"prior_tool_dispositions"`
+		Vocabularies          struct {
+			Tools map[string]json.RawMessage `json:"tools"`
+		} `json:"vocabularies"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode retirements schema: %v", err)
+	}
+	if len(doc.PriorToolDispositions) == 0 {
+		t.Fatal("schemas/agent-public-retirements.json declares no prior_tool_dispositions")
+	}
+
+	for name := range doc.Vocabularies.Tools {
+		want := doc.PriorToolDispositions[name] == toolcontract.DispositionToolAndCommandForm
+		if got := toolcontract.HistoricalCommandFormTool(name); got != want {
+			t.Errorf("HistoricalCommandFormTool(%q) = %v, want %v", name, got, want)
 		}
-		if toolcontract.CommandFormTool(name) || toolcontract.IsCommandOperation(name) {
-			t.Fatalf("%q: retired pre-release tool must not be active CommandFormTool or IsCommandOperation", name)
+		if got := toolcontract.ProgramResultProvenanceTool(name); got != want {
+			t.Errorf("ProgramResultProvenanceTool(%q) = %v, want %v", name, got, want)
+		}
+		if want && (toolcontract.CommandFormTool(name) || toolcontract.IsCommandOperation(name)) {
+			t.Errorf("%q: retired prior command-form tool must not be active CommandFormTool or IsCommandOperation", name)
 		}
 	}
-	for _, nonCommandBacked := range []string{"read", "find", "write", "edit", "replace_lines", "jq_edit", "grep", "list_dir"} {
-		if toolcontract.HistoricalCommandFormTool(nonCommandBacked) || toolcontract.ProgramResultProvenanceTool(nonCommandBacked) {
-			t.Fatalf("%q: non-command-backed retired tool must not satisfy HistoricalCommandFormTool or ProgramResultProvenanceTool", nonCommandBacked)
-		}
-	}
+
 	for _, active := range []string{"command", "verify"} {
 		if !toolcontract.ProgramResultTool(active) || !toolcontract.ProgramResultProvenanceTool(active) {
 			t.Fatalf("%q: expected ProgramResultTool and ProgramResultProvenanceTool to be true", active)

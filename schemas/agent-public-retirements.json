@@ -1,5 +1,10 @@
 {
   "format_version": 2,
+  "prior_tool_dispositions": {
+    "code_rewrite": "tool-and-command-form",
+    "summarize": "tool-and-command-form",
+    "survey_repo": "tool-and-command-form"
+  },
   "content_contracts": {
     "paintedwolf.markdown_note": {
       "version": 1,

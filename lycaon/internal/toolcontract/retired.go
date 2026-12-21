@@ -13,8 +13,9 @@ const MarkdownNoteContract = "paintedwolf.markdown_note"
 // Retirement is the successor schemas/agent-public-retirements.json records for
 // a retired tool: tool names, or a content contract when no call replaces it.
 type Retirement struct {
-	Successors      []string
-	ContentContract string
+	Successors       []string
+	ContentContract  string
+	PriorDisposition string
 }
 
 // Retired reports the recorded successor of a retired tool name.

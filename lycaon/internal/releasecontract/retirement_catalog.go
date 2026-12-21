@@ -27,9 +27,10 @@ var vocabularyKinds = map[int][]string{
 var contentContractID = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 
 type vocabularyRetirements struct {
-	FormatVersion    int                                        `json:"format_version"`
-	ContentContracts map[string]contentContract                 `json:"content_contracts"`
-	Vocabularies     map[string]map[string]retirementSuccessors `json:"vocabularies"`
+	FormatVersion         int                                        `json:"format_version"`
+	PriorToolDispositions map[string]string                          `json:"prior_tool_dispositions,omitempty"`
+	ContentContracts      map[string]contentContract                 `json:"content_contracts"`
+	Vocabularies          map[string]map[string]retirementSuccessors `json:"vocabularies"`
 }
 
 type contentContract struct {
@@ -97,6 +98,14 @@ func parseRetirements(raw []byte) (vocabularyRetirements, error) {
 			if err := resolveContract(kind, name, successors.Contract, retired.ContentContracts); err != nil {
 				return retired, err
 			}
+		}
+	}
+	for name, disp := range retired.PriorToolDispositions {
+		if _, ok := retired.Vocabularies["tools"][name]; !ok {
+			return retired, fmt.Errorf("prior_tool_dispositions names non-retired tool %q", name)
+		}
+		if disp != "tool-and-command-form" {
+			return retired, fmt.Errorf("prior_tool_dispositions[%q] has unsupported disposition %q", name, disp)
 		}
 	}
 	return retired, nil

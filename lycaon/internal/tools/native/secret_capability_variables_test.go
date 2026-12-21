@@ -22,42 +22,34 @@ import (
 func TestSecretUsageForTurnMatrix(t *testing.T) {
 	t.Parallel()
 
-	empty := tools.ToolContext{}
-	if got := native.SecretUsageForTurn(empty, "DB_PASS"); !strings.Contains(got, "Pass the reference token") {
-		t.Fatalf("empty reach with var = %q", got)
-	}
-	if got := native.SecretUsageForTurn(empty, ""); !strings.Contains(got, "Pass the reference token") {
-		t.Fatalf("empty reach without var = %q", got)
-	}
-
+	// Structured channel selection is verified in secret_capability_channels_test.go.
+	// Here verify end-to-end SecretUsageForTurn returns non-empty guidance bound to
+	// actual offered tool/variable identities without naming unoffered tools.
 	var full tools.ToolContext
 	full.Turn.TurnOfferedToolNames = []string{"command", "verify", "terminal_open", "write"}
 	gotFull := native.SecretUsageForTurn(full, "API_KEY")
-	for _, want := range []string{`command and verify`, `"$API_KEY"`, `terminal_open`, `"API_KEY": "<reference>"`, `argument tools`} {
-		if !strings.Contains(gotFull, want) {
-			t.Fatalf("full reach missing %q in %q", want, gotFull)
+	for _, token := range []string{"command", "verify", "$API_KEY", "terminal_open", `"API_KEY": "<reference>"`} {
+		if !strings.Contains(gotFull, token) {
+			t.Fatalf("full reach missing offered identifier %q in %q", token, gotFull)
 		}
 	}
-	var retiredOnly tools.ToolContext
-	retiredOnly.Turn.TurnOfferedToolNames = []string{"edit", "replace_lines", "jq_edit"}
-	if got := native.SecretUsageForTurn(retiredOnly, "API_KEY"); strings.Contains(got, "argument tools") {
-		t.Fatalf("retired tools without live contracts must not advertise argument tools: %q", got)
-	}
 	gotFullNoVar := native.SecretUsageForTurn(full, "")
-	if !strings.Contains(gotFullNoVar, `"ADMIN_PASSWORD": "<reference>"`) {
-		t.Fatalf("full reach without var = %q", gotFullNoVar)
+	if strings.TrimSpace(gotFullNoVar) == "" || !strings.Contains(gotFullNoVar, "terminal_open") || strings.Contains(gotFullNoVar, "$API_KEY") {
+		t.Fatalf("full reach without variable unexpected: %q", gotFullNoVar)
 	}
 
 	var termSend tools.ToolContext
 	termSend.Turn.TurnOfferedToolNames = []string{"terminal_send"}
-	if got := native.SecretUsageForTurn(termSend, "API_KEY"); !strings.Contains(got, "In terminal_send") {
-		t.Fatalf("terminal_send reach = %q", got)
+	gotTermSend := native.SecretUsageForTurn(termSend, "API_KEY")
+	if !strings.Contains(gotTermSend, "terminal_send") || strings.Contains(gotTermSend, "terminal_open") || strings.Contains(gotTermSend, "$API_KEY") {
+		t.Fatalf("terminal_send reach leaked unoffered tool or var: %q", gotTermSend)
 	}
 
 	var other tools.ToolContext
 	other.Turn.TurnOfferedToolNames = []string{"secret_list"}
-	if got := native.SecretUsageForTurn(other, "API_KEY"); !strings.Contains(got, "Pass the reference token") {
-		t.Fatalf("fallback reach = %q", got)
+	gotOther := native.SecretUsageForTurn(other, "API_KEY")
+	if strings.TrimSpace(gotOther) == "" || strings.Contains(gotOther, "terminal_open") || strings.Contains(gotOther, "terminal_send") || strings.Contains(gotOther, "$API_KEY") {
+		t.Fatalf("non-secret-sink reach leaked unoffered channels: %q", gotOther)
 	}
 }
 
