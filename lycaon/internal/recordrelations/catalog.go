@@ -154,11 +154,11 @@ type Entry struct {
 	Owner               string              `yaml:"owner"`
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
 	Evidence            Evidence            `yaml:"evidence"`
-	Untrusted    []string     `yaml:"untrusted"`
-	Persistable  *bool        `yaml:"persistable"`
-	Completeness Completeness `yaml:"completeness"`
-	Requires     []Require    `yaml:"requires,omitempty"`
-	Fields       []Field      `yaml:"fields,omitempty"`
+	Untrusted           []string            `yaml:"untrusted"`
+	Persistable         *bool               `yaml:"persistable"`
+	Completeness        Completeness        `yaml:"completeness"`
+	Requires            []Require           `yaml:"requires,omitempty"`
+	Fields              []Field             `yaml:"fields,omitempty"`
 	// ResultUntypedUntil marks a relation whose reader builds its result from
 	// maps, so no field can be accounted until that card types it.
 	ResultUntypedUntil Card `yaml:"result_untyped_until,omitempty"`
