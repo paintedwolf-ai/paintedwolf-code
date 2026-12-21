@@ -572,16 +572,16 @@ func getWatchRunByID(ctx context.Context, s *Store, runID string) (WatchRun, err
 
 func scanWatchRun(row scanner) (WatchRun, error) {
 	var r WatchRun
-	var status, schedStr, detailStr, createdStr, startedStr, endedStr, reserved string
+	var status, watchState, schedStr, detailStr, createdStr, startedStr, endedStr, reserved string
 	var allowInt int
 	if err := row.Scan(
 		&r.RunID, &r.WatchID, &r.ProjectID, &r.RunKey, &status, &schedStr, &r.SessionID,
 		&r.MissedCount, &detailStr, &r.GateSnapshot, &r.PromptSnapshot,
-		&r.SpendLimitUSD, &allowInt, &createdStr, &startedStr, &endedStr, &r.Sequence, &r.WatchName, &r.WatchState, &reserved,
+		&r.SpendLimitUSD, &allowInt, &createdStr, &startedStr, &endedStr, &r.Sequence, &r.WatchName, &watchState, &reserved,
 	); err != nil {
 		return WatchRun{}, err
 	}
-	r.Status, r.AllowUnpriced, r.ConditionDetail = WatchRunStatus(status), allowInt == 1, json.RawMessage(detailStr)
+	r.Status, r.WatchState, r.AllowUnpriced, r.ConditionDetail = WatchRunStatus(status), api.WatchRunWatchState(watchState), allowInt == 1, json.RawMessage(detailStr)
 	var err error
 	if r.ScheduledFor, err = time.Parse(time.RFC3339Nano, schedStr); err != nil {
 		return WatchRun{}, err

@@ -1,0 +1,8 @@
+# VerificationSourceMatch — whether a verification observation matches the current source revision and root.
+name: VerificationSourceMatch
+go_const_prefix: VerificationSourceMatch
+description: Whether a recorded verification observation matches the session's current source revision and root.
+values:
+  - id: current
+  - id: different_source
+  - id: unknown

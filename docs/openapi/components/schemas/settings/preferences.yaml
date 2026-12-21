@@ -181,14 +181,7 @@ components:
       additionalProperties: false
       properties:
         code:
-          type: string
-          enum: [project_unreadable, project_fields_forbidden]
-          description: >
-            Why the project's file was not applied. project_unreadable means the
-            file could not be read or holds a key or value the host does not
-            accept, so none of it applied. project_fields_forbidden means it sets
-            keys a project cannot hold; those were ignored and the rest applied.
-            Clients branch on this rather than on detail.
+          $ref: '../project-settings-reject-code.generated.yaml#/components/schemas/ProjectSettingsRejectCode'
         detail:
           type: string
           description: What was wrong, naming the file.

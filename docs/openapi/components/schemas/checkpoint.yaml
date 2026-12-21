@@ -115,9 +115,7 @@ components:
       type: string
       enum: [approve, redact, track]
     ApprovalTargetKind:
-      type: string
-      description: What one reviewed target of an approval subject is.
-      enum: [action, action_set, tool, host_resource, package, socket, destination, direct_ip, secret, secret_recipient, process_inventory, process, process_control, credential_store, host_execution, local_port, local_listen, loopback_connect, path, read_path, write_root, credential_file, key_material, control_plane_read, control_plane_write]
+      $ref: './approval-target-kind.generated.yaml#/components/schemas/ApprovalTargetKind'
     ApprovalTarget:
       x-go-generate: true
       type: object
@@ -167,19 +165,7 @@ components:
         host addresses by URL; `process` is a local process whose onward
         destinations this app does not observe; `file` is a local file on disk.
     ApprovalSecretSurface:
-      type: string
-      enum:
-        - web_search
-        - fetch_url
-        - http_request
-        - mcp
-        - model_request
-        - visual_perception
-        - command
-        - terminal
-        - file
-      description: >
-        Host-mediated outbound seam that raised the secret approval.
+      $ref: './approval-secret-surface.generated.yaml#/components/schemas/ApprovalSecretSurface'
     ApprovalSecretRecipient:
       x-go-generate: true
       type: object

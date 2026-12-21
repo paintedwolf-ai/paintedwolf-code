@@ -4,6 +4,7 @@ import type {
   CompletionReportVerificationAttempt,
   CompletionReportVerificationSummary,
 } from "../../api/types.ts";
+import { VERIFICATION_SOURCE_MATCH } from "../../api/vocab.generated.ts";
 import { exploreDslField } from "../../search/search-query-model.ts";
 import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
@@ -101,7 +102,7 @@ function isAuthorizedPrimaryAttempt(
     attempt.objective_id !== requested.objective_id ||
     attempt.run_disposition !== "exact" ||
     attempt.execution_state !== "executed" ||
-    attempt.source_match !== "current" ||
+    attempt.source_match !== VERIFICATION_SOURCE_MATCH.CURRENT ||
     attempt.prior_user_intent === true
   ) {
     return false;
@@ -165,14 +166,14 @@ function attemptDetailChips(
     );
   }
 
-  if (attempt.source_match === "different_source") {
+  if (attempt.source_match === VERIFICATION_SOURCE_MATCH.DIFFERENT_SOURCE) {
     const reason = attempt.stale_reason?.trim();
     chips.push(
       reason
         ? `Different source (${formatStaleReason(reason)})`
         : "Different source",
     );
-  } else if (attempt.source_match === "unknown") {
+  } else if (attempt.source_match === VERIFICATION_SOURCE_MATCH.UNKNOWN) {
     const reason = attempt.stale_reason?.trim();
     chips.push(
       reason
