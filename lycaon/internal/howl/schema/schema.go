@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 
@@ -49,17 +48,6 @@ var intentTables = map[string]bool{
 // intent request relation.
 func IsIntentTable(name string) bool {
 	return intentTables[strings.ToLower(strings.TrimSpace(name))]
-}
-
-// IntentTableNames returns the sorted names of all declared typed intent
-// request relations.
-func IntentTableNames() []string {
-	out := make([]string, 0, len(intentTables))
-	for name := range intentTables {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
 }
 
 type Column struct {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 )
 
@@ -162,7 +163,7 @@ func readSchemaObjects(ctx context.Context, c *sql.Conn, policy admit.Policy) (m
 		if err := rows.Scan(&o.Type, &o.Name, &o.TblName, &o.SQL); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(o.Name) || policy.Reserved(o.TblName) || IsExcludedRequestTable(o.Name) || IsExcludedRequestTable(o.TblName) {
+		if policy.Reserved(o.Name) || policy.Reserved(o.TblName) || schema.IsIntentTable(o.Name) || schema.IsIntentTable(o.TblName) {
 			continue
 		}
 		out[o.Type+"\x00"+admit.Fold(o.Name)] = o

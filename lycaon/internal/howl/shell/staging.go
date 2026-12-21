@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 )
 
@@ -157,7 +158,7 @@ func readAgentSequences(ctx context.Context, c *sql.Conn, policy admit.Policy) (
 		if err := rows.Scan(&name, &seq); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(name) || IsExcludedRequestTable(name) {
+		if policy.Reserved(name) || schema.IsIntentTable(name) {
 			continue
 		}
 		out[name] = seq

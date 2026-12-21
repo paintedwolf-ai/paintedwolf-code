@@ -34,9 +34,9 @@ func TestManifest(t *testing.T) {
 			t.Errorf("wrong ownership for %s", name)
 		}
 	}
-	for _, name := range IntentTableNames() {
-		if names[name].Kind != Intent || !IsIntentTable(name) || !IsIntentTable(strings.ToUpper(name)) {
-			t.Errorf("declared intent table %s missing or misclassified", name)
+	for _, o := range objects {
+		if o.Kind == Intent && (!IsIntentTable(o.Name) || !IsIntentTable(strings.ToUpper(o.Name))) {
+			t.Errorf("declared intent table %s missing or misclassified", o.Name)
 		}
 	}
 	if IsIntentTable("calls") || IsIntentTable("items") {

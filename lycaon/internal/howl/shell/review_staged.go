@@ -101,13 +101,6 @@ type StagedReviewRecord struct {
 	Decision           ReviewDecisionKind  `json:"decision,omitempty"`
 }
 
-// IsExcludedRequestTable reports whether name is a typed request relation that
-// applies at its own commit outside staged change sets and review digests.
-// The authoritative list of declared intent tables lives in howl/schema.
-func IsExcludedRequestTable(name string) bool {
-	return schema.IsIntentTable(name)
-}
-
 var defaultScreenKey = sync.OnceValue(func() []byte {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
@@ -438,7 +431,7 @@ func streamHashHeader(h hash.Hash, in *stagedInspect, summary *StagedChangeSumma
 		if !inStaged {
 			name, tbl, typ = do.Name, do.TblName, do.Type
 		}
-		if IsExcludedRequestTable(name) || IsExcludedRequestTable(tbl) {
+		if schema.IsIntentTable(name) || schema.IsIntentTable(tbl) {
 			continue
 		}
 		if inDest && inStaged && do.SQL == so.SQL && !in.droppedTables[admit.Fold(name)] {
@@ -451,7 +444,7 @@ func streamHashHeader(h hash.Hash, in *stagedInspect, summary *StagedChangeSumma
 		writeHashStr(h, "schema_staged", so.SQL)
 	}
 	for _, name := range slices.Sorted(maps.Keys(in.stagedSeq)) {
-		if IsExcludedRequestTable(name) {
+		if schema.IsIntentTable(name) {
 			continue
 		}
 		writeHashStr(h, "seq_k", name)
@@ -581,7 +574,7 @@ func streamDigestRowsAndSamples(
 			continue
 		}
 		ti := in.stagedTables[fold]
-		if IsExcludedRequestTable(ti.Name) {
+		if schema.IsIntentTable(ti.Name) {
 			continue
 		}
 		sample, screened, err := streamTableDigest(ctx, in.staged, ti, h, screen, key, budget, hold, remainingSampleBytes, rootID)
