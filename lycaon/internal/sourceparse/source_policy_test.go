@@ -401,8 +401,8 @@ func TestDocumentationOnlyChangesFromParsedStructure(t *testing.T) {
 						t.Fatalf("invented changed_values=%q", got)
 					}
 				} else {
-					if got := c.query(t, "SELECT count(*) FROM diagnostics WHERE reason='unmapped_edit';", 0); got != "1\n" {
-						t.Fatalf("expected unmapped_edit diagnostic for excluded directive, got %q", got)
+					if got := c.query(t, "SELECT (SELECT count(*) FROM changed_values), (SELECT count(*) FROM diagnostics WHERE reason='unmapped_edit');", 0); got != "0|1\n" {
+						t.Fatalf("expected 0 changed_values and 1 unmapped_edit diagnostic for excluded directive, got %q", got)
 					}
 				}
 			}
@@ -482,13 +482,13 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 		{
-			name:       "java refuses java keyword class via reparse",
+			name:       "java refuses java keyword class",
 			lang:       "java",
 			path:       "Calc.java",
 			source:     "class Calc {\n    static int helper() { return 1; }\n    static int run() { return helper(); }\n}\n",
 			oldName:    "helper",
 			newName:    "class",
-			wantReason: "binding_changed",
+			wantReason: "unsafe_rename",
 		},
 		{
 			name:          "go accepts val",
@@ -538,13 +538,13 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 		{
-			name:       "python refuses keyword class via reparse",
+			name:       "python refuses keyword class",
 			lang:       "python",
 			path:       "a.py",
 			source:     "def helper(): return 1\ndef run(): return helper()\n",
 			oldName:    "helper",
 			newName:    "class",
-			wantReason: "binding_changed",
+			wantReason: "unsafe_rename",
 		},
 		{
 			name:          "rust accepts val",
@@ -557,13 +557,13 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			wantHunks:     2,
 		},
 		{
-			name:       "rust refuses keyword fn via reparse",
+			name:       "rust refuses keyword fn",
 			lang:       "rust",
 			path:       "a.rs",
 			source:     "fn helper() -> i32 { 1 }\nfn run() -> i32 { helper() }\n",
 			oldName:    "helper",
 			newName:    "fn",
-			wantReason: "binding_changed",
+			wantReason: "unsafe_rename",
 		},
 		{
 			name:          "javascript accepts val",
@@ -576,13 +576,13 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			wantHunks:     2,
 		},
 		{
-			name:       "javascript refuses keyword class via reparse",
+			name:       "javascript refuses keyword class",
 			lang:       "javascript",
 			path:       "a.js",
 			source:     "function helper() { return 1; }\nfunction run() { return helper(); }\n",
 			oldName:    "helper",
 			newName:    "class",
-			wantReason: "binding_changed",
+			wantReason: "unsafe_rename",
 		},
 		{
 			name:          "c accepts val",

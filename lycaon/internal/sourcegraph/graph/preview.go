@@ -122,7 +122,8 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		scoped = target.location()
 	}
 	if in.Rename != nil {
-		if !q.rename(before.live, *in.Rename) {
+		keywords, _ := s.parser.(KeywordChecker)
+		if !q.rename(before.live, *in.Rename, keywords) {
 			return refusal("unsafe_rename")
 		}
 	} else {

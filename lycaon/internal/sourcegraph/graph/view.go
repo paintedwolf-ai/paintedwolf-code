@@ -70,6 +70,12 @@ type Parser interface {
 	Parse(context.Context, File, []byte) (Syntax, error)
 }
 
+// KeywordChecker reports whether a candidate identifier is a reserved keyword
+// token declared by the active grammar for lang.
+type KeywordChecker interface {
+	IsKeyword(lang, name string) bool
+}
+
 // CommentSpan records grammar-recognized trivia separately from semantic nodes.
 type CommentSpan struct{ Start, End, Line, Column int }
 
