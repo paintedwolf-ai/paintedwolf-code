@@ -238,18 +238,8 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			evidence.RecordCreditedRecord(sessionID, relName, id)
 		}
 	}
-	for _, u := range existing {
-		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
-			Relation:     u.Relation,
-			EvidenceKind: u.EvidenceKind,
-			Reason:       u.Reason,
-			RecordID:     u.RecordID,
-			DirectQuery:  u.DirectQuery,
-			ProgramID:    programID,
-			Turn:         turn,
-		})
-	}
 	seenUncredited := map[string]bool{}
+	cutPinRelations := map[string]bool{}
 	for _, pin := range emitted {
 		if creditedRecords[pin.SourceID] {
 			continue
@@ -259,6 +249,9 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			continue
 		}
 		seenUncredited[pin.SourceID] = true
+		if reason == "cut" {
+			cutPinRelations[pin.Relation] = true
+		}
 		read := tools.UncreditedRecordRead{
 			Relation:     pin.Relation,
 			EvidenceKind: pin.EvidenceKind,
@@ -273,6 +266,20 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			Reason:       read.Reason,
 			RecordID:     read.RecordID,
 			DirectQuery:  read.DirectQuery,
+			ProgramID:    programID,
+			Turn:         turn,
+		})
+	}
+	for _, u := range existing {
+		if u.RecordID == "" && u.Reason == "cut" && cutPinRelations[u.Relation] {
+			continue
+		}
+		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
+			Relation:     u.Relation,
+			EvidenceKind: u.EvidenceKind,
+			Reason:       u.Reason,
+			RecordID:     u.RecordID,
+			DirectQuery:  u.DirectQuery,
 			ProgramID:    programID,
 			Turn:         turn,
 		})
