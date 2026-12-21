@@ -167,10 +167,15 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
 	}
+	w, view := snap.Worker, snap.View
+	// SessionAffordances omits closed workers from ObservedRounds, so a known
+	// turn roster reports RoundCheckAbsent for a previously closed worker.
+	if view.State == workerstate.Closed && in.RoundCheck == RoundCheckAbsent {
+		return Receipt{}, refusal(snap, workerstate.OpInstruct)
+	}
 	if err := validateObservedRound(snap, in); err != nil {
 		return Receipt{}, err
 	}
-	w, view := snap.Worker, snap.View
 	if in.AskMode {
 		if err := s.checkAskInstruction(w, in.AgentType); err != nil {
 			return Receipt{}, err
