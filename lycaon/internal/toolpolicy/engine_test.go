@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
@@ -322,12 +323,16 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 	outsideRoot := t.TempDir()
 
 	eng := NewEngine(EngineDeps{
-		Rules: staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+		ToolLister: overlayTestToolLister(),
+		Rules:      staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+			return []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, nil
+		},
 		OverlayRootPaths: func(context.Context, *api.Session) []string {
 			return []string{root, subRoot}
 		},
 	})
-	sess := &api.Session{ID: "s1", WorkspacePath: root}
+	sess := &api.Session{ID: "s1", WorkspacePath: root, WorkspaceRootID: "r1"}
 
 	for _, path := range []string{
 		settingsoverlay.Rel(settingsoverlay.FormatFileName),
@@ -358,12 +363,16 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 		t.Fatalf("expected ErrFormatInvalid for read, got %v", err)
 	}
 
-	unboundEng := NewEngine(EngineDeps{
-		Rules: staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+	// Missing WorkspaceRoots authority must deny even when WorkspacePath is set.
+	noRootsEng := NewEngine(EngineDeps{
+		ToolLister: overlayTestToolLister(),
+		Rules:      staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
+		OverlayRootPaths: func(context.Context, *api.Session) []string {
+			return []string{root}
+		},
 	})
-	unboundSess := &api.Session{ID: "s2"}
-	if err := unboundEng.EvaluateInvoke(context.Background(), unboundSess, "write", map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
-		t.Fatalf("expected ErrFormatInvalid when no project/overlay root is bound, got %v", err)
+	if err := noRootsEng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+		t.Fatalf("expected ErrFormatInvalid when WorkspaceRoots resolver is nil, got %v", err)
 	}
 }
 
