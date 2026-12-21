@@ -53,49 +53,67 @@ func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 		}
 		return nil
 	}
-	receive := func() error {
-		job := pending[0]
-		pending = pending[1:]
-		scratch -= job.scratch
-		r := <-job.result
-		if errors.Is(r.err, ErrLimit) && workers > 1 {
-			// Concurrent parses may have temporarily crowded a tight invocation
-			// budget. Drain in-flight work, switch to sequential mode, and retry
-			// each ErrLimit file in path order so kept files are deterministic.
-			workers = 1
-			rest := pending
-			pending = nil
-			scratch = 0
-			buffered := make([]acquired, len(rest))
-			for i, p := range rest {
-				buffered[i] = <-p.result
+	drainSequential := func(firstFile File, firstRes acquired) error {
+		// Concurrent parses may have temporarily crowded a tight invocation
+		// budget. Drain in-flight work, switch to sequential mode, and retry
+		// in path order so kept files are deterministic.
+		workers = 1
+		rest := pending
+		pending = nil
+		scratch = 0
+		buffered := make([]acquired, len(rest))
+		for i, p := range rest {
+			buffered[i] = <-p.result
+		}
+		retryOne := func(f File, got acquired) error {
+			if errors.Is(got.err, ErrLimit) {
+				e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages)
+				got = acquired{e, err}
 			}
-			retryOne := func(f File, got acquired) error {
-				if errors.Is(got.err, ErrLimit) {
-					e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages)
-					got = acquired{e, err}
+			return accept(f, got)
+		}
+		if err := retryOne(firstFile, firstRes); err != nil {
+			for _, b := range buffered {
+				if b.e != nil {
+					s.cache.unpin(b.e)
 				}
-				return accept(f, got)
 			}
-			if err := retryOne(job.file, r); err != nil {
-				for _, b := range buffered {
+			return err
+		}
+		for i, p := range rest {
+			if err := retryOne(p.file, buffered[i]); err != nil {
+				for _, b := range buffered[i+1:] {
 					if b.e != nil {
 						s.cache.unpin(b.e)
 					}
 				}
 				return err
 			}
-			for i, p := range rest {
-				if err := retryOne(p.file, buffered[i]); err != nil {
-					for _, b := range buffered[i+1:] {
-						if b.e != nil {
-							s.cache.unpin(b.e)
-						}
-					}
-					return err
-				}
+		}
+		return nil
+	}
+	receive := func() error {
+		job := pending[0]
+		pending = pending[1:]
+		scratch -= job.scratch
+		r := <-job.result
+		if errors.Is(r.err, ErrLimit) && workers > 1 {
+			return drainSequential(job.file, r)
+		}
+		if r.err == nil {
+			err := s.includeFile(ctx, v, r.e)
+			if err == nil {
+				return nil
 			}
-			return nil
+			if errors.Is(err, ErrLimit) && workers > 1 {
+				return drainSequential(job.file, r)
+			}
+			s.cache.unpin(r.e)
+			if errors.Is(err, ErrLimit) {
+				v.omissions = append(v.omissions, omission{job.file, "resource_limit"})
+				return nil
+			}
+			return err
 		}
 		return accept(job.file, r)
 	}
