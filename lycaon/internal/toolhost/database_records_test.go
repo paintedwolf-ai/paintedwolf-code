@@ -205,7 +205,7 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 			`sqlite3 -readonly "$db/./` + name + `" 'select 5'`,
 			`sqlite3 -readonly "$db/` + name + `-journal" 'select 5'`,
 		}},
-		{"COMMAND_OPERAND_INVALID", []string{
+		{projectpaths.DatabaseOperandProtectedCode, []string{
 			`cat "$db/` + name + `"`,
 			`printf fail > "$db/` + name + `"`,
 			`sqlite3 -readonly "$db/` + name + `" 'select 3' >> "$db/` + name + `"`,
@@ -276,7 +276,7 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 		var observed []oar.ResolvedSteps
 		key := t.Name()
 		oar.ActiveNextStepObservers.Store(key, oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
-			if r.ID == "COMMAND_DATABASE_STOPPED" {
+			if r.ID == "COMMAND_DATABASE_STOPPED" || r.ID == "COMMAND_RECORDS_READ_ONLY" {
 				observed = append(observed, steps)
 			}
 		}))
@@ -324,7 +324,7 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 		testutil.FailErr(t, "call records DDL", err)
 		var recOut command.ProgramOutcome
 		testutil.FailErr(t, "decode records DDL", json.Unmarshal([]byte(rawRec), &recOut))
-		if recOut.Status == 0 || recOut.CompletedEffects != 0 || recOut.UncertainEffects != 0 || recOut.Refusal == nil || recOut.Refusal.Code != "COMMAND_DATABASE_STOPPED" || recOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+		if recOut.Status == 0 || recOut.CompletedEffects != 0 || recOut.UncertainEffects != 0 || recOut.Refusal == nil || recOut.Refusal.Code != "COMMAND_RECORDS_READ_ONLY" || recOut.Refusal.Details["database_kind"] != string(shell.RecordsReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
 			t.Fatalf("records live recovery: outcome=%+v refusal=%+v observed=%+v", recOut, recOut.Refusal, *observed)
 		}
 		// Live recovery on writable root.db unknown table points at calls and executes cleanly.
@@ -465,7 +465,7 @@ print("narrow-ok")
 		testutil.FailErr(t, "rootless records DDL", err)
 		var ddlOut command.ProgramOutcome
 		testutil.FailErr(t, "decode rootless DDL", json.Unmarshal([]byte(rawDDL), &ddlOut))
-		if ddlOut.Status == 0 || ddlOut.CompletedEffects != 0 || ddlOut.Refusal == nil || ddlOut.Refusal.Code != "COMMAND_DATABASE_STOPPED" || ddlOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+		if ddlOut.Status == 0 || ddlOut.CompletedEffects != 0 || ddlOut.Refusal == nil || ddlOut.Refusal.Code != "COMMAND_RECORDS_READ_ONLY" || ddlOut.Refusal.Details["database_kind"] != string(shell.RecordsReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
 			t.Fatalf("rootless live recovery: outcome=%+v refusal=%+v observed=%+v", ddlOut, ddlOut.Refusal, *observed)
 		}
 
