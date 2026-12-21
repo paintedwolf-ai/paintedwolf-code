@@ -346,6 +346,7 @@ func TestStagedReviewScreenedValues(t *testing.T) {
 type cappedBudget struct {
 	limit int64
 	held  int64
+	peak  int64
 }
 
 func (b *cappedBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
@@ -353,6 +354,9 @@ func (b *cappedBudget) Reserve(_ context.Context, _ string, n int64) (func(), er
 		return nil, errors.New("budget exceeded")
 	}
 	b.held += n
+	if b.held > b.peak {
+		b.peak = b.held
+	}
 	return func() { b.held -= n }, nil
 }
 
@@ -654,7 +658,7 @@ func TestStagedReviewPeakScratchAndOverlappingRoots(t *testing.T) {
 		t.Fatalf("unexpected probeA retained=%d afterRelease=%d", retainedA, probeBudget.held)
 	}
 
-	shared := &cappedBudget{limit: (32 << 20) + retainedA + 80_000}
+	shared := &cappedBudget{limit: probeBudget.peak + retainedA/2}
 	prepA, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
 		Invocation: shell.Invocation{Args: []string{hA.operand}, Broker: hA.broker, Budget: shared, OperationID: "overlap-a", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
 		Stage:      stageA,
