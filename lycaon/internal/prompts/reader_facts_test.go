@@ -26,6 +26,7 @@ import (
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (topKeys map[string]bool, nestedKeys map[string]map[string]bool) {
@@ -466,4 +467,95 @@ func TestCheckTemplateVocabularyRejectsCapabilitySetDerivations(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReaderFactToolDependenciesCaptureActualContributors(t *testing.T) {
+	shipped, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+
+	makeReader := func(t *testing.T, offered, denyTools []string) prompts.Reader {
+		t.Helper()
+		profiles := slices.Clone(shipped)
+		for i := range profiles {
+			if profiles[i].ID == prompts.CoordinatorProfileID {
+				profiles[i].DenyTools = append(slices.Clone(profiles[i].DenyTools), denyTools...)
+			}
+		}
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  profiles,
+			RootCount: 1,
+			WebSearch: true,
+		}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			Plan:      toolsurface.Compile(offered, nil),
+			Offered:   offered,
+		})
+		testutil.FailErr(t, "new reader", err)
+		return reader
+	}
+
+	t.Run("survey_repo with unreachable repo-map attributes only survey_repo", func(t *testing.T) {
+		reader := makeReader(t, []string{"command", "survey_repo"}, []string{"repo-map"})
+		if reader.CanReachProgram("repo-map") {
+			t.Fatal("expected repo-map to be unreachable when denied")
+		}
+		if got, _ := reader.Facts()["profile_has_survey_repo"].(bool); !got {
+			t.Fatal("profile_has_survey_repo = false, want true")
+		}
+		got := reader.FactToolDependencies()["profile_has_survey_repo"]
+		want := []string{"survey_repo"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("profile_has_survey_repo contributors = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("survey_repo with reachable repo-map attributes both contributors", func(t *testing.T) {
+		reader := makeReader(t, []string{"command", "survey_repo"}, nil)
+		if !reader.CanReachProgram("repo-map") {
+			t.Fatal("expected repo-map to be reachable when command and survey_repo are offered")
+		}
+		if got, _ := reader.Facts()["profile_has_survey_repo"].(bool); !got {
+			t.Fatal("profile_has_survey_repo = false, want true")
+		}
+		got := reader.FactToolDependencies()["profile_has_survey_repo"]
+		want := []string{"command", "survey_repo"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("profile_has_survey_repo contributors = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("summarize with unreachable command program attributes only summarize", func(t *testing.T) {
+		reader := makeReader(t, []string{"command", "summarize"}, []string{"summarize"})
+		if reader.CanReachProgram("summarize") {
+			t.Fatal("expected summarize command program to be unreachable when denied")
+		}
+		if got, _ := reader.Facts()["profile_has_summarize"].(bool); !got {
+			t.Fatal("profile_has_summarize = false, want true")
+		}
+		got := reader.FactToolDependencies()["profile_has_summarize"]
+		want := []string{"summarize"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("profile_has_summarize contributors = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("page controls attribute actual page family members not page_ prefix", func(t *testing.T) {
+		withFamily := makeReader(t, []string{"page_open", "page_custom_nonfamily"}, nil)
+		if got, _ := withFamily.Facts()["profile_has_page_controls"].(bool); !got {
+			t.Fatal("profile_has_page_controls = false, want true when page_open is offered")
+		}
+		got := withFamily.FactToolDependencies()["profile_has_page_controls"]
+		want := []string{"page_open"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("profile_has_page_controls contributors = %v, want %v", got, want)
+		}
+
+		prefixOnly := makeReader(t, []string{"page_custom_nonfamily"}, nil)
+		if got, _ := prefixOnly.Facts()["profile_has_page_controls"].(bool); got {
+			t.Fatal("profile_has_page_controls = true, want false when only non-family page_* tool is offered")
+		}
+		if deps := prefixOnly.FactToolDependencies()["profile_has_page_controls"]; len(deps) != 0 {
+			t.Fatalf("profile_has_page_controls contributors = %v, want empty", deps)
+		}
+	})
 }
