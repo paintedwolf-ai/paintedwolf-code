@@ -233,21 +233,26 @@ const (
 
 type recordSinkContextKey struct{}
 
-// WithRecordSink attaches a stage's stdout sink classification to ctx.
-func WithRecordSink(ctx context.Context, sink RecordSink) context.Context {
-	if ctx == nil || sink == RecordSinkUnknown {
-		return ctx
-	}
-	return context.WithValue(ctx, recordSinkContextKey{}, sink)
+type recordSinkContextValue struct {
+	sink RecordSink
+	pipe any
 }
 
-// RecordSinkFromContext returns the stage's stdout sink classification, if any.
-func RecordSinkFromContext(ctx context.Context) RecordSink {
-	if ctx == nil {
-		return RecordSinkUnknown
+// WithRecordSink attaches a stage's stdout sink classification and pipe token to ctx.
+func WithRecordSink(ctx context.Context, sink RecordSink, pipe any) context.Context {
+	if ctx == nil || (sink == RecordSinkUnknown && pipe == nil) {
+		return ctx
 	}
-	sink, _ := ctx.Value(recordSinkContextKey{}).(RecordSink)
-	return sink
+	return context.WithValue(ctx, recordSinkContextKey{}, recordSinkContextValue{sink: sink, pipe: pipe})
+}
+
+// RecordSinkFromContext returns the stage's stdout sink classification and pipe token, if any.
+func RecordSinkFromContext(ctx context.Context) (RecordSink, any) {
+	if ctx == nil {
+		return RecordSinkUnknown, nil
+	}
+	val, _ := ctx.Value(recordSinkContextKey{}).(recordSinkContextValue)
+	return val.sink, val.pipe
 }
 
 // EmittedRecordPin records a record:<relation>/<identity> pin emitted by
@@ -259,6 +264,7 @@ type EmittedRecordPin struct {
 	RecordID     string
 	DirectQuery  string
 	Sink         RecordSink
+	Pipe         any
 }
 
 // InvocationSource carries the source workspace and mutation services.

@@ -201,10 +201,10 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 				return command.NativePrepared{
 					Mode: "query",
 					Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-						sink := tools.RecordSinkFromContext(ctx)
+						sink, pipe := tools.RecordSinkFromContext(ctx)
 						out := &databaseOutput{
 							sink:        streams.Output,
-							onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin, sink) },
+							onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin, sink, pipe) },
 						}
 						res, err := shell.Run(ctx, shell.Invocation{
 							Args:        args,
