@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
@@ -29,54 +28,6 @@ func (p *Parser) Version() string {
 }
 
 func (p *Parser) ParseCount() uint64 { return p.parses.Load() }
-
-var grammarKeywords sync.Map // map[string]map[string]bool
-
-// IsKeyword reports whether name is a literal keyword token declared by the
-// active Tree-sitter grammar for lang.
-func (p *Parser) IsKeyword(lang, name string) bool {
-	if lang == "" || name == "" {
-		return false
-	}
-	if cached, ok := grammarKeywords.Load(lang); ok {
-		return cached.(map[string]bool)[name]
-	}
-	words := map[string]bool{}
-	lookup := lang
-	if lookup == "vue" {
-		lookup = "typescript"
-	}
-	if entry := grammars.DetectLanguageByName(lookup); entry != nil && entry.Language != nil {
-		if tsLang := entry.Language(); tsLang != nil {
-			for i, sym := range tsLang.SymbolNames {
-				if i >= len(tsLang.SymbolMetadata) {
-					break
-				}
-				meta := tsLang.SymbolMetadata[i]
-				if meta.Visible && !meta.Named && isKeywordToken(sym) {
-					words[sym] = true
-				}
-			}
-		}
-	}
-	actual, _ := grammarKeywords.LoadOrStore(lang, words)
-	return actual.(map[string]bool)[name]
-}
-
-func isKeywordToken(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		isLetter := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
-		isDigit := b >= '0' && b <= '9'
-		if !isLetter && (i == 0 || !isDigit) {
-			return false
-		}
-	}
-	return true
-}
 
 func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	if len(src) > graph.MaxFileBytes {

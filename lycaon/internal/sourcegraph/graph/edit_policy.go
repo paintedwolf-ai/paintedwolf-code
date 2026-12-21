@@ -50,18 +50,9 @@ func (d descriptor) edit(op string) (editKind, string, string) {
 	return unavailable, "unsupported", "no reversible provider for this construct"
 }
 
-func (d *document) preserveName(original, next string, keywords KeywordChecker) bool {
+func (d *document) preserveName(original, next string) bool {
 	if !identifier(next) || original == next {
 		return false
-	}
-	if keywords != nil {
-		candidate := next
-		if d.provider.names == nameCaseInsensitive {
-			candidate = strings.ToLower(next)
-		}
-		if keywords.IsKeyword(d.unit.file.Lang, candidate) {
-			return false
-		}
 	}
 	origFirst, _ := utf8.DecodeRuneInString(original)
 	nextFirst, _ := utf8.DecodeRuneInString(next)

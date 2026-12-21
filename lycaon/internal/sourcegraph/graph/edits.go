@@ -28,13 +28,13 @@ func (q *selection) edit(d *document, index int, original, next, evidence string
 	return true
 }
 
-func (q *selection) rename(a *analysis, req relation.Rename, keywords KeywordChecker) bool {
+func (q *selection) rename(a *analysis, req relation.Rename) bool {
 	b, ok := q.defs[req.DefinitionID]
 	if !ok || !identifier(req.NewName) || !identifier(b.name) || req.NewName == b.name {
 		return false
 	}
 	kind, _, _ := b.doc.provider.edit("rename")
-	if !b.doc.preserveName(b.name, req.NewName, keywords) {
+	if !b.doc.preserveName(b.name, req.NewName) {
 		return false
 	}
 	if kind == label {

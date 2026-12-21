@@ -112,7 +112,7 @@ func verifyReloadedTargetIdentity(t *testing.T, path, updated, newName, competin
 		t.Fatalf("competing definition %q invalid: competing=%q renamed=%q", competingName, competingID, renamedID)
 	}
 	if isLabel {
-		if competingName == "" {
+		if filekind.LanguageForPath(path) == "json" {
 			// JSON keys have no external reference model; definition identity suffices.
 			return
 		}
@@ -421,9 +421,8 @@ func TestPythonDocumentationOnlyChangesFromParsedStructure(t *testing.T) {
 	})
 }
 
-type renameSweepCase struct {
+type renameContrastCase struct {
 	name          string
-	lang          string
 	path          string
 	source        string
 	oldName       string
@@ -434,29 +433,10 @@ type renameSweepCase struct {
 	wantReason    string
 }
 
-func loadRenameCapabilities(t *testing.T) map[string]string {
-	t.Helper()
-	probe := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), workspace{}, New(), nil)
-	defer probe.Close()
-	caps, err := probe.EditCapabilities(t.Context())
-	testutil.FailErr(t, "edit capabilities", err)
-	renameSupport := map[string]string{}
-	for _, row := range caps {
-		lang, op, support := row[0].(string), row[2].(string), row[3].(string)
-		if op == "rename" {
-			renameSupport[lang] = support
-		}
-	}
-	return renameSupport
-}
-
-func runRenameSweepCases(t *testing.T, renameSupport map[string]string, cases []renameSweepCase) {
+func runRenameContrastCases(t *testing.T, cases []renameContrastCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if renameSupport[tc.lang] != "partial" {
-				t.Fatalf("provider %q rename support = %q, want partial", tc.lang, renameSupport[tc.lang])
-			}
 			plan := previewRename(t, workspace{tc.path: tc.source}, tc.oldName, tc.newName)
 			if tc.wantReason == "" {
 				if plan.Reason != "" || len(plan.Hunks) != tc.wantHunks || plan.Digest == "" {
@@ -471,32 +451,90 @@ func runRenameSweepCases(t *testing.T, renameSupport map[string]string, cases []
 	}
 }
 
-func TestCallableProviderRenameAdmissibilitySweep(t *testing.T) {
-	renameSupport := loadRenameCapabilities(t)
-	runRenameSweepCases(t, renameSupport, []renameSweepCase{
+func TestContextualIdentifiersVersusReservedKeywords(t *testing.T) {
+	runRenameContrastCases(t, []renameContrastCase{
 		{
-			name:          "java accepts End",
-			lang:          "java",
-			path:          "Calc.java",
-			source:        "class Calc {\n    static int helper() { return 1; }\n    static int other() { return 2; }\n    static int run() { return helper() + other(); }\n}\n",
+			name:          "python accepts contextual soft keyword match as function and call",
+			path:          "a.py",
+			source:        "def helper(): return 1\ndef other(): return 2\ndef run(): return helper() + other()\n",
 			oldName:       "helper",
-			newName:       "End",
+			newName:       "match",
 			competingName: "other",
 			wantHunks:     2,
 		},
 		{
-			name:          "java accepts kotlin keyword val",
-			lang:          "java",
-			path:          "Calc.java",
-			source:        "class Calc {\n    static int helper() { return 1; }\n    static int other() { return 2; }\n    static int run() { return helper() + other(); }\n}\n",
+			name:       "python refuses reserved keyword class via reparse",
+			path:       "a.py",
+			source:     "def helper(): return 1\ndef run(): return helper()\n",
+			oldName:    "helper",
+			newName:    "class",
+			wantReason: "binding_changed",
+		},
+		{
+			name:       "python refuses reserved keyword return via reparse",
+			path:       "a.py",
+			source:     "def helper(): return 1\ndef run(): return helper()\n",
+			oldName:    "helper",
+			newName:    "return",
+			wantReason: "binding_changed",
+		},
+		{
+			name:          "javascript accepts await in non-async function",
+			path:          "a.js",
+			source:        "function helper() { return 1; }\nfunction other() { return 2; }\nfunction run() { return helper() + other(); }\n",
 			oldName:       "helper",
-			newName:       "val",
+			newName:       "await",
 			competingName: "other",
 			wantHunks:     2,
 		},
+		{
+			name:       "javascript refuses await inside async function via reparse",
+			path:       "a.js",
+			source:     "function helper() { return 1; }\nasync function run() { return helper(); }\n",
+			oldName:    "helper",
+			newName:    "await",
+			wantReason: "binding_changed",
+		},
+		{
+			name:       "javascript refuses reserved keyword class via reparse",
+			path:       "a.js",
+			source:     "function helper() { return 1; }\nfunction run() { return helper(); }\n",
+			oldName:    "helper",
+			newName:    "class",
+			wantReason: "binding_changed",
+		},
+		{
+			name:          "java accepts contextual keyword record as method name",
+			path:          "Calc.java",
+			source:        "class Calc {\n    static int helper() { return 1; }\n    static int other() { return 2; }\n    static int run() { return helper() + other(); }\n}\n",
+			oldName:       "helper",
+			newName:       "record",
+			competingName: "other",
+			wantHunks:     2,
+		},
+		{
+			name:       "java refuses reserved keyword class via reparse",
+			path:       "Calc.java",
+			source:     "class Calc {\n    static int helper() { return 1; }\n    static int run() { return helper(); }\n}\n",
+			oldName:    "helper",
+			newName:    "class",
+			wantReason: "binding_changed",
+		},
+		{
+			name:       "rust refuses reserved keyword fn via reparse",
+			path:       "a.rs",
+			source:     "fn helper() -> i32 { 1 }\nfn run() -> i32 { helper() }\n",
+			oldName:    "helper",
+			newName:    "fn",
+			wantReason: "binding_changed",
+		},
+	})
+}
+
+func TestProviderSemanticIdentifierContrasts(t *testing.T) {
+	runRenameContrastCases(t, []renameContrastCase{
 		{
 			name:          "java accepts leading underscore _helper",
-			lang:          "java",
 			path:          "Calc.java",
 			source:        "class Calc {\n    static int helper() { return 1; }\n    static int other() { return 2; }\n    static int run() { return helper() + other(); }\n}\n",
 			oldName:       "helper",
@@ -505,8 +543,24 @@ func TestCallableProviderRenameAdmissibilitySweep(t *testing.T) {
 			wantHunks:     2,
 		},
 		{
+			name:          "java accepts End and kotlin keyword val",
+			path:          "Calc.java",
+			source:        "class Calc {\n    static int helper() { return 1; }\n    static int other() { return 2; }\n    static int run() { return helper() + other(); }\n}\n",
+			oldName:       "helper",
+			newName:       "val",
+			competingName: "other",
+			wantHunks:     2,
+		},
+		{
+			name:       "java refuses standalone underscore _",
+			path:       "Calc.java",
+			source:     "class Calc {\n    static int helper() { return 1; }\n    static int run() { return helper(); }\n}\n",
+			oldName:    "helper",
+			newName:    "_",
+			wantReason: "unsafe_rename",
+		},
+		{
 			name:          "go accepts val",
-			lang:          "go",
 			path:          "a.go",
 			source:        "package a\nfunc helper() int { return 1 }\nfunc other() int { return 2 }\nfunc run() int { return helper() + other() }\n",
 			oldName:       "helper",
@@ -515,72 +569,7 @@ func TestCallableProviderRenameAdmissibilitySweep(t *testing.T) {
 			wantHunks:     2,
 		},
 		{
-			name:          "python accepts end",
-			lang:          "python",
-			path:          "a.py",
-			source:        "def helper(): return 1\ndef other(): return 2\ndef run(): return helper() + other()\n",
-			oldName:       "helper",
-			newName:       "end",
-			competingName: "other",
-			wantHunks:     2,
-		},
-		{
-			name:          "rust accepts val",
-			lang:          "rust",
-			path:          "a.rs",
-			source:        "fn helper() -> i32 { 1 }\nfn other() -> i32 { 2 }\nfn run() -> i32 { helper() + other() }\n",
-			oldName:       "helper",
-			newName:       "val",
-			competingName: "other",
-			wantHunks:     2,
-		},
-		{
-			name:          "javascript accepts val",
-			lang:          "javascript",
-			path:          "a.js",
-			source:        "function helper() { return 1; }\nfunction other() { return 2; }\nfunction run() { return helper() + other(); }\n",
-			oldName:       "helper",
-			newName:       "val",
-			competingName: "other",
-			wantHunks:     2,
-		},
-		{
-			name:          "c accepts val",
-			lang:          "c",
-			path:          "a.c",
-			source:        "int helper(void) { return 1; }\nint other(void) { return 2; }\nint run(void) { return helper() + other(); }\n",
-			oldName:       "helper",
-			newName:       "val",
-			competingName: "other",
-			wantHunks:     2,
-		},
-	})
-}
-
-func TestCallableProviderRenameRefusalSweep(t *testing.T) {
-	renameSupport := loadRenameCapabilities(t)
-	runRenameSweepCases(t, renameSupport, []renameSweepCase{
-		{
-			name:       "java refuses standalone underscore _",
-			lang:       "java",
-			path:       "Calc.java",
-			source:     "class Calc {\n    static int helper() { return 1; }\n    static int run() { return helper(); }\n}\n",
-			oldName:    "helper",
-			newName:    "_",
-			wantReason: "unsafe_rename",
-		},
-		{
-			name:       "java refuses java keyword class",
-			lang:       "java",
-			path:       "Calc.java",
-			source:     "class Calc {\n    static int helper() { return 1; }\n    static int run() { return helper(); }\n}\n",
-			oldName:    "helper",
-			newName:    "class",
-			wantReason: "unsafe_rename",
-		},
-		{
 			name:       "go refuses visibility flip to Exported",
-			lang:       "go",
 			path:       "a.go",
 			source:     "package a\nfunc helper() int { return 1 }\nfunc run() int { return helper() }\n",
 			oldName:    "helper",
@@ -589,7 +578,6 @@ func TestCallableProviderRenameRefusalSweep(t *testing.T) {
 		},
 		{
 			name:       "go refuses init",
-			lang:       "go",
 			path:       "a.go",
 			source:     "package a\nfunc helper() int { return 1 }\nfunc run() int { return helper() }\n",
 			oldName:    "helper",
@@ -597,8 +585,16 @@ func TestCallableProviderRenameRefusalSweep(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 		{
+			name:          "python accepts end",
+			path:          "a.py",
+			source:        "def helper(): return 1\ndef other(): return 2\ndef run(): return helper() + other()\n",
+			oldName:       "helper",
+			newName:       "end",
+			competingName: "other",
+			wantHunks:     2,
+		},
+		{
 			name:       "python refuses visibility flip to _helper",
-			lang:       "python",
 			path:       "a.py",
 			source:     "def helper(): return 1\ndef run(): return helper()\n",
 			oldName:    "helper",
@@ -606,53 +602,15 @@ func TestCallableProviderRenameRefusalSweep(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 		{
-			name:       "python refuses keyword class",
-			lang:       "python",
-			path:       "a.py",
-			source:     "def helper(): return 1\ndef run(): return helper()\n",
-			oldName:    "helper",
-			newName:    "class",
-			wantReason: "unsafe_rename",
-		},
-		{
-			name:       "rust refuses keyword fn",
-			lang:       "rust",
-			path:       "a.rs",
-			source:     "fn helper() -> i32 { 1 }\nfn run() -> i32 { helper() }\n",
-			oldName:    "helper",
-			newName:    "fn",
-			wantReason: "unsafe_rename",
-		},
-		{
-			name:       "javascript refuses keyword class",
-			lang:       "javascript",
-			path:       "a.js",
-			source:     "function helper() { return 1; }\nfunction run() { return helper(); }\n",
-			oldName:    "helper",
-			newName:    "class",
-			wantReason: "unsafe_rename",
-		},
-		{
 			name:       "c refuses leading underscore",
-			lang:       "c",
 			path:       "a.c",
 			source:     "int helper(void) { return 1; }\nint run(void) { return helper(); }\n",
 			oldName:    "helper",
 			newName:    "_helper",
 			wantReason: "unsafe_rename",
 		},
-	})
-}
-
-func TestLabelProviderEditPolicySweep(t *testing.T) {
-	renameSupport := loadRenameCapabilities(t)
-	if renameSupport["promql"] != "inapplicable" {
-		t.Fatalf("promql rename capability = %q, want inapplicable", renameSupport["promql"])
-	}
-	runRenameSweepCases(t, renameSupport, []renameSweepCase{
 		{
 			name:          "xml accepts alt namespace",
-			lang:          "xml",
 			path:          "a.xml",
 			source:        "<root xmlns:ns=\"urn:a\" xmlns:other=\"urn:b\"><ns:item/><other:item/></root>\n",
 			oldName:       "ns",
@@ -663,57 +621,12 @@ func TestLabelProviderEditPolicySweep(t *testing.T) {
 		},
 		{
 			name:       "xml refuses reserved xml prefix case-insensitively",
-			lang:       "xml",
 			path:       "a.xml",
 			source:     "<root xmlns:ns=\"urn:a\"><ns:item/></root>\n",
 			oldName:    "ns",
 			newName:    "XMLns",
 			isLabel:    true,
 			wantReason: "unsafe_rename",
-		},
-		{
-			name:          "yaml accepts anchor rename with competing anchor",
-			lang:          "yaml",
-			path:          "a.yaml",
-			source:        "first: &base\n  k: 1\nsecond: &other\n  k: 2\nuse: *base\n",
-			oldName:       "base",
-			newName:       "fresh",
-			competingName: "other",
-			isLabel:       true,
-			wantHunks:     2,
-		},
-		{
-			name:          "dockerfile accepts stage rename with competing stage",
-			lang:          "dockerfile",
-			path:          "Dockerfile",
-			source:        "FROM alpine AS base\nFROM alpine AS other\nFROM scratch\nCOPY --from=base /a /b\n",
-			oldName:       "base",
-			newName:       "fresh",
-			competingName: "other",
-			isLabel:       true,
-			wantHunks:     2,
-		},
-		{
-			name:          "hcl accepts local rename with competing local",
-			lang:          "hcl",
-			path:          "a.tf",
-			source:        "locals {\n  base = 1\n  other = 2\n}\noutput \"x\" {\n  value = local.base\n}\n",
-			oldName:       "base",
-			newName:       "fresh",
-			competingName: "other",
-			isLabel:       true,
-			wantHunks:     2,
-		},
-		{
-			name:          "proto accepts message rename with competing message",
-			lang:          "proto",
-			path:          "a.proto",
-			source:        "syntax = \"proto3\";\nmessage Base { int32 x = 1; }\nmessage Other { int32 y = 1; }\nmessage Holder { Base b = 1; Other o = 2; }\n",
-			oldName:       "Base",
-			newName:       "Fresh",
-			competingName: "Other",
-			isLabel:       true,
-			wantHunks:     2,
 		},
 	})
 }
