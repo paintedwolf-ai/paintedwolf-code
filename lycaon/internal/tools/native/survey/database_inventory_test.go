@@ -497,6 +497,66 @@ func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
 		})
 	}
 
+	// Controlled root replacement between validation and continuation
+	// acquisition: swap the root path itself to a symlink pointing outside
+	// (empty, populated with sub/inner/target.go, or mode 0000 unreadable).
+	// Verification must fail closed with ErrRevoked in all three modes before
+	// probing any child inside the outside directory.
+	for _, outsideMode := range []string{"empty", "populated", "unreadable"} {
+		t.Run("root_replaced_before_acquire_"+outsideMode, func(t *testing.T) {
+			parent := t.TempDir()
+			root := filepath.Join(parent, "root")
+			backup := filepath.Join(parent, "root-orig")
+			outside := t.TempDir()
+			testutil.FailErr(t, "mkdir root", os.MkdirAll(filepath.Join(root, "sub", "inner"), 0o700))
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+			switch outsideMode {
+			case "populated":
+				testutil.FailErr(t, "mkdir outside/sub/inner", os.MkdirAll(filepath.Join(outside, "sub", "inner"), 0o700))
+				testutil.FailErr(t, "write outside target", os.WriteFile(filepath.Join(outside, "sub", "inner", "target.go"), []byte(usageSrc), 0o600))
+			case "unreadable":
+				testutil.FailErr(t, "chmod outside 0000", os.Chmod(outside, 0o000))
+				t.Cleanup(func() { _ = os.Chmod(outside, 0o700) })
+			}
+
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			v.settleWatch = unproven
+
+			got, err := v.FilesAt(ctx, "sub/inner/target.go")
+			testutil.FailErr(t, "FilesAt(sub/inner/target.go)", err)
+			if len(got) != 0 {
+				t.Fatalf("expected absent sub/inner/target.go, got %+v", got)
+			}
+
+			swapped := false
+			walkedChild := false
+			v.beforeRootAcquire = func() {
+				if !swapped {
+					swapped = true
+					testutil.FailErr(t, "move root aside", os.Rename(root, backup))
+					testutil.FailErr(t, "symlink root to outside", os.Symlink(outside, root))
+				}
+			}
+			v.beforeNegativeStep = func(int, string) {
+				walkedChild = true
+			}
+
+			if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+				t.Fatalf("FilesAt(base.go) after root replacement (%s) = %v, want ErrRevoked", outsideMode, err)
+			}
+			if !swapped {
+				t.Fatal("expected controlled root swap to run before root acquisition")
+			}
+			if walkedChild {
+				t.Fatalf("verifyNegativePath probed child under replaced outside root (%s)", outsideMode)
+			}
+		})
+	}
+
 	// Genuine visible creation underneath a previously missing component still
 	// revokes expansion.
 	t.Run("genuine_visible_creation_revokes", func(t *testing.T) {

@@ -40,6 +40,10 @@ type DatabaseView struct {
 	catalogProven      bool
 	settled            bool
 	settleWatch        func(context.Context, string, time.Duration) repochange.SettleStatus
+	rootDev            uint64
+	rootIno            uint64
+	rootPinned         bool
+	beforeRootAcquire  func()
 	beforeNegativeStep func(step int, part string)
 	history            *historyView
 	index              []graph.File
@@ -123,6 +127,9 @@ func (v *DatabaseView) resetScan() {
 	v.loaded = false
 	v.catalogProven = false
 	v.settled = false
+	v.rootPinned = false
+	v.rootDev = 0
+	v.rootIno = 0
 	v.narrow = nil
 	v.draftsAtPin = nil
 	v.index = nil
@@ -143,6 +150,9 @@ func (v *DatabaseView) scanOnce(ctx context.Context, selected string, allowDelay
 	v.ensureScope()
 	initial := v.files == nil
 	if initial {
+		if err := v.pinRootIdentity(); err != nil {
+			return nil, false, err
+		}
 		v.catalogProven = v.settleCatalog(ctx)
 		if err := ctx.Err(); err != nil {
 			return nil, false, err

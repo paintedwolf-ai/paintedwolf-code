@@ -192,9 +192,9 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 			continue
 		}
 		if rootFD < 0 {
-			fd, err := openConfinedRoot(v.Root.Path)
+			fd, err := v.openVerifiedRoot()
 			if err != nil {
-				return graph.ErrRevoked
+				return err
 			}
 			rootFD = fd
 		}
@@ -250,6 +250,46 @@ func (v *DatabaseView) verifyNegativePath(rootFD int, name string) error {
 	return nil
 }
 
+// pinRootIdentity captures the authorized root directory's (dev, ino) identity
+// at admission without retaining an idle descriptor across statements.
+func (v *DatabaseView) pinRootIdentity() error {
+	fd, err := openConfinedRoot(v.Root.Path)
+	if err != nil {
+		return graph.ErrRevoked
+	}
+	st, statErr := fstatFD(fd)
+	_ = unix.Close(fd)
+	if statErr != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return graph.ErrRevoked
+	}
+	v.rootDev = uint64(st.Dev)
+	v.rootIno = uint64(st.Ino)
+	v.rootPinned = true
+	return nil
+}
+
+// openVerifiedRoot opens v.Root.Path and proves its directory object matches
+// the (dev, ino) identity pinned at admission, failing closed before any child
+// lookup if the root was replaced or cannot be verified.
+func (v *DatabaseView) openVerifiedRoot() (int, error) {
+	if v.beforeRootAcquire != nil {
+		v.beforeRootAcquire()
+	}
+	if !v.rootPinned {
+		return -1, graph.ErrRevoked
+	}
+	fd, err := openConfinedRoot(v.Root.Path)
+	if err != nil {
+		return -1, graph.ErrRevoked
+	}
+	st, statErr := fstatFD(fd)
+	if statErr != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || uint64(st.Dev) != v.rootDev || uint64(st.Ino) != v.rootIno {
+		_ = unix.Close(fd)
+		return -1, graph.ErrRevoked
+	}
+	return fd, nil
+}
+
 func openConfinedRoot(rootPath string) (int, error) {
 	for {
 		fd, err := unix.Open(rootPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
@@ -257,6 +297,17 @@ func openConfinedRoot(rootPath string) (int, error) {
 			continue
 		}
 		return fd, err
+	}
+}
+
+func fstatFD(fd int) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	for {
+		err := unix.Fstat(fd, &st)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return st, err
 	}
 }
 
