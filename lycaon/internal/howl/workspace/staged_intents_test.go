@@ -500,3 +500,45 @@ func TestStagedIntentsTriggerAndUnmatchedRefusal(t *testing.T) {
 	closeReader(t, r)
 	testutil.FailErr(t, "close stage", st.Close())
 }
+
+func TestStagedIntentsFailureSemantics(t *testing.T) {
+	// 1. Same-snapshot file digest drift yields stale_source:<path> refusal and replays as refused.
+	h := newStagedIntentHarness(t, nil)
+	st, r := h.openStaged(t, "digest-drift")
+	mustRun(t, r, "BEGIN")
+	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Drifted' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+	drifted := "package app\nfunc Alpha() {}\nfunc Run() { Alpha() }\n// drifted\n"
+	h.src.setFile(t, "main.go", drifted)
+	if err := r.Commit(); err == nil || shell.Kind(err) != shell.Admission {
+		t.Fatalf("digest drift commit err = %v, want admission refusal", err)
+	}
+	closeReader(t, r)
+	testutil.FailErr(t, "close stage", st.Close())
+	plans, err := h.reviews.List(t.Context())
+	testutil.FailErr(t, "list drifted plans", err)
+	if len(plans) != 1 || plans[0].State != "refused" || plans[0].Reason != "stale_source:main.go" {
+		t.Fatalf("drifted plan = %+v, want refused stale_source:main.go", plans)
+	}
+	if err := h.reviews.Enqueue(t.Context(), plans[0].Intent); err == nil || shell.Kind(err) != shell.Admission {
+		t.Fatalf("replayed refused intent err = %v, want admission refusal", err)
+	}
+
+	// 2. apply_requests with mismatched digest raises IntentOutcomeError; missing publisher refuses apply_unavailable.
+	h2 := newStagedIntentHarness(t, nil)
+	st2, r2 := h2.openStaged(t, "apply-fail")
+	mustRun(t, r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'Previewed',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+	plans2, err := h2.reviews.List(t.Context())
+	testutil.FailErr(t, "list preview plans", err)
+	if len(plans2) != 1 || plans2[0].State != "ready" {
+		t.Fatalf("preview plans = %+v", plans2)
+	}
+	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','wrong-digest')", plans2[0].Intent.PlanID)); err == nil || shell.Kind(err) != shell.Admission {
+		t.Fatalf("wrong digest apply_requests err = %v, want admission refusal", err)
+	}
+	h2.reviews.publish = nil
+	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", plans2[0].Intent.PlanID, plans2[0].Digest)); err == nil || shell.Kind(err) != shell.Admission {
+		t.Fatalf("unavailable publisher apply_requests err = %v, want admission refusal", err)
+	}
+	closeReader(t, r2)
+	testutil.FailErr(t, "close stage", st2.Close())
+}
