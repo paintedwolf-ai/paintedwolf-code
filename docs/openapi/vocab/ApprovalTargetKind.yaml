@@ -1,0 +1,31 @@
+# ApprovalTargetKind — what one reviewed target of an approval subject is.
+name: ApprovalTargetKind
+go_const_prefix: ApprovalTargetKind
+description: What one reviewed target of an approval subject is.
+values:
+  - id: action
+  - id: action_set
+  - id: tool
+  - id: host_resource
+  - id: package
+  - id: socket
+  - id: destination
+  - id: direct_ip
+    go: DirectIP
+  - id: secret
+  - id: secret_recipient
+  - id: process_inventory
+  - id: process
+  - id: process_control
+  - id: credential_store
+  - id: host_execution
+  - id: local_port
+  - id: local_listen
+  - id: loopback_connect
+  - id: path
+  - id: read_path
+  - id: write_root
+  - id: credential_file
+  - id: key_material
+  - id: control_plane_read
+  - id: control_plane_write

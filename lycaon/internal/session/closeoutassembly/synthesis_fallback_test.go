@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,7 +38,7 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 	t.Cleanup(func() { anchor.SetDefaultRegistry(previous) })
 	s := New(closeoutSession{}, closeoutSession{}, closeoutSession{}, nil, nil)
 	s.SetPrompts(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join(testutil.CheckoutRoot(t), "lycaon")}))
-	for _, match := range []verification.SourceMatch{verification.SourceCurrent, verification.SourceChanged, verification.SourceUnknown} {
+	for _, match := range api.AllVerificationSourceMatchValues() {
 		t.Run(string(match), func(t *testing.T) {
 			s.SetSourceVerification(observedSourceChecks{&api.CompletionReportVerificationSummary{
 				Attempts: []api.CompletionReportVerificationAttempt{{
@@ -48,7 +47,7 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 					RunDisposition:  "observation",
 					ExecutionState:  "executed",
 					ObservedVerdict: "passed",
-					SourceMatch:     string(match),
+					SourceMatch:     match,
 					Coverage:        "undeclared",
 					PriorUserIntent: true,
 				}},
@@ -113,10 +112,10 @@ func TestExecutionObservationsKeepChecklistSeparateFromSourceProof(t *testing.T)
 		}
 	}
 	messages := []api.Message{checklist("old"), {Role: api.MessageRoleUser, Content: "new request"}, checklist("Tests pass"), {Role: api.MessageRoleAssistant, Content: "Verified"}}
-	summary := &api.CompletionReportVerificationSummary{Attempts: []api.CompletionReportVerificationAttempt{{CheckRef: "call-1", DisplayName: "go test", RunDisposition: "observation", ExecutionState: "executed", ObservedVerdict: "passed", SourceMatch: string(verification.SourceChanged), Coverage: "undeclared", PriorUserIntent: true}}}
+	summary := &api.CompletionReportVerificationSummary{Attempts: []api.CompletionReportVerificationAttempt{{CheckRef: "call-1", DisplayName: "go test", RunDisposition: "observation", ExecutionState: "executed", ObservedVerdict: "passed", SourceMatch: api.VerificationSourceMatchDifferentSource, Coverage: "undeclared", PriorUserIntent: true}}}
 	var out executionObservations
 	testutil.FailErr(t, "decode observations", json.Unmarshal([]byte(executionObservationJSON(messages, summary, nil)), &out))
-	if out.ModelChecklist != "- [x] Tests pass" || out.VerificationSummary.Attempts[0].SourceMatch != string(verification.SourceChanged) {
+	if out.ModelChecklist != "- [x] Tests pass" || out.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource {
 		t.Fatalf("checklist overrode source facts: %+v", out)
 	}
 	if got := executionObservationJSON(messages, nil, nil); got != "" {

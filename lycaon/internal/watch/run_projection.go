@@ -35,7 +35,7 @@ const runIdentity = `SELECT run_id,watch_id,project_id,run_key,status,
 `
 const runDetails = ` spend_limit_usd,allow_unpriced,
  created_at,COALESCE(started_at,''),COALESCE(ended_at,''),sequence,watch_name,
- COALESCE((SELECT state FROM watch_registrations WHERE watch_id=watch_runs.watch_id),'deleted'),
+ COALESCE((SELECT state FROM watch_registrations WHERE watch_id=watch_runs.watch_id),'` + string(wire.WatchRunWatchStateDeleted) + `'),
  COALESCE(reserved_at,'') FROM watch_runs`
 
 const watchRunSelect = runIdentity + " '',''," + runDetails

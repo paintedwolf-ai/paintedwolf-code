@@ -258,13 +258,13 @@ func TestBuildVerificationSummaryA2StaleUnknownAndAssertionDistinctions(t *testi
 	for _, a := range summary.Attempts {
 		if a.CheckRef == "call-stale" {
 			sawStale = true
-			if a.SourceMatch != string(SourceChanged) || a.ObservedVersion != "rev-1" {
+			if a.SourceMatch != api.VerificationSourceMatchDifferentSource || a.ObservedVersion != "rev-1" {
 				t.Fatalf("stale attempt should have different_source and rev-1: %+v", a)
 			}
 		}
 		if a.CheckRef == "call-unknown" {
 			sawUnknown = true
-			if a.SourceMatch != string(SourceUnknown) || a.ObservedVerdict != "unverifiable" || a.ExitCode == nil || *a.ExitCode != 0 || a.AssertionSatisfied == nil || *a.AssertionSatisfied {
+			if a.SourceMatch != api.VerificationSourceMatchUnknown || a.ObservedVerdict != "unverifiable" || a.ExitCode == nil || *a.ExitCode != 0 || a.AssertionSatisfied == nil || *a.AssertionSatisfied {
 				t.Fatalf("unknown/zero-exit-no-assertions attempt wrong: %+v", a)
 			}
 		}

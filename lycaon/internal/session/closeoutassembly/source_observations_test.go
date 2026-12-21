@@ -75,7 +75,7 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 		t.Fatal("assembly omitted the recorded check")
 	}
 	check := out.VerificationSummary.Attempts[0]
-	if reads.Load() != 0 || check.SourceMatch != string(verification.SourceUnknown) || check.ObservedVerdict != api.VerificationObservedVerdictPassed {
+	if reads.Load() != 0 || check.SourceMatch != api.VerificationSourceMatchUnknown || check.ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatalf("unexpected history projection: reads=%d match=%s verdict=%s", reads.Load(), check.SourceMatch, check.ObservedVerdict)
 	}
 	v.SetRevisionSource(nil)
@@ -83,7 +83,7 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 	var projected executionObservations
 	testutil.FailErr(t, "decode held-survey projection", json.Unmarshal([]byte(got), &projected))
 	if projected.VerificationSummary == nil || len(projected.VerificationSummary.Attempts) != 1 ||
-		projected.VerificationSummary.Attempts[0].SourceMatch != string(verification.SourceUnknown) || projected.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
+		projected.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown || projected.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatal("held survey changed historical evidence")
 	}
 

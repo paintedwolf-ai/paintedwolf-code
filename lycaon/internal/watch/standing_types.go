@@ -123,7 +123,7 @@ type StandingWatchPatch struct {
 // WatchRun records one scheduled, change-triggered, or manual standing-watch run.
 type WatchRun struct {
 	Sequence        int64
-	WatchState      string
+	WatchState      api.WatchRunWatchState
 	WatchName       string
 	ReservedAt      *time.Time
 	RunID           string          `json:"run_id"`
