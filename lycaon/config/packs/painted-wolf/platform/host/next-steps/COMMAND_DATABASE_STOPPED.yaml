@@ -1,9 +1,11 @@
 steps:
   - when: 'paintedwolf.database_discovery != "" && paintedwolf.database_relation == ""'
     program: ["sqlite3", "-readonly", "{{ paintedwolf.database_discovery }}", ".tables"]
+    operands: [2]
     complete: true
     say: "List accessible relations with {% if load %}{{ load }}, then {% endif %}{{ call }}."
   - when: 'paintedwolf.database_relation != ""'
     program: ["sqlite3", "-readonly", "{{ paintedwolf.database_discovery }}", ".schema {{ paintedwolf.database_relation }}"]
+    operands: [2]
     complete: true
     say: "Inspect the relation’s columns with {% if load %}{{ load }}, then {% endif %}{{ call }}."

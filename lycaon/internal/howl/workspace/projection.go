@@ -11,6 +11,13 @@ func LiteralOperand(namespace, basename string) string {
 	return "$" + namespace + "/" + basename
 }
 
+// QuotedOperand is the command word for a database: the namespace variable
+// expands and the filename stays literal.
+func QuotedOperand(namespace, basename string) string {
+	suffix := strings.NewReplacer("\\", "\\\\", "$", "\\$", "\x60", "\\\x60", "\"", "\\\"").Replace(basename)
+	return "\"" + LiteralOperand(namespace, suffix) + "\""
+}
+
 // Operand quotes the variable and the literal filename separately from any
 // presentation markup. Only the registered command variable can expand.
 func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly bool) {
@@ -21,8 +28,7 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 		if e.root.ID != rootID || e.Label != label || e.root.Frozen {
 			continue
 		}
-		suffix := strings.NewReplacer("\\", "\\\\", "$", "\\$", "\x60", "\\\x60", "\"", "\\\"").Replace(e.Name)
-		return "\"" + LiteralOperand(f.namespace, suffix) + "\"", e.Name, e.root.ReadOnly
+		return QuotedOperand(f.namespace, e.Name), e.Name, e.root.ReadOnly
 	}
 	return "", "", false
 }

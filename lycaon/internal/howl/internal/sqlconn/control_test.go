@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"modernc.org/sqlite"
 
@@ -38,7 +39,7 @@ func checkProgressUntilClose(t *testing.T) {
 	}
 	for _, q := range []string{"SELECT sum(i) FROM seq", "SELECT i FROM seq"} {
 		seen := 0
-		err := meter(context.Background(), c, 12, StatementDeadline, func(_ context.Context) error {
+		err := meter(context.Background(), c, 12, StatementDeadline, nil, func(_ context.Context) error {
 			rows, err := c.QueryContext(context.Background(), series+q)
 			if err != nil {
 				return err
@@ -209,4 +210,43 @@ func TestManagedRowPreflight(t *testing.T) {
 			t.Fatalf("driver mode private=%v storage=%T", private, val)
 		}
 	}
+}
+
+func TestMeterWithClockEnforcesInjectedDeadline(t *testing.T) {
+	c := connection(t, sqlite.NewPrivateDriver())
+	if err := Limits(c); err != nil {
+		testutil.FailErr(t, "apply limits", err)
+	}
+
+	var gotLimit time.Duration
+	stopped := false
+	err := MeterWithClock(t.Context(), c, StatementDeadline, func(limit time.Duration) (<-chan time.Time, func()) {
+		gotLimit = limit
+		ch := make(chan time.Time)
+		return ch, func() { stopped = true }
+	}, func(ctx context.Context) error {
+		var n int
+		return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
+	})
+	testutil.FailErr(t, "unfired clock query", err)
+	if gotLimit != StatementDeadline {
+		t.Fatalf("clock limit = %v, want %v", gotLimit, StatementDeadline)
+	}
+	if !stopped {
+		t.Fatal("clock timer stop was not called")
+	}
+
+	fire := make(chan time.Time, 1)
+	err = MeterWithClock(t.Context(), c, StatementDeadline, func(time.Duration) (<-chan time.Time, func()) {
+		return fire, func() {}
+	}, func(ctx context.Context) error {
+		fire <- time.Time{}
+		<-ctx.Done()
+		var n int
+		return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("fired clock err = %v, want %v", err, context.DeadlineExceeded)
+	}
+	checkUnmetered(t, c)
 }

@@ -94,7 +94,7 @@ func (s *Source) PrepareCalls(ctx context.Context) error {
 		return err
 	}
 	x := &callIndex{}
-	if err := s.analyze(ctx, closure([]string{"calls"}), x); err != nil {
+	if err := s.analyze(ctx, closure([]string{"calls"}), "", x); err != nil {
 		return err
 	}
 	for k, count := range s.live.counts {

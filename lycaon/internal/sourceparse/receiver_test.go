@@ -9,7 +9,7 @@ import (
 	"unicode"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation/relationtest"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 )
 
@@ -121,7 +121,7 @@ func TestUnresolvedReasonsAreDocumented(t *testing.T) {
 	// Partial grammars make the read incomplete; the rows present still count.
 	out, _ := c.queryStreams(t, "SELECT DISTINCT reason FROM unresolved_calls ORDER BY reason", 3)
 	known := map[string]bool{}
-	for _, r := range relation.UnresolvedReasons {
+	for _, r := range relationtest.UnresolvedReasons() {
 		if known[r.Name] {
 			t.Errorf("reason %s defined twice", r.Name)
 		}

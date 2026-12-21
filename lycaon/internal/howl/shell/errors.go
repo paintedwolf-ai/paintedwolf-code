@@ -26,6 +26,7 @@ const (
 	Unsupported      ErrorKind = "unsupported"
 	Syntax           ErrorKind = "syntax"
 	UnknownObject    ErrorKind = "unknown_object"
+	UnknownName      ErrorKind = "unknown_name"
 	Missing          ErrorKind = "missing"
 	Recovery         ErrorKind = "recovery"
 	Stale            ErrorKind = "stale"
@@ -37,6 +38,10 @@ const (
 	BudgetExceeded   ErrorKind = "budget_exceeded"
 	AlreadyPublished ErrorKind = "already_published"
 )
+
+// ErrUnknownName reports an operand that names no database in the caller's
+// view. Hidden, detached and nonexistent names are indistinguishable.
+var ErrUnknownName = errors.New("no database with that name in this view")
 
 type StatementError struct {
 	Index int
@@ -72,6 +77,9 @@ func Kind(err error) ErrorKind {
 	}
 	if errors.Is(err, graphsql.ErrGeneration) {
 		return Stale
+	}
+	if errors.Is(err, ErrUnknownName) {
+		return UnknownName
 	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {

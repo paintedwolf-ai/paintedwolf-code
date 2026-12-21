@@ -42,6 +42,16 @@ func TestNarrowingRequiresBoundCallColumn(t *testing.T) {
 		{"SELECT path FROM nodes WHERE path='s' COLLATE NOCASE", Scope{}},
 		{"SELECT f.path FROM files f,nodes n WHERE n.path='a.py'", Scope{}},
 		{"SELECT count(*) FROM main.calls c WHERE c.callee='a''b' AND c.path='x' GROUP BY caller ORDER BY caller LIMIT 10", Scope{Path: "x", Callee: "a'b"}},
+		{"SELECT * FROM calls WHERE path LIKE 'v4/core/%'", Scope{Prefix: "v4/core/"}},
+		{"SELECT * FROM calls WHERE path like 'In/%' AND callee='f'", Scope{Prefix: "In/", Callee: "f"}},
+		{"SELECT * FROM calls WHERE path LIKE 'v4/core/'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE '%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a%b%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a_b%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a\\%' ESCAPE '\\'", Scope{}},
+		{"SELECT * FROM calls WHERE path NOT LIKE 'a%'", Scope{}},
+		{"SELECT * FROM calls WHERE callee LIKE 'a%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a%' AND path LIKE 'b%'", Scope{}},
 	} {
 		toks, _, err := sqlconn.Lex(c, test.sql)
 		if err != nil {
@@ -116,6 +126,27 @@ func TestUnresolvedCountsSitesInScope(t *testing.T) {
 	} {
 		if got := Unresolved(s, tc.scope); got != tc.want {
 			t.Errorf("scope %+v counted %d unresolved sites, want %d", tc.scope, got, tc.want)
+		}
+	}
+}
+
+// Files left out at the resource limit are counted once each, whatever the
+// number of relations they were left out of, and only within a path scope.
+func TestLimitedFilesCountsEachOmittedFileInScope(t *testing.T) {
+	gap := func(reason, rel, path string) []any {
+		return []any{reason, "parse", rel, "go", path, nil, nil, nil, nil}
+	}
+	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{"diagnostics": {
+		gap("resource_limit", "calls", "a.go"), gap("resource_limit", "definitions", "a.go"),
+		gap("resource_limit", "calls", "b.go"), gap("parse_error", "calls", "c.go"),
+		{"inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil},
+	}}}
+	for _, tc := range []struct {
+		scope Scope
+		want  int64
+	}{{Scope{}, 2}, {Scope{Path: "a.go"}, 1}, {Scope{Path: "c.go"}, 0}} {
+		if got := LimitedFiles(s, tc.scope); got != tc.want {
+			t.Errorf("scope %+v counted %d files left out, want %d", tc.scope, got, tc.want)
 		}
 	}
 }

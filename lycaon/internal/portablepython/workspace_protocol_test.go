@@ -111,6 +111,9 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 		"duplicate": view(func(d *Databases) {
 			d.Order, d.Roots = []string{"src.db", "src.db"}, map[string]string{"src.db": "private", "x.db": "x"}
 		}),
+		"folded duplicate": view(func(d *Databases) {
+			d.Order, d.Roots = []string{"src.db", "SRC.db"}, map[string]string{"src.db": "private", "SRC.db": "x"}
+		}),
 		"invalid": view(func(d *Databases) { d.Validate = func(context.Context) error { return errors.New("revoked") } }),
 	} {
 		if s := newWorkspaceSession(t.Context(), d, pythonruntime.NewStopLatch(nil), p); s != nil {
@@ -125,7 +128,7 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	}
 	defer s.cancel()
 	d.Roots["src.db"] = "replaced"
-	if s.access.Roots["src.db"] != "private" || s.access.operand("@db/src.db") != "private" || s.access.operand("$db/src.db") != "private" {
+	if s.access.Roots["src.db"] != "private" || s.access.operand("@db/src.db") != "private" || s.access.operand("$db/SRC.db") != "private" {
 		t.Fatal("caller retained a handle on the frozen view")
 	}
 	for _, public := range []string{"", "@", "db/src.db", "@other/src.db", "@db/missing.db"} {
