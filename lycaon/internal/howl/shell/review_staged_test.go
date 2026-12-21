@@ -1058,7 +1058,8 @@ func TestStagedReviewIntentIdentityAndQuotedLookalikes(t *testing.T) {
 				st, err := h.stager.Stage(t.Context(), h.operand)
 				testutil.FailErr(t, "stage lookalike", err)
 				defer func() { _ = st.Close() }()
-				execStagedSQL(t, h, st, fmt.Sprintf("CREATE TABLE %s(id INTEGER PRIMARY KEY, body TEXT); INSERT INTO %s VALUES(1, 'ordinary-%s')", quoted, quoted, intentObj.Name))
+				execStagedSQL(t, h, st, fmt.Sprintf("CREATE TABLE %s(id INTEGER PRIMARY KEY, body TEXT)", quoted))
+				execStagedSQL(t, h, st, fmt.Sprintf("INSERT INTO %s VALUES(1, 'ordinary-%s')", quoted, intentObj.Name))
 				if withGenuine {
 					injectIntentRow(t, st.Path(), intentObj)
 				}
