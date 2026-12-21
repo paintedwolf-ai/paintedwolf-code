@@ -13,7 +13,10 @@ func MeasureSummaryBytes(ctx context.Context, p Parser, f File, src []byte, inve
 	if err != nil {
 		return 0, 0, err
 	}
-	u := newUnit(f, syn, string(src))
+	u, err := compact(f, src, syn)
+	if err != nil {
+		return 0, 0, err
+	}
 	m, err := summarize(ctx, u, packagesOf(inventory))
 	if err != nil {
 		return 0, 0, err
