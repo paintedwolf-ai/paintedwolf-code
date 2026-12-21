@@ -16,7 +16,7 @@ what: '`{{ tool }}()` refused interactive fzf because no terminal session is att
 cause: The fzf command was invoked in interactive mode without an interactive terminal.
 why: Interactive fzf requires a terminal for TUI rendering and key input.
 fix: Pass `--filter` for non-interactive matching or run inside an interactive terminal session.
-instead: Use `fzf --filter` for non-interactive command execution
+instead: Run fzf with `--filter` for non-interactive command execution
 x-paintedwolf-scenarios:
   - id: default
     vars:
