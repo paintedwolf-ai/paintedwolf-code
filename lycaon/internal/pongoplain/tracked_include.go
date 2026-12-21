@@ -159,14 +159,6 @@ func (node *trackedIncludeNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 	// the include spends one step and its body spends its own.
 	state.step()
 
-	var childProv *provScope
-	if state.provActive {
-		if node.only {
-			childProv = newProvScope(nil)
-		} else {
-			childProv = newProvScope(provScopeFromContext(ctx))
-		}
-	}
 	for _, pair := range node.withPairs {
 		state.step()
 		val, evalErr := pair.expr.Evaluate(ctx)
@@ -174,14 +166,8 @@ func (node *trackedIncludeNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 			return evalErr
 		}
 		includeCtx[pair.key] = val
-		if childProv != nil {
-			childProv.set(pair.key, resolveExprProv(ctx, pair.rawExpr))
-		}
 	}
 	includeCtx[execStateKey] = state
-	if childProv != nil {
-		includeCtx[provScopeKey] = childProv
-	}
 
 	if execErr := node.tpl.ExecuteWriterUnbuffered(includeCtx, writer); execErr != nil {
 		var pErr *pongo2.Error
@@ -215,18 +201,11 @@ func parseTrackedIncludeTag(doc *pongo2.Parser, start *pongo2.Token, arguments *
 			if arguments.Match(pongo2.TokenSymbol, "=") == nil {
 				return nil, arguments.Error("Expected '='.", nil)
 			}
-			rawExpr := tokenSource(arguments)
 			valueExpr, err := arguments.ParseExpression()
 			if err != nil {
 				return nil, err
 			}
-			// Trim trailing "only" or next "key=..." from rawExpr is not needed
-			// because ParseExpression stops at the expression boundary; capture
-			// only the tokens consumed by ParseExpression.
-			if idx := strings.Index(rawExpr, " only"); idx >= 0 {
-				rawExpr = strings.TrimSpace(rawExpr[:idx])
-			}
-			includeNode.withPairs = append(includeNode.withPairs, bindingPair{key: keyToken.Val, expr: valueExpr, rawExpr: rawExpr})
+			includeNode.withPairs = append(includeNode.withPairs, bindingPair{key: keyToken.Val, expr: valueExpr})
 			if arguments.Match(pongo2.TokenIdentifier, "only") != nil {
 				includeNode.only = true
 				break

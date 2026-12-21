@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"weak"
@@ -13,11 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
-
-// provScopeKey carries the active shadow provenance scope in pongo2.Context.
-// Like execStateKey, it lexes as TokenNumber in templates so template
-// expressions cannot reference or shadow it.
-const provScopeKey = "1"
 
 const emitTagName = "_pw_emit"
 
@@ -40,250 +34,100 @@ func ComposedText(text string, values ...hostsyntax.Encoded) ComposedValue {
 	return ComposedValue{text: text, values: append([]hostsyntax.Encoded(nil), values...)}
 }
 
-type provLeaf struct {
+// provValue is an unexported provenance carrier used only in the observer
+// template pass. Its String method returns text without recording credit;
+// credit is granted strictly when pongo2's own evaluation of an output node
+// ({{ expr }} or firstof) produces a provValue.
+type provValue struct {
+	text   string
 	values []hostsyntax.Encoded
 }
 
-type provScope struct {
-	parent   *provScope
-	bindings map[string]any
-}
+func (v provValue) String() string { return v.text }
 
-func newProvScope(parent *provScope) *provScope {
-	return &provScope{parent: parent, bindings: map[string]any{}}
-}
-
-func (s *provScope) lookup(name string) (any, bool) {
-	for cur := s; cur != nil; cur = cur.parent {
-		if v, ok := cur.bindings[name]; ok {
-			return v, true
-		}
-	}
-	return nil, false
-}
-
-func (s *provScope) set(name string, v any) {
-	if s.bindings == nil {
-		s.bindings = map[string]any{}
-	}
-	s.bindings[name] = v
-}
-
-func provScopeFromContext(ctx *pongo2.ExecutionContext) *provScope {
-	if s, ok := ctx.Private[provScopeKey].(*provScope); ok {
-		return s
-	}
-	if s, ok := ctx.Public[provScopeKey].(*provScope); ok {
-		return s
-	}
-	return nil
-}
-
-func collectProvValues(node any, out *[]hostsyntax.Encoded) {
-	switch v := node.(type) {
-	case provLeaf:
-		*out = append(*out, v.values...)
-	case []any:
-		for _, item := range v {
-			collectProvValues(item, out)
-		}
-	}
-}
-
-func resolvePathProv(scope *provScope, expr string) any {
-	expr = strings.TrimSpace(expr)
-	if scope == nil || expr == "" {
-		return nil
-	}
-	// Strip balanced outer parentheses if present.
-	for strings.HasPrefix(expr, "(") && strings.HasSuffix(expr, ")") {
-		inner := strings.TrimSpace(expr[1 : len(expr)-1])
-		if inner == "" {
-			break
-		}
-		expr = inner
-	}
-	parts := strings.Split(expr, ".")
-	if len(parts) == 0 {
-		return nil
-	}
-	cur, ok := scope.lookup(strings.TrimSpace(parts[0]))
-	if !ok || cur == nil {
-		return nil
-	}
-	for _, seg := range parts[1:] {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
+// unwrapProv converts any provValue (or container holding provValues) back to
+// ordinary Go strings so conditional comparisons (==, !=, IsTrue, filters) in
+// trackedIfNode and trackedCompareBlockNode preserve exact ordinary string
+// semantics during the observer pass.
+func unwrapProv(v any) any {
+	switch x := v.(type) {
+	case provValue:
+		return x.text
+	case *pongo2.Value:
+		if x == nil {
 			return nil
 		}
-		switch container := cur.(type) {
-		case map[string]any:
-			next, exists := container[seg]
-			if !exists || next == nil {
-				return nil
-			}
-			cur = next
-		case []any:
-			idx, err := strconv.Atoi(seg)
-			if err != nil || idx < 0 || idx >= len(container) {
-				return nil
-			}
-			cur = container[idx]
-			if cur == nil {
-				return nil
-			}
-		default:
-			return nil
+		if pv, ok := x.Interface().(provValue); ok {
+			return pongo2.AsValue(pv.text)
 		}
-	}
-	return cur
-}
-
-// splitFilterPipeline splits a pongo2 expression on top-level '|' outside
-// quotes and parentheses.
-func splitFilterPipeline(raw string) []string {
-	var parts []string
-	start := 0
-	depth := 0
-	var quote byte
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		if quote != 0 {
-			if c == '\\' && i+1 < len(raw) {
-				i++
+		return x
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, item := range x {
+			if k == execStateKey {
+				out[k] = item
 				continue
 			}
-			if c == quote {
-				quote = 0
-			}
+			out[k] = unwrapProv(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = unwrapProv(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func plainExecutionContext(ctx *pongo2.ExecutionContext) *pongo2.ExecutionContext {
+	pub := make(pongo2.Context, len(ctx.Public))
+	for k, v := range ctx.Public {
+		if k == execStateKey {
+			pub[k] = v
 			continue
 		}
-		switch c {
-		case '"', '\'':
-			quote = c
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth > 0 {
-				depth--
-			}
-		case '|':
-			if depth == 0 {
-				parts = append(parts, strings.TrimSpace(raw[start:i]))
-				start = i + 1
-			}
-		}
+		pub[k] = unwrapProv(v)
 	}
-	parts = append(parts, strings.TrimSpace(raw[start:]))
-	return parts
+	priv := make(pongo2.Context, len(ctx.Private))
+	for k, v := range ctx.Private {
+		priv[k] = unwrapProv(v)
+	}
+	return &pongo2.ExecutionContext{
+		Public:     pub,
+		Private:    priv,
+		Autoescape: ctx.Autoescape,
+	}
 }
 
-func resolveExprProv(ctx *pongo2.ExecutionContext, rawExpr string) any {
-	scope := provScopeFromContext(ctx)
-	if scope == nil {
-		return nil
+// filterJoinPreservingProv matches pongo2's builtin join filter byte-for-byte
+// and carries element provValues forward when joining slices in the observer
+// pass. Normal renders never contain provValue and return a plain string.
+func filterJoinPreservingProv(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+	if !in.CanSlice() {
+		return in, nil
 	}
-	stages := splitFilterPipeline(strings.TrimSpace(rawExpr))
-	if len(stages) == 0 || stages[0] == "" {
-		return nil
-	}
-	cur := resolvePathProv(scope, stages[0])
-	if len(stages) == 1 {
-		return cur
-	}
-	// Evaluate primary truthiness once if a default filter appears.
-	primaryTruthy := false
-	primaryChecked := false
-	for _, stage := range stages[1:] {
-		name, arg, hasArg := strings.Cut(stage, ":")
-		name = strings.TrimSpace(name)
-		arg = strings.TrimSpace(arg)
-		switch name {
-		case "safe":
-			// Preserves provenance verbatim.
-		case "join":
-			// Joining a slice emits every element's provenance.
-			var flattened []hostsyntax.Encoded
-			collectProvValues(cur, &flattened)
-			if len(flattened) == 0 {
-				cur = nil
-			} else {
-				cur = provLeaf{values: flattened}
-			}
-		case "default":
-			if !hasArg {
-				return nil
-			}
-			if !primaryChecked {
-				primaryChecked = true
-				primaryTruthy = evalExpressionTruthy(ctx, stages[0])
-			}
-			if !primaryTruthy {
-				cur = resolvePathProv(scope, arg)
-				primaryTruthy = evalExpressionTruthy(ctx, arg)
-			}
-		default:
-			// Any other filter mutates or summarizes the string (e.g. length,
-			// upper, lower) and does not preserve verbatim host provenance.
-			return nil
+	sep := param.String()
+	sl := make([]string, 0, in.Len())
+	var carried []hostsyntax.Encoded
+	for i := 0; i < in.Len(); i++ {
+		elem := in.Index(i)
+		if pv, ok := elem.Interface().(provValue); ok {
+			carried = append(carried, pv.values...)
 		}
+		sl = append(sl, elem.String())
 	}
-	return cur
-}
-
-func evalExpressionTruthy(ctx *pongo2.ExecutionContext, rawExpr string) bool {
-	if ctx == nil || strings.TrimSpace(rawExpr) == "" {
-		return false
+	joined := strings.Join(sl, sep)
+	if len(carried) > 0 && joined != "" {
+		return pongo2.AsValue(provValue{text: joined, values: carried}), nil
 	}
-	// Evaluate path in ctx.Private / ctx.Public without running filters.
-	parts := strings.Split(strings.TrimSpace(rawExpr), ".")
-	if len(parts) == 0 {
-		return false
-	}
-	root := strings.TrimSpace(parts[0])
-	if root == "" {
-		return false
-	}
-	var cur any
-	var found bool
-	if v, ok := ctx.Private[root]; ok {
-		cur, found = v, true
-	} else if v, ok := ctx.Public[root]; ok {
-		cur, found = v, true
-	}
-	if !found || cur == nil {
-		return false
-	}
-	if pv, ok := cur.(*pongo2.Value); ok {
-		cur = pv.Interface()
-	}
-	for _, seg := range parts[1:] {
-		seg = strings.TrimSpace(seg)
-		switch container := cur.(type) {
-		case map[string]any:
-			cur, found = container[seg]
-			if !found {
-				return false
-			}
-		case []any:
-			idx, err := strconv.Atoi(seg)
-			if err != nil || idx < 0 || idx >= len(container) {
-				return false
-			}
-			cur = container[idx]
-		default:
-			return false
-		}
-		if pv, ok := cur.(*pongo2.Value); ok {
-			cur = pv.Interface()
-		}
-	}
-	return pongo2.AsValue(cur).IsTrue()
+	return pongo2.AsValue(joined), nil
 }
 
 type trackedEmitNode struct {
-	expr    pongo2.IEvaluator
-	rawExpr string
+	expr pongo2.IEvaluator
 }
 
 func (node *trackedEmitNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
@@ -297,8 +141,8 @@ func (node *trackedEmitNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2
 		return err
 	}
 	if state.provActive {
-		if resolved := resolveExprProv(ctx, node.rawExpr); resolved != nil {
-			collectProvValues(resolved, &state.emitted)
+		if pv, ok := val.Interface().(provValue); ok {
+			state.emitted = append(state.emitted, pv.values...)
 		}
 	}
 	_, _ = writer.WriteString(val.String())
@@ -306,7 +150,6 @@ func (node *trackedEmitNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2
 }
 
 func parseTrackedEmitTag(_ *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
-	rawExpr := tokenSource(arguments)
 	expr, err := arguments.ParseExpression()
 	if err != nil {
 		return nil, err
@@ -314,7 +157,7 @@ func parseTrackedEmitTag(_ *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Pa
 	if arguments.Remaining() > 0 {
 		return nil, arguments.Error("Malformed '_pw_emit'-tag arguments.", nil)
 	}
-	return &trackedEmitNode{expr: expr, rawExpr: rawExpr}, nil
+	return &trackedEmitNode{expr: expr}, nil
 }
 
 // rewriteEmitTags replaces every {{ expr }} outside comments and {% raw %}

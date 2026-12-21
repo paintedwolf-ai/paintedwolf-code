@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 
@@ -173,13 +172,13 @@ func executeWithHook(
 		if hasProv {
 			if obsTpl, obsErr := observerTemplateFor(tpl); obsErr == nil && obsTpl != nil {
 				obsState := &executionState{ctx: ctx, unobserved: true, provActive: true}
-				obsCtx := make(pongo2.Context, len(normalized)+2)
-				for k, v := range normalized {
+				obsCtx := make(pongo2.Context, len(provMap)+1)
+				for k, v := range provMap {
 					obsCtx[k] = v
 				}
 				obsCtx[execStateKey] = obsState
-				obsCtx[provScopeKey] = &provScope{bindings: provMap}
-				if obsExecErr := obsTpl.ExecuteWriterUnbuffered(obsCtx, io.Discard); obsExecErr == nil {
+				obsWriter := &boundedWriter{state: obsState}
+				if obsExecErr := obsTpl.ExecuteWriterUnbuffered(obsCtx, obsWriter); obsExecErr == nil && obsWriter.buf.String() == out {
 					emitted = obsState.emitted
 				}
 			}
@@ -265,41 +264,47 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, an
 	if v.CanInterface() {
 		switch typed := v.Interface().(type) {
 		case hostsyntax.Encoded:
-			val, _, err := b.normalize(reflect.ValueOf(typed.String()), depth)
+			text := typed.String()
+			val, _, err := b.normalize(reflect.ValueOf(text), depth)
 			if err != nil {
 				return reflect.Value{}, nil, err
 			}
-			if b.collectProv {
+			if b.collectProv && text != "" {
 				b.hasProv = true
-				return val, provLeaf{values: []hostsyntax.Encoded{typed}}, nil
+				return val, provValue{text: text, values: []hostsyntax.Encoded{typed}}, nil
 			}
-			return val, nil, nil
+			return val, text, nil
 		case ComposedValue:
 			val, _, err := b.normalize(reflect.ValueOf(typed.text), depth)
 			if err != nil {
 				return reflect.Value{}, nil, err
 			}
-			if b.collectProv && len(typed.values) > 0 {
+			if b.collectProv && typed.text != "" && len(typed.values) > 0 {
 				b.hasProv = true
-				return val, provLeaf{values: typed.values}, nil
+				return val, provValue{text: typed.text, values: typed.values}, nil
 			}
-			return val, nil, nil
+			return val, typed.text, nil
 		}
 	}
 	switch v.Kind() {
 	case reflect.Bool:
-		return reflect.ValueOf(v.Bool()), nil, nil
+		val := v.Bool()
+		return reflect.ValueOf(val), val, nil
 	case reflect.String:
 		if err := b.addBytes(v.Len()); err != nil {
 			return reflect.Value{}, nil, err
 		}
-		return reflect.ValueOf(v.String()), nil, nil
+		val := v.String()
+		return reflect.ValueOf(val), val, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return reflect.ValueOf(v.Int()), nil, nil
+		val := v.Int()
+		return reflect.ValueOf(val), val, nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint32, reflect.Uint64, reflect.Uint16, reflect.Uintptr:
-		return reflect.ValueOf(v.Uint()), nil, nil
+		val := v.Uint()
+		return reflect.ValueOf(val), val, nil
 	case reflect.Float32, reflect.Float64:
-		return reflect.ValueOf(v.Float()), nil, nil
+		val := v.Float()
+		return reflect.ValueOf(val), val, nil
 	case reflect.Map:
 		return b.normalizeMap(v, depth)
 	case reflect.Slice, reflect.Array:
@@ -324,10 +329,13 @@ func (b *contextBudget) normalizeMap(v reflect.Value, depth int) (reflect.Value,
 	}
 	out := make(map[string]any, v.Len())
 	var provOut map[string]any
+	if b.collectProv {
+		provOut = make(map[string]any, v.Len())
+	}
 	iter := v.MapRange()
 	for iter.Next() {
 		key := iter.Key().String()
-		if depth == 0 && (key == execStateKey || key == provScopeKey) {
+		if depth == 0 && key == execStateKey {
 			return reflect.Value{}, nil, fmt.Errorf("%w: reserved context key %q", ErrContextLimit, key)
 		}
 		if err := b.addBytes(len(key)); err != nil {
@@ -338,10 +346,7 @@ func (b *contextBudget) normalizeMap(v reflect.Value, depth int) (reflect.Value,
 			return reflect.Value{}, nil, err
 		}
 		out[key] = valueInterface(item)
-		if itemProv != nil {
-			if provOut == nil {
-				provOut = map[string]any{}
-			}
+		if provOut != nil {
 			provOut[key] = itemProv
 		}
 	}
@@ -362,16 +367,16 @@ func (b *contextBudget) normalizeList(v reflect.Value, depth int) (reflect.Value
 	}
 	out := make([]any, v.Len())
 	var provOut []any
+	if b.collectProv {
+		provOut = make([]any, v.Len())
+	}
 	for i := 0; i < v.Len(); i++ {
 		item, itemProv, err := b.normalize(v.Index(i), depth+1)
 		if err != nil {
 			return reflect.Value{}, nil, err
 		}
 		out[i] = valueInterface(item)
-		if itemProv != nil {
-			if provOut == nil {
-				provOut = make([]any, v.Len())
-			}
+		if provOut != nil {
 			provOut[i] = itemProv
 		}
 	}
@@ -381,6 +386,9 @@ func (b *contextBudget) normalizeList(v reflect.Value, depth int) (reflect.Value
 func (b *contextBudget) normalizeStruct(v reflect.Value, depth int) (reflect.Value, any, error) {
 	out := make(map[string]any)
 	var provOut map[string]any
+	if b.collectProv {
+		provOut = make(map[string]any)
+	}
 	typ := v.Type()
 	exported := 0
 	for i := 0; i < v.NumField(); i++ {
@@ -398,10 +406,7 @@ func (b *contextBudget) normalizeStruct(v reflect.Value, depth int) (reflect.Val
 		}
 		value := valueInterface(item)
 		out[field.Name] = value
-		if itemProv != nil {
-			if provOut == nil {
-				provOut = map[string]any{}
-			}
+		if provOut != nil {
 			provOut[field.Name] = itemProv
 		}
 		for _, tagName := range []string{"json", "yaml"} {
@@ -410,7 +415,7 @@ func (b *contextBudget) normalizeStruct(v reflect.Value, depth int) (reflect.Val
 					return reflect.Value{}, nil, err
 				}
 				out[alias] = value
-				if itemProv != nil {
+				if provOut != nil {
 					provOut[alias] = itemProv
 				}
 			}
