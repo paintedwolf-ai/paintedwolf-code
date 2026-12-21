@@ -157,23 +157,25 @@ class ShellDownloadResilienceTests(unittest.TestCase):
                     self.assertEqual(_dir_entries(dest_dir), ["file.bin"])
 
     def test_retry_after_exceeding_remaining_budget_stops_immediately(self) -> None:
-        def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:
-            req.send_response(429)
-            req.send_header("Retry-After", "60")
-            req.send_header("Content-Length", "0")
-            req.send_header("Connection", "close")
-            req.end_headers()
+        for retry_after in ("60", "999999999999999999999999999999"):
+            with self.subTest(retry_after=retry_after):
+                def handle(req: BaseHTTPRequestHandler, _attempt: int, hdr=retry_after) -> None:
+                    req.send_response(429)
+                    req.send_header("Retry-After", hdr)
+                    req.send_header("Content-Length", "0")
+                    req.send_header("Connection", "close")
+                    req.end_headers()
 
-        with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
-            dest_dir = Path(tmp) / "out"
-            dest = dest_dir / "file.bin"
-            res = _run_download(["--max-time", "3", "--url", server.url, "--output", str(dest)])
-            self.assertNotEqual(res.returncode, 0)
-            self.assertEqual(len(server.requests), 1)
-            self.assertIn("Retry-After", res.stderr)
-            self.assertIn("exceeds remaining budget", res.stderr)
-            self.assertFalse(dest.exists())
-            self.assertEqual(_dir_entries(dest_dir), [])
+                with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
+                    dest_dir = Path(tmp) / "out"
+                    dest = dest_dir / "file.bin"
+                    res = _run_download(["--max-time", "3", "--url", server.url, "--output", str(dest)])
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertEqual(len(server.requests), 1)
+                    self.assertIn("Retry-After", res.stderr)
+                    self.assertIn("exceeds remaining budget", res.stderr)
+                    self.assertFalse(dest.exists())
+                    self.assertEqual(_dir_entries(dest_dir), [])
 
     def test_four_attempt_ceiling_stops_after_four_transient_failures(self) -> None:
         def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:

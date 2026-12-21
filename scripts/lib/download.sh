@@ -117,7 +117,8 @@ _dl_parse_retry_after() {
   ' "${hdr_file}")"
   [[ -n "${raw}" ]] || return 1
   if [[ "${raw}" =~ ^[0-9]+$ ]]; then
-    printf '%s\n' "${raw}"
+    raw="${raw#"${raw%%[!0]*}"}"
+    printf '%s\n' "${raw:-0}"
     return 0
   fi
   if command -v python3 >/dev/null 2>&1; then
@@ -159,6 +160,20 @@ _dl_compute_backoff() {
       printf "%.3f\n", delay
     }
   '
+}
+
+# Compare arbitrary-length non-negative integer strings without 64-bit overflow.
+_dl_uint_ge() {
+  local a="$1" b="$2"
+  a="${a#"${a%%[!0]*}"}"
+  a="${a:-0}"
+  b="${b#"${b%%[!0]*}"}"
+  b="${b:-0}"
+  if (( ${#a} != ${#b} )); then
+    (( ${#a} > ${#b} ))
+    return
+  fi
+  [[ "${a}" == "${b}" || "${a}" > "${b}" ]]
 }
 
 _dl_ge() {
@@ -446,7 +461,7 @@ download_file() {
       local delay=""
       local retry_after=""
       if retry_after="$(_dl_parse_retry_after "${_dl_hdr_file}")"; then
-        if _dl_ge "${retry_after}" "${remaining}"; then
+        if _dl_uint_ge "${retry_after}" "${remaining}"; then
           echo "download: Retry-After (${retry_after}s) exceeds remaining budget (${remaining}s) for ${target_label}; stopping" >&2
           exit "${curl_rc}"
         fi
