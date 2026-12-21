@@ -391,9 +391,8 @@ def _pw_install_interruptible_sleep():
     time.sleep = _pw_sleep
 
 def _pw_install_database_paths(namespace):
-    # Session databases are opened only through sqlite3. Their folder lists
-    # the authorized names; any other file operation ends the run with a
-    # typed host stop.
+    # Route managed namespace directory listings through the host bridge and
+    # stop direct file operations on those operands with a typed host stop.
     import builtins, io, json, stat as _stat
     device = "/.pw_workspace/query"
     raw_open = builtins.open
