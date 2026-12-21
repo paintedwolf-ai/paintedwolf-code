@@ -344,6 +344,7 @@ func TestCrossDatabaseCoverageAcrossDistinctAliases(t *testing.T) {
 	m.BeginStatement(ctx, 4)
 	rows, err := c.QueryContext(ctx, "SELECT relation, reason, subject, count FROM main.coverage")
 	testutil.FailErr(t, "query main.coverage", err)
+	defer func() { testutil.FailErr(t, "close coverage rows", rows.Close()) }()
 	var gotCount int
 	for rows.Next() {
 		var rel, reason, subject string
@@ -354,7 +355,7 @@ func TestCrossDatabaseCoverageAcrossDistinctAliases(t *testing.T) {
 		}
 		gotCount++
 	}
-	testutil.FailErr(t, "close coverage rows", rows.Close())
+	testutil.FailErr(t, "coverage rows err", rows.Err())
 	if gotCount != 3 {
 		t.Fatalf("main.coverage returned %d rows across database boundary, want 3", gotCount)
 	}
