@@ -2333,6 +2333,12 @@
         "test:userlands": []
       }
     },
+    "python_suites": {
+      "targets": {
+        "test:runner": [],
+        "scripts:coverage:changes": []
+      }
+    },
     "repository_tools": {
       "targets": {
         "test:runner": [],

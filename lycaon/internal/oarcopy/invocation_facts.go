@@ -11,8 +11,7 @@ import (
 func PublishInvocationRecovery(facts map[string]any, tool string, args map[string]any, snapshot *toolcontract.ToolCapabilitySnapshot) {
 	facts["paintedwolf.command_surface"] = tool == toolcontract.ToolCommand
 	facts["paintedwolf.syntax_override_commands"] = strings.Join(syntaxOverrideCommands(tool), "`, `")
-	schemaTool, _ := facts["paintedwolf.argument_schema_tool"].(string)
-	facts["paintedwolf.argument_schema_matches_tool"] = schemaTool != "" && schemaTool == tool
+	PublishArgumentSchemaMatch(facts, tool)
 	contract, known := toolcontract.Lookup(tool)
 	if snapshot != nil {
 		contract = toolcontract.Contract{Capabilities: snapshot.Capabilities}
@@ -31,4 +30,10 @@ func PublishInvocationRecovery(facts map[string]any, tool string, args map[strin
 		_, requested := request[field]
 		facts["paintedwolf.missing_capability_"+field] = supported && args != nil && !requested
 	}
+}
+
+// PublishArgumentSchemaMatch compares the effective argument schema with the invoked tool.
+func PublishArgumentSchemaMatch(facts map[string]any, tool string) {
+	schemaTool, _ := facts["paintedwolf.argument_schema_tool"].(string)
+	facts["paintedwolf.argument_schema_matches_tool"] = schemaTool != "" && schemaTool == tool
 }
