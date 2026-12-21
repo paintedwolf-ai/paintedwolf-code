@@ -5,6 +5,7 @@ use std::future::Future;
 use std::io;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::DateTime;
 use rand::RngExt;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::StatusCode;
@@ -79,62 +80,36 @@ pub(crate) fn is_transient_reqwest_error(error: &reqwest::Error) -> bool {
     if let Some(status) = error.status() {
         return is_transient_status(status);
     }
-    if has_non_retryable_source(error) {
-        return false;
-    }
-    if error.is_timeout() || error.is_connect() || error.is_body() {
-        return true;
-    }
-    has_transient_io_source(error)
-}
-
-fn has_non_retryable_source(error: &dyn StdError) -> bool {
+    let mut transient_io = false;
     let mut current: Option<&dyn StdError> = Some(error);
     while let Some(err) = current {
         if err.downcast_ref::<rustls::Error>().is_some() {
-            return true;
+            return false;
         }
         if let Some(io_err) = err.downcast_ref::<io::Error>() {
-            if matches!(
-                io_err.kind(),
+            match io_err.kind() {
                 io::ErrorKind::InvalidData
-                    | io::ErrorKind::InvalidInput
-                    | io::ErrorKind::PermissionDenied
-                    | io::ErrorKind::Unsupported
-            ) {
-                return true;
-            }
-        }
-        current = err.source();
-    }
-    false
-}
-
-fn has_transient_io_source(error: &dyn StdError) -> bool {
-    let mut current: Option<&dyn StdError> = Some(error);
-    while let Some(err) = current {
-        if let Some(io_err) = err.downcast_ref::<io::Error>() {
-            if matches!(
-                io_err.kind(),
+                | io::ErrorKind::InvalidInput
+                | io::ErrorKind::PermissionDenied
+                | io::ErrorKind::Unsupported => return false,
                 io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::ConnectionAborted
-                    | io::ErrorKind::ConnectionRefused
-                    | io::ErrorKind::BrokenPipe
-                    | io::ErrorKind::TimedOut
-                    | io::ErrorKind::UnexpectedEof
-                    | io::ErrorKind::Interrupted
-                    | io::ErrorKind::WouldBlock
-                    | io::ErrorKind::NotConnected
-            ) {
-                return true;
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::ConnectionRefused
+                | io::ErrorKind::BrokenPipe
+                | io::ErrorKind::TimedOut
+                | io::ErrorKind::UnexpectedEof
+                | io::ErrorKind::Interrupted
+                | io::ErrorKind::WouldBlock
+                | io::ErrorKind::NotConnected => transient_io = true,
+                _ => {}
             }
         }
         current = err.source();
     }
-    false
+    error.is_timeout() || error.is_connect() || error.is_body() || transient_io
 }
 
-/// Parses an HTTP `Retry-After` header (delay-seconds or IMF-fixdate).
+/// Parses an HTTP `Retry-After` header (delay-seconds or RFC 2822 / IMF-fixdate).
 pub(crate) fn parse_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
     let raw = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
     if raw.is_empty() {
@@ -143,61 +118,17 @@ pub(crate) fn parse_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<
     if let Ok(secs) = raw.parse::<u64>() {
         return Some(Duration::from_secs(secs));
     }
-    let target_unix = parse_imf_fixdate(raw)?;
+    let target_unix = DateTime::parse_from_rfc2822(raw).ok()?.timestamp();
     let now_unix = now.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     let delta = target_unix.saturating_sub(now_unix).max(0) as u64;
     Some(Duration::from_secs(delta))
 }
 
-/// Parses RFC 9110 IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) into unix seconds.
-fn parse_imf_fixdate(value: &str) -> Option<i64> {
-    let mut parts = value.split_ascii_whitespace();
-    let _dow = parts.next()?;
-    let day: u32 = parts.next()?.parse().ok()?;
-    let month = match parts.next()? {
-        "Jan" => 1u32,
-        "Feb" => 2,
-        "Mar" => 3,
-        "Apr" => 4,
-        "May" => 5,
-        "Jun" => 6,
-        "Jul" => 7,
-        "Aug" => 8,
-        "Sep" => 9,
-        "Oct" => 10,
-        "Nov" => 11,
-        "Dec" => 12,
-        _ => return None,
-    };
-    let year: i64 = parts.next()?.parse().ok()?;
-    let time = parts.next()?;
-    let zone = parts.next()?;
-    if parts.next().is_some() || zone != "GMT" || !(1..=31).contains(&day) || year < 1970 {
-        return None;
-    }
-    let mut time_parts = time.split(':');
-    let hour: i64 = time_parts.next()?.parse().ok()?;
-    let minute: i64 = time_parts.next()?.parse().ok()?;
-    let second: i64 = time_parts.next()?.parse().ok()?;
-    if time_parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
-        return None;
-    }
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (i64::from(month) + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
-}
-
 fn compute_backoff(policy: RetryPolicy, attempt: usize) -> Duration {
     let shift = attempt.saturating_sub(1).min(30) as u32;
-    let multiplier = 1u32 << shift;
     let base = policy
         .base_delay
-        .saturating_mul(multiplier)
+        .saturating_mul(1u32 << shift)
         .min(policy.max_delay);
     if !policy.jitter || base.is_zero() {
         return base;
@@ -206,9 +137,7 @@ fn compute_backoff(policy: RetryPolicy, attempt: usize) -> Duration {
     if full_ms <= 1 {
         return base;
     }
-    let half_ms = full_ms / 2;
-    let jittered_ms = rand::rng().random_range(half_ms..=full_ms);
-    Duration::from_millis(jittered_ms)
+    Duration::from_millis(rand::rng().random_range((full_ms / 2)..=full_ms))
 }
 
 async fn sleep_cancellable(delay: Duration, is_cancelled: &mut impl FnMut() -> bool) -> bool {
@@ -264,20 +193,12 @@ where
                     return Err(error);
                 }
                 let delay = match retry_after {
-                    Some(server_delay) => {
-                        if server_delay >= remaining {
-                            return Err(error);
-                        }
-                        server_delay
-                    }
-                    None => {
-                        let backoff = compute_backoff(policy, attempt);
-                        if backoff >= remaining {
-                            return Err(error);
-                        }
-                        backoff
-                    }
+                    Some(server_delay) => server_delay,
+                    None => compute_backoff(policy, attempt),
                 };
+                if delay >= remaining {
+                    return Err(error);
+                }
                 if !sleep_cancellable(delay, &mut is_cancelled).await {
                     return Err(cancelled_error());
                 }
@@ -347,7 +268,7 @@ mod tests {
         assert_eq!(parse_retry_after(&headers, now), None);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn retry_after_exceeding_remaining_budget_stops_immediately() {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = attempts.clone();
@@ -359,7 +280,7 @@ mod tests {
                 max_delay: Duration::from_millis(50),
                 jitter: false,
             },
-            Instant::now() + Duration::from_secs(2),
+            started + Duration::from_secs(2),
             || false,
             || "cancelled",
             move |_| {
@@ -376,20 +297,61 @@ mod tests {
         .await;
         assert_eq!(result, Err("rate-limited"));
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
-        assert!(started.elapsed() < Duration::from_millis(250));
+        assert_eq!(Instant::now(), started);
     }
 
-    #[tokio::test]
-    async fn cancellation_during_backoff_stops_retry_promptly() {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancel_flag = cancelled.clone();
+    #[tokio::test(start_paused = true)]
+    async fn retry_after_within_budget_waits_requested_delay_and_retries() {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = attempts.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(30)).await;
+        let started = Instant::now();
+        let result: Result<&str, &str> = run_with_retry(
+            RetryPolicy {
+                max_attempts: 4,
+                base_delay: Duration::from_millis(5),
+                max_delay: Duration::from_millis(50),
+                jitter: false,
+            },
+            started + Duration::from_secs(30),
+            || false,
+            || "cancelled",
+            move |attempt| {
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    if attempt == 1 {
+                        Err(AttemptError::transient_with_retry_after(
+                            "rate-limited",
+                            Some(Duration::from_secs(3)),
+                        ))
+                    } else {
+                        Ok("recovered")
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(result, Ok("recovered"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(Instant::now() - started, Duration::from_secs(3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_during_backoff_stops_before_second_attempt() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_flag = cancelled.clone();
+        let entered_backoff = Arc::new(tokio::sync::Notify::new());
+        let signal_backoff = entered_backoff.clone();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let started = Instant::now();
+
+        let cancel_task = tokio::spawn(async move {
+            entered_backoff.notified().await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
             cancel_flag.store(true, Ordering::SeqCst);
         });
-        let started = Instant::now();
+
         let result: Result<(), &str> = run_with_retry(
             RetryPolicy {
                 max_attempts: 4,
@@ -397,21 +359,24 @@ mod tests {
                 max_delay: Duration::from_secs(10),
                 jitter: false,
             },
-            Instant::now() + Duration::from_secs(30),
+            started + Duration::from_secs(30),
             || cancelled.load(Ordering::SeqCst),
             || "cancelled",
             move |_| {
                 let counter = counter.clone();
+                let signal_backoff = signal_backoff.clone();
                 async move {
                     counter.fetch_add(1, Ordering::SeqCst);
+                    signal_backoff.notify_one();
                     Err(AttemptError::transient("temporary"))
                 }
             },
         )
         .await;
+        cancel_task.await.unwrap();
         assert_eq!(result, Err("cancelled"));
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(Instant::now() - started < Duration::from_secs(1));
     }
 
     #[tokio::test]
@@ -426,7 +391,9 @@ mod tests {
                 let mut buf = [0u8; 512];
                 let _ = socket.read(&mut buf).await;
                 // Fatal TLS alert: bad_certificate (level=2, desc=42).
-                let _ = socket.write_all(&[0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x2a]).await;
+                let _ = socket
+                    .write_all(&[0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x2a])
+                    .await;
             }
         });
         let client = crate::http_transport::client_builder()

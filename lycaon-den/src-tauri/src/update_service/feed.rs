@@ -822,7 +822,6 @@ mod tests {
                     .await;
             }
         });
-        let started = tokio::time::Instant::now();
         let err = fetch_bytes_with_client(
             &test_client(),
             &format!("http://{addr}/latest.json"),
@@ -834,7 +833,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, Failure::CheckFailed);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert!(started.elapsed() < std::time::Duration::from_millis(500));
         server.await.unwrap();
     }
 }

@@ -454,6 +454,7 @@ mod tests {
     struct TestProgress {
         active: Arc<AtomicBool>,
         cancel_after_first_chunk: bool,
+        on_cancel: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     }
 
     impl TestProgress {
@@ -461,6 +462,7 @@ mod tests {
             Self {
                 active: Arc::new(AtomicBool::new(true)),
                 cancel_after_first_chunk: false,
+                on_cancel: std::sync::Mutex::new(None),
             }
         }
     }
@@ -478,6 +480,14 @@ mod tests {
         async fn downloaded(&self, _bytes: u64, _total: Option<u64>) {
             if self.cancel_after_first_chunk {
                 self.active.store(false, Ordering::SeqCst);
+                if let Some(tx) = self
+                    .on_cancel
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take()
+                {
+                    let _ = tx.send(());
+                }
             }
         }
     }
@@ -656,6 +666,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_server = hits.clone();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(async move {
             if let Ok((mut socket, _)) = listener.accept().await {
                 hits_server.fetch_add(1, Ordering::SeqCst);
@@ -665,13 +676,14 @@ mod tests {
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n")
                     .await;
                 let _ = socket.write_all(&[0u8; 64]).await;
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                let _ = release_rx.await;
                 let _ = socket.write_all(&[0u8; 64]).await;
             }
         });
         let progress = TestProgress {
             active: Arc::new(AtomicBool::new(true)),
             cancel_after_first_chunk: true,
+            on_cancel: std::sync::Mutex::new(Some(release_tx)),
         };
         let err = download_artifact_with_policy(
             &progress,
