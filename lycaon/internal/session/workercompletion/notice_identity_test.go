@@ -82,7 +82,7 @@ func TestCurrentWorkerNoticesUsesTypedNoticeIdentityAndRejectsAbsentIDs(t *testi
 			makeKick("", "job-1"),
 		}
 		tail := api.LiveHostSignalTailMessages(durable)
-		if len(tail) != 1 || tail[0].NoticeMessageID != "" {
+		if len(tail) != 1 || tail[0].Projection.NoticeMessageID != "" {
 			t.Fatalf("tail = %+v, want empty NoticeMessageID for missing source ID", tail)
 		}
 		req := append(api.FilterProviderPromptHistory(durable), tail...)

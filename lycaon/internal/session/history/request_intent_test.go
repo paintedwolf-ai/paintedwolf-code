@@ -233,7 +233,7 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 		Authority:      api.ContentAuthoritySystem,
 		TrustTier:      api.ContentTrustTierTrusted,
 		ContextPinned:  true,
-		ModelProjected: true,
+		Projection: api.MessageProjectionMeta{ModelProjected: true},
 		ContentParts: []api.MessageContentPart{{
 			Source:    api.ContentSourceAuthorityNotice,
 			Content:   "Authority header",

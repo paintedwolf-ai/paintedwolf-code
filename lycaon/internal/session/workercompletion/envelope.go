@@ -257,7 +257,7 @@ func CurrentWorkerNotices(messages []api.Message) []string {
 				}
 			}
 		}
-		if noticeID := strings.TrimSpace(msg.NoticeMessageID); noticeID != "" {
+		if noticeID := strings.TrimSpace(msg.Projection.NoticeMessageID); noticeID != "" {
 			if _, ok := deliveredJobs[strings.TrimSpace(msg.WorkerID)]; ok {
 				addID(noticeID)
 			}

@@ -448,16 +448,22 @@ type WorkerResultRef struct {
 	Attempt  int    `json:"attempt"`
 }
 
-type Message struct {
+// MessageProjectionMeta holds host-only prompt-projection metadata outside HTTP and SSE.
+type MessageProjectionMeta struct {
+	// ModelProjected prevents repeated data marking within one request.
+	ModelProjected bool
 	// NoticeMessageID preserves the persisted notice message ID on a projected
 	// live tail kick without exposing it on the wire.
-	NoticeMessageID string           `json:"-"`
-	ID              string           `json:"id"`
-	Role            MessageRole      `json:"role"`
-	Content         string           `json:"content"`
-	Origin          MessageOrigin    `json:"origin"`
-	Authority       ContentAuthority `json:"authority"`
-	TrustTier       ContentTrustTier `json:"trust_tier"`
+	NoticeMessageID string
+}
+
+type Message struct {
+	ID        string           `json:"id"`
+	Role      MessageRole      `json:"role"`
+	Content   string           `json:"content"`
+	Origin    MessageOrigin    `json:"origin"`
+	Authority ContentAuthority `json:"authority"`
+	TrustTier ContentTrustTier `json:"trust_tier"`
 	// AuthorPersonID names the person who wrote a prompt message.
 	AuthorPersonID string `json:"author_person_id,omitempty"`
 	// ContentParts preserves instruction and data boundaries.
@@ -513,8 +519,8 @@ type Message struct {
 	// GeneratingTokens estimates tokens for the active stream.
 	GeneratingTokens int       `json:"generating_tokens,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
-	// ModelProjected prevents repeated data marking within one request.
-	ModelProjected bool `json:"-"`
+	// Projection carries host-only prompt-projection metadata outside HTTP and SSE.
+	Projection MessageProjectionMeta `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
 }

@@ -148,7 +148,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if HasAuthorityNotice(msg) {
 			hasNotice = true
 		}
-		if msg.ModelProjected {
+		if msg.Projection.ModelProjected {
 			out = append(out, msg)
 			continue
 		}
@@ -172,7 +172,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if len(parts) > 0 {
 			msg.Content = ProjectContentParts(msg.Role, parts)
 		}
-		msg.ModelProjected = true
+		msg.Projection.ModelProjected = true
 		out = append(out, msg)
 	}
 	if !hasNotice {
@@ -196,7 +196,7 @@ func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
 		ContentParts: []api.MessageContentPart{notice},
 		Origin:       api.MessageOriginHost,
 		Authority:    api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-		ModelProjected: true,
+		Projection:   api.MessageProjectionMeta{ModelProjected: true},
 	}
 }
 
@@ -223,7 +223,7 @@ func mergeContentAuthorityNotice(audience ContentAudience, msg api.Message) api.
 	parts = append(parts, api.MessageTextParts(msg)...)
 	msg.ContentParts = parts
 	msg.Content = ProjectContentParts(msg.Role, parts)
-	msg.ModelProjected = true
+	msg.Projection.ModelProjected = true
 	return msg
 }
 

@@ -198,7 +198,7 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 			}
 			out = append(out, Message{
 				ID:              liveHostSignalTailID(msg.ID, i),
-				NoticeMessageID: noticeMsgID,
+				Projection:   MessageProjectionMeta{NoticeMessageID: noticeMsgID},
 				Role:            MessageRoleUser,
 				Origin:          MessageOriginHost,
 				Authority:       ContentAuthoritySystem,
