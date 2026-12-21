@@ -2,10 +2,13 @@ package toolexecution
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -38,19 +41,34 @@ func admitCredentialFiles(ctx context.Context, tool string, tc tools.ToolContext
 	if tc.Effects.CredentialFiles == nil {
 		return nil, nil
 	}
-	err := tc.Effects.CredentialFiles.Await(ctx, tools.CredentialWait{ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID})
+	err := tc.Effects.CredentialFiles.Await(ctx, tools.CredentialWait{
+		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID,
+		Role: observability.SessionCallRole(tc.Identity.ParentSessionID),
+	})
 	if err == nil {
 		return nil, nil
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
+	reason := "credential screening evidence is unavailable"
+	retryable := false
+	data := map[string]any{
+		"surface":     tool,
+		"fault_stage": secretmatch.FaultStageManagedSecretStore,
+	}
+	var issue *projectroot.CoverageIssue
+	if errors.As(err, &issue) {
+		reason = issue.Error()
+		retryable = issue.Retryable
+		if issue.Reason != "" {
+			data["coverage_reason"] = issue.Reason
+		}
+	}
+	data["reason"] = reason
 	return &toolrejection.ToolReject{
-		Code: policycode.OutboundSecretScreenFailed,
-		Data: map[string]any{
-			"surface":     tool,
-			"fault_stage": secretmatch.FaultStageManagedSecretStore,
-			"reason":      err.Error(),
-		},
+		Code:      policycode.OutboundSecretScreenFailed,
+		Retryable: retryable,
+		Data:      data,
 	}, nil
 }

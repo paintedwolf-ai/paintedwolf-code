@@ -3,27 +3,30 @@ package toolexecution
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func (e *Approvals) awaitApproval(
 	ctx context.Context,
 	tool string,
 	args map[string]any,
-	tc tools.ToolContext,
+	tcPtr *tools.ToolContext,
 	approvalResult *hitl.ApprovalResult,
 	confReq confine.Request,
 ) (map[string]any, error) {
+	tc := *tcPtr
 	action := hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, tc.ActiveRootPath()),
@@ -86,15 +89,21 @@ func (e *Approvals) awaitApproval(
 	} else if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
 	} else if toolcontract.IsClass(tool, toolcontract.ClassPythonExecution) {
-		if script, _ := args["script"].(string); strings.TrimSpace(script) != "" {
-			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
-				action.Presentation.Command = abs
-			} else {
-				action.Presentation.Command = script
-			}
-		} else if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
-			action.Presentation.Command = "-m " + mod
+		validated, err := projectpaths.ValidatePythonToolArgs(args)
+		if err != nil {
+			return nil, err
 		}
+		boundInv, err := projectpaths.BindPythonApproval(ctx, tc, validated)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case boundInv.HasScript:
+			action.Presentation.Command = boundInv.Script.GuestPath
+		case validated.Mode == pythoncatalog.ModeModule:
+			action.Presentation.Command = "-m " + validated.Module
+		}
+		tcPtr.Host.BoundPython = &boundInv
 	}
 	if tool == toolcontract.ToolCommandStop && e.backgroundCommand != nil {
 		handle, _ := args["handle"].(string)

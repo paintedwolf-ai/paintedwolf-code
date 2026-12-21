@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogidentity"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
+	"github.com/lycaon/lycaon/test/contract/invariants/classification"
 	"github.com/lycaon/lycaon/test/contract/invariants/closure"
 	"github.com/lycaon/lycaon/test/contract/invariants/densource"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
@@ -40,6 +41,7 @@ var coreFamilies = []invariants.Family{
 	closure.Family,
 	failclosed.Family,
 	untypedboundary.Family,
+	classification.Family,
 }
 
 // structuralFamilies registers cross-tree structural invariant families.

@@ -313,7 +313,7 @@ func newWatchPromptHarness(t *testing.T, completions ...*modelcall.Completion) *
 	testutil.FailErr(t, "create session", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 6, 17, 19, 0, 0, time.UTC))
-	ws := watch.NewStore(repos.DB(), clock)
+	ws := watch.NewStore(repos.DB(), clock, watch.ProjectRootAuthority(repos.DB()))
 	ws.SetMatchReceiptMint(repos.Evidence.MintWatchMatchReceiptTx)
 
 	ceSvc := closeoutevidence.New(repos.Sessions, repos.Evidence)
@@ -338,10 +338,9 @@ func newWatchPromptHarness(t *testing.T, completions ...*modelcall.Completion) *
 	deps.Model.LLM = &sequentialLLMClient{completions: completions}
 	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
-	deps.Context.PromptTurnSurface = func(string) string { return "implement_investigate" }
 	deps.Context.BuildMessages = func(ctx context.Context, s *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 		reqSeq++
-		d, err := delivery.PrepareWatches(ctx, s, fmt.Sprintf("req-%d", reqSeq))
+		d, err := delivery.PrepareWatches(ctx, s, inject.WatchDestination{Key: fmt.Sprintf("req-%d", reqSeq)})
 		if err != nil {
 			return nil, err
 		}
@@ -520,9 +519,23 @@ func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 
 		var wakeText string
 		ok, err := watch.TryScheduleAmbientWake(t.Context(), h.watches, h.session.ID, watch.AmbientWakeGate{
-			DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
+			DispatchTurn: func(ctx context.Context, _, _, text string, admission *store.SubmissionAdmission) error {
+				if !admission.Eligible(ctx) {
+					t.Fatal("wake refused")
+				}
+				tx, err := h.store.DB().BeginTx(ctx, nil)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = tx.Rollback() }()
+				if err := admission.BeforeCommit(ctx, tx); err != nil {
+					return err
+				}
+				if err := tx.Commit(); err != nil {
+					return err
+				}
 				wakeText = text
-				return onAdmitted()
+				return admission.AfterCommit()
 			},
 		})
 		testutil.FailErr(t, "schedule wake", err)

@@ -3,11 +3,19 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// Sentinel errors returned when a program has no single settled verification child.
+var (
+	ErrVerificationChildNotFound  = errors.New("declared checker did not execute")
+	ErrVerificationChildAmbiguous = errors.New("checker ran more than once; attach the intended execution")
+	ErrVerificationChildNoStatus  = errors.New("child has no process status")
 )
 
 // VerificationReceipts reads scoped execution evidence for the verify tool.
@@ -45,7 +53,7 @@ func (v VerificationReceipts) ReadChild(ctx context.Context, session, intent, ex
 		return result, err
 	}
 	if !status.Valid {
-		return result, fmt.Errorf("child has no process status")
+		return result, ErrVerificationChildNoStatus
 	}
 	result.StartedAt, err = time.Parse(time.RFC3339Nano, started)
 	if err != nil {
@@ -97,7 +105,7 @@ func (v VerificationReceipts) MatchingChild(ctx context.Context, session, progra
 		}
 		if start >= 0 && end >= start && end <= len(source) && textfile.StringSHA256(source[start:end]) == checker {
 			if match != "" {
-				return "", fmt.Errorf("checker ran more than once; attach the intended execution")
+				return "", ErrVerificationChildAmbiguous
 			}
 			match = id
 		}
@@ -106,7 +114,7 @@ func (v VerificationReceipts) MatchingChild(ctx context.Context, session, progra
 		return "", err
 	}
 	if match == "" {
-		return "", fmt.Errorf("declared checker did not execute")
+		return "", ErrVerificationChildNotFound
 	}
 	return match, nil
 }

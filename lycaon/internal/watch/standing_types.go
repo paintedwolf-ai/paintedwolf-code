@@ -14,22 +14,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// The host accepts USD per run; the wire bound is in nano-USD.
+const (
+	minRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdMin) / 1e9
+	maxRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdMax) / 1e9
+)
+
 const (
 	MaxConcurrentProjectRuns    = 4
 	DefaultMinGapMinutes        = 15
-	MinStandingGapMinutes       = 15
-	MaxStandingGapMinutes       = 1440
 	DefaultRunSpendLimitUSD     = 2.00
-	MinRunSpendLimitUSD         = 0.10
-	MaxRunSpendLimitUSD         = 100.00
-	DefaultDailyRunCap          = 24
-	MinDailyRunCap              = 1
-	MaxDailyRunCap              = 96
-	MinEveryMinutes             = 15
-	MaxEveryMinutes             = 10080
+	DefaultDailyRunCap          = 8
 	MaxConsecutiveFailures      = 3
 	CompletedRetentionWindow    = 30 * 24 * time.Hour
 	MaxCatchupWindow            = 24 * time.Hour
+	RecentRunWindow             = 24 * time.Hour
 	standingLastEvalCursorKey   = "standing:last_eval"
 	standingPendingChangeKey    = "standing:pending_change"
 	NoticeStandingWatchPaused   = "standing_watch_paused"
@@ -67,6 +66,7 @@ type StandingWatch struct {
 	ModelID             string                 `json:"model_id"`
 	RunSpendLimitUSD    float64                `json:"run_spend_limit_usd"`
 	AllowUnpriced       bool                   `json:"allow_unpriced"`
+	DailyResetAt        time.Time              `json:"daily_reset_at"`
 	DailyRunCap         int                    `json:"daily_run_cap"`
 	TimeZone            string                 `json:"time_zone"`
 	State               State                  `json:"state"`
@@ -93,12 +93,13 @@ type StandingWatchInput struct {
 	MinGapMinutes    *int                   `json:"min_gap_minutes,omitempty"`
 	Target           *StandingTarget        `json:"target,omitempty"`
 	WorkflowID       string                 `json:"workflow_id,omitempty"`
-	ModelID          string                 `json:"model_id,omitempty"`
+	ModelID          *string                `json:"model_id,omitempty"`
 	RunSpendLimitUSD *float64               `json:"run_spend_limit_usd,omitempty"`
 	AllowUnpriced    *bool                  `json:"allow_unpriced,omitempty"`
 	DailyRunCap      *int                   `json:"daily_run_cap,omitempty"`
 	TimeZone         string                 `json:"time_zone,omitempty"`
-	Authority        Authority              `json:"-"`
+	Enable           *bool                  `json:"enable,omitempty"`
+	ClearGate        bool                   `json:"clear_gate,omitempty"`
 }
 
 // StandingWatchPatch carries partial edits to an existing standing watch.
@@ -121,6 +122,10 @@ type StandingWatchPatch struct {
 
 // WatchRun records one scheduled, change-triggered, or manual standing-watch run.
 type WatchRun struct {
+	Sequence        int64
+	WatchState      string
+	WatchName       string
+	ReservedAt      *time.Time
 	RunID           string          `json:"run_id"`
 	WatchID         string          `json:"watch_id"`
 	ProjectID       string          `json:"project_id"`
@@ -157,17 +162,16 @@ type StandingRunDispatchOutcome struct {
 }
 
 type ModelPriceCheck func(ctx context.Context, projectID, modelID string) (priced bool, err error)
-type PersonAccessCheck func(ctx context.Context, projectID, personID string) (allowed bool, err error)
 type SessionTargetCheck func(ctx context.Context, projectID, sessionID string) (exists bool, busy bool, err error)
-type ProjectDefaultsFunc func(ctx context.Context, projectID string) (workflowID, modelID, timeZone string, authority Authority)
+type ProjectDefaultsFunc func(ctx context.Context, roots []string) (workflowID, modelID, timeZone string)
 type StandingRunDispatcher func(ctx context.Context, sw StandingWatch, run WatchRun, promptText string) (StandingRunDispatchOutcome, error)
 type StandingNoticeEmitter func(ctx context.Context, projectID, watchID, watchName, code, reason string, clear bool)
-type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int)
+type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int, sequence int64) error
 
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {
+	ResolveExecution   func(context.Context, StandingWatch) (string, error)
 	ModelPriceCheck    ModelPriceCheck
-	PersonAccessCheck  PersonAccessCheck
 	SessionTargetCheck SessionTargetCheck
 	ProjectDefaults    ProjectDefaultsFunc
 	RunDispatcher      StandingRunDispatcher
@@ -178,13 +182,15 @@ type StandingCallbacks struct {
 
 // StandingEngine manages person-owned standing watches and their run lifecycle.
 type StandingEngine struct {
-	store *Store
-	mu    sync.RWMutex
-	cb    StandingCallbacks
+	recovering      bool
+	store           *Store
+	mu              sync.RWMutex
+	cb              StandingCallbacks
+	capacityChanged map[string]chan struct{}
 }
 
 func newStandingEngine(store *Store) *StandingEngine {
-	return &StandingEngine{store: store}
+	return &StandingEngine{store: store, capacityChanged: make(map[string]chan struct{})}
 }
 
 func (e *StandingEngine) SetCallbacks(cb StandingCallbacks) {
@@ -288,23 +294,20 @@ func ConvertAgentTimerForStanding(cond awaitstore.Condition, repeat bool, anchor
 	}
 	out := awaitstore.Condition{Kind: "timer"}
 	if repeat {
-		mins := max(MinEveryMinutes, min(MaxEveryMinutes, (cond.DelayMS+59999)/60000))
+		mins := max(api.WatchConditionEveryMinutesMin, min(api.WatchConditionEveryMinutesMax, (cond.DelayMS+59999)/60000))
 		out.EveryMinutes = mins
 		return out
-	}
-	loc, err := loadConditionLocation(timeZone)
-	if err != nil || loc == nil {
-		loc = time.UTC
 	}
 	due := anchor.Add(time.Duration(cond.DelayMS) * time.Millisecond)
 	if minDue := now.Add(time.Minute); due.Before(minDue) {
 		due = minDue
 	}
-	localDue := due.In(loc).Truncate(time.Minute)
-	if due.In(loc).After(localDue) {
-		localDue = localDue.Add(time.Minute)
+	// A wall-clock minute can name two different instants during a fall-back.
+	rounded := due.UTC().Truncate(time.Minute)
+	if due.After(rounded) {
+		rounded = rounded.Add(time.Minute)
 	}
-	out.At = localDue.Format("2006-01-02T15:04")
+	out.At = rounded.Format(time.RFC3339)
 	if strings.TrimSpace(timeZone) != "" {
 		out.TimeZone = strings.TrimSpace(timeZone)
 	} else {

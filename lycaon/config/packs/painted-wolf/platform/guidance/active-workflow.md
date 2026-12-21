@@ -1,7 +1,7 @@
 <!-- lycaon-workflow-runtime:v1 -->
 ## Workflow
 
-User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting action{% else %}stop before conflicting action{% endif %}. `topology` defines the shape; each **gate leaf** must pass.
+User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting action{% else %}stop before conflicting action{% endif %}.{% if topology %} `topology` defines the shape.{% endif %} A phase that lists gates needs each of them to pass; the phase-exit section below says how the current phase ends.
 
 {% if workflow_id %}- **workflow**: `{{ workflow_id }}`{% if workflow_version %}@{{ workflow_version }}{% endif %}
 {% endif %}{% if run_id %}- **run_id**: `{{ run_id }}`
@@ -65,7 +65,7 @@ Wait for the child workflow `{{ phase_exit.invoke_workflow_id }}` to finish (`ch
 {% elif phase_exit.open_gates or phase_exit.dormant_gates %}{% if phase_exit.open_gates %}
 Satisfy {% if phase_exit.open_gates|length > 1 %}these gate leaves — none has passed yet{% else %}this gate leaf — it has not passed yet{% endif %}: {% for g in phase_exit.open_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %}.
 {% endif %}{% if phase_exit.dormant_gates %}
-{% for g in phase_exit.dormant_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} {% if phase_exit.dormant_gates|length > 1 %}are event-scoped and dormant — not failing, just not activated yet{% else %}is event-scoped and dormant — not failing, just not activated yet{% endif %}. Doing the phase work is what activates {% if phase_exit.dormant_gates|length > 1 %}them{% else %}it{% endif %}.
+{% for g in phase_exit.dormant_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} {% if phase_exit.dormant_gates|length > 1 %}have not been activated yet and are not failing{% else %}has not been activated yet and is not failing{% endif %}. Doing the phase work activates {% if phase_exit.dormant_gates|length > 1 %}them{% else %}it{% endif %}.
 {% endif %}{% elif phase_exit.complete_when %}
 This phase completes on `{{ phase_exit.complete_when }}`.
 {% else %}

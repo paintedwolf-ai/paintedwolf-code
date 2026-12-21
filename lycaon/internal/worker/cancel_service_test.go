@@ -60,24 +60,35 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 
 	msgs, err := mgr.Runner.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
-	if len(msgs) != 2 {
-		t.Fatalf("messages = %d want canonical assistant-call/result pair", len(msgs))
+	if len(msgs) != 3 {
+		t.Fatalf("messages = %d want immutable dispatch pair + single append-only completion row", len(msgs))
 	}
 	if msgs[0].Role != api.MessageRoleAssistant || len(msgs[0].ToolCalls) != 1 || msgs[0].ToolCalls[0].Name != "task" {
 		t.Fatalf("messages = %+v want assistant task call first", msgs)
 	}
-	result := msgs[1]
-	if result.Role != api.MessageRoleTool || result.WorkerSummary == nil || result.ToolResult == nil {
-		t.Fatalf("messages = %+v want projected task result with worker_summary", msgs)
+	dispatch := msgs[1]
+	if dispatch.Role != api.MessageRoleTool || dispatch.ToolResult == nil || dispatch.WorkerSummary != nil {
+		t.Fatalf("persisted dispatch row mutated: %+v", dispatch)
 	}
-	if result.ToolResult.AssistantMessageID != msgs[0].ID || result.ToolResult.ToolCallID != msgs[0].ToolCalls[0].ID {
-		t.Fatalf("canonical pair is not linked: call=%+v result=%+v", msgs[0], result)
+	if dispatch.ToolResult.AssistantMessageID != msgs[0].ID || dispatch.ToolResult.ToolCallID != msgs[0].ToolCalls[0].ID {
+		t.Fatalf("canonical pair is not linked: call=%+v dispatch=%+v", msgs[0], dispatch)
 	}
-	if result.WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
-		t.Fatalf("worker_summary.status = %q", result.WorkerSummary.Status)
+	completion := msgs[2]
+	if !api.IsWorkerCompletionRecordMessage(completion) || completion.WorkerID != jobID || completion.WorkerSummary == nil {
+		t.Fatalf("append-only completion row malformed: %+v", completion)
 	}
-	if !strings.Contains(result.WorkerSummary.Envelope, "state=\"canceled\"") || strings.Contains(result.WorkerSummary.Envelope, jobID) {
-		t.Fatalf("tool envelope = %q", result.WorkerSummary.Envelope)
+	if completion.WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
+		t.Fatalf("worker_summary.status = %q", completion.WorkerSummary.Status)
+	}
+	if !strings.Contains(completion.WorkerSummary.Envelope, "state=\"canceled\"") || strings.Contains(completion.WorkerSummary.Envelope, jobID) {
+		t.Fatalf("tool envelope = %q", completion.WorkerSummary.Envelope)
+	}
+	page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, parent.ID, api.TranscriptPageQuery{Limit: 10})
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	if len(page.Messages) != 3 || page.Messages[1].ID != dispatch.ID ||
+		page.Messages[1].WorkerSummary == nil || page.Messages[1].WorkerSummary.Status != api.WorkerSummaryStatusCanceled ||
+		!strings.Contains(page.Messages[1].WorkerSummary.Envelope, "state=\"canceled\"") {
+		t.Fatalf("projected client card missing canceled summary: %+v", page.Messages)
 	}
 }
 

@@ -3,12 +3,12 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -75,7 +75,6 @@ func (l *PromptLoop) ExecuteBatchForContract(
 }
 
 // toolBatch runs one assistant message's tool calls: ordering, concurrency, holds, and settlement.
-
 func registryContract(reg tools.ToolRegistry, name string) (toolcontract.Contract, bool) {
 	if reg == nil {
 		return toolcontract.Contract{}, false
@@ -123,6 +122,7 @@ type toolCallOutcome struct {
 	toolName           string
 	toolArgs           map[string]any
 	toolMsg            api.Message
+	outputBanner       string
 	taskCommitted      bool
 	handleEligible     bool
 	deliveries         []tools.SourceDeliveryTag
@@ -187,9 +187,15 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.UserIntentID = base.Turn.UserIntentID
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
+	refreshed.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
+		Known:      base.Turn.TurnWorkerRoster.Known,
+		Unreadable: base.Turn.TurnWorkerRoster.Unreadable,
+		Rounds:     maps.Clone(base.Turn.TurnWorkerRoster.Rounds),
+	}
 	refreshed.Turn.TurnPrograms = base.Turn.TurnPrograms
 	refreshed.Turn.TurnOfferedToolNames = slices.Clone(base.Turn.TurnOfferedToolNames)
 	refreshed.Turn.TurnOfferedToolSchemas = base.Turn.TurnOfferedToolSchemas
+	refreshed.Turn.TurnOfferedToolBindings = maps.Clone(base.Turn.TurnOfferedToolBindings)
 	refreshed.Turn.Reader = base.Turn.Reader
 	refreshed.Source.ModelSourceContext = base.Source.ModelSourceContext
 	refreshed.Source.AskMode = base.Source.AskMode
@@ -252,6 +258,40 @@ type toolBatchOutcome struct {
 	planItemCompleted    bool
 }
 
+func applyTurnStateToToolContext(
+	ctx context.Context,
+	baseToolCtx *tools.ToolContext,
+	history []api.Message,
+	turnSurfaceID string,
+	st *promptLoopTurnState,
+) (context.Context, inject.CoordinatorTurnFrame, inject.Machine) {
+	if baseToolCtx.Source.EditorDocuments != nil {
+		baseToolCtx.Source.EditorReadBases = tools.NewAgentReadBases(
+			baseToolCtx.Source.EditorDocuments.FreezeAgentReads(baseToolCtx.Identity.ProjectID, baseToolCtx.Identity.SessionID),
+		)
+	}
+	baseToolCtx.Turn.TurnSurfaceID = strings.TrimSpace(turnSurfaceID)
+	baseToolCtx.Turn.UserIntentID = currentUserIntentID(history)
+	if st == nil {
+		return ctx, inject.CoordinatorTurnFrame{}, inject.Machine{}
+	}
+	frame := st.coordinatorFrame
+	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
+	baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
+	baseToolCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
+		Known:      st.turnWorkerRoster.Known,
+		Unreadable: st.turnWorkerRoster.Unreadable,
+		Rounds:     maps.Clone(st.turnWorkerRoster.Rounds),
+	}
+	baseToolCtx.Turn.TurnPrograms = st.turnPrograms
+	baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
+	baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
+	baseToolCtx.Turn.TurnOfferedToolBindings = maps.Clone(st.offeredToolBindings)
+	baseToolCtx.Turn.Reader = st.reader
+	baseToolCtx.Source.ModelSourceContext = st.output.sourceContext
+	return tools.WithAgentPolicy(ctx, st.output.policyCheck), frame, st.machine
+}
+
 func (l *toolBatch) executeToolCallsInTurn(
 	ctx context.Context,
 	sess *api.Session,
@@ -284,27 +324,9 @@ func (l *toolBatch) executeToolCallsInTurn(
 			return result, err
 		}
 	}
-	if baseToolCtx.Source.EditorDocuments != nil {
-		baseToolCtx.Source.EditorReadBases = tools.NewAgentReadBases(baseToolCtx.Source.EditorDocuments.FreezeAgentReads(baseToolCtx.Identity.ProjectID, baseToolCtx.Identity.SessionID))
-	}
-	baseToolCtx.Turn.TurnSurfaceID = strings.TrimSpace(turnSurfaceID)
-	baseToolCtx.Turn.UserIntentID = currentUserIntentID(history)
-	frame := inject.CoordinatorTurnFrame{}
-	machine := inject.Machine{}
-	if st != nil {
-		frame = st.coordinatorFrame
-		machine = st.machine
-	}
-	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
-	if st != nil {
-		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
-		baseToolCtx.Turn.TurnPrograms = st.turnPrograms
-		baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
-		baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
-		baseToolCtx.Turn.Reader = st.reader
-		baseToolCtx.Source.ModelSourceContext = st.output.sourceContext
-		ctx = tools.WithAgentPolicy(ctx, st.output.policyCheck)
-	}
+	var frame inject.CoordinatorTurnFrame
+	var machine inject.Machine
+	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
 	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	var lastToolTS time.Time
 	assistantCommitted := false
@@ -362,6 +384,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 					toolName:       out.toolName,
 					toolArgs:       run[0].Args,
 					toolMsg:        out.toolMsg,
+					outputBanner:   out.outputBanner,
 					handleEligible: out.handleEligible,
 					deliveries:     out.deliveries,
 				}, &lastToolTS, st,
@@ -504,6 +527,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				toolName:          out.toolName,
 				toolArgs:          call.Args,
 				toolMsg:           out.toolMsg,
+				outputBanner:      out.outputBanner,
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
 				deliveries:        out.deliveries,
@@ -584,6 +608,7 @@ type singleToolOutcome struct {
 	advanced       bool
 	toolName       string
 	toolMsg        api.Message
+	outputBanner   string
 	completion     *api.ToolCompletion
 	taskCommitted  bool
 	handleEligible bool
@@ -629,23 +654,13 @@ func (l *toolBatch) executeOneToolCall(
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
 	}
-	projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded())
-	if projected.reject != nil {
-		run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, run, projected.reject.Code, projected.reject.Data)
-		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
-	}
-	run.content = projected.content
-	run.facts = run.facts.Merge(projected.facts)
-	run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, projected.limit)
-	// Spill refusal ends the call.
-	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
-		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
-	}
-
 	// Policy and transcript use the same result provenance.
 	toolOrigin := api.MessageOriginTool
 	if ingestion.IsRetrievalTool(tc.Name) {
 		toolOrigin = api.MessageOriginRetrieval
+	}
+	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, &run); ok {
+		return refused
 	}
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
@@ -679,6 +694,7 @@ func (l *toolBatch) executeOneToolCall(
 		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
 		toolName:          tc.Name,
 		toolMsg:           toolMsg,
+		outputBanner:      run.outputBanner,
 		completion:        run.captures.completion,
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),

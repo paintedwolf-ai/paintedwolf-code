@@ -2,6 +2,7 @@ package messageview
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -96,10 +97,31 @@ func fieldMarks(meta *api.HostSecretRedactionMeta, field string) []api.RedactedS
 	return out
 }
 
+// WorkerSummaryProjection carries the latest durable WorkerSummary and its
+// paired SourceContext for a worker job across transcript page boundaries.
+// Ord records the durable transcript ordinal of the summary row (0 when
+// unavailable in-memory) so older in-page summaries never overwrite a newer
+// durable projection.
+type WorkerSummaryProjection struct {
+	Summary       *api.WorkerSummaryMeta
+	SourceContext *api.SourceContext
+	Ord           int64
+}
+
 // TranscriptMessagesWithOrigins projects a slice of messages, resolving each
 // tool result's call_origin from its owning assistant message in msgs or from
 // extraAssistantOrigins (keyed by assistant message ID) across page edges.
 func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map[string]api.MessageOrigin) []api.Message {
+	return TranscriptMessagesWithContext(msgs, extraAssistantOrigins, nil)
+}
+
+// TranscriptMessagesWithContext projects a slice of messages, resolving each
+// tool result's call_origin and worker completion summary across page edges.
+func TranscriptMessagesWithContext(
+	msgs []api.Message,
+	extraAssistantOrigins map[string]api.MessageOrigin,
+	extraWorkerSummaries map[string]WorkerSummaryProjection,
+) []api.Message {
 	originByMsgID := make(map[string]api.MessageOrigin, len(extraAssistantOrigins))
 	for id, origin := range extraAssistantOrigins {
 		if id != "" && origin != "" {
@@ -107,7 +129,32 @@ func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map
 		}
 	}
 	originByCallID := make(map[string]api.MessageOrigin)
+	summaryByJobID := make(map[string]WorkerSummaryProjection, len(extraWorkerSummaries))
+	for jobID, proj := range extraWorkerSummaries {
+		jobID = strings.TrimSpace(jobID)
+		if jobID == "" || proj.Summary == nil {
+			continue
+		}
+		summaryByJobID[jobID] = proj
+	}
 	for _, msg := range msgs {
+		if msg.WorkerSummary != nil {
+			if jobID := strings.TrimSpace(msg.WorkerSummary.WorkerID); jobID != "" {
+				existing, hasExisting := summaryByJobID[jobID]
+				// Never let an older in-page summary overwrite a newer durable projection.
+				if !hasExisting || existing.Ord == 0 || msg.Ord >= existing.Ord {
+					srcCtx := msg.SourceContext
+					if srcCtx == nil {
+						srcCtx = msg.WorkerSummary.SourceContext
+					}
+					summaryByJobID[jobID] = WorkerSummaryProjection{
+						Summary:       msg.WorkerSummary,
+						SourceContext: srcCtx,
+						Ord:           msg.Ord,
+					}
+				}
+			}
+		}
 		if msg.Role != api.MessageRoleAssistant || msg.Origin == "" {
 			continue
 		}
@@ -128,6 +175,14 @@ func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map
 				callOrigin = origin
 			} else if origin := originByMsgID[msg.ToolResult.AssistantMessageID]; origin != "" {
 				callOrigin = origin
+			}
+			if msg.WorkerSummary == nil && msg.ToolResult.Dispatch != nil {
+				if jobID := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); jobID != "" {
+					if proj, ok := summaryByJobID[jobID]; ok && proj.Summary != nil {
+						msg.WorkerSummary = proj.Summary
+						msg.SourceContext = proj.SourceContext
+					}
+				}
 			}
 		}
 		out[i] = TranscriptMessageWithCallOrigin(msg, callOrigin)

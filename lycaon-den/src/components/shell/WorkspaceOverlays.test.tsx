@@ -16,6 +16,15 @@ const seams = vi.hoisted(() => ({
   recent: null as unknown as ComponentProps<typeof RecentChatSwitcher>, peers: null as unknown as ComponentProps<typeof PeerViewSwitcher>,
   help: null as unknown as ComponentProps<typeof ShortcutHelpOverlay>, diff: null as unknown as ComponentProps<typeof DiffViewerDrawer>,
   focus: vi.fn(async () => undefined), close: vi.fn(async () => undefined),
+  diffRequest: { projectId: "project", path: "notes.txt" } as Record<string, unknown>,
+  resolveSourceRequest: vi.fn((args: Record<string, unknown>) => ({
+    status: "resolved" as const,
+    request: {
+      absolutePath: args.rootId === "outside" ? "/tmp/notes.txt" : "/garden/notes.txt",
+      rootId: (args.rootId as string | undefined) ?? "root",
+      ...(args.fileId ? { fileId: args.fileId as string } : {}),
+    },
+  })),
 }));
 vi.mock("../project/ProjectLauncher.tsx", () => ({ ProjectLauncher: (p: typeof seams.launcher) => { createEffect(() => ({ ...p }), (next) => { seams.launcher = next; }); return null; } }));
 vi.mock("../search/Crossbar.tsx", () => ({ Crossbar: (p: typeof seams.crossbar) => { createEffect(() => ({ ...p }), (next) => { seams.crossbar = next; }); return null; } }));
@@ -26,10 +35,10 @@ vi.mock("../source/diff/DiffViewerDrawer.tsx", () => ({ DiffViewerDrawer: (p: ty
 vi.mock("../first-time-tips/FirstTimeTipsLayer.tsx", () => ({ FirstTimeTipsLayer: () => null }));
 vi.mock("../../find/EditorCommandBar.tsx", () => ({ EditorCommandBar: () => <div>Find</div> }));
 vi.mock("../../find/find-controller.ts", () => ({ editorCommandBarPlacement: () => "shell" }));
-vi.mock("../../platform/navigation/in-app-diff.ts", () => ({ diffViewerRequest: () => ({ projectId: "project", path: "notes.txt" }) }));
+vi.mock("../../platform/navigation/in-app-diff.ts", () => ({ diffViewerRequest: () => seams.diffRequest }));
 vi.mock("../../platform/navigation/open-source.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../platform/navigation/open-source.ts")>(),
-  resolveSourceRequest: () => ({ status: "resolved", request: { absolutePath: "/garden/notes.txt", rootId: "root" } }),
+  resolveSourceRequest: (args: Record<string, unknown>) => seams.resolveSourceRequest(args),
 }));
 vi.mock("../../platform/windows/item-windows.ts", () => ({ closeItemWindow: seams.close }));
 vi.mock("../../platform/windows/editor-windows.ts", () => ({ focusEditorWindow: seams.focus }));
@@ -108,5 +117,29 @@ describe("workspace overlays", () => {
     expect(seams.diff.request).toMatchObject({ projectId: "project", absolutePath: "/garden/notes.txt", rootId: "root" });
     expect(seams.diff.rootRefs).toEqual([{ id: "root", path: "/garden", is_primary: true }]);
     await Promise.resolve();
+  });
+
+  it("preserves outside rootId and fileId when resolving a DiffViewerDrawer request", () => {
+    seams.resolveSourceRequest.mockClear();
+    seams.diffRequest = { projectId: "project", path: "tmp/notes.txt", rootId: "outside", fileId: "file-1" };
+    try {
+      mountOverlays();
+      expect(seams.resolveSourceRequest).toHaveBeenCalledWith({
+        projectId: "project",
+        rootId: "outside",
+        path: "tmp/notes.txt",
+        fileId: "file-1",
+        intent: "transient",
+      });
+      expect(seams.diff.request).toMatchObject({
+        projectId: "project",
+        path: "tmp/notes.txt",
+        absolutePath: "/tmp/notes.txt",
+        rootId: "outside",
+        fileId: "file-1",
+      });
+    } finally {
+      seams.diffRequest = { projectId: "project", path: "notes.txt" };
+    }
   });
 });

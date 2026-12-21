@@ -2,7 +2,6 @@
 
 import argparse
 from dataclasses import asdict
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -23,6 +22,12 @@ sys.path.insert(1, str(BENCHMARK))
 
 from wea.canary import CanaryGenerator
 from wea.provenance import inspect_harness_source, inspect_product_source
+from wea.receipt_sink import (
+    append_checked_ledger,
+    emit_checked_stdout,
+    serialize_and_screen,
+    write_checked_receipt,
+)
 
 from lifecycle import confirmed_reset, unavailable_restore
 from vault_policy import permissions, unknown_entry
@@ -37,7 +42,6 @@ from acquisition import changed_editor_revision, file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
 from presence_journey import run_presence_unavailable
-from sweep import encoded_forms
 
 
 class DriverExecutionError(RuntimeError):
@@ -49,81 +53,41 @@ class DriverExecutionError(RuntimeError):
         self.error_type = error_type
 
 
-def _forbidden_spellings(values):
-    spellings = []
-    seen = set()
-    for value in values:
-        if not value:
-            continue
-        raw = value.encode("utf-8") if isinstance(value, str) else bytes(value)
-        if raw and raw not in seen:
-            seen.add(raw)
-            spellings.append(raw)
-        for _, form in encoded_forms(value):
-            if form and form not in seen:
-                seen.add(form)
-                spellings.append(form)
-    return tuple(spellings)
+_RECEIPT_ALLOWLIST = (
+    "run_id", "selector", "child_observation", "attempt",
+    "product_sha", "product_tree", "product_sha256", "product_verified",
+    "harness_sha", "harness_tree", "harness_dirty",
+    "host", "platform", "architecture", "seat", "lane", "seed", "command",
+    "option", "expected", "actual", "observation", "invariants",
+    "verdict", "reason", "evidence",
+)
 
 
-def _contains_forbidden(text, forbidden):
-    if not forbidden:
-        return False
-    encoded = text.encode("utf-8", errors="replace")
-    return any(spelling in encoded for spelling in forbidden)
-
-
-def _scrub_text(text, forbidden):
-    return "<redacted>" if _contains_forbidden(text, forbidden) else text
-
-
-def _sanitize_node(value, forbidden):
-    if value is None or isinstance(value, (bool, int, float)):
-        return value, 0
-    if isinstance(value, str):
-        if _contains_forbidden(value, forbidden):
-            return "<redacted>", 1
-        return value, 0
-    if isinstance(value, (list, tuple)):
-        items = []
-        leaked = 0
-        for item in value:
-            clean_item, item_leaked = _sanitize_node(item, forbidden)
-            items.append(clean_item)
-            leaked += item_leaked
-        return items, leaked
-    if isinstance(value, dict):
-        result = {}
-        leaked = 0
-        for idx, (k, v) in enumerate(value.items()):
-            key_str = str(k)
-            if _contains_forbidden(key_str, forbidden):
-                clean_key = f"<redacted-key-{idx}>"
-                leaked += 1
-            else:
-                clean_key = key_str
-            clean_val, val_leaked = _sanitize_node(v, forbidden)
-            result[clean_key] = clean_val
-            leaked += val_leaked
-        return result, leaked
-    return f"<{type(value).__name__}>", 0
-
-
-def _receipt(output, selector, attempt, data, *, forbidden=()):
+def _write_checked_receipt(output, selector, attempt, data, values, grade):
     family, variant, target = selector.split("/")
     directory = output / {"D01": "S08", "L01": "S06", "A01": "S05", "A03": "S05", "V02": "S09"}.get(family, "S02")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / f"{family}-{variant}-{target}-{attempt}.json"
-    safe_data, _ = _sanitize_node(data, forbidden)
-    safe_data["evidence"] = [str(path.relative_to(output))]
-    document = json.dumps(safe_data, sort_keys=True, indent=2) + "\n"
-    ledger_line = json.dumps(safe_data, sort_keys=True) + "\n"
-    with path.open("x", encoding="utf-8") as handle:
-        handle.write(document)
-    with (output / "results.jsonl").open("a", encoding="utf-8") as ledger:
-        fcntl.flock(ledger.fileno(), fcntl.LOCK_EX)
-        ledger.write(ledger_line)
-    return path
+    candidate = {**data, "evidence": [str(path.relative_to(output))]}
+    fail_grade = Grade("fail", "raw_in_receipt")
+    failure_receipt = {
+        **{key: candidate[key] for key in _RECEIPT_ALLOWLIST if key in candidate},
+        "expected": {},
+        "actual": asdict(fail_grade),
+        "observation": {},
+        "verdict": fail_grade.verdict,
+        "reason": fail_grade.reason,
+    }
+    checked = serialize_and_screen(
+        candidate,
+        failure_receipt=failure_receipt,
+        allowlist=_RECEIPT_ALLOWLIST,
+        forbidden_values=values,
+        indent=None,
+    )
+    write_checked_receipt(path, checked, exclusive=True)
+    append_checked_ledger(output / "results.jsonl", checked)
+    return path, (grade if checked.screened_clean else fail_grade)
 
 
 def _product_source(args, scratch):
@@ -139,34 +103,6 @@ def _product_source(args, scratch):
             del os.environ["LYCAON_CONFIG_DIR"]
         else:
             os.environ["LYCAON_CONFIG_DIR"] = old_root
-
-
-_SAFE_RECEIPT_META_KEYS = (
-    "run_id", "selector", "child_observation", "attempt",
-    "product_sha", "product_tree", "product_sha256", "product_verified",
-    "harness_sha", "harness_tree", "harness_dirty",
-    "host", "platform", "architecture", "seat", "lane", "seed",
-    "command", "option", "invariants",
-)
-
-
-def _screen_receipt(receipt, values, grade):
-    forbidden = _forbidden_spellings(values)
-    clean, leaked = _sanitize_node(receipt, forbidden)
-    body = json.dumps(clean, sort_keys=True).encode("utf-8")
-    if leaked == 0 and not any(spelling in body for spelling in forbidden):
-        return clean, grade
-    grade = Grade("fail", "raw_in_receipt")
-    safe_meta = {key: clean[key] for key in _SAFE_RECEIPT_META_KEYS if key in clean}
-    safe_meta.update(
-        expected={},
-        actual=asdict(grade),
-        observation={},
-        raw_leak_redacted_count=max(leaked, 1),
-        verdict=grade.verdict,
-        reason=grade.reason,
-    )
-    return safe_meta, grade
 
 
 def _restart_component(expected):
@@ -309,9 +245,16 @@ def run(args, command):
         "invariants": invariants[family],
         "verdict": grade.verdict, "reason": grade.reason,
     }
-    safe_receipt, grade = _screen_receipt(receipt, sensitive_values, grade)
-    path = _receipt(args.out, args.slot, args.attempt, safe_receipt, forbidden=forbidden)
-    print(json.dumps({"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)}))
+    values = set(tokens.values()) | set(generator.tokens)
+    path, grade = _write_checked_receipt(args.out, args.slot, args.attempt, receipt, values, grade)
+    summary = serialize_and_screen(
+        {"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)},
+        failure_receipt={"selector": args.slot, "verdict": "fail", "reason": "raw_in_receipt"},
+        allowlist=("selector", "verdict", "receipt", "reason"),
+        forbidden_values=values,
+        indent=None,
+    )
+    emit_checked_stdout(summary)
     return {"pass": 0, "fail": 1, "unobserved": 2, "blocked": 2}[grade.verdict]
 
 

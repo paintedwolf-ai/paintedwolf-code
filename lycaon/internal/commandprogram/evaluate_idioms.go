@@ -30,7 +30,11 @@ func (w procSubstPipeWriter) WithActivity(activity *ExecutionWait) io.Writer {
 }
 
 func (w procSubstPipeWriter) Close() error {
-	return w.pipe.CloseProducer(nil)
+	return w.CloseWithError(nil)
+}
+
+func (w procSubstPipeWriter) CloseWithError(err error) error {
+	return w.pipe.CloseProducer(err)
 }
 
 type procSubstStagedOutput struct {
@@ -159,7 +163,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	} else {
 		g.io.setReader(0, pipe.ConsumerEnd())
 		g.io.setWriter(1, &syncWriter{w: f.io.streams.Output})
-		subst = NewProcessSubstitution(path, op, nil, func() (io.WriteCloser, bool) {
+		subst = NewProcessSubstitution(path, op, nil, func() (ProcessSubstitutionWriter, bool) {
 			return procSubstPipeWriter{pipe: pipe}, true
 		})
 	}

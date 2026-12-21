@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"time"
+	"github.com/lycaon/lycaon/internal/observability"
 )
 
 const defaultUtilityCallTimeout = 2 * time.Minute
@@ -99,6 +102,7 @@ func (n PlaneNamer) Name(ctx context.Context, systemPrompt, userPrompt string) (
 	if n.Summarizer == nil {
 		return "", ErrLiteUnavailable
 	}
+	ctx, _ = observability.WithIndependentCall(ctx, observability.CallRoleUtility, n.Summarizer.Purpose, "")
 	n.Summarizer.Class = UtilityClassGift
 	// Completion tokens include reasoning even when visible output is a title.
 	name, err := n.Summarizer.SummarizeRequired(ctx, systemPrompt, userPrompt, 1024)
@@ -117,15 +121,27 @@ func (s *Service) Namer(purpose, projectDir, sessionID, projectID string) Utilit
 	if s == nil {
 		return nil
 	}
+	kind, err := modelcall.ProducerForPurpose(purpose)
+	if err != nil {
+		return unregisteredNamer{err: err}
+	}
 	sum := s.BindSummarizer(&RegistrySummarizer{
-		Scope:      SettingsScopeProject,
-		ProjectID:  projectID,
-		ProjectDir: projectDir,
-		Purpose:    purpose,
-		Class:      UtilityClassGift,
+		Scope:        SettingsScopeProject,
+		ProjectID:    projectID,
+		ProjectDir:   projectDir,
+		Purpose:      purpose,
+		ProducerKind: kind,
+		Class:        UtilityClassGift,
 	})
 	if sessionID != "" {
 		sum.Cost = nil // session cost is attached by the caller when needed
 	}
 	return PlaneNamer{Summarizer: sum}
+}
+
+// unregisteredNamer refuses every name for a purpose no producer declares.
+type unregisteredNamer struct{ err error }
+
+func (n unregisteredNamer) Name(context.Context, string, string) (string, error) {
+	return "", n.err
 }

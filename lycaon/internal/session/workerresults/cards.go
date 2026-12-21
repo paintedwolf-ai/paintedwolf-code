@@ -3,12 +3,14 @@ package workerresults
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +21,6 @@ type MessageReader interface {
 }
 type TranscriptWriter interface {
 	Append(context.Context, string, ...api.Message) error
-	Update(context.Context, string, string, api.Message) error
 }
 type TaskLookup interface {
 	Get(string) (*api.WorkerTask, bool)
@@ -174,8 +175,16 @@ func workerDispatchPairFrom(in WorkerDispatchRowInput) (workerDispatchPair, erro
 	}, nil
 }
 
-// Project writes a committed worker result to its transcript projection.
+// Project appends a committed terminal worker result to the transcript without
+// mutating the persisted dispatch row or its tool-call pairing.
 func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.WorkerSummaryMeta) error {
+	return m.ProjectOccurrence(ctx, parentID, jobID, "", ws)
+}
+
+// ProjectOccurrence appends a worker outcome keyed by a producer-supplied
+// durable occurrenceID (or "terminal" when empty) without mutating the
+// persisted dispatch row.
+func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta) error {
 	if m == nil || m.messages == nil {
 		return fmt.Errorf("worker card service unavailable")
 	}
@@ -188,6 +197,9 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 	}
 	if err := validateWorkerSummary(jobID, ws); err != nil {
 		return err
+	}
+	if (ws.Status == api.WorkerSummaryStatusHeld || ws.Status == api.WorkerSummaryStatusNeedsDecision) && strings.TrimSpace(occurrenceID) == "" {
+		return fmt.Errorf("nonterminal worker summary (%s) requires producer occurrence_id", ws.Status)
 	}
 	var task *api.WorkerTask
 	if m.queue != nil {
@@ -218,33 +230,55 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 			return err
 		}
 	}
-	toolMsg, ok := EnqueuedTaskToolMessageForJob(msgs, jobID)
-	if !ok {
+	if _, ok := EnqueuedTaskToolMessageForJob(msgs, jobID); !ok {
 		return fmt.Errorf("worker card projection missing for job %s", jobID)
 	}
 	// A terminal observation invalidates earlier conclusions even if publication fails.
 	if m.closeouts != nil {
 		m.closeouts.ResumeWork(ctx, parentID)
 	}
-	toolMsg.WorkerSummary = ws
-	toolMsg.SourceContext = ws.SourceContext
-	promoteWorkerEnvelopeToBody(toolMsg, ws.Envelope)
-	return m.transcript.Update(ctx, parentID, toolMsg.ID, *toolMsg)
+	if err := m.transcript.Append(ctx, parentID, workerCompletionMessage(parentID, jobID, occurrenceID, ws)); err != nil {
+		if errors.Is(err, store.ErrDuplicateMessageID) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
-// promoteWorkerEnvelopeToBody replaces dispatch content with completion content.
-func promoteWorkerEnvelopeToBody(msg *api.Message, envelope string) {
-	envelope = strings.TrimSpace(envelope)
-	if msg == nil || envelope == "" {
-		return
+const workerCompletionMessageNamespace = "worker.completion.summary"
+
+// WorkerCompletionMessageID derives the deterministic message ID for one
+// worker outcome: (parentID, jobID, "terminal") when occurrenceID is empty,
+// or (parentID, jobID, occurrenceID) for a producer-supplied nonterminal
+// occurrence.
+func WorkerCompletionMessageID(parentID, jobID, occurrenceID string) string {
+	occ := strings.TrimSpace(occurrenceID)
+	if occ == "" {
+		occ = "terminal"
 	}
-	msg.Content = envelope
-	msg.ContentParts = nil
-	if msg.ToolResult != nil {
-		msg.ToolResult.Content = envelope
+	key := workerCompletionMessageNamespace + ":" +
+		strings.TrimSpace(parentID) + ":" +
+		strings.TrimSpace(jobID) + ":" + occ
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
+}
+
+func workerCompletionMessage(parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta) api.Message {
+	envelope := strings.TrimSpace(ws.Envelope)
+	return api.Message{
+		ID:            WorkerCompletionMessageID(parentID, jobID, occurrenceID),
+		Role:          api.MessageRoleUser,
+		Origin:        api.MessageOriginHost,
+		Authority:     api.ContentAuthorityNone,
+		TrustTier:     api.ContentTrustTierTrusted,
+		Visibility:    api.MessageVisibilityInternal,
+		WorkerID:      strings.TrimSpace(jobID),
+		Content:       envelope,
+		WorkerSummary: ws,
+		SourceContext: ws.SourceContext,
+		// Preserve completion structure during context compaction.
+		Diet: &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope},
 	}
-	// Preserve completion structure during context compaction.
-	msg.Diet = &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope}
 }
 
 func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {

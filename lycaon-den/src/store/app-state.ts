@@ -35,7 +35,13 @@ import { mergeTurnClocks } from "../chat/session/turn-clock.ts";
 import { mergeTurnLoads } from "../chat/session/turn-load.ts";
 import { latestMessageSnapshot, messageLiveFieldsEqual } from "../chat/transcript/projection/messages-equal.ts";
 import { mergedWorkerProgressFromEvent, reconcileSessionWorkersFromList, workerStoreFingerprint, workerTasksSliceEqual, workersForSession } from "../chat/worker/workers-model.ts";
-import { createSessionActivityActions, mutateSessionActivity } from "./session-activity-actions.ts";
+import {
+  createLlmCallOrderTracker,
+  createSessionActivityActions,
+  createSessionActivityTracker,
+  mutateSessionActivity,
+  reconcileBootstrapLlmCall,
+} from "./session-activity-actions.ts";
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
 import { createGitCacheActions } from "./git-cache-actions.ts";
 import { type AppState, type AppStoreActions, type AppStore, type CodeScanSubscription } from "./app-state-model.ts";
@@ -180,12 +186,14 @@ export function createAppStore(
     });
   };
   const observedRevisions = new TranscriptObservedRevisions();
+  const llmCallOrder = createLlmCallOrderTracker();
   const residencyPolicy = (sessionId: string | undefined) => {
     const keepOrds = sessionId ? transcriptReaderReach(sessionId) : undefined;
     return keepOrds ? { keepOrds } : undefined;
   };
+  const activityTracker = createSessionActivityTracker();
   const actions: AppStoreActions = {
-    ...createSessionActivityActions(state, setState),
+    ...createSessionActivityActions(state, setState, llmCallOrder, activityTracker),
     ...createSessionCoordinationActions(state, setState),
     ...createGitCacheActions(setState),
     setSidecarStatus(status) {
@@ -212,10 +220,16 @@ export function createAppStore(
         draft.queueDraft = queue;
         draft.coordinatorRunContext = bootstrap.coordinator;
         mutateSessionActivity(draft, sid, (entry) => {
-          entry.activities = bootstrap.activities?.length
-            ? Object.fromEntries(bootstrap.activities.map((activity) => [activity.activity_id, activity]))
-            : undefined;
-          if (session.status !== SESSION_STATUS.BUSY) entry.llmTurn = undefined;
+          entry.activities = activityTracker.reconcileBootstrap(sid, entry.activities, bootstrap.activities);
+          reconcileBootstrapLlmCall(
+            llmCallOrder,
+            sid,
+            entry,
+            bootstrap.active_llm_call,
+            session.status === SESSION_STATUS.BUSY,
+            bootstrap.active_llm_call_seq,
+            bootstrap.active_llm_call_epoch,
+          );
         });
         const replaced = draft.workers.filter((worker) => worker.parent_session_id?.trim() === sid);
         const otherWorkers = draft.workers.filter(

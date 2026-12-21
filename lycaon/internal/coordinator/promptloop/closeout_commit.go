@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -14,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,6 +33,9 @@ type closeoutRetryState struct {
 	codes           []string
 	// noFurtherTurn marks the response being settled as the run's last.
 	noFurtherTurn bool
+	// admittedEligibility records the eligibility version when citation repair opened
+	// so late worker outcomes or generation changes invalidate obsolete repair.
+	admittedEligibility *promptresult.EligibilityDisposition
 }
 
 type closeoutCommitOutcome struct {
@@ -65,6 +71,17 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 		return out, fmt.Errorf("closeout grounding not configured")
 	}
 	draft := read.Draft
+	if current := l.checkReportEligibility(ctx, sess, history, surfaceID, st); current != nil {
+		if st != nil {
+			if !allowsCloseoutCommit(current, draft) || (st.closeoutRetry.admittedEligibility != nil && st.closeoutRetry.admittedEligibility.StaleAgainst(current)) {
+				st.eligibility = current
+				return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, current)
+			}
+			st.eligibility = current
+		} else if !allowsCloseoutCommit(current, draft) {
+			return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, current)
+		}
+	}
 	if l.Deps.CloseoutStallState != nil && !l.Deps.CloseoutStallState(ctx, sessionID).Active {
 		st.closeoutRetry.prevKey = ""
 		st.closeoutRetry.codes = nil
@@ -117,6 +134,20 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 		return l.emitAssembledCloseout(ctx, sess, sessionID, surfaceID, draft, []string{code}, st, history)
 	}
 
+	return l.commitValidatedCloseoutReport(ctx, sess, sessionID, surfaceID, st, history, assistantMsg, draft, observation)
+}
+
+func (l *turnCloseout) commitValidatedCloseoutReport(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID, surfaceID string,
+	st *promptLoopTurnState,
+	history []api.Message,
+	assistantMsg api.Message,
+	draft guidance.CloseoutDraft,
+	observation closeoutReportObservation,
+) (closeoutCommitOutcome, error) {
+	var out closeoutCommitOutcome
 	presented := strings.TrimSpace(guidance.PresentCloseoutMarkdown(draft, observation.citations.Resolved))
 	report := draft.Report()
 	assistantMsg.Content = presented
@@ -125,6 +156,9 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 	binding := completionReportBinding(st)
 	assistantMsg.WorkflowRunID = binding.RunID
 	assistantMsg.CompletionReport = completionReportMeta(surfaceID, binding, report)
+	if l.Deps.VerificationSummary != nil {
+		assistantMsg.CompletionReport.VerificationSummary = l.Deps.VerificationSummary(ctx, sess, history)
+	}
 	report = guidance.BindCloseoutPresentArtifacts(report, history)
 	if len(report.ArtifactIDs) > 0 {
 		assistantMsg.ArtifactIDs = append([]string(nil), report.ArtifactIDs...)
@@ -138,10 +172,63 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 			break
 		}
 	}
+	var admittedForCommit *promptresult.EligibilityDisposition
+	if rechecked := l.checkReportEligibility(ctx, sess, history, surfaceID, st); rechecked != nil {
+		if st != nil {
+			if !allowsCloseoutCommit(rechecked, draft) || (st.eligibility != nil && st.eligibility.StaleAgainst(rechecked)) {
+				st.eligibility = rechecked
+				return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, rechecked)
+			}
+			st.eligibility = rechecked
+		} else if !allowsCloseoutCommit(rechecked, draft) {
+			return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, rechecked)
+		}
+		admittedForCommit = rechecked
+	}
 	if st != nil && !toolreach.FromContext(ctx).Known() {
 		ctx = toolreach.WithRequest(ctx, st.requestReach())
 	}
-	committed, err := l.Projection.commitGuardedAssistantTurn(ctx, sess, sessionID, history, surfaceID, assistantMsg)
+	beforePromote := func(promoteCtx context.Context) error {
+		latest := l.checkReportEligibility(promoteCtx, sess, history, surfaceID, st)
+		if latest == nil {
+			return nil
+		}
+		if !allowsCloseoutCommit(latest, draft) || (admittedForCommit != nil && admittedForCommit.StaleAgainst(latest)) {
+			if st != nil {
+				st.eligibility = latest
+			}
+			return errEligibilityChangedAtPromotion
+		}
+		if st != nil {
+			st.eligibility = latest
+		}
+		return nil
+	}
+	var promoGuard *store.PromotionVersionGuard
+	if admittedForCommit != nil {
+		promoGuard = &store.PromotionVersionGuard{
+			WorkerGeneration: admittedForCommit.WorkerGeneration,
+			ProgressVersion:  admittedForCommit.ProgressVersion,
+			ProgressRootID:   sessionID,
+		}
+	}
+	barrierMode := promptresult.CompletionBarrierOrdinary
+	if admittedForCommit.AllowsBlockedReport() && draft.IsBlockedVerificationReport() {
+		barrierMode = promptresult.CompletionBarrierBlockedReport
+	}
+	committed, err := l.Projection.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, assistantMsg, barrierMode, beforePromote, promoGuard)
+	if errors.Is(err, errEligibilityChangedAtPromotion) || errors.Is(err, store.ErrStalePromotionVersion) {
+		if errors.Is(err, store.ErrStalePromotionVersion) {
+			if latest := l.checkReportEligibility(ctx, sess, history, surfaceID, st); latest != nil && st != nil {
+				st.eligibility = latest
+			}
+		}
+		var current *promptresult.EligibilityDisposition
+		if st != nil {
+			current = st.eligibility
+		}
+		return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, current)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -240,9 +327,81 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 		out.history = history
 		return out, nil
 	}
+	if st != nil && st.eligibility != nil {
+		st.closeoutRetry.admittedEligibility = st.eligibility
+	}
 	out.retry = true
 	out.history = history
 	return out, nil
+}
+
+func allowsCloseoutCommit(disp *promptresult.EligibilityDisposition, draft guidance.CloseoutDraft) bool {
+	if disp.AllowsOrdinaryCompletion() {
+		return true
+	}
+	return disp.AllowsBlockedReport() && draft.IsBlockedVerificationReport()
+}
+
+func (l *turnCloseout) checkReportEligibility(
+	ctx context.Context,
+	sess *api.Session,
+	history []api.Message,
+	surfaceID string,
+	st *promptLoopTurnState,
+) *promptresult.EligibilityDisposition {
+	if l == nil || l.Deps.CheckReportEligibility == nil || sess == nil || sess.IsWorkerChild() {
+		return nil
+	}
+	var turnTools []string
+	if st != nil {
+		turnTools = st.turnTools
+	}
+	return l.Deps.CheckReportEligibility(ctx, sess, history, surfaceID, turnTools)
+}
+
+// invalidateCloseoutRepair retires obsolete citation repair directives when
+// report eligibility fails or the observed reading generation changed, keeping
+// useful evidence and returning the coordinator to work.
+func (l *turnCloseout) invalidateCloseoutRepair(
+	ctx context.Context,
+	sessionID string,
+	st *promptLoopTurnState,
+	history []api.Message,
+	assistantMessageID string,
+	current *promptresult.EligibilityDisposition,
+) (closeoutCommitOutcome, error) {
+	l.resumeWork(ctx, sessionID, st)
+	if st != nil {
+		st.closeoutRetry.admittedEligibility = nil
+		st.lastAssistantID = ""
+		st.lastAssistantContent = ""
+	}
+	remedyCode := policycode.CoordinatorHostTurnRequiresWait
+	if current != nil && l.Tools != nil {
+		if raw := strings.TrimSpace(current.RemedyCode); raw != "" {
+			if resolved := l.Tools.storedCode(ctx, sessionID, raw); !resolved.IsZero() {
+				remedyCode = resolved
+			}
+		}
+	}
+	if assistantMessageID != "" {
+		if l.Tools != nil && l.Projection != nil && l.Projection.Deps.AppendDraftVersion != nil {
+			refusal := l.Tools.toolReject(remedyCode, nil)
+			var err error
+			history, err = l.Tools.retractRejectedAssistantTurn(ctx, sessionID, history, assistantMessageID, closeoutDraftSlotID(st, assistantMessageID), refusal)
+			if err != nil {
+				return closeoutCommitOutcome{}, err
+			}
+		} else {
+			for i := len(history) - 1; i >= 0; i-- {
+				if history[i].ID == assistantMessageID {
+					history = append(append([]api.Message(nil), history[:i]...), history[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+	return closeoutCommitOutcome{retry: true, history: history}, nil
 }
 
 // Rendering failures retain the host marker for the requested kick.

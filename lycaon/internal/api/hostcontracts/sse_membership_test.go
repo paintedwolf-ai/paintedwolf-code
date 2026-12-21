@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -17,7 +18,8 @@ import (
 func TestStreamReplayRequiresTranscriptMembership(t *testing.T) {
 	for _, mode := range []string{"tokens", "content", "persisted", "active"} {
 		t.Run(mode, func(t *testing.T) {
-			srv := contractfixture.NewTestServer(t)
+			repositories := storetest.New(t)
+			srv := contractfixture.NewTestServer(t, contractfixture.WithSessionStore(repositories))
 			a := contractfixture.CreateSessionAtPathOnServer(t, srv, t.TempDir(), wire.SessionPostureBuild)
 			b := contractfixture.CreateSessionAtPathOnServer(t, srv, t.TempDir(), wire.SessionPostureBuild)
 			msg := wire.Message{ID: uuid.NewString(), Role: wire.MessageRoleAssistant, Content: "session A content"}
@@ -42,7 +44,7 @@ func TestStreamReplayRequiresTranscriptMembership(t *testing.T) {
 			if w := request(a.ID); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), msg.Content) {
 				t.Fatalf("owner replay status=%d body=%s", w.Code, w.Body.String())
 			}
-			rewindFrom(t, srv.Admin.Project.Roots.RewindStore, a.ID, msg.ID)
+			rewindFrom(t, repositories.Rewind, a.ID, msg.ID)
 			contractfixture.AssertErrorResponse(t, request(a.ID), http.StatusNotFound, "message_not_found")
 			testutil.FailErr(t, "delete session", srv.Admin.SessionAdmin.Lifecycle.SessionStore.Delete(t.Context(), a.ID))
 			if w := request(a.ID); w.Code != http.StatusNotFound {

@@ -358,7 +358,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 			tctx.Effects.Out.OwnerRef = operationID
 		}
 		if err == nil {
-			recordAgentMutationPaths(tctx, mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)
 		}
 		return err
 	}
@@ -572,8 +572,17 @@ func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 // timesAgentPath sets access and modification times through the reviewed
 // metadata path; a nil time is left unchanged.
 func timesAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time) error {
+	return timesAgentPathChecked(ctx, tctx, target, access, modify, nil)
+}
+
+func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time, beforeCommit func(fseffect.Target) error) error {
 	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), func() error {
-		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{Location: target.Location, Access: access, Modify: modify})
+		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{
+			Location:     target.Location,
+			Access:       access,
+			Modify:       modify,
+			BeforeCommit: beforeCommit,
+		})
 		return err
 	})
 }
@@ -666,7 +675,7 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 	}
 	for i, completion := range completions {
 		if completion.Result.Publication.Committed() {
-			recordAgentMutationPaths(tc, streams[i].mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, streams[i].mutation)
 			tc.RecordModelAuthoredCredentials(ctx, streams[i].mutation.AbsPath, streams[i].mutation.After)
 		}
 	}

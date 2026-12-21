@@ -40,7 +40,7 @@ func TestSweepCommittedRewindsReclaimsOrphanedAnchor(t *testing.T) {
 
 	path := filepath.Join(dir, "file.txt")
 	testutil.FailErr(t, "seed", os.WriteFile(path, []byte("before"), 0o640))
-	cpStore := sessioncheckpoint.New(rewinds.captures.dataDir, dir, repository.Rewind)
+	cpStore := sessioncheckpoint.New(rewinds.captures.dataDir, dir, repository.Checkpoints)
 	_, err = cpStore.Open(t.Context(), sessionID, anchor.ID)
 	testutil.FailErr(t, "open checkpoint", err)
 	testutil.FailErr(t, "capture", cpStore.CapturePreImage(t.Context(), sessionID, anchor.ID, "file.txt", ""))
@@ -153,7 +153,7 @@ func newRewindControlFixture(t *testing.T) (*Rewinds, *sessionstore.Repositories
 	projects := project.NewSQLRegistry(database)
 	workspace := sessionscope.New(repository.Sessions)
 	workspace.SetProjects(projects)
-	captures := NewCapture(t.TempDir(), repository.Sessions, repository.Rewind, workspace)
+	captures := NewCapture(t.TempDir(), repository.Sessions, repository.Checkpoints, workspace)
 	ledger := sourceledger.New(database, filepath.Join(captures.dataDir, "source-content"), sourceledger.Timing{})
 	mutations := projectsource.NewSourceMutationService(database, ledger)
 	rewinds := NewRewinds(repository.Sessions, repository.Transcript, repository.Rewind, captures, &promptstate.MutexRegistry{}, workspace, projects, &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations}, nil, Runtime{WorkersInFlight: func(context.Context, *api.Session) int { return 0 }})

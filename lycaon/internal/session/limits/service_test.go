@@ -23,17 +23,29 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestFallbackBudgetKeepsOverridesAndDerivesWorkerLimit(t *testing.T) {
-	cfg, derived, _ := fallbackBudget(nil)
-	if cfg.MaxWorkerSummaryChars <= 0 || cfg.MaxWorkerSummaryChars != derived.MaxWorkerSummaryChars {
-		t.Fatalf("worker limit = %d, derived = %d", cfg.MaxWorkerSummaryChars, derived.MaxWorkerSummaryChars)
-	}
+// Without a model policy the budget comes from the same live-budget
+// derivation over the fallback true window, keeping a smaller worker limit.
+func TestFallbackBudgetIsTheLiveBudgetOverTheFallbackWindow(t *testing.T) {
 	custom := compaction.DefaultCompactionConfig()
-	custom.TargetTokens = 321
 	custom.MaxWorkerSummaryChars = 123
-	got, _, _ := fallbackBudget(fixedConfig{custom})
-	if got.TargetTokens != 321 || got.MaxWorkerSummaryChars != 123 {
-		t.Fatalf("fallback discarded explicit limits: %+v", got)
+	windows := modelinfo.DefaultModelContextWindows()
+	want, wantDerived, err := llm.ApplyLiveBudget(custom, llm.ModelPolicy{}, nil, windows)
+	testutil.FailErr(t, "apply live budget", err)
+	got, derived := New(settings.DefaultSessionLimits(), nil).ResolveRoots(nil)
+	if base, baseDerived, _ := llm.ApplyLiveBudget(compaction.DefaultCompactionConfig(), llm.ModelPolicy{}, nil, windows); got.ModelContextWindow != base.ModelContextWindow || derived != baseDerived {
+		t.Fatalf("policy-less budget = %d %+v, want %d %+v", got.ModelContextWindow, derived, base.ModelContextWindow, baseDerived)
+	}
+	svc := New(settings.DefaultSessionLimits(), nil)
+	svc.SetFallback(fixedConfig{custom})
+	got, derived = svc.ResolveRoots(nil)
+	if got.ModelContextWindow != want.ModelContextWindow || got.TargetTokens != want.TargetTokens || derived != wantDerived {
+		t.Fatalf("fallback budget = %+v %+v, want %+v %+v", got, derived, want, wantDerived)
+	}
+	if got.MaxWorkerSummaryChars != 123 {
+		t.Fatalf("worker limit = %d, want the configured 123", got.MaxWorkerSummaryChars)
+	}
+	if fallback := windows.FallbackTrueWindow; fallback > 0 && got.ModelContextWindow >= fallback {
+		t.Fatalf("live budget %d is not below the fallback true window %d", got.ModelContextWindow, fallback)
 	}
 }
 
@@ -229,7 +241,7 @@ func feedOnlyLimits(t *testing.T, model string, feedWindow int) (*Service, *api.
 	}))
 	t.Cleanup(server.Close)
 	shipYAML := "providers:\n  - id: hosted\n    kind: openai\n    base_url: " + server.URL + "/v1\n    api_key_env: \"\"\n    models: []\n    http_retry:\n      max_retries: 1\n      max_wait_ms: 1000\n      backoff_ms: [1]\n      statuses: [429]\n      wait_headers: [Retry-After]\n"
-	configtest.Overlay(t, map[config.Rel]string{config.Providers: shipYAML})
+	configtest.Overlay(t, map[config.Rel]string{config.Providers: configtest.ShipProviders(t, shipYAML)})
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	testutil.FailErr(t, "write providers", os.WriteFile(localPath, []byte(shipYAML), 0o600))
 	catalog, err := llm.NewProviderCatalogAt(localPath)

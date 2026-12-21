@@ -1,115 +1,13 @@
+import { SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
 import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
-import { watchTimerSchedule } from "./watch-timer-schedule.ts";
-import type {
-  AgentWatch,
-  StandingWatch,
-  WatchCondition,
-  WatchGate,
-} from "../api/types.ts";
+import type { AgentWatch, StandingWatch, WatchCondition, WatchGate } from "../api/types.ts";
 import {
-  DEFAULT_DAILY_RUN_CAP,
-  DEFAULT_MIN_GAP_MINUTES,
-  DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
-  isCalendarWeekday,
-  isValidTimeZone,
-  viewerTimeZone,
+  DEFAULT_DAILY_RUN_CAP, DEFAULT_MIN_GAP_MINUTES, DEFAULT_RUN_SPEND_LIMIT_NANO_USD, WEEKDAYS,
+  isValidTimeZone, viewerTimeZone,
 } from "./watch-format.ts";
-
-type LocalParts = {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  weekday: string;
-};
-
-function getLocalParts(ms: number, timeZone: string): LocalParts {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    weekday: "long",
-    hourCycle: "h23",
-  });
-  let year = 1970;
-  let month = 1;
-  let day = 1;
-  let hour = 0;
-  let minute = 0;
-  let weekday = "";
-  for (const p of fmt.formatToParts(new Date(ms))) {
-    if (p.type === "year") year = Number(p.value);
-    else if (p.type === "month") month = Number(p.value);
-    else if (p.type === "day") day = Number(p.value);
-    else if (p.type === "hour") hour = Number(p.value) % 24;
-    else if (p.type === "minute") minute = Number(p.value);
-    else if (p.type === "weekday") weekday = p.value.toLowerCase();
-  }
-  return { year, month, day, hour, minute, weekday };
-}
-
-function localOffsetMs(ms: number, timeZone: string): number {
-  const p = getLocalParts(ms, timeZone);
-  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, 0, 0);
-  const rounded = Math.floor(ms / 60_000) * 60_000;
-  return asUtc - rounded;
-}
-
-/** Resolves a local minute in `timeZone` across DST transitions. */
-function resolveLocalMinuteInZone(
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number,
-  timeZone: string,
-): number {
-  const wallUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  const earlyGuess = wallUtc - localOffsetMs(wallUtc - 3 * 3_600_000, timeZone);
-  const earlyParts = getLocalParts(earlyGuess, timeZone);
-  if (
-    earlyParts.year === year &&
-    earlyParts.month === month &&
-    earlyParts.day === day &&
-    earlyParts.hour === hour &&
-    earlyParts.minute === minute
-  ) {
-    return earlyGuess;
-  }
-  const lateGuess = wallUtc - localOffsetMs(wallUtc + 3 * 3_600_000, timeZone);
-  const lateParts = getLocalParts(lateGuess, timeZone);
-  if (
-    lateParts.year === year &&
-    lateParts.month === month &&
-    lateParts.day === day &&
-    lateParts.hour === hour &&
-    lateParts.minute === minute
-  ) {
-    return lateGuess;
-  }
-  // Nonexistent spring-forward local minute advances to the transition instant.
-  let lo = Math.min(earlyGuess, lateGuess) - 3_600_000;
-  let hi = Math.max(earlyGuess, lateGuess) + 3_600_000;
-  while (hi - lo > 60_000) {
-    const mid = Math.floor((lo + hi) / 120_000) * 60_000;
-    const mp = getLocalParts(mid, timeZone);
-    const midWall = Date.UTC(mp.year, mp.month - 1, mp.day, mp.hour, mp.minute);
-    if (midWall < wallUtc) lo = mid;
-    else hi = mid;
-  }
-  return hi;
-}
-
-function formatLocalDateTimeInput(ms: number, timeZone: string): string {
-  const tz = isValidTimeZone(timeZone) ? timeZone.trim() : "UTC";
-  const p = getLocalParts(ms, tz);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
-}
+import { getLocalParts, resolveLocalMinuteInZone, resolveWatchInstant } from "./watch-instant.ts";
+import { scheduleKey } from "./watch-schedule-key.ts";
+import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 
 export function formatRunInTimeZone(ms: number, timeZone: string): string {
   const tz = isValidTimeZone(timeZone) ? timeZone.trim() : "UTC";
@@ -132,7 +30,7 @@ function calendarMatchesWeekday(
     return (
       weekday !== "saturday" &&
       weekday !== "sunday" &&
-      isCalendarWeekday(weekday)
+      (WEEKDAYS as readonly string[]).includes(weekday)
     );
   }
   return days.includes(weekday);
@@ -146,25 +44,16 @@ export function previewNextRuns(
   nowMs: number,
   count = 3,
 ): number[] {
-  const tz = isValidTimeZone(timeZone) ? timeZone.trim() : "UTC";
+  if (!isValidTimeZone(timeZone) || count < 1) return [];
+  const tz = timeZone.trim();
   const candidates: number[] = [];
 
   for (const cond of conditions) {
     if (cond.kind !== WATCH_CONDITION_KIND.TIMER) continue;
     const schedule = watchTimerSchedule(cond);
     if (schedule.mode === "at") {
-      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(schedule.at);
-      if (m) {
-        const ts = resolveLocalMinuteInZone(
-          Number(m[1]),
-          Number(m[2]),
-          Number(m[3]),
-          Number(m[4]),
-          Number(m[5]),
-          tz,
-        );
-        if (ts > nowMs) candidates.push(ts);
-      }
+      const ts = resolveWatchInstant(schedule.at, tz);
+      if (ts !== undefined && ts > nowMs) candidates.push(ts);
     } else if (schedule.mode === "every" && schedule.everyMinutes >= 15) {
       const stepMs = schedule.everyMinutes * 60_000;
       const base = Number.isFinite(anchorMs) && anchorMs > 0 ? anchorMs : nowMs;
@@ -182,12 +71,12 @@ export function previewNextRuns(
         .sort((a, b) => a.hour * 60 + a.minute - (b.hour * 60 + b.minute));
       if (parsedTimes.length === 0) continue;
       const startParts = getLocalParts(nowMs, tz);
-      let found = 0;
-      for (let dayOffset = 0; dayOffset < 21 && found < count; dayOffset += 1) {
+      const found = new Set<number>();
+      for (let dayOffset = 0; dayOffset <= count * 7 && found.size < count; dayOffset += 1) {
         const probeDate = new Date(
           Date.UTC(startParts.year, startParts.month - 1, startParts.day + dayOffset, 12, 0, 0),
         );
-        const dayParts = getLocalParts(probeDate.getTime(), tz);
+        const dayParts = getLocalParts(probeDate.getTime(), "UTC");
         if (!calendarMatchesWeekday(schedule.calendar.days, dayParts.weekday)) {
           continue;
         }
@@ -202,8 +91,8 @@ export function previewNextRuns(
           );
           if (ts > nowMs) {
             candidates.push(ts);
-            found += 1;
-            if (found >= count) break;
+            found.add(ts);
+            if (found.size >= count) break;
           }
         }
       }
@@ -245,9 +134,9 @@ export type StandingWatchEditorSeed = {
   changedFields: ReadonlySet<StandingWatchChangedField>;
 };
 
-export function convertAgentConditionForStanding(
+function convertAgentConditionForStanding(
   cond: WatchCondition,
-  opts: { repeat: boolean; baseMs: number; timeZone: string },
+  opts: { repeat: boolean; baseMs: number; nowMs: number },
 ): WatchCondition {
   if (cond.kind !== WATCH_CONDITION_KIND.TIMER) return { ...cond };
   if (cond.delay_ms != null && cond.delay_ms > 0) {
@@ -255,10 +144,10 @@ export function convertAgentConditionForStanding(
       const mins = Math.min(10_080, Math.max(15, Math.ceil(cond.delay_ms / 60_000)));
       return { kind: "timer", every_minutes: mins };
     }
-    return {
-      kind: "timer",
-      at: formatLocalDateTimeInput(opts.baseMs + cond.delay_ms, opts.timeZone),
-    };
+    const dueMs = Math.max(opts.baseMs + cond.delay_ms, opts.nowMs + 60_000);
+    // A wall minute in the later half of a fall-back fold would lose an hour.
+    const at = new Date(Math.ceil(dueMs / 60_000) * 60_000).toISOString().replace(".000Z", "Z");
+    return { kind: "timer", at };
   }
   return {
     ...cond,
@@ -273,18 +162,63 @@ export function convertAgentConditionForStanding(
   };
 }
 
-export function computeDraftChangedFields(
+function computeDraftChangedFields(
   draft: NonNullable<AgentWatch["standing_draft"]>,
   convertedConditions: readonly WatchCondition[],
   existing: StandingWatch,
 ): StandingWatchChangedField[] {
   const out: StandingWatchChangedField[] = [];
   if (draft.name.trim() !== existing.name.trim()) out.push("name");
-  if (JSON.stringify(convertedConditions) !== JSON.stringify(existing.conditions)) {
+  if (scheduleKey(convertedConditions) !== scheduleKey(existing.conditions)) {
     out.push("schedule");
   }
   if (draft.prompt.trim() !== existing.prompt.trim()) out.push("prompt");
   return out;
+}
+
+export function createBlankEditorSeed(): StandingWatchEditorSeed {
+  return {
+    mode: "create",
+    name: "",
+    prompt: "",
+    conditions: [{ kind: "timer", every_minutes: 60 }],
+    gate: null,
+    minGapMinutes: DEFAULT_MIN_GAP_MINUTES,
+    targetKind: "new_chat",
+    targetSessionId: "",
+    workflowId: SCHEMA_CONSTANTS.DefaultWorkflowId,
+    modelId: "",
+    runSpendLimitNanoUsd: DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
+    allowUnpriced: false,
+    dailyRunCap: DEFAULT_DAILY_RUN_CAP,
+    timeZone: viewerTimeZone(),
+    changedFields: new Set(),
+  };
+}
+
+export function seedFromExistingStandingWatch(
+  w: StandingWatch,
+): StandingWatchEditorSeed {
+  return {
+    mode: "edit",
+    watchId: w.watch_id,
+    revision: w.revision,
+    name: w.name,
+    prompt: w.prompt,
+    conditions: w.conditions.map((c) => ({ ...c })),
+    gate: w.gate ? { ...w.gate } : null,
+    minGapMinutes: w.min_gap_minutes,
+    targetKind: w.target.kind,
+    targetSessionId: w.target.session_id ?? "",
+    workflowId: w.workflow_id,
+    modelId: w.model_id,
+    runSpendLimitNanoUsd: w.run_spend_limit_nano_usd,
+    allowUnpriced: w.allow_unpriced,
+    dailyRunCap: w.daily_run_cap,
+    timeZone: w.time_zone,
+    enableDisabledTakeover: w.state === "disabled",
+    changedFields: new Set(),
+  };
 }
 
 export function buildEditorSeedFromAgentWatch(
@@ -292,52 +226,22 @@ export function buildEditorSeedFromAgentWatch(
   existingReplaced: StandingWatch | undefined,
   nowMs: number,
 ): StandingWatchEditorSeed {
-  const tz = existingReplaced?.time_zone ?? viewerTimeZone();
-  const createdMs = Date.parse(watch.created_at);
-  const baseMs = Number.isNaN(createdMs) ? nowMs : createdMs;
-  const converted = watch.conditions.map((c) =>
-    convertAgentConditionForStanding(c, { repeat: watch.repeat, baseMs, timeZone: tz }),
-  );
   const draft = watch.standing_draft;
-  if (existingReplaced && draft?.replaces) {
-    const changed = computeDraftChangedFields(draft, converted, existingReplaced);
-    return {
-      mode: "keep",
-      watchId: existingReplaced.watch_id,
-      revision: existingReplaced.revision,
-      keepSource: { sessionId: watch.session_id, handle: watch.handle },
-      name: draft.name,
-      prompt: draft.prompt,
-      conditions: converted,
-      gate: existingReplaced.gate ? { ...existingReplaced.gate } : null,
-      minGapMinutes: existingReplaced.min_gap_minutes,
-      targetKind: existingReplaced.target.kind,
-      targetSessionId: existingReplaced.target.session_id ?? "",
-      workflowId: existingReplaced.workflow_id,
-      modelId: existingReplaced.model_id,
-      runSpendLimitNanoUsd: existingReplaced.run_spend_limit_nano_usd,
-      allowUnpriced: existingReplaced.allow_unpriced,
-      dailyRunCap: existingReplaced.daily_run_cap,
-      timeZone: existingReplaced.time_zone,
-      changedFields: new Set(changed),
-    };
-  }
+  const basis = existingReplaced && draft?.replaces ? existingReplaced : undefined;
+  const seed = basis ? seedFromExistingStandingWatch(basis) : createBlankEditorSeed();
+  const zones = new Set(watch.conditions.flatMap(c => c.kind === "timer" && c.time_zone ? [c.time_zone] : []));
+  const timeZone = zones.size > 1 ? "" : basis?.time_zone ?? [...zones][0] ?? seed.timeZone;
+  const created = Date.parse(watch.created_at);
+  const baseMs = Number.isNaN(created) ? nowMs : created;
+  const conditions = watch.conditions.map(c =>
+    convertAgentConditionForStanding(c, { repeat: watch.repeat, baseMs, nowMs }),
+  );
   return {
-    mode: "keep",
+    ...seed, mode: "keep",
     keepSource: { sessionId: watch.session_id, handle: watch.handle },
     name: draft?.name ?? "",
     prompt: draft?.prompt ?? "",
-    conditions: converted,
-    gate: null,
-    minGapMinutes: DEFAULT_MIN_GAP_MINUTES,
-    targetKind: "new_chat",
-    targetSessionId: "",
-    workflowId: "default",
-    modelId: "",
-    runSpendLimitNanoUsd: DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
-    allowUnpriced: false,
-    dailyRunCap: DEFAULT_DAILY_RUN_CAP,
-    timeZone: tz,
-    changedFields: new Set(),
+    conditions, timeZone,
+    changedFields: new Set(basis && draft ? computeDraftChangedFields(draft, conditions, basis) : []),
   };
 }

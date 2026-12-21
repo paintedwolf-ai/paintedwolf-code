@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -60,8 +60,8 @@ func terminalWorkerSummaryCloseouts(history []api.Message) []legCloseout {
 		if msg.WorkerSummary == nil || !api.WorkerSummaryStatus(msg.WorkerSummary.Status).IsSucceeded() {
 			continue
 		}
-		env, ok := workeroutcomes.ParseMessageWorkerEnvelope(msg)
-		if !ok || workeroutcomes.EnvelopeLegStatus(env) != api.CompletionLegStatusComplete {
+		env, ok := workercompletion.ParseMessageEnvelope(msg)
+		if !ok || workercompletion.EffectiveLegStatus(env) != workercompletion.LegStatusComplete {
 			continue
 		}
 		key := strings.TrimSpace(msg.WorkerSummary.WorkerID)

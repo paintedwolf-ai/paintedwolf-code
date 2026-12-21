@@ -1,9 +1,13 @@
 package guidance
 
 import (
+	"crypto/sha256"
+	"math"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -162,5 +166,41 @@ func TestPythonReferenceObservationsDeduplicateExecution(t *testing.T) {
 	}
 	if _, ok := got.PythonUnresolvedPlaces[0].StreamReferences["original"]; !ok {
 		t.Fatal("duplicate execution replaced its first observation")
+	}
+}
+
+func TestPythonOutsidePathsAggregationAndSaturation(t *testing.T) {
+	sample := func(p string) pythonruntime.OutsidePathSample {
+		return pythonruntime.OutsidePathSample{Path: p, PathID: sha256.Sum256([]byte(p))}
+	}
+	first := &PythonOutsidePaths{
+		Summary: &pythonruntime.OutsidePathSummary{
+			Attempts: math.MaxInt32 - 1,
+			Samples:  []pythonruntime.OutsidePathSample{sample("/a"), sample("/b")},
+		},
+		FolderVars: []string{"active", "sibling"},
+	}
+	second := &PythonOutsidePaths{
+		Summary: &pythonruntime.OutsidePathSummary{
+			Attempts: 10,
+			Samples:  []pythonruntime.OutsidePathSample{sample("/b"), sample("/c")},
+		},
+		FolderVars: []string{"ignored"},
+	}
+	merged := ToolResultFacts{}.WithPythonOutsidePaths(first).Merge(ToolResultFacts{}.WithPythonOutsidePaths(second))
+	if merged.PythonOutsidePaths.Empty() {
+		t.Fatal("expected merged outside paths")
+	}
+	if merged.PythonOutsidePaths.Summary.Attempts != math.MaxInt32 {
+		t.Fatalf("attempts = %d, want %d", merged.PythonOutsidePaths.Summary.Attempts, math.MaxInt32)
+	}
+	if len(merged.PythonOutsidePaths.Summary.Samples) != 3 ||
+		merged.PythonOutsidePaths.Summary.Samples[0].Path != "/a" ||
+		merged.PythonOutsidePaths.Summary.Samples[1].Path != "/b" ||
+		merged.PythonOutsidePaths.Summary.Samples[2].Path != "/c" {
+		t.Fatalf("unexpected merged samples: %+v", merged.PythonOutsidePaths.Summary.Samples)
+	}
+	if !reflect.DeepEqual(merged.PythonOutsidePaths.FolderVars, []string{"active", "sibling"}) {
+		t.Fatalf("FolderVars = %v, want [active sibling]", merged.PythonOutsidePaths.FolderVars)
 	}
 }

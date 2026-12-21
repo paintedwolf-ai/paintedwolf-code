@@ -120,12 +120,18 @@ FROM source_snapshot_boundaries
 WHERE snapshot_id = ?
 ORDER BY root_path, path;
 
--- name: UpsertSourceSnapshotHead :exec
+-- name: InsertSourceSnapshotHead :exec
 INSERT INTO source_snapshot_heads (roots_key, snapshot_id, published_ts)
 VALUES (?, ?, ?)
-ON CONFLICT(roots_key) DO UPDATE SET
-    snapshot_id = excluded.snapshot_id,
-    published_ts = excluded.published_ts;
+ON CONFLICT(roots_key) DO NOTHING;
+
+-- name: RefreshSourceSnapshotHead :exec
+UPDATE source_snapshot_heads
+SET snapshot_id = sqlc.arg(snapshot_id),
+    published_ts = sqlc.arg(published_ts)
+WHERE roots_key = sqlc.arg(roots_key)
+  AND (snapshot_id != sqlc.arg(snapshot_id)
+       OR published_ts < sqlc.arg(refresh_before));
 
 -- name: GetSourceSnapshot :one
 SELECT id, roots_key, merkle_sha256, file_count, total_bytes, capture_quality, created_ts

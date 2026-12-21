@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -108,6 +109,11 @@ func (a testDerivedAdapter) HandoffCommand(ctx context.Context, tc tools.ToolCon
 	}, true, nil
 }
 
+func (testDerivedAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
+	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
+	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
+}
+
 func (a testDerivedAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
 	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
@@ -133,7 +139,7 @@ func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.S
 	procSvc = processcontrol.New(f.Database, env, env, env, env)
 	procSvc.Background = registry
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 18, 0, 0, 0, time.UTC))
-	watchStore := watch.NewStore(f.Database, clock)
+	watchStore := watch.NewStore(f.Database, clock, watch.ProjectRootAuthority(f.Database))
 	procSvc.SetWatches(watchStore)
 	watchStore.SetProcessLookup(procSvc.ProcessCompletion)
 	f.Runtime.SetDerivedWatches(testDerivedAdapter{store: watchStore})
@@ -157,7 +163,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	if kicks := env.activeKicks(); len(kicks) != 0 {
 		t.Fatalf("same-call join leaked fallback kicks: %v", kicks)
 	}
-	if _, has, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, "req:same:1"); err != nil || has {
+	if _, has, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:same:1"}); err != nil || has {
 		t.Fatalf("same-call join left watch matches: has=%v err=%v", has, err)
 	}
 
@@ -189,7 +195,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	if kicks := env.activeKicks(); len(kicks) != 0 {
 		t.Fatalf("watched job leaked fallback kicks: %v", kicks)
 	}
-	batch, has, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, "req:fast:1")
+	batch, has, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:fast:1"})
 	testutil.FailErr(t, "reserve fast batch", err)
 	if !has || len(batch.Matches) != 1 {
 		t.Fatalf("expected 1 collected match, got %+v", batch)
@@ -217,7 +223,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	if waitOutcome.Status != 1 {
 		t.Fatalf("later shell wait status = %d, want 1", waitOutcome.Status)
 	}
-	if _, hasAfterJoin, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, "req:after-join:1"); err != nil || hasAfterJoin {
+	if _, hasAfterJoin, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:after-join:1"}); err != nil || hasAfterJoin {
 		t.Fatalf("later shell join failed to reconcile derived watch: has=%v err=%v", hasAfterJoin, err)
 	}
 	if kicks := env.activeKicks(); len(kicks) != 0 {
@@ -301,7 +307,7 @@ func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerColle
 		v, vErr := watchStore.Inspect(t.Context(), workerOwner, workerOut.BackgroundJobs[0].WatchHandle)
 		return vErr == nil && v.PendingMatches == 1 && v.Destination == "job"
 	})
-	wBatch, hasW, err := watch.ReserveCollectBatch(t.Context(), watchStore, workerOwner, "req:worker:1")
+	wBatch, hasW, err := watch.ReserveCollectBatch(t.Context(), watchStore, workerOwner, inject.WatchDestination{Key: "req:worker:1"})
 	testutil.FailErr(t, "reserve worker batch", err)
 	if !hasW || len(wBatch.Matches) != 1 {
 		t.Fatalf("expected 1 quiet worker match, got %+v", wBatch)

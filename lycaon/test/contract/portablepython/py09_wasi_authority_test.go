@@ -520,18 +520,21 @@ func TestPY09_HostAuthorityEditorDiskSiblingBoundaries(t *testing.T) {
 
 	t.Run("caught_exception_publishes_and_records_dynamic_open", func(t *testing.T) {
 		ws1, ws2, roots, editor, door := setupFixture(t)
+		ws2DocJSON, err := json.Marshal(filepath.ToSlash(filepath.Join(ws2, "shared", "doc.txt")))
+		contractcheck.FailErr(t, "marshal ws2 doc path", err)
 		code := `
 import pathlib
 
-# Library reads across editor draft (ws) and sibling root (@ws2) at same relative path
+ws2_doc = ` + string(ws2DocJSON) + `
+# Library reads across editor draft (ws) and sibling root (ws2) at same relative path
 ed_text = pathlib.Path("shared/doc.txt").read_text(encoding="utf-8")
-sib_text = pathlib.Path("@ws2/shared/doc.txt").read_text(encoding="utf-8")
+sib_text = pathlib.Path(ws2_doc).read_text(encoding="utf-8")
 assert ed_text == "EDITOR_DRAFT_BYTES_V1\n", f"expected editor draft, got {ed_text!r}"
 assert sib_text == "SIBLING_ROOT_WS2_BYTES_V1\n", f"expected sibling root, got {sib_text!r}"
 
 # Buffered writes to editor-backed file, sibling root file, and new workspace file
 pathlib.Path("shared/doc.txt").write_text("EDITOR_UPDATED_AFTER_CAUGHT\n", encoding="utf-8")
-pathlib.Path("@ws2/shared/doc.txt").write_text("SIBLING_UPDATED_AFTER_CAUGHT\n", encoding="utf-8")
+pathlib.Path(ws2_doc).write_text("SIBLING_UPDATED_AFTER_CAUGHT\n", encoding="utf-8")
 pathlib.Path("notes").mkdir(exist_ok=True)
 pathlib.Path("notes/caught_ok.txt").write_text("CAUGHT_OK\n", encoding="utf-8")
 
@@ -688,10 +691,13 @@ pathlib.Path("shared/doc.txt").write_text("STALE_AGENT_WRITE\n", encoding="utf-8
 
 	t.Run("uncaught_exception_rolls_back_all_buffered_writes", func(t *testing.T) {
 		ws1, ws2, roots, editor, door := setupFixture(t)
+		ws2DocJSON, err := json.Marshal(filepath.ToSlash(filepath.Join(ws2, "shared", "doc.txt")))
+		contractcheck.FailErr(t, "marshal ws2 doc path", err)
 		code := `
 import pathlib
+ws2_doc = ` + string(ws2DocJSON) + `
 pathlib.Path("shared/doc.txt").write_text("MUST_BE_ROLLED_BACK_EDITOR\n", encoding="utf-8")
-pathlib.Path("@ws2/shared/doc.txt").write_text("MUST_BE_ROLLED_BACK_SIBLING\n", encoding="utf-8")
+pathlib.Path(ws2_doc).write_text("MUST_BE_ROLLED_BACK_SIBLING\n", encoding="utf-8")
 pathlib.Path("notes").mkdir(exist_ok=True)
 pathlib.Path("notes/should_rollback.txt").write_text("MUST_NOT_EXIST\n", encoding="utf-8")
 raise RuntimeError("boom after buffered writes")
@@ -763,14 +769,17 @@ func TestPY09_CrossRootRenameEXDEVAndSameRootReplace(t *testing.T) {
 	}
 	door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
 
+	ws2DstJSON, err := json.Marshal(filepath.ToSlash(filepath.Join(ws2, "shared", "dst.txt")))
+	contractcheck.FailErr(t, "marshal ws2 dst path", err)
 	code := `
-import errno, json, os, pathlib
+import errno, json, os, pathlib, tempfile
 
+ws2_dst = ` + string(ws2DstJSON) + `
 res = {}
 
 # 1. Cross-root os.rename must fail with EXDEV
 try:
-    os.rename("shared/src.txt", "@ws2/shared/dst.txt")
+    os.rename("shared/src.txt", ws2_dst)
     res["rename_exdev"] = False
 except OSError as e:
     res["rename_exdev"] = (e.errno == errno.EXDEV)
@@ -778,7 +787,7 @@ except OSError as e:
 
 # 2. Cross-root os.replace must fail with EXDEV
 try:
-    os.replace("shared/src.txt", "@ws2/shared/dst.txt")
+    os.replace("shared/src.txt", ws2_dst)
     res["replace_exdev"] = False
 except OSError as e:
     res["replace_exdev"] = (e.errno == errno.EXDEV)
@@ -789,9 +798,10 @@ os.replace("shared/replace_src.txt", "shared/replace_dst.txt")
 res["same_root_dst"] = pathlib.Path("shared/replace_dst.txt").read_text(encoding="utf-8")
 res["same_root_src_gone"] = not pathlib.Path("shared/replace_src.txt").exists()
 
-# 4. Private guest scratch (/tmp) works inside guest without touching workspace
-pathlib.Path("/tmp/py09_private_scratch.txt").write_text("PRIVATE_ONLY\n", encoding="utf-8")
-res["scratch_read"] = pathlib.Path("/tmp/py09_private_scratch.txt").read_text(encoding="utf-8")
+# 4. Private guest scratch works inside guest without touching workspace
+scratch_file = pathlib.Path(tempfile.gettempdir()) / "py09_private_scratch.txt"
+scratch_file.write_text("PRIVATE_ONLY\n", encoding="utf-8")
+res["scratch_read"] = scratch_file.read_text(encoding="utf-8")
 
 # 5. Unsupported symlink inside workspace must be refused without creating a link
 try:

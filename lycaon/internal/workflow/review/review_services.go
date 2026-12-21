@@ -32,22 +32,23 @@ type Questions struct {
 	WorkerTasks func(context.Context, string) ([]api.WorkerTask, error)
 }
 type Verdicts struct {
-	Assignments             *Assignments
-	Evidence                *ReviewEvidence
-	Runs                    runstate.RunsRepository
-	Records                 runstate.VerdictsRepository
-	Vars                    *runstate.Variables
-	Resolver                *catalog.Resolver
-	TranscriptStore         TranscriptReader
-	Phases                  *workflowphases.Service
-	Coverage                *Coverage
-	Questions               *Questions
-	EvidenceStore           inspector.EvidenceStore
-	EvidenceProjectDir      func(context.Context, string) (string, error)
-	WorkerTasks             func(context.Context, string) ([]api.WorkerTask, error)
-	VerdictGrounding        func(context.Context, string, []api.CitationGroundingCitedEvidence, []string, []string) (guidance.VerdictGroundingEval, error)
-	OnGateEvidencePersisted func(context.Context, string, string, evidence.Record)
-	OnReviewLoopHeld        ReviewLoopHeldHook
+	Assignments               *Assignments
+	Evidence                  *ReviewEvidence
+	Runs                      runstate.RunsRepository
+	Records                   runstate.VerdictsRepository
+	Vars                      *runstate.Variables
+	Resolver                  *catalog.Resolver
+	TranscriptStore           TranscriptReader
+	Phases                    *workflowphases.Service
+	Coverage                  *Coverage
+	Questions                 *Questions
+	EvidenceStore             inspector.EvidenceStore
+	EvidenceProjectDir        func(context.Context, string) (string, error)
+	WorkerTasks               func(context.Context, string) ([]api.WorkerTask, error)
+	VerdictGrounding          func(context.Context, string, []api.CitationGroundingCitedEvidence, []string, []string) (guidance.VerdictGroundingEval, error)
+	OnGateEvidencePersisted   func(context.Context, string, string, evidence.Record)
+	OnReviewLoopHeld          ReviewLoopHeldHook
+	OnVerdictWorkersAccounted func(ctx context.Context, sessionID, toolCallID string, jobIDs []string) error
 }
 
 // ReviewLoopHeldHook reports a held review and whether its cap requires a terminal verdict.

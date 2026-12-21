@@ -31,6 +31,19 @@ export function ProgressStepLabel(props: { label: string }) {
   );
 }
 
+function verificationStatusLabel(status: NonNullable<ProgressStep["verification"]>["status"]): string {
+  switch (status) {
+    case "verified":
+      return "Verified";
+    case "failed":
+      return "Failed";
+    case "unverified":
+      return "Unverified";
+    case "skipped":
+      return "Skipped";
+  }
+}
+
 /** One checklist row: the step's state glyph and its label. */
 export function ProgressStepRow(props: { step: ProgressStep; leaving?: boolean }) {
   return (
@@ -43,17 +56,35 @@ export function ProgressStepRow(props: { step: ProgressStep; leaving?: boolean }
       data-testid="progress-strip-item"
       data-kind="plan"
       data-state={props.step.state}
+      data-verification={props.step.verification?.status}
     >
       <span class="progress-strip__glyph" aria-hidden="true">
         {progressStateGlyph(props.step.state)}
       </span>
       <div class="progress-strip__label">
         <ProgressStepLabel label={props.step.label} />
-        <Show when={props.step.verification}>{(verification) =>
-          <span data-tip={[verification().subject, verification().version, verification().receipt_id].filter(Boolean).join(" · ")}>
-            {verification().status}
-          </span>
-        }</Show>
+        <Show when={props.step.verification}>{(verification) => {
+          const tip = () =>
+            [
+              verification().subject,
+              verification().version,
+              verification().reason,
+              verification().receipt_id,
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined;
+          return (
+            <span
+              class="progress-strip__verification"
+              data-testid="progress-step-verification"
+              data-verification-status={verification().status}
+              aria-label={`Verification: ${verification().status}`}
+              data-tip={tip()}
+            >
+              {verificationStatusLabel(verification().status)}
+            </span>
+          );
+        }}</Show>
       </div>
     </li>
   );

@@ -181,7 +181,8 @@ func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.Workfl
 		return nil, err
 	}
 	if m.Cleanup.Workers != nil && workers.HoldPending {
-		if err := m.Cleanup.Workers.HoldPendingWorkersByRunID(ctx, runID); err != nil {
+		occurrenceID := fmt.Sprintf("hold:run:%s:rev:%d", run.ID, run.Revision)
+		if err := m.Cleanup.Workers.HoldPendingWorkersByRunID(ctx, runID, occurrenceID); err != nil {
 			slog.ErrorContext(ctx, "converge held workflow workers", "run_id", runID, "err", err)
 		}
 	}

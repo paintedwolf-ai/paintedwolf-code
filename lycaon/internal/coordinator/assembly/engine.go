@@ -14,8 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -68,8 +70,18 @@ type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) []stri
 // When wired its answer is authoritative; unwired means device (Active) loaders.
 type SessionView func(ctx context.Context, sess *api.Session) *catalogview.View
 
-// AgentsMDIndexInjector renders the cached session AGENTS.md index for each request.
-type AgentsMDIndexInjector func(ctx context.Context, sess *api.Session) (block api.Message, ok bool)
+// AgentsMDIndex is the session's published AGENTS.md index.
+type AgentsMDIndex struct {
+	// Message renders the index; it is empty when none is published.
+	Message api.Message
+	// RootOnly reports that the published index lists no policy below the
+	// active root. It is false while no index is published.
+	RootOnly bool
+}
+
+// AgentsMDIndexInjector returns the published session AGENTS.md index. warm
+// asks the owner to build one in the background when none is published.
+type AgentsMDIndexInjector func(ctx context.Context, sess *api.Session, warm bool) AgentsMDIndex
 
 // AgentsMDPoliciesInjector renders current guidance for resolved working scopes.
 type AgentsMDPoliciesInjector func(ctx context.Context, sess *api.Session, history []api.Message) (AgentsMDPolicyDelivery, error)
@@ -232,20 +244,21 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	deps := e.deps()
 	prompt, contextAssembler := newAssemblyDomains(deps, &e.cache)
 	messages := api.FilterProviderPromptHistory(history)
+	liveSignals := api.LiveHostSignalTailMessages(history)
 	if deps.Prompts == nil {
 		if deps.ScanGuidance != nil {
 			messages = deps.ScanGuidance.PrependGuidance(ctx, sess.ID, messages)
 		}
+		messages = append(messages, liveSignals...)
 		return transcript.ProjectFor(contentAudience(sess, e.cache.LoadTurn(sess.ID).SurfaceID), llm.AppendHostSecretRedactionNotice(messages)), nil
 	}
 
 	turn := e.cache.LoadTurn(sess.ID)
-	hadWatchReservation := turn.PendingWatches.DeliveryID != ""
 	if err := contextAssembler.prepareWatchDelivery(ctx, sess, turn); err != nil {
 		return nil, err
 	}
 	defer func() {
-		if retErr != nil && !hadWatchReservation && turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
+		if retErr != nil && turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
 			_ = deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sess.ID, turn.PendingWatches)
 			turn.PendingWatches = inject.WatchDelivery{}
 		}
@@ -258,7 +271,9 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		frame = *turnFrame
 		prompt.seedState(frame.SessionState)
 	} else if coordinator && deps.CoordinatorFrame != nil {
-		frame, err = deps.CoordinatorFrame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess)
+		frameCtx, frameSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyTurnFrame, observability.PhaseOwner{}, nil)
+		frame, err = deps.CoordinatorFrame.BuildCoordinatorTurnFrame(frameCtx, sess.ID, sess)
+		frameSpan.End(err)
 		if err != nil {
 			return nil, err
 		}
@@ -266,7 +281,9 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	coordinatorSurface := coordinator && (!frame.Machine.Compiled() || frame.Machine.ProfileID == orchestration.ProfileCoordinator)
 	boardBlock := ""
 	if coordinator && !sess.IsWorkerChild() {
-		frame, boardBlock, err = contextAssembler.prepareCoordinatorBoard(ctx, sess, frame, history, turn)
+		boardCtx, boardSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyBoard, observability.PhaseOwner{}, nil)
+		frame, boardBlock, err = contextAssembler.prepareCoordinatorBoard(boardCtx, sess, frame, history, turn)
+		boardSpan.End(err)
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +298,9 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	if turn != nil {
 		pendingKickIDs = turn.PendingKickIDs
 	}
-	rendered, err := prompt.renderSystemPrefix(ctx, sess, frame, history, turn, deps.ModelVision)
+	prefixCtx, prefixSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblySystemPrefix, observability.PhaseOwner{}, nil)
+	rendered, err := prompt.renderSystemPrefix(prefixCtx, sess, frame, history, turn, deps.ModelVision)
+	prefixSpan.End(err)
 	if err != nil {
 		return nil, err
 	}
@@ -290,22 +309,28 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 
 	// The standing prefix ends after the pre-history injects; its read point
 	// survives a rewritten history.
-	out, prefixIdx := contextAssembler.appendPreHistorySystemInjects(ctx, sess, turn, out, 0)
+	preHistCtx, preHistSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyPreHistoryInject, observability.PhaseOwner{}, nil)
+	out, prefixIdx := contextAssembler.appendPreHistorySystemInjects(preHistCtx, sess, turn, out, 0)
+	preHistSpan.End(nil)
 	lastStableIdx := prefixIdx
 
-	policyDelivery, err := contextAssembler.agentsMDChainInject(ctx, sess, history, turn)
+	policyCtx, policySpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyPolicyChain, observability.PhaseOwner{}, nil)
+	policyDelivery, err := contextAssembler.agentsMDChainInject(policyCtx, sess, history, turn)
+	policySpan.End(err)
 	if err != nil {
 		return nil, err
 	}
-	preHistoryPolicies, tailPolicies := splitPreHistoryAgentsMDPolicies(policyDelivery)
+	preHistoryPolicies, tailPolicies := splitPreHistoryAgentsMDPolicies(policyDelivery, contextAssembler.agentsMDIndex(ctx, sess, turn))
 	if len(preHistoryPolicies) > 0 {
 		out = append(out, preHistoryPolicies...)
 		lastStableIdx = len(out) - 1
 	}
 
+	tailCtx, tailSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyTailInjects, observability.PhaseOwner{}, nil)
 	tailInjects, err := contextAssembler.buildTailSystemInjects(
-		ctx, sess, coordinatorSurface, frame, pendingKickIDs, history, turn, tailPolicies,
+		tailCtx, sess, coordinatorSurface, frame, pendingKickIDs, history, turn, tailPolicies,
 	)
+	tailSpan.End(err)
 	if err != nil {
 		return nil, err
 	}
@@ -331,6 +356,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 
 	// Dynamic host state follows cached history.
 	out = append(out, tailInjects...)
+	out = append(out, liveSignals...)
 
 	// Volatile worker context follows cached history.
 	if sess.IsWorkerChild() && deps.Workers.Leg != nil {
@@ -342,7 +368,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	if boardBlock != "" {
-		out = append(out, api.Message{Role: api.MessageRoleSystem, Content: boardBlock})
+		out = append(out, api.Message{ID: hostmarker.BoardBlockID, Role: api.MessageRoleSystem, Content: boardBlock})
 	}
 
 	out = contextAssembler.appendExecutionState(ctx, sess, coordinatorSurface, frame, history, turn, out)
@@ -465,7 +491,6 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 			return err
 		}
 		turn.PendingWatches = inject.WatchDelivery{}
-		turn.WatchRequestSeq++
 	}
 	return nil
 }

@@ -1,326 +1,171 @@
-import { watchTimerSchedule, type WatchTimerSchedule } from "../../watches/watch-timer-schedule.ts";
-import { For, Show } from "solid-js";
-import type { WatchCalendarSchedule, WatchCondition } from "../../api/types.ts";
-import { formatEveryMinutes } from "../../watches/watch-format.ts";
+import { For, Show, untrack } from "solid-js";
+import type { WatchGate } from "../../api/types.ts";
+import { EVERY_MINUTES, MAX_CONDITIONS, type ConditionDraft } from "../../watches/watch-conditions.ts";
+import { DAY_LABELS, WEEKDAYS, isValidTimeZone, type Day } from "../../watches/watch-format.ts";
+import { formatLocalDateTimeInput, resolveWatchInstant } from "../../watches/watch-instant.ts";
+import { ShowLatest } from "../primitives/ShowLatest.tsx";
+import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
+import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
+import { DenField } from "../primitives/DenField.tsx";
+import { DenInput } from "../primitives/DenInput.tsx";
 import { DenNumberInput } from "../primitives/DenNumberInput.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
+import { WatchSelectorFields, type WatchFields } from "./WatchSelectorFields.tsx";
 
-type TimerSubkind = "every_minutes" | "calendar" | "at";
-
-const CONDITION_KIND_OPTIONS = [
+const kinds = [
   { value: "timer", label: "Timer" },
   { value: "git_ref", label: "Git ref" },
   { value: "file_change", label: "File change" },
-] as const;
-
-const TIMER_MODE_OPTIONS = [
+];
+const modes = [
   { value: "every_minutes", label: "Interval" },
   { value: "calendar", label: "Calendar" },
   { value: "at", label: "One-time date" },
-] as const;
-
-const CALENDAR_DAY_OPTIONS = [
-  { value: "weekdays", label: "Weekdays" },
-  { value: "every_day", label: "Every day" },
-  { value: "monday", label: "Monday" },
-  { value: "tuesday", label: "Tuesday" },
-  { value: "wednesday", label: "Wednesday" },
-  { value: "thursday", label: "Thursday" },
-  { value: "friday", label: "Friday" },
-  { value: "saturday", label: "Saturday" },
-  { value: "sunday", label: "Sunday" },
-] as const;
-
-// The editor starts a timer it cannot read as exactly one standing schedule on the
-// same interval mode a new condition starts with.
-const EDITOR_TIMER_SUBKIND = {
-  calendar: "calendar",
-  at: "at",
-  every: "every_minutes",
-  delay: "every_minutes",
-  unknown: "every_minutes",
-} as const satisfies Record<WatchTimerSchedule["mode"], TimerSubkind>;
-
-function timerSubkindOf(c: WatchCondition): TimerSubkind {
-  return EDITOR_TIMER_SUBKIND[watchTimerSchedule(c).mode];
-}
+];
+const presets = [
+  { value: "every_day", label: DAY_LABELS.every_day },
+  { value: "weekdays", label: DAY_LABELS.weekdays },
+  { value: "custom", label: "Choose days" },
+];
 
 type Props = {
-  conditions: readonly WatchCondition[];
+  fields: WatchFields;
+  conditions: readonly ConditionDraft[];
+  zone: string;
   highlighted?: boolean;
-  onChange: (next: WatchCondition[]) => void;
+  onChange: (next: ConditionDraft[]) => void;
 };
 
+function localInput(at: string, zone: string) {
+  if (!at || at.length <= 16 || !isValidTimeZone(zone)) return at;
+  const ms = resolveWatchInstant(at, zone);
+  return ms === undefined ? at : formatLocalDateTimeInput(ms, zone);
+}
+
 export function StandingWatchConditionFields(props: Props) {
-  const updateAt = (index: number, nextCond: WatchCondition) => {
-    const copy = props.conditions.map((c, i) => (i === index ? nextCond : c));
-    props.onChange(copy);
+  let nextId = untrack(() => 1 + Math.max(-1, ...props.conditions.map(row => row.id)));
+  const multiple = () => props.conditions.length > 1;
+  const focus = (id: number) => queueMicrotask(() =>
+    document.getElementById(props.fields.id("condition-" + id + "-kind"))?.focus());
+  const add = () => {
+    if (props.conditions.length >= MAX_CONDITIONS) return;
+    const id = nextId++;
+    props.onChange([...props.conditions, { id, kind: "timer", every_minutes: "" }]);
+    focus(id);
   };
-
-  const removeAt = (index: number) => {
-    if (props.conditions.length <= 1) return;
-    props.onChange(props.conditions.filter((_, i) => i !== index));
+  const remove = (id: number, index: number) => {
+    if (!multiple()) return;
+    const next = props.conditions.filter(row => row.id !== id);
+    props.onChange(next);
+    const neighbor = next[index] ?? next.at(-1);
+    if (neighbor) focus(neighbor.id);
   };
-
-  const addCondition = () => {
-    if (props.conditions.length >= 8) return;
-    props.onChange([
-      ...props.conditions,
-      { kind: "timer", every_minutes: 60 },
-    ]);
-  };
-
   return (
-    <fieldset
-      class={["flex flex-col gap-den-2 rounded-den-sm border p-den-2-5", {
-        "border-den-accent": props.highlighted === true,
-        "border-den-line": props.highlighted !== true,
-      }]}
-      data-testid="standing-watch-conditions-fieldset"
-    >
-      <legend class="px-den-1 text-den-caption font-medium text-den-text-primary">
-        Conditions {props.highlighted ? "(changed)" : ""}
+    <fieldset class="den-stage-activity-group" data-testid="standing-watch-conditions-fieldset">
+      <legend class="den-stage-activity-heading">
+        <span>Conditions{props.highlighted ? " (changed)" : ""}</span>
+        <DenButton type="button" variant="link" compact class="inline-flex items-center gap-den-1" id={props.fields.id("conditions")}
+          data-testid="standing-watch-add-condition" disabled={props.conditions.length >= MAX_CONDITIONS}
+          onClick={add}><ThemeIcon slot="plus" size={14} />Add condition</DenButton>
       </legend>
-
-      <For each={props.conditions}>
-        {(cond, idx) => {
-          const kind = () => cond.kind;
-          const subkind = () => timerSubkindOf(cond);
-
-          return (
-            <div
-              class="flex flex-wrap items-end gap-den-2 rounded-den-sm border border-den-line p-den-2"
-              data-testid={`standing-watch-condition-${idx()}`}
-            >
-              <div class="flex flex-col gap-den-1 text-den-caption">
-                <span>Kind</span>
-                <DenSelect
-                  aria-label={`Condition ${idx() + 1} kind`}
-                  options={CONDITION_KIND_OPTIONS}
-                  value={kind()}
-                  onValueChange={(v) => {
-                    if (v === "git_ref") {
-                      updateAt(idx(), { kind: "git_ref", ref: "refs/heads/main" });
-                    } else if (v === "file_change") {
-                      updateAt(idx(), { kind: "file_change", path: "src" });
-                    } else {
-                      updateAt(idx(), { kind: "timer", every_minutes: 60 });
-                    }
-                  }}
-                />
-              </div>
-
-              <Show when={kind() === "timer"}>
-                <div class="flex flex-col gap-den-1 text-den-caption">
-                  <span>Schedule</span>
-                  <DenSelect
-                    aria-label={`Condition ${idx() + 1} timer mode`}
-                    options={TIMER_MODE_OPTIONS}
-                    value={subkind()}
-                    onValueChange={(v) => {
-                      const mode = v as TimerSubkind;
-                      if (mode === "calendar") {
-                        updateAt(idx(), {
-                          kind: "timer",
-                          calendar: { days: ["weekdays"], times: ["09:00"] },
-                        });
-                      } else if (mode === "at") {
-                        updateAt(idx(), {
-                          kind: "timer",
-                          at: "2027-01-01T09:00",
-                        });
-                      } else {
-                        updateAt(idx(), { kind: "timer", every_minutes: 60 });
-                      }
-                    }}
-                  />
-                </div>
-
-                <Show when={subkind() === "every_minutes"}>
-                  <label class="flex flex-col gap-den-1 text-den-caption">
-                    <span>
-                      Minutes ({formatEveryMinutes(cond.every_minutes ?? 60)})
-                    </span>
-                    <DenNumberInput
-                      min={15}
-                      max={10080}
-                      class="w-28"
-                      aria-label={`Condition ${idx() + 1} every minutes`}
-                      value={cond.every_minutes ?? 60}
-                      onNumber={(num) =>
-                        updateAt(idx(), {
-                          kind: "timer",
-                          every_minutes: Math.max(15, num ?? 15),
-                        })
-                      }
-                    />
-                  </label>
-                </Show>
-
-                <Show when={subkind() === "calendar"}>
-                  <div class="flex flex-col gap-den-1 text-den-caption">
-                    <span>Days</span>
-                    <DenSelect
-                      aria-label={`Condition ${idx() + 1} calendar days`}
-                      options={CALENDAR_DAY_OPTIONS}
-                      value={cond.calendar?.days[0] ?? "weekdays"}
-                      onValueChange={(v) => {
-                        const day = v as WatchCalendarSchedule["days"][number];
-                        updateAt(idx(), {
-                          kind: "timer",
-                          calendar: {
-                            days: [day],
-                            times: cond.calendar?.times ?? ["09:00"],
-                          },
-                        });
-                      }}
-                    />
+      <Show when={multiple()}><p class="den-stage-activity-hint">Any condition can trigger a run.</p></Show>
+      <For each={props.conditions.map(row => row.id)}>
+        {(id, index) => (
+          <ShowLatest when={props.conditions.find(item => item.id === id)}>
+            {row => {
+              const update = (next: ConditionDraft) =>
+                props.onChange(props.conditions.map(item => item.id === id ? next : item));
+              const prefix = "condition-" + id;
+              const field = (name: string) => props.fields.id(prefix + "-" + name);
+              const description = (name: string) => props.fields.describedBy(prefix + "-" + name);
+              const label = () => "Condition " + (index() + 1);
+              const mode = () => row().calendar ? "calendar" : row().at !== undefined ? "at" : "every_minutes";
+              const switchKind = (kind: string) => {
+                if (kind === row().kind) return;
+                if (kind === "git_ref" || kind === "file_change") update({ id, kind, root_id: "" });
+                else update({ id, kind: "timer", every_minutes: "" });
+              };
+              const switchMode = (next: string) => {
+                if (mode() === next && row().delay_ms === undefined) return;
+                if (next === "calendar") update({ id, kind: "timer", calendar: { days: ["weekdays"], times: "09:00" } });
+                else if (next === "at") update({ id, kind: "timer", at: "" });
+                else update({ id, kind: "timer", every_minutes: "" });
+              };
+              const days = () => row().calendar?.days ?? [];
+              const preset = () => days().includes("every_day") ? "every_day" : days().includes("weekdays") ? "weekdays" : "custom";
+              const setDays = (days: Day[]) => {
+                const current = row();
+                if (current.calendar) update({ ...current, calendar: { ...current.calendar, days } });
+              };
+              const selector = (): WatchGate => ({ ...row(), kind: row().kind === "git_ref" ? "git_ref" : "file_change" });
+              return (
+                <div class="den-stage-activity-condition" data-testid={"standing-watch-condition-" + index()}>
+                  <Show when={multiple()}>
+                    <div class="den-stage-activity-heading">
+                      {label()}
+                      <DenButton variant="ghost" compact type="button" aria-label={"Remove " + label()}
+                        onClick={() => remove(id, index())}>Remove</DenButton>
+                    </div>
+                  </Show>
+                  <div class="den-stage-activity-columns">
+                    <DenField label="Kind">
+                      <DenSelect id={field("kind")} aria-label={label() + " kind"} aria-describedby={description("kind")}
+                        options={kinds} value={row().kind} onValueChange={switchKind} />
+                    </DenField>
+                    <Show when={row().kind === "timer"} fallback={
+                      <WatchSelectorFields fields={props.fields} prefix={prefix} label={label()}
+                        selector={selector()} onChange={next => update({ ...next, id })} />
+                    }>
+                      <DenField label="Schedule">
+                        <DenSelect id={field("mode")} aria-label={label() + " timer mode"} aria-describedby={description("mode")}
+                          options={modes} value={mode()} onValueChange={switchMode} />
+                      </DenField>
+                      <Show when={mode() === "every_minutes"}>
+                        <DenField label="Every (minutes)">
+                          <DenNumberInput id={field("minutes")} aria-label={label() + " interval minutes"}
+                            aria-describedby={description("minutes")} min={EVERY_MINUTES.minimum} max={EVERY_MINUTES.maximum} step={1}
+                            value={row().every_minutes ?? ""}
+                            onInput={event => update({ ...row(), every_minutes: event.currentTarget.value })} />
+                        </DenField>
+                      </Show>
+                      <Show when={mode() === "at"}>
+                        <DenField label="Date and time">
+                          <DenInput type="datetime-local" id={field("at")} aria-label={label() + " at time"}
+                            aria-describedby={description("at")} value={localInput(row().at ?? "", props.zone)}
+                            onInput={event => update({ ...row(), at: event.currentTarget.value })} />
+                        </DenField>
+                      </Show>
+                      <Show when={mode() === "calendar"}>
+                        <DenField label="Days">
+                          <DenSelect id={field("days")} aria-label={label() + " calendar days"} aria-describedby={description("days")}
+                            options={presets} value={preset()}
+                            onValueChange={v => setDays(v === "every_day" || v === "weekdays" ? [v] : [])} />
+                        </DenField>
+                        <Show when={preset() === "custom"}>
+                          <div class="den-stage-activity-wide den-stage-activity-days">
+                            <For each={WEEKDAYS}>{day =>
+                              <DenCheckbox checked={days().includes(day)}
+                                onChange={event => setDays(event.currentTarget.checked ? [...days(), day] : days().filter(d => d !== day))}>
+                                {DAY_LABELS[day]}
+                              </DenCheckbox>
+                            }</For>
+                          </div>
+                        </Show>
+                        <DenField class="den-stage-activity-wide" label="Times (HH:MM, separated by commas)">
+                          <DenInput id={field("times")} aria-label={label() + " calendar times"} aria-describedby={description("times")}
+                            value={row().calendar?.times ?? ""}
+                            onInput={event => update({ ...row(), calendar: { days: days(), times: event.currentTarget.value } })} />
+                        </DenField>
+                      </Show>
+                    </Show>
                   </div>
-
-                  <label class="flex flex-col gap-den-1 text-den-caption">
-                    <span>Times (HH:MM, comma-separated)</span>
-                    <input
-                      type="text"
-                      class="w-36 rounded-den-sm border border-den-line bg-den-bg-base px-den-2 py-den-1 text-den-body"
-                      aria-label={`Condition ${idx() + 1} calendar times`}
-                      value={(cond.calendar?.times ?? ["09:00"]).join(", ")}
-                      onInput={(e) => {
-                        const times = e.currentTarget.value
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean);
-                        updateAt(idx(), {
-                          kind: "timer",
-                          calendar: {
-                            days: cond.calendar?.days ?? ["weekdays"],
-                            times: times.length > 0 ? times : ["09:00"],
-                          },
-                        });
-                      }}
-                    />
-                  </label>
-                </Show>
-
-                <Show when={subkind() === "at"}>
-                  <label class="flex flex-col gap-den-1 text-den-caption">
-                    <span>Run at (YYYY-MM-DDTHH:MM)</span>
-                    <input
-                      type="text"
-                      class="w-44 rounded-den-sm border border-den-line bg-den-bg-base px-den-2 py-den-1 text-den-body"
-                      aria-label={`Condition ${idx() + 1} at time`}
-                      value={cond.at ?? ""}
-                      onInput={(e) =>
-                        updateAt(idx(), {
-                          kind: "timer",
-                          at: e.currentTarget.value.trim(),
-                        })
-                      }
-                    />
-                  </label>
-                </Show>
-              </Show>
-
-              <Show when={kind() === "git_ref"}>
-                <label class="flex flex-col gap-den-1 text-den-caption">
-                  <span>Git ref</span>
-                  <input
-                    type="text"
-                    class="w-48 rounded-den-sm border border-den-line bg-den-bg-base px-den-2 py-den-1 font-mono text-den-body"
-                    aria-label={`Condition ${idx() + 1} git ref`}
-                    value={cond.ref ?? "refs/heads/main"}
-                    onInput={(e) =>
-                      updateAt(idx(), {
-                        ...cond,
-                        kind: "git_ref",
-                        ref: e.currentTarget.value.trim(),
-                      })
-                    }
-                  />
-                </label>
-                <label class="flex flex-col gap-den-1 text-den-caption">
-                  <span>Folder label (optional)</span>
-                  <input
-                    type="text"
-                    class="w-32 rounded-den-sm border border-den-line bg-den-bg-base px-den-2 py-den-1 text-den-body"
-                    aria-label={`Condition ${idx() + 1} root`}
-                    value={cond.root_id ?? ""}
-                    onInput={(e) => {
-                      const root = e.currentTarget.value.trim();
-                      updateAt(idx(), {
-                        kind: "git_ref",
-                        ref: cond.ref ?? "refs/heads/main",
-                        ...(root ? { root_id: root } : {}),
-                      });
-                    }}
-                  />
-                </label>
-              </Show>
-
-              <Show when={kind() === "file_change"}>
-                <label class="flex flex-col gap-den-1 text-den-caption">
-                  <span>Path</span>
-                  <input
-                    type="text"
-                    class="w-40 rounded-den-sm border border-den-line bg-den-bg-base px-den-2 py-den-1 font-mono text-den-body"
-                    aria-label={`Condition ${idx() + 1} file path`}
-                    value={cond.path ?? ""}
-                    onInput={(e) =>
-                      updateAt(idx(), {
-                        ...cond,
-                        kind: "file_change",
-                        path: e.currentTarget.value.trim(),
-                      })
-                    }
-                  />
-                </label>
-                <label class="flex flex-col gap-den-1 text-den-caption">
-                  <span>Glob (optional)</span>
-                  <input
-                    type="text"
-                    class="w-32 rounded-den-sm border border-den-line bg-den-bg-base px-den-2 py-den-1 font-mono text-den-body"
-                    aria-label={`Condition ${idx() + 1} glob`}
-                    value={cond.glob ?? ""}
-                    onInput={(e) => {
-                      const glob = e.currentTarget.value.trim();
-                      const next: WatchCondition = {
-                        kind: "file_change",
-                        path: cond.path ?? "",
-                        ...(cond.root_id ? { root_id: cond.root_id } : {}),
-                        ...(glob ? { glob } : {}),
-                      };
-                      updateAt(idx(), next);
-                    }}
-                  />
-                </label>
-              </Show>
-
-              <Show when={props.conditions.length > 1}>
-                <DenButton
-                  variant="ghost"
-                  compact
-                  onClick={() => removeAt(idx())}
-                >
-                  Remove
-                </DenButton>
-              </Show>
-            </div>
-          );
-        }}
+                </div>
+              );
+            }}
+          </ShowLatest>
+        )}
       </For>
-
-      <Show when={props.conditions.length < 8}>
-        <div>
-          <DenButton
-            variant="ghost"
-            compact
-            data-testid="standing-watch-add-condition"
-            onClick={addCondition}
-          >
-            Add condition
-          </DenButton>
-        </div>
-      </Show>
     </fieldset>
   );
 }

@@ -5,16 +5,17 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: command_surface}
-requires_facts: [paintedwolf.cwd, paintedwolf.rejection_code]
+    - {class: python_execution}
+requires_facts: [paintedwolf.cwd, paintedwolf.rejection_code, paintedwolf.tool_is_python]
 when: paintedwolf.rejection_code == "CWD_OUT_OF_SCOPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: '`command`/`terminal_open` cwd outside project scope'
+message: '`{{ tool }}` cwd outside project scope'
 what: The requested working directory {{ paintedwolf.cwd }} is outside this invocation's permitted directory scope.
 cause: The working directory must resolve within the permitted directory scope.
 why: The requested directory is outside the allowed scope.
-fix: Use an existing directory within this invocation's permitted scope.
+fix: '{% if paintedwolf.tool_is_python %}Choose a mounted folder for cwd. To access a host folder reserved by the Python runtime, use a host file operation.{% else %}Use an existing directory within this invocation''s permitted scope.{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: default
@@ -22,3 +23,18 @@ x-paintedwolf-scenarios:
       cwd: /etc
       profile: implement
       tool: command
+  - id: verify
+    vars:
+      cwd: /etc
+      profile: implement
+      tool: verify
+  - id: terminal_open
+    vars:
+      cwd: /etc
+      profile: implement
+      tool: terminal_open
+  - id: python
+    vars:
+      cwd: /etc
+      profile: implement
+      tool: python

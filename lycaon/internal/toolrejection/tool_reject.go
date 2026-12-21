@@ -183,6 +183,11 @@ func (e *ToolReject) ObservationToken() string {
 	return parts[0]
 }
 
+// PythonPathOutsideFoldersCode is stated when Portable Python refused one or
+// more post-activation filesystem operations against paths outside its mounted
+// folders.
+const PythonPathOutsideFoldersCode = "PYTHON_PATH_OUTSIDE_FOLDERS"
+
 // HostRefusal returns a host-authored refusal unchanged.
 func HostRefusal(err error) error {
 	if reject, ok := guidance.RefusalFromError(err); ok {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -57,6 +58,14 @@ func (p *Provider) WithHTTPRetry(policy providerretry.ProviderHTTPRetry) *Provid
 	return p
 }
 
+// WithHTTPClient overrides the underlying HTTP client used for provider requests.
+func (p *Provider) WithHTTPClient(client *http.Client) *Provider {
+	if client != nil {
+		p.client = client
+	}
+	return p
+}
+
 // WithAdaptiveOrchestrationEffort sets the default effort for tool-driven conversation turns.
 func (p *Provider) WithAdaptiveOrchestrationEffort(effort string) *Provider {
 	p.adaptiveOrchestrationEffort = effort
@@ -75,24 +84,59 @@ func (p *Provider) Profile() providerprofile.Profile { return p.profile }
 
 // Prepare projects a completion onto the block-structured wire.
 func (p *Provider) Prepare(req modelcall.CompletionRequest, stream bool) Request {
-	model := p.ResolveModel(req)
+	return p.prepareWithProvenance(&req, stream)
+}
+
+func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, stream bool) Request {
+	model := p.ResolveModel(*req)
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
 	rules := req.EffectiveCatalogRules()
-	proj := providerwire.ProjectPromptCacheWith(rules, req, p.profile.PromptCache, entry.EffectiveCapabilities())
-	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
-	system, messages := ProjectMessagesWith(rules, req.Messages, breakpoints, vision, req.Debug.SessionID, p.id, model)
+	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	projReq.Model = model
+	if req.ControlCapture != nil {
+		req.ControlCapture.RecordCredentialGeneration(nonsecretCredentialDigest(p.apiKey))
+	}
+	var system []ContentBlock
+	var messages []anthropicMessage
+	var proj providerwire.PromptCacheProjection
+	wireTools := ProjectTools(req.Tools)
+	cache := rules.PromptCacheForModel(p.profile.PromptCache, model)
+	if cache.Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
+		var sysOrigins []int
+		var msgOrigins []anthropicBlockOrigin
+		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(rules, preparedMsgs, nil, vision, req.Debug.SessionID, p.id, model)
+		positions := anthropicProjectedWirePositions(system, messages, sysOrigins, msgOrigins)
+		proj = providerwire.ProjectPromptCacheForRouteWith(rules, p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities(), positions...)
+		breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
+		applyAnthropicBreakpoints(system, messages, sysOrigins, msgOrigins, breakpoints)
+		markStablePrefixes(projReq, cache, proj, wireTools, system, messages, msgOrigins)
+		if req.Provenance != nil {
+			attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		}
+		if req.ControlCapture != nil {
+			if actualIdx, markedCount, ok := lastMarkedMessageSourceIndex(messages, msgOrigins); ok && actualIdx >= 0 && actualIdx < len(preparedMsgs) {
+				req.ControlCapture.RecordEmittedHistoryBoundary(actualIdx, preparedMsgs[actualIdx].ID, markedCount)
+			}
+		}
+	} else {
+		proj = providerwire.ProjectPromptCacheForRouteWith(rules, p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+		breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
+		system, messages = ProjectMessagesWith(rules, preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
+	}
 
-	out := p.resolveRequestControlsWith(rules, req, model)
+	out := p.resolveRequestControlsWith(rules, projReq, model)
 	out.System = system
 	out.Messages = messages
 	out.Stream = stream
-	if proj.RequestMarker {
-		out.CacheControl = &anthropicCacheControl{Type: "ephemeral", TTL: providerwire.LifetimeToken(proj.RequestLifetime)}
+	if req.IsCacheRefresh() {
+		out.MaxTokens = 0
+		out.Stream = false
 	}
 	if len(req.Tools) > 0 {
-		out.Tools = ProjectTools(req.Tools)
+		out.Tools = wireTools
 		if !req.ToolsCallable() {
 			out.ToolChoice = &anthropicToolChoice{Type: "none"}
 		}
@@ -114,12 +158,17 @@ func (p *Provider) newHTTPRequest(ctx context.Context, body []byte) (*http.Reque
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	body, err := literaljson.Marshal(p.Prepare(req, false))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, false))
 	if err != nil {
 		return nil, err
 	}
-	req.ControlCapture.Record(body)
-	resp, err := p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
+	attempt := p.messagesAttempt(p.ResolveModel(req), req.ControlCapture, body)
+	run := providerretry.RunProviderAttempts
+	if req.IsCacheRefresh() {
+		run = providerretry.RunSingleAttempt
+	}
+	resp, err := run(ctx, attempt)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +185,10 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	if err != nil {
 		return nil, err
 	}
+	if req.IsCacheRefresh() {
+		// Non-generating refresh never runs ordinary empty-completion or truncation repair.
+		return out, nil
+	}
 	model := p.ResolveModel(req)
 	entry, _ := p.ModelEntry(model)
 	if !modelcall.CompletionHasPayload(out) {
@@ -148,20 +201,21 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	body, err := literaljson.Marshal(p.Prepare(req, true))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, true))
 	if err != nil {
 		return nil, err
 	}
-	req.ControlCapture.Record(body)
-	resp, err := p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), body) //nolint:bodyclose // The reader goroutine closes the body.
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
+	resp, err := providerretry.RunProviderAttempts(ctx, p.messagesAttempt(p.ResolveModel(req), req.ControlCapture, body)) //nolint:bodyclose // The reader goroutine closes the body.
 	if err != nil {
 		return nil, err
 	}
 	return p.streamFromResponse(ctx, req, resp), nil
 }
 
-func (p *Provider) doMessagesWithHTTPRetry(ctx context.Context, model string, body []byte) (*http.Response, error) {
-	return providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
+// messagesAttempt is one Messages request under the provider's retry policy.
+func (p *Provider) messagesAttempt(model string, capture *modelcall.RequestControlCapture, body []byte) providerretry.ProviderAttempt {
+	return providerretry.ProviderAttempt{
 		ProviderID:   p.id,
 		Model:        model,
 		RefusalCodes: providerprofile.ModelRefusalCodesFor(p.Profile()),
@@ -171,10 +225,10 @@ func (p *Provider) doMessagesWithHTTPRetry(ctx context.Context, model string, bo
 			if err != nil {
 				return nil, err
 			}
-			return p.client.Do(httpReq)
+			return providerwire.RecordHTTPAttempt(capture, httpReq, p.client.Do)
 		},
 		Describe: anthropicHTTPError,
-	})
+	}
 }
 
 // Data frames carry their event type in the payload.
@@ -216,8 +270,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 		sawOutput := false
 		sawTerminal := false
 
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		scanner := newSSEScanner(resp.Body)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if !strings.HasPrefix(line, "data:") {
@@ -379,4 +432,20 @@ var _ modelcall.Provider = (*Provider)(nil)
 // CloseIdleConnections releases cached connections without interrupting active requests.
 func (p *Provider) CloseIdleConnections() {
 	providerhttp.Retire(p.client)
+}
+
+// PreparedWireBytes returns the exact serialized provider wire JSON byte length
+// for req (used by cache-refresh pre-send byte-limit validation).
+func (p *Provider) PreparedWireBytes(req modelcall.CompletionRequest) (int, error) {
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, false))
+	if err != nil {
+		return 0, err
+	}
+	return len(body), nil
+}
+
+func newSSEScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	return scanner
 }

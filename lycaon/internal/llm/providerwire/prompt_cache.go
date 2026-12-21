@@ -2,6 +2,7 @@
 package providerwire
 
 import (
+	"log/slog"
 	"strings"
 	"time"
 
@@ -12,11 +13,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Explicit breakpoints a request may carry beside each transport's automatic
-// one. Anthropic and OpenAI allow four cache writes per request and place one
-// themselves; Bedrock Converse takes four checkpoints and places none.
+// Explicit breakpoints each wire grammar accepts in one request. Anthropic and
+// Bedrock Converse allow up to four explicit checkpoints; OpenAI explicit
+// breakpoints allow up to three. The limit includes tool markers.
 const (
-	AnthropicExplicitBreakpointLimit = 3
+	AnthropicExplicitBreakpointLimit = 4
 	OpenAIExplicitBreakpointLimit    = 3
 	BedrockCacheCheckpointLimit      = 4
 )
@@ -38,9 +39,6 @@ type PromptCacheProjection struct {
 	// Marker is the per-part marker an automatic-prefix request places on
 	// each boundary; explicit-breakpoint transports use their own.
 	Marker providerprofile.PromptCacheMarker
-	// RequestMarker enables request-level caching, with RequestLifetime.
-	RequestMarker   bool
-	RequestLifetime time.Duration
 	// PromptCacheKey identifies a reusable prefix. Empty omits it.
 	PromptCacheKey string
 	// PromptCacheRetention requests a cache lifetime when set.
@@ -50,29 +48,82 @@ type PromptCacheProjection struct {
 	SessionAffinityValue  string
 	// KeepAlive controls local model residency.
 	KeepAlive string
+	// BridgeConstraint records the typed prior-boundary bridge decision.
+	BridgeConstraint BridgeConstraint
+	// BridgeIndex is the message index of any emitted bridge checkpoint, or -1.
+	BridgeIndex int
+	// CoveredBoundaryID is the confirmed checkpoint within the current lookback.
+	CoveredBoundaryID string
 }
 
 // ProjectPromptCache derives the cache controls one request sends from the
 // provider's policy, refined for the routed model, and the model's catalog
 // capabilities using the currently active catalog-rules generation.
 func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities) PromptCacheProjection {
-	return ProjectPromptCacheWith(providerprofile.ActiveCatalogRules(), req, policy, caps)
+	return ProjectPromptCacheForRouteWith(providerprofile.ActiveCatalogRules(), "", req, policy, caps)
 }
 
 // ProjectPromptCacheWith derives the cache controls one request sends against
 // one pinned catalog-rules generation.
 func ProjectPromptCacheWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities) PromptCacheProjection {
+	return ProjectPromptCacheForRouteWith(rules, "", req, policy, caps)
+}
+
+// ProjectPromptCacheForRoute derives the cache controls one request sends for a
+// specific provider route ID so prior-boundary bridge lookups are isolated by
+// route, model, agent, and credential namespace. Adapters with multi-block wire
+// projections pass their ProjectedWirePosition sequence so lookback distance
+// and bridge representability match the exact serialized wire blocks.
+func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities, projected ...ProjectedWirePosition) PromptCacheProjection {
+	return ProjectPromptCacheForRouteWith(providerprofile.ActiveCatalogRules(), providerID, req, policy, caps, projected...)
+}
+
+// ProjectPromptCacheForRouteWith derives the cache controls one request sends
+// for a specific provider route ID against one pinned catalog-rules generation.
+func ProjectPromptCacheForRouteWith(rules *providerprofile.CatalogRules, providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities, projected ...ProjectedWirePosition) PromptCacheProjection {
 	if rules == nil {
 		rules = providerprofile.ActiveCatalogRules()
 	}
 	policy = rules.PromptCacheForModel(policy, req.Model)
 	switch policy.Mode {
 	case providerprofile.PromptCacheExplicitBreakpoints:
-		return PromptCacheProjection{
-			Breakpoints:     promptCacheBreakpoints(req.Messages, policy.Lifetime),
-			RequestMarker:   true,
-			RequestLifetime: policy.Lifetime.History.Duration(),
+		// Explicit checkpoints go only on standing and fitted-history
+		// boundaries, never on the volatile tail.
+		base := dedupeBreakpoints(promptCacheBreakpoints(req.Messages, policy.Lifetime))
+		proj := PromptCacheProjection{Breakpoints: base, BridgeIndex: -1}
+		if !policy.Bridge.Declared() {
+			return proj
 		}
+		if len(base) > policy.Bridge.MaxSlots {
+			base = prioritizeStandingAndHistory(base, policy.Bridge.MaxSlots)
+			proj.Breakpoints = base
+		}
+		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(providerID, req, policy), priorBoundaryNow()); ok {
+			bridge := policy.Bridge
+			plan := PlanCheckpointsWithBridge(BridgePlanInput{
+				Messages:             req.Messages,
+				ProjectedPositions:   projected,
+				BaseBreakpoints:      base,
+				MaxSlots:             bridge.MaxSlots,
+				LookbackLimit:        bridge.Lookback,
+				CollapseLikeToolRuns: bridge.CollapseToolRuns,
+				PriorBoundaryID:      prior.BoundaryID,
+				PriorPrefixDigest:    prior.PrefixDigest,
+				Request:              &req,
+				Policy:               policy,
+				HistoryLifetime:      policy.Lifetime.History.Duration(),
+				MinPrefixTokens:      bridge.MinPrefixTokens.Tokens,
+				MaxPrefixTokens:      bridge.MaxPrefixTokens,
+				PriorPrefixTokens:    prior.PrefixTokens,
+			})
+			proj.Breakpoints = plan.Breakpoints
+			proj.BridgeConstraint = plan.Constraint
+			proj.BridgeIndex = plan.BridgeIndex
+			if plan.Constraint == BridgeWithinLookback {
+				proj.CoveredBoundaryID = prior.BoundaryID
+			}
+		}
+		return proj
 	case providerprofile.PromptCacheAutomaticPrefix:
 		var proj PromptCacheProjection
 		if key := strings.TrimSpace(req.Debug.SessionID); key != "" {
@@ -93,8 +144,7 @@ func ProjectPromptCacheWith(rules *providerprofile.CatalogRules, req modelcall.C
 		}
 		if marker != providerprofile.PromptCacheMarkerNone {
 			proj.Marker = marker
-			proj.RequestMarker = policy.RequestMarker
-			proj.Breakpoints = promptCacheBreakpoints(req.Messages, providerprofile.PromptCacheLifetime{})
+			proj.Breakpoints = dedupeBreakpoints(promptCacheBreakpoints(req.Messages, providerprofile.PromptCacheLifetime{}))
 		}
 		proj.PromptCacheRetention = policy.Retention
 		return proj
@@ -165,6 +215,19 @@ func NotePromptCacheUsage(providerID string, req modelcall.CompletionRequest, pr
 	}
 	scope := PromptCacheScope(providerID, req.Model, req.Debug)
 	policy := profile.PromptCache.ForModel(req.Model)
-	observation := globalPromptCacheHitTracker.note(scope, req, policy, usage, started, time.Now().UTC(), failed)
+	observation := globalPromptCacheLedger.Observe(scope, req, policy, usage, started, time.Now().UTC(), failed)
+	if err := ValidateBreakLedger(observation); err != nil {
+		if observation.Alert == "" {
+			observation.Alert = "break_ledger_invalid"
+			observation.Warn = true
+		}
+		slog.Warn("prompt cache break ledger invariant",
+			"provider_id", scope.ProviderID,
+			"model", scope.Model,
+			"purpose", scope.Purpose,
+			"unattributed_edits", observation.UnattributedEdits,
+			"written_tokens", observation.WrittenTokens,
+		)
+	}
 	observability.LogPromptCacheObservability(observation)
 }

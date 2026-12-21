@@ -110,22 +110,17 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		ProjectOverlayRootPaths: m.Workspace.PromptRoots,
 		SessionView:             m.sessionView,
 		AgentsMD: assembly.AgentsMD{
-			Index: m.PolicyIndex.Index,
+			Index: func(ctx context.Context, sess *api.Session, warm bool) assembly.AgentsMDIndex {
+				index := m.PolicyIndex.Index(ctx, sess, warm)
+				return assembly.AgentsMDIndex{Message: index.Message, RootOnly: index.RootOnly}
+			},
 			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				delivery, err := m.PolicyIndex.ResolveCurrent(ctx, sess, history)
-				return assembly.AgentsMDPolicyDelivery{
-					Messages:            delivery.Messages,
-					ActiveRootID:        delivery.ActiveRootID,
-					ActiveRootHasNested: delivery.ActiveRootHasNested,
-				}, err
+				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}, err
 			},
 			RootPolicies: func(ctx context.Context, sess *api.Session) assembly.AgentsMDPolicyDelivery {
 				delivery := m.PolicyIndex.ProjectRoot(ctx, sess)
-				return assembly.AgentsMDPolicyDelivery{
-					Messages:            delivery.Messages,
-					ActiveRootID:        delivery.ActiveRootID,
-					ActiveRootHasNested: delivery.ActiveRootHasNested,
-				}
+				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}
 			},
 		},
 		WebSearchEnabled:  m.WebSearchEnabled,

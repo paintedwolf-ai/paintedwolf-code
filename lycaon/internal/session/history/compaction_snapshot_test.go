@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -54,7 +55,7 @@ func TestDelayedSynthesisLeavesNewerProjectionIntact(t *testing.T) {
 				Sources: []messageview.ContinuationSource{{MessageID: "two", Ord: rows[1].Ord, Disposition: "reference"}}}
 			if newerSummary {
 				record.SummaryThroughOrd = rows[1].Ord
-				record.Summary.Facts = []string{"newer accepted clue"}
+				record.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "newer accepted clue", StartOrd: rows[0].Ord, EndOrd: rows[1].Ord}}
 			}
 			testutil.FailErr(t, "publish newer baseline", sessionStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
 				Generation: 1, CoveredThroughOrd: rows[1].Ord, CoveredThroughID: rows[1].ID, SourceSeq: rows[1].Seq, Continuation: record,
@@ -62,9 +63,9 @@ func TestDelayedSynthesisLeavesNewerProjectionIntact(t *testing.T) {
 					ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: strings.Repeat("Earlier continuation. ", 100)}}}},
 			}))
 			enriched := &messageview.Continuation{ThroughOrd: rows[0].Ord, SummaryThroughOrd: rows[0].Ord,
-				Summary: messageview.ContinuationSummary{Facts: []string{"delayed clue"}}}
+				Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "delayed clue", StartOrd: rows[0].Ord, EndOrd: rows[0].Ord}}}}
 			history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}
-			if err := history.enrichment().publish(t.Context(), compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
+			if err := publishTestSynthesis(t.Context(), history, compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
 				t.Fatalf("expected stale synthesis, got %v", err)
 			}
 			view, _, err := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -96,8 +97,8 @@ func TestDelayedSynthesisRejectsChangedCanonicalSource(t *testing.T) {
 	_, err = sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, source.ID, source)
 	testutil.FailErr(t, "correct source", err)
 	enriched := &messageview.Continuation{ThroughOrd: source.Ord, SummaryThroughOrd: source.Ord,
-		Summary: messageview.ContinuationSummary{Facts: []string{"original fact"}}}
-	if err := (&Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}).enrichment().publish(t.Context(), compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "original fact", StartOrd: source.Ord, EndOrd: source.Ord}}}}
+	if err := publishTestSynthesis(t.Context(), &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}, compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected stale synthesis, got %v", err)
 	}
 	current, err := sessionStore.Sessions.Get(t.Context(), sess.ID)
@@ -190,9 +191,8 @@ func TestPersistedCompactionViewRestoresRetainedReasoning(t *testing.T) {
 
 func TestContextScaledCanonicalPagingAndTokenBounds(t *testing.T) {
 	largeCfg := compaction.DefaultCompactionConfig()
-	largeCfg.ModelContextWindow = 512 * 600 // maxRows = 600 (> UncompactedLimit = 256)
-	largeCfg.HardCeilingTokens = 200000
-	largeCfg.TargetTokens = 100000
+	// maxRows = 600 (> UncompactedLimit = 256)
+	largeCfg = limitstest.Budget(t, largeCfg, limitstest.Window{Tokens: 512 * 600, HardCeilingPct: 65, TargetPct: 33})
 	svc, sessionStore := newCompactionManager(t, largeCfg)
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -214,9 +214,7 @@ func TestContextScaledCanonicalPagingAndTokenBounds(t *testing.T) {
 	}
 
 	tightCfg := compaction.DefaultCompactionConfig()
-	tightCfg.ModelContextWindow = 16384
-	tightCfg.HardCeilingTokens = 600
-	tightCfg.TargetTokens = 400
+	tightCfg = limitstest.Budget(t, tightCfg, limitstest.Window{Tokens: 16384, TriggerPct: 4, HardCeilingPct: 4, TargetPct: 2})
 	svc.SetCompactor(compaction.NewSimpleCompactor(tightCfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "summary"}))
 	bounded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "load token-bounded tail on small receiver", err)
@@ -228,9 +226,7 @@ func TestContextScaledCanonicalPagingAndTokenBounds(t *testing.T) {
 func TestSmallToLargeReceiverRestoresCanonicalHistory(t *testing.T) {
 	smallCfg := compaction.DefaultCompactionConfig()
 	smallCfg.Enabled = true
-	smallCfg.ModelContextWindow = 4000
-	smallCfg.HardCeilingTokens = 2000
-	smallCfg.TargetTokens = 900
+	smallCfg = limitstest.Budget(t, smallCfg, limitstest.Window{Tokens: 4000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 22})
 	smallCfg.KeepRecentMessages = 2
 	smallCfg.ChunkTokenThreshold = 100000
 	svc, sessionStore := newCompactionManager(t, smallCfg)
@@ -278,9 +274,7 @@ func TestSmallToLargeReceiverRestoresCanonicalHistory(t *testing.T) {
 
 	// Switch to a medium receiver whose TargetTokens fits a larger suffix (partial restoration).
 	midCfg := smallCfg
-	midCfg.ModelContextWindow = 32000
-	midCfg.HardCeilingTokens = 16000
-	midCfg.TargetTokens = 1800
+	midCfg = limitstest.Budget(t, midCfg, limitstest.Window{Tokens: 32000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 6})
 	svc.SetCompactor(compaction.NewSimpleCompactor(midCfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "summary"}))
 	midLoaded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "load on medium receiver", err)
@@ -291,9 +285,7 @@ func TestSmallToLargeReceiverRestoresCanonicalHistory(t *testing.T) {
 
 	// Switch to a large receiver whose TargetTokens fits all 20 canonical messages (full restoration).
 	largeCfg := smallCfg
-	largeCfg.ModelContextWindow = 200000
-	largeCfg.HardCeilingTokens = 150000
-	largeCfg.TargetTokens = 50000
+	largeCfg = limitstest.Budget(t, largeCfg, limitstest.Window{Tokens: 200000, TriggerPct: 60, HardCeilingPct: 75, TargetPct: 25})
 	svc.SetCompactor(compaction.NewSimpleCompactor(largeCfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "summary"}))
 	largeLoaded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "load on large receiver", err)
@@ -306,9 +298,7 @@ func TestSmallToLargeReceiverRestoresCanonicalHistory(t *testing.T) {
 func TestBackgroundCompactionSkipsUnsettledLiveDraftTail(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 4000
-	cfg.HardCeilingTokens = 2000
-	cfg.TargetTokens = 900
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 4000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 22})
 	cfg.KeepRecentMessages = 2
 	svc, sessionStore := newCompactionManager(t, cfg)
 

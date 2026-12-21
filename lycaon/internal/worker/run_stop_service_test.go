@@ -8,7 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -28,15 +29,17 @@ func (allowAllWorkflowRuns) AssertWorkerTask(context.Context, *api.WorkerTask) e
 
 func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 	ctx := context.Background()
-	store := storetest.New(t, testdbseed.DefaultProjectID)
-	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	database := testdbfixture.Open(t, "run_stop_cancel.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	repos := store.NewSQL(database)
+	mgr := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	runID := uuid.NewString()
 	jobID := uuid.NewString()
-	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
-	testdbseed.InsertWorkflowRun(t, queue.db, runID, sess.ID, testdbseed.DefaultProjectID)
+	queue := newTestQueueOnDatabase(database, 2)
+	testdbseed.InsertWorkflowRun(t, database, runID, sess.ID, testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	_, err = queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
@@ -57,7 +60,7 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 
 	canonicalID := uuid.NewString()
 	enqueue := `{"job_id":"` + jobID + `","status":"enqueued"}`
-	testutil.FailErr(t, "seed canonical row", store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+	testutil.FailErr(t, "seed canonical row", repos.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		ID:         canonicalID,
 		Role:       api.MessageRoleTool,
 		Content:    enqueue,
@@ -67,17 +70,21 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 	svc := &RunStopService{Queue: queue, Holds: mgr.Workers.Cards, Cancellations: mgr.Workers.Cancellations}
 	testutil.FailErr(t, "cancel workers by run", svc.CancelWorkersByRunID(ctx, runID, "workflow stopped"))
 
-	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
+	msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	if len(msgs) != 1 {
-		t.Fatalf("message count = %d want 1 canonical row", len(msgs))
+	if len(msgs) != 2 {
+		t.Fatalf("message count = %d want 2 (immutable dispatch + append-only completion)", len(msgs))
 	}
-	row := msgs[0]
-	if row.ID != canonicalID {
-		t.Fatalf("row id = %q want canonical %q", row.ID, canonicalID)
+	if msgs[0].ID != canonicalID || msgs[0].Content != enqueue || msgs[0].WorkerSummary != nil {
+		t.Fatalf("canonical dispatch row mutated: %+v", msgs[0])
 	}
-	if row.WorkerSummary == nil || row.WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
-		t.Fatalf("worker_summary status = %+v want canceled", row.WorkerSummary)
+	if msgs[1].WorkerID != jobID || msgs[1].WorkerSummary == nil || msgs[1].WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
+		t.Fatalf("append-only completion status = %+v want canceled for %s", msgs[1].WorkerSummary, jobID)
+	}
+	page, err := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, mgr.Workspace).GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 10})
+	testutil.FailErr(t, "get transcript page", err)
+	if len(page.Messages) != 2 || page.Messages[0].ID != canonicalID || page.Messages[0].WorkerSummary == nil || page.Messages[0].WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
+		t.Fatalf("projected canonical card = %+v want canceled", page.Messages)
 	}
 	got, ok := queue.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusCanceled || got.Result == nil {
@@ -171,7 +178,7 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 
 	sessions := &poisonRunStopSession{failJobID: poisonID}
 	svc := &RunStopService{Queue: queue, Holds: sessions, Cancellations: sessions}
-	err := svc.HoldPendingWorkersByRunID(ctx, runID)
+	err := svc.HoldPendingWorkersByRunID(ctx, runID, "hold:run:"+runID+":rev:1")
 	if err == nil {
 		t.Fatal("hold workers by run: want joined poison error, got nil")
 	}
@@ -188,15 +195,17 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 
 func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 	ctx := context.Background()
-	store := storetest.New(t, testdbseed.DefaultProjectID)
-	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	database := testdbfixture.Open(t, "run_stop_hold.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	repos := store.NewSQL(database)
+	mgr := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	runID := uuid.NewString()
 	jobID := uuid.NewString()
-	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
-	testdbseed.InsertWorkflowRun(t, queue.db, runID, sess.ID, testdbseed.DefaultProjectID)
+	queue := newTestQueueOnDatabase(database, 2)
+	testdbseed.InsertWorkflowRun(t, database, runID, sess.ID, testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	_, err = queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
@@ -213,7 +222,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 
 	canonicalID := uuid.NewString()
 	enqueue := `{"job_id":"` + jobID + `","status":"enqueued"}`
-	testutil.FailErr(t, "seed canonical row", store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+	testutil.FailErr(t, "seed canonical row", repos.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		ID:         canonicalID,
 		Role:       api.MessageRoleTool,
 		Content:    enqueue,
@@ -221,15 +230,23 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 	}))
 
 	svc := &RunStopService{Queue: queue, Holds: mgr.Workers.Cards, Cancellations: mgr.Workers.Cancellations}
-	testutil.FailErr(t, "hold workers by run", svc.HoldPendingWorkersByRunID(ctx, runID))
+	testutil.FailErr(t, "hold workers by run", svc.HoldPendingWorkersByRunID(ctx, runID, "hold:run:"+runID+":rev:1"))
 
-	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
+	msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	if len(msgs) != 1 {
-		t.Fatalf("message count = %d want 1 canonical row", len(msgs))
+	if len(msgs) != 2 {
+		t.Fatalf("message count = %d want 2 (immutable dispatch + append-only hold)", len(msgs))
 	}
-	if msgs[0].WorkerSummary == nil || msgs[0].WorkerSummary.Status != api.WorkerSummaryStatus("held") {
-		t.Fatalf("worker_summary status = %+v want held", msgs[0].WorkerSummary)
+	if msgs[0].ID != canonicalID || msgs[0].Content != enqueue || msgs[0].WorkerSummary != nil {
+		t.Fatalf("canonical dispatch row mutated: %+v", msgs[0])
+	}
+	if msgs[1].WorkerID != jobID || msgs[1].WorkerSummary == nil || msgs[1].WorkerSummary.Status != api.WorkerSummaryStatusHeld {
+		t.Fatalf("append-only hold status = %+v want held for %s", msgs[1].WorkerSummary, jobID)
+	}
+	page, err := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, mgr.Workspace).GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 10})
+	testutil.FailErr(t, "get transcript page", err)
+	if len(page.Messages) != 2 || page.Messages[0].ID != canonicalID || page.Messages[0].WorkerSummary == nil || page.Messages[0].WorkerSummary.Status != api.WorkerSummaryStatusHeld {
+		t.Fatalf("projected canonical card = %+v want held", page.Messages)
 	}
 	got, ok := queue.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusHeld {

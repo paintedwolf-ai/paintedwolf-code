@@ -35,6 +35,7 @@ func TestSelectedReleaseControllerAdmission(t *testing.T) {
 	run("git", "add", "VERSION", "RELEASE_BUILD")
 	run("git", "commit", "-m", "Release snapshot")
 	selected := run("git", "rev-parse", "HEAD")
+	selectedTree := run("git", "rev-parse", selected+"^{tree}")
 	run("git", "tag", "v1.0.0")
 	run("git", "tag", "v9.9.9")
 	write("VERSION", "1.0.1\n", 0o644)
@@ -42,6 +43,7 @@ func TestSelectedReleaseControllerAdmission(t *testing.T) {
 	run("git", "add", "VERSION", "RELEASE_BUILD")
 	run("git", "commit", "-m", "Later work")
 	later := run("git", "rev-parse", "HEAD")
+	laterTree := run("git", "rev-parse", later+"^{tree}")
 	run("git", "checkout", "-b", "unlanded")
 	write("VERSION", "1.0.2\n", 0o644)
 	write("RELEASE_BUILD", "3\n", 0o644)
@@ -50,8 +52,16 @@ func TestSelectedReleaseControllerAdmission(t *testing.T) {
 	run("git", "tag", "v1.0.2")
 	run("git", "checkout", "main")
 	run("git", "remote", "add", "origin", repo)
-	contractcheck.FailErr(t, "create fixture scripts", os.Mkdir(filepath.Join(repo, "scripts"), 0o755))
-	for _, name := range []string{"release-source-validate.sh", "semver-compare.py", "release_semver.py"} {
+	contractcheck.FailErr(t, "create fixture scripts", os.MkdirAll(filepath.Join(repo, "scripts", "ci_policy"), 0o755))
+	for _, name := range []string{
+		"release-source-validate.sh",
+		"semver-compare.py",
+		"release_semver.py",
+		"verification_plan.py",
+		"ci_policy/__init__.py",
+		"ci_policy/github.py",
+		"ci_policy/qualification_source.py",
+	} {
 		data, err := os.ReadFile(filepath.Join(root, "scripts", name))
 		contractcheck.FailErr(t, "read "+name, err)
 		write("scripts/"+name, string(data), 0o644)
@@ -76,15 +86,18 @@ func TestSelectedReleaseControllerAdmission(t *testing.T) {
 	if admission == "" {
 		t.Fatal("missing source admission")
 	}
+	wantController := func(source, tree, publish string) string {
+		return "controller_sha=" + later + "\nsource_sha=" + source + "\nsource_tree=" + tree + "\npublish=" + publish + "\n"
+	}
 	cases := []struct{ name, tag, ref, event, sha, qualification, diagnostic, want string }{
-		{"qualified snapshot", "v1.0.0", "refs/heads/main", "workflow_dispatch", later, "0", "", "source_sha=" + selected + "\npublish=true\n"},
-		{"dry run", "", "refs/heads/main", "workflow_dispatch", later, "1", "", "source_sha=" + later + "\npublish=false\n"},
+		{"qualified snapshot", "v1.0.0", "refs/heads/main", "workflow_dispatch", later, "0", "", wantController(selected, selectedTree, "true")},
+		{"dry run", "", "refs/heads/main", "workflow_dispatch", later, "1", "", wantController(later, laterTree, "false")},
 		{"wrong controller", "v1.0.0", "refs/heads/feature", "workflow_dispatch", later, "0", "main release controller", ""},
 		{"unqualified", "v1.0.0", "refs/heads/main", "workflow_dispatch", later, "1", "", ""},
 		{"unlanded", "v1.0.2", "refs/heads/main", "workflow_dispatch", later, "0", "has not landed", ""},
 		{"wrong version", "v9.9.9", "refs/heads/main", "workflow_dispatch", later, "0", "does not match VERSION", ""},
 		{"missing tag", "v8.0.0", "refs/heads/main", "workflow_dispatch", later, "0", "couldn't find remote ref", ""},
-		{"tag push", "", "refs/tags/v1.0.0", "push", selected, "0", "", "source_sha=" + selected + "\npublish=true\n"},
+		{"tag push", "", "refs/tags/v1.0.0", "push", selected, "0", "", wantController(selected, selectedTree, "true")},
 		{"changed tag", "", "refs/tags/v1.0.0", "push", later, "0", "tag changed", ""},
 	}
 	for _, tc := range cases {

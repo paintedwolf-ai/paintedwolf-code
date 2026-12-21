@@ -244,6 +244,12 @@
   background: var(--den-cost-summarizer);
 }
 
+.project-cost-donut__segment[data-role="cache_refresh"],
+.project-cost-legend i[data-role="cache_refresh"] {
+  stroke: var(--den-identity-4);
+  background: var(--den-identity-4);
+}
+
 .project-cost-legend {
   min-width: 0;
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -61,5 +62,13 @@ func TestProjectStopPreservesReboundRootWhileOldCallbackDrains(t *testing.T) {
 		t.Fatal("old project stop closed the rebound root stream")
 	}
 	testutil.FailErr(t, "write after old stop", os.WriteFile(filepath.Join(root, "changed.txt"), []byte("new binding\n"), 0o600))
-	testutil.Receive(t, "rebound stream observes the write", changed)
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-changed:
+	case <-timer.C:
+		t.Fatalf("rebound stream did not observe %q within 15s", "changed.txt")
+	case <-t.Context().Done():
+		t.Fatalf("test ended before rebound stream observed %q: %v", "changed.txt", t.Context().Err())
+	}
 }

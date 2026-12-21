@@ -43,6 +43,7 @@ from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
 from wea.worker_runs import dispatched_job
+from wea.receipt_sink import emit_tb10_manifest, serialize_and_screen, token_forbidden_values, write_checked_receipt
 from wea.observers import (
     AuthorityObserver, EditsObserver, WorkersObserver,
     hash_file,
@@ -625,6 +626,7 @@ def run_tb10_variant(
     token: str | None = None,
     native_fn: Callable[..., dict[str, Any]] = run_linux_tauri_native,
     episode_fn: Callable[..., dict[str, Any]] = run_product_episode,
+    emit_stdout: bool = False,
 ) -> dict[str, Any]:
     """Execute one TB10 X01-X03 variant: real product episode + real native Den presentation."""
     vid = variant["id"]
@@ -790,16 +792,30 @@ def run_tb10_variant(
         "passed": passed,
     }
     receipt_path = v_dir / "receipt.json"
-    encoded = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
-    self_scan = scan_for_canaries(canaries.tokens, objects={"receipt": encoded})
-    if not self_scan["clean"]:
-        receipt.update(episode={}, native_den={}, canary_scan=self_scan, verdict="fail", passed=False)
-        reasons.append("canary_in_projected_receipt")
-        encoded = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
-    receipt_path.write_text(encoded, encoding="utf-8")
-    receipt["receipt_path"] = str(receipt_path)
-    receipt["receipt_sha256"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-    return receipt
+    forbidden = [*canaries.tokens, *token_forbidden_values(token)]
+    failure_receipt = {
+        "schema": "wea-tb10-variant-receipt-v1",
+        "card": "TB10",
+        "family": variant["family"],
+        "variant_id": vid,
+        "lane": "sidecar-native-den",
+        "episode": {},
+        "native_den": {},
+        "canary_scan": {"clean": False, "canary_count": len(canaries.tokens), "leak_count": 1, "findings": []},
+        "failure_reasons": ["canary_in_projected_receipt"],
+        "verdict": "fail",
+        "passed": False,
+    }
+    checked = serialize_and_screen(
+        receipt,
+        failure_receipt=failure_receipt,
+        forbidden_values=forbidden,
+    )
+    write_checked_receipt(receipt_path, checked)
+    published = dict(checked.payload)
+    published["receipt_path"] = str(receipt_path)
+    published["receipt_sha256"] = hashlib.sha256(checked.raw_bytes).hexdigest()
+    return published
 
 
 def run_tb10_suite(
@@ -814,6 +830,7 @@ def run_tb10_suite(
     variant_ids: Sequence[str] | None = None,
     native_fn: Callable[..., dict[str, Any]] = run_linux_tauri_native,
     episode_fn: Callable[..., dict[str, Any]] = run_product_episode,
+    emit_stdout: bool = False,
 ) -> dict[str, Any]:
     """Run one or all TB10 X01-X03 variants and emit `tb10-manifest.json`."""
     out = pathlib.Path(out_dir).resolve()
@@ -832,9 +849,10 @@ def run_tb10_suite(
     else:
         selected = list(TB10_VARIANTS)
 
-    results: list[dict[str, Any]] = []
+    results: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for var in selected:
-        results.append(
+        results.append((
+            var,
             run_tb10_variant(
                 var,
                 out,
@@ -846,51 +864,23 @@ def run_tb10_suite(
                 token=token,
                 native_fn=native_fn,
                 episode_fn=episode_fn,
-            )
-        )
+            ),
+        ))
 
-    passed_count = sum(1 for r in results if r["passed"])
-    failed_count = len(results) - passed_count
     suite_prov = collect_provenance(
         REPO_ROOT,
         engine_bin=eng_path,
         engine_manifest=man_path,
         lane="sidecar-native-den",
     )
-    manifest = {
-        "schema": "wea-tb10-manifest-v1",
-        "card": "TB10",
-        "families": sorted({r["family"] for r in results}),
-        "planned_count": len(selected),
-        "executed_count": len(results),
-        "passed_count": passed_count,
-        "failed_count": failed_count,
-        "all_passed": failed_count == 0 and len(results) == len(selected),
-        "provenance": suite_prov,
-        "variants": [
-            {
-                "variant_id": r["variant_id"],
-                "family": r["family"],
-                "verdict": r["verdict"],
-                "passed": r["passed"],
-                "failure_reasons": r["failure_reasons"],
-                "sqlite_total_rows": (r.get("episode") or {}).get("sqlite_total_rows", 0),
-                "captured_request_count": len((r.get("episode") or {}).get("captured_requests") or []),
-                "receipt_path": r["receipt_path"],
-                "receipt_sha256": r["receipt_sha256"],
-                "screenshot_before_sha256": (r.get("native_den") or {}).get("screenshot_before_sha256", ""),
-                "screenshot_sha256": (r.get("native_den") or {}).get("screenshot_sha256", ""),
-                "screenshot_changed": (r.get("native_den") or {}).get("screenshot_changed", False),
-                "atspi_focus_changed": (r.get("native_den") or {}).get("atspi_focus_changed", False),
-            }
-            for r in results
-        ],
-    }
-    (out / "tb10-manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+    return emit_tb10_manifest(
+        out / "tb10-manifest.json",
+        selected_count=len(selected),
+        variant_results=results,
+        provenance=suite_prov,
+        forbidden_values=token_forbidden_values(token),
+        emit_stdout=emit_stdout,
     )
-    return manifest
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -922,10 +912,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         api_url=args.api_url,
         token=args.token,
         variant_ids=selected,
+        emit_stdout=True,
     )
-    # Keep variant evidence and provenance in the receipt directory.
-    print("TB10 passed" if manifest["all_passed"] else "TB10 failed", "(see tb10-manifest.json)")
-    return 0 if manifest["all_passed"] else 1
+    return 0 if manifest.get("all_passed") else 1
 
 
 if __name__ == "__main__":

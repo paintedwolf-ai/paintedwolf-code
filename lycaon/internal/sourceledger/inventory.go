@@ -50,9 +50,11 @@ type InventoryState struct {
 }
 
 type inventoryJob struct {
-	request InventoryRequest
-	ctx     context.Context
-	cancel  context.CancelFunc
+	request    InventoryRequest
+	runningGen int
+	passCancel context.CancelFunc
+	ctx        context.Context
+	cancel     context.CancelFunc
 	// done closes once a pass has run for the newest merged request; err is
 	// that pass's result.
 	done chan struct{}
@@ -69,25 +71,22 @@ func (s *Inventory) EnsureInventory(ctx context.Context, req InventoryRequest) e
 	req.Roots = append([]RootSpec(nil), req.Roots...)
 	// Change tokens avoid redundant inventory passes.
 	req.requestedEpoch = sourcesnapshot.ChangeToken(snapshotRoots(req.Roots))
+	checkedReusable := false
 
 admit:
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if stale, err := s.inventoryRequestStale(ctx, req); err != nil {
+		return err
+	} else if stale {
+		return nil
 	}
 	s.inventoryMu.Lock()
 	if s.inventorySuspended[req.ProjectID] > 0 {
 		s.inventoryMu.Unlock()
 		return context.Canceled
 	}
-	if stale, err := s.inventoryRequestStale(ctx, req); err != nil {
-		s.inventoryMu.Unlock()
-		return err
-	} else if stale {
-		s.inventoryMu.Unlock()
-		return nil
-	}
-	s.inventorySerial++
-	req.serial = s.inventorySerial
 	if active := s.inventoryJobs[req.scopeKey()]; active != nil {
 		if active.ctx.Err() != nil {
 			done := active.done
@@ -99,6 +98,9 @@ admit:
 				goto admit
 			}
 		}
+		s.inventorySerial++
+		req.serial = s.inventorySerial
+		var retirePass context.CancelFunc
 		if req.RootsGeneration > active.request.RootsGeneration ||
 			(req.RootsGeneration == active.request.RootsGeneration &&
 				(req.Force || req.Verify == sourcesnapshot.VerifyContent || req.requestedEpoch != active.request.requestedEpoch)) {
@@ -106,9 +108,15 @@ admit:
 				req.Verify = sourcesnapshot.VerifyContent
 			}
 			active.request = req
+			if active.passCancel != nil && req.RootsGeneration > active.runningGen {
+				retirePass = active.passCancel
+			}
 		}
 		done := active.done
 		s.inventoryMu.Unlock()
+		if retirePass != nil {
+			retirePass()
+		}
 		if !req.Wait {
 			return nil
 		}
@@ -119,24 +127,28 @@ admit:
 			return ctx.Err()
 		}
 	}
-	if !req.Force && req.Verify != sourcesnapshot.VerifyContent {
+	if !checkedReusable && !req.Force && req.Verify != sourcesnapshot.VerifyContent {
+		// Release inventoryMu before reading SQLite so we never hold a shared
+		// lock across database I/O.
+		s.inventoryMu.Unlock()
 		state, err := s.InventoryState(ctx, req.ProjectID, inventoryBranch(req.Roots), req.RootsGeneration)
 		if err != nil {
-			s.inventoryMu.Unlock()
 			return err
 		}
 		if state.CompletedGeneration > req.RootsGeneration {
-			s.inventoryMu.Unlock()
 			return nil
 		}
 		// Incomplete watcher coverage expires ready state.
 		if state.CompletedGeneration == req.RootsGeneration &&
 			state.EpochToken == req.requestedEpoch &&
 			s.inventoryStateReusable(state, req.Roots) {
-			s.inventoryMu.Unlock()
 			return nil
 		}
+		checkedReusable = true
+		goto admit
 	}
+	s.inventorySerial++
+	req.serial = s.inventorySerial
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	job := &inventoryJob{request: req, ctx: ctx, cancel: cancel, done: make(chan struct{})}
@@ -150,10 +162,22 @@ admit:
 			job.err = err
 			return err
 		}
+		passCtx, passCancel := context.WithCancel(ctx)
 		s.inventoryMu.Lock()
 		current := job.request
+		job.runningGen = current.RootsGeneration
+		job.passCancel = passCancel
 		s.inventoryMu.Unlock()
-		runErr := s.runInventoryGeneration(ctx, current)
+		superseded := func() bool {
+			s.inventoryMu.Lock()
+			defer s.inventoryMu.Unlock()
+			return job.request.RootsGeneration > current.RootsGeneration
+		}
+		runErr := s.runInventoryGeneration(passCtx, current, superseded)
+		passCancel()
+		s.inventoryMu.Lock()
+		job.passCancel = nil
+		s.inventoryMu.Unlock()
 		if s.settleInventoryJob(req.scopeKey(), job, current, runErr) {
 			return runErr
 		}
@@ -211,6 +235,15 @@ func (s *Inventory) inventoryRequestStale(ctx context.Context, req InventoryRequ
 	return int64(req.RootsGeneration) < proj.RootsGeneration, nil
 }
 
+// inventoryStateReusable reports whether a non-forced, non-VerifyContent
+// inventory request may reuse the last ready state for the same epoch token.
+// On platforms with an ordered watcher barrier and complete coverage, an
+// unchanged change token proves no watched file changed. Otherwise (incomplete
+// coverage or an unproven platform barrier), the change token is only a
+// scheduling hint, so reuse is intentionally bounded to
+// repochange.CoverageRevalidationInterval for non-authoritative callers;
+// authoritative boundaries (command window start/close, VerifyContent, Force)
+// bypass reuse.
 func (s *Inventory) inventoryStateReusable(state InventoryState, roots []RootSpec) bool {
 	if sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots)) {
 		return true
@@ -249,7 +282,7 @@ func (s *Inventory) releaseInventoryJob(projectID string, job *inventoryJob) {
 	s.inventoryMu.Unlock()
 }
 
-func (s *Inventory) runInventoryGeneration(ctx context.Context, req InventoryRequest) error {
+func (s *Inventory) runInventoryGeneration(ctx context.Context, req InventoryRequest, superseded func() bool) error {
 	now := timelayout.Format(time.Now().UTC())
 	if err := s.queries.QueueSourceInventory(ctx, db.QueueSourceInventoryParams{
 		ProjectID: req.ProjectID, BranchID: inventoryBranch(req.Roots).String(), RequestedGeneration: int64(req.RootsGeneration),
@@ -270,6 +303,9 @@ func (s *Inventory) runInventoryGeneration(ctx context.Context, req InventoryReq
 	slog.InfoContext(ctx, "source inventory scanning",
 		"project_id", req.ProjectID, "roots_generation", req.RootsGeneration, "roots", len(req.Roots))
 	outcome, snapshotID, completedEpoch, scanErr := s.reconcileInventoryRequest(ctx, req)
+	if superseded != nil && superseded() {
+		return context.Canceled
+	}
 	completed := timelayout.Format(time.Now().UTC())
 	if scanErr != nil {
 		_, markErr := s.queries.MarkSourceInventoryError(ctx, db.MarkSourceInventoryErrorParams{
@@ -284,13 +320,16 @@ func (s *Inventory) runInventoryGeneration(ctx context.Context, req InventoryReq
 		}
 		return scanErr
 	}
-	_, err = s.queries.MarkSourceInventoryReady(ctx, db.MarkSourceInventoryReadyParams{
+	readyRows, err := s.queries.MarkSourceInventoryReady(ctx, db.MarkSourceInventoryReadyParams{
 		CompletedGeneration: int64(req.RootsGeneration), CompletedEpoch: completedEpoch,
 		SnapshotID: snapshotID, FileCount: int64(outcome.files), CompletedTs: completed,
 		ProjectID: req.ProjectID, BranchID: inventoryBranch(req.Roots).String(), RequestedGeneration: int64(req.RootsGeneration),
 	})
 	if err != nil {
 		return err
+	}
+	if readyRows == 0 {
+		return nil
 	}
 	s.commands.notePassCompleted(req.ProjectID, req.Roots)
 	slog.InfoContext(ctx, "source inventory ready",

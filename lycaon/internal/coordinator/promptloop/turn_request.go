@@ -8,16 +8,21 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,6 +34,7 @@ type coordinatorTurnRequest struct {
 	// TranscriptEstimate is the pre-call token estimate.
 	TranscriptEstimate int
 	ToolPlan           toolsurface.Plan
+	WorkerRoster       tools.TurnWorkerRoster
 }
 
 func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
@@ -42,7 +48,85 @@ func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 	return nil
 }
 
+// clearCallObservations drops the worker facts the previous model call
+// observed, so each call's frame reports only what its own request saw.
+func (st *promptLoopTurnState) clearCallObservations() {
+	if st == nil {
+		return
+	}
+	st.coordinatorFrame.ObservedWorkerResults = nil
+	st.coordinatorFrame.WorkerNotices = nil
+	st.coordinatorFrame.BatchWakeCount = 0
+	st.coordinatorFrame.WorkerClaims = nil
+}
+
+// observeDeliveredMessages records the worker facts the delivered request carried.
+func (st *promptLoopTurnState) observeDeliveredMessages(ctx context.Context, messages []api.Message) {
+	if st == nil {
+		return
+	}
+	st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(messages)
+	if st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
+		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(messages)
+	}
+}
+
+// finishOutboundRequest attaches recovery, training capture and source
+// attribution to an assembled request and records the worker batch it carries.
+func (l *modelTurn) finishOutboundRequest(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	st *promptLoopTurnState,
+	req modelcall.CompletionRequest,
+) (modelcall.CompletionRequest, *modelcall.SourceRequestCapture) {
+	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
+	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
+	req, sourceRequest := modelcall.CaptureSourceRequest(req)
+	if l.Deps.SessionAreasFor != nil {
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			return l.Deps.SessionAreasFor(ctx, id)
+		})
+		sourceRequest.WithSessionAreas(areasFor(sessionID), areasFor)
+	}
+	if st != nil {
+		st.output.recoveryAdmitted = false
+		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
+			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
+		}
+	}
+	return req, sourceRequest
+}
+
 // buildTurnRequest assembles and detaches one provider request.
+func (l *modelTurn) projectRequestReaderAndProcedures(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	projection TurnTools,
+	callable []tools.ToolMeta,
+	messages []api.Message,
+) (prompts.Reader, []string, []api.Message, error) {
+	readerCtx, readerSpan := observability.BeginBlockingPhase(ctx, observability.PhaseReaderProjection, observability.PhaseOwner{}, nil)
+	reader, readerErr := l.Context.requestReader(readerCtx, sess, projection, callable)
+	if readerErr != nil {
+		readerSpan.End(readerErr)
+		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
+		return reader, nil, messages, nil
+	}
+	var procedureTools []string
+	var err error
+	messages, err = l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
+	if err == nil && l.Context.Deps.ToolProcedureInputs != nil {
+		procedureTools, err = l.Context.Deps.ToolProcedureInputs(readerCtx, reader)
+	}
+	readerSpan.End(err)
+	if err != nil {
+		return reader, nil, nil, err
+	}
+	return reader, procedureTools, messages, nil
+}
+
 func (l *modelTurn) buildTurnRequest(
 	ctx context.Context,
 	sess *api.Session,
@@ -58,7 +142,12 @@ func (l *modelTurn) buildTurnRequest(
 		return coordinatorTurnRequest{}, fmt.Errorf("build messages not configured")
 	}
 	frame := st.requestFrame()
-	baseMessages, err := l.Context.Deps.BuildMessages(ctx, sess, history, frame)
+	if st != nil && st.attemptID != "" {
+		ctx = inject.WithWatchRequest(ctx, inject.WatchRequest{AttemptID: st.attemptID, Iteration: st.output.iteration + 1})
+	}
+	asmCtx, asmSpan := observability.BeginBlockingPhase(ctx, observability.PhaseMessageAssembly, observability.PhaseOwner{}, nil)
+	baseMessages, err := l.Context.Deps.BuildMessages(asmCtx, sess, history, frame)
+	asmSpan.End(err)
 	if err != nil {
 		return coordinatorTurnRequest{}, err
 	}
@@ -106,8 +195,9 @@ type turnCandidate struct {
 	toolPlan   toolsurface.Plan
 	surfaceID  string
 	toolUse    modelcall.ToolUse
-	reader     prompts.Reader
-	messages   []api.Message
+	reader         prompts.Reader
+	procedureTools []string
+	messages       []api.Message
 }
 
 func sortedToolSetKeys(set map[string]bool) []string {
@@ -145,9 +235,11 @@ func (l *modelTurn) buildTurnCandidate(
 	st *promptLoopTurnState,
 	activated map[string]bool,
 ) (turnCandidate, modelcall.CompletionRequest, error) {
+	toolCtx, toolSpan := observability.BeginBlockingPhase(ctx, observability.PhaseToolProjection, observability.PhaseOwner{}, nil)
 	projection, err := l.Context.coordinatorToolsForTurnWithLoaded(
-		ctx, sess, profileID, history, iterIndex, maxIter, frameValue, st, activated,
+		toolCtx, sess, profileID, history, iterIndex, maxIter, frameValue, st, activated,
 	)
+	toolSpan.End(err)
 	if err != nil {
 		return turnCandidate{}, modelcall.CompletionRequest{}, err
 	}
@@ -156,12 +248,15 @@ func (l *modelTurn) buildTurnCandidate(
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, sessionID)
 		st.citationRepair = retained.Active && retained.CitationRepair
 		if st.citationRepair {
+			if toolPlan.Immediate(toolcontract.ToolAskUser) {
+				projection.selection.Withhold(toolcontract.ToolAskUser, modelcall.ToolCloseout)
+			}
 			toolPlan = toolPlan.Without(toolcontract.ToolAskUser)
 			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return t.Name == toolcontract.ToolAskUser })
 		}
 	}
 	if st != nil && st.spendSoftStopGranted {
-		turnTools = filterSpendSoftStopToolMetas(turnTools)
+		turnTools = filterSpendSoftStopToolMetas(turnTools, projection.selection)
 	}
 	toolUse := modelcall.ToolUseAllowed
 	callable := turnTools
@@ -170,18 +265,19 @@ func (l *modelTurn) buildTurnCandidate(
 		callable = []tools.ToolMeta{}
 	}
 	messages := append([]api.Message(nil), baseMessages...)
-	reader, readerErr := l.Context.requestReader(ctx, sess, projection, callable)
-	if readerErr != nil {
-		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
-	} else {
-		messages, err = l.Tools.appendToolProcedures(ctx, sess, reader, messages)
-		if err != nil {
-			return turnCandidate{}, modelcall.CompletionRequest{}, err
-		}
+	reader, procedureTools, messages, err := l.projectRequestReaderAndProcedures(ctx, sess, sessionID, projection, callable, messages)
+	if err != nil {
+		return turnCandidate{}, modelcall.CompletionRequest{}, err
 	}
 	messages = l.appendCompletionCue(ctx, sess, sessionID, profileID, history, messages, callable, toolUse, st)
 	if err := validateTurnToolFunctionRoots(turnTools); err != nil {
 		return turnCandidate{}, modelcall.CompletionRequest{}, err
+	}
+	// Detach the request from mutable history.
+	messages = append([]api.Message(nil), messages...)
+	producerKind := modelcall.ProducerCoordinator
+	if sess != nil && sess.IsWorkerChild() {
+		producerKind = modelcall.ProducerWorker
 	}
 	req := modelcall.CompletionRequest{
 		Messages:  messages,
@@ -201,6 +297,7 @@ func (l *modelTurn) buildTurnCandidate(
 			Iteration:         currentModelIteration(st, iterIndex),
 			MaxIterations:     maxIter,
 			WorkflowRevision:  frameValue.WorkflowRevision,
+			ProducerKind:      producerKind,
 			CommandGuidance:   l.buildCommandGuidanceDebug(ctx, sess, reader, frameValue),
 			ReaderFingerprint: reader.Fingerprint(),
 			LoadedTools:       sortedToolSetKeys(activated),
@@ -213,8 +310,9 @@ func (l *modelTurn) buildTurnCandidate(
 		toolPlan:   toolPlan,
 		surfaceID:  surfaceID,
 		toolUse:    toolUse,
-		reader:     reader,
-		messages:   messages,
+		reader:         reader,
+		procedureTools: procedureTools,
+		messages:       messages,
 	}, req, nil
 }
 
@@ -242,19 +340,33 @@ func (l *modelTurn) finalizeTurnCandidate(
 		}
 	}
 	if len(feedback) > 0 {
-		req.Messages = append(append([]api.Message(nil), candidate.messages...), feedback...)
+		msgs := suppressCompletionCueForRemedy(candidate.messages, st)
+		req.Messages = append(append([]api.Message(nil), msgs...), feedback...)
+	}
+	req.Tools = candidate.turnTools
+	req.ToolUse = candidate.toolUse
+	req.Provenance = modelcall.BuildPromptProvenance(req.Messages, req.Tools, sessionID, sess.AgentType, fmt.Sprintf("wf:%d", req.Debug.WorkflowRevision))
+	req.Provenance.ToolSelection = candidate.projection.selection
+	req.Provenance.Standing = modelcall.StandingState{
+		SurfaceID:      candidate.surfaceID,
+		Activations:    l.Context.standingActivations(sess),
+		ProcedureTools: candidate.procedureTools,
 	}
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
+		policyCtx, policySpan := observability.BeginBlockingPhase(ctx, observability.PhasePolicyBinding, observability.PhaseOwner{}, nil)
 		var bindErr error
-		policyBinding, bindErr = l.Context.Deps.PrepareAgentPolicy(ctx, sess, req.Messages)
+		policyBinding, bindErr = l.Context.Deps.PrepareAgentPolicy(policyCtx, sess, req.Messages)
+		policySpan.End(bindErr)
 		if bindErr != nil {
 			return coordinatorTurnRequest{}, bindErr
 		}
 	}
 	if l.Deps.FitRequest != nil {
 		var err error
-		req, err = l.Deps.FitRequest(ctx, sess, history, req)
+		fitCtx, fitSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryFit, observability.PhaseOwner{}, nil)
+		req, err = l.Deps.FitRequest(fitCtx, sess, history, req)
+		fitSpan.End(err)
 		if err != nil {
 			return coordinatorTurnRequest{}, err
 		}
@@ -274,6 +386,7 @@ func (l *modelTurn) finalizeTurnCandidate(
 		SurfaceID:          candidate.surfaceID,
 		TranscriptEstimate: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)),
 		ToolPlan:           candidate.toolPlan,
+		WorkerRoster:       candidate.projection.WorkerRoster,
 	}, nil
 }
 
@@ -287,6 +400,13 @@ func (st *promptLoopTurnState) stampTurnToolSchemas(callable []tools.ToolMeta, d
 			st.offeredToolSchemas[name] = schema
 		}
 	}
+}
+
+func (l *promptContext) standingActivations(sess *api.Session) []modelcall.StandingActivation {
+	if l == nil || l.Deps.StandingActivations == nil || sess == nil {
+		return nil
+	}
+	return l.Deps.StandingActivations(sess.ID)
 }
 
 func validateTurnToolFunctionRoots(metas []tools.ToolMeta) error {

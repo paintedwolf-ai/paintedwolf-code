@@ -164,8 +164,12 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 }
 
 // ModelScreeningValuesForWait refreshes the evidence for a provider request with its optional wait observer.
-func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.CredentialWait) ([]secretmatch.Remembered, error) {
+func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.CredentialWait) (values []secretmatch.Remembered, retErr error) {
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhaseEvidenceWait, observability.PhaseOwner{}, nil, "project_id", wait.ProjectID)
+	defer func() { span.End(retErr) }()
 	if b.CredentialFiles != nil {
+		// The index classifies its own failures as coverage issues; any other
+		// error is an internal fault the screen reports without a retry.
 		if err := b.CredentialFiles.Await(ctx, wait); err != nil {
 			return nil, err
 		}

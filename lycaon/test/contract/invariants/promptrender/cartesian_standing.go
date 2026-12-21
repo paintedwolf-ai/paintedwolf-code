@@ -205,6 +205,22 @@ func renderRunStateVariants(
 	return nil
 }
 
+func mergeCoordinatorWorkspaceRoots(occ map[string]any, st hoststate.CoordinatorState) {
+	if len(st.Roots) == 0 {
+		prompts.MergeWorkspaceRootsVars(occ, nil, "")
+		return
+	}
+	refs := make([]projectroot.RootRef, len(st.Roots))
+	activeID := st.ActiveRootID
+	for i, r := range st.Roots {
+		refs[i] = r.Ref
+		if activeID == "" && r.Ref.IsPrimary {
+			activeID = r.Ref.ID
+		}
+	}
+	prompts.MergeWorkspaceRootsVars(occ, refs, activeID)
+}
+
 func buildCoordinatorStandingVars(
 	st hoststate.CoordinatorState,
 	reader prompts.Reader,
@@ -213,19 +229,7 @@ func buildCoordinatorStandingVars(
 	withGlobsAndVerify bool,
 ) (map[string]any, error) {
 	occ := cloneBaseSpawnVars()
-	if len(st.Roots) > 0 {
-		refs := make([]projectroot.RootRef, len(st.Roots))
-		activeID := ""
-		for i, r := range st.Roots {
-			refs[i] = r.Ref
-			if r.Ref.IsPrimary {
-				activeID = r.Ref.ID
-			}
-		}
-		prompts.MergeWorkspaceRootsVars(occ, refs, activeID)
-	} else {
-		prompts.MergeWorkspaceRootsVars(occ, nil, "")
-	}
+	mergeCoordinatorWorkspaceRoots(occ, st)
 	verifyCmd := ""
 	if withGlobsAndVerify && st.RootCount > 0 {
 		verifyCmd = "./task test:digest"
@@ -523,11 +527,15 @@ func runCoordinatorStandingBoundaryVariants(
 		}
 		vars["host_unconfined"] = tr.ExecutionModeEntered == "orchestrate"
 		vars["agent_host_resources_omitted"] = 2
-		vars["workspace_roots"] = []map[string]any{
+		boundaryRoots := []map[string]any{
 			{"variable": "checkout", "label": "checkout", "is_active": true},
 			{"variable": "config", "label": "Config", "requires_exact_approval": true},
 		}
+		vars["workspace_roots"] = boundaryRoots
 		vars["workspace_roots_omitted_count"] = 1
+		if sibling := prompts.SiblingRootVariable(boundaryRoots); sibling != "" {
+			vars["sibling_root_variable"] = sibling
+		}
 		if tr.ExecutionModeEntered == "orchestrate" {
 			vars["full_skill_catalog"] = false
 			vars["surface_card_label"] = "orchestrate"
@@ -729,17 +737,7 @@ func RenderCoordinatorStandingForTest(
 	}
 	if verifyCmd != "" {
 		occ := cloneBaseSpawnVars()
-		if len(st.Roots) > 0 {
-			refs := make([]projectroot.RootRef, len(st.Roots))
-			activeID := ""
-			for i, r := range st.Roots {
-				refs[i] = r.Ref
-				if r.Ref.IsPrimary {
-					activeID = r.Ref.ID
-				}
-			}
-			prompts.MergeWorkspaceRootsVars(occ, refs, activeID)
-		}
+		mergeCoordinatorWorkspaceRoots(occ, st)
 		if mErr := prompts.MergeCoordinatorPromptVars(st.TurnProfile.SurfaceID, prompts.ExecutionModePromptTransition{}, verifyCmd, occ); mErr != nil {
 			return "", mErr
 		}

@@ -19,6 +19,13 @@ func projectCommandResult(message api.Message, parts []api.MessageContentPart) [
 	if part.Origin != api.MessageOriginTool || part.Authority.Effective() != api.ContentAuthorityNone || !toolpresentation.CommandResultProjectsStreams(result.Tool) || len(part.Content) > maxCommandProjectionBytes {
 		return parts
 	}
+	// Do not re-expand an already-truncated command result into multi-part fenced
+	// markdown that would exceed the session's effective tool result byte cap.
+	for _, fb := range result.Feedback {
+		if fb.Code == "TOOL_OUTPUT_TRUNCATED" || fb.Code == "TOOL_OUTPUT_SPILL_CAPPED" {
+			return parts
+		}
+	}
 	if !commandReceiptBound(result) {
 		return parts
 	}
@@ -55,5 +62,8 @@ func projectCommandResult(message api.Message, parts []api.MessageContentPart) [
 	appendStream("command_stderr", "Command stderr:", stderr)
 	appendStream("command_stdout", "Command stdout:", stdout)
 	appendText("result_suffix", "", suffix)
+	if strings.TrimSpace(suffix) != "" && len(ProjectContentParts(message.Role, out)) > len(ProjectContentParts(message.Role, parts)) {
+		return parts
+	}
 	return out
 }

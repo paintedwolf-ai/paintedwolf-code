@@ -87,9 +87,9 @@ func TestOptionalEnrichmentCannotExpandTheAcceptedProjection(t *testing.T) {
 	testutil.FailErr(t, "publish compact baseline", sessionStore.Compaction.PutCompactionView(t.Context(), sess.ID, snapshot))
 	enriched := messageview.CloneContinuation(record)
 	enriched.SummaryThroughOrd = source.Ord
-	enriched.Summary.Facts = []string{strings.Repeat("larger generated continuation ", 100)}
+	enriched.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: strings.Repeat("larger generated continuation ", 100), StartOrd: source.Ord, EndOrd: source.Ord}}
 	svc := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}
-	if err := svc.enrichment().publish(t.Context(), compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisWouldGrow) {
+	if err := publishTestSynthesis(t.Context(), svc, compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisWouldGrow) {
 		t.Fatalf("expected size refusal, got %v", err)
 	}
 	current, _, err := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
