@@ -123,7 +123,7 @@ var commandDoors = []invariants.Invariant{{
 				})
 			}
 		}
-		r.Expect("internal/tools/native/command routes native effects through InvokeNative", invokeNativeCalls > 0)
+		r.Expect(invokeNativeCalls, "internal/tools/native/command InvokeNative calls")
 
 		var wiredRuleEvaluators int
 		for _, pkg := range r.TypedPackages("internal/coordinator/promptloop") {
@@ -152,7 +152,7 @@ var commandDoors = []invariants.Invariant{{
 				})
 			}
 		}
-		r.Expect("internal/coordinator/promptloop wires ToolContext.Effects.EvaluateNativeRules", wiredRuleEvaluators > 0)
+		r.Expect(wiredRuleEvaluators, "internal/coordinator/promptloop EvaluateNativeRules wirings")
 
 		var invokedRuleEvaluators int
 		for _, pkg := range r.TypedPackages("internal/toolexecution") {
@@ -173,6 +173,6 @@ var commandDoors = []invariants.Invariant{{
 				})
 			}
 		}
-		r.Expect("internal/toolexecution invokes ToolContext.Effects.EvaluateNativeRules", invokedRuleEvaluators > 0)
+		r.Expect(invokedRuleEvaluators, "internal/toolexecution EvaluateNativeRules invocations")
 	},
 }}

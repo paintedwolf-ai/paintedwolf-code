@@ -74,7 +74,7 @@ var retirementRules = []invariants.Invariant{{
 
 		retiredNames, err := releasecontract.RetiredToolNames(r.Bytes(retirementsSchemaPath))
 		must(r, "parse retired tool names", err)
-		r.Expect("authoritative retirement catalog is non-empty", len(retiredNames) > 0)
+		r.Expect(len(retiredNames), "authoritative retired tool entries")
 
 		if err := checkGeneratedNativeToolContracts(context.Background(), moduleRoot, defaultGeneratedContractPaths(moduleRoot)); err != nil {
 			r.Report("%v", err)

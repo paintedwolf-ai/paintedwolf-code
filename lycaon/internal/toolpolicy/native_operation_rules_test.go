@@ -171,12 +171,12 @@ func TestEvaluateProjectOverlayPropagatesCallerContext(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
 	var observed any
-	testutil.FailErr(t, "register ctx-observing condition", reg.Register("ctx_value_present", func(eval conditions.EvalContext) bool {
+	testutil.FailErr(t, "register ctx-observing condition", reg.Register("ctx_value_present", func(eval conditions.EvalContext) (bool, error) {
 		if eval.Ctx == nil {
-			return false
+			return false, nil
 		}
 		observed = eval.Ctx.Value(ctxKey{})
-		return observed == "caller-token"
+		return observed == "caller-token", nil
 	}))
 
 	projectDir := t.TempDir()

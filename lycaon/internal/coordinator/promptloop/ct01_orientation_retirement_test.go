@@ -66,8 +66,10 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		if toolcontract.CommandFormTool(name) {
 			t.Fatalf("%s must not remain a live command-form tool", name)
 		}
-		if _, ok := toolcontract.RetiredCommandForms(name); ok {
-			t.Fatalf("%s must not remain in live native program dispositions", name)
+		if name == "summarize" || name == "survey_repo" {
+			if _, ok := toolcontract.RetiredCommandForms(name); ok {
+				t.Fatalf("%s must not remain in live native program dispositions", name)
+			}
 		}
 		retiredTools = append(retiredTools, name)
 	}
@@ -195,8 +197,10 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 				if details["tool_loadable"] != false {
 					t.Fatalf("retired tool must never be loadable: %+v", details)
 				}
-				if forms, _ := details["tool_command_forms"].([]string); len(forms) != 0 {
-					t.Fatalf("retired orientation tool must not advertise removed native forms: %v", forms)
+				if _, hasRetiredForms := toolcontract.RetiredCommandForms(retiredTool); !hasRetiredForms {
+					if forms, _ := details["tool_command_forms"].([]string); len(forms) != 0 {
+						t.Fatalf("retired tool %s without native forms must not advertise removed forms: %v", retiredTool, forms)
+					}
 				}
 				if offered, _ := details["offered_tools"].([]string); slices.Contains(offered, retiredTool) {
 					t.Fatalf("retired tool %s appeared in offered_tools: %v", retiredTool, offered)

@@ -151,8 +151,12 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 			}
 			facts := parent.Facts
 			wantStageAdvice := scope != tools.MergeStageFailed
-			if got := len(facts.Feedback) == 1 && facts.Confine.Applied && len(facts.SourceNav.Reads) == 1 && len(facts.SourceNav.AreaReads) == 1; got != wantStageAdvice {
-				t.Errorf("feedback, confinement, and non-write source nav crossed = %v, want %v: %+v", got, wantStageAdvice, facts)
+			if got := len(facts.Feedback) == 1 && facts.Confine.Applied; got != wantStageAdvice {
+				t.Errorf("feedback and confinement crossed = %v, want %v: %+v", got, wantStageAdvice, facts)
+			}
+			wantProgramSourceNav := scope == tools.MergeProgram
+			if got := len(facts.SourceNav.Reads) == 1 && len(facts.SourceNav.AreaReads) == 1; got != wantProgramSourceNav {
+				t.Errorf("non-write source nav crossed = %v at scope %v, want %v", got, scope, wantProgramSourceNav)
 			}
 			if got := len(facts.SourceNav.Writes); got != 1 {
 				t.Errorf("committed source writes crossed = %d at scope %v, want exactly 1", got, scope)
@@ -394,9 +398,9 @@ func TestMergeScopeEnumClosureAndWriteChainInvariants(t *testing.T) {
 					t.Fatalf("scope %s step %d: got %s->%s, want %s->%s", name, i, got[i].BeforeBytes, got[i].AfterBytes, tr.before, tr.after)
 				}
 			}
-			wantReads := len(transitions)
-			if scope == tools.MergeStageFailed {
-				wantReads = 0
+			wantReads := 0
+			if scope == tools.MergeProgram {
+				wantReads = len(transitions)
 			}
 			if len(parent.Facts.SourceNav.Reads) != wantReads {
 				t.Fatalf("scope %s: got %d reads, want %d", name, len(parent.Facts.SourceNav.Reads), wantReads)

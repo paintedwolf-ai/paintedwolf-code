@@ -60,12 +60,12 @@ func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testi
 					SessionID:  "sess-doors",
 					ToolCallID: "call-" + door,
 				},
-				Invocation: tools.InvocationMeta{ID: "inv-" + door},
+				Invocation: tools.Invocation{ID: "inv-" + door},
 				Source: tools.InvocationSource{
 					Roots:        []projectroot.RootRef{rootRef},
 					ActiveRootID: "r1",
-					Documents:    docs,
 				},
+				Host:    tools.InvocationHost{EditorDocuments: docs},
 				Effects: tools.InvocationEffects{Out: out},
 			}
 
@@ -141,6 +141,8 @@ func TestEditorSourceWriteRefusalsDiscardChainThroughDelivery(t *testing.T) {
 	}
 	basePreview := tools.EditorDocumentPreview{Before: baseBefore, AfterSHA256: afterSHA}
 
+	workerBranch, err := sourcebranch.ForWorker("worker-1")
+	testutil.FailErr(t, "ForWorker", err)
 	cases := []struct {
 		name         string
 		branch       sourcebranch.ID
@@ -179,7 +181,7 @@ func TestEditorSourceWriteRefusalsDiscardChainThroughDelivery(t *testing.T) {
 		},
 		{
 			name:         "worker_branch",
-			branch:       sourcebranch.Worker("worker-1"),
+			branch:       workerBranch,
 			wantRetained: 0,
 		},
 		{
@@ -224,15 +226,13 @@ func TestEditorSourceWriteRefusalsDiscardChainThroughDelivery(t *testing.T) {
 			})
 			tctx := tools.ToolContext{
 				Identity:   tools.InvocationIdentity{ProjectID: "proj-refuse", SessionID: "sess-refuse", ToolCallID: "call-1"},
-				Invocation: tools.InvocationMeta{ID: "inv-refuse"},
+				Invocation: tools.Invocation{ID: "inv-refuse"},
 				Source: tools.InvocationSource{
-					Roots:        []projectroot.RootRef{rootRef},
-					ActiveRootID: "r1",
+					Roots:               []projectroot.RootRef{rootRef},
+					ActiveRootID:        "r1",
+					ProjectSourceBranch: tc.branch,
 				},
 				Effects: tools.InvocationEffects{Out: out},
-			}
-			if tc.branch.IsWorker() {
-				tctx.Source.Branch = func(string) (sourcebranch.ID, error) { return tc.branch, nil }
 			}
 			preview := basePreview
 			applied := tools.EditorDocumentApplied{Saved: true, Document: baseAfter}
@@ -268,12 +268,12 @@ func TestEditorSourceWriteRefusalsDiscardChainThroughDelivery(t *testing.T) {
 		}
 		tctx := tools.ToolContext{
 			Identity:   tools.InvocationIdentity{ProjectID: "proj-unsaved", SessionID: "sess-unsaved", ToolCallID: "call-unsaved"},
-			Invocation: tools.InvocationMeta{ID: "inv-unsaved"},
+			Invocation: tools.Invocation{ID: "inv-unsaved"},
 			Source: tools.InvocationSource{
 				Roots:        []projectroot.RootRef{rootRef},
 				ActiveRootID: "r1",
-				Documents:    docs,
 			},
+			Host:    tools.InvocationHost{EditorDocuments: docs},
 			Effects: tools.InvocationEffects{Out: out},
 		}
 		st := sourceview.Text{Content: beforeText, Editor: &baseBefore}

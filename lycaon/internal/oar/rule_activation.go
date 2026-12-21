@@ -108,6 +108,7 @@ func ruleActivation(gc *GuardContext) map[string]any {
 	out["secret_matches"] = mapList(gc.Content.SecretMatches)
 	out["mcp_result"] = mapOrEmpty(gc.MCP.MCPFields)
 	out["mcp_schema_matched"] = gc.MCP.MCPSchemaMatched
-	out["source_nav_policy"] = gc.Source.SourceNavPolicy
+	out["source_nav_policy"] = projectedSourceNavPolicy(gc.Source.SourceNavPolicy, gc.Source.SourceNavSummary)
+	out["source_nav_summary"] = gc.Source.SourceNavSummary
 	return out
 }

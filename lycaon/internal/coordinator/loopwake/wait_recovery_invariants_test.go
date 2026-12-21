@@ -145,7 +145,13 @@ func TestRestoredWaitsRetainEveryTriggerKindAcrossRestoreAndRecovery(t *testing.
 					t.Fatalf("RecoverWaitLeases lost watch handle: got %v", watchHandles)
 				}
 
-				// 2. restoreWaitRequest from persisted store preserves condition, trigger, and handles.
+				// 2. Settled/interrupted persisted lease -> restoreWaitRequest from store
+				// preserves condition, trigger, and handles.
+				won, err := store.SettleLease(ctx, lease.ID, "interrupted", cond)
+				testutil.FailErr(t, "settle lease for resume", err)
+				if !won {
+					t.Fatalf("failed to settle lease %s for resume", lease.ID)
+				}
 				freshLoop := NewLoopEngine()
 				freshLoop.SetDeps(deps)
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID}}

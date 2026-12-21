@@ -176,9 +176,9 @@ func TestRuleFactsRefreshSourceNavAcrossConsecutiveEvaluations(t *testing.T) {
 			RequiresFacts: []string{"paintedwolf.source_nav_policy", "paintedwolf.source_nav_summary"},
 		})
 		got := holder.ruleFacts(gc)
-		if got["source_nav_policy"] != step.policy || got["source_nav_summary"] != step.summary {
+		if got["paintedwolf.source_nav_policy"] != step.policy || got["paintedwolf.source_nav_summary"] != step.summary {
 			t.Fatalf("step %d: got policy=%#v summary=%#v, want %q / %q",
-				i, got["source_nav_policy"], got["source_nav_summary"], step.policy, step.summary)
+				i, got["paintedwolf.source_nav_policy"], got["paintedwolf.source_nav_summary"], step.policy, step.summary)
 		}
 		requireFreshFacts(t, holder, gc)
 	}

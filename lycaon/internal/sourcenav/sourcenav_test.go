@@ -1087,7 +1087,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 		AreaReads: []guidance.SourceNavAreaRead{{
 			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/target.go", Revision: "rev1",
 			FirstLine: 1, LastLine: 2, ObservedLines: 2, DirectFiles: 1, CountsKnown: true,
-			SourceBytes: []byte("package pkg\nfunc Alpha(n int) int { return n }\n"),
+			Language: "go", DeclaredCallables: []string{"Alpha"},
 		}},
 	}
 	writeObs := guidance.SourceNavObservation{
