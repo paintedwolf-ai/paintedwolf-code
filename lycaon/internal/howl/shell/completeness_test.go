@@ -525,7 +525,7 @@ func runRuleMatrixMode(t *testing.T, ctx context.Context, tc ruleMatrixCase, com
 		if cur.Status() != 0 || cur.Incomplete() || len(cur.Coverage()) != 0 {
 			t.Fatalf("%s/cursor complete: status=%d inc=%v cov=%+v", tc.rule, cur.Status(), cur.Incomplete(), cur.Coverage())
 		}
-	} else if cur.Status() != 3 || !cur.Incomplete() || len(cur.Coverage()) != 1 || cur.Coverage()[0].Entry.Reason != tc.reason {
+	} else if cur.Status() != 3 || !cur.Incomplete() || len(cur.Coverage()) != 1 || cur.Coverage()[0].Reason != tc.reason {
 		t.Fatalf("%s/cursor incomplete: status=%d inc=%v cov=%+v", tc.rule, cur.Status(), cur.Incomplete(), cur.Coverage())
 	}
 	testutil.FailErr(t, "Close cursor", cur.Close())
@@ -571,7 +571,7 @@ func TestRecordCompletenessAllRulesMatrix(t *testing.T) {
 			},
 		},
 		{
-			rule: recordrelations.InventoryRevision, rel: recordrelations.ScanAccounting, table: "scan_accounting", col: "group_id", reason: recordrelations.ReasonInventoryDrift,
+			rule: recordrelations.InventoryRevision, rel: recordrelations.ScanAccounting, table: "scan_accounting", col: "group_id", reason: recordrelations.ReasonInventoryRevisionMoved,
 			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
 				return &recordrelations.Readers{ScanAccounting: func(context.Context, recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 					return []recordrelations.ScanAccountingRow{{GroupId: "g1", Status: "ok"}}, inc, nil
