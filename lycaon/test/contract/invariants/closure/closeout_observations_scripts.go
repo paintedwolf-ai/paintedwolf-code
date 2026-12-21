@@ -13,7 +13,7 @@ import (
 // Non-test Python scripts under scripts/ must consume closeout observations
 // through the typed /harness/llm/pending field declared on harnessPendingDTO
 // rather than scraping legacy source_checks or execution_observations JSON
-// from prompt injects (DV11 / Decision 691 / Decision 848).
+// from prompt injects.
 func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 	apiPkg := r.TypedPackage("internal/api")
 	dtoObj := apiPkg.Types.Scope().Lookup("harnessPendingDTO")

@@ -11,7 +11,7 @@ import (
 var closeoutObservations = []invariants.Invariant{{
 	// Closeout observations exposed on /harness/llm/pending must originate from
 	// the single closeoutassembly snapshot rendered into the synthesis-evidence
-	// inject, with no second derivation elsewhere in production code (DV11 / Decision 691).
+	// inject, with no second derivation elsewhere in production code.
 	Name: "closeout-observations-use-single-assembly-source",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/llm/modelcall", "CloseoutObservations"),
