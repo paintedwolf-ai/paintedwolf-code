@@ -65,18 +65,18 @@ func cloneRoundFrame(f RoundFrame) RoundFrame {
 }
 
 type roundFrameRevKey struct {
-	WorkerID        string
-	UpdatedAt       string
-	Charter         string
-	NextRoundOrd    int64
-	NextMessageSeq  int64
-	RoundOrdinal    int64
-	StartedBy       string
-	PrepGeneration  int64
-	PrepCreatedAt   string
-	PriorResultID   string
-	PriorSettledAt  string
-	PriorChange     string
+	WorkerID         string
+	UpdatedAt        string
+	Charter          string
+	NextRoundOrd     int64
+	NextMessageSeq   int64
+	RoundOrdinal     int64
+	StartedBy        string
+	PrepGeneration   int64
+	PrepCreatedAt    string
+	PriorResultID    string
+	PriorSettledAt   string
+	PriorChange      string
 	DeliveredResult  string
 	PriorLegStatus   string
 	ResultsAhead     int64

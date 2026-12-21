@@ -646,51 +646,53 @@ func TestStopOrderedOnWorkerRowAndNamedEarlierJob(t *testing.T) {
 			t.Fatalf("expected stop_requested_at empty after canceling finished earlier job, got %q", w.StopRequestedAt)
 		}
 	})
+}
 
-	t.Run("new_instruction_clears_stop_while_outstanding_does_not", func(t *testing.T) {
-		f := newSettlementFixture(t, 4)
-		claimed := f.seedAndClaim(t, api.WorkerTask{
-			ID:    "job-inst-stop",
-			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
-		}, nil)
-		_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-before-stop"}, f.worker.WorkerID, workerrecords.MessageSpec{Body: "earlier note"})
-		testutil.FailErr(t, "append pre-stop message", err)
-		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
-		testutil.FailErr(t, "request stop", err)
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
-		testutil.FailErr(t, "complete after stop", err)
-		if comp.NextJobID != "" {
-			t.Fatalf("expected no next round while stopped, got %+v", comp)
-		}
-		w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
-		testutil.FailErr(t, "read worker", err)
-		if w.StopRequestedAt == "" {
-			t.Fatalf("expected stop_requested_at to remain set")
-		}
-		markJobDelivered(t, f, claimed.ID)
-		job2 := api.WorkerTask{
-			ID: "job-after-stop", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
-			ChildSessionID: "child", AgentType: "implementer", Prompt: "resume", Brief: "Ship the parser",
-			ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
-		}
-		testutil.FailErr(t, "insert job2", f.q.store.InsertTask(t.Context(), job2))
-		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-after-stop"}, f.worker.WorkerID, workerrecords.RoundSpec{
-			JobID: job2.ID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "carry on",
-		})
-		testutil.FailErr(t, "admit round after stop", err)
-		w, err = f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
-		testutil.FailErr(t, "read worker after instruction", err)
-		if w.StopRequestedAt != "" {
-			t.Fatalf("expected new instruction to clear stop_requested_at, got %q", w.StopRequestedAt)
-		}
-		claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-		testutil.FailErr(t, "claim job2", err)
-		comp2, err := f.q.store.CompleteJob(t.Context(), claimed2.ID, partialDeliveredResult("part 2"), claimed2.ClaimToken, "", false, "", "", "")
-		testutil.FailErr(t, "complete job2", err)
-		if comp2.NextJobID == "" || comp2.NextRound != 3 {
-			t.Fatalf("expected continuation round 3 after stop cleared, got %+v", comp2)
-		}
+// Invariant I5: An instruction sent after a stop clears stop_requested_at;
+// one already outstanding before the stop does not.
+func TestNewInstructionClearsStopWhileOutstandingDoesNot(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	claimed := f.seedAndClaim(t, api.WorkerTask{
+		ID:    "job-inst-stop",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}, nil)
+	_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-before-stop"}, f.worker.WorkerID, workerrecords.MessageSpec{Body: "earlier note"})
+	testutil.FailErr(t, "append pre-stop message", err)
+	_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "request stop", err)
+	comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete after stop", err)
+	if comp.NextJobID != "" {
+		t.Fatalf("expected no next round while stopped, got %+v", comp)
+	}
+	w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "read worker", err)
+	if w.StopRequestedAt == "" {
+		t.Fatalf("expected stop_requested_at to remain set")
+	}
+	markJobDelivered(t, f, claimed.ID)
+	job2 := api.WorkerTask{
+		ID: "job-after-stop", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		ChildSessionID: "child", AgentType: "implementer", Prompt: "resume", Brief: "Ship the parser",
+		ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}
+	testutil.FailErr(t, "insert job2", f.q.store.InsertTask(t.Context(), job2))
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-after-stop"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: job2.ID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "carry on",
 	})
+	testutil.FailErr(t, "admit round after stop", err)
+	w, err = f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "read worker after instruction", err)
+	if w.StopRequestedAt != "" {
+		t.Fatalf("expected new instruction to clear stop_requested_at, got %q", w.StopRequestedAt)
+	}
+	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim job2", err)
+	comp2, err := f.q.store.CompleteJob(t.Context(), claimed2.ID, partialDeliveredResult("part 2"), claimed2.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete job2", err)
+	if comp2.NextJobID == "" || comp2.NextRound != 3 {
+		t.Fatalf("expected continuation round 3 after stop cleared, got %+v", comp2)
+	}
 }
 
 // Invariant I24: Limits belong to the worker, not the round.
@@ -791,10 +793,8 @@ func TestResultsAheadBoundsChain(t *testing.T) {
 					}
 					claimed, err = f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 					testutil.FailErr(t, fmt.Sprintf("claim round %d", round+1), err)
-				} else {
-					if comp.NextJobID != "" || comp.NextRefused != workerstate.RefusalResultsWaiting {
-						t.Fatalf("round %d: expected results_waiting refusal, got %+v", round, comp)
-					}
+				} else if comp.NextJobID != "" || comp.NextRefused != workerstate.RefusalResultsWaiting {
+					t.Fatalf("round %d: expected results_waiting refusal, got %+v", round, comp)
 				}
 			}
 
