@@ -258,12 +258,12 @@ func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string) (bool,
 	return won, err
 }
 
-// RequestWorkerStopByJob handles a cancellation that raced with settlement of
+// requestWorkerStopByJob handles a cancellation that raced with settlement of
 // jobID: if jobID settled and admitted a next round, it records stop_requested_at
 // on the worker row, fences the worker's current unsettled round in the same
 // transaction, and returns that unsettled round's job ID. If jobID did not
 // admit a next round, raced is false and the worker row is untouched.
-func (q *SQLQueue) RequestWorkerStopByJob(ctx context.Context, jobID string) (unsettledJobID string, raced bool, err error) {
+func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string) (unsettledJobID string, raced bool, err error) {
 	err = q.Branches.retryOnFullDisk(func() error {
 		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
 			round, rErr := queries.GetWorkerRoundByJob(ctx, jobID)
