@@ -1,46 +1,15 @@
 package programtest
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
-// fzfRequiredArgFlags lists fzf options that always consume the next argv token
-// when not written with `=value`.
-var fzfRequiredArgFlags = map[string]bool{
-	"-f": true, "--filter": true, "-q": true, "--query": true,
-	"-d": true, "--delimiter": true, "-n": true, "--nth": true,
-	"--accept-nth": true, "--algo": true, "--bind": true,
-	"--border-label": true, "--border-label-pos": true,
-	"--ellipsis": true, "--expect": true, "--footer": true,
-	"--footer-label": true, "--footer-label-pos": true,
-	"--ghost": true, "--gutter": true, "--gutter-raw": true,
-	"--header": true, "--header-label": true, "--header-label-pos": true,
-	"--header-lines": true, "--height": true, "--history": true,
-	"--history-size": true, "--hscroll-off": true, "--id-nth": true,
-	"--info": true, "--info-command": true, "--input-label": true,
-	"--input-label-pos": true, "--jump-labels": true, "--layout": true,
-	"--list-label": true, "--list-label-pos": true, "--margin": true,
-	"--marker": true, "--marker-multi-line": true, "--min-height": true,
-	"--padding": true, "--pointer": true, "--preview": true,
-	"--preview-label": true, "--preview-label-pos": true,
-	"--preview-window": true, "--prompt": true, "--scheme": true,
-	"--scroll-off": true, "--tabstop": true, "--tail": true,
-	"--tiebreak": true, "--walker": true, "--walker-root": true,
-	"--walker-skip": true, "--with-nth": true, "--with-shell": true,
-	"--wrap-sign": true,
-}
-
-// fzfOptionalArgFlags lists fzf options that consume the next argv token only
-// when it does not start with `-`.
-var fzfOptionalArgFlags = map[string]bool{
-	"-m": true, "--multi": true, "--border": true, "--color": true,
-	"--footer-border": true, "--gap": true, "--header-border": true,
-	"--header-lines-border": true, "--input-border": true,
-	"--list-border": true, "--listen": true, "--listen-unsafe": true,
-	"--popup": true, "--scrollbar": true, "--style": true, "--tmux": true,
-}
-
-// parseFzfArgv extracts option names in option position and `--bind` values,
-// skipping option values and stopping at `--`.
-func parseFzfArgv(argv []string) (map[string]struct{}, []string) {
+// parseFzfArgv extracts option names in option position and `--bind` values
+// using the authoritative per-spelling arg_kind table from the pinned fzf
+// inventory. Unknown flags, invalid `=value` forms, and missing required
+// arguments fail closed.
+func parseFzfArgv(argv []string, argKinds map[string]string) (map[string]struct{}, []string, error) {
 	opts := make(map[string]struct{}, len(argv))
 	var binds []string
 	for i := 0; i < len(argv); i++ {
@@ -50,49 +19,100 @@ func parseFzfArgv(argv []string) (map[string]struct{}, []string) {
 		}
 		if strings.HasPrefix(a, "--") {
 			name, val, hasEq := strings.Cut(a, "=")
+			kind, ok := argKinds[name]
+			if !ok {
+				return nil, nil, fmt.Errorf("unknown fzf option %q", name)
+			}
 			opts[name] = struct{}{}
 			if hasEq {
+				if kind == "none" {
+					return nil, nil, fmt.Errorf("fzf 0-arg option %q does not accept =value", name)
+				}
 				if name == "--bind" {
 					binds = append(binds, val)
 				}
 				continue
 			}
-			if fzfRequiredArgFlags[name] && i+1 < len(argv) {
+			switch kind {
+			case "none":
+			case "required":
+				if i+1 >= len(argv) {
+					return nil, nil, fmt.Errorf("fzf option %q missing required argument", name)
+				}
 				i++
 				if name == "--bind" {
 					binds = append(binds, argv[i])
 				}
-			} else if fzfOptionalArgFlags[name] && i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") {
+			case "optional":
+				if i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") && !strings.HasPrefix(argv[i+1], "+") {
+					i++
+				}
+			case "optional_numeric":
+				if i+1 < len(argv) && len(argv[i+1]) > 0 && argv[i+1][0] >= '0' && argv[i+1][0] <= '9' {
+					i++
+				}
+			case "dirs":
+				if i+1 >= len(argv) {
+					return nil, nil, fmt.Errorf("fzf option %q missing directory argument", name)
+				}
 				i++
+				for i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") && !strings.HasPrefix(argv[i+1], "+") {
+					i++
+				}
+			default:
+				return nil, nil, fmt.Errorf("fzf option %q has unsupported arg_kind %q", name, kind)
 			}
 			continue
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
 			for j := 1; j < len(a); j++ {
 				flag := "-" + a[j:j+1]
-				opts[flag] = struct{}{}
-				if fzfRequiredArgFlags[flag] {
-					if j+1 < len(a) {
-						break
-					}
-					if i+1 < len(argv) {
-						i++
-					}
-					break
+				kind, ok := argKinds[flag]
+				if !ok {
+					return nil, nil, fmt.Errorf("unknown fzf short option %q in %q", flag, a)
 				}
-				if fzfOptionalArgFlags[flag] {
+				opts[flag] = struct{}{}
+				switch kind {
+				case "none":
+				case "required":
 					if j+1 < len(a) {
+						j = len(a)
 						break
 					}
-					if i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") {
+					if i+1 >= len(argv) {
+						return nil, nil, fmt.Errorf("fzf short option %q missing required argument", flag)
+					}
+					i++
+					j = len(a)
+				case "optional":
+					if j+1 < len(a) {
+						j = len(a)
+						break
+					}
+					if i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") && !strings.HasPrefix(argv[i+1], "+") {
 						i++
 					}
-					break
+					j = len(a)
+				case "optional_numeric":
+					if j+1 < len(a) {
+						j = len(a)
+						break
+					}
+					if i+1 < len(argv) && len(argv[i+1]) > 0 && argv[i+1][0] >= '0' && argv[i+1][0] <= '9' {
+						i++
+					}
+					j = len(a)
+				default:
+					return nil, nil, fmt.Errorf("fzf short option %q has unsupported arg_kind %q", flag, kind)
 				}
 			}
+			continue
+		}
+		if strings.HasPrefix(a, "+") && len(a) > 1 {
+			return nil, nil, fmt.Errorf("unsupported fzf plus-prefixed option %q", a)
 		}
 	}
-	return opts, binds
+	return opts, binds, nil
 }
 
 // parseFzfBindActions parses fzf `--bind` values into action names and whether
@@ -147,8 +167,9 @@ func splitOutsideParens(s string, sep byte) []string {
 
 // parseReadtagsArgv extracts option names in option position and expression
 // values keyed by DSL kind ("filter", "sorter", "formatter"), stopping at `-`
-// or `--`.
-func parseReadtagsArgv(argv []string, arity map[string]int) (map[string]struct{}, map[string][]string) {
+// or `--`. Unknown options, invalid `=value` forms, and missing required
+// arguments fail closed.
+func parseReadtagsArgv(argv []string, arity map[string]int) (map[string]struct{}, map[string][]string, error) {
 	opts := make(map[string]struct{}, len(argv))
 	exprs := make(map[string][]string, 3)
 	recordExpr := func(opt, val string) {
@@ -168,12 +189,22 @@ func parseReadtagsArgv(argv []string, arity map[string]int) (map[string]struct{}
 		}
 		if strings.HasPrefix(a, "--") {
 			name, val, hasEq := strings.Cut(a, "=")
+			ar, ok := arity[name]
+			if !ok {
+				return nil, nil, fmt.Errorf("unknown readtags option %q", name)
+			}
 			opts[name] = struct{}{}
 			if hasEq {
+				if ar == 0 {
+					return nil, nil, fmt.Errorf("readtags 0-arity option %q does not accept =value", name)
+				}
 				recordExpr(name, val)
 				continue
 			}
-			if arity[name] > 0 && i+1 < len(argv) {
+			if ar > 0 {
+				if i+1 >= len(argv) {
+					return nil, nil, fmt.Errorf("readtags option %q missing required argument", name)
+				}
 				i++
 				recordExpr(name, argv[i])
 			}
@@ -182,22 +213,27 @@ func parseReadtagsArgv(argv []string, arity map[string]int) (map[string]struct{}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
 			for j := 1; j < len(a); j++ {
 				flag := "-" + a[j:j+1]
+				ar, ok := arity[flag]
+				if !ok {
+					return nil, nil, fmt.Errorf("unknown readtags short option %q in %q", flag, a)
+				}
 				opts[flag] = struct{}{}
-				if arity[flag] > 0 {
+				if ar > 0 {
 					if j+1 < len(a) {
 						recordExpr(flag, a[j+1:])
 						break
 					}
-					if i+1 < len(argv) {
-						i++
-						recordExpr(flag, argv[i])
+					if i+1 >= len(argv) {
+						return nil, nil, fmt.Errorf("readtags short option %q missing required argument", flag)
 					}
+					i++
+					recordExpr(flag, argv[i])
 					break
 				}
 			}
 		}
 	}
-	return opts, exprs
+	return opts, exprs, nil
 }
 
 type sexprTokenKind int

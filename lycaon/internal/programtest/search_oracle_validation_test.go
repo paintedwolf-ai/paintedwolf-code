@@ -230,4 +230,60 @@ func TestValidateInventoryCoverageRejectsSpellingsInUnrelatedData(t *testing.T) 
 			t.Fatal("expected rejection when a sorter DSL term appears only in -Q filter")
 		}
 	})
+
+	t.Run("fzf_flag_only_in_preview_wrap_sign_value", func(t *testing.T) {
+		f := findFzfFlag("--ansi")
+		mutOracles := cloneOraclesWithArgv(oracles, f.FixtureID, []string{"--preview-wrap-sign", "--ansi", "-f", "x"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when --ansi appears only as --preview-wrap-sign value")
+		}
+	})
+
+	t.Run("fzf_flag_only_in_toggle_sort_value", func(t *testing.T) {
+		f := findFzfFlag("--ansi")
+		mutOracles := cloneOraclesWithArgv(oracles, f.FixtureID, []string{"--toggle-sort", "--ansi", "-f", "x"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected rejection when --ansi appears only as --toggle-sort value")
+		}
+	})
+
+	t.Run("fzf_unknown_flag_fails_closed", func(t *testing.T) {
+		f := findFzfFlag("--ansi")
+		mutOracles := cloneOraclesWithArgv(oracles, f.FixtureID, []string{"--unknown-option", "--ansi", "-f", "x"})
+		if err := ValidateInventoryCoverage(fzfInv, rtInv, mutOracles, matrix); err == nil {
+			t.Fatal("expected fail-closed rejection when argv contains an unknown fzf flag")
+		}
+	})
+
+	t.Run("fzf_inventory_arg_kind_mutation_detected", func(t *testing.T) {
+		mutFzf := fzfInv
+		mutFzf.Flags = append([]CompatibilityFlagEntry(nil), fzfInv.Flags...)
+		for i := range mutFzf.Flags {
+			if mutFzf.Flags[i].Canonical == "--preview-wrap-sign" {
+				mutFzf.Flags[i].ArgKind = "none"
+				break
+			}
+		}
+		if err := ValidateInventoryCoverage(mutFzf, rtInv, oracles, matrix); err == nil {
+			t.Fatal("expected rejection when fzf flag arg_kind grammar is mutated")
+		}
+	})
+
+	t.Run("fzf_inventory_action_takes_arg_mutation_detected", func(t *testing.T) {
+		mutFzf := fzfInv
+		mutFzf.Actions = append([]CompatibilityFlagEntry(nil), fzfInv.Actions...)
+		mutFzf.Actions[0].TakesArg = !mutFzf.Actions[0].TakesArg
+		if err := ValidateInventoryCoverage(mutFzf, rtInv, oracles, matrix); err == nil {
+			t.Fatal("expected rejection when fzf action takes_arg grammar is mutated")
+		}
+	})
+
+	t.Run("readtags_inventory_arity_mutation_detected", func(t *testing.T) {
+		mutRT := rtInv
+		mutRT.Options = append([]CompatibilityFlagEntry(nil), rtInv.Options...)
+		mutRT.Options[0].Arity = 1 - mutRT.Options[0].Arity
+		if err := ValidateInventoryCoverage(fzfInv, mutRT, oracles, matrix); err == nil {
+			t.Fatal("expected rejection when readtags option arity grammar is mutated")
+		}
+	})
 }
