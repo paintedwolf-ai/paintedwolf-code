@@ -516,8 +516,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 
 	// 3. Durable restart after effect landed on disk before acknowledgement,
 	// including an abandoned Python stage, recovering independently of settlement.
-	var h2 *stagedIntentHarness
-	h2 = newStagedIntentHarness(t, func(base Publish) Publish {
+	h2 := newStagedIntentHarness(t, func(base Publish) Publish {
 		return func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
 			n, unc, err := base(ctx, intent, p, bases, prepared)
 			if err == nil && n == len(bases) {
