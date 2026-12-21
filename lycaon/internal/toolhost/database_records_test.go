@@ -146,8 +146,7 @@ func recordsFixture(t *testing.T, labels []string) (*programtest.Fixture, string
 		id := "r" + string(rune('1'+i))
 		dir := f.Dir
 		if i > 0 {
-			dir = filepath.Join(f.Dir, label)
-			testutil.FailErr(t, "root directory", os.Mkdir(dir, 0700))
+			dir = t.TempDir()
 		}
 		testutil.FailErr(t, "root source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n"), 0600))
 		reg.Roots = append(reg.Roots, workspace.Root{ID: id, Label: label, Variable: label, Authority: id, Visible: true})
