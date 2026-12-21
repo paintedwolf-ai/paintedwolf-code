@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { indentUnit } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
