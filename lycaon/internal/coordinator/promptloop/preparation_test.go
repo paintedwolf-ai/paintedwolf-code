@@ -185,10 +185,10 @@ type i7SynthesisEvidence struct {
 	lastState surface.ImplementSessionState
 }
 
-func (s *i7SynthesisEvidence) SynthesisEvidenceForAssembly(_ context.Context, _ *api.Session, _ string, st surface.ImplementSessionState) string {
+func (s *i7SynthesisEvidence) SynthesisEvidenceForAssembly(_ context.Context, _ *api.Session, _ string, st surface.ImplementSessionState) (string, *modelcall.CloseoutObservations) {
 	s.calls++
 	s.lastState = st
-	return fmt.Sprintf("synthesis-gen-%d-verify-%s", st.BatchSeq, st.VerifyCommand)
+	return fmt.Sprintf("synthesis-gen-%d-verify-%s", st.BatchSeq, st.VerifyCommand), nil
 }
 
 type i7PolicyStub struct {

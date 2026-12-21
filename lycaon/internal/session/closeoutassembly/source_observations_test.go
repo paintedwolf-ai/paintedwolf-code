@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/verification"
@@ -51,14 +52,14 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 		return "revision", "root"
 	}
 	v.SetRevisionSource(countRead)
-	assemble := func() string {
+	assemble := func() (string, *modelcall.CloseoutObservations) {
 		return s.SynthesisEvidenceForAssembly(ctx, sess, "", surface.ImplementSessionState{})
 	}
-	if got := assemble(); got != "" || reads.Load() != 0 {
-		t.Fatalf("empty history emitted evidence=%v or read source %d times", got != "", reads.Load())
+	if got, obs := assemble(); got != "" || obs != nil || reads.Load() != 0 {
+		t.Fatalf("empty history emitted evidence=%v obs=%v or read source %d times", got != "", obs != nil, reads.Load())
 	}
 	v.SetRevisionSource(nil)
-	if got := assembleWhileSurveyHeld(t, s, sess); got != "" {
+	if got, obs := assembleWhileSurveyHeld(t, s, sess); got != "" || obs != nil {
 		t.Fatal("empty history emitted evidence while the survey was held")
 	}
 	rec := evidence.Record{
@@ -69,19 +70,30 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 	}
 	testutil.FailErr(t, "persist passing receipt", records.Append(ctx, v.EvidenceRootFor(sess), rec))
 	v.SetRevisionSource(countRead)
-	var out executionObservations
-	testutil.FailErr(t, "decode observations", json.Unmarshal([]byte(assemble()), &out))
+	rawBlock, obs := assemble()
+	var out modelcall.CloseoutObservations
+	testutil.FailErr(t, "decode observations", json.Unmarshal([]byte(rawBlock), &out))
+	if obs == nil || obs.VerificationSummary == nil || len(obs.VerificationSummary.Attempts) != 1 {
+		t.Fatal("assembly omitted typed closeout observations")
+	}
 	if out.VerificationSummary == nil || len(out.VerificationSummary.Attempts) != 1 {
 		t.Fatal("assembly omitted the recorded check")
 	}
-	check := out.VerificationSummary.Attempts[0]
+	check := obs.VerificationSummary.Attempts[0]
 	if reads.Load() != 0 || check.SourceMatch != string(verification.SourceUnknown) || check.ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatalf("unexpected history projection: reads=%d match=%s verdict=%s", reads.Load(), check.SourceMatch, check.ObservedVerdict)
 	}
+	if out.VerificationSummary.Attempts[0].CheckRef != check.CheckRef || out.VerificationSummary.Attempts[0].SourceMatch != check.SourceMatch {
+		t.Fatalf("typed observations diverged from rendered snapshot: typed=%+v rendered=%+v", check, out.VerificationSummary.Attempts[0])
+	}
 	v.SetRevisionSource(nil)
-	got := assembleWhileSurveyHeld(t, s, sess)
-	var projected executionObservations
+	got, heldObs := assembleWhileSurveyHeld(t, s, sess)
+	var projected modelcall.CloseoutObservations
 	testutil.FailErr(t, "decode held-survey projection", json.Unmarshal([]byte(got), &projected))
+	if heldObs == nil || heldObs.VerificationSummary == nil || len(heldObs.VerificationSummary.Attempts) != 1 ||
+		heldObs.VerificationSummary.Attempts[0].SourceMatch != string(verification.SourceUnknown) || heldObs.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
+		t.Fatal("held survey changed typed historical evidence")
+	}
 	if projected.VerificationSummary == nil || len(projected.VerificationSummary.Attempts) != 1 ||
 		projected.VerificationSummary.Attempts[0].SourceMatch != string(verification.SourceUnknown) || projected.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatal("held survey changed historical evidence")
@@ -103,13 +115,13 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 	}
 }
 
-func assembleWhileSurveyHeld(t *testing.T, s *Service, sess *api.Session) string {
+func assembleWhileSurveyHeld(t *testing.T, s *Service, sess *api.Session) (string, *modelcall.CloseoutObservations) {
 	t.Helper()
 	guard, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	got := s.SynthesisEvidenceForAssembly(guard, sess, "", surface.ImplementSessionState{})
+	got, obs := s.SynthesisEvidenceForAssembly(guard, sess, "", surface.ImplementSessionState{})
 	testutil.FailErr(t, "assembly watchdog", guard.Err())
-	return got
+	return got, obs
 }
 
 func holdSourceSurvey(t *testing.T, ledger *sourceledger.Store, root string) func() {

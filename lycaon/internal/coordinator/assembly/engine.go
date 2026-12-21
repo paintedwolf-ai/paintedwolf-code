@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -175,9 +176,10 @@ type AssemblyDeps struct {
 	EffectivePromptSurface func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
 }
 
-// SynthesisEvidenceSource supplies evidence_digest blocks for wrapup and adjudication.
+// SynthesisEvidenceSource supplies evidence_digest blocks and closeout
+// observations for wrapup and adjudication.
 type SynthesisEvidenceSource interface {
-	SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string, state surface.ImplementSessionState) string
+	SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string, state surface.ImplementSessionState) (string, *modelcall.CloseoutObservations)
 }
 
 // AssemblyEngine builds LLM completion messages with persona, tripartite policy, and run context.
@@ -269,6 +271,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	frame := inject.CoordinatorTurnFrame{}
 	if turnFrame != nil {
 		frame = *turnFrame
+		frame.CloseoutObservations = nil
 		prompt.seedState(frame.SessionState)
 	} else if coordinator && deps.CoordinatorFrame != nil {
 		frameCtx, frameSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyTurnFrame, observability.PhaseOwner{}, nil)
@@ -327,12 +330,16 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	tailCtx, tailSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyTailInjects, observability.PhaseOwner{}, nil)
-	tailInjects, err := contextAssembler.buildTailSystemInjects(
+	tailInjects, closeoutObs, err := contextAssembler.buildTailSystemInjects(
 		tailCtx, sess, coordinatorSurface, frame, pendingKickIDs, history, turn, tailPolicies,
 	)
 	tailSpan.End(err)
 	if err != nil {
 		return nil, err
+	}
+	frame.CloseoutObservations = closeoutObs
+	if turnFrame != nil {
+		turnFrame.CloseoutObservations = closeoutObs
 	}
 
 	if deps.EnrichHistory != nil {

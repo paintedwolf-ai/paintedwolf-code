@@ -43,13 +43,13 @@ from .execution_plan import (
 )
 from .sidecar_support import (
     _apply_g01_03_non_content_churn as _apply_g01_03_non_content_churn,
-    _extract_source_checks_from_pending as _extract_source_checks_from_pending,
     _init_git_workspace,
     _init_plain_workspace,
     _install_verify_gate_workflow_overlay as _install_verify_gate_workflow_overlay,
     _parse_workflow_advance_result as _parse_workflow_advance_result,
     _query_branch_head_state as _query_branch_head_state,
     _query_head_snapshot_state as _query_head_snapshot_state,
+    _read_verification_summary_from_pending as _read_verification_summary_from_pending,
     _unwrap_closeout_grounding as _unwrap_closeout_grounding,
     _wait_for_external_edit_recapture as _wait_for_external_edit_recapture,
 )
