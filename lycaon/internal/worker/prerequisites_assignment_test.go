@@ -38,10 +38,11 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 
 	// Seed a long-lived write producer worker with Round 1 (changed files, open)
 	// and Round 2 (complete, changed nothing -> aborted).
+	rootDir := t.TempDir()
 	writeScope := &api.TaskScope{Mode: api.TaskScopeModeWrite}
 	r1ID, err := q.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
-		WorkspacePath: t.TempDir(), AgentType: "implementer", Scope: writeScope,
+		WorkspacePath: rootDir, AgentType: "implementer", Scope: writeScope,
 		Prompt: "round 1", Brief: "round 1",
 	})
 	testutil.FailErr(t, "enqueue r1", err)
@@ -52,7 +53,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 
 	r2ID, err := q.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
-		WorkspacePath: t.TempDir(), AgentType: "implementer", Scope: writeScope,
+		WorkspacePath: rootDir, AgentType: "implementer", Scope: writeScope,
 		Prompt: "round 2", Brief: "round 2",
 	})
 	testutil.FailErr(t, "enqueue r2", err)
@@ -62,7 +63,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 
 	depID, err := q.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
-		WorkspacePath: t.TempDir(), AgentType: "repo-researcher",
+		WorkspacePath: rootDir, AgentType: "repo-researcher",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		Prompt: "consume", Brief: "consume", AfterWorkers: []string{r1ID},
 	})
