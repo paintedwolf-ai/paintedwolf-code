@@ -93,17 +93,16 @@ func runUntrustedCheck(t *testing.T, m *Module, conn *sql.Conn, query string, re
 	if err != nil {
 		return 0, false, err
 	}
+	defer func() { _ = rows.Close() }()
 	n := 0
 	for rows.Next() {
 		var v any
 		if err := rows.Scan(&v); err != nil {
-			_ = rows.Close()
 			return n, false, err
 		}
 		n++
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return n, false, err
 	}
 	if err := rows.Close(); err != nil {
