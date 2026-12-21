@@ -157,7 +157,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 		if decision.Inputs.Unknown != nil {
 			cause = errors.Join(cause, decision.Inputs.Unknown)
 		}
-		return guidance.NewRefusal("", cause.Error()).WithCause(cause)
+		return guidance.NewRefusal(policycode.Code{}, cause.Error()).WithCause(cause)
 	}
 	if decision.Status == promptresult.EligibilityStatusBlockedReport {
 		if mode != promptresult.CompletionBarrierBlockedReport {
@@ -166,7 +166,8 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 		}
 	} else if decision.Status == promptresult.EligibilityStatusBlocked && mode == promptresult.CompletionBarrierBlockedReport {
 		cause := guidance.ErrCloseoutStopped
-		return guidance.NewRefusal(decision.RemedyCode, cause.Error()).WithCause(cause)
+		remedyCode, _ := policycode.Resolve(decision.RemedyCode)
+		return guidance.NewRefusal(remedyCode, cause.Error()).WithCause(cause)
 	}
 	if reject, blocked := m.PendingOverlays(ctx, sess, implState, false); blocked {
 		return reject
