@@ -18,7 +18,7 @@ class ReconciliationReads(unittest.TestCase):
                 self.exercise(state, read)
 
     def exercise(self, state, read):
-        pull = {'number': 8, 'head': {'sha': HEAD}, 'state': 'closed' if state in ('closed', 'merged') else 'open',
+        pull = {'number': 8, 'head': {'sha': HEAD, 'ref': 'batch/8'}, 'state': 'closed' if state in ('closed', 'merged') else 'open',
                 'draft': state == 'draft', 'merged_at': '2026-12-19T01:00:00Z' if state == 'merged' else None}
         record = {'sources': [{'number': n, 'headRefOid': HEAD} for n in (1, 2)], 'settled': state == 'settled',
                   'batch_head': HEAD, 'ci.yml_dispatched': True, 'dco.yml_dispatched': True}
