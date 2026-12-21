@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -12,7 +13,7 @@ import (
 )
 
 func watchChoiceError(field, message string) error {
-	return &watch.ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field, Fields: []string{field}, Message: message}
+	return &watch.ValidationError{Code: policycode.WatchConditionInvalid, Field: field, Fields: []string{field}, Message: message}
 }
 
 func resolveWatchExecution(ctx context.Context, b *serveBuilder, sw watch.StandingWatch) (string, error) {
