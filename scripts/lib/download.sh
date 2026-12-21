@@ -184,10 +184,8 @@ _dl_gt_zero() {
   awk -v a="$1" 'BEGIN { exit (a + 0 > 0) ? 0 : 1 }'
 }
 
-# Run inside a subshell so signal and EXIT traps never clobber caller traps.
-download_file() {
-  (
-    set -euo pipefail
+_dl_main() {
+  set -euo pipefail
 
     local url=""
     local output=""
@@ -485,10 +483,14 @@ download_file() {
       attempt=$(( attempt + 1 ))
     done
 
-    exit "${last_rc}"
-  )
+  exit "${last_rc}"
+}
+
+# Run inside a subshell when sourced so signal and EXIT traps never clobber caller traps.
+download_file() {
+  ( _dl_main "$@" )
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  download_file "$@"
+  _dl_main "$@"
 fi
