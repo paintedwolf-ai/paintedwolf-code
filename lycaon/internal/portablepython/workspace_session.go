@@ -127,30 +127,31 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	switch q.Action {
 	case "list":
 		// The namespace lists the authorized names, as the command's ls does.
-		if q.Root != "@"+s.access.Namespace {
+		isDir, _, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS || !isDir {
 			return out, nil, errWorkspace
 		}
 		out.Names = slices.Clone(s.access.Order)
 		return out, nil, nil
 	case "stat":
-		// Resolve namespace and entry names with the host's case-insensitive
-		// authorized lookup rule, matching sqlite3 and command stat.
-		prefix := "@" + s.access.Namespace
-		if q.Root == prefix {
+		// Resolve namespace and entry names with the single exact namespace
+		// boundary resolver, matching sqlite3 and command stat.
+		isDir, entry, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS {
+			return out, nil, nil
+		}
+		if isDir {
 			out.Kind = "dir"
 			return out, nil, nil
 		}
-		if name, ok := strings.CutPrefix(q.Root, prefix+"/"); ok && name != "" && !strings.Contains(name, "/") {
-			for _, existing := range s.access.Order {
-				if workspace.Name(existing).Matches(name) {
-					out.Kind = "file"
-					return out, nil, nil
-				}
-			}
+		if entry != "" {
+			out.Kind = "file"
+			return out, nil, nil
 		}
 		return out, nil, nil
 	case "protected":
-		if !strings.HasPrefix(q.Root, "@"+s.access.Namespace) || !slices.Contains(protectedOperations, q.Operation) {
+		_, _, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS || !slices.Contains(protectedOperations, q.Operation) {
 			return out, nil, errWorkspace
 		}
 		s.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopDatabaseProtected, Reason: q.Operation})

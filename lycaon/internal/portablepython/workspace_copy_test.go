@@ -197,3 +197,61 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
 		t.Fatalf("Stop = %+v, want %q", respRefused.Stop, pythonruntime.StopRecordsCopyRefused)
 	}
 }
+
+// TestF26NamespaceBoundaryInvariant verifies that list, stat, and protected
+// requests share ONE exact namespace boundary resolver: @db and @db/RECORDS.DB
+// match namespace db, while adjacent @db2, @db2/records.db, and unrelated
+// @other/records.db never match or latch StopDatabaseProtected.
+func TestF26NamespaceBoundaryInvariant(t *testing.T) {
+	newSess := func() (*workspaceSession, *pythonruntime.StopLatch) {
+		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+		latch := pythonruntime.NewStopLatch(nil)
+		s := newWorkspaceSession(t.Context(), Databases{
+			Namespace: "db",
+			Order:     []string{"records.db"},
+			Roots:     map[string]string{"records.db": "records.db"},
+			Broker:    &guestCopyBroker{readers: guestCopyReaders("unused")},
+			Budget:    p,
+			Validate:  func(ctx context.Context) error { return ctx.Err() },
+			Refusal:   func(err error) string { return string(shell.Kind(err)) },
+		}, latch, p)
+		if s == nil {
+			t.Fatal("newWorkspaceSession returned nil")
+		}
+		t.Cleanup(func() { _ = s.closeReader(); s.cancel() })
+		return s, latch
+	}
+
+	// stat & list respect exact component boundary and case-insensitive entry lookup.
+	s, _ := newSess()
+	if rep, _, err := s.handle(workspaceRequestFrame{Action: "stat", Root: "@db"}); err != nil || rep.Kind != "dir" {
+		t.Fatalf("stat @db = (%+v, %v), want dir", rep, err)
+	}
+	if rep, _, err := s.handle(workspaceRequestFrame{Action: "stat", Root: "@db/RECORDS.DB"}); err != nil || rep.Kind != "file" {
+		t.Fatalf("stat @db/RECORDS.DB = (%+v, %v), want file", rep, err)
+	}
+	for _, outside := range []string{"@db2", "@db2/records.db", "@other/records.db"} {
+		if rep, _, err := s.handle(workspaceRequestFrame{Action: "stat", Root: outside}); err != nil || rep.Kind != "" {
+			t.Errorf("stat %s = (%+v, %v), want empty kind", outside, rep, err)
+		}
+	}
+
+	// protected latches StopDatabaseProtected ONLY for @db and @db/*, never @db2 or @other.
+	for _, inside := range []string{"@db", "@db/records.db", "@db/RECORDS.DB"} {
+		sess, latch := newSess()
+		_, _, err := sess.handle(workspaceRequestFrame{Action: "protected", Root: inside, Operation: "open"})
+		if err == nil || latch.Stop() == nil || latch.Stop().Code != pythonruntime.StopDatabaseProtected {
+			t.Errorf("protected %s: err=%v stop=%+v, want StopDatabaseProtected", inside, err, latch.Stop())
+		}
+	}
+	for _, outside := range []string{"@db2", "@db2/records.db", "@other/records.db"} {
+		sess, latch := newSess()
+		_, _, err := sess.handle(workspaceRequestFrame{Action: "protected", Root: outside, Operation: "open"})
+		if err == nil {
+			t.Errorf("protected %s unexpectedly succeeded", outside)
+		}
+		if latch.Stop() != nil {
+			t.Errorf("protected %s latched stop=%+v across adjacent/unrelated namespace boundary", outside, latch.Stop())
+		}
+	}
+}
