@@ -4,7 +4,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
-	"unicode"
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -14,94 +13,50 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
-// extractFzfPushdownSpec derives a conservative, provably necessary ASCII
-// pushdown specification from a parsed fzf filter invocation. Any query form
-// whose necessity cannot be proven (OR '|', negation '!', non-ASCII Unicode,
-// --tail, --ansi) leaves pushdown empty or declines so generic execution runs.
-func extractFzfPushdownSpec(inv *invocation, opts *fzf.HostOptions, query string, recordMax int64, onPlan func(commandprogram.TypedPipePlan)) commandprogram.TypedPipeConsumerSpec {
+// extractFzfPushdownSpec derives conservative, provably necessary ASCII
+// pushdown predicates solely from the canonical compiled fzf HostMatcher
+// pattern and resolved field options. Any term or field option whose necessity
+// cannot be proven is left for the matcher.
+func extractFzfPushdownSpec(opts *fzf.HostOptions, matcher *fzf.HostMatcher, recordMax int64, onPlan func(commandprogram.TypedPipePlan)) commandprogram.TypedPipeConsumerSpec {
 	delim := byte('\n')
-	if opts.ReadZero {
+	if opts != nil && opts.ReadZero {
 		delim = 0
 	}
 	spec := commandprogram.TypedPipeConsumerSpec{
 		Consumer:       "fzf",
 		Delimiter:      delim,
-		Tail:           opts.Tail,
-		Ansi:           opts.Ansi,
 		RecordMaxBytes: recordMax,
 		PlanSink:       onPlan,
 	}
-	if opts.Tail > 0 || opts.Ansi || query == "" {
+	if opts != nil {
+		spec.Tail = opts.Tail
+		spec.Ansi = opts.Ansi
+	}
+	if opts == nil || matcher == nil || opts.Tail > 0 || opts.Ansi || opts.HeaderLines > 0 {
 		return spec
 	}
-	// Non-ASCII queries may involve Unicode normalization / diacritic folding;
-	// decline pushdown rather than risking a false negative.
-	for i := 0; i < len(query); i++ {
-		if query[i] >= 0x80 {
-			return spec
-		}
+
+	terms := matcher.NecessaryTerms()
+	if len(terms) == 0 {
+		return spec
 	}
 
-	// If the query uses OR ('|'), necessity of any single branch is not provable.
-	fields := strings.Fields(query)
-	for _, tok := range fields {
-		if tok == "|" || strings.Contains(tok, "|") {
-			return spec
-		}
-	}
-
-	// Extended smart case in fzf is evaluated PER TERM, not across the entire
-	// query (e.g. 'A foo' matches 'A_FOO' because 'foo' is case-insensitive).
-	termCaseInsensitive := func(tok string) bool {
-		if opts.Options == nil {
-			return true
-		}
-		switch opts.Options.Case {
-		case fzf.CaseRespect:
-			return false
-		case fzf.CaseIgnore:
-			return true
-		default: // CaseSmart: insensitive unless THIS term contains uppercase.
-			for _, r := range tok {
-				if unicode.IsUpper(r) {
-					return false
-				}
-			}
-			return true
-		}
-	}
-
-	// Select the longest provably necessary ASCII subsequence, prefix, and
-	// exact-substring constraints across AND-terms, keeping each constraint's
-	// own case-sensitivity flag independently so mixed smart-case queries like
-	// '^a FOO' never apply FOO's case-sensitivity to '^a'.
+	field1Only := matcher.IsFirstFieldOnlyWithDefaultOrTabDelimiter()
 	bestSubseq := ""
 	bestCaseInsensitive := true
+	bestField1Subseq := ""
+	bestField1SubseqCI := true
 	bestExactPrefix := ""
 	bestExactPrefixCI := true
 	bestExactSubstr := ""
 	bestExactSubstrCI := true
-	for _, tok := range fields {
-		if tok == "" || strings.HasPrefix(tok, "!") {
+
+	for _, term := range terms {
+		if term.Text == "" || !isASCIIString(term.Text) {
 			continue
 		}
-		core := tok
-		isPrefix := false
-		isExact := false
-		if strings.HasPrefix(core, "'") {
-			isExact = true
-			core = core[1:]
-		}
-		if strings.HasPrefix(core, "^") {
-			isPrefix = true
-			core = core[1:]
-		}
-		core = strings.TrimSuffix(core, "$")
-		if core == "" || strings.ContainsAny(core, "'^$!\\") {
-			continue
-		}
-		ci := termCaseInsensitive(core)
-		norm := core
+		ci := !term.CaseSensitive
+		norm := term.Text
 		if ci {
 			norm = strings.ToLower(norm)
 		}
@@ -109,24 +64,44 @@ func extractFzfPushdownSpec(inv *invocation, opts *fzf.HostOptions, query string
 			bestSubseq = norm
 			bestCaseInsensitive = ci
 		}
-		if isPrefix && len(norm) > len(bestExactPrefix) {
-			bestExactPrefix = norm
-			bestExactPrefixCI = ci
+		// fzf's tokenizer attaches trailing delimiter whitespace to field 1,
+		// whereas tag names omit the separator; skip field-1 narrowing when a
+		// term contains ASCII whitespace.
+		if !field1Only || containsASCIIWhitespace(norm) {
+			continue
 		}
-		if (isExact || isPrefix) && len(norm) > len(bestExactSubstr) {
-			bestExactSubstr = norm
-			bestExactSubstrCI = ci
+		if len(norm) > len(bestField1Subseq) {
+			bestField1Subseq = norm
+			bestField1SubseqCI = ci
+		}
+		switch term.Kind {
+		case fzf.HostTermPrefix, fzf.HostTermEqual:
+			if len(norm) > len(bestExactPrefix) {
+				bestExactPrefix = norm
+				bestExactPrefixCI = ci
+			}
+			if len(norm) > len(bestExactSubstr) {
+				bestExactSubstr = norm
+				bestExactSubstrCI = ci
+			}
+		case fzf.HostTermExact, fzf.HostTermExactBoundary, fzf.HostTermSuffix:
+			if len(norm) > len(bestExactSubstr) {
+				bestExactSubstr = norm
+				bestExactSubstrCI = ci
+			}
+		case fzf.HostTermFuzzy:
+			// Fuzzy terms only prove subsequence necessity, never contiguous substring or prefix.
 		}
 	}
+
 	spec.RequiredSubseq = bestSubseq
 	spec.CaseInsensitive = bestCaseInsensitive
-
-	// Only narrow to tab field 1 (declaration name) when parsed options prove:
-	// 1. No --with-nth field reordering/transformation.
-	// 2. Effective delimiter is default whitespace or literal '\t' (never '-d :').
-	// 3. Effective --nth is strictly field 1.
-	if isProvableTagField1Only(inv, opts) {
-		spec.Field1Required = bestSubseq
+	if field1Only {
+		if bestField1Subseq != "" {
+			spec.RequiredSubseq = bestField1Subseq
+			spec.Field1Required = bestField1Subseq
+			spec.CaseInsensitive = bestField1SubseqCI
+		}
 		spec.ExactField1Prefix = bestExactPrefix
 		spec.PrefixCaseInsensitive = bestExactPrefixCI
 		spec.ExactField1Substr = bestExactSubstr
@@ -135,59 +110,22 @@ func extractFzfPushdownSpec(inv *invocation, opts *fzf.HostOptions, query string
 	return spec
 }
 
-func isProvableTagField1Only(inv *invocation, opts *fzf.HostOptions) bool {
-	if opts == nil || opts.Options == nil || len(opts.Options.Nth) != 1 || opts.Options.WithNth != nil {
-		return false
-	}
-	// Decline if env/option file could have supplied --nth, -d, or --with-nth differently from argv.
-	if inv == nil {
-		return false
-	}
-	if inv.fzfPlan != nil && inv.fzfPlan.hasBoundOption {
-		return false
-	}
-	for _, entry := range inv.request.Environment {
-		if strings.HasPrefix(entry, "FZF_DEFAULT_OPTS=") && len(entry) > len("FZF_DEFAULT_OPTS=") {
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
 			return false
 		}
 	}
-	nthVal := ""
-	delimVal := ""
-	hasDelim := false
-	args := inv.request.Argv.Values()
-	for i := 1; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			break
-		}
-		switch {
-		case a == "--nth" || a == "-n":
-			if i+1 < len(args) {
-				nthVal = args[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "--nth="):
-			nthVal = strings.TrimPrefix(a, "--nth=")
-		case strings.HasPrefix(a, "-n") && len(a) > 2:
-			nthVal = strings.TrimPrefix(a, "-n")
-		case a == "--delimiter" || a == "-d":
-			if i+1 < len(args) {
-				delimVal = args[i+1]
-				hasDelim = true
-				i++
-			}
-		case strings.HasPrefix(a, "--delimiter="):
-			delimVal = strings.TrimPrefix(a, "--delimiter=")
-			hasDelim = true
-		case strings.HasPrefix(a, "-d") && len(a) > 2:
-			delimVal = strings.TrimPrefix(a, "-d")
-			hasDelim = true
+	return true
+}
+
+func containsASCIIWhitespace(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' {
+			return true
 		}
 	}
-	if hasDelim && delimVal != "\t" {
-		return false
-	}
-	return nthVal == "1" || nthVal == "1..1"
+	return false
 }
 
 // asciiSubseqMatch reports whether needle appears as an ordered subsequence in
@@ -766,7 +704,11 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 }
 
 func matchesReadtagsField1(name string, cons commandprogram.TypedPipeConsumerSpec) bool {
-	// Preserve non-ASCII names in the residual set for Unicode normalization.
+	// Preserve non-ASCII names and leading-whitespace names for fzf's own
+	// Unicode normalization and AWK tokenization.
+	if len(name) > 0 && name[0] <= ' ' {
+		return true
+	}
 	for i := 0; i < len(name); i++ {
 		if name[i] >= 0x80 {
 			return true

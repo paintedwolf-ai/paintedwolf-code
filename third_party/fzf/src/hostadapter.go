@@ -356,6 +356,104 @@ func (m *HostMatcher) Tac() bool { return m.tac }
 // IsEmptyQuery reports whether the compiled pattern matches every non-header item.
 func (m *HostMatcher) IsEmptyQuery() bool { return m.pattern.IsEmpty() }
 
+// HostTermKind classifies the match shape of a canonical parsed pattern term.
+type HostTermKind int
+
+const (
+	HostTermFuzzy HostTermKind = iota
+	HostTermExact
+	HostTermExactBoundary
+	HostTermPrefix
+	HostTermSuffix
+	HostTermEqual
+)
+
+// HostNecessaryTerm describes one positive, non-OR term from the compiled
+// pattern that every matching record must satisfy.
+type HostNecessaryTerm struct {
+	Kind          HostTermKind
+	Text          string
+	CaseSensitive bool
+}
+
+// NecessaryTerms returns every single-branch, non-inverted term from the
+// compiled pattern. A record that fails any returned term cannot match m.
+func (m *HostMatcher) NecessaryTerms() []HostNecessaryTerm {
+	if m == nil || m.pattern == nil || m.pattern.IsEmpty() {
+		return nil
+	}
+	p := m.pattern
+	if !p.extended {
+		if len(p.text) == 0 {
+			return nil
+		}
+		kind := HostTermFuzzy
+		if !p.fuzzy {
+			kind = HostTermExact
+		}
+		return []HostNecessaryTerm{{
+			Kind:          kind,
+			Text:          string(p.text),
+			CaseSensitive: p.caseSensitive,
+		}}
+	}
+	var out []HostNecessaryTerm
+	for _, ts := range p.termSets {
+		if len(ts) != 1 {
+			continue
+		}
+		t := ts[0]
+		if t.inv || len(t.text) == 0 {
+			continue
+		}
+		var kind HostTermKind
+		switch t.typ {
+		case termFuzzy:
+			kind = HostTermFuzzy
+		case termExact:
+			kind = HostTermExact
+		case termExactBoundary:
+			kind = HostTermExactBoundary
+		case termPrefix:
+			kind = HostTermPrefix
+		case termSuffix:
+			kind = HostTermSuffix
+		case termEqual:
+			kind = HostTermEqual
+		default:
+			continue
+		}
+		out = append(out, HostNecessaryTerm{
+			Kind:          kind,
+			Text:          string(t.text),
+			CaseSensitive: t.caseSensitive,
+		})
+	}
+	return out
+}
+
+// IsFirstFieldOnlyWithDefaultOrTabDelimiter reports whether the resolved fzf
+// options (across argv, FZF_DEFAULT_OPTS, and FZF_DEFAULT_OPTS_FILE) restrict
+// matching exclusively to field 1 with no --with-nth transformation and either
+// the default AWK whitespace delimiter or a literal tab delimiter.
+func (m *HostMatcher) IsFirstFieldOnlyWithDefaultOrTabDelimiter() bool {
+	if m == nil || m.opts == nil || m.opts.WithNth != nil {
+		return false
+	}
+	if len(m.opts.Nth) != 1 {
+		return false
+	}
+	r := m.opts.Nth[0]
+	if r.begin != 1 || r.end != 1 {
+		return false
+	}
+	d := m.opts.Delimiter
+	if d.IsAwk() {
+		return true
+	}
+	return d.regex == nil && d.str != nil && *d.str == "\t"
+}
+
 // Match evaluates one input record at ordinal index using worker-owned slab
 // and optional ansiState (used when --ansi is set).
 func (m *HostMatcher) Match(raw []byte, index int32, slab *HostSlab, ansiState *HostANSIState) HostMatchResult {

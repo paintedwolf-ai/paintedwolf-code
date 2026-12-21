@@ -318,7 +318,7 @@ func runFzfFilter(inv *invocation, opts *fzf.HostOptions) error {
 	usedTypedPipe := false
 	if opts.Tail == 0 && inv.owners.PlanMode != PlanModeForceOff {
 		if cons, ok := inv.rawInput.(commandprogram.TypedPipeConsumer); ok {
-			spec := extractFzfPushdownSpec(inv, opts, *opts.Filter, recordMax, inv.owners.OnPipelinePlan)
+			spec := extractFzfPushdownSpec(opts, matcher, recordMax, inv.owners.OnPipelinePlan)
 			if recv, accepted := cons.NegotiateTypedConsumer(inv.ctx, spec); accepted {
 				usedTypedPipe = true
 				for {
