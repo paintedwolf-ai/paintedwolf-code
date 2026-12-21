@@ -19,13 +19,14 @@ type harnessPendingTool struct {
 }
 
 type harnessPendingDTO struct {
-	Pending     bool                 `json:"pending"`
-	ID          string               `json:"id,omitempty"`
-	SessionID   string               `json:"session_id,omitempty"`
-	Model       string               `json:"model,omitempty"`
-	Tools       []string             `json:"tools,omitempty"`
-	Messages    []wire.Message       `json:"messages,omitempty"`
-	ToolSchemas []harnessPendingTool `json:"tool_schemas,omitempty"`
+	Pending              bool                            `json:"pending"`
+	ID                   string                          `json:"id,omitempty"`
+	SessionID            string                          `json:"session_id,omitempty"`
+	Model                string                          `json:"model,omitempty"`
+	Tools                []string                        `json:"tools,omitempty"`
+	Messages             []wire.Message                  `json:"messages,omitempty"`
+	ToolSchemas          []harnessPendingTool            `json:"tool_schemas,omitempty"`
+	CloseoutObservations *modelcall.CloseoutObservations `json:"closeout_observations,omitempty"`
 }
 
 func (s *HarnessControl) handleHarnessLLMPending(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +47,7 @@ func (s *HarnessControl) handleHarnessLLMPending(w http.ResponseWriter, r *http.
 		dto.ToolSchemas = append(dto.ToolSchemas, harnessPendingTool{Name: t.Name, Description: t.Description, Schema: t.ArgsSchema})
 	}
 	dto.Messages = pend.Messages
+	dto.CloseoutObservations = pend.CloseoutObservations
 	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 
