@@ -14,6 +14,8 @@ import unittest
 from unittest.mock import patch
 
 
+from verification_tests.support import GoFixture
+
 SCRIPT = Path(__file__).resolve().parents[2].joinpath("test-execution.py")
 spec = importlib.util.spec_from_file_location("test_execution", SCRIPT)
 execution = importlib.util.module_from_spec(spec)
@@ -173,7 +175,7 @@ class TaskAdmissionTests(unittest.TestCase):
         self.assertEqual(env["GO_TEST_PARALLEL"], "1")
         self.assertEqual(env["GOMAXPROCS"], "1")
         self.assertEqual(env["PW_VITEST_MAX_WORKERS"], "4")
-        self.assertEqual(env["GOFLAGS"], "-tags=integration -p=4")
+        self.assertEqual(env["GOFLAGS"], "-trimpath -tags=integration -p=4")
 
     def test_go_budget_favors_package_fanout_and_uses_small_scope_capacity(self):
         broad = execution.bounded_environment({}, 6)
@@ -293,7 +295,7 @@ class TaskAdmissionTests(unittest.TestCase):
         self.assertEqual(bounded, args)
 
 
-class ExecutionLifecycleTests(unittest.TestCase):
+class ExecutionLifecycleTests(GoFixture):
     @unittest.skipIf(os.name == "nt", "requires POSIX file descriptions")
     def test_exclusive_cleanup_preserves_an_inherited_lease(self):
         retained = None
@@ -340,14 +342,10 @@ class ExecutionLifecycleTests(unittest.TestCase):
             self.assertFalse(reservation.acquire(lambda: next(interest)))
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        super().setUp()
         self.queue = execution.Queue(self.root / "queue", self.root / "user-cache/paintedwolf/verification")
-        self.host_temp = self.root / "host-temp"
-        self.host_temp.mkdir()
         self.env = {**os.environ, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
-                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache"),
+                    "XDG_CACHE_HOME": str(self.root / "user-cache"),
                     "TMPDIR": str(self.host_temp), "PW_HOST_TMPDIR": str(self.host_temp)}
         self.env.pop("PW_TEST_EXECUTION_TICKET", None)
 
