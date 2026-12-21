@@ -785,14 +785,14 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 				}
 			}
 			full := probe.run(1<<40, tally)
-			if full.kind != "" || totalRows == 0 || totalPaths != files {
+			if full.kind != "" || full.limitedFiles != 0 || totalRows == 0 || totalPaths != files {
 				t.Fatalf("unexpected unbounded tally %+v (rows=%d paths=%d)", full, totalRows, totalPaths)
 			}
 			t.Logf("%-14s tally=%-11s peak=%d rows=%d", s.Lang, strings.Fields(tally)[3], full.peak, totalRows)
 
 			for _, delta := range []int64{0, 1} {
 				got := probe.run(full.peak+delta, tally)
-				if got.kind != "" || got.status != full.status || got.incomplete != full.incomplete || !slices.Equal(got.rows, full.rows) {
+				if got.kind != "" || got.limitedFiles != 0 || got.status != full.status || got.incomplete != full.incomplete || !slices.Equal(got.rows, full.rows) {
 					t.Fatalf("peak+%d (%d) changed result: got=%+v want=%+v", delta, full.peak+delta, got, full)
 				}
 			}
@@ -803,8 +803,8 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 			var uRows, uPaths int
 			fmt.Sscanf(under.rows[0], "%d|%d", &uRows, &uPaths)
 			per := totalRows / files
-			if under.status != 3 || !under.incomplete || uPaths >= files {
-				t.Fatalf("peak-1 (%d) did not leave files out: status=%d incomplete=%t paths=%d/%d", full.peak-1, under.status, under.incomplete, uPaths, files)
+			if under.status != 3 || !under.incomplete || uPaths >= files || under.limitedFiles != int64(files-uPaths) {
+				t.Fatalf("peak-1 (%d) did not leave files out: status=%d incomplete=%t paths=%d/%d limitedFiles=%d", full.peak-1, under.status, under.incomplete, uPaths, files, under.limitedFiles)
 			}
 			if uRows != uPaths*per {
 				t.Fatalf("peak-1 kept partial file: %d rows across %d paths (%d per file)", uRows, uPaths, per)

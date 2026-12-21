@@ -83,14 +83,14 @@ func openSession(t *testing.T, w workspace) *session {
 
 // statement is the answer to the last statement of one invocation.
 type statement struct {
-	status     int
-	incomplete bool
-	kind       shell.ErrorKind
-	rows       []string
-	peak       int64
-	analysis   map[int64]int
-	stderr     string
-	narrows    bool
+	status       int
+	incomplete   bool
+	kind         shell.ErrorKind
+	rows         []string
+	peak         int64
+	analysis     map[int64]int
+	limitedFiles int64
+	narrows      bool
 }
 
 const mark = "SELECT 'statement';"
@@ -105,7 +105,7 @@ func (s *session) run(limit int64, statements ...string) statement {
 	if s.budget.held != 0 {
 		s.t.Fatalf("invocation left %d bytes charged", s.budget.held)
 	}
-	answer := statement{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(err), peak: s.budget.peak, analysis: s.sizes.seen, stderr: diagnostics.String(), narrows: res.PrefixNarrows()}
+	answer := statement{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(err), peak: s.budget.peak, analysis: s.sizes.seen, limitedFiles: res.LimitedFiles, narrows: res.PrefixNarrows()}
 	text := out.String()
 	if i := strings.LastIndex(text, "statement\n"); i >= 0 {
 		text = text[i+len("statement\n"):]
@@ -270,8 +270,8 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 			if paths != files || per*files != rows {
 				t.Fatalf("copies publish unequal rows: %d over %d of %d files", rows, paths, files)
 			}
-			if strings.Contains(full.stderr, "resource_limit_files=") {
-				t.Fatalf("complete analysis reports files left out: %q", full.stderr)
+			if full.limitedFiles != 0 {
+				t.Fatalf("complete analysis reports %d files left out", full.limitedFiles)
 			}
 			cost := fileCost(t, full.analysis, files)
 			all := probe.run(1<<40, callRows)
@@ -303,15 +303,15 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 					t.Fatalf("keep %d kept part of a file: %d rows over %d files, %d per file", keep, n, kept, per)
 				case kept > last:
 					t.Fatalf("keep %d kept more files (%d) than a larger account (%d)", keep, kept, last)
-				case !strings.Contains(got.stderr, fmt.Sprintf(" resource_limit_files=%d\n", files-kept)):
-					t.Fatalf("keep %d left out %d files but reported %q", keep, files-kept, got.stderr)
+				case got.limitedFiles != int64(files-kept):
+					t.Fatalf("keep %d left out %d files but reported %d limited files", keep, files-kept, got.limitedFiles)
 				case !got.narrows:
 					t.Fatalf("keep %d: a path prefix narrows calls, but the result says it does not", keep)
 				}
 				session = openSession(t, w)
 				cross := session.run(limit, candidates)
 				session.close()
-				if strings.Contains(cross.stderr, " resource_limit_files=") {
+				if cross.limitedFiles > 0 {
 					unscoped++
 					if cross.narrows {
 						t.Fatalf("keep %d: no path prefix narrows call_candidates, but the result says one does", keep)
@@ -371,7 +371,7 @@ func TestPythonSummariesAnswerAtTheirMeasuredNeed(t *testing.T) {
 				t.Fatalf("limit %d at or above the measured need %d: %+v", limit, need.peak, got)
 			}
 		case got.kind == shell.BudgetExceeded:
-		case got.kind != "" || got.status != 3 || !got.incomplete || !strings.Contains(got.stderr, " resource_limit_files="):
+		case got.kind != "" || got.status != 3 || !got.incomplete || got.limitedFiles == 0:
 			t.Fatalf("limit %d below the measured need %d: %+v", limit, need.peak, got)
 		}
 	}
