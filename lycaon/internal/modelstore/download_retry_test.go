@@ -1,8 +1,10 @@
 package modelstore
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,8 +126,60 @@ func TestDownloadResumedHandlesIgnoredRange200OK(t *testing.T) {
 	}
 }
 
+func TestDownloadResumesInterruptedUnknownLengthStream(t *testing.T) {
+	s, _, signed := bundleFixture(t)
+	pin, raw := pinnedBundle(t, signed)
+	const payload = "weights"
+	var payloadCalls atomic.Int32
+	var sawRange atomic.Bool
+
+	transport := bucketTransport(func(req *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: make(http.Header)}
+		switch filepath.Base(req.URL.Path) {
+		case "manifest.json":
+			resp.Body = io.NopCloser(bytes.NewReader(raw))
+		case signed.Manifest.Artifact.Name:
+			if payloadCalls.Add(1) == 1 {
+				// Unknown-length response that ends cleanly after a prefix.
+				resp.Body = io.NopCloser(strings.NewReader(payload[:3]))
+				return resp, nil
+			}
+			if req.Header.Get("Range") != "bytes=3-" {
+				t.Errorf("Range = %q, want bytes=3-", req.Header.Get("Range"))
+			} else {
+				sawRange.Store(true)
+			}
+			resp.StatusCode = http.StatusPartialContent
+			resp.Header.Set("Content-Range", "bytes 3-6/7")
+			resp.Body = io.NopCloser(strings.NewReader(payload[3:]))
+		default:
+			resp.StatusCode = http.StatusNotFound
+			resp.Body = http.NoBody
+		}
+		return resp, nil
+	})
+
+	var lastDone, lastTotal int64
+	err := s.download(t.Context(), modelBucket{base: "https://example.test", client: &http.Client{Transport: transport}, retry: fastModelStoreRetry()}, pin, func(done, total int64) {
+		if done < lastDone {
+			t.Errorf("progress regressed: %d -> %d", lastDone, done)
+		}
+		lastDone, lastTotal = done, total
+	})
+	testutil.FailErr(t, "download unknown-length short read recovery", err)
+	if payloadCalls.Load() != 2 || !sawRange.Load() {
+		t.Fatalf("payloadCalls=%d sawRange=%v, want 2 and true", payloadCalls.Load(), sawRange.Load())
+	}
+	if lastDone != int64(len(payload)) || lastTotal != pin.TotalBytes {
+		t.Fatalf("progress=%d/%d, want %d/%d", lastDone, lastTotal, len(payload), pin.TotalBytes)
+	}
+	if s.Status(pin.Model, pin.Device).State != StateReady {
+		t.Fatal("model not ready after resumed unknown-length download")
+	}
+}
+
 func TestDownloadFailsFastOnInconsistentContentRange404AndSHA256(t *testing.T) {
-	for _, mode := range []string{"404", "bad-content-range", "sha256", "canceled"} {
+	for _, mode := range []string{"404", "bad-content-range", "oversized", "sha256", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, signed := bundleFixture(t)
 			pin, raw := pinnedBundle(t, signed)
@@ -155,6 +209,13 @@ func TestDownloadFailsFastOnInconsistentContentRange404AndSHA256(t *testing.T) {
 						w.Header().Set("Content-Range", "bytes 2-6/7")
 						w.WriteHeader(http.StatusPartialContent)
 						_, _ = w.Write([]byte(payload[2:]))
+					case "oversized":
+						// Unknown-length stream sending more bytes than manifest allows.
+						flusher, _ := w.(http.Flusher)
+						_, _ = w.Write([]byte(payload + "extra"))
+						if flusher != nil {
+							flusher.Flush()
+						}
 					case "sha256":
 						_, _ = w.Write([]byte(strings.Repeat("x", len(payload))))
 					}
