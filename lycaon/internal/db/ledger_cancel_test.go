@@ -34,7 +34,7 @@ func (d *ledgerInterruptDBTX) QueryRowContext(ctx context.Context, query string,
 }
 
 func (d *ledgerInterruptDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if strings.Contains(query, "schema_migrations") {
+	if strings.Contains(query, "FROM schema_migrations") {
 		d.hitLedger = true
 		return d.inner.QueryContext(d.ledgerCtx(), query, args...)
 	}
@@ -108,7 +108,7 @@ func TestPlanUpgradePreservesLedgerContextInterruption(t *testing.T) {
 		_, err = s.ExecContext(
 			t.Context(),
 			`INSERT INTO schema_migrations (id, from_revision, to_revision, checksum, applied_at) VALUES (?, ?, ?, ?, ?)`,
-			"unregistered-migration-id", 0, 1, "deadbeef", "2026-01-01T00:00:00Z",
+			"unregistered-migration-id", 1, 2, "deadbeef", "2026-01-01T00:00:00Z",
 		)
 		testutil.FailErr(t, "insert unregistered migration ledger row", err)
 		testutil.FailErr(t, "close mismatch store", s.Close())
