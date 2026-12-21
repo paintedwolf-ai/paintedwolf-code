@@ -176,7 +176,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	out := SummaryBindOut{Unresolved: map[string]int{}}
 	note := func(string, string) {}
 	for _, m := range v.docs {
-		prefix := nodePrefix(id.RootID, m.exports.file)
+		prefix := filePrefix(id.RootID, m.exports.file)
 		for _, b := range m.exports.decls {
 			out.Defs = append(out.Defs, SummaryDefRow{
 				ID:            nodeID(prefix, b.index, b.node),
