@@ -289,43 +289,51 @@ func hostKickNeedsHistoricalProjection(parts []MessageContentPart, hostSignalID,
 	return false
 }
 
-func needsHistoricalSignalProjection(msg Message) bool {
-	switch msg.Kind {
+type liveHostSignalKind uint8
+
+const (
+	liveHostSignalNone liveHostSignalKind = iota
+	liveHostSignalKick
+	liveHostSignalLoopWake
+)
+
+// classifyLiveHostSignal maps every generated live_host_signal MessageKind to
+// its historical projection treatment; non-signal kinds return liveHostSignalNone.
+func classifyLiveHostSignal(kind MessageKind) (liveHostSignalKind, error) {
+	if !kind.IsLiveHostSignal() {
+		return liveHostSignalNone, nil
+	}
+	switch kind {
 	case MessageKindHostKick:
-		return hostKickNeedsHistoricalProjection(msg.ContentParts, msg.HostSignalID, msg.Content)
+		return liveHostSignalKick, nil
 	case MessageKindHostLoopWake:
-		return !isProjectedHistoricalWaitEvent(msg.ContentParts)
-	case MessageKindWorkflowBoundary,
-		MessageKindProgressComplete,
-		MessageKindProgressUpdate,
-		MessageKindWorkflowFeedback,
-		MessageKindWorkflowExplain,
-		MessageKindDraft,
-		MessageKindIndexWarming,
-		MessageKindSuperseded,
-		MessageKindBlueprint,
-		MessageKindAgentNote,
-		MessageKindCompletionReport,
-		MessageKindIterationCapCloseout,
-		MessageKindCoordinatorGuidance,
-		MessageKindHostNudge,
-		MessageKindStandingWatchPrompt,
-		MessageKindHostSecretRedactionNotice,
-		MessageKindUserContinuation,
-		MessageKindWorkerAssignment,
-		MessageKindWorkerDecisionAnswer,
-		MessageKindCloseoutBlocked:
+		return liveHostSignalLoopWake, nil
+	default:
+		return liveHostSignalNone, fmt.Errorf("unhandled live host signal kind %q", kind)
+	}
+}
+
+func needsHistoricalSignalProjection(msg Message) bool {
+	kind, err := classifyLiveHostSignal(msg.Kind)
+	if err != nil {
 		return false
+	}
+	switch kind {
+	case liveHostSignalKick:
+		return hostKickNeedsHistoricalProjection(msg.ContentParts, msg.HostSignalID, msg.Content)
+	case liveHostSignalLoopWake:
+		return !isProjectedHistoricalWaitEvent(msg.ContentParts)
 	default:
 		return false
 	}
 }
 
 func projectHistoricalHostSignal(msg Message) (Message, bool) {
-	if !msg.Kind.IsLiveHostSignal() {
+	kind, err := classifyLiveHostSignal(msg.Kind)
+	if err != nil || kind == liveHostSignalNone {
 		return msg, true
 	}
-	if msg.Kind == MessageKindHostLoopWake {
+	if kind == liveHostSignalLoopWake {
 		content := strings.TrimSpace(msg.Content)
 		if content == "" && len(msg.ContentParts) == 0 {
 			return Message{}, false
@@ -343,7 +351,7 @@ func projectHistoricalHostSignal(msg Message) (Message, bool) {
 		}}
 		return projected, true
 	}
-	if msg.Kind != MessageKindHostKick {
+	if kind != liveHostSignalKick {
 		return msg, true
 	}
 	if len(msg.ContentParts) == 0 {
