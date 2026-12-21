@@ -20,7 +20,7 @@ func identifier(s string) bool {
 }
 
 func (q *selection) edit(d *document, index int, original, next, evidence string) bool {
-	if len(q.hunks) >= 4096 || index <= 0 || d.unit.generated() || d.unit.raw(index) != original || original == next || !identifier(next) {
+	if len(q.hunks) >= 4096 || index <= 0 || d.unit.generated || d.unit.raw(index) != original || original == next || !identifier(next) {
 		return false
 	}
 	n := d.unit.nodes[index]
@@ -80,7 +80,8 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 				continue
 			}
 			text := d.unit.raw(i)
-			if text == req.NewName || d.provider.direct() && (strings.EqualFold(text, req.NewName) || text != b.name && strings.EqualFold(text, b.name)) {
+			caseInsensitive := namePolicies[d.unit.file.Lang].caseInsensitive
+			if text == req.NewName || caseInsensitive && (strings.EqualFold(text, req.NewName) || text != b.name && strings.EqualFold(text, b.name)) {
 				return false
 			}
 			if text != b.name {

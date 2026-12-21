@@ -1,11 +1,6 @@
 package graph
 
-import (
-	"go/token"
-	"strings"
-	"unicode"
-	"unicode/utf8"
-)
+import "strings"
 
 type editKind int
 
@@ -35,34 +30,63 @@ func (d descriptor) edit(op string) (editKind, string, string) {
 }
 
 func (d *document) preserveName(original, next string) bool {
-	if !identifier(next) || original == next || d.provider.direct() && (has("if then elif else end while for foreach return throw break continue class function fun def object sub try catch finally operator static private public protected switch case package use import from require using namespace module export library void this self super new const let val var true false nil null async await yield int string bool float double char long", strings.ToLower(next)) || strings.HasPrefix(original, "_") != strings.HasPrefix(next, "_")) {
+	policy, ok := namePolicies[d.unit.file.Lang]
+	if !ok {
 		return false
 	}
-	switch d.unit.file.Lang {
-	case "xml":
-		return !strings.HasPrefix(strings.ToLower(next), "xml")
-	case "proto":
-		return !has("syntax option message package enum service rpc returns import repeated reserved oneof extensions required optional string bytes map bool double float int32 int64 uint32 uint64", next)
-	case "go":
-		return !token.IsKeyword(next) && next != "_" && next != "init" && token.IsExported(original) == token.IsExported(next)
-	case "python":
-		return !has("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield", next) && strings.HasPrefix(original, "_") == strings.HasPrefix(next, "_")
-	case "rust", "cairo":
-		return !has("as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while async await dyn abstract become box do final macro override priv typeof unsized virtual yield try", next)
-	case "javascript", "typescript":
-		return !has("await break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield", next)
-	case "c":
-		a, _ := utf8.DecodeRuneInString(next)
-		return !has("auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while", next) && unicode.IsLetter(a)
+	return policy.allows(original, next)
+}
+
+func (u *unit) hasGeneratorDirective() bool {
+	if u.malformed {
+		return false
+	}
+	for _, c := range u.comments {
+		if !u.beforeFirstNode(c) {
+			break
+		}
+		if c.Column != 1 {
+			continue
+		}
+		raw := u.text[c.Start:c.End]
+		switch u.file.Lang {
+		case "go":
+			if isGoGeneratedDirective(raw) {
+				return true
+			}
+		case "python":
+			if isPythonGeneratedDirective(raw) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (u *unit) beforeFirstNode(c CommentSpan) bool {
+	if first := u.first[0]; first > 0 {
+		return c.End <= u.nodes[first].Start
 	}
 	return true
 }
-func (u *unit) generated() bool {
-	if u.file.Generated {
-		return true
+
+func isGoGeneratedDirective(raw string) bool {
+	raw = strings.TrimSuffix(raw, "\r")
+	rest, ok := strings.CutPrefix(raw, "// Code generated ")
+	if !ok {
+		return false
 	}
-	preamble := strings.ToLower(u.text[:min(len(u.text), 2048)])
-	return strings.Contains(preamble, "@generated") || strings.Contains(preamble, "do not edit") || strings.Contains(preamble, "auto-generated")
+	return rest == "DO NOT EDIT." || strings.HasSuffix(rest, " DO NOT EDIT.")
+}
+
+func isPythonGeneratedDirective(raw string) bool {
+	raw = strings.TrimSuffix(raw, "\r")
+	body, ok := strings.CutPrefix(raw, "#")
+	if !ok {
+		return false
+	}
+	body = strings.TrimSpace(body)
+	return body == "@generated" || strings.HasPrefix(body, "@generated ") || strings.HasPrefix(body, "@generated:")
 }
 func (u *unit) declarationName(i int) int {
 	switch u.file.Lang {
