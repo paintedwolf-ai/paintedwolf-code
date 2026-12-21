@@ -294,7 +294,7 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 // serialized size of r (accounting for worst-case \uXXXX string escaping)
 // before any encoding buffer is allocated.
 func estimateReviewJSONBytes(r StagedReviewRecord) int64 {
-	var total int64 = 512 + int64(len(r.RootID)+len(r.Digest))*6
+	total := 512 + int64(len(r.RootID)+len(r.Digest))*6
 	total += int64(len(r.InvocationBases)) * 96
 	for _, o := range r.Objects {
 		total += int64(len(o))*6 + 16
