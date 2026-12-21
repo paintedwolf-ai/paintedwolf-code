@@ -57,6 +57,8 @@ class DecisionReleaseTests(unittest.TestCase):
         (scripts / "lint-go.sh").write_text("exit 0\n")
         (scripts / "ci_policy").mkdir()
         (scripts / "ci_policy" / "host_setup.py").write_text("import sys\nsys.exit(0)\n")
+        (scripts / "workflow_lint").mkdir()
+        (scripts / "workflow_lint" / "__main__.py").write_text("import sys\nsys.exit(0)\n")
         (scripts / "generation").mkdir()
         for name in ("generation/run.sh", "gitengine-ensure.sh", "ocrengine-fetch.sh", "licenses-notices.sh"):
             (scripts / name).write_text("exit 0\n")
