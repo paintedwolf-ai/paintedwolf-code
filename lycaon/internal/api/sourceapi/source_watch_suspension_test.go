@@ -16,8 +16,9 @@ import (
 func TestSuspendedAndDeletedProjectsCannotRebindCopiedWatch(t *testing.T) {
 	repochangetest.Acquire(t)
 	server := newSourceHandlerFixture(t, func(d *Deps) { d.WatchNeedsSeed = func(string) bool { return false } })
-	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, fixtureTempDir(t, server))
 	testutil.FailErr(t, "create watched project", err)
+	trackFixtureRoot(server, p.Roots[0].Path)
 	t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(t.Context(), p.ID) })
 	if !server.Watch.ensureWorkspaceWatch(t.Context(), p) {
 		t.Fatal("initial binding failed")

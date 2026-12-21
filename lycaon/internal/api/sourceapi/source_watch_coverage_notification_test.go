@@ -150,26 +150,14 @@ func awaitSourceEvents(t *testing.T, step string, sink *recordingSourceSink, pro
 
 // linkedRoot returns a directory reached through a symlink, so the root path the
 // registry resolves differs from the path the test created on every platform.
-func linkedRoot(t *testing.T) string {
+func linkedRoot(t *testing.T, server *Handler) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := fixtureTempDir(t, server)
 	target := filepath.Join(dir, "target")
 	testutil.FailErr(t, "create root", os.Mkdir(target, 0o750))
 	link := filepath.Join(dir, "link")
 	testutil.FailErr(t, "link root", os.Symlink(target, link))
-	resolved, err := filepath.EvalSymlinks(target)
-	if err != nil {
-		resolved = target
-	}
-	t.Cleanup(func() {
-		ctx := context.Background()
-		if deadline, ok := testutil.WaitDeadline(t); ok {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, deadline)
-			defer cancel()
-		}
-		testutil.FailErr(t, "release catalog root "+resolved, sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, resolved))
-	})
+	trackFixtureRoot(server, target, link)
 	return link
 }
 
@@ -206,9 +194,9 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	})
 	server.Watch.CoverageForRoot = coverage.get
 
-	projA, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
+	projA, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t, server))
 	testutil.FailErr(t, "create project A", err)
-	projB, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
+	projB, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t, server))
 	testutil.FailErr(t, "create project B", err)
 	rootA, rootB := projA.Roots[0].Path, projB.Roots[0].Path
 
@@ -323,11 +311,12 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	watches := &recordingProjectWatches{}
 	server.Watch.BindProjectWatch = watches
 
-	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
+	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t, server))
 	testutil.FailErr(t, "create project", err)
 	rootA := proj.Roots[0].Path
-	rootB, err := project.ResolveExistingDir(t.TempDir())
+	rootB, err := project.ResolveExistingDir(fixtureTempDir(t, server))
 	testutil.FailErr(t, "resolve root B", err)
+	trackFixtureRoot(server, rootB)
 	degradedA := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 2, WatchLimit: true}
 	liveB := repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true}
 	server.Watch.CoverageForRoot = func(root string) repochange.WatchCoverage {
@@ -556,15 +545,16 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			watches := &recordingProjectWatches{}
 			server.Watch.BindProjectWatch = watches
 
-			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
+			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t, server))
 			testutil.FailErr(t, "create project", err)
 			rootA := proj.Roots[0].Path
 
 			var rootB string
 			targetProj := proj
 			if tc.partialDetach {
-				rootB, err = project.ResolveExistingDir(t.TempDir())
+				rootB, err = project.ResolveExistingDir(fixtureTempDir(t, server))
 				testutil.FailErr(t, "resolve root B", err)
+				trackFixtureRoot(server, rootB)
 				coverage.set(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
 				projWithTwo := *proj
 				projWithTwo.Roots = append([]project.Root(nil), proj.Roots...)

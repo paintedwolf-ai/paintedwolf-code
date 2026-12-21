@@ -52,7 +52,7 @@ func (f *countingInventory) count() int {
 func TestObserveWorkspaceChangesRoutesNamedBatchesToPaths(t *testing.T) {
 	inventory := &countingInventory{}
 	server := newSourceHandlerFixture(t, func(d *Deps) { d.SourceInventory = inventory })
-	p, err := projecttest.CreateWithRoot(t.Context(), server.Workspace.ProjectRegistry, t.TempDir())
+	p, err := projecttest.CreateWithRoot(t.Context(), server.Workspace.ProjectRegistry, fixtureTempDir(t, server))
 	testutil.FailErr(t, "create project", err)
 
 	server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{
