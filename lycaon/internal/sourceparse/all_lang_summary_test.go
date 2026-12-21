@@ -519,6 +519,24 @@ func loadCallsSnapshotWithBudget(t *testing.T, v graph.View, limit int64) (relat
 	return snap, budget.peak, budget.held, retained.held
 }
 
+func loadSummaryOrDocSnapshot(t *testing.T, v graph.View, budget relation.Budget, wantSummary bool) relation.Snapshot {
+	t.Helper()
+	cache := graph.NewCacheWithBudget(nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
+	src := graph.NewSourceWithBudget(cache, v, New(), budget)
+	t.Cleanup(func() { testutil.FailErr(t, "close source", src.Close()) })
+	snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+	testutil.FailErr(t, "load snapshot", err)
+	misses := cache.Stats().ModuleMisses
+	if wantSummary && misses == 0 {
+		t.Fatalf("expected summary projection, got ModuleMisses=0")
+	}
+	if !wantSummary && misses != 0 {
+		t.Fatalf("expected full-document analysis, got ModuleMisses=%d", misses)
+	}
+	return snap
+}
+
 // A2, A3, A15 on the production 32+ file summary projection and full-document
 // store: leaving out any file by size or by budget never adds a row (A2), names
 // the structured omission and origin_left_out cause matching full analysis
@@ -527,9 +545,9 @@ func loadCallsSnapshotWithBudget(t *testing.T, v graph.View, limit int64) (relat
 func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 	for _, fx := range originRouteFixtures {
 		t.Run("omission/"+fx.route, func(t *testing.T) {
-			fullDocSnap := loadCallsSnapshot(t, fx.files, nil)
+			fullDocSnap := loadSummaryOrDocSnapshot(t, fx.files, nil, false)
 			fullBase := padWorkspaceTo(fx.files, len(fx.files)+32)
-			fullSumSnap := loadCallsSnapshot(t, fullBase, nil)
+			fullSumSnap := loadSummaryOrDocSnapshot(t, fullBase, nil, true)
 			fullCalls := callRowMultiset(t, fullSumSnap)
 			if !maps.Equal(callRowMultiset(t, fullDocSnap), fullCalls) {
 				t.Fatalf("baseline doc vs summary mismatch")
@@ -542,8 +560,8 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 				leftOutDoc := oversizedCopy(fx.files, target)
 				leftOutSum := padWorkspaceTo(leftOutDoc, len(leftOutDoc)+32)
 
-				docSnap := loadCallsSnapshot(t, leftOutDoc, nil)
-				sumSnap := loadCallsSnapshot(t, leftOutSum, nil)
+				docSnap := loadSummaryOrDocSnapshot(t, leftOutDoc, nil, false)
+				sumSnap := loadSummaryOrDocSnapshot(t, leftOutSum, nil, true)
 				if docOm := omissionReasonsByPath(t, docSnap); docOm[target] != "oversized" {
 					t.Fatalf("doc store missing oversized omission for %s: %v", target, docOm)
 				}
@@ -571,17 +589,17 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 				// 1b. Targeted budget omission (resource_limit) on both stores.
 				paddedDoc, denyBytes := padUniqueSize(fx.files, target)
 				paddedSum := padWorkspaceTo(paddedDoc, len(paddedDoc)+32)
-				fullPadded := callRowMultiset(t, loadCallsSnapshot(t, paddedDoc, nil))
+				fullPadded := callRowMultiset(t, loadSummaryOrDocSnapshot(t, paddedDoc, nil, false))
 
 				tbDoc := &targetedBudget{targetBytes: denyBytes}
-				docBudgetSnap := loadCallsSnapshot(t, targetedBudgetView{workspace: paddedDoc, target: target, budget: tbDoc}, tbDoc)
+				docBudgetSnap := loadSummaryOrDocSnapshot(t, targetedBudgetView{workspace: paddedDoc, target: target, budget: tbDoc}, tbDoc, false)
 				if !tbDoc.deniedTarget || omissionReasonsByPath(t, docBudgetSnap)[target] != "resource_limit" {
 					t.Fatalf("doc store targeted budget did not omit %s with resource_limit: denied=%t om=%v",
 						target, tbDoc.deniedTarget, omissionReasonsByPath(t, docBudgetSnap))
 				}
 
 				tbSum := &targetedBudget{targetBytes: denyBytes}
-				sumBudgetSnap := loadCallsSnapshot(t, targetedBudgetView{workspace: paddedSum, target: target, budget: tbSum}, tbSum)
+				sumBudgetSnap := loadSummaryOrDocSnapshot(t, targetedBudgetView{workspace: paddedSum, target: target, budget: tbSum}, tbSum, true)
 				if !tbSum.deniedTarget || omissionReasonsByPath(t, sumBudgetSnap)[target] != "resource_limit" {
 					t.Fatalf("summary store targeted budget did not omit %s with resource_limit: denied=%t om=%v",
 						target, tbSum.deniedTarget, omissionReasonsByPath(t, sumBudgetSnap))
@@ -612,8 +630,8 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 			if len(fx.competing) > 0 {
 				comp := maps.Clone(fx.files)
 				maps.Copy(comp, fx.competing)
-				compDocSnap := loadCallsSnapshot(t, comp, nil)
-				compSumSnap := loadCallsSnapshot(t, padWorkspaceTo(comp, len(comp)+32), nil)
+				compDocSnap := loadSummaryOrDocSnapshot(t, comp, nil, false)
+				compSumSnap := loadSummaryOrDocSnapshot(t, padWorkspaceTo(comp, len(comp)+32), nil, true)
 				if got := leftOutSetsFromSnapshot(t, compSumSnap); len(got) != 0 {
 					t.Fatalf("A15 competing control emitted unexpected origin_left_out: %v", got)
 				}
@@ -646,7 +664,7 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 			padded := padWorkspaceTo(fx.files, len(fx.files)+32)
 			padded["zzz_overflow.py"] = "# past cap\n"
 			v := cappedInventoryView{workspace: padded, cap: len(padded) - 1}
-			snap := loadCallsSnapshot(t, v, nil)
+			snap := loadSummaryOrDocSnapshot(t, v, nil, true)
 			if cf := crossFileCalls(t, snap); len(cf) != 0 {
 				t.Fatalf("A3 violated on summaries: partial inventory resolved cross-file calls %v", cf)
 			}
