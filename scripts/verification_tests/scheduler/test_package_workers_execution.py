@@ -1,12 +1,15 @@
-"""Worker bounds for Go build actions and the test binaries they launch."""
+"""Worker bounds and launch order for Go packages."""
 
 import heapq
+import json
 import random
 import unittest
 
+from verification_history import record_package_durations
 from verification_lifecycle.package_workers import allocate, package_workers
-from verification_plan import execution_environment, request
+from verification_plan import execution_environment, expand, request, stage_key
 from verification_resources import bounded_environment, go_stage_environment
+from verification_tests import support
 
 
 class PackageWorkerTests(unittest.TestCase):
@@ -63,3 +66,27 @@ class PackageWorkerTests(unittest.TestCase):
         stage = bounded_environment(go_stage_environment(env, 6, packages, False), 6)
         self.assertEqual(stage["GOFLAGS"], "-p=3")
         self.assertEqual(stage["GOMAXPROCS"], "1")
+
+
+class PackageWorkerOrderTests(support.BatchFixture):
+    def check_command(self, hosted, local, order):
+        timings = self.root / "timings.json"
+        timings.write_text(json.dumps(hosted))
+        record_package_durations(self.queue, stage_key(expand(["test:digest"])[0]),
+                                 {name: {"elapsed": seconds, "exit_code": 0} for name, seconds in local.items()})
+        process = self.start("test:digest", "--", "./shared", "./good", "./bad",
+                             env={**self.env, "PW_GO_TIMINGS": str(timings)})
+        self.queued(1)
+        self.queue.resume()
+        self.collect(process, 1)
+        self.assertEqual(self.records(), [{"packages": ["fixture/" + name for name in order]}])
+
+    def test_local_measurement_supersedes_hosted_and_unknown_precedes_short(self):
+        self.check_command({"fixture/good": 60, "fixture/shared": 1, "unselected": 10000},
+                           {"fixture/shared": 300}, ["shared", "bad", "good"])
+
+    def test_equal_measurements_keep_name_order_ahead_of_unknown(self):
+        self.check_command({"fixture/shared": 90}, {"fixture/good": 90}, ["good", "shared", "bad"])
+
+    def test_without_measurements_the_command_keeps_name_order(self):
+        self.check_command({}, {}, ["bad", "good", "shared"])
