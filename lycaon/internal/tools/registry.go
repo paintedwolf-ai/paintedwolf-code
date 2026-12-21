@@ -348,8 +348,10 @@ type InvocationHost struct {
 	RealizationSockets []string
 	// RecordsApprovalGate evaluates per-kind records approval rules (deny/ask).
 	RecordsApprovalGate hitl.ApprovalGate `json:"-"`
-	// RecordsAdmitAsk raises an interactive approval card for an asked record kind.
-	RecordsAdmitAsk func(context.Context, recordrelations.Kind, recordrelations.Name) error `json:"-"`
+	// RecordsAdmitAsk raises one interactive approval card for the requested record kinds.
+	RecordsAdmitAsk func(context.Context, []recordrelations.Kind, []recordrelations.Name) error `json:"-"`
+	// SandboxID is the authoritative sandbox identity for records topology filtering.
+	SandboxID string `json:"-"`
 	// ReviewAssignments, ChildSessionIDs, and ChildWorkerIDs pin records topology lineage.
 	ReviewAssignments map[string]bool `json:"-"`
 	ChildSessionIDs   map[string]bool `json:"-"`

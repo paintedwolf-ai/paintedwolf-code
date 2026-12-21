@@ -25,6 +25,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -324,7 +326,7 @@ func runRecordsEntryWritableAndNarrowed(
 	defer f.Boundary.SetProfileSource(nil)
 	observed := wireRecovery(t, f)
 
-	runner := &portablePythonRunner{boundary: f.Boundary}
+	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources())}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
@@ -470,7 +472,7 @@ func runRecordsEntryTrulyRootless(
 		tc.Source.ActiveRootID = ""
 	}
 
-	runner := &portablePythonRunner{boundary: f.Boundary}
+	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources())}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)

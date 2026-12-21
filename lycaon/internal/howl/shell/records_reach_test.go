@@ -660,3 +660,77 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
+	var reviewReads, processReads int
+	readers := &recordrelations.Readers{
+		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, error) {
+			reviewReads++
+			return []recordrelations.ReviewRunsRow{{RunID: "r1", Status: "running"}}, nil
+		},
+		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, error) {
+			processReads++
+			return []recordrelations.ProcessesRow{{ProcessID: "p1", Command: "sleep 1"}}, nil
+		},
+	}
+	// 1. Mixed-kind query denied: exactly ONE card covering [review, sandbox] and ZERO backing reads.
+	var deniedCalls [][]recordrelations.Kind
+	deniedReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			deniedCalls = append(deniedCalls, slices.Clone(kinds))
+			return errors.New("denied")
+		},
+	}
+	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", readers, deniedReach),
+	}}
+	_, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT r.run_id, p.process_id FROM review_runs r JOIN processes p;"},
+		Broker: broker,
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.RecordsNotAvailable {
+		t.Fatalf("denied mixed query err = %v (kind %q), want RecordsNotAvailable", err, shell.Kind(err))
+	}
+	if len(deniedCalls) != 1 || !slices.Equal(deniedCalls[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) {
+		t.Fatalf("denied mixed ask calls = %v, want single [review sandbox]", deniedCalls)
+	}
+	if reviewReads != 0 || processReads != 0 {
+		t.Fatalf("readers ran before approval: review=%d process=%d", reviewReads, processReads)
+	}
+
+	// 2. Mixed-kind query approved: exactly ONE card covering [review, sandbox], both readers run once.
+	var approvedCalls [][]recordrelations.Kind
+	approvedReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			approvedCalls = append(approvedCalls, slices.Clone(kinds))
+			return nil
+		},
+	}
+	broker2 := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", readers, approvedReach),
+	}}
+	var out bytes.Buffer
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT r.run_id, p.process_id FROM review_runs r JOIN processes p;"},
+		Stdout: &out,
+		Broker: broker2,
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1|p1" {
+		t.Fatalf("approved mixed query: status=%d err=%v out=%q", res.Status, err, out.String())
+	}
+	if len(approvedCalls) != 1 || !slices.Equal(approvedCalls[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) {
+		t.Fatalf("approved mixed ask calls = %v, want single [review sandbox]", approvedCalls)
+	}
+}

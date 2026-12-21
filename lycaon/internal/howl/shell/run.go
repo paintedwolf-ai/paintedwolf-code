@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Run executes one broker-bound invocation. Status 3 preserves incomplete
@@ -139,6 +140,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if p.Intent != "" && deps.incomplete() {
 			return errors.New("incomplete edit selection")
 		}
+		if err := s.checkRecordsAsk(ctx, p); err != nil {
+			return err
+		}
 		if err := s.execute(ctx, p, deps); err != nil {
 			if cause := s.records.Failure(); cause != nil {
 				return errors.Join(cause, err)
@@ -177,6 +181,46 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(toks, err)
 	}
 	return err
+}
+
+// checkRecordsAsk enforces ask approval rules once per statement across every
+// record relation the planned statement reads, before any backing reader runs.
+func (s *session) checkRecordsAsk(ctx context.Context, p *admit.Plan) error {
+	if s == nil || s.records == nil || p == nil || len(p.Reads) == 0 {
+		return nil
+	}
+	type askGroup struct {
+		reach *recordrelations.Reach
+		kinds []recordrelations.Kind
+		rels  []recordrelations.Name
+	}
+	var order []*recordrelations.Reach
+	groups := map[*recordrelations.Reach]*askGroup{}
+	for obj := range p.Reads {
+		reach := s.records.Reach(strings.ToLower(obj.Alias))
+		if reach == nil {
+			continue
+		}
+		meta, ok := recordrelations.Lookup(obj.Name)
+		if !ok || !reach.NeedsApproval(meta.Kind) {
+			continue
+		}
+		g := groups[reach]
+		if g == nil {
+			g = &askGroup{reach: reach}
+			groups[reach] = g
+			order = append(order, reach)
+		}
+		g.kinds = append(g.kinds, meta.Kind)
+		g.rels = append(g.rels, meta.Name)
+	}
+	for _, reach := range order {
+		g := groups[reach]
+		if err := reach.CheckAskScope(ctx, g.kinds, g.rels); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
