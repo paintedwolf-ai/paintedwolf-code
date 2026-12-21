@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -85,5 +86,54 @@ func TestTerminalClosePayloadReportsUnconfirmedStopAndConfirmedExit(t *testing.T
 	}
 	if gotConfirmed["exit_code"] != float64(0) || gotConfirmed["closed"] != true {
 		t.Fatalf("confirmed terminal_close JSON = %v, want exit_code=0 closed=true", gotConfirmed)
+	}
+}
+
+func TestTerminalClosePreservesRunningInRefusalAttribution(t *testing.T) {
+	boundary := confine.Boundary{Applied: true}
+	denied := []confine.EgressHost{{Host: "blocked.example", Port: 443, Allowed: false}}
+
+	// Incomplete shutdown: terminal remains running with unknown liveness.
+	runningOut := &tools.ToolInvocationOut{}
+	runningCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Effects:  tools.InvocationEffects{Out: runningOut},
+	}
+	unconfirmed := terminalClosePayload(runningCtx, "term-1", bgprocess.PTYCloseResult{
+		Running:  true,
+		Liveness: api.JobLivenessUnknown,
+		Boundary: boundary,
+		Network:  denied,
+	})
+	if unconfirmed.Report.BoundaryRefusal != string(confine.AttributionSubject) {
+		t.Fatalf("unconfirmed BoundaryRefusal = %q, want %q", unconfirmed.Report.BoundaryRefusal, confine.AttributionSubject)
+	}
+	if !runningOut.Facts.Confine.Running {
+		t.Fatal("unconfirmed close dropped Running=true from stamped confinement observation")
+	}
+	if runningOut.Facts.Confine.Destination != "blocked.example:443" {
+		t.Fatalf("unconfirmed Destination = %q, want %q", runningOut.Facts.Confine.Destination, "blocked.example:443")
+	}
+
+	// Confirmed exit: terminal is no longer running.
+	code := 0
+	stoppedOut := &tools.ToolInvocationOut{}
+	stoppedCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Effects:  tools.InvocationEffects{Out: stoppedOut},
+	}
+	confirmed := terminalClosePayload(stoppedCtx, "term-2", bgprocess.PTYCloseResult{
+		ExitCode: &code,
+		Boundary: boundary,
+		Network:  denied,
+	})
+	if confirmed.Report.BoundaryRefusal != string(confine.AttributionSubject) {
+		t.Fatalf("confirmed BoundaryRefusal = %q, want %q", confirmed.Report.BoundaryRefusal, confine.AttributionSubject)
+	}
+	if stoppedOut.Facts.Confine.Running {
+		t.Fatal("confirmed close unexpectedly marked stamped confinement observation Running=true")
+	}
+	if stoppedOut.Facts.Confine.Destination != "blocked.example:443" {
+		t.Fatalf("confirmed Destination = %q, want %q", stoppedOut.Facts.Confine.Destination, "blocked.example:443")
 	}
 }
