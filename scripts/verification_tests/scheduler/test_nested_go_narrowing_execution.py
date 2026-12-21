@@ -200,11 +200,14 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
             path.chmod(0o755)
         (repo / "scripts" / "document-core-env.sh").write_text("#!/usr/bin/env bash\n")
 
-        tools = self.root / "fake-tools"
-        tools.mkdir()
+        tools = self.root / "fake-goroot" / "bin"
+        tools.mkdir(parents=True)
         go_calls = self.root / "go-calls.jsonl"
         (tools / "go").write_text(f'''#!/usr/bin/env python3
 import json, os, sys
+if len(sys.argv) >= 2 and sys.argv[1] == "env":
+    print({str(tools.parent)!r})
+    sys.exit(0)
 with open({str(go_calls)!r}, "a") as f:
     f.write(json.dumps({{
         "argv": sys.argv[1:],
