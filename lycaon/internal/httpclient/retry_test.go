@@ -189,13 +189,14 @@ func TestDoRetryRetryAfterHonoredOrStopsImmediately(t *testing.T) {
 	})
 
 	t.Run("stops immediately when Retry-After exceeds remaining deadline", func(t *testing.T) {
-		ctx, cancel := context.WithDeadline(t.Context(), now.Add(5*time.Second))
+		clockNow := time.Now().Add(time.Hour)
+		ctx, cancel := context.WithDeadline(t.Context(), clockNow.Add(5*time.Second))
 		defer cancel()
 		var slept bool
 		policy := RetryPolicy{
 			MaxAttempts:   4,
 			MaxRetryAfter: 30 * time.Second,
-			Now:           func() time.Time { return now },
+			Now:           func() time.Time { return clockNow },
 			Sleep: func(context.Context, time.Duration) error {
 				slept = true
 				return nil
