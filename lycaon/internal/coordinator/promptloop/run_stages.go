@@ -94,6 +94,7 @@ type turnBatchState struct {
 	turnToolPlan           toolsurface.Plan
 	turnPrograms           *toolreach.ProgramTable
 	deliveryCoverage       map[string]string
+	uncreditedRecordReason string
 }
 
 type turnCloseoutState struct {

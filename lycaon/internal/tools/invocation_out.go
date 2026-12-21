@@ -78,6 +78,9 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
 	}
+	for _, read := range child.UncreditedRecordReads {
+		o.addUncreditedRecordRead(read)
+	}
 	if child.Listener != nil {
 		o.Listener = child.Listener
 	}
@@ -120,6 +123,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
+	taken.UncreditedRecordReads, o.UncreditedRecordReads = o.UncreditedRecordReads, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	if o.planItemCompleted.Swap(false) {
@@ -171,6 +175,24 @@ func (o *ToolInvocationOut) addSourceDelivery(tag SourceDeliveryTag) {
 		}
 	}
 	o.SourceDeliveries = append(o.SourceDeliveries, tag)
+}
+
+// AddUncreditedRecordRead records one uncredited evidence-relation read reason,
+// deduplicating by (Relation, Reason).
+func (o *ToolInvocationOut) AddUncreditedRecordRead(read UncreditedRecordRead) {
+	o.WithLock(func(o *ToolInvocationOut) { o.addUncreditedRecordRead(read) })
+}
+
+func (o *ToolInvocationOut) addUncreditedRecordRead(read UncreditedRecordRead) {
+	if read.Relation == "" || read.Reason == "" || len(o.UncreditedRecordReads) >= MaxSourceDeliveryTags {
+		return
+	}
+	for _, seen := range o.UncreditedRecordReads {
+		if seen == read {
+			return
+		}
+	}
+	o.UncreditedRecordReads = append(o.UncreditedRecordReads, read)
 }
 
 func (o *ToolInvocationOut) recordSourceLocation(target api.NavigationTarget) {

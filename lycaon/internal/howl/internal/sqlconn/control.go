@@ -27,6 +27,7 @@ var ErrBudget = errors.New("SQLite instruction budget exhausted")
 // Control is used only while inside Conn.Raw. It requires the staged driver.
 type Control interface {
 	SetStatementProgress(func() bool)
+	SetStatementColumns(func([]sqlite.ColumnInfo))
 	SetRawRowLimit(int)
 	Autocommit() bool
 	StatementEffects() (int64, int64)

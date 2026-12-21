@@ -3,14 +3,14 @@ id: INVEST_HANDLE_NOT_OBSERVED
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.surface, paintedwolf.unobserved_cited_handles]
+requires_facts: [paintedwolf.citation_uncredited_reason, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.surface, paintedwolf.unobserved_cited_handles]
 when: paintedwolf.surface == "implement_investigate" && size(paintedwolf.unobserved_cited_handles) > 0
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate
 message: 'Investigate cited evidence not observed in the report evidence'
 what: Investigate cited {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat.
-cause: An evidence handle or path did not match the evidence ledger for this chat
+cause: 'An evidence handle or path did not match the evidence ledger for this chat.{% if paintedwolf.citation_uncredited_reason == "transformed" %} A query read the record, but transformed its content before delivery, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "aggregated" %} A query read the record through an aggregate, distinct, window, or compound query, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "cut" %} A query read the record, but its mapped bytes were cut or screened before reaching the model, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "not_identified" %} A query read the record, but did not project its unmodified identity columns from one non-nullable reference, so it earned no evidence credit.{% endif %}'
 why: '{{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 fix: 'Repair only the rejected citations. Cite an exact printed handle such as `[command#4]`, or an observed path and printed line such as `[internal/a.go:42]`. Write web sources as Markdown links. Drop a citation with no matching receipt.'
 instead: 'Use existing coordinator or worker observations that support the retained answer. Resuming work requires a fresh report.'
@@ -24,3 +24,27 @@ x-paintedwolf-scenarios:
       offender_count: 1
       offenders_omitted: 0
       offenders_sample: src/missing.go:1
+  - id: uncredited_transformed
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: transformed
+  - id: uncredited_aggregated
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: aggregated
+  - id: uncredited_cut
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: cut
+  - id: uncredited_not_identified
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: not_identified

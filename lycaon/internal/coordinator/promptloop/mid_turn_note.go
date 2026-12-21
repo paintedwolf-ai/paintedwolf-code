@@ -62,6 +62,12 @@ func (l *toolBatch) publishMidTurnText(
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
+		if audit.Code == guidance.MidTurnNoteHandleUngroundCode && st != nil && st.uncreditedRecordReason != "" {
+			if audit.HintData == nil {
+				audit.HintData = map[string]any{}
+			}
+			audit.HintData["citation_uncredited_reason"] = st.uncreditedRecordReason
+		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
 	return history, nil

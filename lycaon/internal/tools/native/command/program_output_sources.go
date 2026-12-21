@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -116,6 +117,7 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 	if responseID == "" {
 		responseID = programID
 	}
+	creditedRecords := map[string]bool{}
 	for _, rng := range ranges {
 		winStart, winEnd := rng[0], rng[1]
 		if winEnd <= winStart || winEnd-winStart > int64(len(screenedBytes)) {
@@ -134,7 +136,9 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 					break
 				}
 				delivered := screenedBytes[streamStart-winStart : streamEnd-winStart]
-				tools.RememberCommandSourceDelivery(ctx, run.tc, run.memory, m, delivered)
+				if !strings.HasPrefix(m.Source.SourceID, "record:") {
+					tools.RememberCommandSourceDelivery(ctx, run.tc, run.memory, m, delivered)
+				}
 				local := m
 				local.OutputStartByte, local.OutputEndByte = streamStart, streamEnd
 				lines = append(lines, evidence.DeliveredLine{Mapping: local, Bytes: delivered})
@@ -142,10 +146,70 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 			if len(lines) == 0 || observer == nil || r.Recorder == nil {
 				continue
 			}
+			if strings.HasPrefix(lines[0].Mapping.Source.SourceID, "record:") {
+				r.commitRecordDelivery(ctx, run, observer, programID, ref, responseID, lines, creditedRecords)
+				continue
+			}
 			r.commitSourceDelivery(ctx, run, observer, programID, ref, responseID, lines)
 		}
 		_ = proj.Close()
 	}
+	for _, m := range mappings {
+		if rel, _, ok := evidence.ParseRecordSourcePin(m.Source.SourceID); ok && !creditedRecords[m.Source.SourceID] {
+			run.tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: rel, Reason: "cut"})
+		}
+	}
+}
+
+func (r *ProgramRuntime) commitRecordDelivery(ctx context.Context, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine, credited map[string]bool) {
+	first := lines[0].Mapping
+	relName, identity, ok := evidence.ParseRecordSourcePin(first.Source.SourceID)
+	if !ok {
+		return
+	}
+	rel, ok := recordrelations.Lookup(relName)
+	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == recordrelations.EvidenceNone {
+		return
+	}
+	if credited[first.Source.SourceID] {
+		return
+	}
+	if len(lines) != 1 || first.PrintedLine != 0 {
+		run.tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: relName, Reason: "cut"})
+		return
+	}
+	local := first
+	local.OutputStartByte, local.OutputEndByte = 0, int64(len(lines[0].Bytes))
+	deliveryID := fmt.Sprintf("%s:%d:%d", ref, first.OutputStartByte, first.OutputEndByte)
+	obs, err := evidence.ConfirmDeliveredRecord(relName, identity, string(rel.Evidence.Kind), first.Source, lines[0].Bytes, local, responseID, deliveryID)
+	if err != nil {
+		run.tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: relName, Reason: "cut"})
+		return
+	}
+	delivery := invocation.ProgramSourceDelivery{
+		SessionID:       run.tc.Identity.SessionID,
+		ProgramID:       programID,
+		OutputReference: ref,
+		Observation:     obs,
+		OutputStartByte: first.OutputStartByte,
+		OutputEndByte:   first.OutputEndByte,
+	}
+	settlement, commitErr := r.Recorder.CommitProgramSourceDelivery(ctx, delivery, observer, r.sessionResources(run.tc.Identity.SessionID))
+	if commitErr == nil {
+		credited[first.Source.SourceID] = true
+		tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
+	}
+}
+
+func tagRecordDelivery(run *programRun, reference, relation, identity string) {
+	handle := strings.TrimSpace(reference)
+	if handle == "" {
+		return
+	}
+	run.tc.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{
+		Handle:   handle,
+		Coverage: relation + "/" + identity,
+	})
 }
 
 // groupNumberedDeliveries joins consecutive numbered lines of one source. Every other

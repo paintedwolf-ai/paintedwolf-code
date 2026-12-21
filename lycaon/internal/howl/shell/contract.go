@@ -73,9 +73,17 @@ type Result struct {
 	// UnresolvedCalls counts call sites that incomplete reads of calls
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.
-	UnresolvedCalls int64
-	Commits         []Commit
-	Evidence        []Source
+	UnresolvedCalls       int64
+	Commits               []Commit
+	Evidence              []Source
+	UncreditedRecordReads []UncreditedRecordRead
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and the typed reason why.
+type UncreditedRecordRead struct {
+	Relation string
+	Reason   string
 }
 
 // Partial describes delivery completeness independently of exit status. A

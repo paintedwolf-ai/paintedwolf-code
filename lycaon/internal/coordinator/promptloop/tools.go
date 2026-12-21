@@ -57,6 +57,7 @@ type toolCaptures struct {
 	pythonReceiptID          string
 	commandStarted           bool
 	sourceDeliveries         []tools.SourceDeliveryTag
+	uncreditedRecordReads    []tools.UncreditedRecordRead
 	sourceRun                *tools.SourceRunCapture
 	listener                 *api.LoopbackListenerFact
 	cardFacts                []api.ActionFact
@@ -456,7 +457,8 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		externalAccess: out.ExternalAccess,
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
-		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
+		sourceDeliveries:      append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
+		uncreditedRecordReads: append([]tools.UncreditedRecordRead(nil), out.UncreditedRecordReads...),
 		sourceRun:        out.SourceRun, dispatch: out.Dispatch, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),

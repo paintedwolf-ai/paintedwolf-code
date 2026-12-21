@@ -3,14 +3,14 @@ id: SUBMIT_VERDICT_CITATION_UNGROUNDED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.review_expected_call, paintedwolf.review_observed_handles, paintedwolf.review_ungrounded_sample]
+requires_facts: [paintedwolf.can_recall, paintedwolf.citation_uncredited_reason, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.review_expected_call, paintedwolf.review_observed_handles, paintedwolf.review_ungrounded_sample]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_CITATION_UNGROUNDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
 message: One or more verdict citations were not observed in the session evidence ledger.
 what: "Some submitted citations do not resolve to the active review evidence union."
-cause: "Unresolved sample: {{ paintedwolf.review_ungrounded_sample }}."
+cause: 'Unresolved sample: {{ paintedwolf.review_ungrounded_sample }}.{% if paintedwolf.citation_uncredited_reason == "transformed" %} A query read the record, but transformed its content before delivery, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "aggregated" %} A query read the record through an aggregate, distinct, window, or compound query, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "cut" %} A query read the record, but its mapped bytes were cut or screened before reaching the model, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "not_identified" %} A query read the record, but did not project its unmodified identity columns from one non-nullable reference, so it earned no evidence credit.{% endif %}'
 why: "A terminal verdict must resolve to observed coordinator and reviewer evidence for this review."
 fix: 'Correct the unresolved references using existing reviewer envelopes and the observed sample {{ paintedwolf.review_observed_handles }}. Preserve valid citations. {{ paintedwolf.next_steps }} Current call shape: {{ paintedwolf.review_expected_call }}.'
 instead: "Report an evidence gap if no observed citation supports the claim; never invent a handle or rerun a completed review just to change a citation."
@@ -23,3 +23,11 @@ x-paintedwolf-scenarios:
       can_recall: false
   - id: bad_handle
     vars: {ungrounded_count: 1, review_ungrounded_sample: ['reviewer:read#99']}
+  - id: uncredited_transformed
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['recall#1'], citation_uncredited_reason: transformed}
+  - id: uncredited_aggregated
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['recall#1'], citation_uncredited_reason: aggregated}
+  - id: uncredited_cut
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['recall#1'], citation_uncredited_reason: cut}
+  - id: uncredited_not_identified
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['recall#1'], citation_uncredited_reason: not_identified}

@@ -3,14 +3,14 @@ id: SYNTH_CITATION_UNVERIFIABLE
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.can_recall, paintedwolf.citation_unverifiable, paintedwolf.next_steps, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.path, paintedwolf.surface]
+requires_facts: [paintedwolf.can_recall, paintedwolf.citation_uncredited_reason, paintedwolf.citation_unverifiable, paintedwolf.next_steps, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.path, paintedwolf.surface]
 when: paintedwolf.surface != "implement_investigate" && paintedwolf.citation_unverifiable
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
 message: 'Synthesis citation location or excerpt did not match recorded evidence'
 what: 'Synthesis supplied {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence.'
-cause: 'The citation does not resolve to the claimed recorded passage.'
+cause: 'The citation does not resolve to the claimed recorded passage.{% if paintedwolf.citation_uncredited_reason == "transformed" %} A query read the record, but transformed its content before delivery, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "aggregated" %} A query read the record through an aggregate, distinct, window, or compound query, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "cut" %} A query read the record, but its mapped bytes were cut or screened before reaching the model, so it earned no evidence credit.{% elif paintedwolf.citation_uncredited_reason == "not_identified" %} A query read the record, but did not project its unmodified identity columns from one non-nullable reference, so it earned no evidence credit.{% endif %}'
 why: '{{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 fix: 'Repair only the rejected citations, using the exact observed path and printed line, such as `[internal/a.go:42]`, or the bare path or handle. {{ paintedwolf.next_steps }} Keep the retained answer and drop any citation that cannot be supported.'
 instead: 'Use existing coordinator or worker observations. Resuming work requires a fresh report.'
@@ -37,3 +37,27 @@ x-paintedwolf-scenarios:
       offender_count: 1
       offenders_omitted: 0
       offenders_sample: src/a.go:10 ("paraphrased claim")
+  - id: uncredited_transformed
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: transformed
+  - id: uncredited_aggregated
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: aggregated
+  - id: uncredited_cut
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: cut
+  - id: uncredited_not_identified
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: recall#1
+      citation_uncredited_reason: not_identified
