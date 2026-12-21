@@ -666,19 +666,23 @@ type recordsTestCheckpointMgr struct {
 func (m *recordsTestCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.cards.Add(1)
 	if req.ApprovalPlan != nil {
-		m.lastSub = req.ApprovalPlan.Action.Resources.ApprovalSubject
+		var labels []string
+		for _, target := range req.ApprovalPlan.Subject.Targets {
+			labels = append(labels, target.Label)
+		}
+		m.lastSub = strings.Join(labels, ",")
 	}
 	if m.approve.Load() {
 		return &hitl.CheckpointResponse{
 			CheckpointID: "cp-records-1",
 			Status:       hitl.DecisionStatusApproved,
-			ToolResult:   &hitl.DecisionResult{Action: "approve", OptionID: "approve_records_once"},
+			Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_records_once"},
 		}, nil
 	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: "cp-records-1",
 		Status:       hitl.DecisionStatusRejected,
-		ToolResult:   &hitl.DecisionResult{Action: "reject"},
+		Result:       &hitl.DecisionResult{Approved: false},
 	}, nil
 }
 
