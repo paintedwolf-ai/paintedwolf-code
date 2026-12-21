@@ -187,7 +187,7 @@ var ErrLaunchAcknowledgment = errors.New("native exec acknowledgment")
 
 // OnLaunchReleaseForTest, when non-nil, runs between releasing the native helper
 // and waiting for exec acknowledgment. Production code leaves it unset.
-var OnLaunchReleaseForTest atomic.Pointer[func(launchCtx, handoffCtx context.Context, cmd *exec.Cmd)]
+var OnLaunchReleaseForTest atomic.Pointer[func(handoffCtx context.Context, cmd *exec.Cmd)]
 
 // ConfirmProcessLaunchWithDelivery prepares a delivery immediately before releasing
 // the native helper and acknowledges it only after the target exec succeeds.
@@ -238,7 +238,7 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 	}
 	_ = state.releaseWrite.Close()
 	if hook := OnLaunchReleaseForTest.Load(); hook != nil {
-		(*hook)(state.ctx, ctx, cmd)
+		(*hook)(ctx, cmd)
 	}
 	record, err := readLaunchRecord(ctx, state.readyRead, 16)
 	if err != nil {

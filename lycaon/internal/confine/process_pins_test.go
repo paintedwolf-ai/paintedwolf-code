@@ -280,8 +280,8 @@ func TestConfirmProcessLaunchReleaseHookAndCanceledRead(t *testing.T) {
 	testutil.FailErr(t, "signal helper readiness", err)
 
 	var hookRan bool
-	hook := func(gotLaunchCtx, handoffCtx context.Context, target *exec.Cmd) {
-		if target != cmd || gotLaunchCtx != launchCtx {
+	hook := func(handoffCtx context.Context, target *exec.Cmd) {
+		if target != cmd {
 			return
 		}
 		hookRan = true

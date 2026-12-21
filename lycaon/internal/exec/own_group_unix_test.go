@@ -200,8 +200,8 @@ func TestRunInOwnGroupStartupOverlapCancellationKillsShellIgnoringTermAndDescend
 	var hookCalled atomic.Bool
 	var hookErr atomic.Pointer[error]
 	var shellPID, helperPID atomic.Int64
-	hook := func(launchCtx, handoffCtx context.Context, target *exec.Cmd) {
-		if target != cmd || launchCtx != ctx {
+	hook := func(handoffCtx context.Context, target *exec.Cmd) {
+		if target != cmd {
 			return
 		}
 		hookCalled.Store(true)
