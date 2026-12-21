@@ -82,9 +82,7 @@ func updateWatchCursorsIfGeneration(
 	}
 	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
 	for key, val := range updates {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE watch_registrations SET cursors_json = json_set(cursors_json, ?, ?), updated_at = ? WHERE watch_id = ? AND state IN ('live', 'enabled')`,
-			"$."+key, val, nowStr, watchID); err != nil {
+		if _, err := tx.ExecContext(ctx, updateWatchCursorSQL, "$."+key, val, nowStr, watchID); err != nil {
 			return err
 		}
 	}

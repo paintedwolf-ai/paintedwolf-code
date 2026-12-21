@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"strings"
 	"time"
@@ -26,6 +27,21 @@ func (r *SQLRecorder) VerificationBindings() *VerificationBindingStore {
 	}
 	return &VerificationBindingStore{database: r.database}
 }
+
+// ObjectiveToolName names the tools that may bind an admitted program to a
+// declared progress verification objective.
+type ObjectiveToolName string
+
+const (
+	ObjectiveToolCommand ObjectiveToolName = "command"
+	ObjectiveToolVerify  ObjectiveToolName = "verify"
+)
+
+//go:embed pending_program_objectives.sql
+var pendingProgramObjectivesSQL string
+
+//go:embed unsettled_terminal_objectives.sql
+var unsettledTerminalObjectivesSQL string
 
 // ProgramObjectiveBinding persists the host-validated binding between an
 // admitted command/verify program and a declared progress verification objective.
@@ -158,18 +174,7 @@ func (s *VerificationBindingStore) ListPendingProgramObjectives(ctx context.Cont
 	if s == nil || s.database == nil || strings.TrimSpace(rootSessionID) == "" {
 		return nil, nil
 	}
-	rows, err := s.database.QueryContext(ctx, `
-		SELECT o.program_id, o.session_id, o.root_session_id, o.turn_id, o.objective_id,
-		       o.tool_call_id, o.tool_name, o.run_disposition,
-		       o.artifact_kind, o.artifact_identity, o.artifact_version,
-		       o.predicate_kind, o.predicate_checker, o.predicate_selector, o.predicate_expected,
-		       o.display_name, o.declared_at, o.admitted_at
-		FROM invocation_program_objectives o
-		JOIN invocation_programs p ON p.id = o.program_id
-		WHERE (o.root_session_id = ? OR o.session_id = ?)
-		  AND p.state IN ('running', 'waiting')
-		  AND NOT EXISTS (SELECT 1 FROM verification_settlements s WHERE s.program_id = o.program_id)
-		ORDER BY o.admitted_at ASC, o.program_id ASC`,
+	rows, err := s.database.QueryContext(ctx, pendingProgramObjectivesSQL,
 		rootSessionID, rootSessionID,
 	)
 	if err != nil {
@@ -379,24 +384,7 @@ func (s *VerificationBindingStore) ListUnsettledTerminalObjectives(ctx context.C
 	if s == nil || s.database == nil || strings.TrimSpace(rootSessionID) == "" {
 		return nil, nil
 	}
-	rows, err := s.database.QueryContext(ctx, `
-		SELECT o.program_id, o.session_id, o.root_session_id, o.turn_id, o.objective_id,
-		       o.tool_call_id, o.tool_name, o.run_disposition,
-		       o.artifact_kind, o.artifact_identity, o.artifact_version,
-		       o.predicate_kind, o.predicate_checker, o.predicate_selector, o.predicate_expected,
-		       o.display_name, o.declared_at, o.admitted_at,
-		       p.state, p.status_code, p.stop_code, p.detail_ref, COALESCE(p.settled_at, ''),
-		       (SELECT COUNT(*) FROM invocation_program_executions e
-		         WHERE e.program_id = o.program_id AND `+executedChildWhere+`),
-		       COALESCE((SELECT e.id FROM invocation_program_executions e
-		         WHERE e.program_id = o.program_id AND `+executedChildWhere+`
-		         ORDER BY e.ordinal DESC LIMIT 1), '')
-		FROM invocation_program_objectives o
-		JOIN invocation_programs p ON p.id = o.program_id
-		WHERE (o.root_session_id = ? OR o.session_id = ?)
-		  AND p.state NOT IN ('running', 'waiting')
-		  AND NOT EXISTS (SELECT 1 FROM verification_settlements s WHERE s.program_id = o.program_id)
-		ORDER BY COALESCE(p.settled_at, o.admitted_at) ASC, o.program_id ASC`,
+	rows, err := s.database.QueryContext(ctx, unsettledTerminalObjectivesSQL,
 		rootSessionID, rootSessionID,
 	)
 	if err != nil {
