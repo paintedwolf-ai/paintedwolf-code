@@ -6348,6 +6348,8 @@ export interface components {
             workspace_label?: string;
             /** @description Worker messages not yet delivered to a coordinator turn. */
             unread_message_count?: number;
+            /** @description Open worker reply requests waiting for a coordinator answer. */
+            replies_waiting?: number;
             /**
              * Format: date-time
              * @description Most recent activity timestamp for recency ordering.
@@ -11169,6 +11171,10 @@ export interface components {
             artifact_ref?: string;
             needs_reply?: boolean;
             reply_to_seq?: number;
+            /** @description Earlier message numbers this message answers. */
+            reply_to?: number[];
+            /** @description Reply request state when needs_reply is true. */
+            reply_state?: components["schemas"]["WorkerReplyState"];
             delivered: boolean;
             instruction_status?: components["schemas"]["WorkerInstructionStatus"];
             /** Format: date-time */
@@ -16981,6 +16987,11 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
+        /**
+         * @description Lifecycle state of a message's reply request.
+         * @enum {string}
+         */
+        WorkerReplyState: "waiting" | "answered" | "ended";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -34971,6 +34982,7 @@ export type WorkflowTopologyLeg = components["schemas"]["WorkflowTopologyLeg"];
 export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
+export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];

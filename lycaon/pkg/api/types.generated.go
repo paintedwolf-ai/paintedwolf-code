@@ -1515,6 +1515,8 @@ type BoardWorker struct {
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
 	// Worker messages not yet delivered to a coordinator turn.
 	UnreadMessageCount int `json:"unread_message_count,omitempty"`
+	// Open worker reply requests waiting for a coordinator answer.
+	RepliesWaiting int `json:"replies_waiting,omitempty"`
 	// Most recent activity timestamp for recency ordering.
 	UpdatedAt      string   `json:"updated_at,omitempty"`
 	ReadPaths      []string `json:"read_paths,omitempty"`
@@ -13019,13 +13021,17 @@ type WorkerFindingDisposition struct {
 
 // WorkerHistoryMessage
 type WorkerHistoryMessage struct {
-	Seq               int                     `json:"seq"`
-	SenderRole        WorkerMessageSenderRole `json:"sender_role"`
-	RoundOrdinal      int                     `json:"round_ordinal,omitempty"`
-	Body              string                  `json:"body"`
-	ArtifactRef       string                  `json:"artifact_ref,omitempty"`
-	NeedsReply        bool                    `json:"needs_reply,omitempty"`
-	ReplyToSeq        int                     `json:"reply_to_seq,omitempty"`
+	Seq          int                     `json:"seq"`
+	SenderRole   WorkerMessageSenderRole `json:"sender_role"`
+	RoundOrdinal int                     `json:"round_ordinal,omitempty"`
+	Body         string                  `json:"body"`
+	ArtifactRef  string                  `json:"artifact_ref,omitempty"`
+	NeedsReply   bool                    `json:"needs_reply,omitempty"`
+	ReplyToSeq   int                     `json:"reply_to_seq,omitempty"`
+	// Earlier message numbers this message answers.
+	ReplyTo []int `json:"reply_to,omitempty"`
+	// Reply request state when needs_reply is true.
+	ReplyState        WorkerReplyState        `json:"reply_state,omitempty"`
 	Delivered         bool                    `json:"delivered"`
 	InstructionStatus WorkerInstructionStatus `json:"instruction_status,omitempty"`
 	CreatedAt         string                  `json:"created_at"`

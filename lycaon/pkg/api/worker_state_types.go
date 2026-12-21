@@ -61,3 +61,12 @@ const (
 	WorkerInstructionStatusQueued     WorkerInstructionStatus = "queued"
 	WorkerInstructionStatusNotApplied WorkerInstructionStatus = "not_applied"
 )
+
+// WorkerReplyState describes the lifecycle state of a message's reply request.
+type WorkerReplyState string
+
+const (
+	WorkerReplyStateWaiting  WorkerReplyState = "waiting"
+	WorkerReplyStateAnswered WorkerReplyState = "answered"
+	WorkerReplyStateEnded    WorkerReplyState = "ended"
+)
