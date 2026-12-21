@@ -139,6 +139,7 @@ func classifySelectCore(toks []string, tables map[string]TableRef, parentNullabl
 				arity, closeIdx := countCallArguments(toks, i+1)
 				hasOver := callHasOverClause(toks, closeIdx)
 				switch hardening.ClassifyApprovedFunction(name, arity, hasOver) {
+				case hardening.FunctionScalar:
 				case hardening.FunctionAggregate, hardening.FunctionWindow:
 					plain = false
 					aggregated = true
