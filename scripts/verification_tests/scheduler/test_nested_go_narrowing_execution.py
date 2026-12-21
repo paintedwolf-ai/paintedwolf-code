@@ -181,8 +181,8 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
         for path in SCRIPT_DIR.glob("verification_*.py"):
             shutil.copy2(path, repo / "scripts" / path.name)
         for script_name in (
-            "go-test-digest.sh", "artifact-paths.sh", "checkout-cache-dir.sh", "sha256.sh",
-            "digest-run-lock.sh", "test-run-isolation.sh", "document-core-env.sh",
+            "go-test-digest.sh", "go-test-exec.py", "artifact-paths.sh", "checkout-cache-dir.sh", "sha256.sh",
+            "digest-run-lock.sh", "test-run-isolation.sh", "test-run-lease.py", "document-core-env.sh",
             "process-group-watchdog.py", "test-run-manifest.py", "test-digest.py",
             "test-execution.py", "artifact_paths.py",
         ):
