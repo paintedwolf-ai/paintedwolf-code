@@ -60,11 +60,20 @@ def supplemental(lane):
     return GATE not in lane["profiles"] and bool({"integration", "release"} & set(lane["profiles"]))
 
 
+def benchmarks_in_discovery(lane, profile):
+    """Packages compiled by broad discovery instead of a focused benchmark run."""
+    if profile == "nightly" and profile in lane["profiles"] and "perf:bench" in lane["targets"]:
+        return lane.get("arguments", [])
+    return []
+
+
 def profile_invocations(lane, profile):
     """The task invocations a lane runs in a profile, each a target and its own arguments."""
     if profile in BASED_PROFILES:
         return [[target] for target in lane["targets"]]
-    return [invocation for target in lane["targets"] for invocation in CHANGE_GATES.get(target, [[target]])]
+    return [invocation for target in lane["targets"]
+            if not (target == "perf:bench" and benchmarks_in_discovery(lane, profile))
+            for invocation in CHANGE_GATES.get(target, [[target]])]
 
 
 def profile_targets(lane, profile):
