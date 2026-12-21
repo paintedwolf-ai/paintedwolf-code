@@ -5,8 +5,6 @@
 # Usage:
 #   scripts/lib/download.sh [options] --url URL --output FILE
 #   scripts/lib/download.sh [options] URL FILE
-#
-# Or source this file and call `download_file [options] --url URL --output FILE`.
 # shellcheck shell=bash
 
 _dl_usage() {
@@ -498,11 +496,4 @@ _dl_main() {
   exit "${last_rc}"
 }
 
-# Run inside a subshell when sourced so signal and EXIT traps never clobber caller traps.
-download_file() {
-  ( _dl_main "$@" )
-}
-
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  _dl_main "$@"
-fi
+_dl_main "$@"
