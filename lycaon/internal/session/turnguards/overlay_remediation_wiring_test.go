@@ -150,34 +150,65 @@ func TestOverlayRemediationRealCatalogAndSessionWiring(t *testing.T) {
 		t.Fatalf("real wiring denied multi-target code_rewrite on gated overlay files: %v", err)
 	}
 
-	// Multi-target, ungated, outside, and symlink targets must deny.
+	// Multi-target, ungated, outside, leaf-symlink, and parent-symlink targets must deny,
+	// and symlinks must never redefine the allowlist to admit direct writes to their destinations.
 	symlinkDir := filepath.Join(primary, ".paintedwolf")
 	testutil.FailErr(t, "mkdir overlay dir", os.MkdirAll(symlinkDir, 0o755))
+	insideDir := filepath.Join(primary, "src")
+	testutil.FailErr(t, "mkdir inside dir", os.MkdirAll(insideDir, 0o755))
+	insideTarget := filepath.Join(insideDir, "unrelated.yaml")
+	testutil.FailErr(t, "write inside target", os.WriteFile(insideTarget, []byte("x: 1\n"), 0o644))
 	outsideTarget := filepath.Join(outside, "escaped.yaml")
 	testutil.FailErr(t, "write outside file", os.WriteFile(outsideTarget, []byte("x: 1\n"), 0o644))
 	symlinkPath := filepath.Join(symlinkDir, settingsoverlay.FormatFileName)
-	testutil.FailErr(t, "symlink format file", os.Symlink(outsideTarget, symlinkPath))
+	testutil.FailErr(t, "symlink format file inside", os.Symlink(insideTarget, symlinkPath))
+
+	parentSymlinkRoot := t.TempDir()
+	redirectedDir := filepath.Join(parentSymlinkRoot, "redirected")
+	testutil.FailErr(t, "mkdir redirected dir", os.MkdirAll(redirectedDir, 0o755))
+	redirectedTarget := filepath.Join(redirectedDir, settingsoverlay.FormatFileName)
+	testutil.FailErr(t, "write redirected target", os.WriteFile(redirectedTarget, []byte("overlay_format: 1\n"), 0o644))
+	testutil.FailErr(t, "symlink .paintedwolf parent dir", os.Symlink(redirectedDir, filepath.Join(parentSymlinkRoot, ".paintedwolf")))
+	parentSymlinkWS := overlayWiringWorkspace{
+		roots:         []projectroot.RootRef{{ID: "r-parent-link", Label: "parent-link", Path: parentSymlinkRoot, IsPrimary: true}},
+		settingsRoots: []string{parentSymlinkRoot},
+	}
+	parentSymlinkEng := newOverlayPolicyService(parentSymlinkWS, meta).Policy()
+	parentSymlinkSess := &api.Session{ID: "s-parent-link", WorkspacePath: parentSymlinkRoot, WorkspaceRootID: "r-parent-link"}
 
 	deniedCases := []struct {
 		name string
+		eng  interface {
+			EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error
+		}
+		sess *api.Session
 		tool string
 		args map[string]any
 	}{
-		{"jq_edit mixed dest", toolcontract.ToolJqEdit, map[string]any{"path": relIgnores, "dest": "src/main.go"}},
-		{"code_rewrite mixed targets", toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{relIgnores, "src/main.go"}}},
-		{"code_rewrite empty paths", toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{}}},
-		{"ungated overlay file", toolcontract.ToolEdit, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.BasenameLimits)}},
-		{"outside root overlay file", toolcontract.ToolWrite, map[string]any{"path": settingsoverlay.ProjectOverlayPath(outside, settingsoverlay.BasenameIgnores)}},
-		{"nested overlay file", toolcontract.ToolWrite, map[string]any{"path": "vendor/" + relIgnores}},
-		{"symlinked overlay file", toolcontract.ToolEdit, map[string]any{"path": relFormat}},
-		{"unregistered tool", "unregistered_mutator", map[string]any{"path": relIgnores}},
+		{"jq_edit mixed dest", eng, sess, toolcontract.ToolJqEdit, map[string]any{"path": relIgnores, "dest": "src/main.go"}},
+		{"code_rewrite mixed targets", eng, sess, toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{relIgnores, "src/main.go"}}},
+		{"code_rewrite empty paths", eng, sess, toolcontract.ToolCodeRewrite, map[string]any{"paths": []any{}}},
+		{"ungated overlay file", eng, sess, toolcontract.ToolEdit, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.BasenameLimits)}},
+		{"outside root overlay file", eng, sess, toolcontract.ToolWrite, map[string]any{"path": settingsoverlay.ProjectOverlayPath(outside, settingsoverlay.BasenameIgnores)}},
+		{"nested overlay file", eng, sess, toolcontract.ToolWrite, map[string]any{"path": "vendor/" + relIgnores}},
+		{"leaf symlink overlay file to workspace file", eng, sess, toolcontract.ToolEdit, map[string]any{"path": relFormat}},
+		{"direct write to leaf symlink destination", eng, sess, toolcontract.ToolEdit, map[string]any{"path": "src/unrelated.yaml"}},
+		{"parent symlink .paintedwolf dir", parentSymlinkEng, parentSymlinkSess, toolcontract.ToolEdit, map[string]any{"path": relFormat}},
+		{"direct write to parent symlink destination", parentSymlinkEng, parentSymlinkSess, toolcontract.ToolEdit, map[string]any{"path": "redirected/" + settingsoverlay.FormatFileName}},
+		{"unregistered tool", eng, sess, "unregistered_mutator", map[string]any{"path": relIgnores}},
 	}
 	for _, tc := range deniedCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := eng.EvaluateInvoke(t.Context(), sess, tc.tool, tc.args); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+			if err := tc.eng.EvaluateInvoke(t.Context(), tc.sess, tc.tool, tc.args); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
 				t.Fatalf("%s: got %v, want ErrFormatInvalid", tc.name, err)
 			}
 		})
+	}
+	// Replace leaf symlink with one escaping outside root and verify denial too.
+	testutil.FailErr(t, "remove inside leaf symlink", os.Remove(symlinkPath))
+	testutil.FailErr(t, "symlink format file outside", os.Symlink(outsideTarget, symlinkPath))
+	if err := eng.EvaluateInvoke(t.Context(), sess, toolcontract.ToolEdit, map[string]any{"path": relFormat}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+		t.Fatalf("leaf symlink escaping outside root: got %v, want ErrFormatInvalid", err)
 	}
 
 	// Property: bundled content-mutating tools without declared path_arguments

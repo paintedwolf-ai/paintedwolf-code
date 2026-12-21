@@ -125,6 +125,7 @@ export default tseslint.config(
       "den/no-http-error-status-branching": "error",
       "den/no-keyed-settings-draft": "error",
       "den/no-native-smooth-scroll": "error",
+      "den/no-navigator-platform-sniffing": "error",
       "den/no-show-accessor-prop-leak": "error",
       "den/no-redeclared-vocab-groups": "error",
       "den/no-vocab-literal-comparisons": "error",

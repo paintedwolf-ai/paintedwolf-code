@@ -290,16 +290,35 @@ func hostKickNeedsHistoricalProjection(parts []MessageContentPart, hostSignalID,
 }
 
 func needsHistoricalSignalProjection(msg Message) bool {
-	if !msg.Kind.IsLiveHostSignal() {
+	switch msg.Kind {
+	case MessageKindHostKick:
+		return hostKickNeedsHistoricalProjection(msg.ContentParts, msg.HostSignalID, msg.Content)
+	case MessageKindHostLoopWake:
+		return !isProjectedHistoricalWaitEvent(msg.ContentParts)
+	case MessageKindWorkflowBoundary,
+		MessageKindProgressComplete,
+		MessageKindProgressUpdate,
+		MessageKindWorkflowFeedback,
+		MessageKindWorkflowExplain,
+		MessageKindDraft,
+		MessageKindIndexWarming,
+		MessageKindSuperseded,
+		MessageKindBlueprint,
+		MessageKindAgentNote,
+		MessageKindCompletionReport,
+		MessageKindIterationCapCloseout,
+		MessageKindCoordinatorGuidance,
+		MessageKindHostNudge,
+		MessageKindStandingWatchPrompt,
+		MessageKindHostSecretRedactionNotice,
+		MessageKindUserContinuation,
+		MessageKindWorkerAssignment,
+		MessageKindWorkerDecisionAnswer,
+		MessageKindCloseoutBlocked:
+		return false
+	default:
 		return false
 	}
-	if msg.Kind == MessageKindHostKick {
-		return hostKickNeedsHistoricalProjection(msg.ContentParts, msg.HostSignalID, msg.Content)
-	}
-	if msg.Kind == MessageKindHostLoopWake {
-		return !isProjectedHistoricalWaitEvent(msg.ContentParts)
-	}
-	return false
 }
 
 func projectHistoricalHostSignal(msg Message) (Message, bool) {

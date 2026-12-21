@@ -809,3 +809,39 @@ func TestHistoricalSignalProjection_InconsistentKindAndPayload(t *testing.T) {
 		t.Fatal("historical_wait_event with system authority must still be demoted")
 	}
 }
+
+func TestHistoricalSignalProjectionCoversAllMessageKinds(t *testing.T) {
+	for _, kind := range AllMessageKindValues() {
+		msg := Message{
+			ID:           "msg-" + string(kind),
+			Role:         MessageRoleUser,
+			Origin:       MessageOriginHost,
+			Authority:    ContentAuthoritySystem,
+			TrustTier:    ContentTrustTierTrusted,
+			Kind:         kind,
+			HostSignalID: "worker.task.finished",
+			Visibility:   MessageVisibilityInternal,
+			Content:      "signal content",
+		}
+		if kind.IsLiveHostSignal() {
+			if !needsHistoricalSignalProjection(msg) {
+				t.Fatalf("live host signal %q must require historical projection", kind)
+			}
+			projected, keep := projectHistoricalHostSignal(msg)
+			if !keep || projected.Authority != ContentAuthorityNone {
+				t.Fatalf("live host signal %q projected = (keep=%v, authority=%q), want (true, none)", kind, keep, projected.Authority)
+			}
+			if needsHistoricalSignalProjection(projected) {
+				t.Fatalf("projected live host signal %q must not require re-projection", kind)
+			}
+		} else {
+			if needsHistoricalSignalProjection(msg) {
+				t.Fatalf("non-live message kind %q must not require historical signal projection", kind)
+			}
+			projected, keep := projectHistoricalHostSignal(msg)
+			if !keep || projected.Authority != msg.Authority || projected.Kind != msg.Kind {
+				t.Fatalf("non-live message kind %q was unexpectedly modified: %+v", kind, projected)
+			}
+		}
+	}
+}
