@@ -125,13 +125,12 @@ class SearchReferenceInputsTest(unittest.TestCase):
 
     def test_download_keeps_paths_literal(self):
         destination = self.root / "output; literal archive"
-        with mock.patch.object(reference.subprocess, "run") as run:
+        with mock.patch.object(reference, "download_file") as fetch:
             reference.download("https://example.test/fixed-release", destination)
-        args, kwargs = run.call_args
-        self.assertIn(str(destination), args[0])
-        self.assertEqual(args[0][-1], "https://example.test/fixed-release")
-        self.assertNotIn("shell", kwargs)
-        self.assertTrue(kwargs["check"])
+        args, kwargs = fetch.call_args
+        self.assertEqual(args, ("https://example.test/fixed-release", destination))
+        self.assertEqual(kwargs["max_bytes"], reference.MAX_ARCHIVE_BYTES)
+        self.assertTrue(kwargs["https_only"])
 
     def test_cli_requires_one_destination_and_uses_the_host_pin(self):
         with self.assertRaises(ValueError):

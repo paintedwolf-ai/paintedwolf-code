@@ -936,6 +936,19 @@ tasks:
         vars:
           LYCAON_DB_FRESH: '1'
 
+  debug:queue-replay:
+    desc: Compare per-request waits across two verification checkouts
+    summary: |
+      Record with -- --record SECONDS > trace.jsonl, then compare with
+      -- trace.jsonl BEFORE AFTER. Both checkout paths must be trusted.
+      Replay preserves observed batch membership and runtimes. Null means
+      no matching start was observed or projected within the recording.
+    silent: true
+    env:
+      PYTHONPATH: '{{.SCRIPTS_DIR}}'
+    cmds:
+      - python3 -B -m verification_lifecycle.queue_replay {{.CLI_ARGS}}
+
   debug:tail:
     desc: 'Follow sidecar slog capture log (LYCAON_LOG_FILE or latest session sidecar.log)'
     cmds:

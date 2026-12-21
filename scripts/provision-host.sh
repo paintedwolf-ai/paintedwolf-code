@@ -33,8 +33,19 @@ else
 		exit 1
 	fi
 	echo "==> Installing Homebrew"
-	installer="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-	NONINTERACTIVE=1 /bin/bash -c "$installer"
+	(
+		brew_dir="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-install.XXXXXX")"
+		trap 'rm -rf "${brew_dir}"' EXIT
+		trap 'rm -rf "${brew_dir}"; exit 130' INT
+		trap 'rm -rf "${brew_dir}"; exit 143' TERM
+		brew_installer="${brew_dir}/install.sh"
+		bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/download.sh" \
+			--connect-timeout 20 --max-time 120 \
+			--url https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh \
+			--output "${brew_installer}"
+		[[ -s "${brew_installer}" ]] || { echo "error: downloaded Homebrew installer is empty" >&2; exit 1; }
+		NONINTERACTIVE=1 /bin/bash "${brew_installer}"
+	)
 fi
 
 eval "$(/opt/homebrew/bin/brew shellenv zsh)"
