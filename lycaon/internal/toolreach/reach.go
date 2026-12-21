@@ -169,9 +169,10 @@ func (r Request) Program(name string) bool {
 
 // RecordRelation reports whether the reader can execute a direct read-only
 // sqlite3 query for the named declared record relation, including every
-// required prerequisite relation and visible-root requirement.
+// required prerequisite relation, visible-root requirement, and bound profile
+// relation authority. Missing relation authority fails closed.
 func (r Request) RecordRelation(name string, hasVisibleRoot bool) bool {
-	if !r.ProgramMode("sqlite3", "query") {
+	if !r.ProgramMode("sqlite3", "query") || r.recordRelations == nil {
 		return false
 	}
 	return r.recordRelationAccessible(strings.TrimSpace(name), hasVisibleRoot, map[string]bool{})
@@ -192,7 +193,7 @@ func (r Request) recordRelationAccessible(name string, hasVisibleRoot bool, visi
 	if (rel.Database == recordrelations.RootDatabase || rel.Kind == recordrelations.RootKind) && !hasVisibleRoot {
 		return false
 	}
-	if r.recordRelations != nil && !r.recordRelations(string(rel.Name)) {
+	if !r.recordRelations(string(rel.Name)) {
 		return false
 	}
 	for _, req := range rel.Requires {

@@ -144,12 +144,16 @@ func (e *Metadata) ProgramReach(ctx context.Context, filter platform.ToolFilter)
 
 // ProgramTable freezes program and effect-mode admission for one profile and surface.
 func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	reachable, modes, redirectAllowed, err := e.catalogProgramAdmission(ctx, filter)
+	frozen, _, err := e.FreezeCommandEffects(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	reachable, modes, redirectAllowed, err := e.catalogProgramAdmission(frozen, filter)
 	if err != nil {
 		return nil, err
 	}
 	table := toolreach.NewProgramTable(reachable, modes).WithRedirectPublication(redirectAllowed)
-	if authorizer := recordRelationAuthorizer(ctx, e.policy, filter); authorizer != nil {
+	if authorizer := recordRelationAuthorizer(frozen, e.policy, filter); authorizer != nil {
 		table = table.WithRecordRelations(authorizer)
 	}
 	return table, nil

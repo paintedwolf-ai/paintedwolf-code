@@ -203,11 +203,20 @@ func reasonForPipedRecordPin(sourceID string, startPipe any, edges map[any]pipeS
 		case edge.redirected:
 			return "cut"
 		case edge.projectedAny:
-			return "cut"
-		case edge.outWrote:
+			// Only attribute "cut" when every emitted byte is an exact mapped
+			// slice (pure selection such as head/tail/grep). A stage that passes
+			// one row through and emits unmapped output for another has no
+			// positive per-row cut vs transform proof, so omit.
+			if edge.allOutputMapped {
+				return "cut"
+			}
+			return ""
+		case edge.inBytesRead > 0 && edge.outWrote:
 			return "transformed"
-		default:
+		case edge.inBytesRead > 0 && !edge.outWrote:
 			return "cut"
+		default:
+			return ""
 		}
 	}
 	return ""

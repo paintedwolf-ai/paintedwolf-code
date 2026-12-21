@@ -133,9 +133,10 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(programs)
-	narrowedPrograms := programs.WithRecordRelations(func(rel string) bool { return rel != "messages" })
+	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string) bool { return true }))
+	unboundReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms)
+	narrowedPrograms := basePrograms.WithRecordRelations(func(rel string) bool { return rel != "messages" })
 	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(narrowedPrograms)
 	turn1Sess := &api.Session{ID: sessID, CurrentTurn: 1}
 
@@ -149,6 +150,14 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	data := obsMatch.facts.RejectData[guidance.InvestHandleNotObservedCode]
 	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != directQuery {
 		t.Fatalf("associated reject data = %+v, want aggregated + directQuery", data)
+	}
+
+	// Unavailable record authority with sqlite3 still offered fails closed (omits query).
+	obsUnbound, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readMatch, false, unboundReach)
+	testutil.FailErr(t, "observe closeout with unbound authority", err)
+	unboundData := obsUnbound.facts.RejectData[guidance.InvestHandleNotObservedCode]
+	if unboundData["citation_uncredited_reason"] != "aggregated" || unboundData["citation_uncredited_query"] != nil {
+		t.Fatalf("unbound authority reject data = %+v, want reason only without query", unboundData)
 	}
 
 	// With sqlite3 still offered but reader narrowed away from messages, omit direct query.

@@ -132,6 +132,7 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 type countingStreamWriter struct {
 	w              io.Writer
 	bytes          atomic.Int64
+	mappedBytes    atomic.Int64
 	recordMu       sync.Mutex
 	recordMappings map[string]bool
 }
@@ -144,7 +145,13 @@ func (c *countingStreamWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (c *countingStreamWriter) noteRecordMapping(sourceID string) {
+func (c *countingStreamWriter) noteMappedSpan(sourceID string, spanBytes int64) {
+	if spanBytes > 0 {
+		c.mappedBytes.Add(spanBytes)
+	}
+	if !strings.HasPrefix(sourceID, "record:") {
+		return
+	}
 	c.recordMu.Lock()
 	if c.recordMappings == nil {
 		c.recordMappings = map[string]bool{}
@@ -173,6 +180,13 @@ func pipeIdentityOf(v any) any {
 	return nil
 }
 
+func pipeBytesReadOf(v any) int64 {
+	if p, ok := v.(interface{ PipeBytesRead() int64 }); ok {
+		return p.PipeBytesRead()
+	}
+	return 0
+}
+
 // countingMappedWriter counts a sink that keeps source mappings. Producers
 // batch output for any other sink, so only this form records mappings.
 type countingMappedWriter struct {
@@ -185,8 +199,9 @@ func (c countingMappedWriter) Write(p []byte) (int, error) {
 }
 
 func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSourceMapping) error {
-	if strings.HasPrefix(mapping.Source.SourceID, "record:") {
-		c.counter.noteRecordMapping(mapping.Source.SourceID)
+	span := mapping.OutputEndByte - mapping.OutputStartByte
+	if span > 0 {
+		c.counter.noteMappedSpan(mapping.Source.SourceID, span)
 	}
 	return c.mappings.RecordSourceMapping(mapping)
 }

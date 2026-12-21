@@ -410,3 +410,32 @@ func TestRecordCreditHeaderOnlyAndPythonReaderEarnNothing(t *testing.T) {
 		t.Fatalf("close unread cursor: %v", err)
 	}
 }
+
+func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
+	msgRel, ok := recordrelations.Lookup("messages")
+	if !ok {
+		t.Fatal("messages relation missing from catalog")
+	}
+	if q := DirectRecordQuery(msgRel); !strings.Contains(q, `"$db/records.db"`) {
+		t.Fatalf("DirectRecordQuery(messages) = %q, want $db/records.db", q)
+	}
+	if q := DirectRecordQueryForDatabase(msgRel, "$db/root.db"); q != "" {
+		t.Fatalf("RecordsDatabase relation must not target root.db, got %q", q)
+	}
+
+	rootRel := recordrelations.Relation{
+		Name:     "root_evidence",
+		Database: recordrelations.RootDatabase,
+		Kind:     recordrelations.RootKind,
+		Evidence: recordrelations.Evidence{Kind: "provenance", Identity: []string{"id"}, Content: []string{"body"}},
+	}
+	if q := DirectRecordQuery(rootRel); q != "" {
+		t.Fatalf("RootDatabase relation must not default to records.db, got %q", q)
+	}
+	if q := DirectRecordQueryForDatabase(rootRel, "$db/records.db"); q != "" {
+		t.Fatalf("RootDatabase relation must not target records.db, got %q", q)
+	}
+	if q := DirectRecordQueryForDatabase(rootRel, "$db/root.db"); !strings.Contains(q, `"$db/root.db"`) {
+		t.Fatalf("DirectRecordQueryForDatabase(rootRel, $db/root.db) = %q, want $db/root.db", q)
+	}
+}

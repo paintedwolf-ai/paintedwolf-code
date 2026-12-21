@@ -214,15 +214,25 @@ func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
 	pinPiped.Sink = tools.RecordSinkPiped
 	pinPiped.Pipe = pipeA
 	edges := map[any]pipeStageDisposition{
-		pipeA: {outWrote: true, topLevel: true},
+		pipeA: {inBytesRead: 24, outWrote: true, topLevel: true},
 	}
 	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "transformed" {
 		t.Fatalf("piped transformed pin = %q want transformed", got)
 	}
-	// When a mapping-preserving stage drops a row (or closes early), classify as cut.
-	edges[pipeA] = pipeStageDisposition{projected: map[string]bool{"record:messages/m0": true}, projectedAny: true, outWrote: true, topLevel: true}
+	// Constant-emitting consumer (wrote stdout without reading stdin) omits unproven reason.
+	edges[pipeA] = pipeStageDisposition{inBytesRead: 0, outWrote: true, topLevel: true}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "" {
+		t.Fatalf("constant-emitting consumer = %q want empty", got)
+	}
+	// Pure mapping-preserving stage (all emitted bytes mapped) classifies dropped row as cut.
+	edges[pipeA] = pipeStageDisposition{projected: map[string]bool{"record:messages/m0": true}, projectedAny: true, allOutputMapped: true, inBytesRead: 24, outWrote: true, topLevel: true}
 	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "cut" {
-		t.Fatalf("piped dropped pin = %q want cut", got)
+		t.Fatalf("pure mapping-preserving dropped pin = %q want cut", got)
+	}
+	// Mixed pass-through + unmapped output stage omits unproven reason for unprojected row.
+	edges[pipeA] = pipeStageDisposition{projected: map[string]bool{"record:messages/m0": true}, projectedAny: true, allOutputMapped: false, inBytesRead: 24, outWrote: true, topLevel: true}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "" {
+		t.Fatalf("mixed pass-through/transform stage = %q want empty", got)
 	}
 	// When cause cannot be established (unknown sink or piped with no settled stage), omit reason.
 	if got := reasonForEmittedRecordPin(pin, nil, nil); got != "" {
