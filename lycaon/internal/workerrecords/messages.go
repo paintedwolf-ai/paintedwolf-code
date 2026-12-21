@@ -18,15 +18,15 @@ const (
 
 // Message is one stored message.
 type Message struct {
-	ID            string `json:"id"`
-	WorkerID      string `json:"worker_id"`
-	Seq           int64  `json:"seq"`
-	SenderRole    Role   `json:"sender_role"`
-	SenderID      string `json:"sender_id"`
-	RecipientRole Role   `json:"recipient_role"`
-	RoundOrdinal  int64  `json:"round_ordinal,omitempty"`
-	Body          string `json:"body,omitempty"`
-	ArtifactRef   string `json:"artifact_ref,omitempty"`
+	ID            string     `json:"id"`
+	WorkerID      string     `json:"worker_id"`
+	Seq           int64      `json:"seq"`
+	SenderRole    Role       `json:"sender_role"`
+	SenderID      string     `json:"sender_id"`
+	RecipientRole Role       `json:"recipient_role"`
+	RoundOrdinal  int64      `json:"round_ordinal,omitempty"`
+	Body          string     `json:"body,omitempty"`
+	ArtifactRef   string     `json:"artifact_ref,omitempty"`
 	ReplyToSeq    int64      `json:"reply_to_seq,omitempty"`
 	ReplyTo       []int64    `json:"reply_to,omitempty"`
 	NeedsReply    bool       `json:"needs_reply"`
