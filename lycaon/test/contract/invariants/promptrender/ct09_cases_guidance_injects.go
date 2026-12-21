@@ -165,6 +165,7 @@ func workerContinuationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		indexKnob("brief", []string{"has_brief", "brief"}, []string{"none", "present"}),
 		indexKnob("delivered", []string{"delivered_result"}, []string{"none", "present"}),
 		indexKnob("opening", []string{"opening_instruction_count", "opening_instructions"}, []string{"none", "one", "two"}),
+		indexKnob("carried_subscriptions", []string{"has_carried_subscriptions", "carried_subscription_count", "carried_subscriptions"}, []string{"none", "one", "two"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-continuation", recipient: interactions.RecipientWorker, knobs: knobs,
@@ -182,6 +183,12 @@ func workerContinuationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 				facts.OpeningInstructions = []string{"Keep the public signature."}
 			case 2:
 				facts.OpeningInstructions = []string{"Keep the public signature.", "Cover empty input."}
+			}
+			switch knobValue[int](knobs, set, "carried_subscriptions") {
+			case 1:
+				facts.CarriedSubscriptions = []string{"watch-1"}
+			case 2:
+				facts.CarriedSubscriptions = []string{"watch-1", "watch-2"}
 			}
 			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, wr.auth.Reader, "wsess-cont", facts)
 			if err != nil {

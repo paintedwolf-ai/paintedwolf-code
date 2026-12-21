@@ -22,6 +22,8 @@ type SessionOutcomeBridge struct {
 	Closure               ProgressClosureArm
 	Inner                 OutcomeProjection
 	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
+	OnJobContinued        func(ctx context.Context, childSessionID, fromJobID, toJobID string)
+	NextRoundJobID        func(ctx context.Context, jobID string) string
 	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
 }
 
@@ -56,8 +58,16 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if len(errs) > 0 || !ok || parentID == "" {
 		return errors.Join(errs...)
 	}
-	if status != string(api.WorkerSummaryStatusNeedsDecision) && b.OnJobRetired != nil {
-		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+	if status != string(api.WorkerSummaryStatusNeedsDecision) {
+		nextJobID := ""
+		if b.NextRoundJobID != nil {
+			nextJobID = strings.TrimSpace(b.NextRoundJobID(ctx, jobID))
+		}
+		if nextJobID != "" && b.OnJobContinued != nil {
+			b.OnJobContinued(ctx, task.ChildSessionID, jobID, nextJobID)
+		} else if b.OnJobRetired != nil {
+			b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+		}
 	}
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
 	if !workeroutcomes.SummaryInputWakesCoordinator(task, status) {

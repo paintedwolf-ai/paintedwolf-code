@@ -119,6 +119,18 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 			}
 		}
 	}
+	if b.workerRuntime != nil && b.workerRuntime.Executor != nil {
+		b.workerRuntime.Executor.CarriedSubscriptions = func(ctx context.Context, childSessionID, jobID string) []string {
+			if strings.TrimSpace(childSessionID) == "" || strings.TrimSpace(jobID) == "" {
+				return nil
+			}
+			handles, err := watchStore.LiveSubscriptionHandles(ctx, watch.JobOwner(childSessionID, jobID))
+			if err != nil {
+				return nil
+			}
+			return handles
+		}
+	}
 }
 
 func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
@@ -141,6 +153,14 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	watchStore := b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions.WatchStore()
 	if watchStore == nil {
 		return
+	}
+	bridge.NextRoundJobID = func(ctx context.Context, jobID string) string {
+		return resolveNextRoundJobID(b, ctx, jobID)
+	}
+	bridge.OnJobContinued = func(ctx context.Context, childSessionID, fromJobID, toJobID string) {
+		if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(fromJobID) != "" && strings.TrimSpace(toJobID) != "" {
+			_, _ = watchStore.TransferJobWatches(ctx, childSessionID, fromJobID, toJobID)
+		}
 	}
 	bridge.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) {
 		if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
@@ -186,7 +206,37 @@ func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registr
 	if reg.Owner.ProjectID != "" && sess.ProjectID != "" && sess.ProjectID != reg.Owner.ProjectID {
 		return false, "PROJECT_MISMATCH"
 	}
+	if reg.Owner.Kind == watch.OwnerJob && reg.Owner.WorkerJobID != "" && b.workerRuntime != nil && b.workerRuntime.Queue != nil {
+		if task, ok := b.workerRuntime.Queue.Lookup(ctx, reg.Owner.WorkerJobID); ok && task != nil {
+			if reg.Owner.ProjectID != "" && task.ProjectID != "" && task.ProjectID != reg.Owner.ProjectID {
+				return false, "PROJECT_MISMATCH"
+			}
+			if task.ChildSessionID != "" && reg.Owner.SessionID != "" && task.ChildSessionID != reg.Owner.SessionID {
+				return false, "SESSION_MISMATCH"
+			}
+		}
+	}
 	return true, ""
+}
+
+func resolveNextRoundJobID(b *serveBuilder, ctx context.Context, jobID string) string {
+	if b == nil || b.storage.Database == nil || strings.TrimSpace(jobID) == "" {
+		return ""
+	}
+	var nextJobID string
+	_ = b.storage.Database.QueryRowContext(ctx, `SELECT next_r.job_id
+		FROM worker_rounds cur_r
+		JOIN worker_rounds next_r
+		  ON next_r.worker_id = cur_r.worker_id
+		 AND next_r.ordinal = cur_r.next_round
+		JOIN worker_jobs next_j
+		  ON next_j.id = next_r.job_id
+		WHERE cur_r.job_id = ?
+		  AND cur_r.next_round IS NOT NULL
+		  AND next_j.status NOT IN ('complete', 'failed', 'canceled')
+		  AND next_j.cancel_requested_at IS NULL
+		LIMIT 1`, strings.TrimSpace(jobID)).Scan(&nextJobID)
+	return strings.TrimSpace(nextJobID)
 }
 
 func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
