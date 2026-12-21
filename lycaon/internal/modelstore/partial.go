@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/httpclient"
 )
 
 func (s *Store) downloadArtifact(ctx context.Context, source modelBucket, a Artifact, progress *transferProgress) (resultErr error) {
@@ -65,7 +66,40 @@ func (s *Store) publishPartial(ctx context.Context, root *os.Root, name string, 
 	return syncPublicationDirectories(root, filepath.Dir(target), fseffect.SyncDirectory)
 }
 
-func (s *Store) fillPartial(ctx context.Context, source modelBucket, a Artifact, f *os.File, progress *transferProgress) (resultErr error) {
+type artifactProgress struct {
+	parent   *transferProgress
+	pos      int64
+	reported int64
+}
+
+func (p *artifactProgress) seek(offset int64) {
+	p.pos = offset
+	if p.pos > p.reported {
+		p.parent.add(p.pos - p.reported)
+		p.reported = p.pos
+	}
+}
+
+func (p *artifactProgress) Write(b []byte) (int, error) {
+	p.pos += int64(len(b))
+	if p.pos > p.reported {
+		p.parent.add(p.pos - p.reported)
+		p.reported = p.pos
+	}
+	return len(b), nil
+}
+
+func (s *Store) fillPartial(ctx context.Context, source modelBucket, a Artifact, f *os.File, progress *transferProgress) error {
+	tracker := &artifactProgress{parent: progress}
+	if err := httpclient.DoRetry(ctx, source.retryPolicy(), func(int) error {
+		return s.fillPartialAttempt(ctx, source, a, f, tracker)
+	}); err != nil {
+		return err
+	}
+	return fssync.File(f)
+}
+
+func (s *Store) fillPartialAttempt(ctx context.Context, source modelBucket, a Artifact, f *os.File, tracker *artifactProgress) (resultErr error) {
 	offset, err := f.Seek(0, io.SeekEnd)
 	if err != nil {
 		return err
@@ -77,12 +111,12 @@ func (s *Store) fillPartial(ctx context.Context, source modelBucket, a Artifact,
 		offset = 0
 	}
 	if offset == a.Bytes {
-		progress.add(offset)
+		tracker.seek(offset)
 		return nil
 	}
-	ctx, cancel := context.WithCancelCause(ctx)
+	attemptCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	body, start, err := source.openPayload(ctx, a, offset)
+	body, start, err := source.openPayload(attemptCtx, a, offset)
 	if err != nil {
 		return err
 	}
@@ -99,9 +133,9 @@ func (s *Store) fillPartial(ctx context.Context, source modelBucket, a Artifact,
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return err
 	}
-	progress.add(start)
-	n, err := copyPayload(io.MultiWriter(f, progress), io.LimitReader(body, missing+1), cancel)
-	if cause := context.Cause(ctx); cause != nil {
+	tracker.seek(start)
+	n, err := copyPayload(io.MultiWriter(f, tracker), io.LimitReader(body, missing+1), cancel)
+	if cause := context.Cause(attemptCtx); cause != nil {
 		return cause
 	}
 	if err != nil {
@@ -110,5 +144,5 @@ func (s *Store) fillPartial(ctx context.Context, source modelBucket, a Artifact,
 	if n != missing {
 		return fmt.Errorf("modelstore: received %d of %d bytes", n, missing)
 	}
-	return fssync.File(f)
+	return nil
 }
