@@ -235,6 +235,15 @@ func (p *BytePipe) ConsumerClosed() bool {
 	return p.completion.Termination == StreamConsumerClosed
 }
 
+// StreamPipeIdentity reports a stable per-pipe token shared by both ends of a
+// BytePipe without exposing the pipe itself.
+type StreamPipeIdentity interface {
+	PipeIdentity() any
+}
+
+// PipeIdentity implements StreamPipeIdentity.
+func (p *BytePipe) PipeIdentity() any { return p.identity }
+
 // ConsumerEnd is the stdin endpoint for Streams.Input; Close is CloseConsumer.
 func (p *BytePipe) ConsumerEnd() io.ReadCloser { return pipeConsumer{pipe: p} }
 
@@ -261,6 +270,9 @@ func (c pipeConsumer) Close() error { return c.pipe.CloseConsumer() }
 func (c pipeConsumer) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {
 	return c.pipe.settledMappings(ctx)
 }
+
+// PipeIdentity implements StreamPipeIdentity.
+func (c pipeConsumer) PipeIdentity() any { return c.pipe.identity }
 
 func (p *BytePipe) finish(termination StreamTermination, err error) {
 	p.once.Do(func() {

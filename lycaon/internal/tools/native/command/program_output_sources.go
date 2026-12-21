@@ -168,19 +168,49 @@ func recordSinkForClass(cls outputStreamClass) tools.RecordSink {
 	}
 }
 
-func reasonForEmittedRecordPin(pin tools.EmittedRecordPin, inFinal map[string]bool, dispositions map[string]string) string {
+func reasonForEmittedRecordPin(pin tools.EmittedRecordPin, inFinal map[string]bool, edges map[any]pipeStageDisposition) string {
 	if inFinal[pin.SourceID] {
 		return "cut"
-	}
-	if reason := dispositions[pin.SourceID]; reason != "" {
-		return reason
 	}
 	switch pin.Sink {
 	case tools.RecordSinkStdout, tools.RecordSinkRedirected:
 		return "cut"
+	case tools.RecordSinkPiped:
+		return reasonForPipedRecordPin(pin.SourceID, pin.Pipe, edges)
 	default:
 		return ""
 	}
+}
+
+func reasonForPipedRecordPin(sourceID string, startPipe any, edges map[any]pipeStageDisposition) string {
+	if startPipe == nil || len(edges) == 0 {
+		return ""
+	}
+	visited := map[any]bool{}
+	pipe := startPipe
+	for pipe != nil && !visited[pipe] {
+		visited[pipe] = true
+		edge, ok := edges[pipe]
+		if !ok {
+			return ""
+		}
+		switch {
+		case edge.projected[sourceID]:
+			if edge.redirected || edge.topLevel {
+				return "cut"
+			}
+			pipe = edge.nextPipe
+		case edge.redirected:
+			return "cut"
+		case edge.projectedAny:
+			return "cut"
+		case edge.outWrote:
+			return "transformed"
+		default:
+			return "cut"
+		}
+	}
+	return ""
 }
 
 func settleRecordProvenance(run *programRun, finalMappings []toolcontract.StreamSourceMapping, creditedRecords map[string]bool) {
@@ -190,7 +220,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 	sessionID := run.tc.Identity.SessionID
 	programID := run.root.Identity.ProgramID
 	turn := run.tc.Identity.UserTurn
-	dispositions := run.snapshotRecordDispositions()
+	edges := run.snapshotPipeEdges()
 	inFinal := map[string]bool{}
 	for _, m := range finalMappings {
 		if strings.HasPrefix(m.Source.SourceID, "record:") {
@@ -224,7 +254,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		if creditedRecords[pin.SourceID] {
 			continue
 		}
-		reason := reasonForEmittedRecordPin(pin, inFinal, dispositions)
+		reason := reasonForEmittedRecordPin(pin, inFinal, edges)
 		if reason == "" {
 			continue
 		}

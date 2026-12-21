@@ -42,7 +42,16 @@ type programProvenanceState struct {
 	activeTrackers       []*opProvenanceTracker
 	custodyErr           error
 	printedPages         []evidence.DeliveredPage
-	recordDispositions   map[string]string
+	pipeEdges            map[any]pipeStageDisposition
+}
+
+type pipeStageDisposition struct {
+	nextPipe     any
+	projected    map[string]bool
+	projectedAny bool
+	outWrote     bool
+	redirected   bool
+	topLevel     bool
 }
 
 type opProvenanceTracker struct {
@@ -212,71 +221,49 @@ func (r *programRun) beginOpTracker() *opProvenanceTracker {
 }
 
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
-	mappedIn, _ := streams.Input.(commandprogram.MappedInput)
+	inPipe := pipeIdentityOf(streams.Input)
+	outPipe := pipeIdentityOf(locatedRoot(streams.Output))
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output)
 	streams.Error, errCounter = countProducerStream(streams.Error)
 	return streams, func() {
-		r.recordStageDispositions(ctx, mappedIn, outClass, outCounter)
+		r.recordPipeStage(inPipe, outPipe, outClass, outCounter)
 		r.finishOpTracker(ctx, tracker, outClass, outCounter.bytes.Load() > 0, errClass, errCounter.bytes.Load() > 0)
 	}
 }
 
-func (r *programRun) recordStageDispositions(ctx context.Context, mappedIn commandprogram.MappedInput, outClass outputStreamClass, outCounter *countingStreamWriter) {
-	if r == nil || mappedIn == nil || outCounter == nil {
+func (r *programRun) recordPipeStage(inPipe, outPipe any, outClass outputStreamClass, outCounter *countingStreamWriter) {
+	if r == nil || inPipe == nil || outCounter == nil {
 		return
 	}
-	upstream, err := mappedIn.SettledSourceMappings(ctx)
-	if err != nil || len(upstream) == 0 {
-		return
+	projected := outCounter.snapshotRecordMappings()
+	edge := pipeStageDisposition{
+		nextPipe:     outPipe,
+		projected:    projected,
+		projectedAny: len(projected) > 0,
+		outWrote:     outCounter.bytes.Load() > 0,
+		redirected:   outClass.redirectPath != "",
+		topLevel:     outClass.topLevel,
 	}
-	var recordSources []string
-	seen := map[string]bool{}
-	for _, m := range upstream {
-		if strings.HasPrefix(m.Source.SourceID, "record:") && !seen[m.Source.SourceID] {
-			seen[m.Source.SourceID] = true
-			recordSources = append(recordSources, m.Source.SourceID)
-		}
-	}
-	if len(recordSources) == 0 {
-		return
-	}
-	outWrote := outCounter.bytes.Load() > 0
-	projectedAny := outCounter.hasAnyRecordMapping()
 	r.provenance.mu.Lock()
-	defer r.provenance.mu.Unlock()
-	if r.provenance.recordDispositions == nil {
-		r.provenance.recordDispositions = map[string]string{}
+	if r.provenance.pipeEdges == nil {
+		r.provenance.pipeEdges = map[any]pipeStageDisposition{}
 	}
-	for _, sourceID := range recordSources {
-		switch {
-		case outCounter.hasRecordMapping(sourceID):
-			if outClass.redirectPath != "" {
-				r.provenance.recordDispositions[sourceID] = "cut"
-			}
-		case outClass.redirectPath != "":
-			r.provenance.recordDispositions[sourceID] = "cut"
-		case projectedAny:
-			r.provenance.recordDispositions[sourceID] = "cut"
-		case outWrote:
-			r.provenance.recordDispositions[sourceID] = "transformed"
-		default:
-			r.provenance.recordDispositions[sourceID] = "cut"
-		}
-	}
+	r.provenance.pipeEdges[inPipe] = edge
+	r.provenance.mu.Unlock()
 }
 
-func (r *programRun) snapshotRecordDispositions() map[string]string {
+func (r *programRun) snapshotPipeEdges() map[any]pipeStageDisposition {
 	if r == nil {
 		return nil
 	}
 	r.provenance.mu.Lock()
 	defer r.provenance.mu.Unlock()
-	if len(r.provenance.recordDispositions) == 0 {
+	if len(r.provenance.pipeEdges) == 0 {
 		return nil
 	}
-	out := make(map[string]string, len(r.provenance.recordDispositions))
-	for k, v := range r.provenance.recordDispositions {
+	out := make(map[any]pipeStageDisposition, len(r.provenance.pipeEdges))
+	for k, v := range r.provenance.pipeEdges {
 		out[k] = v
 	}
 	return out

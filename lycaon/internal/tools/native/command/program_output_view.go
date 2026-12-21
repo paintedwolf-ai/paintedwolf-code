@@ -153,16 +153,24 @@ func (c *countingStreamWriter) noteRecordMapping(sourceID string) {
 	c.recordMu.Unlock()
 }
 
-func (c *countingStreamWriter) hasRecordMapping(sourceID string) bool {
+func (c *countingStreamWriter) snapshotRecordMappings() map[string]bool {
 	c.recordMu.Lock()
 	defer c.recordMu.Unlock()
-	return c.recordMappings[sourceID]
+	if len(c.recordMappings) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(c.recordMappings))
+	for k, v := range c.recordMappings {
+		out[k] = v
+	}
+	return out
 }
 
-func (c *countingStreamWriter) hasAnyRecordMapping() bool {
-	c.recordMu.Lock()
-	defer c.recordMu.Unlock()
-	return len(c.recordMappings) > 0
+func pipeIdentityOf(v any) any {
+	if p, ok := v.(commandprogram.StreamPipeIdentity); ok {
+		return p.PipeIdentity()
+	}
+	return nil
 }
 
 // countingMappedWriter counts a sink that keeps source mappings. Producers

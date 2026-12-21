@@ -209,16 +209,26 @@ func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
 	if got := reasonForEmittedRecordPin(pinStdout, nil, nil); got != "cut" {
 		t.Fatalf("stdout pin = %q want cut", got)
 	}
+	pipeA := new(byte)
 	pinPiped := pin
 	pinPiped.Sink = tools.RecordSinkPiped
-	if got := reasonForEmittedRecordPin(pinPiped, nil, map[string]string{pin.SourceID: "transformed"}); got != "transformed" {
+	pinPiped.Pipe = pipeA
+	edges := map[any]pipeStageDisposition{
+		pipeA: {outWrote: true, topLevel: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "transformed" {
 		t.Fatalf("piped transformed pin = %q want transformed", got)
 	}
-	// When cause cannot be established (unknown sink or piped with no settled disposition), omit reason.
+	// When a mapping-preserving stage drops a row (or closes early), classify as cut.
+	edges[pipeA] = pipeStageDisposition{projected: map[string]bool{"record:messages/m0": true}, projectedAny: true, outWrote: true, topLevel: true}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "cut" {
+		t.Fatalf("piped dropped pin = %q want cut", got)
+	}
+	// When cause cannot be established (unknown sink or piped with no settled stage), omit reason.
 	if got := reasonForEmittedRecordPin(pin, nil, nil); got != "" {
 		t.Fatalf("unknown sink pin = %q want empty", got)
 	}
 	if got := reasonForEmittedRecordPin(pinPiped, nil, nil); got != "" {
-		t.Fatalf("piped pin with no settled disposition = %q want empty", got)
+		t.Fatalf("piped pin with no settled stage = %q want empty", got)
 	}
 }
