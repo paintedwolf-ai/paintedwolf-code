@@ -12,8 +12,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	bedrockprovider "github.com/lycaon/lycaon/internal/llm/providers/bedrock"
@@ -44,9 +46,11 @@ func loadShippedCatalog(t *testing.T) shippedProviderCatalog {
 	var cat shippedProviderCatalog
 	testutil.FailErr(t, "parse providers catalog", yaml.Unmarshal(data, &cat))
 	testutil.FailErr(t, "validate shipped prompt cache catalog", providerprofile.ValidatePromptCache(cat.Profiles, cat.Rules))
-	prev := providerprofile.ActiveCatalogRules()
-	providerprofile.RestoreCatalogRules(prev.WithPromptCacheRules(cat.Rules))
-	t.Cleanup(func() { providerprofile.RestoreCatalogRules(prev) })
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	cfg, err := llm.LoadProviderConfig()
+	testutil.FailErr(t, "load provider config", err)
+	providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 	return cat
 }
 
