@@ -65,26 +65,37 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 `
 	markedGo := "package db\n\nconst q = \"SELECT * FROM items WHERE status IN (\\n-- values:internal/sample.Status\\n'open', 'closed')\"\n"
 
+	base := func(extra map[string]string) map[string]string {
+		files := map[string]string{
+			invariants.SchemaPath:        markedSchema,
+			"lycaon/internal/db/stub.go": "package db\n",
+			"lycaon/cmd/stub/stub.go":    "package stub\n",
+			"lycaon/pkg/stub/stub.go":    "package stub\n",
+		}
+		for k, v := range extra {
+			files[k] = v
+		}
+		return files
+	}
+
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  invariantstest.Outcome
 	}{
 		"schema values mark allowed": {
-			files: map[string]string{invariants.SchemaPath: markedSchema},
+			files: base(nil),
 			want:  invariantstest.Passes,
 		},
 		"non-schema sql values mark rejected": {
-			files: map[string]string{
-				invariants.SchemaPath:              markedSchema,
+			files: base(map[string]string{
 				"lycaon/internal/db/queries/a.sql": markedQuery,
-			},
+			}),
 			want: invariantstest.Violates,
 		},
 		"go sql literal values mark rejected": {
-			files: map[string]string{
-				invariants.SchemaPath:          markedSchema,
+			files: base(map[string]string{
 				"lycaon/internal/db/sample.go": markedGo,
-			},
+			}),
 			want: invariantstest.Violates,
 		},
 	} {
