@@ -117,7 +117,7 @@ func allowedOverlayRemediationPaths(eval rules.EvalContext) (map[string]struct{}
 			return nil, false
 		}
 		for _, name := range settingsoverlay.FormatGatedFiles() {
-			allowed[fspath.CanonicalPath(settingsoverlay.ProjectOverlayPath(resolvedRoot, name))] = struct{}{}
+			allowed[settingsoverlay.ProjectOverlayPath(resolvedRoot, name)] = struct{}{}
 		}
 	}
 	return allowed, len(allowed) > 0

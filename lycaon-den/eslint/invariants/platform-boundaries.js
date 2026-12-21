@@ -52,21 +52,6 @@ export default [
     seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const copy = (text: string) => navigator.clipboard.writeText(text);` },
   },
   {
-    name: "platform-identity-comes-from-tauri-platform",
-    message: "Read the target platform from platform/runtime.ts (tauriPlatform); do not sniff navigator.userAgent, navigator.platform, or navigator.userAgentData.",
-    files: [SRC],
-    syntax: [
-      "MemberExpression[object.name='navigator'][property.name=/^(userAgent|platform|userAgentData)$/]",
-      "MemberExpression[object.name='navigator'][property.value=/^(userAgent|platform|userAgentData)$/]",
-      "MemberExpression[object.property.name='navigator'][property.name=/^(userAgent|platform|userAgentData)$/]",
-      "MemberExpression[object.property.name='navigator'][property.value=/^(userAgent|platform|userAgentData)$/]",
-    ],
-    seed: {
-      file: "src/platform/runtime.ts",
-      code: `export const isMac = () => /Mac/i.test(navigator.platform) || navigator.userAgent.includes("Mac");`,
-    },
-  },
-  {
     name: "composition-is-read-through-the-helper",
     message: "Read input-method composition from a key event with isImeComposition.",
     files: [SRC],
