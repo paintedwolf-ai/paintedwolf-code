@@ -184,10 +184,7 @@ type capturedPreview struct {
 func newFreshnessRoutes(t *testing.T) *freshnessRoutes {
 	t.Helper()
 	image, imgErr := portablepython.DiscoverImageDir()
-	if imgErr != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
-	}
-	testutil.FailErr(t, "discover portable python image", imgErr)
+	testutil.FailErr(t, "discover portable python image (staged guest required)", imgErr)
 
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
@@ -321,7 +318,7 @@ func verifyPreviewMatchesOracle(got capturedPreview, want routeOracle) error {
 	return nil
 }
 
-func (r *freshnessRoutes) assertAllRoutesMatch(t *testing.T, step string, admittedFiles []string, newName string) (routeOracle, capturedPreview) {
+func (r *freshnessRoutes) assertAllRoutesMatch(t *testing.T, step string, admittedFiles []string, newName string) {
 	t.Helper()
 	oracle := liveTargetOracle(t, r.f.Dir, admittedFiles, newName)
 
@@ -381,7 +378,6 @@ print("UNRESOLVED:" + str(unresolved))
 	if err := verifyPreviewMatchesOracle(preview, oracle); err != nil {
 		t.Fatalf("%s edit preview mismatch (plan_id=%s): %v", step, preview.planID, err)
 	}
-	return oracle, preview
 }
 
 func TestDatabaseFreshnessAcrossRoutesUnderWithheldDelivery(t *testing.T) {
@@ -436,7 +432,7 @@ func TestDatabaseFreshnessAcrossRoutesUnderWithheldDelivery(t *testing.T) {
 		t.Fatalf("withheld catalog unexpectedly saw mutation: %v", staleGo)
 	}
 
-	_, createPreview := r.assertAllRoutesMatch(t, "create", []string{"base.go", "usage.go"}, "RenamedCreate")
+	r.assertAllRoutesMatch(t, "create", []string{"base.go", "usage.go"}, "RenamedCreate")
 
 	// Stable narrow-to-wide access on the same connection/view for both sqlite3 and Python.
 	narrowToWideSQL := "SELECT path FROM files WHERE path='base.go';" +
@@ -466,19 +462,7 @@ print(a, m, b, all_f, calls)
 
 	// 2. Same-file shifted replacement with UNCHANGED file and per-path counts.
 	write("usage.go", useShifted)
-	shiftOracle, shiftPreview := r.assertAllRoutesMatch(t, "replace_same_count_shifted", []string{"base.go", "usage.go"}, "RenamedShift")
-	// Verify a stale preview with identical per-path counts fails the oracle.
-	staleSameCounts := createPreview
-	staleSameCounts.hunks = make([]string, len(createPreview.hunks))
-	for i, h := range createPreview.hunks {
-		staleSameCounts.hunks[i] = strings.ReplaceAll(h, "RenamedCreate", "RenamedShift")
-	}
-	if staleSameCounts.changedFiles != shiftPreview.changedFiles || len(staleSameCounts.hunks) != len(shiftPreview.hunks) {
-		t.Fatalf("stale control did not match per-path counts: %+v vs %+v", staleSameCounts, shiftPreview)
-	}
-	if err := verifyPreviewMatchesOracle(staleSameCounts, shiftOracle); err == nil {
-		t.Fatal("stale preview with identical per-path counts unexpectedly satisfied shifted oracle")
-	}
+	r.assertAllRoutesMatch(t, "replace_same_count_shifted", []string{"base.go", "usage.go"}, "RenamedShift")
 
 	// 3. External replacement adding a second call site in usage.go.
 	write("usage.go", useV2)

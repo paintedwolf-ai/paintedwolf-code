@@ -444,6 +444,61 @@ func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
 		})
 	}
 
+	// Controlled ancestor replacement mid-walk: after step 0 opens "sub",
+	// replace root/sub with a symlink to an outside directory (empty, populated
+	// with inner/target.go, or mode 0000 unreadable). The held directory
+	// descriptor keeps verification inside the original directory with zero
+	// outside metadata probe and identical non-revoking outcomes.
+	for _, outsideMode := range []string{"empty", "populated", "unreadable"} {
+		t.Run("ancestor_replaced_mid_walk_"+outsideMode, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			backup := filepath.Join(t.TempDir(), "sub-orig")
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+			testutil.FailErr(t, "mkdir sub/inner", os.MkdirAll(filepath.Join(root, "sub", "inner"), 0o700))
+			switch outsideMode {
+			case "populated":
+				testutil.FailErr(t, "mkdir outside/inner", os.MkdirAll(filepath.Join(outside, "inner"), 0o700))
+				testutil.FailErr(t, "write outside target", os.WriteFile(filepath.Join(outside, "inner", "target.go"), []byte(usageSrc), 0o600))
+			case "unreadable":
+				testutil.FailErr(t, "mkdir outside/inner", os.MkdirAll(filepath.Join(outside, "inner"), 0o700))
+				testutil.FailErr(t, "chmod outside 0000", os.Chmod(outside, 0o000))
+				t.Cleanup(func() { _ = os.Chmod(outside, 0o700) })
+			}
+
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			v.settleWatch = unproven
+
+			got, err := v.FilesAt(ctx, "sub/inner/target.go")
+			testutil.FailErr(t, "FilesAt(sub/inner/target.go)", err)
+			if len(got) != 0 {
+				t.Fatalf("expected absent sub/inner/target.go, got %+v", got)
+			}
+
+			swapped := false
+			v.beforeNegativeStep = func(step int, part string) {
+				if step == 1 && part == "inner" && !swapped {
+					swapped = true
+					testutil.FailErr(t, "move sub aside", os.Rename(filepath.Join(root, "sub"), backup))
+					testutil.FailErr(t, "symlink sub to outside", os.Symlink(outside, filepath.Join(root, "sub")))
+				}
+			}
+
+			gotBase, err := v.FilesAt(ctx, "base.go")
+			testutil.FailErr(t, "FilesAt(base.go) during ancestor replacement", err)
+			if !swapped {
+				t.Fatal("expected controlled ancestor swap to run during verifyNegativePath")
+			}
+			if len(gotBase) != 1 || gotBase[0].Path != "base.go" {
+				t.Fatalf("FilesAt(base.go) = %+v", gotBase)
+			}
+		})
+	}
+
 	// Genuine visible creation underneath a previously missing component still
 	// revokes expansion.
 	t.Run("genuine_visible_creation_revokes", func(t *testing.T) {

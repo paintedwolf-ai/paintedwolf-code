@@ -22,28 +22,29 @@ import (
 // DatabaseView reuses the same project inventory, access filters and revision
 // owners as source queries. It pins only admitted editor and disk revisions.
 type DatabaseView struct {
-	module        moduleRequest
-	IdentityValue graph.Identity
-	Root          projectroot.RootRef
-	Tools         tools.ToolContext
-	Catalog       *sourcecatalog.Catalog
-	Scope         sandbox.CompiledReadScope
-	Boundary      *sandbox.Boundary
-	Memory        *toolcontract.ProgramMemory
-	Capture       func(context.Context, string) (string, func(), error)
-	files         map[string]databaseCapture
-	loaded        bool
-	narrow        map[string]error
-	draftsAtPin   map[string]tools.EditorDocumentState
-	blockedAtPin  bool
-	epoch         repochange.Epoch
-	catalogProven bool
-	settled       bool
-	settleWatch   func(context.Context, string, time.Duration) repochange.SettleStatus
-	history       *historyView
-	index         []graph.File
-	indexErr      error
-	ignored       *sourcescope.Scope
+	module             moduleRequest
+	IdentityValue      graph.Identity
+	Root               projectroot.RootRef
+	Tools              tools.ToolContext
+	Catalog            *sourcecatalog.Catalog
+	Scope              sandbox.CompiledReadScope
+	Boundary           *sandbox.Boundary
+	Memory             *toolcontract.ProgramMemory
+	Capture            func(context.Context, string) (string, func(), error)
+	files              map[string]databaseCapture
+	loaded             bool
+	narrow             map[string]error
+	draftsAtPin        map[string]tools.EditorDocumentState
+	blockedAtPin       bool
+	epoch              repochange.Epoch
+	catalogProven      bool
+	settled            bool
+	settleWatch        func(context.Context, string, time.Duration) repochange.SettleStatus
+	beforeNegativeStep func(step int, part string)
+	history            *historyView
+	index              []graph.File
+	indexErr           error
+	ignored            *sourcescope.Scope
 }
 
 func (v *DatabaseView) Identity() graph.Identity { return v.IdentityValue }

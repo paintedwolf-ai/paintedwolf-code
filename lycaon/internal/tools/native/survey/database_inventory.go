@@ -3,13 +3,13 @@ package survey
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -178,6 +178,12 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 			return graph.ErrRevoked
 		}
 	}
+	rootFD := -1
+	defer func() {
+		if rootFD >= 0 {
+			_ = unix.Close(rootFD)
+		}
+	}()
 	for name, narrowErr := range v.narrow {
 		if narrowErr != nil {
 			continue
@@ -185,41 +191,92 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 		if _, pinned := v.files[name]; pinned || !v.acceptsSource(name) {
 			continue
 		}
-		if err := v.verifyNegativePath(name); err != nil {
+		if rootFD < 0 {
+			fd, err := openConfinedRoot(v.Root.Path)
+			if err != nil {
+				return graph.ErrRevoked
+			}
+			rootFD = fd
+		}
+		if err := v.verifyNegativePath(rootFD, name); err != nil {
 			return err
 		}
 	}
 	return ctx.Err()
 }
 
-// verifyNegativePath checks a prior negative path component by component
-// without following any intermediate or leaf symlink, matching collectScan's
-// confined membership rules and avoiding ENOTDIR on non-directory ancestors.
-func (v *DatabaseView) verifyNegativePath(name string) error {
-	cur := v.Root.Path
+// verifyNegativePath walks a prior negative path relative to the held root
+// directory descriptor using O_NOFOLLOW at every intermediate directory and
+// AT_SYMLINK_NOFOLLOW at the leaf. Holding each opened directory descriptor
+// prevents ancestor replacement from escaping the root or probing outside
+// symlink targets while preserving revocation on genuine visible creation.
+func (v *DatabaseView) verifyNegativePath(rootFD int, name string) error {
 	parts := strings.Split(name, "/")
+	dirFD := rootFD
+	defer func() {
+		if dirFD != rootFD {
+			_ = unix.Close(dirFD)
+		}
+	}()
 	for i, part := range parts {
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		if errors.Is(err, fs.ErrNotExist) {
+		if v.beforeNegativeStep != nil {
+			v.beforeNegativeStep(i, part)
+		}
+		if i < len(parts)-1 {
+			nextFD, err := openatNoFollowDir(dirFD, part)
+			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+				return nil
+			}
+			if err != nil {
+				return graph.ErrRevoked
+			}
+			if dirFD != rootFD {
+				_ = unix.Close(dirFD)
+			}
+			dirFD = nextFD
+			continue
+		}
+		st, err := fstatatNoFollow(dirFD, part)
+		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
 			return nil
 		}
 		if err != nil {
 			return graph.ErrRevoked
 		}
-		mode := info.Mode()
-		if mode&fs.ModeSymlink != 0 {
-			return nil
-		}
-		if i < len(parts)-1 {
-			if !mode.IsDir() {
-				return nil
-			}
-			continue
-		}
-		if mode.IsRegular() {
+		if st.Mode&unix.S_IFMT == unix.S_IFREG {
 			return graph.ErrRevoked
 		}
 	}
 	return nil
+}
+
+func openConfinedRoot(rootPath string) (int, error) {
+	for {
+		fd, err := unix.Open(rootPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return fd, err
+	}
+}
+
+func openatNoFollowDir(dirFD int, part string) (int, error) {
+	for {
+		fd, err := unix.Openat(dirFD, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return fd, err
+	}
+}
+
+func fstatatNoFollow(dirFD int, part string) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	for {
+		err := unix.Fstatat(dirFD, part, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return st, err
+	}
 }
