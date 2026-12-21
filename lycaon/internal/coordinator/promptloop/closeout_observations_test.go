@@ -54,7 +54,7 @@ func TestBuildTurnRequestPropagatesAndPreventsCloseoutObservationCarryover(t *te
 	}
 
 	// Turn 1: observations produced by assembly land on req.Debug, and st.coordinatorFrame is cleared.
-	req1, err := loop.model.buildTurnRequest(t.Context(), sess, sess.ID, history, "coordinator", 0, 5, false, st)
+	req1, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, "coordinator", 0, 5, false, st)
 	testutil.FailErr(t, "build request 1", err)
 	if req1.Req.Debug.CloseoutObservations != obs {
 		t.Fatalf("req1 CloseoutObservations = %+v, want %+v", req1.Req.Debug.CloseoutObservations, obs)
@@ -65,7 +65,7 @@ func TestBuildTurnRequestPropagatesAndPreventsCloseoutObservationCarryover(t *te
 
 	// Turn 2 / retry / absent inject: no carryover from Turn 1.
 	nextObs = nil
-	req2, err := loop.model.buildTurnRequest(t.Context(), sess, sess.ID, history, "coordinator", 1, 5, false, st)
+	req2, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, "coordinator", 1, 5, false, st)
 	testutil.FailErr(t, "build request 2", err)
 	if req2.Req.Debug.CloseoutObservations != nil {
 		t.Fatalf("req2 carried over CloseoutObservations: %+v", req2.Req.Debug.CloseoutObservations)
