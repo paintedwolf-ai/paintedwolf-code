@@ -147,7 +147,7 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 				continue
 			}
 			if strings.HasPrefix(lines[0].Mapping.Source.SourceID, "record:") {
-				r.commitRecordDelivery(ctx, run, observer, programID, ref, responseID, lines, creditedRecords)
+				commitRecordDelivery(ctx, r.Recorder, r.sessionResources(run.tc.Identity.SessionID), run, observer, programID, ref, responseID, lines, creditedRecords)
 				continue
 			}
 			r.commitSourceDelivery(ctx, run, observer, programID, ref, responseID, lines)
@@ -161,7 +161,7 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 	}
 }
 
-func (r *ProgramRuntime) commitRecordDelivery(ctx context.Context, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine, credited map[string]bool) {
+func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder, admission invocation.ProgramFeedbackAdmission, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine, credited map[string]bool) {
 	first := lines[0].Mapping
 	relName, identity, ok := evidence.ParseRecordSourcePin(first.Source.SourceID)
 	if !ok {
@@ -194,7 +194,7 @@ func (r *ProgramRuntime) commitRecordDelivery(ctx context.Context, run *programR
 		OutputStartByte: first.OutputStartByte,
 		OutputEndByte:   first.OutputEndByte,
 	}
-	settlement, commitErr := r.Recorder.CommitProgramSourceDelivery(ctx, delivery, observer, r.sessionResources(run.tc.Identity.SessionID))
+	settlement, commitErr := recorder.CommitProgramSourceDelivery(ctx, delivery, observer, admission)
 	if commitErr == nil {
 		credited[first.Source.SourceID] = true
 		tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
