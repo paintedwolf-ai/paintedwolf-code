@@ -87,8 +87,8 @@ func TestIndexedPipelineSSOTCanonicalParityAndPruning(t *testing.T) {
 			expectPruned:   true,
 		},
 		{
-			name:    "no-extended exact treats quote literally",
-			cmd:     `set -o pipefail; readtags --project-tags -l -e -n | fzf --no-extended --exact --nth=1 -f "'abc"`,
+			name:    "no-extended exact treats quote literally via FZF_DEFAULT_OPTS",
+			cmd:     `set -o pipefail; readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS='--no-extended --exact --nth=1' fzf -f "'abc"`,
 			wantHit: "",
 		},
 		{
