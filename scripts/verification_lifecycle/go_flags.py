@@ -44,3 +44,21 @@ def go_flags(environment, flags=()):
     if not any(name == "-trimpath" for name, _ in inherited):
         defaults = ("-trimpath", *defaults)
     return GoFlags(fixed, defaults, race)
+
+
+def without_trimpath(environment):
+    """Return a copy of environment with GOFLAGS preserving every option except -trimpath."""
+    env = dict(environment)
+    raw = env.get("GOFLAGS")
+    if raw is None:
+        return env
+    kept = [
+        token
+        for name, group in _options(shlex.split(raw))
+        if name != "-trimpath"
+        for token in group
+    ]
+    # Keep GOFLAGS non-empty when trimming leaves no other flags so a persistent
+    # GOENV GOFLAGS=-trimpath default is not reactivated.
+    env["GOFLAGS"] = shlex.join(kept) if kept else "-trimpath=false"
+    return env
