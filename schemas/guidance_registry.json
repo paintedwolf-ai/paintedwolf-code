@@ -3740,6 +3740,12 @@
       "emit": "guard:worker",
       "summary": "An attempted file mutation has no confirmed artifact in this worker's completion evidence."
     },
+    "WORKER_MESSAGE_TOO_LARGE": {
+      "branch_instruction": "Branch on Code WORKER_MESSAGE_TOO_LARGE; shorten the body to at most {{ paintedwolf.cap }} UTF-8 bytes and reference a file or artifact for longer content",
+      "category": "recoverable",
+      "emit": "guard:instruct_worker",
+      "summary": "The message body is {{ paintedwolf.bytes }} UTF-8 bytes, above the {{ paintedwolf.cap }}-byte limit."
+    },
     "WORKER_NAME_UNKNOWN": {
       "branch_instruction": "Branch on Code WORKER_NAME_UNKNOWN; do not retry the same call",
       "category": "recoverable",
