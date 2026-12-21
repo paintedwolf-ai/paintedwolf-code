@@ -2117,10 +2117,10 @@
       "macos": 5
     },
     "max_parallel": {
-      "fast": 6,
+      "fast": 4,
       "integration": 12,
       "check": 3,
-      "nightly": 6,
+      "nightly": 3,
       "release": 1
     }
   },
