@@ -29,7 +29,7 @@ func MeasureFileSummary(ctx context.Context, p Parser, f File, src []byte, inven
 func measuredSummaryBytes(m *fileSummary) int64 {
 	var n int64
 	n += int64(unsafe.Sizeof(*m))
-	n += int64(len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module))
+	n += int64(len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
 	n += int64(cap(m.exports.modules)) * int64(unsafe.Sizeof(""))
 	for _, s := range m.exports.modules {
 		n += int64(len(s))
@@ -102,7 +102,7 @@ type SummaryDefRow struct {
 }
 
 // SummaryBindOut holds the bound rows and counts from summarizing and binding a
-// workspace through Cache.readSummary + moduleView without altering production
+// workspace through Cache.readSummary + summaryView without altering production
 // canProject/streamModules eligibility.
 type SummaryBindOut struct {
 	Calls         []SummaryCallRow
@@ -111,7 +111,7 @@ type SummaryBindOut struct {
 	DeferredCount int
 }
 
-// SummarizeAndBindForTest exercises Cache.readSummary + moduleView + bindDeferred
+// SummarizeAndBindForTest exercises Cache.readSummary + summaryView + bindDeferred
 // directly for any language without enabling production non-Python streaming.
 func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Parser) (SummaryBindOut, error) {
 	files, err := view.Files(ctx)
@@ -125,7 +125,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	s := NewSourceWithBudget(cache, view, p, nil)
 	defer func() { _ = s.Close() }()
 	root := fingerprint(id.RootID, id.Visibility, id.SnapshotID, p.Version())
-	v := &moduleView{
+	v := &summaryView{
 		root:       root,
 		byPath:     map[string]*fileSummary{},
 		modules:    map[namespace][]*fileSummary{},

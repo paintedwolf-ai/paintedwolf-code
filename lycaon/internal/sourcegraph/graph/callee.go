@@ -2,6 +2,9 @@ package graph
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -13,12 +16,11 @@ type pkgDeclEntry struct {
 	decl summaryDecl
 }
 
-type moduleView struct {
+type summaryView struct {
 	root        string
 	writes      pythonMutations
 	byTarget    rows
 	projections map[string]rows
-	other       []File
 	docs        []*fileSummary
 	byPath      map[string]*fileSummary
 	modules     map[namespace][]*fileSummary
@@ -30,11 +32,12 @@ type moduleView struct {
 	leftOut     leftOutIndex
 }
 
-func (s *Source) moduleInventory(ctx context.Context) error {
+func (s *Source) summaryInventory(ctx context.Context) error {
 	if s.compact != nil {
 		return nil
 	}
-	mark := len(s.releases)
+	s.compactMark = len(s.releases)
+	mark := s.compactMark
 	defer func() {
 		if s.compact == nil {
 			s.rollback(mark)
@@ -43,7 +46,7 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	if err := s.charge(ctx, int64(1024*len(s.inventory))); err != nil {
 		return err
 	}
-	v := &moduleView{
+	v := &summaryView{
 		projections: map[string]rows{},
 		byPath:      map[string]*fileSummary{},
 		modules:     map[namespace][]*fileSummary{},
@@ -51,7 +54,7 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 		goFuncs:     map[goFunction][]pkgDeclEntry{},
 		packages:    packagesOf(s.inventory),
 	}
-	if err := s.streamModules(ctx, v); err != nil {
+	if err := s.streamFiles(ctx, v); err != nil {
 		return err
 	}
 	if err := v.prepareLeftOut(ctx, s); err != nil {
@@ -68,9 +71,9 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	return nil
 }
 
-// LoadCallee accepts only a solver-proven literal equality. For large
-// Python inventories, stream per-file lowering and bind imports once the
-// full module set is known. A skipped module cannot create uniqueness.
+// LoadCallee accepts only a solver-proven literal equality. For inventories of
+// 32 or more files, stream per-file summaries and bind deferred references once
+// the full export index is known. A skipped file cannot create uniqueness.
 func (s *Source) LoadCallee(ctx context.Context, tables []string, name string) (relation.Snapshot, error) {
 	if len(tables) != 1 || tables[0] != "calls" || name == "" {
 		return relation.Snapshot{}, ErrSyntax
@@ -95,7 +98,7 @@ func (s *Source) LoadCallee(ctx context.Context, tables []string, name string) (
 }
 
 func (s *Source) canProject(tables []string) bool {
-	if len(s.inventory) < 32 {
+	if len(s.inventory) < 32 || len(tables) == 0 {
 		return false
 	}
 	for _, table := range tables {
@@ -103,20 +106,11 @@ func (s *Source) canProject(tables []string) bool {
 			return false
 		}
 	}
-	candidates := 0
-	for _, f := range s.inventory {
-		if f.Lang == "python" {
-			candidates++
-			if candidates >= 32 {
-				return true
-			}
-		}
-	}
-	return false
+	return true
 }
 
 func (s *Source) project(ctx context.Context, tables []string, name string) (relation.Snapshot, error) {
-	if err := s.moduleInventory(ctx); err != nil {
+	if err := s.summaryInventory(ctx); err != nil {
 		return relation.Snapshot{}, err
 	}
 	requested := demand{}
@@ -155,72 +149,144 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		if err := ctx.Err(); err != nil {
 			return relation.Snapshot{}, err
 		}
-		for rel := range requested {
-			a.counts[scope{m.exports.file.Path, rel}] = tally{count: int64(m.sites.nodes)}
-		}
-		prefix := filePrefix(root, m.exports.file)
-		if requested["definitions"] {
-			if err := s.charge(ctx, int64(512*len(m.exports.decls))); err != nil {
-				return relation.Snapshot{}, err
-			}
-			for _, b := range m.exports.decls {
-				a.definition(nodeID(prefix, b.index, b.node), b.name, b.qualified, b.kind, m.exports.file, b.node)
-			}
-		}
-		if m.exports.recovered {
-			a.omit(m.exports.file, "parse_recovery")
-			continue
-		}
-		if !requested["calls"] {
-			continue
-		}
-		unresolved := m.sites.unresolved
-		for _, site := range m.sites.calls {
-			var target decl
-			var resolved bool
-			if site.target >= 0 {
-				d := m.exports.decls[site.target]
-				target = s.compact.declFrom(m.exports.file, d)
-				resolved = target.kind == "function"
-			} else if site.deferred.kind != deferNone {
-				options, _ := bindDeferred(s.compact, a.noteLeftOut, m.exports.module, site.deferred)
-				if len(options) == 1 && options[0].kind == "function" {
-					target = options[0]
-					resolved = true
-				}
-			}
-			if !resolved {
-				unresolved++
-				continue
-			}
-
-			if err := s.charge(ctx, 1024); err != nil {
-				return relation.Snapshot{}, err
-			}
-			owner := m.exports.decls[site.owner]
-			n := site.node
-			id := nodeID(prefix, site.index, n)
-			if site.returned == nil {
-				a.gap(m.exports.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
-			}
-			a.emit("calls", owner.qualified, target.qualified, m.exports.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), target.id, int64(n.Column), site.use, m.exports.file.Lang)
-		}
-		// One row per site keeps the unresolved count without retaining sites.
-		for range unresolved {
-			a.gap(m.exports.file, "calls", "unbounded_dispatch", "resolution", nil, nil, nil)
-		}
-	}
-	if len(s.compact.other) > 0 {
-		if err := s.coldFiles(ctx, a, s.compact.other); err != nil {
-			return relation.Snapshot{}, err
-		}
-		if err := a.resolve(ctx, s); err != nil {
+		if err := s.projectFile(ctx, a, requested, root, m); err != nil {
 			return relation.Snapshot{}, err
 		}
 	}
 	a.finish()
 	s.compact.projections[which] = a.rows
 	return s.filter(ctx, a.rows, name)
+}
+
+func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand, root string, m *fileSummary) error {
+	chargeMark := len(s.releases)
+	defMark := len(a.rows["definitions"])
+	callMark := len(a.rows["calls"])
+	diagMark := len(a.rows["diagnostics"])
+	clearRows := func(rel string, mark int) {
+		slice := a.rows[rel]
+		clear(slice[mark:])
+		a.rows[rel] = slice[:mark]
+	}
+	rollbackFile := func() {
+		s.rollback(chargeMark)
+		clearRows("definitions", defMark)
+		clearRows("calls", callMark)
+		clearRows("diagnostics", diagMark)
+		for rel := range requested {
+			delete(a.counts, scope{m.exports.file.Path, rel})
+		}
+		a.omit(m.exports.file, "resource_limit")
+	}
+	for rel := range requested {
+		a.counts[scope{m.exports.file.Path, rel}] = tally{count: int64(m.sites.nodes)}
+	}
+	prefix := filePrefix(root, m.exports.file)
+	if requested["definitions"] {
+		if err := s.charge(ctx, int64(512*len(m.exports.decls))); err != nil {
+			if errors.Is(err, ErrLimit) {
+				rollbackFile()
+				return nil
+			}
+			return err
+		}
+		for _, b := range m.exports.decls {
+			a.definition(nodeID(prefix, b.index, b.node), b.name, b.qualified, b.kind, m.exports.file, b.node)
+		}
+	}
+	if m.exports.recovered {
+		a.omit(m.exports.file, "parse_recovery")
+		return nil
+	}
+	if m.exports.hasText {
+		a.recordScope(m.exports.file, m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
+	}
+	if !requested["calls"] {
+		return nil
+	}
+	var unresolvedByReason map[string]int
+	if m.sites.unresolved > 0 {
+		if err := s.charge(ctx, int64(256*m.sites.unresolved)); err != nil {
+			if errors.Is(err, ErrLimit) {
+				rollbackFile()
+				return nil
+			}
+			return err
+		}
+		unresolvedByReason = map[string]int{"unbounded_dispatch": m.sites.unresolved}
+	}
+	var leftOutSets []namespace
+	noteLeftOut := func(lang, set string) {
+		leftOutSets = append(leftOutSets, namespace{lang, set})
+	}
+	for _, site := range m.sites.calls {
+		var target decl
+		var options []decl
+		var resolved bool
+		var basis string
+		if site.target >= 0 {
+			d := m.exports.decls[site.target]
+			target = s.compact.declFrom(m.exports.file, d)
+			options = []decl{target}
+			resolved = target.kind == "function"
+		} else if site.deferred.kind != deferNone {
+			opts, b := bindDeferred(s.compact, noteLeftOut, m.exports.module, site.deferred)
+			options, basis = opts, b
+			if len(options) == 1 && options[0].kind == "function" {
+				target = options[0]
+				resolved = true
+			}
+		}
+		if !resolved {
+			if err := s.charge(ctx, 256); err != nil {
+				if errors.Is(err, ErrLimit) {
+					rollbackFile()
+					return nil
+				}
+				return err
+			}
+			if unresolvedByReason == nil {
+				unresolvedByReason = map[string]int{}
+			}
+			unresolvedByReason[classifyUnresolved(len(options), basis)]++
+			continue
+		}
+
+		if err := s.charge(ctx, 1024); err != nil {
+			if errors.Is(err, ErrLimit) {
+				rollbackFile()
+				return nil
+			}
+			return err
+		}
+		owner := m.exports.decls[site.owner]
+		n := site.node
+		id := nodeID(prefix, site.index, n)
+		if site.returned == nil {
+			a.gap(m.exports.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
+		}
+		a.emit("calls", owner.qualified, target.qualified, m.exports.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), target.id, int64(n.Column), site.use, m.exports.file.Lang)
+	}
+	if len(leftOutSets) > 0 {
+		if err := s.charge(ctx, int64(256*len(leftOutSets))); err != nil {
+			if errors.Is(err, ErrLimit) {
+				rollbackFile()
+				return nil
+			}
+			return err
+		}
+		for _, ns := range leftOutSets {
+			a.noteLeftOut(ns.lang, ns.name)
+		}
+	}
+	// One row per unresolved site keeps the unresolved count and exact reason
+	// without retaining sites.
+	for _, reason := range slices.Sorted(maps.Keys(unresolvedByReason)) {
+		for range unresolvedByReason[reason] {
+			a.gap(m.exports.file, "calls", reason, "resolution", nil, nil, nil)
+		}
+	}
+	return nil
 }
 
 func (s *Source) filter(ctx context.Context, ready rows, name string) (relation.Snapshot, error) {

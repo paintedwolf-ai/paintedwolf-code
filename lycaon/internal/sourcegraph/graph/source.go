@@ -20,7 +20,8 @@ type Source struct {
 	requirements                GoRequirements
 	moduleRead                  bool
 	inventoryDigest, baseDigest string
-	compact                     *moduleView
+	compact                     *summaryView
+	compactMark                 int
 	paths                       map[string]*Source
 	mu                          sync.Mutex
 	cache                       *Cache
@@ -247,12 +248,20 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 func (s *Source) Trim() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.live == nil || !s.trimmable() {
+	if s.closed || s.calls != nil || s.comparison != nil || len(s.paths) > 0 {
 		return false
 	}
-	s.live = nil
-	s.rollback(s.liveMark)
-	return true
+	if s.live != nil && s.compact == nil {
+		s.live = nil
+		s.rollback(s.liveMark)
+		return true
+	}
+	if s.compact != nil && s.live == nil {
+		s.compact = nil
+		s.rollback(s.compactMark)
+		return true
+	}
+	return false
 }
 
 func (s *Source) trimmable() bool {

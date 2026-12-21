@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -49,15 +50,15 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 			}
 			c := managed(t, files)
 			decoys := fmt.Sprintf("SELECT count(*) FROM definitions WHERE name='%s'", s.Method)
-			got, stderr := c.queryStreams(t, decoys, status)
+			got, defRes := c.queryResult(t, decoys, status)
 			if got == "0\n" {
 				t.Fatalf("no confusable declaration of %s", s.Method)
 			}
 			// An incomplete read that never touches calls names no call sites.
 			if status == 3 {
 				controls++
-				if strings.Contains(stderr, "unresolved_calls=") {
-					t.Fatalf("definitions read counts unresolved calls: %q", stderr)
+				if defRes.UnresolvedCalls != 0 {
+					t.Fatalf("definitions read counts %d unresolved calls", defRes.UnresolvedCalls)
 				}
 			}
 			site := fmt.Sprintf("SELECT u.spelling,u.reason,u.bounded FROM unresolved_calls u JOIN nodes n ON n.id=u.site_id WHERE n.start_byte<=%d AND n.end_byte>=%d", start+member+len(s.Method), start+member)
@@ -65,13 +66,17 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 			if len(fields) != 3 || lastIdentifier(fields[0]) != s.Method || fields[1] != "dynamic_receiver" || fields[2] != "0" {
 				t.Fatalf("receiver site recorded as %q", fields)
 			}
-			sites := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls", status))
-			out, stderr := c.queryStreams(t, "SELECT callee FROM calls", 3)
+			sitesText := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls", status))
+			wantSites, err := strconv.ParseInt(sitesText, 10, 64)
+			if err != nil {
+				t.Fatalf("invalid unresolved_calls count %q: %v", sitesText, err)
+			}
+			out, callRes := c.queryResult(t, "SELECT callee FROM calls", 3)
 			if out != "" {
 				t.Fatalf("receiver call bound to %q", out)
 			}
-			if !strings.Contains(stderr, " unresolved_calls="+sites+"\n") {
-				t.Fatalf("incomplete calls read does not count %s unresolved sites: %q", sites, stderr)
+			if callRes.UnresolvedCalls != wantSites {
+				t.Fatalf("incomplete calls read reported %d unresolved sites, want %d", callRes.UnresolvedCalls, wantSites)
 			}
 		})
 	}
@@ -90,7 +95,7 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 	}
 }
 
-func (c *command) queryStreams(t *testing.T, sql string, status int) (string, string) {
+func (c *command) queryResult(t *testing.T, sql string, status int) (string, shell.Result) {
 	t.Helper()
 	c.generation++
 	var out, stderr bytes.Buffer
@@ -98,7 +103,7 @@ func (c *command) queryStreams(t *testing.T, sql string, status int) (string, st
 	if err != nil || res.Status != status {
 		t.Fatalf("SQL %s: status %d, want %d; err=%v stderr=%s", sql, res.Status, status, err, &stderr)
 	}
-	return out.String(), stderr.String()
+	return out.String(), res
 }
 
 func lastIdentifier(s string) string {
@@ -119,7 +124,7 @@ func TestUnresolvedReasonsAreDocumented(t *testing.T) {
 	}
 	c := managed(t, w)
 	// Partial grammars make the read incomplete; the rows present still count.
-	out, _ := c.queryStreams(t, "SELECT DISTINCT reason FROM unresolved_calls ORDER BY reason", 3)
+	out, _ := c.queryResult(t, "SELECT DISTINCT reason FROM unresolved_calls ORDER BY reason", 3)
 	known := map[string]bool{}
 	for _, r := range relation.UnresolvedReasons {
 		if known[r.Name] {

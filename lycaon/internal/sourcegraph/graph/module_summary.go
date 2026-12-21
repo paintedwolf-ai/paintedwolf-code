@@ -58,6 +58,9 @@ type fileExports struct {
 	module      string
 	modules     []string
 	recovered   bool
+	hasText     bool
+	directProof bool
+	root        Node
 	py          pythonModule
 	modified    []string
 	packages    []packageExport
@@ -83,7 +86,7 @@ type fileSummary struct {
 }
 
 func (m *fileSummary) bytes() int64 {
-	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module))
+	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
 	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288)
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
@@ -144,13 +147,22 @@ func summarize(ctx context.Context, u *unit, pk pythonPackages) (*fileSummary, e
 	for i, name := range names {
 		clonedNames[i] = strings.Clone(name)
 	}
+	var rootNode Node
+	if len(d.unit.nodes) > 0 {
+		rootNode = d.unit.nodes[0]
+		rootNode.Kind = strings.Clone(rootNode.Kind)
+		rootNode.Field = strings.Clone(rootNode.Field)
+	}
 	m := &fileSummary{
 		context: summaryContext(d.unit.file, pk),
 		exports: fileExports{
-			file:      d.unit.file,
-			module:    strings.Clone(d.module),
-			modules:   clonedNames,
-			recovered: d.unit.malformed,
+			file:        d.unit.file,
+			module:      strings.Clone(d.module),
+			modules:     clonedNames,
+			recovered:   d.unit.malformed,
+			hasText:     len(d.unit.text) > 0,
+			directProof: d.directProof,
+			root:        rootNode,
 		},
 		sites: fileSites{nodes: len(d.unit.nodes)},
 	}
@@ -261,23 +273,41 @@ func (c *Cache) dropModule(el *list.Element) {
 	e.drop()
 }
 
-func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
+func (s *Source) readSummaryHit(ctx context.Context, k key, pk pythonPackages) (*entry, bool, error) {
 	c := s.cache
 	sk := summaryKey{k, summaryContext(k.file, pk)}
 	c.mu.Lock()
 	if c.retired[k.root] || c.closed {
 		c.mu.Unlock()
-		return nil, ErrRevoked
+		return nil, false, ErrRevoked
 	}
-	if el := c.modules[sk]; el != nil {
-		c.compact.MoveToFront(el)
-		e := el.Value.(*entry)
-		e.refs++
-		c.stats.ModuleHits++
+	el := c.modules[sk]
+	if el == nil {
 		c.mu.Unlock()
-		return e, nil
+		return nil, false, nil
 	}
+	c.compact.MoveToFront(el)
+	e := el.Value.(*entry)
+	e.refs++
+	c.stats.ModuleHits++
 	c.mu.Unlock()
+	if s.transient != nil {
+		release, err := s.transient.Reserve(ctx, k.root, scratchBytes(k.file.Size, e.module.sites.nodes))
+		if err != nil {
+			c.unpin(e)
+			return nil, true, err
+		}
+		release()
+	}
+	return e, true, nil
+}
+
+func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
+	if e, ok, err := s.readSummaryHit(ctx, k, pk); ok || err != nil {
+		return e, err
+	}
+	c := s.cache
+	sk := summaryKey{k, summaryContext(k.file, pk)}
 	body, err := c.get(ctx, k, s.parser, s.view, s.transient)
 	if err != nil {
 		return nil, err

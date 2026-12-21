@@ -298,23 +298,36 @@ func (d *document) invoke(i int) {
 	}
 }
 
+// classifyUnresolved maps an unresolved call site's candidate option count and
+// basis to its canonical resolution reason. Both full-document resolution and
+// file-summary projection share this single owner.
+func classifyUnresolved(optionCount int, basis string) string {
+	switch {
+	case optionCount > MaxCandidates:
+		return "candidate_overflow"
+	case optionCount > 1:
+		return "ambiguous_target"
+	case optionCount == 1:
+		return "unknown_callable"
+	case basis != "":
+		return basis
+	default:
+		return "unbounded_dispatch"
+	}
+}
+
 func (d *document) unresolved(i int, name string, options []decl, basis string) {
 	r := d.analysis
 	n := d.unit.nodes[i]
-	reason := basis
 	limit := min(len(options), MaxCandidates, d.candidateRemaining)
 	d.candidateRemaining -= limit
 	bounded := len(options) > 1 && limit == len(options) && basis == "lexical_binding" && d.unit.file.Lang == "ql" && len(r.omissions) == 0
+	reason := classifyUnresolved(len(options), basis)
 	if len(options) > limit && limit < MaxCandidates {
 		reason = "candidate_budget"
 		d.gap(i, "call_candidates", reason)
-	} else if len(options) > MaxCandidates {
-		reason = "candidate_overflow"
+	} else if reason == "candidate_overflow" {
 		d.gap(i, "call_candidates", reason)
-	} else if len(options) > 1 {
-		reason = "ambiguous_target"
-	} else if len(options) == 1 {
-		reason = "unknown_callable"
 	}
 	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
 	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), reason)
