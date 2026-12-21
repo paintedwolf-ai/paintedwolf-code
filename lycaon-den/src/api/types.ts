@@ -11832,8 +11832,7 @@ export interface components {
              * @description Monotone project watch event position, independent of the editable watch revision.
              */
             sequence: number;
-            /** @enum {string} */
-            watch_state: "enabled" | "paused" | "disabled" | "completed" | "deleted";
+            watch_state: components["schemas"]["WatchRunWatchState"];
             /** Format: date-time */
             reserved_at?: string;
             /** Format: uuid */
@@ -12873,6 +12872,11 @@ export interface components {
          */
         VerificationObservedVerdict: "passed" | "failed" | "unverifiable" | "skipped";
         /**
+         * @description Whether a recorded verification observation matches the session's current source revision and root.
+         * @enum {string}
+         */
+        VerificationSourceMatch: "current" | "different_source" | "unknown";
+        /**
          * @description What a verification attempt covers, derived from its run disposition.
          * @enum {string}
          */
@@ -12892,8 +12896,7 @@ export interface components {
             observed_verdict?: components["schemas"]["VerificationObservedVerdict"];
             exit_code?: number;
             assertion_satisfied?: boolean;
-            /** @enum {string} */
-            source_match: "current" | "different_source" | "unknown";
+            source_match: components["schemas"]["VerificationSourceMatch"];
             coverage: components["schemas"]["VerificationCoverage"];
             prior_user_intent?: boolean;
             detail_ref?: string;
@@ -18134,12 +18137,13 @@ export interface components {
             /** @description What was wrong, for display beside the row. */
             detail?: string;
         };
+        /**
+         * @description Why a project settings overlay file was not fully applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
+         * @enum {string}
+         */
+        ProjectSettingsRejectCode: "project_unreadable" | "project_fields_forbidden";
         ProjectSettingsRejectedRow: {
-            /**
-             * @description Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
-             * @enum {string}
-             */
-            code: "project_unreadable" | "project_fields_forbidden";
+            code: components["schemas"]["ProjectSettingsRejectCode"];
             /** @description What was wrong, naming the file. */
             detail: string;
         };
@@ -19239,9 +19243,13 @@ export interface components {
             rows: number;
             complete: boolean;
         };
+        /**
+         * @description Closed failure classification for a source view that could not be prepared or retained.
+         * @enum {string}
+         */
+        SourceViewFailureCode: "unavailable" | "resource_limit" | "preparation_failed" | "expired";
         SourceViewFailure: {
-            /** @enum {string} */
-            code: "unavailable" | "resource_limit" | "preparation_failed" | "expired";
+            code: components["schemas"]["SourceViewFailureCode"];
             message: string;
         };
         SourceTreeView: {
@@ -19674,6 +19682,11 @@ export interface components {
             id: string;
             view: components["schemas"]["SourceView"];
         };
+        /**
+         * @description Projected state of the standing watch that owns a watch run (WatchState.person_owned plus deleted).
+         * @enum {string}
+         */
+        WatchRunWatchState: "enabled" | "paused" | "disabled" | "completed" | "deleted";
         /**
          * @description State a standing watch update may request.
          * @enum {string}
@@ -35364,6 +35377,7 @@ export type CompletionReportRequestedCheck = components["schemas"]["CompletionRe
 export type VerificationRunDisposition = components["schemas"]["VerificationRunDisposition"];
 export type VerificationExecutionState = components["schemas"]["VerificationExecutionState"];
 export type VerificationObservedVerdict = components["schemas"]["VerificationObservedVerdict"];
+export type VerificationSourceMatch = components["schemas"]["VerificationSourceMatch"];
 export type VerificationCoverage = components["schemas"]["VerificationCoverage"];
 export type CompletionReportVerificationAttempt = components["schemas"]["CompletionReportVerificationAttempt"];
 export type CompletionReportVerificationSummary = components["schemas"]["CompletionReportVerificationSummary"];
@@ -35844,6 +35858,7 @@ export type ApprovalRecentAskRow = components["schemas"]["ApprovalRecentAskRow"]
 export type ApprovalRecentAsksResponse = components["schemas"]["ApprovalRecentAsksResponse"];
 export type DetectionPackRejectCode = components["schemas"]["DetectionPackRejectCode"];
 export type DetectionPackRejectedRow = components["schemas"]["DetectionPackRejectedRow"];
+export type ProjectSettingsRejectCode = components["schemas"]["ProjectSettingsRejectCode"];
 export type ProjectSettingsRejectedRow = components["schemas"]["ProjectSettingsRejectedRow"];
 export type FileSummariesSettingsResponse = components["schemas"]["FileSummariesSettingsResponse"];
 export type UpdateFileSummariesSettingsRequest = components["schemas"]["UpdateFileSummariesSettingsRequest"];
@@ -35971,6 +35986,7 @@ export type SourceComparisonViewCreate = components["schemas"]["SourceComparison
 export type SourceViewCreate = components["schemas"]["SourceViewCreate"];
 export type SourceViewState = components["schemas"]["SourceViewState"];
 export type SourceViewExtent = components["schemas"]["SourceViewExtent"];
+export type SourceViewFailureCode = components["schemas"]["SourceViewFailureCode"];
 export type SourceViewFailure = components["schemas"]["SourceViewFailure"];
 export type SourceTreeView = components["schemas"]["SourceTreeView"];
 export type SourceReaderSide = components["schemas"]["SourceReaderSide"];
@@ -36018,6 +36034,7 @@ export type SourceComparisonSearchPage = components["schemas"]["SourceComparison
 export type SourceViewSearchPage = components["schemas"]["SourceViewSearchPage"];
 export type SourcePresentationCreate = components["schemas"]["SourcePresentationCreate"];
 export type SourcePresentation = components["schemas"]["SourcePresentation"];
+export type WatchRunWatchState = components["schemas"]["WatchRunWatchState"];
 export type StandingWatchUpdateState = components["schemas"]["StandingWatchUpdateState"];
 export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];

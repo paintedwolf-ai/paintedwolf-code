@@ -354,8 +354,7 @@ components:
           format: int64
           minimum: 0
         watch_state:
-          type: string
-          enum: [enabled, paused, disabled, completed, deleted]
+          $ref: './watch-run-watch-state.generated.yaml#/components/schemas/WatchRunWatchState'
         reserved_at:
           x-go-pointer: true
           type: string

@@ -516,11 +516,7 @@ components:
           x-go-pointer: true
           type: boolean
         source_match:
-          type: string
-          enum:
-          - current
-          - different_source
-          - unknown
+          $ref: ../verification-source-match.generated.yaml#/components/schemas/VerificationSourceMatch
         coverage:
           $ref: ../verification-coverage.generated.yaml#/components/schemas/VerificationCoverage
         prior_user_intent:

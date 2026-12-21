@@ -1,0 +1,9 @@
+# SourceViewFailureCode — closed failure classification for a source view.
+name: SourceViewFailureCode
+go_const_prefix: SourceViewFailureCode
+description: Closed failure classification for a source view that could not be prepared or retained.
+values:
+  - id: unavailable
+  - id: resource_limit
+  - id: preparation_failed
+  - id: expired

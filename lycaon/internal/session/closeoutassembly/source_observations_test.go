@@ -82,7 +82,7 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 		t.Fatal("assembly omitted the recorded check")
 	}
 	check := obs.VerificationSummary.Attempts[0]
-	if reads.Load() != 0 || check.SourceMatch != string(verification.SourceUnknown) || check.ObservedVerdict != api.VerificationObservedVerdictPassed {
+	if reads.Load() != 0 || check.SourceMatch != api.VerificationSourceMatchUnknown || check.ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatalf("unexpected history projection: reads=%d match=%s verdict=%s", reads.Load(), check.SourceMatch, check.ObservedVerdict)
 	}
 	if out.VerificationSummary.Attempts[0].CheckRef != check.CheckRef || out.VerificationSummary.Attempts[0].SourceMatch != check.SourceMatch {
@@ -93,11 +93,11 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 	var projected modelcall.CloseoutObservations
 	testutil.FailErr(t, "decode held-survey projection", json.Unmarshal([]byte(got), &projected))
 	if heldObs == nil || heldObs.VerificationSummary == nil || len(heldObs.VerificationSummary.Attempts) != 1 ||
-		heldObs.VerificationSummary.Attempts[0].SourceMatch != string(verification.SourceUnknown) || heldObs.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
+		heldObs.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown || heldObs.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatal("held survey changed typed historical evidence")
 	}
 	if projected.VerificationSummary == nil || len(projected.VerificationSummary.Attempts) != 1 ||
-		projected.VerificationSummary.Attempts[0].SourceMatch != string(verification.SourceUnknown) || projected.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
+		projected.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown || projected.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatal("held survey changed historical evidence")
 	}
 
@@ -205,7 +205,7 @@ func TestCloseoutObservationsTransitionFromPendingUnknownToPersistedSourceMatch(
 		return nil
 	}
 
-	assertTransition := func(label, checkRef, wantPersisted string) {
+	assertTransition := func(label, checkRef string, wantPersisted api.VerificationSourceMatch) {
 		t.Helper()
 		_, pendingObs := s.SynthesisEvidenceForAssembly(ctx, sess, "", surface.ImplementSessionState{})
 		if pendingObs == nil {
@@ -215,7 +215,7 @@ func TestCloseoutObservationsTransitionFromPendingUnknownToPersistedSourceMatch(
 		if pendingAtt == nil {
 			t.Fatalf("%s: pending summary missing attempt %q", label, checkRef)
 		}
-		if pendingAtt.SourceMatch != string(verification.SourceUnknown) || pendingAtt.ObservedVerdict != api.VerificationObservedVerdictPassed || pendingAtt.StaleReason != "" {
+		if pendingAtt.SourceMatch != api.VerificationSourceMatchUnknown || pendingAtt.ObservedVerdict != api.VerificationObservedVerdictPassed || pendingAtt.StaleReason != "" {
 			t.Fatalf("%s: pending attempt = %+v, want unread unknown+passed with empty stale_reason", label, pendingAtt)
 		}
 		persisted := v.VerificationSummary(ctx, sess, nil)
@@ -230,25 +230,25 @@ func TestCloseoutObservationsTransitionFromPendingUnknownToPersistedSourceMatch(
 
 	// 1. Fresh unchanged source transitions unknown -> current.
 	recordPassingCheck("check-initial", time.Unix(1700000100, 0))
-	assertTransition("fresh unchanged", "check-initial", string(verification.SourceCurrent))
+	assertTransition("fresh unchanged", "check-initial", api.VerificationSourceMatchCurrent)
 
 	// 2. Stale content edit transitions unknown -> different_source.
 	testutil.FailErr(t, "edit gate.go", os.WriteFile(gatePath, []byte("package gate\nfunc Verify() bool { return false }\n"), 0o600))
-	assertTransition("stale content edit", "check-initial", string(verification.SourceChanged))
+	assertTransition("stale content edit", "check-initial", api.VerificationSourceMatchDifferentSource)
 
 	// 3. Stale deletion transitions unknown -> different_source.
 	testutil.FailErr(t, "delete gate.go", os.Remove(gatePath))
-	assertTransition("stale deletion", "check-initial", string(verification.SourceChanged))
+	assertTransition("stale deletion", "check-initial", api.VerificationSourceMatchDifferentSource)
 
 	// 4. Re-verification restores freshness on a new check while old check remains different_source.
 	testutil.FailErr(t, "restore gate.go", os.WriteFile(gatePath, []byte("package gate\nfunc Verify() bool { return true /* rev2 */ }\n"), 0o600))
 	recordPassingCheck("check-reverify", time.Unix(1700000200, 0))
-	assertTransition("reverified fresh", "check-reverify", string(verification.SourceCurrent))
-	if oldAtt := attemptByRef(v.VerificationSummary(ctx, sess, nil), "check-initial"); oldAtt == nil || oldAtt.SourceMatch != string(verification.SourceChanged) {
+	assertTransition("reverified fresh", "check-reverify", api.VerificationSourceMatchCurrent)
+	if oldAtt := attemptByRef(v.VerificationSummary(ctx, sess, nil), "check-initial"); oldAtt == nil || oldAtt.SourceMatch != api.VerificationSourceMatchDifferentSource {
 		t.Fatalf("superseded check-initial = %+v, want different_source", oldAtt)
 	}
 
 	// 5. Admitted unrelated-file edit transitions the re-verified check unknown -> different_source.
 	testutil.FailErr(t, "edit unrelated.go", os.WriteFile(unrelatedPath, []byte("package gate\nfunc Helper() int { return 99 }\n"), 0o600))
-	assertTransition("stale admitted unrelated edit", "check-reverify", string(verification.SourceChanged))
+	assertTransition("stale admitted unrelated edit", "check-reverify", api.VerificationSourceMatchDifferentSource)
 }

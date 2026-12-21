@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func writeProjectFile(t *testing.T, projectDir, basename, body string) string {
@@ -96,11 +97,11 @@ func TestProjectLimitsFileAppliesOnlyItsSpendGuardrail(t *testing.T) {
 	}
 
 	rejected := store.ProjectRejected(projectDir)
-	if len(rejected) != 1 || rejected[0].Code != ProjectSettingsFieldsForbidden ||
+	if len(rejected) != 1 || rejected[0].Code != wire.ProjectSettingsRejectProjectFieldsForbidden ||
 		!strings.Contains(rejected[0].Detail, "coordinator_loop, llm_turn_timeout_sec, max_iterations, max_tool_result_bytes") {
 		t.Fatalf("rejections = %+v, want the ignored device-only keys", rejected)
 	}
-	if rows := RejectedRows(rejected); len(rows) != 1 || rows[0].Code != ProjectSettingsFieldsForbidden {
+	if rows := RejectedRows(rejected); len(rows) != 1 || rows[0].Code != wire.ProjectSettingsRejectProjectFieldsForbidden {
 		t.Fatalf("rejected rows = %+v", rows)
 	}
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameLimits, path, body, func() error {
@@ -139,7 +140,7 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameReview, path, body, func() error {
 		return store.PutProject(projectDir, ReviewConfig{})
 	})
-	if got := ReviewToDTO("project", cfg, nil, store.ProjectRejected(projectDir)); len(got.Rejected) != 1 || got.Rejected[0].Code != ProjectSettingsUnreadable {
+	if got := ReviewToDTO("project", cfg, nil, store.ProjectRejected(projectDir)); len(got.Rejected) != 1 || got.Rejected[0].Code != wire.ProjectSettingsRejectProjectUnreadable {
 		t.Fatalf("review response rejected = %+v", got.Rejected)
 	}
 	healthy := t.TempDir()
