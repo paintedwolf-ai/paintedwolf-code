@@ -53,8 +53,8 @@ func TestComposedFieldAndContextCarrier(t *testing.T) {
 	if plain, ok := composedField("plain", nil).(string); !ok || plain != "plain" {
 		t.Fatalf("composedField without values = %T(%v), want plain string", composedField("plain", nil), composedField("plain", nil))
 	}
-	if _, ok := composedField("with call", []hostsyntax.Encoded{call}).(pongoplain.Composed); !ok {
-		t.Fatalf("composedField with values did not return pongoplain.Composed")
+	if _, ok := composedField("with call", []hostsyntax.Encoded{call}).(pongoplain.ComposedValue); !ok {
+		t.Fatalf("composedField with values did not return pongoplain.ComposedValue")
 	}
 	fields := map[string][]hostsyntax.Encoded{"fix": {call}}
 	ctx := WithEmittedCopyFields(t.Context(), fields)

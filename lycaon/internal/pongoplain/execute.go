@@ -274,7 +274,7 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, an
 				return val, provLeaf{values: []hostsyntax.Encoded{typed}}, nil
 			}
 			return val, nil, nil
-		case Composed:
+		case ComposedValue:
 			val, _, err := b.normalize(reflect.ValueOf(typed.text), depth)
 			if err != nil {
 				return reflect.Value{}, nil, err
