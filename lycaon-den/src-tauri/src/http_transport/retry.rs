@@ -115,7 +115,9 @@ pub(crate) fn parse_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<
     if raw.is_empty() {
         return None;
     }
-    if let Ok(secs) = raw.parse::<u64>() {
+    if raw.bytes().all(|b| b.is_ascii_digit()) {
+        // Oversized valid integers saturate to u64::MAX so they always exceed remaining budget.
+        let secs = raw.parse::<u64>().unwrap_or(u64::MAX);
         return Some(Duration::from_secs(secs));
     }
     let target_unix = DateTime::parse_from_rfc2822(raw).ok()?.timestamp();
@@ -266,6 +268,55 @@ mod tests {
 
         headers.insert(RETRY_AFTER, "not-a-date".parse().unwrap());
         assert_eq!(parse_retry_after(&headers, now), None);
+
+        headers.insert(
+            RETRY_AFTER,
+            "999999999999999999999999999999999".parse().unwrap(),
+        );
+        assert_eq!(
+            parse_retry_after(&headers, now),
+            Some(Duration::from_secs(u64::MAX))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn oversized_retry_after_integer_stops_immediately_without_wrapping() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            RETRY_AFTER,
+            "999999999999999999999999999999999".parse().unwrap(),
+        );
+        let retry_after = parse_retry_after(&headers, UNIX_EPOCH);
+        assert_eq!(retry_after, Some(Duration::from_secs(u64::MAX)));
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let started = Instant::now();
+        let result: Result<(), &str> = run_with_retry(
+            RetryPolicy {
+                max_attempts: 4,
+                base_delay: Duration::from_millis(5),
+                max_delay: Duration::from_millis(50),
+                jitter: false,
+            },
+            started + Duration::from_secs(30),
+            || false,
+            || "cancelled",
+            move |_| {
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    Err(AttemptError::transient_with_retry_after(
+                        "rate-limited",
+                        retry_after,
+                    ))
+                }
+            },
+        )
+        .await;
+        assert_eq!(result, Err("rate-limited"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(Instant::now(), started);
     }
 
     #[tokio::test(start_paused = true)]
