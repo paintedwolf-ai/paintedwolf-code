@@ -75,7 +75,7 @@ type sidecarResponse struct {
 type managedSidecar struct {
 	id           int
 	cmd          *exec.Cmd
-	pid          int
+	inc          osprocess.Incarnation
 	leaderExited chan struct{}
 
 	reapMu   sync.Mutex
@@ -83,16 +83,14 @@ type managedSidecar struct {
 	exitCode int
 }
 
-// signalOwnedGroup signals -pid while cmd is an unreaped direct child of this
-// process. POSIX guarantees the PID and PGID cannot be reused until cmd.Wait
-// reaps the leader, so this reaches surviving descendants even after the leader
-// has exited and become a zombie.
-func signalOwnedGroup(pid int, sig syscall.Signal) error {
-	if pid <= 0 {
-		return nil
-	}
-	err := syscall.Kill(-pid, sig)
-	if err == nil || errors.Is(err, syscall.ESRCH) {
+// signalGroupIgnoreDone delivers sig to the process group led by inc while cmd
+// is an unreaped direct child of this process. POSIX guarantees the PID and
+// PGID cannot be reused until cmd.Wait reaps the leader, so SignalGroup still
+// validates the leader's start timestamp and reaches surviving descendants even
+// after the leader has exited and become a zombie.
+func signalGroupIgnoreDone(inc osprocess.Incarnation, sig syscall.Signal) error {
+	err := osprocess.SignalGroup(inc, sig)
+	if err == nil || errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone) {
 		return nil
 	}
 	return err
@@ -104,7 +102,7 @@ func (sc *managedSidecar) killGroupAndReap() (int, error) {
 	if sc.reaped {
 		return sc.exitCode, nil
 	}
-	sigErr := signalOwnedGroup(sc.pid, syscall.SIGKILL)
+	sigErr := signalGroupIgnoreDone(sc.inc, syscall.SIGKILL)
 	waitErr := sc.cmd.Wait()
 	sc.reaped = true
 	if sc.cmd.ProcessState != nil {
@@ -174,10 +172,16 @@ func (s *sidecarSupervisor) start(req sidecarRequest) sidecarResponse {
 	}
 	_ = logFile.Close()
 	pid := cmd.Process.Pid
-	if _, ok := s.incarnationOf(pid); !ok {
+	inc, ok := s.incarnationOf(pid)
+	if !ok {
 		// Kill the entire owned process group before reaping so no descendant
 		// escapes if ownership capture fails after spawn.
-		sigErr := signalOwnedGroup(pid, syscall.SIGKILL)
+		var sigErr error
+		if liveInc, liveOK := osprocess.IncarnationOf(pid); liveOK {
+			sigErr = signalGroupIgnoreDone(liveInc, syscall.SIGKILL)
+		} else {
+			sigErr = cmd.Process.Kill()
+		}
 		waitErr := cmd.Wait()
 		detail := fmt.Sprintf("failed to capture incarnation for pid %d", pid)
 		if cleanupErr := errors.Join(sigErr, ignoreExitError(waitErr)); cleanupErr != nil {
@@ -189,7 +193,7 @@ func (s *sidecarSupervisor) start(req sidecarRequest) sidecarResponse {
 	sc := &managedSidecar{
 		id:           s.nextID,
 		cmd:          cmd,
-		pid:          pid,
+		inc:          inc,
 		leaderExited: make(chan struct{}),
 	}
 	s.procs[sc.id] = sc
@@ -250,7 +254,7 @@ func (s *sidecarSupervisor) stop(id int, sigName string, timeoutMS int) sidecarR
 		alreadyReaped := sc.reaped
 		var termErr error
 		if !alreadyReaped {
-			termErr = signalOwnedGroup(sc.pid, syscall.SIGTERM)
+			termErr = signalGroupIgnoreDone(sc.inc, syscall.SIGTERM)
 		}
 		sc.reapMu.Unlock()
 		if termErr != nil {
