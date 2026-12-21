@@ -529,6 +529,7 @@ func deletePendingOutbox(
 		Args:        []string{access.Roots[prior.OutboxRoot]},
 		Broker:      access.Broker,
 		Budget:      access.Budget,
+		Origin:      access.Origin,
 		OperationID: execID + ":outbox-del",
 	}, prior.OutboxID); delErr != nil {
 		return fmt.Errorf("delete pending settled overlay outbox %q: %w", prior.OutboxID, delErr)

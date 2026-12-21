@@ -257,7 +257,7 @@ func (r *Reviews) reconcileApplying(ctx context.Context, planID, digest string) 
 	if rec.State == "applied" {
 		return rec, nil
 	}
-	return rec, &shell.IntentOutcomeError{PlanID: planID, State: rec.State, Reason: rec.Reason}
+	return rec, &shell.IntentOutcomeError{PlanID: planID, State: rec.State, Reason: rec.Reason, MovedSources: rec.MovedSources}
 }
 
 func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
@@ -290,12 +290,12 @@ func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
 	if err != nil || targetPlan.Digest != in.Apply.Digest {
 		rec := Review{Intent: in, State: "refused", Reason: "invalid_plan"}
 		_ = r.save(ctx, rec, "pending")
-		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: rec.State, Reason: rec.Reason, Err: ErrUnavailable}
+		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: rec.State, Reason: rec.Reason, MovedSources: rec.MovedSources, Err: ErrUnavailable}
 	}
 	if targetPlan.State != "ready" {
 		rec := Review{Intent: in, State: "refused", Reason: "plan_already_" + targetPlan.State}
 		_ = r.save(ctx, rec, "pending")
-		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: rec.State, Reason: rec.Reason, Err: ErrStale}
+		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: rec.State, Reason: rec.Reason, MovedSources: rec.MovedSources, Err: ErrStale}
 	}
 	if err := r.save(ctx, Review{Intent: in, State: "applying"}, "pending"); err != nil {
 		return err
