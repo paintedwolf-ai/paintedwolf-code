@@ -324,9 +324,11 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		if err != nil {
 			return err
 		}
-		if err := buildStagedReviewAndDigest(ctx, in, &rebuilt, req, s.store.in.Budget); err != nil {
+		rebuiltRelease, err := buildStagedReviewAndDigest(ctx, in, &rebuilt, req, s.store.in.Budget)
+		if err != nil {
 			return err
 		}
+		defer rebuiltRelease()
 		if rebuilt.Digest != summary.Digest {
 			return fail(ReviewDenied, "staged change set changed after approval")
 		}
