@@ -11,8 +11,9 @@ import (
 
 // ProgramTable holds frozen program and effect-mode admission for one request.
 type ProgramTable struct {
-	programs Programs
-	modes    ProgramModes
+	programs            Programs
+	modes               ProgramModes
+	redirectPublication bool
 }
 
 // NewProgramTable builds a frozen program and effect-mode table from admitted maps.
@@ -26,6 +27,23 @@ func NewProgramTable(programs map[string]bool, modes map[string]map[string]bool)
 		programs: func(name string) bool { return progCopy[name] },
 		modes:    func(name, mode string) bool { return modeCopy[name][mode] },
 	}
+}
+
+// WithRedirectPublication returns a copy of t with output-redirect publication
+// authority set (matching write-owner RedirectPublication admission).
+func (t *ProgramTable) WithRedirectPublication(allowed bool) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.redirectPublication = allowed
+	return &cp
+}
+
+// RedirectPublication reports whether output redirection (>, >>) through the
+// write owner is admitted in the table.
+func (t *ProgramTable) RedirectPublication() bool {
+	return t != nil && t.redirectPublication
 }
 
 // TableFromPrograms wraps a program predicate without assuming mutating modes.
@@ -85,6 +103,12 @@ var loadGuaranteedModes = sync.OnceValue(func() map[string]map[string]bool {
 	}
 	return guaranteed
 })
+
+// RedirectPublication reports whether output redirection (>, >>) through the
+// write owner is admitted on this request (preserving loadable command routes).
+func (r Request) RedirectPublication() bool {
+	return r.Status(ProgramTool) != Absent && r.redirectPublication
+}
 
 // ProgramMode reports whether command name and effect mode are admitted on this request.
 func (r Request) ProgramMode(name, mode string) bool {

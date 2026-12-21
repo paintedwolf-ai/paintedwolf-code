@@ -1,0 +1,149 @@
+package toolhost
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+func TestDatabaseLinkAdmission(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	ctx := t.Context()
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}}
+	dir := filepath.Join(t.TempDir(), "databases", "session")
+	testutil.FailErr(t, "directory", os.MkdirAll(dir, 0700))
+	d := workspace.NewDirectory(dir, nil)
+	defer d.Close()
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "capture", err)
+	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
+	seeded := callComposedProgram(t, f, `sqlite3 "$db/root.db" "CREATE TABLE invoices AS SELECT 30 AS total"`)
+	if seeded.Status != 0 || seeded.CompletedEffects != 1 {
+		t.Fatalf("missing seed %+v", seeded)
+	}
+	image := filepath.Join(dir, frame.Entries()[0].Key+".sqlite")
+	retired := filepath.Join(filepath.Dir(dir), "retired", "old.sqlite")
+	testutil.FailErr(t, "retired directory", os.Mkdir(filepath.Dir(retired), 0700))
+	testutil.FailErr(t, "retired image", os.WriteFile(retired, []byte("retired investigation"), 0600))
+	launches := func() int {
+		var n int
+		testutil.FailErr(t, "launch receipts", f.Database.QueryRowContext(ctx, "SELECT count(*) FROM invocation_program_executions WHERE native_command='external'").Scan(&n))
+		return n
+	}
+	gate := new(observedDatabaseGate)
+	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	// A missing ordinary path retains device ownership. The external program
+	// can be absent or subject to its existing device policy.
+	fresh := filepath.Join(f.Dir, "fresh.db")
+	count := launches()
+	result := callComposedProgram(t, f, `sqlite3 ./fresh.db "CREATE TABLE device_only AS SELECT 1 AS i"`)
+	if launches() != count+1 {
+		t.Fatalf("ordinary creation lost device dispatch: %+v", result)
+	}
+	for _, st := range gate.take() {
+		if st.SessionDatabase() {
+			t.Fatal("device inherited local detection")
+		}
+	}
+	if result.Status == 0 {
+		check := callComposedProgram(t, f, `sqlite3 -readonly ./fresh.db "SELECT i FROM device_only"`)
+		if check.Status != 0 || check.Stdout != "1\n" {
+			t.Fatalf("ordinary creation %+v", check)
+		}
+		if stat, err := os.Stat(fresh); err != nil || stat.Size() == 0 {
+			t.Fatal("ordinary database absent", err)
+		}
+	}
+	t.Logf("device create program=%s status=%d launches=%d", result.ProgramID, result.Status, launches()-count)
+	for _, root := range []struct{ name, path string }{{"project", f.Dir}, {"scratch", f.ScratchDir}} {
+		ordinary := filepath.Join(root.path, "ordinary")
+		testutil.FailErr(t, "unrelated file", os.WriteFile(ordinary, []byte("ordinary"), 0600))
+		work := frame.LinkChecks()
+		for range 3 {
+			if got := callComposedProgram(t, f, fmt.Sprintf("cat '%s'", ordinary)); got.Status != 0 || got.Stdout != "ordinary" {
+				t.Fatalf("ordinary %+v", got)
+			}
+		}
+		if frame.LinkChecks() != work {
+			t.Fatal("single-link reads scanned private entries")
+		}
+		for _, kind := range []string{"hardlink", "ledger", "retired", "symlink", "parent"} {
+			t.Run(root.name+"/"+kind, func(t *testing.T) {
+				alias := filepath.Join(root.path, "linked")
+				target := image
+				link := os.Link
+				if kind == "symlink" || kind == "parent" {
+					link = os.Symlink
+				}
+				if kind == "ledger" {
+					target = filepath.Join(dir, "bindings.sqlite")
+				}
+				if kind == "retired" {
+					target = retired
+				}
+				if err := link(ordinary, alias); err != nil {
+					if runtime.GOOS == "windows" && (kind == "symlink" || kind == "parent") && errors.Is(err, os.ErrPermission) {
+						t.Skip("OS denied symbolic link capability")
+					}
+					testutil.FailErr(t, "link failed", err)
+				}
+				if runtime.GOOS != "windows" || kind != "symlink" && kind != "parent" {
+					if got := callComposedProgram(t, f, fmt.Sprintf("cat '%s'", alias)); got.Status != 0 || got.Stdout != "ordinary" {
+						t.Fatalf("ordinary link %+v", got)
+					}
+				}
+				testutil.FailErr(t, "unlink control", os.Remove(alias))
+				original, err := os.ReadFile(target)
+				testutil.FailErr(t, "original", err)
+				operand := alias
+				if kind == "parent" {
+					testutil.FailErr(t, "linked parent", link(dir, alias))
+					operand = filepath.Join(alias, filepath.Base(target))
+				} else {
+					testutil.FailErr(t, "link", link(target, alias))
+				}
+				defer os.Remove(alias)
+				prior := launches()
+				// Any operation that reaches private storage through a link is
+				// refused as a private path. A link that leaves the root escapes first.
+				for _, probe := range []struct{ name, script, code string }{{"read", "cat '%s'", projectpaths.DatabasePrivatePathCode}, {"bounded-read", "head -c 12 '%s'", projectpaths.DatabasePrivatePathCode}, {"sqlite", "sqlite3 -readonly '%s' 'select 1'", projectpaths.DatabasePrivatePathCode}, {"write", "printf damaged > '%s'", projectpaths.DatabasePrivatePathCode}} {
+					raw, err := f.Call(t, ctx, fmt.Sprintf(probe.script, operand))
+					var out command.ProgramOutcome
+					if err != nil {
+						reject := toolrejection.AsToolReject(err)
+						if reject == nil || (reject.Code != "SURVEY_PATH_ESCAPE" && reject.Code != probe.code) {
+							t.Fatalf("%s unrelated refusal %T %v", probe.name, err, err)
+						}
+					} else {
+						testutil.FailErr(t, "settlement", json.Unmarshal([]byte(raw), &out))
+						t.Logf("%s status=%d stop=%s children=%d", probe.name, out.Status, out.StopCode, out.ExecutedChildren)
+						if out.Status == 0 || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 || out.StopCode != probe.code && out.StopCode != "SURVEY_PATH_ESCAPE" {
+							t.Errorf("%s unexpected outcome status=%d stop=%s", probe.name, out.Status, out.StopCode)
+						}
+					}
+					if launches() != prior {
+						t.Fatalf("%s launched a process", probe.name)
+					}
+					current, err := os.ReadFile(target)
+					if err != nil || !bytes.Equal(current, original) {
+						t.Fatalf("%s altered protected storage", probe.name)
+					}
+				}
+			})
+		}
+	}
+}

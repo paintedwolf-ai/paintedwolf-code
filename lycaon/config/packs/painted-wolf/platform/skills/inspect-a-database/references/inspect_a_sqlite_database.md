@@ -1,12 +1,14 @@
 # Inspect a SQLite database
 
-Use this workflow to answer questions about a SQLite file with exact SQL and captured output. On a process start that opens the database, declare `sqlite` in `capability_request.host_resources`.
+This workflow is for ordinary application files on the device. A workspace database listed in the current folder rows is managed by the host. Use only the quoted operand and capabilities shown there. Device resource requests, SQLite URIs, backups and file handling do not apply to that managed operand.
+
+Use this workflow to answer questions about an application SQLite file with exact SQL and captured output. On a process start that opens the database, declare `sqlite` in `capability_request.host_resources`.
 
 SQLite is not a server — it is a **file the application uses**, usually while still running. That changes the discipline: the risk is not a bad query, it is disturbing live state on disk.
 
 ## Workflow
 
-1. **Open read-only, always, for inspection**: `sqlite3 -readonly 'file:path/to.db?mode=ro'`. Read-only protects database contents, but shared reader locks can delay writer commits in rollback-journal mode; keep inspection bounded. Say that you opened it read-only.
+1. **Inspect ordinary files read-only.** If the device SQLite client is available, use its `-readonly` option with a read-only URI such as `file:path/to.db?mode=ro`. Read-only protects database contents, but shared reader locks can delay writer commits in rollback-journal mode. Keep inspection bounded and report that you opened it read-only.
 2. Identify what you are looking at before querying. `.dbinfo` reports file-header and page details; use `PRAGMA encoding;` and `PRAGMA journal_mode;` for the corresponding settings rather than inferring them from a label.
 3. **If the file is WAL-mode and an app is running, the `-wal` and `-shm` siblings are part of the database.** Copying or moving the `.db` alone gives you a stale, possibly inconsistent snapshot. Read in place, or take a proper snapshot (below).
 4. Map the schema — `.tables`, `.schema <table>`, `PRAGMA table_info(<table>)`, `PRAGMA index_list(<table>)`, `PRAGMA foreign_key_list(<table>)`. The schema often answers the question without touching rows.

@@ -57,12 +57,13 @@ const (
 
 // Request is one frozen model request; the zero value reaches nothing.
 type Request struct {
-	offered      []string
-	plan         toolsurface.Plan
-	programs     Programs
-	programModes ProgramModes
-	schemas      map[string]map[string]any
-	known        bool
+	offered             []string
+	plan                toolsurface.Plan
+	programs            Programs
+	programModes        ProgramModes
+	redirectPublication bool
+	schemas             map[string]map[string]any
+	known               bool
 }
 
 // Programs reports whether a request's profile and surface admit a native command.
@@ -90,10 +91,12 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	if table == nil {
 		r.programs = nil
 		r.programModes = nil
+		r.redirectPublication = false
 		return r
 	}
 	r.programs = table.Program
 	r.programModes = table.Mode
+	r.redirectPublication = table.RedirectPublication()
 	return r
 }
 
@@ -208,6 +211,32 @@ func ProgramCall(words ...string) Call {
 		Args:    map[string]any{ProgramTool: QuoteProgram(words)},
 		words:   slices.Clone(words),
 	}
+}
+
+// hostOperand is a host-quoted database word: one double-quoted word whose
+// only expansion is the leading namespace variable, alone or with a name.
+var hostOperand = regexp.MustCompile(`^"\$[A-Za-z_][A-Za-z0-9_]*(?:/(?:\\.|[^"\\$\x60])+)?"$`)
+
+// ProgramCallWithOperands is ProgramCall with host-quoted operands at the given
+// word positions, shown verbatim so their variable expands. It reports false
+// when such a word is not a single host-quoted operand.
+func ProgramCallWithOperands(words []string, operands []int) (Call, bool) {
+	call := ProgramCall(words...)
+	if len(operands) == 0 {
+		return call, true
+	}
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		quoted[i] = quoteWord(word)
+	}
+	for _, i := range operands {
+		if i < 1 || i >= len(words) || !hostOperand.MatchString(words[i]) {
+			return Call{}, false
+		}
+		quoted[i] = words[i]
+	}
+	call.Args = map[string]any{ProgramTool: strings.Join(quoted, " ")}
+	return call, true
 }
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)

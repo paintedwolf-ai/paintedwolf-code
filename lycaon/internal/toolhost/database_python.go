@@ -1,0 +1,98 @@
+package toolhost
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourceparse"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+// Only the intersection of the Python workspace and the managed database
+// snapshot is visible. A raw broker is never copied to the guest.
+func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string) func(context.Context, string) (portablepython.Databases, error) {
+	f := tc.Host.Databases
+	reach := toolreach.FromContext(ctx)
+	if f == nil || !reach.ProgramMode("sqlite3", "query") || reach.Status("command") != toolreach.Callable {
+		return nil
+	}
+	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !projectpaths.WorkspaceImportAvailable(ctx, tc, b) {
+		return nil
+	}
+	bindings := map[string]string{}
+	var keys, order []string
+	for _, entry := range f.Entries() {
+		for _, root := range roots {
+			if entry.RootID() != root.ID || entry.Name == "" {
+				continue
+			}
+			if _, err := f.Lookup(entry.Name); err != nil {
+				continue
+			}
+			if bindings[entry.Name] != "" {
+				return nil
+			}
+			bindings[entry.Name] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
+			keys = append(keys, entry.Key)
+			order = append(order, entry.Name)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	validate := func(ctx context.Context) error {
+		if !b.DatabasePythonAllowed(ctx, tc.Identity.SessionID, tc.ProfileID()) {
+			return workspace.ErrUnavailable
+		}
+		return f.Guard(ctx, keys, func() error { return nil })
+	}
+	return func(ctx context.Context, execution string) (portablepython.Databases, error) {
+		var none portablepython.Databases
+		if err := validate(ctx); err != nil {
+			return none, err
+		}
+		limits, err := toolcontract.CatalogProgramMemoryLimits()
+		if err != nil {
+			return none, err
+		}
+		mem, err := toolcontract.NewProgramMemory(limits)
+		if err != nil {
+			return none, err
+		}
+		parser := sourceparse.New()
+		budget := projectpaths.DatabaseBudget{Memory: mem}
+		broker, err := databaseBroker(ctx, tc, b, sourcecatalog.Process(), mem, f, parser, budget, execution, false)
+		if err != nil {
+			return none, err
+		}
+		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal}, nil
+	}
+}
+
+// databaseGuestRefusal is the token a guest exception carries: the database
+// stop's code and its classification facts, never a bare kind word.
+func databaseGuestRefusal(err error) string {
+	stop := DatabaseStop(shell.Kind(err), err, shell.Result{})
+	var flags []string
+	for key, value := range stop.Data {
+		if value == true {
+			flags = append(flags, key)
+		}
+	}
+	if len(flags) == 0 {
+		return stop.Code
+	}
+	slices.Sort(flags)
+	return stop.Code + ": " + strings.Join(flags, " ")
+}

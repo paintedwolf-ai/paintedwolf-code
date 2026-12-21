@@ -43,6 +43,7 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 
 	svc := &CancelService{
 		Queue:         queue,
+		Tasks:         queue.reads,
 		Events:        mgr.Coordinator.Workers,
 		Graceful:      mgr.Workers.Cancel,
 		Cancellations: mgr.Workers.Cancellations,
@@ -82,7 +83,7 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 func TestCancelServiceRejectsForeignSession(t *testing.T) {
 	ctx := context.Background()
 	_, queue, _, _ := newExecutionStack(t)
-	testdbseed.InsertSession(t, queue.db, "other-session", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, queue.store.db, "other-session", testdbseed.DefaultProjectID)
 	dir := t.TempDir()
 	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: "other-session",
@@ -95,7 +96,7 @@ func TestCancelServiceRejectsForeignSession(t *testing.T) {
 	})
 	testutil.FailErr(t, "Enqueue", err)
 
-	svc := &CancelService{Queue: queue}
+	svc := &CancelService{Queue: queue, Tasks: queue.reads}
 	if _, err := svc.CancelForSession(ctx, "sess-a", jobID, ""); err == nil {
 		t.Fatal("expected session mismatch error")
 	}
@@ -156,14 +157,14 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	outcomes := &recordingOutcomeRecorder{}
-	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), outcomes)
+	poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), outcomes)
 	expireRuntimeRelease(q, poller)
 
 	id := enqueueCancellationWorker(t, q)
 	poller.claimAvailable(t.Context())
 	<-exec.started
 
-	svc := &CancelService{Queue: q}
+	svc := &CancelService{Queue: q, Tasks: q.reads}
 	testutil.FailErr(t, "AbortAllWorkers with release timeout", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "user stopped"))
 
 	// A second sweep after timeout returns immediately without blocking or finalizing early.
@@ -171,8 +172,8 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 
 	// While the worker goroutine is still unwinding, the job remains running with
 	// cancellation requested and maintenance does not block or double-settle it.
-	during, ok := q.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, id) {
+	during, ok := q.reads.Get(id)
+	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, q.reads, id) {
 		t.Fatalf("worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 	expireCancellationClaim(t, q, id)
@@ -184,7 +185,7 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	close(exec.release)
 	poller.inflight.Wait()
 
-	after, ok := q.Get(id)
+	after, ok := q.reads.Get(id)
 	if !ok || after.Status != api.WorkerStatusCanceled {
 		t.Fatalf("worker after late exit = %+v, want canceled", after)
 	}
@@ -208,7 +209,7 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 		release: make(chan struct{}),
 	}
 	outcomes := &recordingOutcomeRecorder{}
-	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), outcomes)
+	poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), outcomes)
 	expireRuntimeRelease(q, poller)
 
 	id, err := q.Enqueue(t.Context(), api.WorkerTask{
@@ -224,19 +225,19 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	poller.claimAvailable(t.Context())
 	<-exec.started
 
-	svc := &RunStopService{Queue: q}
+	svc := &RunStopService{Queue: q, Tasks: q.reads}
 	testutil.FailErr(t, "CancelWorkersByRunID with release timeout", svc.CancelWorkersByRunID(t.Context(), "run-slow", "workflow stopped"))
 	testutil.FailErr(t, "SettleWorkerCancellationsByRunID after timeout", svc.SettleWorkerCancellationsByRunID(t.Context(), "run-slow", "workflow stopped"))
 
-	during, ok := q.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, id) {
+	during, ok := q.reads.Get(id)
+	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, q.reads, id) {
 		t.Fatalf("workflow worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 
 	close(exec.release)
 	poller.inflight.Wait()
 
-	after, ok := q.Get(id)
+	after, ok := q.reads.Get(id)
 	if !ok || after.Status != api.WorkerStatusCanceled {
 		t.Fatalf("workflow worker after late exit = %+v, want canceled", after)
 	}

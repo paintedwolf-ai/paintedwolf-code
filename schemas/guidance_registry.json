@@ -426,6 +426,31 @@
       "emit": "guard:command_job",
       "summary": "This session's awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}"
     },
+    "COMMAND_DATABASE_NAME_UNKNOWN": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "No session database in this view has that name."
+    },
+    "COMMAND_DATABASE_OPERAND_PROTECTED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_write %}Session databases cannot be written, moved or removed as files.{% else %}{% if paintedwolf.database_copy %}Session databases cannot be copied or archived as files.{% else %}{% if paintedwolf.database_metadata %}Session databases have no file metadata to show.{% else %}{% if paintedwolf.database_resolve %}Session database addresses do not resolve to host paths.{% else %}{% if paintedwolf.database_launch %}Only sqlite3 opens session databases; other programs cannot receive them.{% else %}Session databases cannot be read as files.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+    },
+    "COMMAND_DATABASE_PRIVATE_PATH": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The path is inside the host's private database storage."
+    },
+    "COMMAND_DATABASE_STATE_UNVERIFIED": {
+      "category": "recoverable",
+      "emit": "rule:command_database",
+      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}, and its saved state could not be confirmed."
+    },
+    "COMMAND_DATABASE_STOPPED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}."
+    },
     "COMMAND_DUPLICATE_RUNNING": {
       "branch_instruction": "Continue the existing command job",
       "category": "recoverable",
@@ -2072,6 +2097,11 @@
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
       "summary": "The Python execution was cancelled."
+    },
+    "PYTHON_DATABASE_PROTECTED": {
+      "category": "recoverable",
+      "emit": "guard:python_runtime_stop",
+      "summary": "The Python run stopped when it used a session database as an ordinary file."
     },
     "PYTHON_MEMORY_LIMIT_EXCEEDED": {
       "category": "recoverable",

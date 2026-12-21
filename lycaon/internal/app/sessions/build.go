@@ -49,7 +49,7 @@ type Dependencies struct {
 }
 
 // Build creates the session manager, prompt engine, and crash recovery handlers.
-func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
+func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) {
 	if configdir.IsHarnessChannel() && deps.Providers.Service != nil {
 		preparation, err := harnessfixture.NewPreludeController(deps.Storage.Directory, deps.Storage.Sessions.Transcript)
 		if err != nil {
@@ -136,6 +136,18 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 		slog.WarnContext(ctx, "session work areas awaiting migration", "error", err)
 	}
+	complete := false
+	defer func() {
+		if !complete {
+			if err := mgr.Workspace.CloseDatabases(); err != nil {
+				buildErr = errors.Join(buildErr, err)
+			}
+		}
+	}()
+	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
+		return nil, fmt.Errorf("restore session database reservations: %w", err)
+	}
+	mgr.Workspace.BindDatabasePython(func() bool { return deps.Execution.Host.Commands.PortablePython().WorkspaceAvailable() }, mgr.ToolContext.DatabasePythonReady)
 	mgr.SetScratchFolders(folders)
 	if deps.Storage.Sessions != nil {
 		deps.Storage.Sessions.SetDataDir(deps.Storage.Directory)
@@ -171,6 +183,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		mgr.Runner.History.SetCompactor(compactor)
 	}
 
+	complete = true
 	return &Runtime{
 		Manager:      mgr,
 		Store:        deps.Storage.Sessions,

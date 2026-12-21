@@ -357,3 +357,5 @@ func (noGlobFiles) Entry(context.Context, string) (commandsurface.GlobEntry, boo
 }
 
 func (noGlobFiles) Admit(context.Context, string) (bool, error) { return false, nil }
+
+func (noGlobFiles) ReservedFolder(string) bool { return false }
