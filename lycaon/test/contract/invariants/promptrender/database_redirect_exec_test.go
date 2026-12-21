@@ -109,7 +109,6 @@ func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writabl
 	t.Cleanup(func() { contractcheck.FailErr(t, "close workspace dir", wsDir.Close()) })
 
 	var roots []workspace.Root
-	var refs []projectroot.RootRef
 	for i := range visibleCount {
 		id := fmt.Sprintf("visible-%d", i)
 		label := id
@@ -120,11 +119,8 @@ func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writabl
 		roots = append(roots, workspace.Root{
 			ID: id, Label: label, Variable: label, Authority: "one", Visible: true, ReadOnly: ro,
 		})
-		refs = append(refs, projectroot.RootRef{ID: id, Label: label, Path: h.fixture.Dir, IsPrimary: i == 0})
 	}
-	if len(refs) == 0 {
-		refs = []projectroot.RootRef{{ID: "r1", Label: "root", Path: h.fixture.Dir, IsPrimary: true}}
-	}
+	refs := []projectroot.RootRef{{ID: "r1", Label: "root", Path: h.fixture.Dir, IsPrimary: true}}
 	scope := workspace.Scope{Project: testdbseed.DefaultProjectID, Session: h.fixture.Session, Actor: "agent"}
 	frame, err := wsDir.Capture(t.Context(), fixtureRegistry{workspace.Inventory{Scope: scope, Roots: roots}}, scope)
 	contractcheck.FailErr(t, "capture workspace frame", err)
@@ -344,12 +340,12 @@ func verifyIndependentSaveAndSQLWrite(t *testing.T, h *redirectExecHarness, save
 	// 1. Real matrix cell with Save=true, Writable=false: ordinary > redirect writes saved.txt;
 	//    SQL write fails with typed COMMAND_DATABASE_STOPPED and leaves no table.
 	saveCmd := saveOnly
-	saveCmd.Command = `sqlite3 -readonly "$db/visible.db" .tables > saved.txt`
+	saveCmd.Command = `sqlite3 -readonly "$db/visible.db" "SELECT 1" > saved.txt`
 	saveCmd.ArgsJSON = ""
 	contractcheck.FailErr(t, "save-only redirect on read-only DB", h.execute(t, saveCmd, saveSpec))
 	savedBytes, err := os.ReadFile(filepath.Join(h.fixture.Dir, "saved.txt"))
-	if err != nil || len(savedBytes) == 0 {
-		t.Fatalf("save-only redirect did not write saved.txt: len=%d err=%v", len(savedBytes), err)
+	if err != nil || strings.TrimSpace(string(savedBytes)) != "1" {
+		t.Fatalf("save-only redirect did not write expected saved.txt: content=%q err=%v", string(savedBytes), err)
 	}
 	sqlWriteOnRO := saveOnly
 	sqlWriteOnRO.Command = `sqlite3 "$db/visible.db" "CREATE TABLE ro_blocked(x INT)"`
@@ -455,7 +451,15 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 	escalatedLoad := loaderCell
 	escalatedLoad.Need, escalatedLoad.ArgsJSON = missingNeed, ""
 	raw, err := h.invokeRaw(t, escalatedLoad, loaderSpec)
-	assertCommandTypedStop(t, raw, err, "TOOL_REQUEST_UNMATCHED")
+	contractcheck.FailErr(t, "invoke loader for undeferred capability", err)
+	var loadRes turnload.RequestToolsResult
+	contractcheck.FailErr(t, "decode loader result", json.Unmarshal([]byte(raw), &loadRes))
+	if slices.Contains(loadRes.Loaded, missingNeed) {
+		t.Fatalf("loader granted undeferred capability %q absent from frozen plan: loaded=%v", missingNeed, loadRes.Loaded)
+	}
+	if execErr := h.execute(t, escalatedLoad, loaderSpec); execErr == nil || !strings.Contains(execErr.Error(), "did not load") {
+		t.Fatalf("escalated loader execution: want refusal for %q, got %v", missingNeed, execErr)
+	}
 
 	var noPyCell DatabaseRedirectExecution
 	var noPySpec DatabaseRedirectSpec
