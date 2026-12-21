@@ -227,6 +227,12 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		// later round, its starting point and earlier results.
 		"round": true, "has_brief": true, "instruction_count": true,
 		"workspace": true, "prior_change": true, "earlier_results": true,
+		// The worker continuation entry names its standing brief, delivered
+		// result, opening instructions, and carried subscriptions.
+		"brief": true, "delivered_result": true, "opening_instruction_count": true,
+		"opening_instructions": true, "inst": true,
+		"has_carried_subscriptions": true, "carried_subscription_count": true,
+		"carried_subscriptions": true, "handle": true,
 	}
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)
