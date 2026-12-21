@@ -85,10 +85,11 @@ func TestSystemPreambleKeepsPromptCacheBreakpoint(t *testing.T) {
 // per-part marker only where the model's rule gives one.
 func TestProjectPromptCacheAutomaticFollowsTheModelRule(t *testing.T) {
 	marker := providerprofile.PromptCacheMarkerCacheControl
+	prevCatalog := providerprofile.ActiveCatalogRules()
 	providerprofile.PublishCatalogRules(nil, nil, nil, []providerprofile.PromptCacheRule{
 		{Profiles: []string{"router"}, Prefixes: []string{"anthropic/"}, Marker: &marker},
 	})
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 	req := modelcall.CompletionRequest{Model: "anthropic/claude-sonnet-5", Messages: tieredMessages(), Debug: modelcall.RequestDebug{SessionID: "sess-or"}}
 	proj := ProjectPromptCache(req, automaticPolicy, modelinfo.ModelCapabilities{})
 	if proj.PromptCacheKey != "sess-or" || proj.SessionAffinityHeader != "x-session-id" || proj.SessionAffinityValue != "sess-or" {

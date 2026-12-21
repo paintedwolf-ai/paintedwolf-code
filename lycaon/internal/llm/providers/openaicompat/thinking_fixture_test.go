@@ -12,8 +12,9 @@ import (
 
 func withThinkingRules(t *testing.T, rules []modelinfo.ThinkingRule) {
 	t.Helper()
+	prevCatalog := providerprofile.ActiveCatalogRules()
 	providerprofile.PublishCatalogRules(nil, rules, nil, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 }
 func bundledThinkingRules(t *testing.T) []modelinfo.ThinkingRule {
 	t.Helper()

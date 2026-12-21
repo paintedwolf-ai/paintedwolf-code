@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -116,7 +116,7 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	}
 	cue := req.Messages[cueIdx]
 	if cue.Origin != api.MessageOriginHost || cue.Authority != api.ContentAuthoritySystem ||
-		cue.TrustTier != api.ContentTrustTierTrusted || cue.HostSignalID != completioncue.CodeOutcomeCoverage {
+		cue.TrustTier != api.ContentTrustTierTrusted || cue.HostSignalID != policycode.PlanOutcomeCoverage.String() {
 		t.Fatalf("unexpected cue provenance: %+v", cue)
 	}
 	// Verify provider wire serialization keeps standing and history cache boundaries intact.
@@ -173,8 +173,8 @@ func TestCompletionCueP1TransitionWithSixAcknowledgementsVsSixAcknowledgementsAl
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		got := cueCodesInRequests(h.llm.requests)
-		if len(got) != 3 || got[0] != "" || got[1] != "" || got[2] != completioncue.CodeOutcomeCoverage {
-			t.Fatalf("cue sequence = %v, want ['', '', %q]", got, completioncue.CodeOutcomeCoverage)
+		if len(got) != 3 || got[0] != "" || got[1] != "" || got[2] != policycode.PlanOutcomeCoverage.String() {
+			t.Fatalf("cue sequence = %v, want ['', '', %q]", got, policycode.PlanOutcomeCoverage.String())
 		}
 	})
 
@@ -261,9 +261,9 @@ func TestCompletionCueSuppressedByStructuredRemedyWithoutMarkingDelivered(t *tes
 		if got[2] != "" {
 			t.Fatalf("decision 2 with structured policy feedback must suppress cue, got %q", got[2])
 		}
-		if got[3] != completioncue.CodeOutcomeCoverage {
+		if got[3] != policycode.PlanOutcomeCoverage.String() {
 			t.Fatalf("decision 3 must still deliver %q because suppressed decision 2 must not mark delivered, got %q",
-				completioncue.CodeOutcomeCoverage, got[3])
+				policycode.PlanOutcomeCoverage.String(), got[3])
 		}
 	})
 

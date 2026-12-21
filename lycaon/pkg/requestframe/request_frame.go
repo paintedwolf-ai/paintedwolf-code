@@ -37,5 +37,12 @@ var roleProperties = map[Role]Properties{
 	ProjectGuidance: {},
 }
 
+// ClearProjection resets per-request projection and notice state while
+// preserving the producer-assigned frame Role.
+func (s *State) ClearProjection() {
+	s.ModelProjected = false
+	s.NoticeMessageID = ""
+}
+
 // Properties returns the declared request behavior. Ordinary rows have no frame properties.
 func (r Role) Properties() Properties { return roleProperties[r] }

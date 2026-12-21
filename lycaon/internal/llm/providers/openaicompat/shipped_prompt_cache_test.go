@@ -34,8 +34,9 @@ func shippedPromptCache(t *testing.T, kind string) providerprofile.PromptCachePo
 	if err := providerprofile.ValidatePromptCache(catalog.Profiles, catalog.Rules); err != nil {
 		t.Fatalf("validate prompt cache: %v", err)
 	}
+	prevCatalog := providerprofile.ActiveCatalogRules()
 	providerprofile.PublishCatalogRules(nil, nil, nil, catalog.Rules)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 	for _, p := range catalog.Providers {
 		if p.Kind == kind {
 			policy := catalog.Profiles[p.Profile]
