@@ -24,7 +24,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 _SCRIPTS_DIR = str(SCRIPT_DIR.parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
-from ci_policy.download import download_file  # noqa: E402
+from ci_policy.download import download_file, package_payload  # noqa: E402
 from image_assets import apply_wasi_package_patches  # noqa: E402
 from license_policy import GuestLicense, guest_license
 
@@ -284,10 +284,10 @@ def main() -> None:
 
     scripts_out = out_dir / "build-scripts"
     scripts_out.mkdir(parents=True, exist_ok=True)
-    ci_policy_out = scripts_out / "ci_policy"
-    ci_policy_out.mkdir(parents=True, exist_ok=True)
-    for name in ("__init__.py", "download.py"):
-        shutil.copy2(SCRIPT_DIR.parent / "ci_policy" / name, ci_policy_out / name)
+    for rel_path, src_path in package_payload():
+        dest_path = scripts_out / rel_path
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_path, dest_path)
     shutil.copytree(SCRIPT_DIR.parent / "license_policy", scripts_out / "license_policy", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("build-image.py", "image_assets.py", "lock.json", "stage-bundled.sh", "LGPL_COMPLIANCE.md"):

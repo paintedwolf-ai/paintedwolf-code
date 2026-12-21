@@ -28,8 +28,19 @@ from pathlib import Path
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+_CHECKOUT_POLICY_DIR = (
+    SCRIPT_DIR.parents[1] / "lycaon/internal/pythonruntime"
+    if len(SCRIPT_DIR.parents) >= 2
+    else None
+)
+_IN_SOURCE_CHECKOUT = (
+    _CHECKOUT_POLICY_DIR is not None
+    and (_CHECKOUT_POLICY_DIR / "wasi-imports.json").is_file()
+    and not (SCRIPT_DIR / "wasi-imports.json").is_file()
+    and not (SCRIPT_DIR / "ci_policy").is_dir()
+)
 for _path in (
-    *([] if SCRIPT_DIR.name == "build-scripts" else [str(SCRIPT_DIR.parent)]),
+    *([str(SCRIPT_DIR.parent)] if _IN_SOURCE_CHECKOUT else []),
     str(SCRIPT_DIR),
 ):
     if _path not in sys.path:
@@ -136,8 +147,7 @@ def load_wasi_imports(path: Path) -> dict[str, str]:
 
 
 # The LGPL kit carries the same declaration next to the standalone builder.
-POLICY_DIR = (SCRIPT_DIR if SCRIPT_DIR.name == "build-scripts"
-              else SCRIPT_DIR.parents[1] / "lycaon/internal/pythonruntime")
+POLICY_DIR = _CHECKOUT_POLICY_DIR if _IN_SOURCE_CHECKOUT else SCRIPT_DIR
 WASI_IMPORTS = load_wasi_imports(POLICY_DIR / "wasi-imports.json")
 
 

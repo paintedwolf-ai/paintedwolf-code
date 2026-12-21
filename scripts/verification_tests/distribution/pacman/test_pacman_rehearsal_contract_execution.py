@@ -151,18 +151,26 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             repository_remote.main()
         self.assertTrue(json.loads(receipt.read_text())["rehearsal"])
         self.assertEqual(len(transferred), 1)
-        extracted = self.work / "extracted-remote-bundle"
+        extracted = self.work / "relocated-remote-bundle"
         extracted.mkdir()
         with tarfile.open(fileobj=BytesIO(transferred[0]), mode="r:gz") as archive:
             archive.extractall(extracted)
         clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        subprocess.run(
+            [sys.executable, "-B", "-m", "scripts.linux_release.pacman_rehearsal", "--help"],
+            cwd=extracted,
+            env=clean_env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
         resolved_download = subprocess.check_output(
             [
                 sys.executable,
                 "-B",
                 "-c",
-                "import scripts.linux_release.pacman_rehearsal as m; "
-                "print(m.public_bytes.__globals__['fetch_bytes'].__globals__['__file__'])",
+                "import importlib, sys; "
+                "importlib.import_module('scripts.linux_release.pacman_rehearsal'); "
+                "print(sys.modules['ci_policy.download'].__file__)",
             ],
             cwd=extracted,
             env=clean_env,

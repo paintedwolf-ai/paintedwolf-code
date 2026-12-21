@@ -10,7 +10,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_ASSET_DIR = Path(__file__).resolve().parent
+_LICENSE_POLICY_ROOT = (
+    str(_ASSET_DIR.parent)
+    if not (_ASSET_DIR / "license_policy").is_dir()
+    and len(_ASSET_DIR.parents) >= 2
+    and (_ASSET_DIR.parents[1] / "lycaon/internal/pythonruntime/wasi-imports.json").is_file()
+    else str(_ASSET_DIR)
+)
+if _LICENSE_POLICY_ROOT not in sys.path:
+    sys.path.insert(0, _LICENSE_POLICY_ROOT)
 from license_policy import GuestLicense, guest_license
 
 
