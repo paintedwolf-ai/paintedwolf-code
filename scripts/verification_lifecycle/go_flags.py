@@ -1,4 +1,4 @@
-"""Go concurrency options shared by admission, compilation and test execution."""
+"""Go build and concurrency options shared by admission, compilation and test execution."""
 
 from dataclasses import dataclass
 import shlex
@@ -28,7 +28,7 @@ def _options(tokens):
 
 
 def go_flags(environment, flags=()):
-    """Inspect inherited and stage options, retaining the inherited tokens except package concurrency."""
+    """Inspect limits and compose the inherited defaults before applying the package grant."""
     inherited = list(_options(shlex.split(environment.get("GOFLAGS", ""))))
     options = [*inherited, *_options(flags)]
     fixed = any(name in {"-race", "-cpu", "-test.cpu", "-p", "-parallel", "-test.parallel"}
@@ -39,4 +39,8 @@ def go_flags(environment, flags=()):
     for name, group in options:
         if name == "-race":
             race = group[0].partition("=")[2] not in {"0", "f", "F", "false", "False", "FALSE"}
-    return GoFlags(fixed, tuple(token for name, group in inherited if name != "-p" for token in group), race)
+    defaults = tuple(token for name, group in inherited if name != "-p" for token in group)
+    # Keep unchanged packages cacheable across snapshots with different absolute paths.
+    if not any(name == "-trimpath" for name, _ in inherited):
+        defaults = ("-trimpath", *defaults)
+    return GoFlags(fixed, defaults, race)
