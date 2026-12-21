@@ -494,7 +494,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	mode = selectEffectMode(spec, mode)
 	if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-		if scopeErr := checkRecordsScopePrepared(d, spec, mode, request, prepared, reach); scopeErr != nil {
+		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reach); scopeErr != nil {
 			return d.refuseArgv(ctx, spec, request, scopeErr, streams)
 		}
 	}

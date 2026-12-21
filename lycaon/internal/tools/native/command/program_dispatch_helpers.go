@@ -302,14 +302,15 @@ func recordsScopeReject(cmd, reader string) *toolrejection.ToolReject {
 	}
 }
 
-func isAdmittedSkillPath(paths *projectpaths.ProgramPaths, raw string) bool {
+func isAdmittedSkillPath(ctx context.Context, paths *projectpaths.ProgramPaths, raw string) bool {
 	if paths == nil || strings.TrimSpace(raw) == "" {
 		return false
 	}
-	resolved, err := paths.ResolveRead(raw)
+	bound, err := paths.Bind(ctx, raw, false)
 	if err != nil {
 		return false
 	}
+	resolved := bound.Resolved
 	if strings.EqualFold(resolved.Root.Label, "skills") || strings.HasPrefix(strings.ToLower(resolved.DisplayPath), "@skills/") {
 		return true
 	}
@@ -317,6 +318,7 @@ func isAdmittedSkillPath(paths *projectpaths.ProgramPaths, raw string) bool {
 }
 
 func checkRecordsScopePrepared(
+	ctx context.Context,
 	d *ProgramDispatcher,
 	spec toolcontract.CommandSpecification,
 	mode string,
@@ -343,7 +345,7 @@ func checkRecordsScopePrepared(
 			}
 		}
 		for _, target := range prepared.Review.PathTargets {
-			if target.Write || !isAdmittedSkillPath(d.paths, target.Path.Value) {
+			if target.Write || !isAdmittedSkillPath(ctx, d.paths, target.Path) {
 				return recordsScopeReject(spec.Name, reader)
 			}
 		}
@@ -360,7 +362,7 @@ type recordsScopedInput struct {
 }
 
 func (r recordsScopedInput) OpenInput(ctx context.Context, dest commandprogram.InputDestination) (io.ReadCloser, error) {
-	if !isAdmittedSkillPath(r.paths, dest.Target.Value) {
+	if !isAdmittedSkillPath(ctx, r.paths, dest.Target.Value) {
 		return nil, recordsScopeReject("redirect", r.reader)
 	}
 	if r.inner == nil {
