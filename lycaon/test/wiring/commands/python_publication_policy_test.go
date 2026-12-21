@@ -65,7 +65,7 @@ func TestReferencePublicationRespectsSessionPolicies(t *testing.T) {
 				}
 			}
 			if block == "" {
-				if out.Outcome != api.ToolResultOutcomeCompleted || len(out.Feedback) != 2 || out.Feedback[0].Code != post.ID || out.Feedback[1].Code != policycode.SecretReferenceNotResolved || !strings.Contains(out.Content, ref) {
+				if out.Outcome != api.ToolResultOutcomeCompleted || len(out.Feedback) != 2 || out.Feedback[0].Code != post.ID || out.Feedback[1].Code != policycode.SecretReferenceNotResolved.String() || !strings.Contains(out.Content, ref) {
 					t.Fatal("expected session and publication advisories with the original output")
 				}
 				return
@@ -74,7 +74,7 @@ func TestReferencePublicationRespectsSessionPolicies(t *testing.T) {
 			if block == publication.Anchor {
 				code = publication.ID
 			}
-			if out.Outcome != api.ToolResultOutcomeRejected || len(out.Feedback) != 1 || out.Feedback[0].Code != code || strings.Contains(out.Content, ref) || strings.Contains(out.Content, policycode.SecretReferenceNotResolved) {
+			if out.Outcome != api.ToolResultOutcomeRejected || len(out.Feedback) != 1 || out.Feedback[0].Code != code || strings.Contains(out.Content, ref) || strings.Contains(out.Content, policycode.SecretReferenceNotResolved.String()) {
 				t.Fatal("replacement did not supersede the published result and advisory")
 			}
 		})
@@ -122,7 +122,7 @@ def test_publication():
 		if result.ProgramID != parked.ProgramID || result.State != "completed" || result.Status != 0 || !strings.Contains(result.Stdout, ref) || strings.Contains(msg.Content, sinkSentinel) {
 			t.Fatal("settled output lost the reference or exposed managed bytes")
 		}
-		for _, code := range []string{policycode.SecretReferenceNotResolved, toolrejection.PythonPathOutsideFoldersCode} {
+		for _, code := range []string{policycode.SecretReferenceNotResolved.String(), toolrejection.PythonPathOutsideFoldersCode} {
 			if strings.Count(msg.Content, hostmarker.CodeLine+" "+code) != 1 {
 				t.Fatalf("expected one %s advisory on the wake", code)
 			}

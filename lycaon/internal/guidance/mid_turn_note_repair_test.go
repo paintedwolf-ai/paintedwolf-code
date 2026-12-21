@@ -166,7 +166,7 @@ func TestValidateMidTurnNoteRepairBoundaryAndNarrative(t *testing.T) {
 		if val.Valid {
 			t.Fatalf("post-dispatch handle command#2 must NOT ground preceding draft")
 		}
-		if val.Reason != policycode.MidTurnNoteHandleUnground {
+		if val.Reason != policycode.MidTurnNoteHandleUnground.String() {
 			t.Fatalf("reason = %q, want %q", val.Reason, policycode.MidTurnNoteHandleUnground)
 		}
 	})
@@ -241,7 +241,7 @@ func TestValidateMidTurnNoteRepairBoundaryAndNarrative(t *testing.T) {
 			LiveEvidence:  postDispatch,
 			Boundary:      boundary,
 		})
-		if val.Valid || val.Reason != policycode.MidTurnNoteUngrounded {
+		if val.Valid || val.Reason != policycode.MidTurnNoteUngrounded.String() {
 			t.Fatalf("got valid=%v reason=%q, want %q", val.Valid, val.Reason, policycode.MidTurnNoteUngrounded)
 		}
 	})

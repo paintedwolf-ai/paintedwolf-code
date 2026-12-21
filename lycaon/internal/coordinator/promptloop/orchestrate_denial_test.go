@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/internal/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 )
 
 func TestOffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {

@@ -232,7 +232,7 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 		if res.Status != workerDecisionNeededKind {
 			t.Fatalf("status=%q, want %q (never all_workers_idle or parked)", res.Status, workerDecisionNeededKind)
 		}
-		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != await.Outcome(workeroutcomes.WaitInterruptDecision) {
+		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptDecision) {
 			t.Fatalf("conditions=%+v, want outcome %q", res.Conditions, workeroutcomes.WaitInterruptDecision)
 		}
 		if _, armed, _ := h.awaitDB.ForSession(t.Context(), h.sessionID); armed {
@@ -263,10 +263,10 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 			"timeout_ms": 60000,
 		})
 		testutil.FailErr(t, "wait prerequisite", err)
-		if res.Status != string(workeroutcomes.WaitInterruptPrerequisiteAction) {
+		if res.Status != awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction) {
 			t.Fatalf("status=%q, want %q", res.Status, workeroutcomes.WaitInterruptPrerequisiteAction)
 		}
-		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != string(workeroutcomes.WaitInterruptPrerequisiteAction) {
+		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction) {
 			t.Fatalf("conditions=%+v, want prerequisite_action_required", res.Conditions)
 		}
 	})
@@ -549,7 +549,7 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 			if failure.Condition.Outcome == "satisfied" {
 				t.Fatalf("persistent unknown must NEVER report satisfied: %+v", failure.Condition)
 			}
-			if failure.Condition.Outcome != string(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
+			if failure.Condition.Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
 				t.Fatalf("unexpected exhaustion condition: %+v", failure.Condition)
 			}
 		case <-time.After(3 * time.Second):
