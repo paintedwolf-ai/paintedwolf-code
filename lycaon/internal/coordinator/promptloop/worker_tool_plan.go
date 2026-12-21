@@ -168,7 +168,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 		for i, meta := range filtered {
 			selection.offer(meta, out.Metas[i], "", nil)
 		}
-		out.DeferredSchemas = deferredToolSchemas(plan, all, nil, false, nil)
+		out.DeferredSchemas = deferredToolSchemas(plan, "", all, nil, false, nil)
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
@@ -200,8 +200,15 @@ func (l *promptContext) coordinatorToolsForTurn(
 	selection.withhold(plan, all)
 	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
 	verdict := phaseVerdictSchema(frame)
-	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, all, taskAllowlist, verdict), floor), plan
-	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
+	var unprojected func(string) (tools.ToolMeta, bool)
+	if l.Deps.Tools != nil {
+		unprojected = func(name string) (tools.ToolMeta, bool) {
+			def, ok := l.Deps.Tools.Definition(name)
+			return def.Meta, ok
+		}
+	}
+	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected, taskAllowlist, verdict), floor), plan
+	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, taskAllowlist, true, verdict)
 	out.WorkerRoster = tools.TurnWorkerRoster{
 		Known:      workerAff.Roster.Known,
 		Unreadable: workerAff.Roster.Unreadable,
@@ -212,7 +219,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 
 // deferredToolSchemas projects the provider schemas of the plan's deferred
 // tools as a load would offer them.
-func deferredToolSchemas(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowlist []string, coordinator bool, verdict map[string]any) map[string]map[string]any {
+func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.ToolMeta, taskAllowlist []string, coordinator bool, verdict map[string]any) map[string]map[string]any {
 	if len(plan.DeferredNames()) == 0 {
 		return nil
 	}
@@ -223,7 +230,7 @@ func deferredToolSchemas(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowl
 		}
 		var proj tools.ToolMeta
 		if coordinator {
-			proj, _, _ = projectCoordinatorOffer(plan, meta, taskAllowlist, verdict)
+			proj, _, _ = projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdict)
 		} else {
 			proj = tools.ProjectProviderToolMeta(meta)
 		}
@@ -277,9 +284,10 @@ func phaseVerdictSchema(frame inject.CoordinatorTurnFrame) map[string]any {
 }
 
 // orderOffered orders a request's tools for the provider's cached tools
-// prefix: the floor's tools by name, then the tools that joined the floor in
-// the order they joined the session's requests, so a tool that joins
-// mid-session goes last.
+// prefix: on a first offer, the floor's tools by name precede joined tools by
+// name; on subsequent offers, OfferOrder preserves the relative order of all
+// surviving tools across floor/joined promotion, demotion, additions, and
+// withdrawals.
 func (l *promptContext) orderOffered(sess *api.Session, metas []tools.ToolMeta, floor toolsurface.Plan) []tools.ToolMeta {
 	var floorNames, joined []string
 	byName := make(map[string]tools.ToolMeta, len(metas))
@@ -292,13 +300,13 @@ func (l *promptContext) orderOffered(sess *api.Session, metas []tools.ToolMeta, 
 		}
 	}
 	slices.Sort(floorNames)
+	slices.Sort(joined)
+	ordered := slices.Concat(floorNames, joined)
 	if l != nil && l.Deps.OfferOrder != nil && sess != nil {
-		joined = l.Deps.OfferOrder(sess.ID, joined)
-	} else {
-		slices.Sort(joined)
+		ordered = l.Deps.OfferOrder(sess.ID, ordered)
 	}
 	out := make([]tools.ToolMeta, 0, len(metas))
-	for _, name := range slices.Concat(floorNames, joined) {
+	for _, name := range ordered {
 		out = append(out, byName[name])
 	}
 	return out

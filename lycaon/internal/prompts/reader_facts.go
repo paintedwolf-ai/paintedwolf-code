@@ -115,13 +115,69 @@ func IsProjectFileTool(name string) bool {
 	}
 }
 
-func hasOfferedProjectFileTool(offeredSet map[string]bool) bool {
+func offeredProjectFileTools(offeredSet map[string]bool) []string {
+	var out []string
 	for name, ok := range offeredSet {
 		if ok && IsProjectFileTool(name) {
-			return true
+			out = append(out, name)
 		}
 	}
-	return false
+	slices.Sort(out)
+	return out
+}
+
+type factToolRecorder struct {
+	offered map[string]bool
+	deps    map[string][]string
+}
+
+func newFactToolRecorder(offered map[string]bool) *factToolRecorder {
+	return &factToolRecorder{
+		offered: offered,
+		deps:    make(map[string][]string),
+	}
+}
+
+func (r *factToolRecorder) record(factKey string, tools ...string) {
+	if r == nil {
+		return
+	}
+	kept := r.deps[factKey]
+	for _, tool := range tools {
+		tool = strings.TrimSpace(tool)
+		if tool == "" || !r.offered[tool] || slices.Contains(kept, tool) {
+			continue
+		}
+		kept = append(kept, tool)
+	}
+	if len(kept) == 0 {
+		return
+	}
+	slices.Sort(kept)
+	r.deps[factKey] = kept
+}
+
+func (r *factToolRecorder) bool(factKey string, value bool, contributors ...string) bool {
+	if value {
+		r.record(factKey, contributors...)
+	}
+	return value
+}
+
+func (r *factToolRecorder) tools(factKey string, list []string) []string {
+	r.record(factKey, list...)
+	return list
+}
+
+func toolOrCommandProgramContributors(offeredSet, reachHeld map[string]bool, toolName, programName string) []string {
+	var contributors []string
+	if offeredSet[toolName] {
+		contributors = append(contributors, toolName)
+	}
+	if toolcontract.CommandLanguageReachable(programName, reachHeld) {
+		contributors = append(contributors, "command")
+	}
+	return contributors
 }
 
 func deriveSpawnFactFlags(
@@ -189,6 +245,38 @@ func deriveSpawnFactFlags(
 	return canSpawnImplementer, canSpawnWebResearch, canSpawnImplementer || canSpawnWebResearch || kept > 0
 }
 
+func resolveReaderSchemasAndToolViews(
+	host HostFacts,
+	turn TurnProjection,
+	profile sandbox.ToolProfile,
+	offered []string,
+	externalExec bool,
+	sessionMode string,
+	catalog *extpacks.EffectiveCatalog,
+) (*toolschema.Config, map[string]map[string]any, bool, []AgentToolArgView) {
+	schemas := host.Schemas
+	if (schemas == nil || len(schemas.Tools) == 0) && catalog != nil {
+		if loadedSchemas, err := loadToolSchemaCached(catalog); err == nil && loadedSchemas != nil {
+			schemas = loadedSchemas
+		}
+	}
+	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, externalExec, sessionMode == "ask")
+	explicitProjected := turn.ProjectedSchemas != nil
+	toolViews := make([]AgentToolArgView, 0, len(offered))
+	for _, name := range offered {
+		view := AgentToolArgView{Name: name}
+		if proj, ok := effectiveSchemas[name]; ok {
+			view.RequiredArgs, _ = toolschema.ArgFieldSummary(proj)
+		} else if !explicitProjected && schemas != nil {
+			if meta, ok := schemas.ToolMeta(name); ok {
+				view.RequiredArgs, _ = toolschema.ArgFieldSummary(meta.ArgsSchema)
+			}
+		}
+		toolViews = append(toolViews, view)
+	}
+	return schemas, effectiveSchemas, explicitProjected, toolViews
+}
+
 func buildReaderFacts(
 	host HostFacts,
 	turn TurnProjection,
@@ -197,7 +285,7 @@ func buildReaderFacts(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
-) (map[string]any, map[string]map[string]any, error) {
+) (map[string]any, map[string][]string, map[string]map[string]any, error) {
 	loadNativeToolFamilies()
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
 	isCoordinator := surfaceID != "" || profileID == CoordinatorProfileID
@@ -225,27 +313,9 @@ func buildReaderFacts(
 	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
 
 	catalog, _ := extpacks.CatalogForConsumers()
-	schemas := host.Schemas
-	if (schemas == nil || len(schemas.Tools) == 0) && catalog != nil {
-		if loadedSchemas, err := loadToolSchemaCached(catalog); err == nil && loadedSchemas != nil {
-			schemas = loadedSchemas
-		}
-	}
-	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, command.externalExec, sessionMode == "ask")
-	explicitProjected := turn.ProjectedSchemas != nil
-
-	toolViews := make([]AgentToolArgView, 0, len(offered))
-	for _, name := range offered {
-		view := AgentToolArgView{Name: name}
-		if proj, ok := effectiveSchemas[name]; ok {
-			view.RequiredArgs, _ = toolschema.ArgFieldSummary(proj)
-		} else if !explicitProjected && schemas != nil {
-			if meta, ok := schemas.ToolMeta(name); ok {
-				view.RequiredArgs, _ = toolschema.ArgFieldSummary(meta.ArgsSchema)
-			}
-		}
-		toolViews = append(toolViews, view)
-	}
+	schemas, effectiveSchemas, explicitProjected, toolViews := resolveReaderSchemasAndToolViews(
+		host, turn, profile, offered, command.externalExec, sessionMode, catalog,
+	)
 
 	connects := command.mutation && command.externalExec
 	canSpawnImpl, canSpawnWeb, canSpawnWorkers := deriveSpawnFactFlags(host, surfaceID, catalog)
@@ -255,20 +325,34 @@ func buildReaderFacts(
 		host, rawCanRequest["command"], canGitRead, canGitCommit, canGitBisect, loadableHeld,
 	)
 
-	runnerSecretVariableTools, canNameSecretVariable, secretProcessEnvAdmitted := secretVariableReaderFacts(
+	runnerSecretVariableTools, canNameSecretVariableContributors, secretProcessEnvAdmitted := secretVariableReaderFacts(
 		offered, offeredSet, effectiveSchemas, command.externalExec,
 	)
+	deps := newFactToolRecorder(offeredSet)
+	projectFileTools := offeredProjectFileTools(offeredSet)
+	pageControlTools := enabledToolFamilyMembers(offeredSet, "page")
+	retrievalTools := offeredRetrievalTools(offeredSet)
+	scanDrilldownTools := scanDrilldownToolsForCheck(offeredSet)
+	orientTools := orderedEnabledTools([]string{"pack_board", "list_dir"}, offeredSet)
+	surveyRepoContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "survey_repo", "repo-map")
+	summarizeContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "summarize", "summarize")
+	var codeRewriteContributors []string
+	if command.mutation {
+		if raw := toolOrCommandProgramContributors(offeredSet, reachHeld, "code_rewrite", "code-rewrite"); len(raw) > 0 {
+			codeRewriteContributors = append(raw, "command")
+		}
+	}
 
 	f := ReaderFacts{
-		CanAnyGitRead:                 canAnyGitRead,
-		CanAskUserSecret:              offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]),
-		CanNameSecretVariable:         canNameSecretVariable,
-		CanCommandExternalSelector:    reachHeld[toolcontract.ReachCommandExternalExecSelector],
-		CanCommandVerify:              offeredSet["command"] && command.externalExec,
-		CanGitBisect:                  canGitBisect,
-		CanGitCommit:                  canGitCommit,
-		CanGitRead:                    canGitRead,
-		CanOrient:                     offeredSet["pack_board"] || offeredSet["list_dir"],
+		CanAnyGitRead:                 deps.bool("can_any_git_read", canAnyGitRead, "command"),
+		CanAskUserSecret:              deps.bool("can_ask_user_secret", offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]), "ask_user"),
+		CanNameSecretVariable:         deps.bool("can_name_secret_variable", len(canNameSecretVariableContributors) > 0, canNameSecretVariableContributors...),
+		CanCommandExternalSelector:    deps.bool("can_command_external_selector", reachHeld[toolcontract.ReachCommandExternalExecSelector], "command"),
+		CanCommandVerify:              deps.bool("can_command_verify", offeredSet["command"] && command.externalExec, "command"),
+		CanGitBisect:                  deps.bool("can_git_bisect", canGitBisect, "command"),
+		CanGitCommit:                  deps.bool("can_git_commit", canGitCommit, "command"),
+		CanGitRead:                    deps.bool("can_git_read", canGitRead, "command"),
+		CanOrient:                     deps.bool("can_orient", len(orientTools) > 0, orientTools...),
 		CanRequestCommandVerify:       loadableCommand.externalExec,
 		CanRequestGitBisect:           canRequestGitBisect,
 		CanRequestGitCommit:           canRequestGitCommit,
@@ -279,10 +363,10 @@ func buildReaderFacts(
 		CapsVision:                    false,
 		CommandExternalHidden:         host.CommandExternalHidden,
 		CommandExternalShown:          !host.CommandExternalHidden,
-		CommandOnFloor:                commandOnFloor,
+		CommandOnFloor:                deps.bool("command_on_floor", commandOnFloor, "command"),
 		ExecutionMode:                 mode,
 		HasAnyGitRoot:                 hasAnyGit,
-		HasFileTools:                  host.RootCount > 0 && hasOfferedProjectFileTool(offeredSet),
+		HasFileTools:                  deps.bool("has_file_tools", host.RootCount > 0 && len(projectFileTools) > 0, projectFileTools...),
 		HasGit:                        host.HasGit,
 		HasWorkspaceRoots:             host.RootCount > 0,
 		IsCoordinator:                 isCoordinator,
@@ -290,64 +374,64 @@ func buildReaderFacts(
 		MultiRoot:                     host.RootCount > 1,
 		NativeEditLimitMiB:            readcaps.MaxMutationBytes >> 20,
 		OnWorkerBranch:                host.OnWorkerBranch,
-		ProfileCommandMutation:        command.mutation,
-		ProfileCommandExternalExec:    command.externalExec,
-		ProfileCommandNetworkEgress:   command.networkEgress,
-		ProfileHasCodeRewrite:         command.mutation && (offeredSet["code_rewrite"] || toolcontract.CommandLanguageReachable("code-rewrite", reachHeld)),
-		PythonResolvesSecrets:         host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets,
-		ProfileHasManagedSecrets:      len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
-		ProfileHasPageControls:        hasToolFamily(offeredSet, "page"),
-		ProfileHasRetrieval:           profileHasRetrievalTool(offeredSet),
-		ProfileHasScanDrilldown:       profileHasScanDrilldownTools(offeredSet),
-		ProfileHasSummarize:           offeredSet["summarize"] || toolcontract.CommandLanguageReachable("summarize", reachHeld),
-		ProfileHasSurveyRepo:          offeredSet["survey_repo"] || toolcontract.CommandLanguageReachable("repo-map", reachHeld),
-		ProfileHasTerminalCapture:     command.externalExec,
-		ProfileCanParkCommand:         toolschema.SchemaAcceptsField(effectiveSchemas["command"], "until_complete"),
-		ProfileHasWriteTools:          len(writeTools) > 0 || command.mutation,
+		ProfileCommandMutation:        deps.bool("profile_command_mutation", command.mutation, "command"),
+		ProfileCommandExternalExec:    deps.bool("profile_command_external_exec", command.externalExec, "command"),
+		ProfileCommandNetworkEgress:   deps.bool("profile_command_network_egress", command.networkEgress, "command"),
+		ProfileHasCodeRewrite:         deps.bool("profile_has_code_rewrite", len(codeRewriteContributors) > 0, codeRewriteContributors...),
+		PythonResolvesSecrets:         deps.bool("python_resolves_secrets", host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets, "python"),
+		ProfileHasManagedSecrets:      deps.bool("profile_has_managed_secrets", len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet), nativeSecretTools...),
+		ProfileHasPageControls:        deps.bool("profile_has_page_controls", len(pageControlTools) > 0, pageControlTools...),
+		ProfileHasRetrieval:           deps.bool("profile_has_retrieval", len(retrievalTools) > 0, retrievalTools...),
+		ProfileHasScanDrilldown:       deps.bool("profile_has_scan_drilldown", len(scanDrilldownTools) > 0, scanDrilldownTools...),
+		ProfileHasSummarize:           deps.bool("profile_has_summarize", len(summarizeContributors) > 0, summarizeContributors...),
+		ProfileHasSurveyRepo:          deps.bool("profile_has_survey_repo", len(surveyRepoContributors) > 0, surveyRepoContributors...),
+		ProfileHasTerminalCapture:     deps.bool("profile_has_terminal_capture", command.externalExec, "command"),
+		ProfileCanParkCommand:         deps.bool("profile_can_park_command", toolschema.SchemaAcceptsField(effectiveSchemas["command"], "until_complete"), "command"),
+		ProfileHasWriteTools:          deps.bool("profile_has_write_tools", len(writeTools) > 0, writeTools...),
 		ProfileMutationCapable:        mutationCapable,
-		ProgressGatedTools:            progressGatedOfferedTools(offeredSet, command.mutation),
-		ProgressUngatedLifecycleTools: progress.UngatedLifecycleTools(offeredSet),
+		ProgressGatedTools:            deps.tools("progress_gated_tools", progressGatedOfferedTools(offeredSet, command.mutation)),
+		ProgressUngatedLifecycleTools: deps.tools("progress_ungated_lifecycle_tools", progress.UngatedLifecycleTools(offeredSet)),
 		RecallMayWiden:                isCoordinator,
 		ReviewsConfinedWrites:         host.ReviewsConfinedWrites,
 		RootCount:                     host.RootCount,
-		RunnerCapabilityRequestTools:  projectedSchemaTools(offered, effectiveSchemas, "capability_request", true),
+		RunnerCapabilityRequestTools:  deps.tools("runner_capability_request_tools", projectedSchemaTools(offered, effectiveSchemas, "capability_request", true)),
 		RunnerInlineWaitSeconds:       int(toolcontract.ProgramInlineWait / time.Second),
 		RunnerParkSeconds:             int(toolcontract.ProgramParkThreshold / time.Second),
-		RunnerDirectIPTools:           runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityDirectIP, "capability_request.direct_ip", connects),
-		RunnerHostResourcesTools:      projectedSchemaTools(offered, effectiveSchemas, "capability_request.host_resources", false),
-		RunnerLocalListenTools:        runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects),
-		RunnerLoopbackConnectTools:    runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects),
-		RunnerSecretUseTools:          projectedSchemaTools(offered, effectiveSchemas, "secret_use", false),
-		RunnerSecretVariableTools:     runnerSecretVariableTools,
-		SecretProcessEnvAdmitted:      secretProcessEnvAdmitted,
-		RunnerSocketTools:             runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilitySocket, "capability_request.socket_paths", connects),
-		RunnerSocksProxyTools:         projectedSchemaTools(offered, effectiveSchemas, "socks_proxy", false),
-		RunnerWriteRootTools:          runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec),
+		RunnerDirectIPTools:           deps.tools("runner_direct_ip_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityDirectIP, "capability_request.direct_ip", connects)),
+		RunnerHostResourcesTools:      deps.tools("runner_host_resources_tools", projectedSchemaTools(offered, effectiveSchemas, "capability_request.host_resources", false)),
+		RunnerLocalListenTools:        deps.tools("runner_local_listen_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects)),
+		RunnerLoopbackConnectTools:    deps.tools("runner_loopback_connect_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects)),
+		RunnerSecretUseTools:          deps.tools("runner_secret_use_tools", projectedSchemaTools(offered, effectiveSchemas, "secret_use", false)),
+		RunnerSecretVariableTools:     deps.tools("runner_secret_variable_tools", runnerSecretVariableTools),
+		SecretProcessEnvAdmitted:      deps.bool("secret_process_env_admitted", secretProcessEnvAdmitted, runnerSecretVariableTools...),
+		RunnerSocketTools:             deps.tools("runner_socket_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilitySocket, "capability_request.socket_paths", connects)),
+		RunnerSocksProxyTools:         deps.tools("runner_socks_proxy_tools", projectedSchemaTools(offered, effectiveSchemas, "socks_proxy", false)),
+		RunnerWriteRootTools:          deps.tools("runner_write_root_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec)),
 		SessionMode:                   sessionMode,
 		SessionScratchDir:             strings.TrimSpace(host.SessionScratchDir),
 		SurfaceID:                     surfaceID,
-		ToolCheckScanDrilldownTools:   scanDrilldownToolsForCheck(offeredSet),
-		ToolCheckSurveyTools:          surveyTools,
-		ToolCheckVerifyTools:          verifyToolsForCheck(offeredSet, command.externalExec),
-		ToolCheckWriteTools:           writeTools,
+		ToolCheckScanDrilldownTools:   deps.tools("tool_check_scan_drilldown_tools", scanDrilldownTools),
+		ToolCheckSurveyTools:          deps.tools("tool_check_survey_tools", surveyTools),
+		ToolCheckVerifyTools:          deps.tools("tool_check_verify_tools", verifyToolsForCheck(offeredSet, command.externalExec)),
+		ToolCheckWriteTools:           deps.tools("tool_check_write_tools", writeTools),
 		ToolProfile:                   profileID,
 		WebSearchEnabled:              host.WebSearch,
 	}
 
 	if isCoordinator {
-		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f); err != nil {
-			return nil, nil, err
+		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f, deps); err != nil {
+			return nil, nil, nil, err
 		}
 	} else {
-		if err := fillWorkerReaderFacts(profile, offered, requestable, command.externalExec, toolViews, schemas, catalog, &f); err != nil {
-			return nil, nil, err
+		if err := fillWorkerReaderFacts(profile, offered, requestable, command.externalExec, toolViews, schemas, catalog, &f, deps); err != nil {
+			return nil, nil, nil, err
 		}
 	}
 
-	if err := populateReaderFamilyMaps(host.WebSearch, offeredSet, rawCanRequest, reachHeld, catalog, &f); err != nil {
-		return nil, nil, err
+	if err := populateReaderFamilyMaps(host.WebSearch, offeredSet, rawCanRequest, reachHeld, catalog, &f, deps); err != nil {
+		return nil, nil, nil, err
 	}
-	return f.Map(), effectiveSchemas, nil
+	return f.Map(), deps.deps, effectiveSchemas, nil
 }
 
 func secretVariableReaderFacts(
@@ -355,17 +439,22 @@ func secretVariableReaderFacts(
 	offeredSet map[string]bool,
 	effectiveSchemas map[string]map[string]any,
 	externalExec bool,
-) ([]string, bool, bool) {
+) ([]string, []string, bool) {
 	runnerSecretVariableTools := make([]string, 0, 2)
 	for _, tool := range offered {
 		if tool == "command" || tool == "verify" {
 			runnerSecretVariableTools = append(runnerSecretVariableTools, tool)
 		}
 	}
-	canNameSecretVariable := (offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]) && toolschema.SchemaAcceptsField(effectiveSchemas["ask_user"], "secret.variable")) ||
-		(offeredSet["secret_generate"] && toolschema.SchemaAcceptsField(effectiveSchemas["secret_generate"], "variable"))
+	var canNameSecretVariableContributors []string
+	if offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]) && toolschema.SchemaAcceptsField(effectiveSchemas["ask_user"], "secret.variable") {
+		canNameSecretVariableContributors = append(canNameSecretVariableContributors, "ask_user")
+	}
+	if offeredSet["secret_generate"] && toolschema.SchemaAcceptsField(effectiveSchemas["secret_generate"], "variable") {
+		canNameSecretVariableContributors = append(canNameSecretVariableContributors, "secret_generate")
+	}
 	secretProcessEnvAdmitted := len(runnerSecretVariableTools) > 0 && externalExec
-	return runnerSecretVariableTools, canNameSecretVariable, secretProcessEnvAdmitted
+	return runnerSecretVariableTools, canNameSecretVariableContributors, secretProcessEnvAdmitted
 }
 
 func populateReaderFamilyMaps(
@@ -373,6 +462,7 @@ func populateReaderFamilyMaps(
 	offeredSet, rawCanRequest, reachHeld map[string]bool,
 	catalog *extpacks.EffectiveCatalog,
 	f *ReaderFacts,
+	deps *factToolRecorder,
 ) error {
 	vocab, err := BuildReaderFactVocabulary(catalog)
 	if err != nil {
@@ -396,6 +486,11 @@ func populateReaderFamilyMaps(
 		f.ProfileHas["fetch_url"] = false
 		f.ProfileHas["web_search"] = false
 	}
+	for name, ok := range f.ProfileHas {
+		if ok {
+			deps.record("profile_has_"+name, name)
+		}
+	}
 
 	f.ProfileCanRequest = make(map[string]bool, len(vocab.Tools))
 	for name := range vocab.Tools {
@@ -418,7 +513,7 @@ func populateReaderFamilyMaps(
 	programs := toolcontract.DeclaredCommandPrograms()
 	f.CanRun = make(map[string]bool, len(programs))
 	for _, name := range programs {
-		f.CanRun[name] = toolcontract.CommandLanguageReachable(name, reachHeld)
+		f.CanRun[name] = deps.bool("can_run."+name, toolcontract.CommandLanguageReachable(name, reachHeld), "command")
 	}
 
 	f.AgentHasSkill = make(map[string]bool, len(vocab.SkillKeys))
@@ -437,6 +532,7 @@ func fillCoordinatorReaderFacts(
 	commandExternalExec bool,
 	schemas *toolschema.Config,
 	f *ReaderFacts,
+	deps *factToolRecorder,
 ) error {
 	var (
 		scopeData CoordinatorPathScopeData
@@ -452,7 +548,7 @@ func fillCoordinatorReaderFacts(
 	}
 	f.ReadGlobs = scopeData.ReadGlobs
 	f.WriteGlobs = scopeData.WriteGlobs
-	f.LaneSSyncTools = LaneSyncTools(offered)
+	f.LaneSSyncTools = deps.tools("lane_s_sync_tools", LaneSyncTools(offered))
 	f.VisualReviewCadence = "on_request"
 	f.MoreToolsLoadable = len(requestable) > 0
 	if len(requestable) > 0 && offeredSet["request_tools"] {
@@ -481,7 +577,7 @@ func fillCoordinatorReaderFacts(
 	if !commandExternalExec {
 		runOffered = filterToolName(offered, "command")
 	}
-	fillVisualShowFacts(runOffered, requestable, f)
+	fillVisualShowFacts(runOffered, requestable, f, deps)
 	return nil
 }
 
@@ -493,6 +589,7 @@ func fillWorkerReaderFacts(
 	schemas *toolschema.Config,
 	catalog *extpacks.EffectiveCatalog,
 	f *ReaderFacts,
+	deps *factToolRecorder,
 ) error {
 	toolsCtx := make([]map[string]any, len(toolViews))
 	for i, t := range toolViews {
@@ -531,6 +628,6 @@ func fillWorkerReaderFacts(
 	if !commandExternalExec {
 		runOffered = filterToolName(offered, "command")
 	}
-	fillVisualShowFacts(runOffered, requestable, f)
+	fillVisualShowFacts(runOffered, requestable, f, deps)
 	return nil
 }

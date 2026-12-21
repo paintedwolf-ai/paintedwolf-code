@@ -2,12 +2,14 @@ package profiles
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -297,12 +299,24 @@ func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 			break
 		}
 	}
-	projected := toolexecution.ProjectCommandMeta(tools.ToolMeta{
+	input := tools.ToolMeta{
 		Name:               raw.Name,
 		Description:        raw.Description,
-		DescriptionEffects: raw.DescriptionEffects,
-		ArgsSchema:         raw.ArgsSchema,
-	}, coordinatorEffects, false)
+		DescriptionEffects: maps.Clone(raw.DescriptionEffects),
+		Tags:               []string{"native"},
+		ArgsSchema:         jsonvalue.CloneMap(raw.ArgsSchema),
+	}
+	origDesc := input.Description
+	origEffects := maps.Clone(input.DescriptionEffects)
+	origTags := slices.Clone(input.Tags)
+	origPropsCount := len(input.ArgsSchema["properties"].(map[string]any))
+	projected := toolexecution.ProjectCommandMeta(input, coordinatorEffects, false)
+	// ProjectCommandMeta must be pure and leave its input ToolMeta untouched.
+	projected.DescriptionEffects["mutation"] = "mutated"
+	projected.Tags[0] = "mutated"
+	if input.Description != origDesc || !maps.Equal(input.DescriptionEffects, origEffects) || !slices.Equal(input.Tags, origTags) || len(input.ArgsSchema["properties"].(map[string]any)) != origPropsCount {
+		t.Fatal("ProjectCommandMeta mutated its input ToolMeta")
+	}
 
 	if !slices.Equal(projected.DescriptionParts, []string{"base"}) {
 		t.Fatalf("Ask projected DescriptionParts = %v, want [base]", projected.DescriptionParts)

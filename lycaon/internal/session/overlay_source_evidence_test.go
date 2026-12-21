@@ -330,6 +330,7 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		JobID:          "job-dec",
+		Attempt:        1,
 		ChildSessionID: child.ID,
 		AgentType:      "implementer",
 		Status:         "complete",
@@ -343,13 +344,8 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 	testutil.FailErr(t, "parent messages", err)
 	var content string
 	for _, m := range msgs {
-		if m.ID == "t1" {
-			if m.WorkerSummary != nil {
-				content = m.WorkerSummary.Envelope
-			}
-			if content == "" {
-				content = m.Content
-			}
+		if m.WorkerSummary != nil && m.WorkerSummary.WorkerID == "job-dec" {
+			content = m.WorkerSummary.Envelope
 			break
 		}
 	}

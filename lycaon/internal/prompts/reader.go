@@ -70,6 +70,7 @@ type Reader struct {
 	mints       map[string]bool
 	selection   promptunit.Selection
 	facts       map[string]any
+	factTools   map[string][]string
 	schemas     map[string]map[string]any
 	fingerprint string
 }
@@ -128,7 +129,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	// name a tool the request does not offer.
 	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
 	mode := defaultExecutionModeForSurface(surfaceID)
-	facts, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
+	facts, factTools, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -151,6 +152,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 			Held: held,
 		},
 		facts:       facts,
+		factTools:   factTools,
 		schemas:     effectiveSchemas,
 		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, effectiveSchemas, host, resolved),
 	}, nil
@@ -179,6 +181,41 @@ func (r Reader) Restricted(names []string) (Reader, error) {
 		}
 	}
 	return NewReader(r.host, turn)
+}
+
+// WithoutOfferedTool derives the Reader of the same turn projection with name
+// omitted from the offered tool set, keeping the rest of the plan and host
+// facts intact.
+func (r Reader) WithoutOfferedTool(name string) (Reader, error) {
+	if !r.Valid() {
+		return Reader{}, fmt.Errorf("remove tool from an unconstructed reader")
+	}
+	name = strings.TrimSpace(name)
+	kept := make([]string, 0, len(r.offered))
+	for _, offered := range r.offered {
+		if offered != name {
+			kept = append(kept, offered)
+		}
+	}
+	turn := r.turn
+	turn.Offered = kept
+	turn.Declared = false
+	turn.ProjectedSchemas = make(map[string]map[string]any, len(kept))
+	for _, offered := range kept {
+		if schema, ok := r.schemas[offered]; ok {
+			turn.ProjectedSchemas[offered] = schema
+		}
+	}
+	derived, err := NewReader(r.host, turn)
+	if err != nil {
+		return Reader{}, err
+	}
+	if caps, ok := r.facts["caps"].(map[string]any); ok {
+		if vision, ok := caps["vision"].(bool); ok && vision {
+			derived = derived.WithVision(true)
+		}
+	}
+	return derived, nil
 }
 
 func resolveTurnPlan(profile sandbox.ToolProfile, surfaceID string, rootCount int, turn TurnProjection) (toolsurface.Plan, []string, error) {
@@ -362,6 +399,19 @@ func (r Reader) Selection() promptunit.Selection {
 
 // Facts returns a copy of the template variable map describing this reader.
 func (r Reader) Facts() map[string]any { return maps.Clone(r.facts) }
+
+// FactToolDependencies returns a copy of the typed fact-to-offered-tool
+// dependencies recorded by the reader's fact producers.
+func (r Reader) FactToolDependencies() map[string][]string {
+	if len(r.factTools) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(r.factTools))
+	for key, tools := range r.factTools {
+		out[key] = slices.Clone(tools)
+	}
+	return out
+}
 
 // Fingerprint returns a stable digest of the reader's inputs and derived reach.
 func (r Reader) Fingerprint() string { return r.fingerprint }

@@ -234,7 +234,14 @@ func (m *Summaries) completeWorkerSummary(
 		Grounding:      workercompletion.CitationGroundingWire(draft.input.GroundingOut),
 		Envelope:       envelope,
 	}
-	if err := m.cards.Project(ctx, parentID, draft.input.JobID, ws); err != nil {
+	occurrenceID := ""
+	if ws.Status == api.WorkerSummaryStatusNeedsDecision {
+		if draft.input.Attempt <= 0 {
+			return "", fmt.Errorf("needs_decision worker summary requires originating attempt > 0")
+		}
+		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
+	}
+	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws); err != nil {
 		return "", err
 	}
 	if err := MergeWorkerUntrustedIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {

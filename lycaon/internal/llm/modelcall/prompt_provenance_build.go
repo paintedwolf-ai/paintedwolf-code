@@ -120,7 +120,7 @@ func provenanceSourceID(tier PromptSourceTier, idx int, msg api.Message) string 
 		return fmt.Sprintf("%s:%s:%d", tier, kind, idx)
 	}
 	if tier == PromptSourceTierStanding && idx == 0 {
-		return "standing:system_prompt"
+		return StandingSystemPromptSourceID
 	}
 	if msg.Ord > 0 {
 		return fmt.Sprintf("%s:ord:%d", tier, msg.Ord)

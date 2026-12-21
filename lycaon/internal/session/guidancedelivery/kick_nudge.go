@@ -245,7 +245,12 @@ func (m *Service) appendHostKickMessage(
 	} else if kickID != "" {
 		kind = api.MessageKindCoordinatorGuidance
 	}
+	workerID := ""
+	if notice != nil {
+		workerID = strings.TrimSpace(notice.JobID)
+	}
 	kickMsg := api.Message{
+		WorkerID:     workerID,
 		ID:           uuid.NewString(),
 		Role:         api.MessageRoleUser,
 		Content:      nudge,

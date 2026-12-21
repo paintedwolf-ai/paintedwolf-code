@@ -94,11 +94,24 @@ func IsRetractedAttemptMessage(msg Message) bool {
 		msg.DraftStatus == DraftStatusRejected
 }
 
+// IsWorkerCompletionRecordMessage reports an append-only host summary record
+// written by workerresults.Cards.Project for UI projection, grounding, and
+// single-copy model delivery without mutating the persisted dispatch row.
+func IsWorkerCompletionRecordMessage(msg Message) bool {
+	return msg.Role == MessageRoleUser &&
+		msg.Origin == MessageOriginHost &&
+		msg.Visibility == MessageVisibilityInternal &&
+		msg.Kind == "" &&
+		msg.ToolResult == nil &&
+		msg.WorkerSummary != nil
+}
+
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.
 // Internal host user nudges remain visible to the model; rows whose kind declares
 // model_history excluded and retracted attempts do not.
 func IsPromptHistoryMessage(msg Message) bool {
-	return !msg.Kind.ExcludedFromModelHistory() && !IsRetractedAttemptMessage(msg)
+	return !msg.Kind.ExcludedFromModelHistory() &&
+		!IsRetractedAttemptMessage(msg)
 }
 
 // SpanScrollAnchor returns the message id history should scroll to for a workflow span start.
@@ -272,7 +285,7 @@ func FilterPromptHistory(messages []Message) []Message {
 
 // FilterProviderPromptHistory projects durable history for provider assembly.
 func FilterProviderPromptHistory(messages []Message) []Message {
-	return projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages)))
+	return dedupKickDataCoveredByCompletionRecords(projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages))))
 }
 
 // rehydrateCanonical always come from the canonical row.
