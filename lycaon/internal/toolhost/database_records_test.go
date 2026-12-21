@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -542,5 +544,114 @@ print("rootless-ok")
 	// Rootless records mount never touches session storage.
 	if entries, err := os.ReadDir(noRootPrivate); err != nil || len(entries) != 0 {
 		t.Fatalf("rootless records mount wrote session storage %s: %v %v", noRootPrivate, entries, err)
+	}
+}
+
+type provenanceCapture struct {
+	command.ProgramProvenance
+	staged []evidence.ProgramHTTPProvenance
+}
+
+func (p *provenanceCapture) StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
+	p.staged = append(p.staged, prov)
+	return p.ProgramProvenance.StageProgramPublication(ctx, target, prov)
+}
+
+// TestF25CommandPipelineUntrustedMarkingAndScreening proves through the real
+// command runtime (sqlite3 direct, sqlite3 | jq pipeline, and indirect CTE)
+// that untrusted record rows with untrusted columns mark ProgramHTTPProvenance
+// untrusted and undergo final-delivery secret screening, while unmarked
+// controls (trusted column only, clean local row) stay unmarked.
+func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
+	const syntheticSecret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz"
+	webSnip := "web snippet " + syntheticSecret
+	localSnip := "local clean snippet"
+	readers := &recordrelations.Readers{
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+			return []recordrelations.ObservationsRow{
+				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
+				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
+			}, nil
+		},
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+			if req.Equal["handle_id"] == "web#1" {
+				return []recordrelations.ObservationLinesRow{
+					{HandleId: "web#1", SessionId: "s1", LineNo: 1, Text: "web line " + syntheticSecret, RowUntrusted: true},
+				}, nil
+			}
+			return []recordrelations.ObservationLinesRow{
+				{HandleId: "local#1", SessionId: "s1", LineNo: 1, Text: "local clean line", RowUntrusted: false},
+			}, nil
+		},
+	}
+
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	baseConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		baseConfigure(tc)
+		tc.Host.RecordReaders = readers
+	}
+	spy := &provenanceCapture{ProgramProvenance: f.Runtime.Provenance}
+	f.Runtime.Provenance = spy
+
+	records := `"$db/` + workspace.RecordsName + `"`
+	cases := []struct {
+		name          string
+		script        string
+		wantUntrusted bool
+		wantScreened  bool
+	}{
+		{
+			name:          "direct-untrusted-with-secret",
+			script:        `sqlite3 ` + records + ` "SELECT text FROM observation_lines WHERE handle_id='web#1'"`,
+			wantUntrusted: true,
+			wantScreened:  true,
+		},
+		{
+			name:          "piped-jq-mixed-trusted-and-untrusted",
+			script:        `sqlite3 -json ` + records + ` "SELECT handle_id, snippet FROM observations ORDER BY handle_id" | jq -r '.[].snippet'`,
+			wantUntrusted: true,
+			wantScreened:  true,
+		},
+		{
+			name:          "indirect-cte-untrusted",
+			script:        `sqlite3 ` + records + ` "WITH c AS (SELECT text FROM observation_lines WHERE handle_id='web#1') SELECT text FROM c"`,
+			wantUntrusted: true,
+			wantScreened:  true,
+		},
+		{
+			name:          "unmarked-control-trusted-column-only",
+			script:        `sqlite3 ` + records + ` "SELECT handle_id FROM observations WHERE handle_id='web#1'"`,
+			wantUntrusted: false,
+			wantScreened:  false,
+		},
+		{
+			name:          "unmarked-control-clean-local-row",
+			script:        `sqlite3 ` + records + ` "SELECT text FROM observation_lines WHERE handle_id='local#1'"`,
+			wantUntrusted: false,
+			wantScreened:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spy.staged = nil
+			got := callComposedProgram(t, f, tc.script)
+			if got.Status != 0 {
+				t.Fatalf("%s: status=%d stderr=%q stdout=%q", tc.name, got.Status, got.Stderr, got.Stdout)
+			}
+			var observedUntrusted bool
+			for _, p := range spy.staged {
+				if p.UntrustedContent {
+					observedUntrusted = true
+				}
+			}
+			if observedUntrusted != tc.wantUntrusted {
+				t.Fatalf("%s: staged ProgramHTTPProvenance.UntrustedContent=%v, want %v (staged=%+v)", tc.name, observedUntrusted, tc.wantUntrusted, spy.staged)
+			}
+			if tc.wantScreened && strings.Contains(got.Stdout, syntheticSecret) {
+				t.Fatalf("%s: synthetic secret leaked unscreened in delivered stdout: %q", tc.name, got.Stdout)
+			}
+		})
 	}
 }

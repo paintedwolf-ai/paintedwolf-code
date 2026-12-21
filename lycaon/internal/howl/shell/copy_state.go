@@ -30,19 +30,18 @@ type HostRequest struct {
 	Payload map[string]any
 }
 
-// CopyState tracks non-persistable record reads, untrusted row fetches,
-// uncommitted host requests, and latched copy refusals across every
-// connection, prepared statement, and cursor of one host invocation.
+// CopyState tracks non-persistable record reads, untrusted row fetches, and
+// latched copy refusals across every connection, prepared statement, and
+// cursor of one host invocation. Request staging and settlement belong to each
+// connection's transaction and savepoints.
 type CopyState struct {
-	mu                sync.Mutex
-	nonPersistable    map[string]bool
-	refused           bool
-	refusal           *CopyRefusedError
-	untrusted         bool
-	stagedRequests    []HostRequest
-	committedRequests []HostRequest
-	nextDiscardID     int
-	discards          map[int]func()
+	mu             sync.Mutex
+	nonPersistable map[string]bool
+	refused        bool
+	refusal        *CopyRefusedError
+	untrusted      bool
+	nextDiscardID  int
+	discards       map[int]func()
 }
 
 // NewCopyState creates one host-invocation copy state shared across all
@@ -180,7 +179,6 @@ func (cs *CopyState) CheckWrite(target string, extraNonPersistable []string) err
 	if cs.refusal == nil {
 		cs.refusal = &CopyRefusedError{Relations: slices.Clone(rels), Target: target}
 	}
-	cs.stagedRequests = nil
 	callbacks := make([]func(), 0, len(cs.discards))
 	for _, fn := range cs.discards {
 		callbacks = append(callbacks, fn)
@@ -261,77 +259,4 @@ func (cs *CopyState) CheckHostRequest(table string, columns []string, extraNonPe
 		return nil
 	}
 	return cs.CheckWrite(table, extraNonPersistable)
-}
-
-// StageRequest validates and stages a host request in the open transaction.
-func (cs *CopyState) StageRequest(req HostRequest) error {
-	if cs == nil {
-		return nil
-	}
-	if err := cs.CheckHostRequest(req.Table, req.Columns, nil); err != nil {
-		return err
-	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	if cs.refused {
-		return &CopyRefusedError{
-			Relations: slices.Clone(cs.refusal.Relations),
-			Target:    req.Table,
-		}
-	}
-	cs.stagedRequests = append(cs.stagedRequests, req)
-	return nil
-}
-
-// CommitRequests applies all currently staged host requests as committed. If a
-// copy refusal has latched, nothing commits and the refusal is returned.
-func (cs *CopyState) CommitRequests() error {
-	if cs == nil {
-		return nil
-	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	if cs.refused {
-		cs.stagedRequests = nil
-		return &CopyRefusedError{
-			Relations: slices.Clone(cs.refusal.Relations),
-			Target:    cs.refusal.Target,
-		}
-	}
-	if len(cs.stagedRequests) > 0 {
-		cs.committedRequests = append(cs.committedRequests, cs.stagedRequests...)
-		cs.stagedRequests = nil
-	}
-	return nil
-}
-
-// DiscardStagedRequests drops uncommitted host requests (e.g. on ROLLBACK).
-func (cs *CopyState) DiscardStagedRequests() {
-	if cs == nil {
-		return
-	}
-	cs.mu.Lock()
-	cs.stagedRequests = nil
-	cs.mu.Unlock()
-}
-
-// CommittedRequests returns a copy of all host requests committed before any
-// refusal.
-func (cs *CopyState) CommittedRequests() []HostRequest {
-	if cs == nil {
-		return nil
-	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	return slices.Clone(cs.committedRequests)
-}
-
-// StagedRequests returns a copy of uncommitted staged host requests.
-func (cs *CopyState) StagedRequests() []HostRequest {
-	if cs == nil {
-		return nil
-	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	return slices.Clone(cs.stagedRequests)
 }

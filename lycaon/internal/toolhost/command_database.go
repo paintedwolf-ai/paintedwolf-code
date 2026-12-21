@@ -246,15 +246,20 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		IsWorker:     tc.Source.WorkerBranchRoot != "",
 		VisibleRoots: visibleRoots,
 	}
+	var reachPtr *recordrelations.Reach
 	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
-		return &reachBroker{Broker: base, reach: &reach}, nil
+		reachPtr = &reach
+	}
+	if reachPtr != nil || tc.Host.RecordReaders != nil {
+		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders}, nil
 	}
 	return base, nil
 }
 
 type reachBroker struct {
 	shell.Broker
-	reach *recordrelations.Reach
+	reach   *recordrelations.Reach
+	readers *recordrelations.Readers
 }
 
 func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
@@ -262,7 +267,12 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	lease.Reach = b.reach
+	if b.reach != nil {
+		lease.Reach = b.reach
+	}
+	if b.readers != nil && lease.RecordReaders == nil {
+		lease.RecordReaders = b.readers
+	}
 	return lease, nil
 }
 

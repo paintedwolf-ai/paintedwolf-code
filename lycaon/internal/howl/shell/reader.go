@@ -82,6 +82,17 @@ func (r *Reader) Untrusted() bool {
 	return r.s.result.Untrusted || r.s.copyState.Untrusted()
 }
 
+// StageHostRequest validates and stages a host-owned request in this
+// connection's active transaction (or settles it immediately in autocommit).
+func (r *Reader) StageHostRequest(req HostRequest) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil || r.active != nil {
+		return fail(Admission, "reader unavailable")
+	}
+	return r.s.stageHostRequest(r.ctx, req)
+}
+
 // Prepared holds a statement compiled against a connection before execution.
 // Execution still enforces the host invocation's live CopyState.
 type Prepared struct {

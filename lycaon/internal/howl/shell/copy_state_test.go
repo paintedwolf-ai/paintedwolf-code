@@ -137,7 +137,7 @@ func sd07TestReaders() *recordrelations.Readers {
 		},
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
 			return []recordrelations.ScanFindingsRow{
-				{Fingerprint: "fp1", ScanId: "scan1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "warning", Severity: "medium", SeverityRank: 2, State: "open", RootId: &scanRoot, Path: &scanPath, Summary: "screened finding summary [REDACTED]"},
+				{Fingerprint: "fp1", ScanId: "scan1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "warning", Severity: "medium", SeverityRank: 2, State: "open", RootId: &scanRoot, Path: &scanPath, Summary: "leaked token ghp_0123456789abcdefghijklmnopqrstuvwxyz"},
 			}, nil
 		},
 	}
@@ -360,27 +360,31 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	cs := NewCopyState()
-	// A plan edit committed BEFORE the protected read stands.
-	if err := cs.StageRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "early"}}); err != nil {
-		t.Fatalf("stage early plan edit: %v", err)
-	}
-	if err := cs.CommitRequests(); err != nil {
-		t.Fatalf("commit early plan edit: %v", err)
+	var applied []HostRequest
+	apply := func(_ context.Context, reqs []HostRequest) error {
+		applied = append(applied, reqs...)
+		return nil
 	}
 
+	cs := NewCopyState()
 	conn, err := OpenSession(t.Context(), Invocation{
-		Args:        []string{"root.db"},
-		Broker:      broker,
-		Budget:      copyBudget{},
-		OperationID: "py-discard",
-		CopyState:   cs,
-		AdmitWrite:  func(context.Context, Write) error { return nil },
+		Args:          []string{"root.db"},
+		Broker:        broker,
+		Budget:        copyBudget{},
+		OperationID:   "py-discard",
+		CopyState:     cs,
+		AdmitWrite:    func(context.Context, Write) error { return nil },
+		ApplyRequests: apply,
 	}, false)
 	if err != nil {
 		t.Fatalf("open conn: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
+
+	// A plan edit committed BEFORE the protected read stands.
+	if err := conn.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "early"}}); err != nil {
+		t.Fatalf("commit early plan edit: %v", err)
+	}
 
 	// Begin a transaction, insert into root table, and stage an uncommitted plan edit.
 	if _, err := conn.Execute("BEGIN", Parameters{}); err != nil {
@@ -389,7 +393,7 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 	if _, err := conn.Execute("INSERT INTO notes VALUES ('staged-before-refusal')", Parameters{}); err != nil {
 		t.Fatalf("first insert: %v", err)
 	}
-	if err := cs.StageRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "uncommitted"}}); err != nil {
+	if err := conn.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "uncommitted"}}); err != nil {
 		t.Fatalf("stage uncommitted plan edit: %v", err)
 	}
 
@@ -429,11 +433,131 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 		t.Fatalf("uncommitted insert survived refusal: out=%q err=%v", out, err)
 	}
 	// Earlier committed plan edit stands; uncommitted plan edit was discarded.
-	if got := cs.CommittedRequests(); len(got) != 1 || got[0].Payload["label"] != "early" {
-		t.Fatalf("CommittedRequests = %+v, want only early committed plan edit", got)
+	if len(applied) != 1 || applied[0].Payload["label"] != "early" {
+		t.Fatalf("applied requests = %+v, want only early committed plan edit", applied)
 	}
-	if got := cs.StagedRequests(); len(got) != 0 {
-		t.Fatalf("StagedRequests = %+v, want empty after refusal", got)
+}
+
+// TestF25TransactionAndSavepointRequestOwnership proves F25: host request
+// ownership and settlement belong to each connection's transaction and
+// savepoints, while protected-read and refusal latches span the invocation.
+func TestF25TransactionAndSavepointRequestOwnership(t *testing.T) {
+	brokerA := newCopyFixtureBroker(t, "root-A", "rec-actor-1", sd07TestReaders())
+	brokerB := newCopyFixtureBroker(t, "root-B", "rec-actor-1", sd07TestReaders())
+	if _, _, err := runSQL(t, brokerA, nil, "seed-a", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed A: %v", err)
+	}
+	if _, _, err := runSQL(t, brokerB, nil, "seed-b", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed B: %v", err)
+	}
+
+	var mu sync.Mutex
+	var applied []string
+	var failNext bool
+	apply := func(_ context.Context, reqs []HostRequest) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if failNext {
+			failNext = false
+			return errors.New("injected settlement failure")
+		}
+		for _, r := range reqs {
+			applied = append(applied, r.Payload["label"].(string))
+		}
+		return nil
+	}
+
+	cs := NewCopyState()
+	connA, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: brokerA, Budget: copyBudget{}, OperationID: "f25-A",
+		CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open A: %v", err)
+	}
+	defer func() { _ = connA.Close() }()
+
+	connB, err := OpenSession(t.Context(), Invocation{
+		Args: []string{"root.db"}, Broker: brokerB, Budget: copyBudget{}, OperationID: "f25-B",
+		CopyState: cs, AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: apply,
+	}, false)
+	if err != nil {
+		t.Fatalf("open B: %v", err)
+	}
+	defer func() { _ = connB.Close() }()
+
+	// 1. Crossed COMMIT on B must NOT promote A's open request.
+	if _, err := connA.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("A BEGIN: %v", err)
+	}
+	if err := connA.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "A1"}}); err != nil {
+		t.Fatalf("stage A1: %v", err)
+	}
+	if _, err := connB.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("B BEGIN: %v", err)
+	}
+	if err := connB.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "B1"}}); err != nil {
+		t.Fatalf("stage B1: %v", err)
+	}
+	if _, err := connB.Execute("COMMIT", Parameters{}); err != nil {
+		t.Fatalf("B COMMIT: %v", err)
+	}
+	if !slices.Equal(applied, []string{"B1"}) {
+		t.Fatalf("after B COMMIT, applied=%v, want [B1] (A1 must remain uncommitted)", applied)
+	}
+
+	// 2. Crossed ROLLBACK on B must NOT erase A's open request.
+	if _, err := connB.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("B BEGIN 2: %v", err)
+	}
+	if err := connB.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "B2-rolled-back"}}); err != nil {
+		t.Fatalf("stage B2: %v", err)
+	}
+	if _, err := connB.Execute("ROLLBACK", Parameters{}); err != nil {
+		t.Fatalf("B ROLLBACK: %v", err)
+	}
+
+	// 3. SAVEPOINT ROLLBACK on A drops inner request S2 while keeping A1.
+	if _, err := connA.Execute("SAVEPOINT sp1", Parameters{}); err != nil {
+		t.Fatalf("A SAVEPOINT: %v", err)
+	}
+	if err := connA.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "S2-rolled-back"}}); err != nil {
+		t.Fatalf("stage S2: %v", err)
+	}
+	if _, err := connA.Execute("ROLLBACK TO sp1", Parameters{}); err != nil {
+		t.Fatalf("A ROLLBACK TO sp1: %v", err)
+	}
+	if _, err := connA.Execute("RELEASE sp1", Parameters{}); err != nil {
+		t.Fatalf("A RELEASE sp1: %v", err)
+	}
+	if _, err := connA.Execute("COMMIT", Parameters{}); err != nil {
+		t.Fatalf("A COMMIT: %v", err)
+	}
+	if !slices.Equal(applied, []string{"B1", "A1"}) {
+		t.Fatalf("after A COMMIT, applied=%v, want [B1 A1]", applied)
+	}
+
+	// 4. ApplyRequests failure aborts commit and never drops the error.
+	if _, err := connA.Execute("BEGIN", Parameters{}); err != nil {
+		t.Fatalf("A BEGIN fail: %v", err)
+	}
+	if _, err := connA.Execute("INSERT INTO notes VALUES ('must-abort')", Parameters{}); err != nil {
+		t.Fatalf("A INSERT: %v", err)
+	}
+	if err := connA.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "A-fail"}}); err != nil {
+		t.Fatalf("stage A-fail: %v", err)
+	}
+	failNext = true
+	if _, err := connA.Execute("COMMIT", Parameters{}); err == nil {
+		t.Fatal("COMMIT succeeded despite ApplyRequests error")
+	}
+	_, _ = connA.Execute("ROLLBACK", Parameters{})
+	_, out, err := runSQL(t, brokerA, nil, "check-abort", "root.db", "SELECT count(*) FROM notes")
+	if err != nil || strings.TrimSpace(out) != "0" {
+		t.Fatalf("aborted commit left rows in notes: out=%q err=%v", out, err)
+	}
+	if !slices.Equal(applied, []string{"B1", "A1"}) {
+		t.Fatalf("failed settlement mutated applied=%v", applied)
 	}
 }
 
@@ -494,13 +618,25 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 	}
 	_, rowsOut, err := runSQL(t, brokerActor2, nil, "read-saved", "root.db",
 		"SELECT fingerprint, summary FROM saved_scans")
-	if err != nil || !strings.Contains(rowsOut, "fp1|screened finding summary [REDACTED]") {
+	if err != nil || !strings.Contains(rowsOut, "fp1|leaked token ghp_0123456789abcdefghijklmnopqrstuvwxyz") {
 		t.Fatalf("actor 2 read saved_scans: out=%q err=%v", rowsOut, err)
 	}
 	_, lineageOut, err := runSQL(t, brokerActor2, nil, "read-lineage", "root.db",
 		"SELECT object_name, root_id, relation FROM howl.investigation_sources WHERE object_name='saved_scans' AND relation='scan_findings'")
 	if err != nil || strings.TrimSpace(lineageOut) != "saved_scans|root-A|scan_findings" {
 		t.Fatalf("actor 2 read investigation_sources: out=%q err=%v", lineageOut, err)
+	}
+
+	// Unchanged authority on readback: an actor without root-A authorization is refused.
+	unauthorizedBroker := &copyFixtureBroker{
+		rootID:  "root-B",
+		recID:   "rec-actor-3",
+		dbPath:  brokerActor1.dbPath,
+		readers: readers,
+		newDB:   false,
+	}
+	if _, _, err := runSQL(t, unauthorizedBroker, nil, "unauth-read", "root.db", "SELECT fingerprint FROM saved_scans"); err == nil {
+		t.Fatal("unauthorized actor without root-A read saved_scans")
 	}
 }
 

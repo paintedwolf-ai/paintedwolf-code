@@ -21,6 +21,9 @@ type Databases struct {
 	// Refusal is the typed token a guest exception carries for a refused
 	// request. The host's database stop owns its code and facts.
 	Refusal func(error) string
+	// CopyState optionally shares invocation copy-refusal and untrusted state
+	// with the host caller; when nil, workspaceSession creates a fresh one.
+	CopyState *shell.CopyState
 }
 
 // protectedOperations are the ordinary file operations the guest reports on a

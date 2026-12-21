@@ -49,7 +49,11 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	d.Order = slices.Clone(d.Order)
 	ctx, cancel := context.WithCancel(ctx)
 	latch.RegisterSealer(cancel)
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: shell.NewCopyState()}
+	cs := d.CopyState
+	if cs == nil {
+		cs = shell.NewCopyState()
+	}
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: cs}
 	if !s.valid() {
 		s.cancel()
 		return nil

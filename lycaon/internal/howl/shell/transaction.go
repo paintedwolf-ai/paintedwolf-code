@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -15,6 +16,7 @@ type transaction struct {
 	deps     proof
 	marks    []mark
 	outer    bool
+	requests []HostRequest
 }
 type mark struct {
 	affected int64
@@ -22,6 +24,7 @@ type mark struct {
 	name     string
 	dirty    bool
 	deps     proof
+	requests int
 }
 
 func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
@@ -102,12 +105,32 @@ func (s *session) rollbackUncommitted(ctx context.Context) {
 	s.store.tx = transaction{}
 }
 
+func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
+	if err := s.copyState.CheckHostRequest(req.Table, req.Columns, nil); err != nil {
+		return classify(RecordsCopyRefused, err)
+	}
+	if s.store.autocommit() {
+		if s.store.in.ApplyRequests != nil {
+			return s.store.in.ApplyRequests(ctx, []HostRequest{req})
+		}
+		return nil
+	}
+	s.store.tx.requests = append(s.store.tx.requests, req)
+	return nil
+}
+
 func (s *session) finish(ctx context.Context, sql string) error {
 	if ref, refused := s.copyState.Refused(); refused {
 		s.rollbackUncommitted(ctx)
 		return classify(RecordsCopyRefused, ref)
 	}
+	reqs := slices.Clone(s.store.tx.requests)
 	if !s.store.tx.dirty {
+		if len(reqs) > 0 && s.store.in.ApplyRequests != nil {
+			if err := s.store.in.ApplyRequests(ctx, reqs); err != nil {
+				return err
+			}
+		}
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
@@ -143,6 +166,11 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if len(reqs) > 0 && s.store.in.ApplyRequests != nil {
+			if err := s.store.in.ApplyRequests(ctx, reqs); err != nil {
+				return err
+			}
+		}
 		// Commit is now the point of no return. Do not obscure a successful
 		// commit with a late cancellation from the caller.
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
@@ -157,7 +185,6 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
-	_ = s.copyState.CommitRequests()
 	s.store.releaseWriter()
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
@@ -167,13 +194,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx
 	if p.Control == "COMMIT" {
-		if err := s.finish(ctx, p.SQL); err != nil {
-			return err
-		}
-		if err := s.copyState.CommitRequests(); err != nil {
-			return classify(RecordsCopyRefused, err)
-		}
-		return nil
+		return s.finish(ctx, p.SQL)
 	}
 	if p.Control == "BEGIN" && !s.store.policy.ReadOnly && len(p.Tokens) > 1 && (strings.EqualFold(p.Tokens[1], "immediate") || strings.EqualFold(p.Tokens[1], "exclusive")) {
 		if err := s.store.acquireWriter(ctx); err != nil {
@@ -206,7 +227,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending), requests: len(tx.requests)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
@@ -214,12 +235,12 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		tx.dirty = m.dirty
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
+		tx.requests = tx.requests[:m.requests]
 		tx.marks = tx.marks[:index+1]
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
 	case "ROLLBACK":
 		s.discard(0)
-		s.copyState.DiscardStagedRequests()
 		s.store.releaseWriter()
 		*tx = transaction{}
 	case "BEGIN":
