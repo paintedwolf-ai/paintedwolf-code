@@ -28,6 +28,11 @@ def package_workers(workers, packages, durations):
     total = sum(measured.values())
     measured_workers = workers - len(unknown) * share if len(packages) <= workers else workers
     if not total or max(measured.values()) * measured_workers < total * (share + 1):
+        # Even a modest skew can use the remainder of a division into equal slots.
+        spare = workers % slots
+        if spare and len(set(measured.values())) > 1:
+            longest = sorted(measured, key=lambda p: (-measured[p], p))[:spare]
+            return slots, share, {p: share + 1 for p in longest}
         return uniform
 
     # Preserve at least half the build slots even on a very skewed history.
@@ -50,14 +55,32 @@ def allocate(environment, workers, packages, durations, race, flags=()):
     """Leave explicit limits and race-specific package caps in force."""
     env = dict(environment)
     env.pop("PW_TEST_PACKAGE_WORKERS", None)
-    if not race and not go_flags(env, flags).fixed_width and "GOMAXPROCS" not in env and "GO_TEST_P" not in env:
+    explicit = {"GOMAXPROCS", "GO_TEST_P", "GO_TEST_PARALLEL"}.intersection(env)
+    if not race and not go_flags(env, flags).fixed_width and not explicit:
         slots, width, overrides = package_workers(workers, packages, durations)
         if overrides:
-            previous = max(1, workers // len(packages))
-            env["GO_TEST_PARALLEL"] = str(min(previous, int(env.get("GO_TEST_PARALLEL", previous))))
             env.update(GO_TEST_P=str(slots), GOMAXPROCS=str(width),
                        PW_TEST_PACKAGE_WORKERS=json.dumps(overrides))
     return env
+
+
+def binary_limits(environment, package, arguments):
+    """Go forwards test flags to the binary as -test.name=value, including those from GOFLAGS."""
+    widths = json.loads(environment.get("PW_TEST_PACKAGE_WORKERS", "{}"))
+    workers = int(environment["GOMAXPROCS"])
+    if widths:
+        workers = widths.get(package, workers)
+    else:
+        workers = min(workers, int(environment["GO_TEST_PARALLEL"]))
+    forwarded = []
+    for argument in arguments:
+        if argument.startswith("-test.parallel="):
+            workers = min(workers, int(argument.split("=", 1)[1]))
+        else:
+            forwarded.append(argument)
+    if workers < 1:
+        raise ValueError("test concurrency must be positive")
+    return workers, [f"-test.parallel={workers}", *forwarded]
 
 
 class PackageTail:
