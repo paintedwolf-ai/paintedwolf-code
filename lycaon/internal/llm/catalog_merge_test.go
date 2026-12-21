@@ -1,22 +1,20 @@
 package llm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/modelfeed/modelfeedtest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func fixtureDoc(t *testing.T) *modelfeed.Document {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := testpath.CallerFile()
 	raw, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "modelfeed", "testdata", "models_dev_fixture.json"))
 	if err != nil {
 		t.Fatalf("fixture: %v", err)
@@ -464,8 +462,9 @@ func TestMergeCerebrasDistinguishesAccountModelsFromDedicatedCapacity(t *testing
 		t.Fatalf("expected dedicated-capacity catalog models in Refused, got %+v", merged.Refused)
 	}
 	svc := &Service{}
-	err := svc.unassignableModelError("cerebras", ModelRef{ProviderID: "cerebras", Model: "qwen-3-235b-a22b-instruct-2507"}, merged)
-	if err == nil || err.Error() != `provider "cerebras" lists model "qwen-3-235b-a22b-instruct-2507" but does not serve it` {
+	err := svc.unassignableModelError("cerebras", ModelRef{ProviderID: "cerebras", Model: "qwen-3-235b-a22b-instruct-2507"}, PolicySlotAgentPool, merged)
+	var declined *ModelAssignmentError
+	if !errors.As(err, &declined) || declined.Code != "not_served" || declined.Role != PolicySlotAgentPool {
 		t.Fatalf("unexpected unassignable error for dedicated-capacity model: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,6 +20,38 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func revokeDirectoryAccess(t *testing.T, it *PathCandidateIterator, absDir, relDir string) func() {
+	t.Helper()
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		testutil.FailErr(t, "chmod 000 "+relDir, os.Chmod(absDir, 0o000))
+		restore := func() { _ = os.Chmod(absDir, 0o755) }
+		t.Cleanup(restore)
+		return restore
+	}
+	target := filepath.FromSlash(relDir)
+	prev := it.openDirHook
+	it.openDirHook = func(osRoot *os.Root, rel string) (*os.File, error) {
+		if rel == target {
+			return nil, os.ErrPermission
+		}
+		return osRoot.Open(rel)
+	}
+	restore := func() { it.openDirHook = prev }
+	t.Cleanup(restore)
+	return restore
+}
+
+func openCandidatesBudget(t testing.TB) (context.Context, time.Duration) {
+	t.Helper()
+	ctx := t.Context()
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		t.Cleanup(cancel)
+	}
+	return ctx, time.Duration(math.MaxInt64)
+}
 
 // newTestCatalogWithWatch returns a catalog over an empty root. startWatch
 // opens the root's watch and returns its delivery recorder. Fixture writes
@@ -581,7 +614,8 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		c, root, startWatch := newTestCatalogWithWatch(t, id)
 		writeFixture(t, startWatch(), "package p\n", "p1/sub/target.go", "p2/sub/target.go")
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 			RequiredLiterals:      []string{"target.go"},
 			LiteralsCaseSensitive: true,
@@ -599,20 +633,33 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 	}
 
 	t.Run("revoke_second_nested_parent_before_page2", func(t *testing.T) {
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			t.Skip("chmod 000 requires non-root unix")
-		}
 		_, root, it, p1 := setupSelective(t, "sel-revoke-p2")
 		p2Dir := filepath.Join(root.Path, "p2")
-		testutil.FailErr(t, "chmod 000 p2", os.Chmod(p2Dir, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(p2Dir, 0o755) })
+		restore := revokeDirectoryAccess(t, it, p2Dir, "p2")
 		if page2, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) || len(page2) != 0 {
 			t.Fatalf("expected ErrCoverageInvalidated and 0 stale rows, got page=%+v err=%v", page2, err)
 		}
 		if it.LastEmittedPath() != p1.Path {
 			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), p1.Path)
 		}
-		testutil.FailErr(t, "restore p2", os.Chmod(p2Dir, 0o755))
+		restore()
+	})
+
+	t.Run("injected_permission_refusal_before_page2", func(t *testing.T) {
+		_, _, it, p1 := setupSelective(t, "sel-inject-perm-p2")
+		target := filepath.FromSlash("p2")
+		it.openDirHook = func(osRoot *os.Root, rel string) (*os.File, error) {
+			if rel == target {
+				return nil, os.ErrPermission
+			}
+			return osRoot.Open(rel)
+		}
+		if page2, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) || len(page2) != 0 {
+			t.Fatalf("expected ErrCoverageInvalidated and 0 stale rows on injected permission refusal, got page=%+v err=%v", page2, err)
+		}
+		if it.LastEmittedPath() != p1.Path {
+			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), p1.Path)
+		}
 	})
 
 	t.Run("replace_second_nested_parent_with_same_mode_dir_before_page2", func(t *testing.T) {
@@ -634,7 +681,8 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		c, root, startWatch := newTestCatalogWithWatch(t, "sel-final-probe")
 		writeFixture(t, startWatch(), "package p1\n", "p1/a.go")
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 			RequiredLiterals:      []string{"created_mid_probe.go"},
 			LiteralsCaseSensitive: true,
@@ -662,7 +710,8 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 		c, root, startWatch := newTestCatalogWithWatch(t, id)
 		writeFixture(t, startWatch(), "package p\n", "a/01.go", "a/02.go", "b/01.go", "b/02.go", "c/01.go")
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:    FileScope{Audience: HumanAudience, IncludeHidden: true},
 			PageSize: 2,
 		})
@@ -749,22 +798,18 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 	})
 
 	t.Run("permission_revocation_after_page1", func(t *testing.T) {
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			t.Skip("chmod 000 requires non-root unix")
-		}
 		_, root, it, emitted := setup(t, "barrier-chmod")
 		// Page 1 emitted "." and "a", so DFS stack top is "a". Revoke "a" permissions
 		// directly without calling InvalidateRoot to prove delivery-time access check.
 		aDir := filepath.Join(root.Path, "a")
-		testutil.FailErr(t, "chmod 000 a", os.Chmod(aDir, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(aDir, 0o755) })
+		restore := revokeDirectoryAccess(t, it, aDir, "a")
 		if _, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) {
-			t.Fatalf("expected ErrCoverageInvalidated on chmod 000, got %v", err)
+			t.Fatalf("expected ErrCoverageInvalidated on permission revocation, got %v", err)
 		}
 		if it.LastEmittedPath() != emitted[len(emitted)-1].Path {
 			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), emitted[len(emitted)-1].Path)
 		}
-		testutil.FailErr(t, "restore a", os.Chmod(aDir, 0o755))
+		restore()
 	})
 }
 
@@ -784,7 +829,8 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 
 	verifyExactOrderedDisjoint := func(stage string, scope FileScope, followSymlinks bool) {
 		t.Helper()
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:          scope,
 			FollowSymlinks: followSymlinks,
 			PageSize:       3,
@@ -873,7 +919,8 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 		c.InvalidateRoot(rootPath, ".", "locked")
 		waitIndex(t, c, root)
 
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+		waitCtx, waitDur := openCandidatesBudget(t)
+		it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 			Scope:         humanAll,
 			SubtreePrefix: "locked",
 		})
@@ -1038,7 +1085,8 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	beforeReturned := catalogQueryRowsReturned.Count(root.ID)
 
 	// Warm lookup: zero new catalog walks, increments QueryRowsExamined and QueryRowsReturned.
-	it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, time.Second, PathCandidateQuery{
+	waitCtx, waitDur := openCandidatesBudget(t)
+	it, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 		Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
 		RequiredLiterals:      []string{".go"},
 		LiteralsCaseSensitive: true,
@@ -1066,7 +1114,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 
 	// Frontier visit telemetry stays separate from catalog pass counters.
 	beforeFrontier := catalogFrontierVisits.Count(root.ID)
-	itUnrep, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, time.Second, PathCandidateQuery{
+	itUnrep, _, err := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, PathCandidateQuery{
 		Scope:           FileScope{Audience: HumanAudience, IncludeHidden: true},
 		Unrepresentable: true,
 	})
@@ -1109,8 +1157,9 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 	waitIndex(t, c, root)
 
 	// Cancellation mid-iteration returns context.Canceled.
-	ctx, cancel := context.WithCancel(t.Context())
-	it, _, err := c.Trees.OpenPathCandidates(ctx, "p", root, time.Second, PathCandidateQuery{
+	waitCtx, waitDur := openCandidatesBudget(t)
+	ctx, cancel := context.WithCancel(waitCtx)
+	it, _, err := c.Trees.OpenPathCandidates(ctx, "p", root, waitDur, PathCandidateQuery{
 		Scope:    FileScope{Audience: HumanAudience, IncludeHidden: true},
 		PageSize: 2,
 	})
@@ -1148,7 +1197,8 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 					q.RequiredLiterals = []string{"file_"}
 					q.LiteralsCaseSensitive = true
 				}
-				rIt, _, openErr := c.Trees.OpenPathCandidates(t.Context(), "p", root, time.Second, q)
+				waitCtx, waitDur := openCandidatesBudget(t)
+				rIt, _, openErr := c.Trees.OpenPathCandidates(waitCtx, "p", root, waitDur, q)
 				if openErr != nil {
 					t.Errorf("reader %d open: %v", id, openErr)
 					return

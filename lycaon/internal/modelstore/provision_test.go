@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -54,7 +55,7 @@ func TestPinnedDownloadResumesAndPurges(t *testing.T) {
 	}))
 	defer srv.Close()
 	download := func() error {
-		return s.download(t.Context(), modelBucket{base: srv.URL, client: srv.Client()}, pin, nil)
+		return s.download(t.Context(), modelBucket{base: srv.URL, client: srv.Client(), retry: &httpclient.RetryPolicy{MaxAttempts: 1}}, pin, nil)
 	}
 	if err := download(); err == nil {
 		t.Fatal("short transport accepted")

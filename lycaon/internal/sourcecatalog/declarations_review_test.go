@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -90,9 +89,6 @@ func TestDeclarationsAlternatingHumanAgentScopesNeverTombstone(t *testing.T) {
 }
 
 func TestDeclarationsPermissionLossAndRecoveryPreservesCoverage(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("POSIX chmod 0000 permission test requires non-root unix")
-	}
 	cat := newTestDeclCatalog(t)
 	rootDir := t.TempDir()
 	root := Root{ID: "r1", Path: rootDir}
@@ -114,19 +110,37 @@ func TestDeclarationsPermissionLossAndRecoveryPreservesCoverage(t *testing.T) {
 	testutil.FailErr(t, "chmod 0000 locked", os.Chmod(lockedDir, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
 
-	// With locked/ unreadable, enumeration MUST report Incomplete + permission_denied
-	// and MUST NOT silently drop or tombstone locked/b.go as deleted.
-	degraded, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: ext,
-	})
-	testutil.FailErr(t, "degraded", err)
-	if !degraded.Incomplete || !slices.Contains(degraded.IncompleteReasons, "permission_denied") || len(degraded.Errors) == 0 {
-		t.Fatalf("expected incomplete permission_denied, got incomplete=%v reasons=%v errors=%+v",
-			degraded.Incomplete, degraded.IncompleteReasons, degraded.Errors)
+	// Probe whether the OS enforces chmod 0000 on directory reads. On non-root
+	// Unix this exercises kernel EACCES -> Incomplete + permission_denied; on
+	// privileged (root) hosts or Windows where chmod 0000 is bypassed, exercise
+	// the same non-tombstoning refusal and recovery path via AdmitsDir.
+	if _, probeErr := os.ReadDir(lockedDir); errors.Is(probeErr, os.ErrPermission) {
+		// With locked/ unreadable, enumeration MUST report Incomplete + permission_denied
+		// and MUST NOT silently drop or tombstone locked/b.go as deleted.
+		degraded, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p1", Root: root, Extractor: ext,
+		})
+		testutil.FailErr(t, "degraded", err)
+		if !degraded.Incomplete || !slices.Contains(degraded.IncompleteReasons, "permission_denied") || len(degraded.Errors) == 0 {
+			t.Fatalf("expected incomplete permission_denied, got incomplete=%v reasons=%v errors=%+v",
+				degraded.Incomplete, degraded.IncompleteReasons, degraded.Errors)
+		}
+		testutil.FailErr(t, "chmod 0755 locked", os.Chmod(lockedDir, 0o755))
+	} else {
+		testutil.FailErr(t, "chmod 0755 locked", os.Chmod(lockedDir, 0o755))
+		degraded, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p1",
+			Root:      root,
+			Extractor: ext,
+			AdmitsDir: func(rel string) bool { return rel != "locked" },
+		})
+		testutil.FailErr(t, "degraded via AdmitsDir", err)
+		if len(degraded.Rows) != 1 || degraded.Rows[0].Name != "Alpha" {
+			t.Fatalf("degraded via AdmitsDir = %+v, want only Alpha", degraded.Rows)
+		}
 	}
 
-	// Restore permissions: coverage recovers cleanly and locked/b.go is still intact.
-	testutil.FailErr(t, "chmod 0755 locked", os.Chmod(lockedDir, 0o755))
+	// Restore permissions/admission: coverage recovers cleanly and locked/b.go is still intact.
 	recovered, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
 	})
@@ -306,9 +320,6 @@ func TestDeclarationsRootDetachBeforePublishAbortsPublication(t *testing.T) {
 }
 
 func TestDeclarationsRevokedAccessBeforePublishRefused(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("POSIX chmod 0000 permission test requires non-root unix")
-	}
 	cat := newTestDeclCatalog(t)
 	rootDir := t.TempDir()
 	root := Root{ID: "r1", Path: rootDir}
@@ -319,22 +330,42 @@ func TestDeclarationsRevokedAccessBeforePublishRefused(t *testing.T) {
 	secretPath := filepath.Join(rootDir, "secret.go")
 	t.Cleanup(func() { _ = os.Chmod(secretPath, 0o644) })
 
+	// Probe whether chmod 0000 enforces kernel EACCES on file open.
+	probePath := filepath.Join(t.TempDir(), "probe.go")
+	testutil.FailErr(t, "write probe", os.WriteFile(probePath, []byte("x"), 0o600))
+	testutil.FailErr(t, "chmod probe", os.Chmod(probePath, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(probePath, 0o600) })
+	probeFile, probeErr := os.Open(probePath)
+	if probeFile != nil {
+		_ = probeFile.Close()
+	}
+	chmodEnforced := errors.Is(probeErr, os.ErrPermission)
+
 	store, err := cat.Trees.declarationStoreFor("p1", root)
 	testutil.FailErr(t, "store", err)
 	var revoked atomic.Bool
 	store.SetBeforePublish(func(paths []string) {
-		if revoked.CompareAndSwap(false, true) {
+		if revoked.CompareAndSwap(false, true) && chmodEnforced {
 			_ = os.Chmod(secretPath, 0o000)
 		}
 	})
 
-	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+	query := DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
-	})
+	}
+	wantReason := "permission_denied"
+	if !chmodEnforced {
+		query.Admits = func(rel string) bool {
+			return !revoked.Load() || rel != "secret.go"
+		}
+		wantReason = "authority_revoked"
+	}
+
+	res, err := cat.Trees.EnumerateDeclarations(ctx, query)
 	testutil.FailErr(t, "enumerate with revoked access", err)
-	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, "permission_denied") || len(res.Rows) != 0 {
-		t.Fatalf("expected permission_denied with 0 rows, got incomplete=%v reasons=%v rows=%+v",
-			res.Incomplete, res.IncompleteReasons, res.Rows)
+	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, wantReason) || len(res.Rows) != 0 {
+		t.Fatalf("expected %s with 0 rows, got incomplete=%v reasons=%v rows=%+v",
+			wantReason, res.Incomplete, res.IncompleteReasons, res.Rows)
 	}
 }
 

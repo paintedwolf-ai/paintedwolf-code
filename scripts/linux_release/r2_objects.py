@@ -14,6 +14,11 @@ import urllib.request
 import urllib.parse
 
 ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import fetch_bytes
 
 
 def rehearsal_environment() -> str:
@@ -43,9 +48,18 @@ def prefix(value: str, rehearsal: bool):
 
 
 def warm_absence(url: str):
+    def fail_present(_response):
+        raise ValueError("isolated rehearsal authority unexpectedly exists")
+
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "painted-wolf-release/1"}), timeout=30):
-            raise ValueError("isolated rehearsal authority unexpectedly exists")
+        fetch_bytes(
+            url,
+            max_bytes=1,
+            headers={"User-Agent": "painted-wolf-release/1"},
+            socket_timeout=30.0,
+            total_timeout=90.0,
+            on_response=fail_present,
+        )
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise

@@ -3,9 +3,8 @@ package repotest
 import (
 	"context"
 	"errors"
-	"fmt"
 	"runtime"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 
 type stubProvider struct {
 	warmed     []string
+	events     []string
 	briefFn    func(ctx context.Context, projectDir string) (*repoinfo.Brief, error)
 	waitFn     func(ctx context.Context) error
 	busyFn     func() bool
@@ -23,18 +23,23 @@ type stubProvider struct {
 }
 
 func (p *stubProvider) Brief(ctx context.Context, projectDir string) (*repoinfo.Brief, error) {
+	p.events = append(p.events, "brief")
 	p.briefCalls++
 	return p.briefFn(ctx, projectDir)
 }
 
 func (p *stubProvider) KnownEmpty(context.Context, string) (bool, error) { return false, nil }
-func (p *stubProvider) Warm(projectDir string)                           { p.warmed = append(p.warmed, projectDir) }
-func (p *stubProvider) Changed(context.Context, string)                  {}
-func (p *stubProvider) SetOnSettled(func(string))                        {}
-func (p *stubProvider) Stop()                                            {}
-func (p *stubProvider) Close() error                                     { return nil }
+func (p *stubProvider) Warm(projectDir string) {
+	p.events = append(p.events, "warm")
+	p.warmed = append(p.warmed, projectDir)
+}
+func (p *stubProvider) Changed(context.Context, string) {}
+func (p *stubProvider) SetOnSettled(func(string))       {}
+func (p *stubProvider) Stop()                           {}
+func (p *stubProvider) Close() error                    { return nil }
 
 func (p *stubProvider) Wait(ctx context.Context) error {
+	p.events = append(p.events, "wait")
 	p.waitCalls++
 	if p.waitFn != nil {
 		return p.waitFn(ctx)
@@ -43,6 +48,7 @@ func (p *stubProvider) Wait(ctx context.Context) error {
 }
 
 func (p *stubProvider) Busy() bool {
+	p.events = append(p.events, "busy")
 	if p.busyFn != nil {
 		return p.busyFn()
 	}
@@ -50,6 +56,7 @@ func (p *stubProvider) Busy() bool {
 }
 
 func (p *stubProvider) Epoch() uint64 {
+	p.events = append(p.events, "epoch")
 	if p.epochFn != nil {
 		return p.epochFn()
 	}
@@ -60,7 +67,8 @@ type recordingTB struct {
 	testing.TB
 	deadline    time.Time
 	hasDeadline bool
-	fatalMsg    string
+	fatalCalled bool
+	fatalErr    error
 }
 
 func (r *recordingTB) Helper() {}
@@ -69,12 +77,17 @@ func (r *recordingTB) Deadline() (time.Time, bool) {
 	return r.deadline, r.hasDeadline
 }
 
-func (r *recordingTB) Fatalf(format string, args ...any) {
-	r.fatalMsg = fmt.Sprintf(format, args...)
+func (r *recordingTB) Fatal(args ...any) {
+	r.fatalCalled = true
+	if len(args) == 1 {
+		if err, ok := args[0].(error); ok {
+			r.fatalErr = err
+		}
+	}
 	runtime.Goexit()
 }
 
-func runAwaitBrief(tb *recordingTB, p repoinfo.Provider, projectDir string) (*repoinfo.Brief, string) {
+func runAwaitBrief(tb *recordingTB, p repoinfo.Provider, projectDir string) (*repoinfo.Brief, error, bool) {
 	var brief *repoinfo.Brief
 	done := make(chan struct{})
 	go func() {
@@ -82,7 +95,7 @@ func runAwaitBrief(tb *recordingTB, p repoinfo.Provider, projectDir string) (*re
 		brief = AwaitBrief(tb, p, projectDir)
 	}()
 	<-done
-	return brief, tb.fatalMsg
+	return brief, tb.fatalErr, tb.fatalCalled
 }
 
 func TestAwaitBriefPropagatesTestDeadlineAndWaitsUntilSettled(t *testing.T) {
@@ -115,9 +128,9 @@ func TestAwaitBriefPropagatesTestDeadlineAndWaitsUntilSettled(t *testing.T) {
 	}
 
 	tb := &recordingTB{TB: t, deadline: wantDeadline, hasDeadline: true}
-	brief, fatalMsg := runAwaitBrief(tb, provider, "/repo/alpha")
-	if fatalMsg != "" {
-		t.Fatalf("AwaitBrief failed unexpectedly: %s", fatalMsg)
+	brief, fatalErr, fatalCalled := runAwaitBrief(tb, provider, "/repo/alpha")
+	if fatalCalled {
+		t.Fatalf("AwaitBrief failed unexpectedly: %v", fatalErr)
 	}
 	if brief == nil || !brief.Materialized {
 		t.Fatalf("AwaitBrief returned unsettled brief: %+v", brief)
@@ -147,9 +160,13 @@ func TestAwaitBriefFailsWhenBriefReturnsError(t *testing.T) {
 	}
 
 	tb := &recordingTB{TB: t}
-	_, fatalMsg := runAwaitBrief(tb, provider, "/repo/err")
-	if !strings.Contains(fatalMsg, wantErr.Error()) {
-		t.Fatalf("AwaitBrief fatal message = %q, want substring %q", fatalMsg, wantErr.Error())
+	brief, fatalErr, fatalCalled := runAwaitBrief(tb, provider, "/repo/err")
+	if !fatalCalled || brief != nil || !errors.Is(fatalErr, wantErr) {
+		t.Fatalf("AwaitBrief fatal=%v brief=%v err=%v, want fatal wrapping %v", fatalCalled, brief, fatalErr, wantErr)
+	}
+	wantEvents := []string{"warm", "busy", "epoch", "brief"}
+	if !slices.Equal(provider.events, wantEvents) {
+		t.Fatalf("AwaitBrief callback sequence = %v, want %v", provider.events, wantEvents)
 	}
 	if provider.waitCalls != 0 {
 		t.Fatalf("AwaitBrief called Wait %d times after Brief error, want 0", provider.waitCalls)
@@ -168,9 +185,13 @@ func TestAwaitBriefFailsWhenIdleWithoutProgress(t *testing.T) {
 	}
 
 	tb := &recordingTB{TB: t}
-	_, fatalMsg := runAwaitBrief(tb, provider, "/repo/stalled")
-	if !strings.Contains(fatalMsg, "no background work can settle it") {
-		t.Fatalf("AwaitBrief fatal message = %q, want idle-unsettled report", fatalMsg)
+	brief, fatalErr, fatalCalled := runAwaitBrief(tb, provider, "/repo/stalled")
+	if !fatalCalled || brief != nil || !errors.Is(fatalErr, errBriefStalled) {
+		t.Fatalf("AwaitBrief fatal=%v brief=%v err=%v, want fatal wrapping errBriefStalled", fatalCalled, brief, fatalErr)
+	}
+	wantEvents := []string{"warm", "busy", "epoch", "brief", "busy", "epoch"}
+	if !slices.Equal(provider.events, wantEvents) {
+		t.Fatalf("AwaitBrief callback sequence = %v, want %v", provider.events, wantEvents)
 	}
 	if provider.waitCalls != 0 {
 		t.Fatalf("AwaitBrief called Wait %d times while idle with unchanged epoch, want 0", provider.waitCalls)
@@ -192,9 +213,13 @@ func TestAwaitBriefFailsWhenWaitReturnsError(t *testing.T) {
 	}
 
 	tb := &recordingTB{TB: t}
-	_, fatalMsg := runAwaitBrief(tb, provider, "/repo/timeout")
-	if !strings.Contains(fatalMsg, context.DeadlineExceeded.Error()) {
-		t.Fatalf("AwaitBrief fatal message = %q, want substring %q", fatalMsg, context.DeadlineExceeded.Error())
+	brief, fatalErr, fatalCalled := runAwaitBrief(tb, provider, "/repo/timeout")
+	if !fatalCalled || brief != nil || !errors.Is(fatalErr, context.DeadlineExceeded) {
+		t.Fatalf("AwaitBrief fatal=%v brief=%v err=%v, want fatal wrapping context.DeadlineExceeded", fatalCalled, brief, fatalErr)
+	}
+	wantEvents := []string{"warm", "busy", "epoch", "brief", "wait"}
+	if !slices.Equal(provider.events, wantEvents) {
+		t.Fatalf("AwaitBrief callback sequence = %v, want %v", provider.events, wantEvents)
 	}
 	if provider.waitCalls != 1 {
 		t.Fatalf("AwaitBrief called Wait %d times, want 1", provider.waitCalls)
