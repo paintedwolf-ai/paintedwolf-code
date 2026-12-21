@@ -16,8 +16,11 @@ from verification_batch import active_members, child_options, stop_child, write_
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
-                                    go_stage_environment, order_of, profile)
+                                    go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
+from verification_lifecycle.grants import allocated, limited_git
+from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
@@ -227,10 +230,12 @@ def run_direct(command, custody):
 class StageEvents:
     """Package failures a running Go stage reports before its digest completes."""
 
-    def __init__(self, events, raw):
+    def __init__(self, events, raw, packages=()):
         self.paths = {"events": Path(events), "raw": Path(raw)}
-        self.offsets = {"events": 0, "raw": 0}
-        self.partial = {"events": b"", "raw": b""}
+        self.tail = PackageTail(packages)
+        self.paths["starts"] = Path(events).with_suffix(".starts")
+        self.offsets = dict.fromkeys(self.paths, 0)
+        self.partial = dict.fromkeys(self.paths, b"")
         self.known = {}
 
     def lines(self, source):
@@ -263,7 +268,10 @@ class StageEvents:
                     key: event[key] for key in ("output", "tests", "resource_limit", "memory") if key in event
                 }
                 fresh.add(event["package"])
+        for event in self.lines("starts"):
+            self.tail.started(event.get("package"), event.get("workers"))
         for event in self.lines("raw"):
+            self.tail.observe(event)
             if event.get("Action") == "fail" and isinstance(event.get("Package"), str) and not event.get("Test"):
                 package, detail = event["Package"], {}
             elif event.get("Action") == "build-fail" and isinstance(event.get("ImportPath"), str):
@@ -322,19 +330,28 @@ class Executor:
                 and any(c not in self.finished for c in consumers)
                 and bool(active_members(self.queue, consumers)))
 
-    def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None):
+    def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None,
+                    go_stage=None):
         with contextlib.ExitStack() as files:
             if reservation is None:
                 reservation = files.enter_context(Reservation(
                     self.queue, self.queue.lock_file, self.plan["batch"]["ticket"], log.stem,
-                    profile({"kind": "go"}, self.catalog), self.plan["batch"]["workers"], self.arrival(consumers)))
+                    bounded_profile(profile({"kind": "go"}, self.catalog), os.environ, command),
+                    self.plan["batch"]["workers"], self.arrival(consumers), flexible=True))
             interested = lambda: self.interested(consumers)
             if not reservation.acquire(interested):
                 log.touch()
                 if errors:
                     errors.touch()
                 return 130
-            env = bounded_environment(env or os.environ, reservation.entry["workers"])
+            workers = reservation.entry["workers"]
+            if go_stage is not None:
+                packages, durations, race, flags = go_stage
+                env = allocate(env, workers, packages, durations, race, flags)
+                env = go_stage_environment(env, workers, packages, race)
+            env = bounded_environment(env or os.environ, workers)
+            if "floor" in reservation.entry:
+                env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
             descriptors = (*self.custody, reservation.file.fileno())
             if os.name != "nt":
@@ -430,6 +447,13 @@ class Executor:
                  "evidence": self.ordered_evidence(ticket),
                  "unverified_stages": [stage["name"] for index, stage in enumerate(request["plan"]["stages"])
                                        if index not in self.completed[ticket] and index not in self.evidence[ticket]]}
+        # A shared stage can contribute to several requests. Include each
+        # completed reservation once, without another request's package list.
+        used = {outcome["stage_id"] for evidence in value["evidence"] for outcome in evidence["results"].values()}
+        released = [{k: stage[k] for k in ("stage_id", "workers", "started_at", "finished_at", "released")}
+                    for stage in self.stages if stage.get("released") and stage["stage_id"] in used]
+        if released:
+            value["worker_releases"] = released
         if reason:
             value["reason"] = reason
         write_json(self.directory / (ticket + ".json"), value)
@@ -521,17 +545,14 @@ class Executor:
         expected = estimate(self.history, stage["name"])
         return (-(float("inf") if expected is None else expected), self.requests.index(request), index)
 
-    def candidate(self, request, stage):
-        spec = profile(stage, self.catalog)
+    def candidate(self, request, stage, packages):
+        requested = self.plan["batch"]["workers"]
+        spec = stage_profile(self.queue, stage, self.catalog, requested, os.environ, packages)
+        workers = demand(spec, requested)
         return {"ticket": "~", "name": stage["name"], "state": "queued", "locks": spec["locks"],
-                "shared_locks": spec.get("shared_locks", []), "estimate": estimate(self.history, stage["name"]),
-                "workers": demand(spec, self.plan["batch"]["workers"]), "order": order_of(request)}
-
-    def ordered_packages(self, stage, packages):
-        """Longest packages start first, so the package that finishes last is not also the longest. This host's
-        own history takes precedence over the hosted plan's measurements."""
-        durations = {**self.measured, **package_durations(self.queue, stage_key(stage))}
-        return sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p))
+                "shared_locks": spec.get("shared_locks", []),
+                "estimate": estimate(self.history, stage["name"]),
+                "workers": workers, "floor": spec.get("floor", workers), "order": order_of(request)}
 
     def start_stage(self, peers, stage_id, pool, active_reservations=None):
         _, first, _, _ = peers[0]
@@ -542,9 +563,16 @@ class Executor:
         result_path = self.directory / (stage_id + ".json")
         raw = self.directory / (stage_id + "-go.json")
         events = self.directory / (stage_id + "-events.jsonl")
-        command = task_command(first) if first["kind"] == "task" else digest_command(
-            first, self.ordered_packages(first, packages))
-        spec = profile(first, self.catalog)
+        go_stage = None
+        if first["kind"] == "go":
+            # This host's history takes precedence over hosted measurements.
+            durations = {**self.measured, **package_durations(self.queue, key)}
+            flags = [*first["options"], *first["flags"]]
+            go_stage = packages, durations, go_flags(os.environ, flags).race, flags
+            command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p)))
+        else:
+            command = task_command(first)
+        spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_PROGRESS"}}
         if spec.get("progress"):
@@ -555,22 +583,25 @@ class Executor:
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
         if first["kind"] == "go":
+            watcher = StageEvents(events, raw, packages)
+            env.pop("PW_TEST_PACKAGE_STARTS", None)
+            if not go_flags(env, flags).fixed_width:
+                env["PW_TEST_PACKAGE_STARTS"] = str(watcher.paths["starts"])
             env.update(PW_TEST_STAGE_RESULT=str(result_path), PW_TEST_STAGE_RAW=str(raw),
                        PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
                        PW_TEST_BATCH_DIRECTORY=str(self.directory))
         names = sorted({s["name"] for _, s, _, _ in peers})
         print(f"test execution: {stage_id}: {', '.join(names)} ({len(consumers)} requests); log {log}", flush=True)
+        queued_at = time.time()
         reservation = Reservation(self.queue, self.queue.lock_file, self.plan["batch"]["ticket"],
                                   ", ".join(names), spec, self.plan["batch"]["workers"],
-                                  self.arrival(consumers))
+                                  self.arrival(consumers), flexible=True)
         reservation.__enter__()
         if active_reservations is not None:
             active_reservations.add(reservation)
         try:
-            if first["kind"] == "go":
-                race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
-                env = go_stage_environment(env, reservation.entry["workers"], packages, race)
-            future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation)
+            future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation,
+                                 go_stage=go_stage)
         except BaseException:
             if active_reservations is not None:
                 active_reservations.discard(reservation)
@@ -579,7 +610,7 @@ class Executor:
         for request, _, _, index in peers:
             self.running[request["ticket"]].add(index)
         result = {"stage_id": stage_id, "names": names, "command": command, "consumers": consumers,
-                  "started_at": time.time(), "log": str(log), "workers": reservation.entry["workers"],
+                  "queued_at": queued_at, "log": str(log), "workers": reservation.entry["workers"],
                   "locks": reservation.entry["locks"], "shared_locks": reservation.entry["shared_locks"]}
         if artifacts is not None:
             result["artifacts"] = artifacts
@@ -587,7 +618,7 @@ class Executor:
                "result_path": result_path, "result": result, "events_path": events,
                "needs": [(request, index, stage, needed) for request, stage, needed, index in peers]}
         if first["kind"] == "go":
-            job["events"] = StageEvents(events, raw)
+            job["events"] = watcher
             job["failures"] = {}
         return job
 
@@ -597,6 +628,11 @@ class Executor:
         if "events" not in job:
             return
         fresh = job["events"].failures()
+        remaining = job["events"].tail.bound()
+        if remaining is not None and not fresh and not job["failures"]:
+            change = job["reservation"].release_excess(remaining)
+            if change is not None:
+                job["result"].setdefault("released", []).append(change)
         job["failures"].update(fresh)
         failures = job["failures"]
         if not failures:
@@ -635,12 +671,14 @@ class Executor:
         result, result_path = job["result"], job["result_path"]
         consumers, stage_id, log = result["consumers"], result["stage_id"], Path(result["log"])
         code = job["future"].result()
-        result.update(exit_code=code, finished_at=time.time(), queued_at=result['started_at'])
-        result['started_at'] = job['reservation'].entry.get('started_at', result['queued_at'])
+        result.update(exit_code=code, finished_at=time.time())
+        if "started_at" in job["reservation"].entry:
+            result["started_at"] = job["reservation"].entry["started_at"]
+            result["workers"] = job["reservation"].entry["admitted_workers"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
-        if code == 0 and unscoped(first) and 'started_at' in job['reservation'].entry:
+        if code == 0 and "started_at" in result and unscoped(first):
             record_duration(self.queue, result["names"], result["finished_at"] - result["started_at"])
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
@@ -706,9 +744,11 @@ class Executor:
                         write_lease(lease, entry)
                 if self.is_stopping():
                     return 128 + self._terminated_signal
+                from verification_lifecycle.worktree_inputs import verify_request_inputs
                 for request in self.requests:
                     try:
                         request["plan"]["stages"] = resolve_request(request)
+                        verify_request_inputs(Path.cwd(), request, self.catalog)
                     except (OSError, ValueError) as error:
                         self.receipt(request, "unverified", 2, f"Cannot resolve the request on the captured source: {error}")
                 write_json(self.directory / "resolved-plan.json", self.requests)
@@ -748,11 +788,13 @@ class Executor:
             exclusive = "*" in profile(item[1], self.catalog)["locks"]
             if exclusive and (pending or chosen):
                 break
-            candidate = self.candidate(item[0], item[1])
+            peers = shared_peers([item, *(other for other in ready if other is not item)])
+            packages = sorted({p for _, _, ps, _ in peers for p in ps})
+            candidate = allocated(self.candidate(item[0], item[1], packages), records, capacity())
             admissible = blocked_reason(candidate, records) is None
             if waiting and not admissible:
                 continue
-            chosen.append(shared_peers([item, *(other for other in ready if other is not item)]))
+            chosen.append(peers)
             taken.add(key)
             if exclusive or len(pending) + len(chosen) >= capacity():
                 break
