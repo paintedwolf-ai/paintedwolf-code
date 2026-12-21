@@ -719,29 +719,30 @@ func TestRenameThroughResolvedNamedImports(t *testing.T) {
 }
 
 type directScopeCase struct {
-	name   string
-	files  workspace
-	target string
-	safe   bool
+	name         string
+	files        workspace
+	target       string
+	safe         bool
+	noUnresolved bool
 }
 
 var directScopeCases = []directScopeCase{
 	{
-		name: "php/bracketed-namespace-body-dynamic-call-refused", target: "b.php", safe: false,
+		name: "php/bracketed-namespace-body-variable-refused", target: "b.php", safe: false, noUnresolved: true,
 		files: workspace{
-			"b.php": "<?php namespace B { function f() { return 1; } function bad($fn) { return $fn(); } }\n",
+			"b.php": "<?php namespace B { function f() { return 1; } function bad($x) { return $x; } }\n",
 			"m.php": "<?php namespace M; use function B\\f; function g() { return f(); }\n",
 		},
 	},
 	{
-		name: "hack/bracketed-namespace-body-dynamic-refused", target: "b.hack", safe: false,
+		name: "hack/bracketed-namespace-body-variable-refused", target: "b.hack", safe: false, noUnresolved: true,
 		files: workspace{
 			"b.hack": "<?hh\nnamespace B { function f(): int { return 1; } function bad(int $x): int { return $x; } }\n",
 			"m.hack": "<?hh\nnamespace M;\nuse function B\\f;\nfunction g(): int { return f(); }\n",
 		},
 	},
 	{
-		name: "perl/block-package-body-dynamic-refused", target: "B.pm", safe: false,
+		name: "perl/block-package-body-variable-refused", target: "B.pm", safe: false, noUnresolved: true,
 		files: workspace{
 			"B.pm": "package B { sub f { return 1; } sub bad { my $x = shift; return $x; } }\n",
 			"m.pl": "use B qw(f);\nsub g { return f(); }\n",
@@ -852,6 +853,9 @@ func TestDirectImportScopeRejectsUnsupportedLeaves(t *testing.T) {
 			}
 			if target == "" {
 				t.Fatalf("missing definition f in %s", tc.target)
+			}
+			if tc.noUnresolved && len(facts.Tables["unresolved_calls"]) != 0 {
+				t.Fatalf("fixture must have zero unresolved_calls so refusal proves directScope rejection: %v", facts.Tables["unresolved_calls"])
 			}
 			plan, err := src.Preview(t.Context(), relation.Intent{
 				RootID: "fixture", SnapshotID: "view", OperationID: "rename", PlanID: "plan",
