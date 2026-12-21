@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -152,7 +153,7 @@ func (e *StandingEngine) reviewedWatch(ctx context.Context, q db.DBTX, actor, pr
 		valid = sw.State == StateEnabled || sw.State == StatePaused
 	}
 	if !valid {
-		return StandingWatch{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "state", Message: "cannot " + string(action) + " this watch in its current state"}
+		return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "state", Message: "cannot " + string(action) + " this watch in its current state"}
 	}
 	if action == resumeWatch || action == runWatch || action == scheduleWatch {
 		if err := verifyStandingRoots(ctx, q, sw.ProjectID, sw.Authority, sw.Conditions, sw.Gate); err != nil {
@@ -189,7 +190,7 @@ func verifyStandingRoots(ctx context.Context, q db.DBTX, projectID string, auth 
 		return err
 	}
 	if !current.Covers(auth, conditions, gate) {
-		return &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "root", Message: "the selected project folder is no longer available"}
+		return &ValidationError{Code: policycode.WatchConditionInvalid, Field: "root", Message: "the selected project folder is no longer available"}
 	}
 	return nil
 }

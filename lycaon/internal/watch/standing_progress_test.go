@@ -225,7 +225,7 @@ func TestGateFailureDoesNotStrandDeadlines(t *testing.T) {
 		if reg.Cursors[standingLastEvalCursorKey] != broken.IntervalAnchor.Format(time.RFC3339Nano) {
 			t.Fatal("failed gate consumed timer")
 		}
-		key := DeadlineKey{KindScheduleRun, standingTimerPrefix + broken.WatchID}
+		key := DeadlineKey{KindStandingTimer, broken.WatchID}
 		entry := h.store.heap.byKey[key]
 		if entry == nil || entry.DueAt.Sub(h.clock.Now()) != delay {
 			t.Fatalf("retry after %s: %+v", delay, entry)
@@ -250,7 +250,7 @@ func TestBoundedDuePassRetainsOrder(t *testing.T) {
 	h := NewDeadlineHeap()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range deadlinePassLimit + 1 {
-		h.Upsert(KindTimerTick, fmt.Sprint(i), now)
+		h.Upsert(KindWakeRetry, fmt.Sprint(i), now)
 	}
 	h.Upsert(KindWatchExpiry, "first", now)
 	first, second := h.PopDue(now), h.PopDue(now)
@@ -354,7 +354,7 @@ func TestStandingDispatchRetryIsIndependentOfTimer(t *testing.T) {
 			t.Fatalf("expected dispatch failure, got %v", err)
 		}
 		next, ok := h.store.heap.Peek()
-		if !ok || next.Key.ID != standingRetryPrefix+h.projectID || next.DueAt.Sub(h.clock.Now()) != delay {
+		if !ok || next.Key != (DeadlineKey{KindStandingRetry, h.projectID}) || next.DueAt.Sub(h.clock.Now()) != delay {
 			t.Fatalf("next attempt=%+v want %v", next, delay)
 		}
 		h.clock.Advance(delay)
@@ -363,7 +363,7 @@ func TestStandingDispatchRetryIsIndependentOfTimer(t *testing.T) {
 	testutil.FailErr(t, "restore writes", err)
 	testutil.FailErr(t, "restore dispatch", h.store.AdvanceDue(ctx))
 	next, ok := h.store.heap.Peek()
-	if !ok || next.Key.ID != standingTimerPrefix+sw.WatchID || !next.DueAt.Equal(first.Add(15*time.Minute)) || len(h.dispatched) != 1 {
+	if !ok || next.Key != (DeadlineKey{KindStandingTimer, sw.WatchID}) || !next.DueAt.Equal(first.Add(15*time.Minute)) || len(h.dispatched) != 1 {
 		t.Fatalf("next=%+v admitted=%d", next, len(h.dispatched))
 	}
 }

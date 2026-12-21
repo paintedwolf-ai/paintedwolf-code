@@ -123,7 +123,7 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 		return false, err
 	}
 	if now.Before(gapEnd) {
-		e.store.heap.Upsert(KindScheduleRun, standingGapPrefix+sw.WatchID, gapEnd)
+		e.store.heap.Upsert(KindStandingGap, sw.WatchID, gapEnd)
 		return true, nil
 	}
 	return true, dispatchStandingOrRetry(ctx, e, sw.ProjectID)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 )
 
@@ -49,16 +48,17 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 		return retryProducerFacts(ctx, s, key.ID)
 	case KindWaitDeadline:
 		return settleDueLease(ctx, s, key.ID, now)
-	case KindTimerTick:
-		if sessionID, ok := strings.CutPrefix(key.ID, "wake-retry:"); ok && sessionID != "" {
-			s.OfferAmbientWake(sessionID)
-			return nil
+	case KindWakeRetry:
+		if key.ID != "" {
+			s.OfferAmbientWake(key.ID)
 		}
-		if watchID, ok := strings.CutPrefix(key.ID, watchTimerPrefix); ok && watchID != "" {
-			return fireWatchTimer(ctx, s, watchID, now)
+		return nil
+	case KindWatchTimer:
+		if key.ID != "" {
+			return fireWatchTimer(ctx, s, key.ID, now)
 		}
-	case KindScheduleRun:
-		return handleStandingScheduleEntry(ctx, s.Standing(), key.ID, now)
+	case KindStandingTimer, KindStandingGap, KindStandingRetry, KindStandingSession, KindStandingOutcome, KindStandingRetention:
+		return handleStandingScheduleEntry(ctx, s.Standing(), key, now)
 	}
 	return nil
 }
@@ -76,7 +76,7 @@ func (s *Store) retryDeadline(ctx context.Context, entry DeadlineEntry, err erro
 	cause := fmt.Sprintf("%T", err)
 	var validation *ValidationError
 	if errors.As(err, &validation) {
-		cause = validation.Code + " " + validation.Field
+		cause = validation.Code.String() + " " + validation.Field
 	}
 	slog.Log(ctx, level, "Watch deadline failed", "kind", entry.Key.Kind, "id", entry.Key.ID, "cause", cause, "retry_after", delay)
 	return fmt.Errorf("deadline %d %s: %w", entry.Key.Kind, entry.Key.ID, err)
@@ -90,7 +90,7 @@ func (err *dispatchDeferred) Unwrap() error { return err.error }
 
 func dispatchStandingOrRetry(ctx context.Context, e *StandingEngine, projectID string) error {
 	if err := e.DispatchProjectRuns(ctx, projectID); err != nil {
-		entry := DeadlineEntry{Key: DeadlineKey{KindScheduleRun, standingRetryPrefix + projectID}}
+		entry := DeadlineEntry{Key: DeadlineKey{KindStandingRetry, projectID}}
 		return &dispatchDeferred{e.store.retryDeadline(ctx, entry, err)}
 	}
 	return nil

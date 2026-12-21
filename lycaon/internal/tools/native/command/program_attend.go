@@ -537,7 +537,7 @@ func toObjectiveOutcome(outcome ProgramOutcome) objective.TerminalOutcome {
 	}
 	return objective.TerminalOutcome{
 		ProgramID:           outcome.ProgramID,
-		State:               outcome.State,
+		State:               string(outcome.State),
 		Status:              outcome.Status,
 		Stdout:              outcome.Stdout,
 		StdoutRef:           outcome.StdoutRef,

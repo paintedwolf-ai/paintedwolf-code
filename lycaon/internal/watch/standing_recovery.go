@@ -8,18 +8,13 @@ import (
 	"time"
 )
 
-const (
-	standingSessionPrefix = "standing-session:"
-	standingOutcomePrefix = "standing-outcome:"
-)
-
 // Session events only prompt a read. They cannot identify a run's outcome.
 func (e *StandingEngine) ReconcileSession(ctx context.Context, sessionID string) error {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
 	if err := e.reconcileExecutions(ctx, sessionID); err != nil {
-		e.store.heap.Upsert(KindScheduleRun, standingSessionPrefix+sessionID, e.store.clock.Now().Add(time.Second))
+		e.store.heap.Upsert(KindStandingSession, sessionID, e.store.clock.Now().Add(time.Second))
 		return err
 	}
 	return nil
@@ -83,7 +78,7 @@ func (e *StandingEngine) reconcileExecutions(ctx context.Context, sessionID stri
 			if !startup || !errors.Is(err, ErrStandingBusy) {
 				return err
 			}
-			e.store.heap.Upsert(KindScheduleRun, standingSessionPrefix+r.session, e.store.clock.Now().Add(time.Second))
+			e.store.heap.Upsert(KindStandingSession, r.session, e.store.clock.Now().Add(time.Second))
 		}
 	}
 	return nil
@@ -126,7 +121,7 @@ func (r durableExecution) reconcile(ctx context.Context, e *StandingEngine, star
 func (e *StandingEngine) FinishDispatch(ctx context.Context, id, sid string, status WatchRunStatus) error {
 	err := e.applyDispatchOutcome(ctx, id, sid, status)
 	if err != nil {
-		e.store.heap.Upsert(KindScheduleRun, standingOutcomePrefix+string(status)+":"+id, e.store.clock.Now().Add(time.Second))
+		e.store.heap.Upsert(KindStandingOutcome, string(status)+":"+id, e.store.clock.Now().Add(time.Second))
 	}
 	return err
 }
