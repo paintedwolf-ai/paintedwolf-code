@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/fileops"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -68,8 +71,10 @@ func TestEditorOperationsWorkInProtectedAttachedRoots(t *testing.T) {
 					do := editorClient{t: t, srv: srv, base: "/v1/projects/" + p.ID + "/source", stream: stream}
 
 					assertDirSnapshot(t, dir, map[string]string{"seed.txt": "seed"})
-					if browse := do.callExact(http.MethodGet, "/browse?"+url.Values{"root_id": {root}, "dir": {rel}}.Encode(), nil, http.StatusOK); !bytes.Contains(browse, []byte("seed.txt")) {
-						t.Fatalf("browse did not list the folder: %s", browse)
+					var listing wire.SourceDirListing
+					testutil.FailErr(t, "decode browse", json.Unmarshal(do.callExact(http.MethodGet, "/browse?"+url.Values{"root_id": {root}, "dir": {rel}}.Encode(), nil, http.StatusOK), &listing))
+					if listing.RootID != root || listing.Dir != rel || !slices.Contains(listing.Entries, wire.SourceDirEntry{Name: "seed.txt", IsDir: false}) {
+						t.Fatalf("browse = %+v, want root=%q dir=%q containing file seed.txt", listing, root, rel)
 					}
 					var read wire.ProjectSourceReadResponse
 					testutil.FailErr(t, "decode read", json.Unmarshal(do.callExact(http.MethodGet, "?"+url.Values{"root_id": {root}, "path": {rel + "/seed.txt"}}.Encode(), nil, http.StatusOK), &read))
@@ -248,6 +253,15 @@ func TestEditorDeletePendingAndUnappliedStateGuard(t *testing.T) {
 				return desktoptrash.MoveTo(ctx, path, desktoptrash.SystemTrash())
 			})
 			delID := uuid.NewString()
+			settledBeforeStart := make(chan error, 1)
+			srv.Sources.Mutations.FileOperations.Observe(func(req fileops.Request) {
+				if req.ID == delID && req.Terminal() {
+					select {
+					case settledBeforeStart <- fmt.Errorf("operation %s terminated (%s, status=%d, body=%s)", req.ID, req.State, req.ResponseStatus, req.ResponseBody):
+					default:
+					}
+				}
+			})
 			delSuffix := "?" + url.Values{"root_id": {root}, "path": {rel + "/copy.txt"}, "operation_id": {delID}}.Encode()
 			acceptedResp := do.raw(http.MethodDelete, delSuffix, nil)
 			if acceptedResp.Code != http.StatusAccepted {
@@ -258,11 +272,7 @@ func TestEditorDeletePendingAndUnappliedStateGuard(t *testing.T) {
 			if pending.OperationID != delID || pending.Complete {
 				t.Fatalf("pending delete = %+v, want incomplete with id %s", pending, delID)
 			}
-			select {
-			case <-started:
-			case <-t.Context().Done():
-				t.Fatal("gated trash mover did not start")
-			}
+			testutil.FailErr(t, "wait gated trash mover", testutil.WaitForStart(t, "gated trash mover start for "+delID, started, settledBeforeStart))
 			// While still gated, copy.txt is still on disk and operation status must not report complete.
 			assertDirSnapshot(t, dir, map[string]string{"copy.txt": "edited"})
 			var mid wire.SourceOperationStatus
@@ -358,18 +368,14 @@ func (c editorClient) admitAndSettle(
 func (c editorClient) waitTerminalEvent(operationID string) wire.SourceOperationStatus {
 	c.t.Helper()
 	for {
-		select {
-		case env := <-c.stream:
-			if env.Topic != wire.EventTopicSourceOperation {
-				continue
-			}
-			var ev wire.SourceOperationEvent
-			testutil.FailErr(c.t, "decode source operation event", json.Unmarshal(env.Data, &ev))
-			if ev.Operation.OperationID == operationID && ev.Operation.Complete {
-				return ev.Operation
-			}
-		case <-c.t.Context().Done():
-			c.t.Fatalf("timed out waiting for source operation %s to settle", operationID)
+		env := testutil.Receive(c.t, "source operation "+operationID+" terminal event", c.stream)
+		if env.Topic != wire.EventTopicSourceOperation {
+			continue
+		}
+		var ev wire.SourceOperationEvent
+		testutil.FailErr(c.t, "decode source operation event", json.Unmarshal(env.Data, &ev))
+		if ev.Operation.OperationID == operationID && ev.Operation.Complete {
+			return ev.Operation
 		}
 	}
 }
