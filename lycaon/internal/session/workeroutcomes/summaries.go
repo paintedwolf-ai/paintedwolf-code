@@ -175,12 +175,12 @@ func (m *Summaries) completeWorkerSummary(
 	}
 	nextRound := draft.input.NextRound
 	nextRefused := draft.input.NextRefused
-	if draft.task != nil {
-		if nextRound == 0 && draft.task.NextRound > 0 {
-			nextRound = draft.task.NextRound
+	if draft.task != nil && draft.task.Result != nil {
+		if nextRound == 0 && draft.task.Result.NextRound > 0 {
+			nextRound = draft.task.Result.NextRound
 		}
-		if nextRefused == "" && draft.task.NextRefused != "" {
-			nextRefused = draft.task.NextRefused
+		if nextRefused == "" && draft.task.Result.NextRefused != "" {
+			nextRefused = draft.task.Result.NextRefused
 		}
 	}
 	env := workercompletion.WorkerCompletionEnvelope{
