@@ -112,7 +112,7 @@ var retention = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/scopedstore")},
 	Exempt:  retentionAnswers,
 	Check: func(r *invariants.Run) {
-		dirs := []string{"internal/session", "internal/llm", "internal/coordinator/assembly", "internal/tools/native",
+		dirs := []string{"internal/session", "internal/llm", "internal/coordinator/assembly", "internal/coordinator/promptloop", "internal/tools/native",
 			"internal/settings", "internal/secretharvest"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
 			check := func(name string, typ ast.Expr, pos token.Pos) {

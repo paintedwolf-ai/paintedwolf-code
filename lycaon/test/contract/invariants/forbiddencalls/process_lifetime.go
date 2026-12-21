@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -200,7 +201,79 @@ var workerViews = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	// Worker summary cards are append-only: only workerCompletionMessage
+	// constructs api.Message values carrying WorkerSummary, and workerresults
+	// never mutates persisted dispatch rows via UpdateMessage.
+	Name: "worker-summary-cards-append-through-cards-project",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/session/workerresults", "Cards.ProjectOccurrence"),
+		invariants.Decl("pkg/api", "Message.WorkerSummary"),
+	},
+	Check: func(r *invariants.Run) {
+		literals := 0
+		workerResultsFiles := 0
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			syntax := pkg.Syntax()
+			for i, f := range pkg.Files {
+				if strings.HasPrefix(f.Rel, "internal/session/workerresults/") {
+					workerResultsFiles++
+					f.Calls(syntax[i], func(call *ast.CallExpr, _, _ string) {
+						if invariants.CalleeName(call) == "UpdateMessage" {
+							r.ReportAt(call.Pos(), "workerresults calls UpdateMessage; append worker summaries through Cards.ProjectOccurrence")
+						}
+					})
+				}
+				var curFunc string
+				ast.Inspect(syntax[i], func(n ast.Node) bool {
+					if fn, ok := n.(*ast.FuncDecl); ok {
+						prev := curFunc
+						curFunc = fn.Name.Name
+						if fn.Body != nil {
+							ast.Inspect(fn.Body, func(inner ast.Node) bool {
+								lit, ok := inner.(*ast.CompositeLit)
+								if !ok || !isAPIMessageType(pkg.Info.TypeOf(lit)) || !litSetsField(lit, "WorkerSummary") {
+									return true
+								}
+								literals++
+								if f.Rel != "internal/session/workerresults/cards.go" || curFunc != "workerCompletionMessage" {
+									r.ReportAt(lit.Pos(), "api.Message literal sets WorkerSummary outside workerCompletionMessage")
+								}
+								return true
+							})
+						}
+						curFunc = prev
+						return false
+					}
+					return true
+				})
+			}
+		}
+		r.Expect(literals, "api.Message literals setting WorkerSummary")
+		r.Expect(workerResultsFiles, "production files in internal/session/workerresults")
+	},
 }}
+
+func isAPIMessageType(t types.Type) bool {
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	named, ok := t.(*types.Named)
+	return ok && named.Obj().Pkg() != nil &&
+		named.Obj().Pkg().Path() == "github.com/lycaon/lycaon/pkg/api" &&
+		named.Obj().Name() == "Message"
+}
+
+func litSetsField(lit *ast.CompositeLit, name string) bool {
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // setsCommandDir recognizes `<cmd>.Dir = ...`, including tuple assignments, and `exec.Cmd{Dir: ...}`.
 func setsCommandDir(n ast.Node) bool {
