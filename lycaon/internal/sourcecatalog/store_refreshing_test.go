@@ -2,11 +2,13 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Refreshing promises a newer generation. A pass that has published its last
@@ -165,5 +167,48 @@ func TestUnrepresentedChangeDuringSettledPassTailKeepsGeneration(t *testing.T) {
 	status, err = openStore(t.Context(), s, 0, nil)
 	if err != nil || status.Refreshing {
 		t.Fatalf("status after the pass ended = %+v, %v; want no pass for an unrepresented change", status, err)
+	}
+}
+
+func TestWaitIndexIdleObservesBuildCompletionAndCancellation(t *testing.T) {
+	var nilTrees *TreeStores
+	if err := nilTrees.WaitIndexIdle(t.Context()); err != nil {
+		t.Fatalf("nil WaitIndexIdle = %v, want nil", err)
+	}
+
+	s := newTailStore(t)
+	trees := &TreeStores{trees: map[string]projectionStore{"tail": s}}
+	startTailPass(t, s)
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := trees.WaitIndexIdle(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("WaitIndexIdle with canceled ctx = %v, want context.Canceled", err)
+	}
+
+	idle := make(chan error, 1)
+	go func() {
+		idle <- trees.WaitIndexIdle(t.Context())
+	}()
+	select {
+	case err := <-idle:
+		t.Fatalf("WaitIndexIdle returned (%v) while build was still active", err)
+	default:
+	}
+
+	s.releaseTail()
+	ctx := t.Context()
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		var stop context.CancelFunc
+		ctx, stop = context.WithDeadline(ctx, deadline)
+		defer stop()
+	}
+	select {
+	case err := <-idle:
+		if err != nil {
+			t.Fatalf("WaitIndexIdle after build completion = %v, want nil", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("WaitIndexIdle did not return after build completion: %v", ctx.Err())
 	}
 }

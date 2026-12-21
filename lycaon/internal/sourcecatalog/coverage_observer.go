@@ -1,5 +1,7 @@
 package sourcecatalog
 
+import "context"
+
 // CoverageChange is one root's file index coverage after its meaning changed:
 // a pass started, the first readable or a final generation published, or a
 // pass failed. Batches within a pass do not change it.
@@ -32,5 +34,36 @@ func (c *TreeStores) notifyCoverage(change CoverageChange) {
 	}
 	if observe := c.coverage.Load(); observe != nil {
 		(*observe)(change)
+	}
+}
+
+// WaitIndexIdle waits until every in-flight tree index build has completed or
+// been retired without canceling or sealing any store.
+func (c *TreeStores) WaitIndexIdle(ctx context.Context) error {
+	if c == nil {
+		return nil
+	}
+	for {
+		c.mu.Lock()
+		var pending []<-chan struct{}
+		for _, s := range c.trees {
+			core := s.core()
+			core.mu.Lock()
+			if core.building && core.done != nil {
+				pending = append(pending, core.done)
+			}
+			core.mu.Unlock()
+		}
+		c.mu.Unlock()
+		if len(pending) == 0 {
+			return ctx.Err()
+		}
+		for _, done := range pending {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 	}
 }
