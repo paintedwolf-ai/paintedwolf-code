@@ -3,6 +3,7 @@ package tools
 
 import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 
 	"sync"
 	"sync/atomic"
@@ -317,7 +318,8 @@ type InvocationFiles struct {
 
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
-	Databases *workspace.Frame `json:"-"`
+	Databases     *workspace.Frame         `json:"-"`
+	RecordReaders *recordrelations.Readers `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

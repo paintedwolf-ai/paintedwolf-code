@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -502,6 +503,8 @@ type ToolRequest struct {
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
 	Workspace                WorkspaceUsage                           `json:"workspace"`
+	Untrusted                bool                                     `json:"untrusted,omitempty"`
+	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
@@ -770,6 +773,17 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	if workspace != nil {
 		resp.Workspace = workspace.session.usage
+		resp.Untrusted = workspace.session.copyState.Untrusted()
+		if ref, refused := workspace.session.copyState.Refused(); refused {
+			resp.CopyRefused = ref
+			resp.CleanCompletion = false
+			if resp.Stop == nil {
+				resp.Stop = &pythonruntime.TerminalStop{
+					Code:   pythonruntime.StopRecordsCopyRefused,
+					Reason: ref.Error(),
+				}
+			}
+		}
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil

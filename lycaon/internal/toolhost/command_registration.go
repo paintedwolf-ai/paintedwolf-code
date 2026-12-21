@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -134,7 +135,10 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	var terminalReject *toolrejection.ToolReject
 	stopCode := ""
-	if resp.Stop != nil {
+	if resp.CopyRefused != nil {
+		terminalReject = DatabaseStop(shell.RecordsCopyRefused, &shell.Error{Kind: shell.RecordsCopyRefused, Err: resp.CopyRefused}, shell.Result{Status: 1})
+		stopCode = terminalReject.Code
+	} else if resp.Stop != nil {
 		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
 		stopCode = terminalReject.Code
 		if resp.Stop.Code == pythonruntime.StopDatabaseProtected {
@@ -244,9 +248,14 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	out := command.PythonExecutionResponse{
-		ExitCode: resp.ExitCode,
-		Stdout:   resp.Stdout,
-		Stderr:   resp.Stderr,
+		ExitCode:  resp.ExitCode,
+		Stdout:    resp.Stdout,
+		Stderr:    resp.Stderr,
+		Untrusted: resp.Untrusted,
+	}
+	if resp.CopyRefused != nil {
+		out.CopyRelations = resp.CopyRefused.Relations
+		out.CopyTarget = resp.CopyRefused.Target
 	}
 	if resp.Stop != nil {
 		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP

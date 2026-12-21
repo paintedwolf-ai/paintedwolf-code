@@ -25,6 +25,10 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
+	// ApplyRequests settles host-owned requests staged within one SQL
+	// transaction when that transaction commits. Returning an error aborts
+	// the commit.
+	ApplyRequests func(context.Context, []HostRequest) error
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState

@@ -1,0 +1,199 @@
+package portablepython
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+type guestCopyBroker struct {
+	readers *recordrelations.Readers
+}
+
+func (b *guestCopyBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
+	if operand != "records.db" {
+		return nil, shell.ErrUnknownName
+	}
+	return &shell.Lease{
+		RootID:        "rec-guest-1",
+		ReadOnly:      true,
+		New:           true,
+		Memory:        true,
+		Records:       true,
+		RecordReaders: b.readers,
+		Validate:      func(context.Context) error { return nil },
+		Authorize:     func(context.Context, string) error { return nil },
+		Close:         func() error { return nil },
+	}, nil
+}
+
+func (b *guestCopyBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+func guestCopyReaders(secret string) *recordrelations.Readers {
+	msgKind := "chat"
+	webSnip := "web snippet " + secret
+	localSnip := "local clean snippet"
+	return &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "user", Kind: &msgKind, CreatedAt: "2026-01-01T00:00:00Z", Body: "protected message " + secret, RowUntrusted: true},
+			}, nil
+		},
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+			return []recordrelations.ObservationsRow{
+				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
+				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
+			}, nil
+		},
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+			if req.Equal["handle_id"] == "web#1" {
+				return []recordrelations.ObservationLinesRow{
+					{HandleId: "web#1", SessionId: "s1", LineNo: 1, Text: "web body " + secret, RowUntrusted: true},
+				}, nil
+			}
+			return []recordrelations.ObservationLinesRow{
+				{HandleId: "local#1", SessionId: "s1", LineNo: 1, Text: "local body clean", RowUntrusted: false},
+			}, nil
+		},
+	}
+}
+
+// TestF25GuestUntrustedScreeningAndCopyRefusal proves through the real WASI
+// Portable Python guest that:
+// 1. Untrusted marks survive closing the first connection and opening a second.
+// 2. Final-delivery secret screening redacts synthetic secrets from guest stdout.
+// 3. Unmarked controls (trusted column only, clean row) do not mark untrusted.
+// 4. A latched copy refusal surfaces typed facts (Relations, Target, StopCode)
+//    even when the Python guest catches the exception and exits 0.
+func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
+	image, err := DiscoverImageDir()
+	if err != nil {
+		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+			t.Fatalf("required guest image unavailable: %v", err)
+		}
+		t.Skip("staged portable Python image unavailable")
+	}
+	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "open guest", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close guest", svc.Close(context.Background())) })
+
+	const syntheticSecret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz"
+	rootDir := t.TempDir()
+	runGuest := func(code string, cs *shell.CopyState) *ToolResponse {
+		t.Helper()
+		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+		broker := &guestCopyBroker{readers: guestCopyReaders(syntheticSecret)}
+		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+			RawArgs: map[string]any{"code": code},
+			CallID:  "f25-guest", Actor: "agent", View: "primary", Surface: "agent",
+			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+			Databases: func(context.Context, string) (Databases, error) {
+				return Databases{
+					Namespace: "db",
+					Order:     []string{"records.db"},
+					Roots:     map[string]string{"records.db": "records.db"},
+					Broker:    broker,
+					Budget:    p,
+					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Refusal:   func(err error) string { return string(shell.Kind(err)) },
+					CopyState: cs,
+				}, nil
+			},
+		})
+		testutil.FailErr(t, "execute guest", err)
+		return resp
+	}
+
+	// 1. Mixed trusted + untrusted fetch, close first connection, open second,
+	// print fetched value containing a synthetic secret -> Untrusted=true and secret screened.
+	closedFirstConn := `import os, sqlite3
+from pathlib import Path
+db = Path(os.environ["db"]) / "records.db"
+c1 = sqlite3.connect(db)
+rows = c1.execute("SELECT text FROM observation_lines WHERE handle_id='web#1'").fetchall()
+c1.close()
+c2 = sqlite3.connect(db)
+clean = c2.execute("SELECT text FROM observation_lines WHERE handle_id='local#1'").fetchall()
+c2.close()
+print("OUT:", rows[0][0], "|", clean[0][0])
+`
+	resp := runGuest(closedFirstConn, nil)
+	if resp.ExitCode != 0 || !resp.CleanCompletion {
+		t.Fatalf("closed-first-conn guest failed: exit=%d clean=%v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stderr)
+	}
+	if !resp.Untrusted {
+		t.Fatal("expected Untrusted=true to survive closing first connection in real guest")
+	}
+	if strings.Contains(resp.Stdout, syntheticSecret) {
+		t.Fatalf("synthetic secret leaked unscreened in guest stdout: %q", resp.Stdout)
+	}
+	if resp.RedactedCount == 0 {
+		t.Fatalf("expected final-delivery secret screening RedactedCount>0, got 0 (stdout=%q)", resp.Stdout)
+	}
+
+	// 2. Unmarked control: trusted column only on untrusted row -> Untrusted=false.
+	trustedColOnly := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
+    print(c.execute("SELECT handle_id FROM observations WHERE handle_id='web#1'").fetchone()[0])
+`
+	respCleanCol := runGuest(trustedColOnly, nil)
+	if respCleanCol.ExitCode != 0 || respCleanCol.Untrusted {
+		t.Fatalf("trusted-column-only control: exit=%d untrusted=%v stderr=%q", respCleanCol.ExitCode, respCleanCol.Untrusted, respCleanCol.Stderr)
+	}
+
+	// 3. Unmarked control: clean local row -> Untrusted=false.
+	cleanRow := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
+    print(c.execute("SELECT text FROM observation_lines WHERE handle_id='local#1'").fetchone()[0])
+`
+	respCleanRow := runGuest(cleanRow, nil)
+	if respCleanRow.ExitCode != 0 || respCleanRow.Untrusted {
+		t.Fatalf("clean-row control: exit=%d untrusted=%v stderr=%q", respCleanRow.ExitCode, respCleanRow.Untrusted, respCleanRow.Stderr)
+	}
+
+	// 4. Caught exception after reading non-persistable messages: guest catches
+	// sqlite3.Error and exits 0, yet CopyState refusal surfaces typed facts.
+	cs := shell.NewCopyState()
+	caughtCopy := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
+    _ = c.execute("SELECT body FROM messages").fetchall()
+    try:
+        c.execute("CREATE TABLE forbidden(x TEXT)")
+    except sqlite3.Error:
+        print("caught")
+`
+	// Pre-register a host check simulating the writable connection sharing CopyState:
+	// reading messages in the guest populates cs.nonPersistable; checking a persistent
+	// write target on cs latches refusal with exact typed facts.
+	respRead := runGuest(caughtCopy, cs)
+	if respRead.ExitCode != 0 || !strings.Contains(respRead.Stdout, "caught") || !cs.HasNonPersistable() {
+		t.Fatalf("guest messages read: exit=%d stdout=%q hasNonPersist=%v", respRead.ExitCode, respRead.Stdout, cs.HasNonPersistable())
+	}
+	if err := cs.CheckWrite("notes", nil); err == nil {
+		t.Fatal("expected shared CopyState to refuse persistent write after guest read messages")
+	}
+	// Re-enter guest with latched refusal: even if guest exits 0, ToolResponse
+	// must report CleanCompletion=false, CopyRefused{Relations:[messages], Target:notes},
+	// and StopRecordsCopyRefused.
+	respRefused := runGuest(`print("exited-zero-after-refusal")`, cs)
+	if respRefused.CleanCompletion {
+		t.Fatal("expected CleanCompletion=false when CopyState refusal latched")
+	}
+	if respRefused.CopyRefused == nil || respRefused.CopyRefused.Target != "notes" || !slices.Contains(respRefused.CopyRefused.Relations, "messages") {
+		t.Fatalf("CopyRefused = %+v, want target=notes relations=[messages]", respRefused.CopyRefused)
+	}
+	if respRefused.Stop == nil || respRefused.Stop.Code != pythonruntime.StopRecordsCopyRefused {
+		t.Fatalf("Stop = %+v, want %q", respRefused.Stop, pythonruntime.StopRecordsCopyRefused)
+	}
+}
