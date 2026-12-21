@@ -221,9 +221,9 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 	return nil, "unresolved_target"
 }
 
-var _ origins = (*moduleView)(nil)
+var _ origins = (*summaryView)(nil)
 
-func (v *moduleView) prepareLeftOut(ctx context.Context, s *Source) error {
+func (v *summaryView) prepareLeftOut(ctx context.Context, s *Source) error {
 	var visible func(File) bool
 	if s != nil {
 		if pv, ok := s.view.(PathVisibility); ok {
@@ -246,7 +246,7 @@ func (v *moduleView) prepareLeftOut(ctx context.Context, s *Source) error {
 	return nil
 }
 
-func (v *moduleView) declFrom(f File, d summaryDecl) decl {
+func (v *summaryView) declFrom(f File, d summaryDecl) decl {
 	id := ""
 	if v.root != "" {
 		id = nodeID(filePrefix(v.root, f), d.index, d.node)
@@ -266,7 +266,7 @@ func (v *moduleView) declFrom(f File, d summaryDecl) decl {
 	}
 }
 
-func (v *moduleView) moduleOrigins(lang, module string) ([]decl, certainty, string) {
+func (v *summaryView) moduleOrigins(lang, module string) ([]decl, certainty, string) {
 	if module == "" {
 		return nil, certain, ""
 	}
@@ -290,7 +290,7 @@ func (v *moduleView) moduleOrigins(lang, module string) ([]decl, certainty, stri
 	return matched, certain, ""
 }
 
-func (v *moduleView) packageOrigins(lang, pkg string) ([]decl, certainty, string) {
+func (v *summaryView) packageOrigins(lang, pkg string) ([]decl, certainty, string) {
 	if pkg == "" {
 		return nil, certain, ""
 	}
@@ -308,7 +308,7 @@ func (v *moduleView) packageOrigins(lang, pkg string) ([]decl, certainty, string
 	return out, certain, ""
 }
 
-func (v *moduleView) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
+func (v *summaryView) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
 	if set, _, leftOut := v.leftOut.goDirLeftOut(dir); leftOut {
 		return nil, uncertainLeftOut, set
 	}
@@ -323,7 +323,7 @@ func (v *moduleView) goPackageFunctions(dir, pkg, name string) ([]decl, certaint
 	return out, certain, ""
 }
 
-func (v *moduleView) originDecls(origin decl, name string) []decl {
+func (v *summaryView) originDecls(origin decl, name string) []decl {
 	m := v.byPath[origin.file]
 	if m == nil {
 		return nil
@@ -337,7 +337,7 @@ func (v *moduleView) originDecls(origin decl, name string) []decl {
 	return out
 }
 
-func (v *moduleView) originReexport(origin decl, name string) (reexport, bool) {
+func (v *summaryView) originReexport(origin decl, name string) (reexport, bool) {
 	m := v.byPath[origin.file]
 	if m == nil {
 		return reexport{}, false
@@ -350,7 +350,7 @@ func (v *moduleView) originReexport(origin decl, name string) (reexport, bool) {
 	return reexport{}, false
 }
 
-func (v *moduleView) pythonModuleKind(module string) (pythonModule, certainty, string) {
+func (v *summaryView) pythonModuleKind(module string) (pythonModule, certainty, string) {
 	if set, _, leftOut := v.leftOut.pythonLeftOut(); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}

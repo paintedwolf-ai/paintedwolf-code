@@ -17,8 +17,8 @@ type pendingSummary struct {
 
 // Admit at most four files, keeping enough headroom for completed summaries,
 // concurrent graph work and the SQLite image. Publish in path order. Parses,
-// summaries and retained modules are charged to the budget as they grow.
-func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
+// summaries and retained exports are charged to the budget as they grow.
+func (s *Source) streamFiles(ctx context.Context, v *summaryView) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var pending []pendingSummary
 	var scratch int64
@@ -46,14 +46,22 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 			}
 			return nil
 		}
-		return s.includeModule(ctx, v, r.e)
+		if err := s.includeFile(ctx, v, r.e); err != nil {
+			s.cache.unpin(r.e)
+			if errors.Is(err, ErrLimit) {
+				v.omissions = append(v.omissions, omission{job.file, "resource_limit"})
+				return nil
+			}
+			return err
+		}
+		return nil
 	}
 	for ord, f := range s.inventory {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
 		}
-		if f.Lang != "python" {
-			v.other = append(v.other, f)
+		if _, ok := providers[f.Lang]; !ok {
+			v.omissions = append(v.omissions, omission{f, "missing_grammar"})
 			continue
 		}
 		if f.Size > MaxFileBytes {
@@ -81,8 +89,11 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 	}
 	return ctx.Err()
 }
-func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) error {
+func (s *Source) includeFile(ctx context.Context, v *summaryView, e *entry) error {
 	m := e.module
+	if err := s.charge(ctx, int64(128*(len(m.exports.decls)+len(m.exports.modified)+len(m.exports.packages)+len(m.exports.goFunctions)+len(m.exports.reexports)))); err != nil {
+		return err
+	}
 	s.releases = append(s.releases, func() { s.cache.unpin(e) })
 	v.visited += m.sites.sites + len(m.exports.decls)
 	v.docs = append(v.docs, m)
@@ -90,9 +101,6 @@ func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) err
 	for _, name := range m.exports.modules {
 		k := moduleKey(m.exports.file.Lang, name)
 		v.modules[k] = append(v.modules[k], m)
-	}
-	if err := s.charge(ctx, int64(128*(len(m.exports.decls)+len(m.exports.modified)+len(m.exports.packages)+len(m.exports.goFunctions)+len(m.exports.reexports)))); err != nil {
-		return err
 	}
 	v.writes.include(m.exports.modified)
 	if !m.exports.recovered {

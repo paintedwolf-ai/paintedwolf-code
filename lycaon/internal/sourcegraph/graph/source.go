@@ -20,7 +20,7 @@ type Source struct {
 	requirements                GoRequirements
 	moduleRead                  bool
 	inventoryDigest, baseDigest string
-	compact                     *moduleView
+	compact                     *summaryView
 	paths                       map[string]*Source
 	mu                          sync.Mutex
 	cache                       *Cache

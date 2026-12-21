@@ -53,7 +53,7 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 		t.Fatalf("cpp non-exact narrowDecls should keep both candidates, got %d", len(got))
 	}
 
-	// 2. moduleView origins implementation for Go package, declared package, and JS re-export.
+	// 2. summaryView origins implementation for Go package, declared package, and JS re-export.
 	goFile := File{Path: "pkg/a.go", Lang: "go", Digest: "d1"}
 	goFn := summaryDecl{point: point{index: 1, node: Node{Line: 2}}, scope: 0, name: "Helper", qualified: "pkg.Helper", kind: "function", exported: true}
 	javaFile := File{Path: "pkg/B.java", Lang: "java", Digest: "d2"}
@@ -102,7 +102,7 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 		t.Fatalf("expected positive summary bytes")
 	}
 
-	v := &moduleView{
+	v := &summaryView{
 		root: "test-root",
 		byPath: map[string]*fileSummary{
 			javaFile.Path: sumJava,
@@ -137,7 +137,7 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 		t.Fatalf("js reexport deferImport got (%+v, %q)", got, reason)
 	}
 
-	// 3. Left-out uncertainty propagates through moduleView origins.
+	// 3. Left-out uncertainty propagates through summaryView origins.
 	v.leftOut.byGoDir["pkg"] = []omission{{file: File{Path: "pkg/other.go", Lang: "go"}, reason: "oversized"}}
 	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 0 || reason != "origin_left_out" || noted == 0 {
 		t.Fatalf("left-out go dir got (%+v, %q, noted=%d)", got, reason, noted)
