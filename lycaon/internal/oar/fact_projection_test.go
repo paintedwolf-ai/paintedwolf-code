@@ -223,6 +223,8 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 			gc := NewGuardContext()
 			gc.ObserveToolCall("python", map[string]any{})
 			// Inject contradictory flags to prove single-source derivation overwrites them.
+			gc.Invocation.PythonOutsideAttempts = 2
+			gc.Invocation.PythonOutsideReadRoute = tc.route
 			gc.ObservationData = map[string]any{
 				"python_outside_attempts":      int64(2),
 				"python_outside_paths_display": `"/etc/passwd"`,
@@ -269,6 +271,10 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				gc := NewGuardContext()
 				gc.ObserveToolCall("python", map[string]any{})
+				gc.Invocation.PythonOutsideAttempts = 2
+				if routeStr, ok := tc.route.(string); ok {
+					gc.Invocation.PythonOutsideReadRoute = routeStr
+				}
 				gc.ObservationData = map[string]any{
 					"python_outside_attempts":      int64(2),
 					"python_outside_paths_display": `"/etc/passwd"`,

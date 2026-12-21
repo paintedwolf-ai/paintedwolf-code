@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	sim "github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 )
 
 type shippedProviderCatalog struct {
@@ -46,13 +47,11 @@ func loadShippedCatalog(t *testing.T) shippedProviderCatalog {
 	var cat shippedProviderCatalog
 	testutil.FailErr(t, "parse providers catalog", yaml.Unmarshal(data, &cat))
 	testutil.FailErr(t, "validate shipped prompt cache catalog", providerprofile.ValidatePromptCache(cat.Profiles, cat.Rules))
-	prev := providerprofile.ActiveCatalogRules()
 	kinds, err := providerkind.Load()
 	testutil.FailErr(t, "load provider kinds", err)
 	cfg, err := llm.LoadProviderConfig()
 	testutil.FailErr(t, "load provider config", err)
-	providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prev) })
+	providerprofiletest.Publish(t, kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 	return cat
 }
 

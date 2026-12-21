@@ -24,6 +24,7 @@ const (
 	OSVAdvisoryDownload    ID = "osv_advisory_download"
 	PricingFeedRefresh     ID = "pricing_feed_refresh"
 	PackageIdentityLookup  ID = "package_identity_lookup"
+	BundledScannerDownload ID = "bundled_scanner_download"
 )
 
 const (
@@ -128,6 +129,10 @@ var classes = []Class{
 		FixedEndpoints: []string{PackageIdentityEndpoint},
 		SilentReason:   "the approval card reports package identity as unavailable and keeps the reduced execution boundary",
 		UserInitiated:  true,
+	},
+	{
+		ID: BundledScannerDownload, EndpointSource: EndpointBundled, Transport: HTTPDownload,
+		SilentReason: "bundled scanner release downloads report errors directly to the provisioning command",
 	},
 }
 

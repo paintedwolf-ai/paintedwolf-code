@@ -2936,6 +2936,7 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "cc",
+ "chrono",
  "composite-layers",
  "desktop-settings-observer",
  "ed25519-dalek",

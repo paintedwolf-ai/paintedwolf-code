@@ -37,6 +37,7 @@ fn archive_limit_error() -> String {
 }
 const BUFFER_BYTES: usize = 64 << 10;
 const MAX_RESPONSE_BYTES: usize = 64 << 10;
+const BACKUP_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Default)]
 pub struct BackupTransferState(Mutex<Option<Arc<Operation>>>);
@@ -277,22 +278,22 @@ async fn download(
     path: &Path,
 ) -> Result<serde_json::Value, String> {
     progress(window, op, "preparing", 0, None);
-    let response = client
-        .get(url)
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return response_json(response).await;
-    }
     let config = crate::config_dir::host_config_dir()?;
-    receive_archive(response, path, &config, |phase, bytes, total| {
-        if phase == "saving" {
-            *op.cancellable.lock().unwrap() = false;
-        }
-        progress(window, op, phase, bytes, total);
-    })
+    download_archive_with_policy(
+        client,
+        url,
+        token,
+        path,
+        &config,
+        tokio::time::Instant::now() + BACKUP_DOWNLOAD_TIMEOUT,
+        crate::http_transport::retry::RetryPolicy::default(),
+        |phase, bytes, total| {
+            if phase == "saving" {
+                *op.cancellable.lock().unwrap() = false;
+            }
+            progress(window, op, phase, bytes, total);
+        },
+    )
     .await
     .map_err(|e| e.to_string())
 }
@@ -322,64 +323,165 @@ impl std::fmt::Display for ReceiveArchiveError {
     }
 }
 
+async fn download_archive_with_policy(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+    path: &Path,
+    config: &Path,
+    deadline: tokio::time::Instant,
+    policy: crate::http_transport::retry::RetryPolicy,
+    report: impl FnMut(&'static str, u64, Option<u64>),
+) -> Result<serde_json::Value, String> {
+    use crate::http_transport::retry::{
+        is_transient_reqwest_error, is_transient_status, parse_retry_after, run_with_retry,
+        AttemptError,
+    };
+
+    let report = std::sync::Mutex::new(report);
+    tokio::time::timeout_at(
+        deadline,
+        run_with_retry(
+            policy,
+            deadline,
+            || false,
+            || "Backup download cancelled".to_string(),
+            |_| async {
+                let response = match client.get(url).bearer_auth(token).send().await {
+                    Ok(response) => response,
+                    Err(error) => {
+                        let transient = is_transient_reqwest_error(&error);
+                        return Err(if transient {
+                            AttemptError::transient(error.to_string())
+                        } else {
+                            AttemptError::permanent(error.to_string())
+                        });
+                    }
+                };
+                let status = response.status();
+                if !status.is_success() {
+                    let retry_after =
+                        parse_retry_after(response.headers(), std::time::SystemTime::now());
+                    let transient = is_transient_status(status);
+                    let message = match response_json(response).await {
+                        Err(message) => message,
+                        Ok(_) => format!("Backup operation failed (HTTP {status})"),
+                    };
+                    return Err(if transient {
+                        AttemptError::transient_with_retry_after(message, retry_after)
+                    } else {
+                        AttemptError::permanent(message)
+                    });
+                }
+                receive_archive_attempt(response, path, config, |phase, bytes, total| {
+                    let mut report = report
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    report(phase, bytes, total);
+                })
+                .await
+                .map_err(|err| match err {
+                    AttemptError::Transient { error, retry_after } => AttemptError::Transient {
+                        error: error.to_string(),
+                        retry_after,
+                    },
+                    AttemptError::Permanent(error) => AttemptError::Permanent(error.to_string()),
+                })
+            },
+        ),
+    )
+    .await
+    .map_err(|_| "Backup download did not finish in time".to_string())?
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 async fn receive_archive(
+    response: reqwest::Response,
+    path: &Path,
+    config: &Path,
+    report: impl FnMut(&'static str, u64, Option<u64>),
+) -> Result<serde_json::Value, ReceiveArchiveError> {
+    receive_archive_attempt(response, path, config, report)
+        .await
+        .map_err(crate::http_transport::retry::AttemptError::into_inner)
+}
+
+async fn receive_archive_attempt(
     mut response: reqwest::Response,
     path: &Path,
     config: &Path,
     mut report: impl FnMut(&'static str, u64, Option<u64>),
-) -> Result<serde_json::Value, ReceiveArchiveError> {
+) -> Result<serde_json::Value, crate::http_transport::retry::AttemptError<ReceiveArchiveError>> {
+    use crate::http_transport::retry::{is_transient_reqwest_error, AttemptError};
+
     let total = response.content_length();
     if total.is_some_and(|n| n > archive_limit()) {
-        return Err(ReceiveArchiveError::SizeLimitExceeded);
+        return Err(AttemptError::permanent(
+            ReceiveArchiveError::SizeLimitExceeded,
+        ));
     }
     let expected_digest = response
         .headers()
         .get("X-Backup-SHA256")
         .and_then(|value| value.to_str().ok())
         .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or(ReceiveArchiveError::MissingDigest)?
+        .ok_or_else(|| AttemptError::permanent(ReceiveArchiveError::MissingDigest))?
         .to_ascii_lowercase();
     let mut digest = Sha256::new();
     let parent = path
         .parent()
-        .ok_or(ReceiveArchiveError::InvalidDestination)?;
+        .ok_or_else(|| AttemptError::permanent(ReceiveArchiveError::InvalidDestination))?;
     let (temporary, opened) =
         crate::backup_transfer::journal::TemporaryArchive::create(config, parent)
-            .map_err(|error| ReceiveArchiveError::Message(error.to_string()))?;
+            .map_err(|error| AttemptError::permanent(ReceiveArchiveError::Message(error.to_string())))?;
     let mut file = tokio::fs::File::from_std(opened);
     let mut received = 0;
     let mut last = Instant::now();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| ReceiveArchiveError::Message(e.to_string()))?
-    {
+    while let Some(chunk) = match response.chunk().await {
+        Ok(chunk) => chunk,
+        Err(error) => {
+            let transient = is_transient_reqwest_error(&error);
+            let err = ReceiveArchiveError::Message(error.to_string());
+            return Err(if transient {
+                AttemptError::transient(err)
+            } else {
+                AttemptError::permanent(err)
+            });
+        }
+    } {
         received += chunk.len() as u64;
         if received > archive_limit() {
-            return Err(ReceiveArchiveError::SizeLimitExceeded);
+            return Err(AttemptError::permanent(
+                ReceiveArchiveError::SizeLimitExceeded,
+            ));
         }
         file.write_all(&chunk)
             .await
-            .map_err(|e| ReceiveArchiveError::Message(e.to_string()))?;
+            .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
         digest.update(&chunk);
         if last.elapsed() >= Duration::from_millis(150) {
             report("downloading", received, total);
             last = Instant::now();
         }
     }
-    if total.is_some_and(|n| n != received) {
-        return Err(ReceiveArchiveError::Incomplete);
+    if total.is_some_and(|n| received < n) {
+        return Err(AttemptError::transient(ReceiveArchiveError::Incomplete));
+    }
+    if total.is_some_and(|n| received > n) {
+        return Err(AttemptError::permanent(ReceiveArchiveError::Incomplete));
     }
     if hex::encode(digest.finalize()) != expected_digest {
-        return Err(ReceiveArchiveError::IntegrityMismatch);
+        return Err(AttemptError::permanent(
+            ReceiveArchiveError::IntegrityMismatch,
+        ));
     }
     file.sync_all()
         .await
-        .map_err(|e| ReceiveArchiveError::Message(e.to_string()))?;
+        .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     drop(file);
     report("saving", received, total);
     crate::atomic_file::replace(temporary.path(), path, true)
-        .map_err(|e| ReceiveArchiveError::Message(e.to_string()))?;
+        .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     Ok(serde_json::json!({"saved": true}))
 }
 
@@ -662,5 +764,176 @@ mod tests {
             .await
             .expect_err("size cap");
         assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 0);
+    }
+
+    fn fast_policy() -> crate::http_transport::retry::RetryPolicy {
+        crate::http_transport::retry::RetryPolicy {
+            max_attempts: 4,
+            base_delay: Duration::from_millis(5),
+            max_delay: Duration::from_millis(20),
+            jitter: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn download_retries_503_and_mid_stream_truncation_preserving_bearer_auth() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = crate::test_support::TempDir::new("backup-retry-recover");
+        let target = dir.join("backup.zip");
+        std::fs::write(&target, b"previous").expect("seed previous");
+        let body = vec![0x3c; 2048];
+        let digest = hex::encode(Sha256::digest(&body));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let body_server = body.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 1..=3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 2048];
+                let n = socket.read(&mut req).await.unwrap();
+                let request_text = String::from_utf8_lossy(&req[..n]);
+                assert!(
+                    request_text.contains("authorization: Bearer secret-token")
+                        || request_text.contains("Authorization: Bearer secret-token"),
+                    "missing bearer token on attempt {attempt}: {request_text}"
+                );
+                match attempt {
+                    1 => {
+                        let msg = br#"{"message":"Engine busy"}"#;
+                        let header = format!(
+                            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            msg.len()
+                        );
+                        let _ = socket.write_all(header.as_bytes()).await;
+                        let _ = socket.write_all(msg).await;
+                    }
+                    2 => {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-Backup-SHA256: {digest}\r\nConnection: close\r\n\r\n",
+                            body_server.len()
+                        );
+                        let _ = socket.write_all(header.as_bytes()).await;
+                        let _ = socket.write_all(&body_server[..128]).await;
+                    }
+                    _ => {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-Backup-SHA256: {digest}\r\nConnection: close\r\n\r\n",
+                            body_server.len()
+                        );
+                        let _ = socket.write_all(header.as_bytes()).await;
+                        let _ = socket.write_all(&body_server).await;
+                    }
+                }
+            }
+        });
+        let client = transfer_client().expect("retry client");
+        let result = download_archive_with_policy(
+            &client,
+            &format!("http://{addr}/v1/backup"),
+            "secret-token",
+            &target,
+            &dir,
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
+            fast_policy(),
+            |_, _, _| {},
+        )
+        .await
+        .expect("recovers after 503 and short read");
+        assert_eq!(result, serde_json::json!({"saved": true}));
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert_eq!(std::fs::read(&target).unwrap(), body);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn download_fails_fast_on_409_and_checksum_mismatch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // 409 Conflict fails fast on attempt 1.
+        let dir = crate::test_support::TempDir::new("backup-409");
+        let target = dir.join("backup.zip");
+        std::fs::write(&target, b"previous").expect("seed previous");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let msg = br#"{"message":"Backup locked"}"#;
+                let header = format!(
+                    "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    msg.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = socket.write_all(msg).await;
+            }
+        });
+        let client = transfer_client().expect("409 client");
+        let err = download_archive_with_policy(
+            &client,
+            &format!("http://{addr}/v1/backup"),
+            "secret-token",
+            &target,
+            &dir,
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
+            fast_policy(),
+            |_, _, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "Backup locked");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+        server.await.unwrap();
+
+        // Checksum mismatch never retries.
+        let dir = crate::test_support::TempDir::new("backup-bad-digest");
+        let target = dir.join("backup.zip");
+        std::fs::write(&target, b"previous").expect("seed previous");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let wrong_digest = "0".repeat(64);
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nX-Backup-SHA256: {wrong_digest}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = socket.write_all(&[1u8; 16]).await;
+            }
+        });
+        let client = transfer_client().expect("digest client");
+        let err = download_archive_with_policy(
+            &client,
+            &format!("http://{addr}/v1/backup"),
+            "secret-token",
+            &target,
+            &dir,
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
+            fast_policy(),
+            |_, _, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("integrity"));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        server.await.unwrap();
     }
 }
