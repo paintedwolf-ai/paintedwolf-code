@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	vertexexpressprovider "github.com/lycaon/lycaon/internal/llm/providers/vertexexpress"
@@ -34,9 +34,7 @@ func TestReasoningBudgetCannotExceedExplicitOutputLimit(t *testing.T) {
 }
 
 func TestResolveControlsOmitsEffortForStructuredThinkOff(t *testing.T) {
-	prevCatalog := providerprofile.ActiveCatalogRules()
-	providerprofile.PublishCatalogRules(nil, []modelinfo.ThinkingRule{{Prefixes: []string{"gpt-oss"}, Style: string(modelinfo.ThinkStyleEffortLevels)}}, nil, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
+	providerprofiletest.Publish(t, nil, []modelinfo.ThinkingRule{{Prefixes: []string{"gpt-oss"}, Style: string(modelinfo.ThinkStyleEffortLevels)}}, nil, nil)
 
 	provider := openaicompat.New("fireworks", "http://localhost", "key", []modelinfo.Entry{
 		{ID: "accounts/fireworks/models/gpt-oss-20b", MaxTokens: 4096},
