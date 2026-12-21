@@ -629,3 +629,58 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		}
 	})
 }
+
+func TestScalarVsAggregateMinMaxRecordCredit(t *testing.T) {
+	readers := &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first body"},
+				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second body"},
+			}, nil
+		},
+	}
+	f := wireRecordsSQLiteFixture(t, readers)
+
+	// Multi-argument scalar min/max (unquoted and quoted) alongside unmodified
+	// identity and content columns preserve plain row provenance and earn credit.
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{"scalar min", `SELECT message_id, body, min(ord, 10) FROM messages`},
+		{"scalar max", `SELECT message_id, body, max(ord, 10) FROM messages`},
+		{"quoted scalar min", `SELECT message_id, body, "min"(ord, 10) FROM messages`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, del := runRecordsCommand(t, f, `sqlite3 -readonly "$db/records.db" '`+tc.sql+`'`)
+			if len(del) != 2 {
+				t.Fatalf("%s delivered %d records, want 2: %+v", tc.name, len(del), del)
+			}
+		})
+	}
+
+	// Single-argument aggregate min/max (unquoted and quoted) and window OVER
+	// withhold row credit and record aggregated provenance.
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{"aggregate min", `SELECT message_id, body, min(ord) FROM messages`},
+		{"aggregate max", `SELECT message_id, body, max(ord) FROM messages`},
+		{"quoted aggregate min", `SELECT message_id, body, "min"(ord) FROM messages`},
+		{"window over min", `SELECT message_id, body, min(ord) OVER () FROM messages`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evidence.ClearUncreditedRecords(f.Session)
+			out, del := runRecordsCommand(t, f, `sqlite3 -readonly "$db/records.db" '`+tc.sql+`'`)
+			if len(del) != 0 {
+				t.Fatalf("%s unexpectedly delivered %+v", tc.name, del)
+			}
+			evidence.BindUncreditedCommandHandle(f.Session, out.Receipt.ID, "command#1")
+			res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string) bool { return true })
+			if !ok || res.Reason != "aggregated" {
+				t.Fatalf("%s uncredited provenance = %+v ok=%v, want aggregated", tc.name, res, ok)
+			}
+		})
+	}
+}

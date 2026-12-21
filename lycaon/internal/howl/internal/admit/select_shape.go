@@ -1,6 +1,6 @@
 package admit
 
-import "slices"
+import "github.com/lycaon/lycaon/internal/howl/hardening"
 
 // TableRef summarizes how a table appears in a statement's FROM/JOIN clauses.
 type TableRef struct {
@@ -39,19 +39,6 @@ type SelectShape struct {
 	PlainSelect bool
 	Aggregated  bool
 	Tables      map[string]TableRef
-}
-
-var aggregateFunctions = []string{
-	"avg",
-	"count",
-	"group_concat",
-	"json_group_array",
-	"json_group_object",
-	"max",
-	"min",
-	"string_agg",
-	"sum",
-	"total",
 }
 
 // ClassifySelect inspects p's SQLite-lexed tokens to decide whether p is a
@@ -147,9 +134,18 @@ func classifySelectCore(toks []string, tables map[string]TableRef, parentNullabl
 			plain = false
 			aggregated = true
 		}
-		if (clause == "select" || clause == "order") && i+1 < len(toks) && toks[i+1] == "(" && slices.Contains(aggregateFunctions, f) {
-			plain = false
-			aggregated = true
+		if (clause == "select" || clause == "order") && i+1 < len(toks) && toks[i+1] == "(" && (i == 0 || toks[i-1] != ".") {
+			if name, ok := callIdentName(tok); ok {
+				arity, closeIdx := countCallArguments(toks, i+1)
+				hasOver := callHasOverClause(toks, closeIdx)
+				switch hardening.ClassifyApprovedFunction(name, arity, hasOver) {
+				case hardening.FunctionAggregate, hardening.FunctionWindow:
+					plain = false
+					aggregated = true
+				case hardening.FunctionUnknown:
+					plain = false
+				}
+			}
 		}
 		if depth != 0 {
 			continue
@@ -501,4 +497,70 @@ func snapshotSchemaCounts(tables map[string]TableRef) map[tableOccurrence]int {
 		}
 	}
 	return snap
+}
+
+func callIdentName(tok string) (string, bool) {
+	if tok == "" {
+		return "", false
+	}
+	if tok[0] == '"' || tok[0] == '`' || tok[0] == '[' {
+		name := Identifier(tok)
+		return name, name != ""
+	}
+	c := tok[0]
+	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+		return "", false
+	}
+	f := Fold(tok)
+	if isSQLCallKeyword(f) {
+		return "", false
+	}
+	return f, true
+}
+
+func isSQLCallKeyword(f string) bool {
+	switch f {
+	case "select", "distinct", "all", "from", "where", "group", "having", "window", "order", "limit",
+		"union", "intersect", "except", "values", "with", "as", "on", "using", "join", "case", "when",
+		"then", "else", "end", "cast", "exists", "in", "not", "and", "or", "is", "between", "like",
+		"glob", "match", "regexp", "over", "filter", "partition", "by", "collate", "escape":
+		return true
+	}
+	return false
+}
+
+// countCallArguments counts top-level comma-separated arguments inside the
+// parenthesized call starting at open, returning (arity, closeIdx).
+func countCallArguments(toks []string, open int) (int, int) {
+	closeIdx := matchingParen(toks, open)
+	if closeIdx <= open+1 || closeIdx >= len(toks) {
+		return 0, closeIdx
+	}
+	arity := 1
+	depth := 0
+	for i := open + 1; i < closeIdx; i++ {
+		switch toks[i] {
+		case "(":
+			depth++
+		case ")":
+			if depth > 0 {
+				depth--
+			}
+		case ",":
+			if depth == 0 {
+				arity++
+			}
+		}
+	}
+	return arity, closeIdx
+}
+
+// callHasOverClause reports whether a function call ending at closeIdx is
+// followed by an optional FILTER (...) clause and an OVER window clause.
+func callHasOverClause(toks []string, closeIdx int) bool {
+	i := closeIdx + 1
+	if i < len(toks) && Fold(toks[i]) == "filter" && i+1 < len(toks) && toks[i+1] == "(" {
+		i = matchingParen(toks, i+1) + 1
+	}
+	return i < len(toks) && Fold(toks[i]) == "over"
 }

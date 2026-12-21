@@ -66,4 +66,29 @@ func TestHardeningPolicyAndRouteCatalog(t *testing.T) {
 	if !slices.Equal(gotDeferred, wantDeferred) {
 		t.Fatalf("deferred route set = %v, want %v", gotDeferred, wantDeferred)
 	}
+
+	// Single-source-of-truth function signature classification.
+	for _, tc := range []struct {
+		name    string
+		arity   int
+		hasOver bool
+		want    FunctionRole
+	}{
+		{"min", 1, false, FunctionAggregate},
+		{"min", 2, false, FunctionScalar},
+		{"max", 1, false, FunctionAggregate},
+		{"max", 3, false, FunctionScalar},
+		{"min", 2, true, FunctionWindow},
+		{"min", 0, false, FunctionUnknown},
+		{"count", 1, false, FunctionAggregate},
+		{"count", 1, true, FunctionWindow},
+		{"row_number", 0, true, FunctionWindow},
+		{"coalesce", 2, false, FunctionScalar},
+		{"readfile", 1, false, FunctionUnknown},
+		{"unknown_custom_fn", 1, false, FunctionUnknown},
+	} {
+		if got := ClassifyApprovedFunction(tc.name, tc.arity, tc.hasOver); got != tc.want {
+			t.Fatalf("ClassifyApprovedFunction(%q, %d, %v) = %v, want %v", tc.name, tc.arity, tc.hasOver, got, tc.want)
+		}
+	}
 }
