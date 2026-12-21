@@ -251,7 +251,7 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		t.Fatalf("checkpointManifestChangedEntries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
 	}
 
-	gotPaths := checkpointManifestChangedPaths(manifest, nil)
+	gotPaths := CheckpointManifestChangedPaths(manifest, nil)
 	if len(gotPaths) != len(gotEntries) {
 		t.Fatalf("path count %d != entry count %d", len(gotPaths), len(gotEntries))
 	}
