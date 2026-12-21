@@ -292,14 +292,58 @@ func TestObserveOutputCreditsOnlyActuallyEmittedEncodedValues(t *testing.T) {
 		t.Fatalf("selected branch emitted %#v, want [%v]", seen, toolCall)
 	}
 
-	// Context-carried composed values are merged without adding context keys.
+	// Comparison and filtering in conditions preserve ordinary string behavior
+	// and never credit provenance when only a plain string is emitted.
+	cmpTpl, err := Compile("{% if sealed == plain and sealed|length > 0 %}{{ plain }}{% endif %}")
+	testutil.FailErr(t, "compile cmp", err)
 	seen = nil
-	ctx := WithEmittedValues(WithEmittedValues(t.Context(), toolCall), otherCall)
-	plainTpl, err := Compile("{{ text }}")
-	testutil.FailErr(t, "compile plain", err)
-	_, err = Execute(ctx, plainTpl, map[string]any{"text": "composed"})
-	testutil.FailErr(t, "execute composed", err)
-	if len(seen) != 2 || !slices.Contains(seen, hostsyntax.Encoded(toolCall)) || !slices.Contains(seen, hostsyntax.Encoded(otherCall)) {
-		t.Fatalf("WithEmittedValues emitted %#v, want both calls", seen)
+	out, err = Execute(t.Context(), cmpTpl, map[string]any{
+		"sealed": toolCall,
+		"plain":  toolCall.String(),
+	})
+	testutil.FailErr(t, "execute cmp", err)
+	if out != toolCall.String() {
+		t.Fatalf("comparison/length on sealed value broke ordinary string behavior: got %q", out)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("comparison/filter credited %#v when only plain string was emitted, want none", seen)
+	}
+
+	// ComposedText attaches provenance to its specific field:
+	// (a) literal output "composed" with an unused ComposedText credits nothing;
+	// (b) a suppressed field (cause == what) credits nothing even when what has
+	//     the same text as a plain string;
+	// (c) when cause != what, the template emits cause and credits only cause's value.
+	rejectLikeTpl, err := Compile("{{ what }}{% if cause and cause != what %} | {{ cause }}{% endif %}")
+	testutil.FailErr(t, "compile reject-like", err)
+
+	seen = nil
+	out, err = Execute(t.Context(), rejectLikeTpl, map[string]any{
+		"what":   "composed",
+		"unused": ComposedText("unused", toolCall, otherCall),
+	})
+	testutil.FailErr(t, "execute literal composed", err)
+	if out != "composed" || len(seen) != 0 {
+		t.Fatalf("literal composed output = %q, seen = %#v, want 'composed' and empty", out, seen)
+	}
+
+	seen = nil
+	out, err = Execute(t.Context(), rejectLikeTpl, map[string]any{
+		"what":  toolCall.String(),
+		"cause": ComposedText(toolCall.String(), toolCall),
+	})
+	testutil.FailErr(t, "execute suppressed composed", err)
+	if out != toolCall.String() || len(seen) != 0 {
+		t.Fatalf("suppressed composed field output = %q, seen = %#v, want plain output and empty provenance", out, seen)
+	}
+
+	seen = nil
+	out, err = Execute(t.Context(), rejectLikeTpl, map[string]any{
+		"what":  "Blocked.",
+		"cause": ComposedText("Run "+toolCall.String(), toolCall),
+	})
+	testutil.FailErr(t, "execute emitted composed", err)
+	if out != "Blocked. | Run "+toolCall.String() || len(seen) != 1 || seen[0] != hostsyntax.Encoded(toolCall) {
+		t.Fatalf("emitted composed field output = %q, seen = %#v, want [%v]", out, seen, toolCall)
 	}
 }

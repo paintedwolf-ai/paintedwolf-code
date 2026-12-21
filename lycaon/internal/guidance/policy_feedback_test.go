@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -47,30 +48,17 @@ func TestResolveEmittedDataValuesIgnoresUnusedKeys(t *testing.T) {
 	}
 }
 
-func TestEmittedRejectValuesFollowsTemplateFieldGuards(t *testing.T) {
-	whatCall := hostsyntax.NewToolCall("recall", map[string]any{"query": "a"}, false)
-	causeCall := hostsyntax.NewToolCall("read", map[string]any{"path": "b.go"}, false)
-	fixCall := hostsyntax.NewToolCall("command", map[string]any{"command": "ls"}, false)
-	insteadCall := hostsyntax.NewToolCall("watch_control", map[string]any{"handle": "w-1", "operation": "inspect"}, false)
-
-	fields := map[string][]hostsyntax.Encoded{
-		"what":    {whatCall},
-		"cause":   {causeCall},
-		"why":     {causeCall},
-		"fix":     {fixCall},
-		"instead": {insteadCall},
+func TestComposedFieldAndContextCarrier(t *testing.T) {
+	call := hostsyntax.NewToolCall("recall", map[string]any{"query": "a"}, false)
+	if plain, ok := composedField("plain", nil).(string); !ok || plain != "plain" {
+		t.Fatalf("composedField without values = %T(%v), want plain string", composedField("plain", nil), composedField("plain", nil))
 	}
-
-	// When cause == what and instead == fix, reject/_reject.md suppresses cause and instead.
-	got := emittedRejectValues("same", "same", "same", "do fix", "do fix", "what", fields)
-	want := []hostsyntax.Encoded{whatCall, fixCall}
-	if !slices.Equal(got, want) {
-		t.Fatalf("emittedRejectValues suppressed fields = %#v, want %#v", got, want)
+	if _, ok := composedField("with call", []hostsyntax.Encoded{call}).(pongoplain.Composed); !ok {
+		t.Fatalf("composedField with values did not return pongoplain.Composed")
 	}
-
-	// Context carrier round-trips fields cleanly.
+	fields := map[string][]hostsyntax.Encoded{"fix": {call}}
 	ctx := WithEmittedCopyFields(t.Context(), fields)
-	if roundTrip := emittedCopyFieldsFromContext(ctx); len(roundTrip) != len(fields) {
+	if roundTrip := emittedCopyFieldsFromContext(ctx); len(roundTrip) != 1 || len(roundTrip["fix"]) != 1 {
 		t.Fatalf("WithEmittedCopyFields round-trip = %#v, want %#v", roundTrip, fields)
 	}
 }

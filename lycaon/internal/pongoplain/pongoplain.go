@@ -53,6 +53,7 @@ var commonBannedTags = []string{
 	"now",       // reads wall-clock state
 	"spaceless", // buffers its body outside the output ceiling
 	"ssi",       // bypasses the template loader
+	emitTagName, // internal provenance observer tag; never authored
 }
 
 var bannedFilters = []string{
@@ -86,7 +87,7 @@ func NewSet(name string, loader pongo2.TemplateLoader, profile Profile) (*pongo2
 	if err != nil {
 		return nil, err
 	}
-	wrapped := &composedSetLoader{inner: loader}
+	wrapped := &composedSetLoader{inner: loader, profile: profile}
 	set := pongo2.NewSet(name, wrapped)
 	wrapped.set = set
 	for _, tag := range bans {

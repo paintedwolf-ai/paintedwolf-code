@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hintregistry"
-	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/pongoplain"
@@ -212,25 +211,18 @@ func scenarioTool(entry HintEntry, sc ScenarioEntry) string {
 // RenderUnifiedRejectBlock renders the single reject template for a code.
 func RenderUnifiedRejectBlock(ctx context.Context, code string, entry HintEntry, data map[string]any) (string, error) {
 	view := NormalizeRejectCodeView(code, entry)
-	var what, cause, why, fix, instead string
+	var what, cause, why, fix, instead any
 	if pongoplain.ObservingOutput(ctx) {
 		facts := oarcopy.FactsFromData(data)
-		fields := map[string][]hostsyntax.Encoded{}
-		renderTracked := func(field, tmpl string) string {
+		renderTracked := func(tmpl string) any {
 			text, bindings := renderFieldTemplateWithBindings(tmpl, facts)
-			if vals := resolveEmittedDataValues(bindings, data); len(vals) > 0 {
-				fields[field] = vals
-			}
-			return text
+			return composedField(text, resolveEmittedDataValues(bindings, data))
 		}
-		what = renderTracked("what", view.What)
-		cause = renderTracked("cause", view.Cause)
-		why = renderTracked("why", view.Why)
-		fix = renderTracked("fix", view.Fix)
-		instead = renderTracked("instead", view.Instead)
-		if emitted := emittedRejectValues(what, cause, why, fix, instead, "what", fields); len(emitted) > 0 {
-			ctx = pongoplain.WithEmittedValues(ctx, emitted...)
-		}
+		what = renderTracked(view.What)
+		cause = renderTracked(view.Cause)
+		why = renderTracked(view.Why)
+		fix = renderTracked(view.Fix)
+		instead = renderTracked(view.Instead)
 	} else {
 		what = renderFieldTemplate(view.What, data)
 		cause = renderFieldTemplate(view.Cause, data)

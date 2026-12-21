@@ -22,7 +22,15 @@ var (
 type composedSetLoader struct {
 	inner       pongo2.TemplateLoader
 	set         *pongo2.TemplateSet
+	profile     Profile
 	activeLoads atomic.Int32
+	sources     sync.Map // path -> string
+	rootOnce    sync.Once
+	rootPath    string
+}
+
+func (l *composedSetLoader) firstPath() string {
+	return l.rootPath
 }
 
 func (l *composedSetLoader) Abs(base, name string) string {
@@ -39,7 +47,21 @@ func (l *composedSetLoader) Get(path string) (io.Reader, error) {
 		}
 		return nil, errSetProbe
 	}
-	return l.inner.Get(path)
+	l.rootOnce.Do(func() { l.rootPath = path })
+	if cached, ok := l.sources.Load(path); ok {
+		return strings.NewReader(cached.(string)), nil
+	}
+	r, err := l.inner.Get(path)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	src := string(raw)
+	l.sources.Store(path, src)
+	return strings.NewReader(src), nil
 }
 
 func (l *composedSetLoader) loadIncluded(baseFilename, rawTarget string) (string, *pongo2.Template, error) {
@@ -137,6 +159,14 @@ func (node *trackedIncludeNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 	// the include spends one step and its body spends its own.
 	state.step()
 
+	var childProv *provScope
+	if state.provActive {
+		if node.only {
+			childProv = newProvScope(nil)
+		} else {
+			childProv = newProvScope(provScopeFromContext(ctx))
+		}
+	}
 	for _, pair := range node.withPairs {
 		state.step()
 		val, evalErr := pair.expr.Evaluate(ctx)
@@ -144,8 +174,14 @@ func (node *trackedIncludeNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 			return evalErr
 		}
 		includeCtx[pair.key] = val
+		if childProv != nil {
+			childProv.set(pair.key, resolveExprProv(ctx, pair.rawExpr))
+		}
 	}
 	includeCtx[execStateKey] = state
+	if childProv != nil {
+		includeCtx[provScopeKey] = childProv
+	}
 
 	if execErr := node.tpl.ExecuteWriterUnbuffered(includeCtx, writer); execErr != nil {
 		var pErr *pongo2.Error
@@ -179,11 +215,18 @@ func parseTrackedIncludeTag(doc *pongo2.Parser, start *pongo2.Token, arguments *
 			if arguments.Match(pongo2.TokenSymbol, "=") == nil {
 				return nil, arguments.Error("Expected '='.", nil)
 			}
+			rawExpr := tokenSource(arguments)
 			valueExpr, err := arguments.ParseExpression()
 			if err != nil {
 				return nil, err
 			}
-			includeNode.withPairs = append(includeNode.withPairs, bindingPair{key: keyToken.Val, expr: valueExpr})
+			// Trim trailing "only" or next "key=..." from rawExpr is not needed
+			// because ParseExpression stops at the expression boundary; capture
+			// only the tokens consumed by ParseExpression.
+			if idx := strings.Index(rawExpr, " only"); idx >= 0 {
+				rawExpr = strings.TrimSpace(rawExpr[:idx])
+			}
+			includeNode.withPairs = append(includeNode.withPairs, bindingPair{key: keyToken.Val, expr: valueExpr, rawExpr: rawExpr})
 			if arguments.Match(pongo2.TokenIdentifier, "only") != nil {
 				includeNode.only = true
 				break

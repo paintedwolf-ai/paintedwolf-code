@@ -86,6 +86,7 @@ func parseTrackedIfNotEqualTag(doc *pongo2.Parser, _ *pongo2.Token, arguments *p
 type trackedFirstofNode struct {
 	position *pongo2.Token
 	args     []pongo2.IEvaluator
+	rawArgs  []string
 }
 
 func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
@@ -94,13 +95,18 @@ func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 		return stateErr
 	}
 	state.step()
-	for _, arg := range node.args {
+	for i, arg := range node.args {
 		state.step()
 		val, err := arg.Evaluate(ctx)
 		if err != nil {
 			return err
 		}
 		if val.IsTrue() {
+			if state.provActive && i < len(node.rawArgs) {
+				if resolved := resolveExprProv(ctx, node.rawArgs[i]); resolved != nil {
+					collectProvValues(resolved, &state.emitted)
+				}
+			}
 			if ctx.Autoescape && !arg.FilterApplied("safe") {
 				val, err = pongo2.ApplyFilter("escape", val, nil)
 				if err != nil {
@@ -119,11 +125,13 @@ func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 func parseTrackedFirstofTag(_ *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
 	node := &trackedFirstofNode{position: start}
 	for arguments.Remaining() > 0 {
+		rawArg := tokenSource(arguments)
 		expr, err := arguments.ParseExpression()
 		if err != nil {
 			return nil, err
 		}
 		node.args = append(node.args, expr)
+		node.rawArgs = append(node.rawArgs, rawArg)
 	}
 	return node, nil
 }

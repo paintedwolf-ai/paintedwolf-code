@@ -3,13 +3,15 @@ package pongoplain
 import "github.com/flosch/pongo2/v6"
 
 type bindingPair struct {
-	key  string
-	expr pongo2.IEvaluator
+	key     string
+	expr    pongo2.IEvaluator
+	rawExpr string
 }
 
 type trackedSetNode struct {
 	name       string
 	expression pongo2.IEvaluator
+	rawExpr    string
 }
 
 func (node *trackedSetNode) Execute(ctx *pongo2.ExecutionContext, _ pongo2.TemplateWriter) *pongo2.Error {
@@ -23,6 +25,11 @@ func (node *trackedSetNode) Execute(ctx *pongo2.ExecutionContext, _ pongo2.Templ
 		return err
 	}
 	ctx.Private[node.name] = value
+	if state.provActive {
+		if scope := provScopeFromContext(ctx); scope != nil {
+			scope.set(node.name, resolveExprProv(ctx, node.rawExpr))
+		}
+	}
 	return nil
 }
 
@@ -34,6 +41,7 @@ func parseTrackedSetTag(_ *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Par
 	if arguments.Match(pongo2.TokenSymbol, "=") == nil {
 		return nil, arguments.Error("Expected '='.", nil)
 	}
+	rawExpr := tokenSource(arguments)
 	expr, err := arguments.ParseExpression()
 	if err != nil {
 		return nil, err
@@ -41,7 +49,7 @@ func parseTrackedSetTag(_ *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Par
 	if arguments.Remaining() > 0 {
 		return nil, arguments.Error("Malformed 'set'-tag arguments.", nil)
 	}
-	return &trackedSetNode{name: typeToken.Val, expression: expr}, nil
+	return &trackedSetNode{name: typeToken.Val, expression: expr, rawExpr: rawExpr}, nil
 }
 
 type trackedWithNode struct {
@@ -56,6 +64,11 @@ func (node *trackedWithNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2
 	}
 	state.step()
 	withCtx := pongo2.NewChildExecutionContext(ctx)
+	var childProv *provScope
+	if state.provActive {
+		childProv = newProvScope(provScopeFromContext(ctx))
+		withCtx.Private[provScopeKey] = childProv
+	}
 	for _, pair := range node.pairs {
 		state.step()
 		val, err := pair.expr.Evaluate(ctx)
@@ -63,6 +76,9 @@ func (node *trackedWithNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2
 			return err
 		}
 		withCtx.Private[pair.key] = val
+		if childProv != nil {
+			childProv.set(pair.key, resolveExprProv(ctx, pair.rawExpr))
+		}
 	}
 	return node.wrapper.Execute(withCtx, writer)
 }
@@ -88,6 +104,7 @@ func parseTrackedWithTag(doc *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.
 	withNode := &trackedWithNode{wrapper: wrapper}
 	for arguments.Remaining() > 0 {
 		if oldStyle {
+			rawExpr := tokenSource(arguments)
 			valueExpr, exprErr := arguments.ParseExpression()
 			if exprErr != nil {
 				return nil, exprErr
@@ -99,7 +116,7 @@ func parseTrackedWithTag(doc *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.
 			if keyToken == nil {
 				return nil, arguments.Error("Expected an identifier", nil)
 			}
-			withNode.pairs = append(withNode.pairs, bindingPair{key: keyToken.Val, expr: valueExpr})
+			withNode.pairs = append(withNode.pairs, bindingPair{key: keyToken.Val, expr: valueExpr, rawExpr: rawExpr})
 		} else {
 			keyToken := arguments.MatchType(pongo2.TokenIdentifier)
 			if keyToken == nil {
@@ -108,11 +125,12 @@ func parseTrackedWithTag(doc *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.
 			if arguments.Match(pongo2.TokenSymbol, "=") == nil {
 				return nil, arguments.Error("Expected '='.", nil)
 			}
+			rawExpr := tokenSource(arguments)
 			valueExpr, exprErr := arguments.ParseExpression()
 			if exprErr != nil {
 				return nil, exprErr
 			}
-			withNode.pairs = append(withNode.pairs, bindingPair{key: keyToken.Val, expr: valueExpr})
+			withNode.pairs = append(withNode.pairs, bindingPair{key: keyToken.Val, expr: valueExpr, rawExpr: rawExpr})
 		}
 	}
 	return withNode, nil

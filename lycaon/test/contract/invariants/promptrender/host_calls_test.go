@@ -40,6 +40,10 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 	testutil.FailErr(t, "compile template", err)
 	branchTpl, err := pongoplain.Compile("{% if use_sealed %}Use {{ sealed }} now.{% else %}Use {{ plain }} now.{% endif %}")
 	testutil.FailErr(t, "compile branch template", err)
+	suppressedTpl, err := pongoplain.Compile("{{ what }}{% if cause and cause != what %} {{ cause }}{% endif %}")
+	testutil.FailErr(t, "compile suppressed-field template", err)
+	compareTpl, err := pongoplain.Compile("{% if sealed == plain and sealed|upper == upper %}{{ plain }}{% endif %}")
+	testutil.FailErr(t, "compile comparison template", err)
 
 	runTemplate := func(t *testing.T, tmpl *pongo2.Template, values map[string]any) []string {
 		t.Helper()
@@ -77,6 +81,25 @@ func TestRenderedCallAuditCatalogProvenance(t *testing.T) {
 		gotUnselected := runTemplate(t, branchTpl, map[string]any{"use_sealed": false, "sealed": sealed, "plain": sealed.String()})
 		if len(gotUnselected) != 1 || !strings.Contains(gotUnselected[0], "neither authored whole nor host-built") {
 			t.Errorf("tool %s unselected branch: violations = %v, want single 'neither authored whole nor host-built'", tool, gotUnselected)
+		}
+
+		// Negative: matching ComposedText suppressed by template guard (cause == what) must not credit plain what.
+		gotSuppressed := runTemplate(t, suppressedTpl, map[string]any{
+			"what":  sealed.String(),
+			"cause": pongoplain.ComposedText(sealed.String(), sealed),
+		})
+		if len(gotSuppressed) != 1 || !strings.Contains(gotSuppressed[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s suppressed composed field: violations = %v, want single 'neither authored whole nor host-built'", tool, gotSuppressed)
+		}
+
+		// Negative: comparison/filter in condition does not credit plain emission.
+		gotCompare := runTemplate(t, compareTpl, map[string]any{
+			"sealed": sealed,
+			"plain":  sealed.String(),
+			"upper":  strings.ToUpper(sealed.String()),
+		})
+		if len(gotCompare) != 1 || !strings.Contains(gotCompare[0], "neither authored whole nor host-built") {
+			t.Errorf("tool %s comparison/filter without emission: violations = %v, want single 'neither authored whole nor host-built'", tool, gotCompare)
 		}
 
 		// Positive: matching sealed ToolCall in the selected branch is accepted.
