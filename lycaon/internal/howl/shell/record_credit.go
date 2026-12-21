@@ -128,7 +128,7 @@ func evidenceRelationsRead(p *admit.Plan) []recordrelations.Relation {
 	var out []recordrelations.Relation
 	for obj := range p.Reads {
 		rel, ok := recordrelations.Lookup(obj.Name)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == recordrelations.EvidenceNone {
+		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
 			continue
 		}
 		if seen[rel.Name] {
