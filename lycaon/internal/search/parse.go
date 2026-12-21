@@ -3,6 +3,8 @@ package search
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type parseState struct {
@@ -15,7 +17,7 @@ type parseState struct {
 func ParseQuery(query string) (Node, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
-		return nil, newParseError(0, ParseErrSyntax, "", "empty query")
+		return nil, newParseError(0, api.SearchParseErrorKindSyntax, "", "empty query")
 	}
 	tokens, err := lex(query)
 	if err != nil {
@@ -27,11 +29,11 @@ func ParseQuery(query string) (Node, error) {
 		return nil, err
 	}
 	if node == nil {
-		return nil, newParseError(0, ParseErrSyntax, "", "query contains no searchable terms")
+		return nil, newParseError(0, api.SearchParseErrorKindSyntax, "", "query contains no searchable terms")
 	}
 	if p.peek().kind != tokEOF {
 		t := p.peek()
-		return nil, newParseError(t.pos, ParseErrSyntax, "", fmt.Sprintf("unexpected token %q", t.text))
+		return nil, newParseError(t.pos, api.SearchParseErrorKindSyntax, "", fmt.Sprintf("unexpected token %q", t.text))
 	}
 	return node, nil
 }

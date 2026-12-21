@@ -122,7 +122,7 @@ func TestSearchRequestRefusals(t *testing.T) {
 	}
 	t.Run("parse error names the field", func(t *testing.T) {
 		resp := requireErrorCode(t, f.post(t, "/v1/search", `{"query":"alpha kind:"}`), wire.ApiErrorCodeSearchQueryInvalid)
-		if resp.Details["field"] != "kind" || resp.Details["kind"] != string(search.ParseErrEmptyValue) {
+		if resp.Details["field"] != "kind" || resp.Details["kind"] != string(wire.SearchParseErrorKindEmptyValue) {
 			t.Fatalf("details = %+v", resp.Details)
 		}
 	})

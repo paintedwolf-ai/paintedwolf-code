@@ -8278,6 +8278,11 @@ export interface components {
         };
         /** @enum {string} */
         SearchScopeMode: "global" | "current" | "slug";
+        /**
+         * @description Typed parse-error taxonomy returned by the search query compiler and consumed by Den's query linter.
+         * @enum {string}
+         */
+        SearchParseErrorKind: "syntax" | "empty_value" | "invalid_value";
         /** @enum {string} */
         SearchExportFormat: "jsonl" | "csv" | "sarif";
         /** @description Carries the same match flags as SearchRequest so an export reproduces exactly what the search view showed. */
@@ -17583,6 +17588,15 @@ export interface components {
             field: string;
             value: string;
             negated?: boolean;
+        };
+        /** @description Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses. */
+        SearchQueryInvalidDetails: {
+            reason?: string;
+            offset?: number;
+            field?: string;
+            kind?: components["schemas"]["SearchParseErrorKind"];
+        } & {
+            [key: string]: unknown;
         };
         SearchReplacePreviewRequest: {
             query: string;
@@ -28895,7 +28909,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["Error"] & {
+                        details?: components["schemas"]["SearchQueryInvalidDetails"];
+                    };
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -34930,6 +34946,7 @@ export type SearchIssueReason = components["schemas"]["SearchIssueReason"];
 export type SearchIssue = components["schemas"]["SearchIssue"];
 export type SearchInterpretation = components["schemas"]["SearchInterpretation"];
 export type SearchScopeMode = components["schemas"]["SearchScopeMode"];
+export type SearchParseErrorKind = components["schemas"]["SearchParseErrorKind"];
 export type SearchExportFormat = components["schemas"]["SearchExportFormat"];
 export type SearchExportRequest = components["schemas"]["SearchExportRequest"];
 export type ScanIgnoredFinding = components["schemas"]["ScanIgnoredFinding"];
@@ -35762,6 +35779,7 @@ export type CostPricingProvenance = components["schemas"]["CostPricingProvenance
 export type SearchBudget = components["schemas"]["SearchBudget"];
 export type SearchHitKind = components["schemas"]["SearchHitKind"];
 export type SearchInterpretedFilter = components["schemas"]["SearchInterpretedFilter"];
+export type SearchQueryInvalidDetails = components["schemas"]["SearchQueryInvalidDetails"];
 export type SearchReplacePreviewRequest = components["schemas"]["SearchReplacePreviewRequest"];
 export type SearchReplacePreviewState = components["schemas"]["SearchReplacePreviewState"];
 export type SearchReplaceHunkContext = components["schemas"]["SearchReplaceHunkContext"];
