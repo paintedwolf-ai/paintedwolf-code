@@ -202,24 +202,8 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 					Mode: "query",
 					Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						out := &databaseOutput{
-							sink: streams.Output,
-							onRecordPin: func(pin toolcontract.SourcePin) {
-								relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
-								if !ok {
-									return
-								}
-								rel, ok := recordrelations.Lookup(relName)
-								if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
-									return
-								}
-								tc.Effects.Out.AddEmittedRecordPin(tools.EmittedRecordPin{
-									SourceID:     pin.SourceID,
-									Relation:     relName,
-									EvidenceKind: string(rel.Evidence.Kind),
-									RecordID:     id,
-									DirectQuery:  shell.DirectRecordQuery(rel),
-								})
-							},
+							sink:        streams.Output,
+							onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin) },
 						}
 						res, err := shell.Run(ctx, shell.Invocation{
 							Args:        args,
@@ -269,7 +253,7 @@ func runRecordsCommand(t *testing.T, f *programtest.Fixture, script string) (com
 }
 
 type teeSourceObserver struct {
-	primary   interface {
+	primary interface {
 		CommitDeliveredSource(context.Context, string, evidence.DeliveredSourceObservation) (string, error)
 	}
 	secondary interface {
