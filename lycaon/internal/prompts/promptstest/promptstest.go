@@ -2,14 +2,13 @@
 package promptstest
 
 import (
-	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -65,11 +64,7 @@ func GuidanceRenderer(t testing.TB) *prompts.GuidanceRenderer {
 
 // BundledRenderer returns a bundled guidance renderer.
 func BundledRenderer() *prompts.GuidanceRenderer {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		panic("promptstest: runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	root := testpath.ModuleRoot()
 	return prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}))
 }
 
