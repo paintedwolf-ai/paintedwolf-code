@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -237,8 +239,8 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 	reg := &databaseRegistry{workspace.Inventory{
 		Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "fixture"},
 		Roots: []workspace.Root{
-			{ID: "root", Label: "root", Variable: "root", Path: f.Dir, Authority: "one", Visible: true},
-			{ID: "peer", Label: "peer", Variable: "peer", Path: peer, Authority: "two", Visible: true},
+			{ID: "root", Label: "root", Variable: "root", Authority: "one", Visible: true},
+			{ID: "peer", Label: "peer", Variable: "peer", Authority: "two", Visible: true},
 		},
 	}}
 	private := filepath.Join(t.TempDir(), "databases", "session")
@@ -254,11 +256,20 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
 	defer f.Boundary.SetProfileSource(nil)
 
+	roots := []projectroot.RootRef{
+		{ID: "root", Label: "root", Path: f.Dir, IsPrimary: true},
+		{ID: "peer", Label: "peer", Path: peer},
+	}
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "fixture", ProjectID: "p", SessionID: f.Session},
+		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "root", SourceWorkspaceKind: api.SourceWorkspaceKindProject},
 		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
 	}
-	f.Configure = func(c *tools.ToolContext) { c.Host.Databases = frame }
+	f.Configure = func(c *tools.ToolContext) {
+		c.Source.Roots = roots
+		c.Source.ActiveRootID = "root"
+		c.Host.Databases = frame
+	}
 	seed := callComposedProgram(t, f, `sqlite3 "$db/root.db" "CREATE TABLE saved(i INTEGER); INSERT INTO saved VALUES (1),(2);"`)
 	if seed.Status != 0 {
 		t.Fatalf("seed saved table: %+v", seed)

@@ -7,12 +7,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/sourcegraph/evidence"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -134,12 +133,12 @@ func (f *databaseFixture) Delivered() []evidence.Record {
 	return f.Seed.Delivered()
 }
 
-func (f *databaseFixture) Executions(t testing.TB) map[string]string {
+func (f *databaseFixture) Executions(t *testing.T) map[string]string {
 	t.Helper()
 	return f.Seed.Executions(t)
 }
 
-func (f *databaseFixture) Programs(t testing.TB) []programtest.ProgramRecord {
+func (f *databaseFixture) Programs(t *testing.T) []string {
 	t.Helper()
 	return f.Seed.Programs(t)
 }
