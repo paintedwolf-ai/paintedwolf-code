@@ -101,33 +101,20 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 }
 
 func (s *Service) originalAgentOperationRevision(ctx context.Context, documentID, operationID string) (int64, error) {
-	var rev int64
-	err := s.store.db.QueryRowContext(ctx,
+	queries := []string{
 		`SELECT draft_revision FROM editor_mutations WHERE document_id=? AND id=?`,
-		documentID, operationID).Scan(&rev)
-	if err == nil && rev > 0 {
-		return rev, nil
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
-	}
-	err = s.store.db.QueryRowContext(ctx,
 		`SELECT revision FROM editor_replica_updates WHERE document_id=? AND operation_id=? ORDER BY revision DESC LIMIT 1`,
-		documentID, operationID).Scan(&rev)
-	if err == nil && rev > 0 {
-		return rev, nil
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
-	}
-	err = s.store.db.QueryRowContext(ctx,
 		`SELECT revision FROM source_text_contributions WHERE document_id=? AND operation_id=? ORDER BY revision DESC LIMIT 1`,
-		documentID, operationID).Scan(&rev)
-	if err == nil && rev > 0 {
-		return rev, nil
 	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
+	for _, q := range queries {
+		var rev int64
+		err := s.store.db.QueryRowContext(ctx, q, documentID, operationID).Scan(&rev)
+		if err == nil && rev > 0 {
+			return rev, nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
 	}
 	return 0, nil
 }
