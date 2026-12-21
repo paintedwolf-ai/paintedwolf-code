@@ -40,32 +40,12 @@ func markJobDelivered(t *testing.T, f *settlementFixture, jobID string) {
 func newOpsForFixture(f *settlementFixture) *workerops.Service {
 	reader := workerops.Reader{
 		Records: f.records,
-		Jobs:    workerJobFactsReader{q: f.q},
+		Jobs:    f.q,
 	}
 	return &workerops.Service{
 		Reader:  reader,
 		Release: f.q.ReleaseAdmitted,
 	}
-}
-
-type workerJobFactsReader struct {
-	q *SQLQueue
-}
-
-func (r workerJobFactsReader) Jobs(_ context.Context, ids []string) (map[string]workerops.JobFact, error) {
-	out := make(map[string]workerops.JobFact, len(ids))
-	for _, id := range ids {
-		if task, ok := r.q.Get(id); ok && task != nil {
-			f := workerops.JobFact{
-				Status: task.Status,
-			}
-			if task.Result != nil && task.Result.CompletionReport != nil {
-				f.ReportedStatus = task.Result.CompletionReport.LegStatus
-			}
-			out[id] = f
-		}
-	}
-	return out, nil
 }
 
 // Invariant I4: No part is refused for what it holds. A partial delivery from
@@ -304,25 +284,26 @@ func TestStopOrderedOnWorkerRowAndNamedEarlierJob(t *testing.T) {
 // where the guard refused an earlier call and the worker then delivered partial
 // continues normally.
 func TestLimitsBelongToWorkerAcrossRounds(t *testing.T) {
-	guard := loopguard.NewMemoryDoomLoopGuard(3)
+	guard := loopguard.NewMemoryDoomLoopGuard()
+	args := map[string]any{"command": "false"}
+	fail := &api.InvocationFailure{Code: "COMMAND_FAILED"}
 	// Round 1 records 2 identical failures on child session.
-	if blocked, _ := guard.Record("child", "command", `{"cmd":"false"}`, false); blocked {
-		t.Fatalf("call 1 should not trip guard")
-	}
-	if blocked, _ := guard.Record("child", "command", `{"cmd":"false"}`, false); blocked {
-		t.Fatalf("call 2 should not trip guard")
-	}
+	testutil.FailErr(t, "record attempt 1", guard.RecordAttempt(t.Context(), "child", "resp-r1-1", "command", args, fail, false))
+	testutil.FailErr(t, "record attempt 2", guard.RecordAttempt(t.Context(), "child", "resp-r1-2", "command", args, fail, false))
 	// Round 2 starts on the same child session without resetting the guard: the
-	// 3rd identical failure trips the guard immediately across the round boundary.
-	if blocked, _ := guard.Record("child", "command", `{"cmd":"false"}`, false); !blocked {
-		t.Fatalf("call 3 across round boundary must trip guard")
+	// 3rd identical failure carries over from round 1 and trips the guard.
+	testutil.FailErr(t, "record attempt 3", guard.RecordAttempt(t.Context(), "child", "resp-r2-1", "command", args, fail, false))
+	allowed, count, _, err := guard.Check(t.Context(), "child", "resp-r2-2", "command", args, true, nil)
+	testutil.FailErr(t, "check across round boundary", err)
+	if allowed || count < 3 {
+		t.Fatalf("expected repeat guard to carry across rounds and block: allowed=%v count=%d", allowed, count)
 	}
 	// The guard's own reset on success stays intact.
-	if blocked, _ := guard.Record("child", "command", `{"cmd":"false"}`, true); blocked {
-		t.Fatalf("successful call must clear repeat count")
-	}
-	if blocked, _ := guard.Record("child", "command", `{"cmd":"false"}`, false); blocked {
-		t.Fatalf("first failure after success should not trip guard")
+	testutil.FailErr(t, "record success", guard.RecordAttempt(t.Context(), "child", "resp-r2-3", "command", args, nil, false))
+	allowed, count, _, err = guard.Check(t.Context(), "child", "resp-r2-4", "command", args, true, nil)
+	testutil.FailErr(t, "check after success", err)
+	if !allowed || count != 0 {
+		t.Fatalf("expected successful call to clear repeat count: allowed=%v count=%d", allowed, count)
 	}
 
 	// A round ended by the guard (not a complete_leg delivery) admits nothing.
@@ -465,7 +446,7 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 		Ops: ops, Queue: f.q, Plan: plantest.New(t, plantest.Deps(f.records)),
 	}))
 	tctx := tools.ToolContext{
-		Identity: tools.ToolIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "adj-1"},
+		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "adj-1"},
 	}
 
 	claimed := f.seedAndClaim(t, api.WorkerTask{
@@ -516,8 +497,10 @@ func TestAdjustWorkerSettingsWithoutSideEffects(t *testing.T) {
 	}
 	disps, err := f.records.Dispositions(t.Context(), f.coord, f.worker.WorkerID)
 	testutil.FailErr(t, "dispositions after raise", err)
-	if disps[rounds[0].ResultID].AccountedAt != "" {
-		t.Fatalf("adjust_worker must not account for results")
+	for _, d := range disps {
+		if d.ResultID == rounds[0].ResultID && d.AccountedAt != "" {
+			t.Fatalf("adjust_worker must not account for results")
+		}
 	}
 
 	// Works in closed state too ("in any worker state").
