@@ -641,7 +641,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 		ID:             "fixture",
 		Tools:          map[string]bool{"command": true, "python": true},
 		CommandEffects: toolcontract.AllCommandEffects(),
-		Records:        recordrelations.AllKinds(),
+		Records:        slices.Clone(recordrelations.Kinds),
 	}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	defer f.Boundary.SetProfileSource(nil)
@@ -692,7 +692,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM observations'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
 		t.Fatalf("revoked session kind in command: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
-	profile.Records = recordrelations.AllKinds()
+	profile.Records = slices.Clone(recordrelations.Kinds)
 
 	// Guest Python route: RuleApprovalGate sandbox deny is enforced identically.
 	image, err := portablepython.DiscoverImageDir()
