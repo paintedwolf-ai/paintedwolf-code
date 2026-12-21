@@ -201,7 +201,7 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 		hidden:     r.selection.hidden,
 		follow:     r.follow,
 		globs:      r.selection.globs,
-		typeNames:  r.typeNames,
+		typeNames:  r.inv.values("-t"),
 		pageSize:   r.inv.owners.indexedPageSize,
 	})
 	it, status, err := r.inv.owners.Catalog.Trees.OpenPathCandidates(
