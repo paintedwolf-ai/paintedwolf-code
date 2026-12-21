@@ -212,7 +212,7 @@ func TestSynthesisAcceptsAndPersistsEarlierReferenceGapBeforeLaterSummarizedPage
 		NextSummaryPageID: 2,
 		Sources: []messageview.ContinuationSource{
 			{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceReference},
-			{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
+			{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: "summarized", SummaryPages: []uint64{1}, SummaryComplete: true},
 		},
 		Summary: messageview.ContinuationSummary{
 			Facts: []messageview.ContinuationSummaryItem{{Text: "Second observation", PageID: 1, StartOrd: rows[1].Ord, EndOrd: rows[1].Ord}},
@@ -280,9 +280,9 @@ func TestSynthesisEqualCountPendingReplacementAvoidsChurnAndLostWork(t *testing.
 
 	makeView := func(pendingIdx, summarizedIdx int) store.CompactionView {
 		sources := []messageview.ContinuationSource{
-			{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
-			{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
-			{MessageID: rows[2].ID, Ord: rows[2].Ord, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
+			{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: "summarized", SummaryPages: []uint64{1}, SummaryComplete: true},
+			{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: "summarized", SummaryPages: []uint64{1}, SummaryComplete: true},
+			{MessageID: rows[2].ID, Ord: rows[2].Ord, Disposition: "summarized", SummaryPages: []uint64{1}, SummaryComplete: true},
 		}
 		sources[pendingIdx].Disposition = messageview.ContinuationSourceReference
 		sources[pendingIdx].SummaryPages = nil

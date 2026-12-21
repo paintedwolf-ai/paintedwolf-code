@@ -415,7 +415,7 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	doneA := make(chan struct{})
 	go func() {
 		defer close(doneA)
-		svc.runSynthesis(ctx, token, compA, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
+		svc.continuationEnricher().run(ctx, token, compA, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
 	}()
 	finishA := sync.OnceFunc(func() {
 		close(releaseA)
@@ -430,7 +430,7 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 
 	// Allow B to synthesize against the same watermark.
 	svc.synthesisAttempts.Delete(sess.ID)
-	svc.runSynthesis(ctx, token, compB, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
+	svc.continuationEnricher().run(ctx, token, compB, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
 
 	stagedAfterB, ok, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
 	testutil.FailErr(t, "get stage after producer B", err)

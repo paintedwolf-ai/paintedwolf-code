@@ -105,7 +105,7 @@ func TestRelevantChangeResumesSuppressedWorkAC_COMP_02(t *testing.T) {
 			testutil.FailErr(t, "publish coverage", f.sqlStore.Compaction.PutCompactionView(t.Context(), f.sess.ID, *view))
 		}},
 		{"relevant configuration", func(t *testing.T, f *attemptFixture) {
-			cfg := attemptConfig()
+			cfg := attemptConfig(t)
 			cfg.MinSavingsPct++
 			f.svc.SetCompactor(compaction.NewSimpleCompactor(cfg, f.provider))
 		}},
@@ -322,7 +322,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		f := newAttemptFixture(t, failWith(overloaded(0)))
 		f.seedRejectablePage(t)
 		f.schedule(t)
-		cfg := attemptConfig()
+		cfg := attemptConfig(t)
 		cfg.HardCeilingTokens, cfg.TargetTokens = 1_000_000, 100_000
 		f.svc.SetCompactor(compaction.NewSimpleCompactor(cfg, f.provider))
 		f.clock.advance(transientRetryDelays[0])
@@ -393,7 +393,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		testutil.FailErr(t, "load", err)
 		fitted, err := f.svc.FitRequest(t.Context(), sess, history, requestFor(sess, "Standing instructions.", history), feedBudgets{&feedWindow{window: 1 << 20}}, nil)
 		testutil.FailErr(t, "fit during backoff", err)
-		if input, hard := modelcall.EstimateRequestInput(fitted), attemptConfig().HardCeilingTokens; input > hard {
+		if input, hard := modelcall.EstimateRequestInput(fitted), attemptConfig(t).HardCeilingTokens; input > hard {
 			t.Fatalf("input %d exceeds ceiling %d", input, hard)
 		}
 		f.settle(t)
@@ -606,13 +606,13 @@ func TestAttemptControlFailsOpenOnStoreFaults(t *testing.T) {
 // rewindFrom truncates a session from anchor through the committed rewind path.
 func rewindFrom(t *testing.T, st interface {
 	PrepareRewind(context.Context, store.RewindOperation) error
-	SetRewindPhase(context.Context, string, string, string) error
+	SetRewindPhase(context.Context, string, store.RewindStatus, string) error
 	CommitRewind(context.Context, string, string, string, api.RewindSessionResponse) (int, error)
 }, sessionID, anchor string) {
 	t.Helper()
 	id := uuid.NewString()
 	testutil.FailErr(t, "prepare rewind", st.PrepareRewind(t.Context(), store.RewindOperation{ID: id, SessionID: sessionID, AnchorMessageID: anchor, InputDigest: "test"}))
-	testutil.FailErr(t, "apply rewind files", st.SetRewindPhase(t.Context(), id, "files_applied", ""))
+	testutil.FailErr(t, "apply rewind files", st.SetRewindPhase(t.Context(), id, store.RewindFilesApplied, ""))
 	_, err := st.CommitRewind(t.Context(), id, sessionID, anchor, api.RewindSessionResponse{})
 	testutil.FailErr(t, "commit rewind", err)
 }

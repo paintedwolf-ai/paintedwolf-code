@@ -73,7 +73,7 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 				ID:           "stale-summary",
 				Role:         api.MessageRoleAssistant,
 				Content:      "stale format summary",
-				ContentParts: []api.MessageContentPart{{Content: "stale format summary", Source: messageview.CompactionSummarySource}},
+				ContentParts: []api.MessageContentPart{{Content: "stale format summary", Source: api.ContentSourceCompactionSummary}},
 			},
 		},
 	}

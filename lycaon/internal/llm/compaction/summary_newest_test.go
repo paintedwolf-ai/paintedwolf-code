@@ -492,7 +492,7 @@ func TestOldestUnavailableSourceRemainsPendingUnlikeEvictedPage(t *testing.T) {
 		NextSummaryPageID: 2,
 		Sources: []messageview.ContinuationSource{
 			{MessageID: "m1", Ord: 1, Disposition: messageview.ContinuationSourceReference},
-			{MessageID: "m2", Ord: 2, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
+			{MessageID: "m2", Ord: 2, Disposition: "summarized", SummaryPages: []uint64{1}, SummaryComplete: true},
 		},
 		Summary: messageview.ContinuationSummary{
 			Facts: []messageview.ContinuationSummaryItem{{Text: "m2 fact", PageID: 1, StartOrd: 2, EndOrd: 2}},
@@ -520,7 +520,7 @@ func TestOldestUnavailableSourceRemainsPendingUnlikeEvictedPage(t *testing.T) {
 			{Text: "m2 fact", PageID: 1, StartOrd: 2, EndOrd: 2},
 		},
 	}, []messageview.ContinuationSource{
-		{MessageID: "m1", Ord: 1, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{2}, SummaryComplete: true},
+		{MessageID: "m1", Ord: 1, Disposition: "summarized", SummaryPages: []uint64{2}, SummaryComplete: true},
 	}, nil)
 	testutil.FailErr(t, "applySynthesisResult closing gap", err)
 	if closed.SummaryThroughOrd != 2 || closed.Reason != messageview.ContinuationReasonSummarized {
