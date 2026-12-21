@@ -20,6 +20,67 @@ const (
 	LiveHostSignalTailIDPrefix = "tail:host_signal:"
 )
 
+// dedupNoticeCoveredCompletionRecords suppresses an append-only worker
+// completion record from provider history when a typed worker-finished kick
+// notice already delivers the same worker's result data, ensuring exactly-one
+// model-visible delivery across both kick notices and batch wait-lease resumes.
+func dedupNoticeCoveredCompletionRecords(messages []Message) []Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	var covered map[string]struct{}
+	for _, msg := range messages {
+		jobID := workerNoticeKickJobID(msg)
+		if jobID == "" {
+			continue
+		}
+		if covered == nil {
+			covered = make(map[string]struct{})
+		}
+		covered[jobID] = struct{}{}
+	}
+	if len(covered) == 0 {
+		return messages
+	}
+	out := make([]Message, 0, len(messages))
+	for _, msg := range messages {
+		if IsWorkerCompletionRecordMessage(msg) {
+			jobID := strings.TrimSpace(msg.WorkerID)
+			if jobID == "" && msg.WorkerSummary != nil {
+				jobID = strings.TrimSpace(msg.WorkerSummary.WorkerID)
+			}
+			if _, dup := covered[jobID]; dup {
+				continue
+			}
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
+func workerNoticeKickJobID(msg Message) string {
+	if msg.Kind != MessageKindHostKick {
+		return ""
+	}
+	hasData := false
+	for _, part := range msg.ContentParts {
+		if part.Source == ContentSourceWorkerResultData && strings.TrimSpace(part.Content) != "" {
+			hasData = true
+			break
+		}
+	}
+	if !hasData {
+		return ""
+	}
+	if id := strings.TrimSpace(msg.WorkerID); id != "" {
+		return id
+	}
+	if msg.WorkerNotice != nil {
+		return strings.TrimSpace(msg.WorkerNotice.JobID)
+	}
+	return ""
+}
+
 // projectHistoricalHostSignals projects host wakes and kicks into their stable
 // attributed history form from first exposure so cached history rows never
 // mutate when consumption boundaries advance. Live one-turn authority is

@@ -96,9 +96,10 @@ func IsRetractedAttemptMessage(msg Message) bool {
 
 // IsWorkerCompletionRecordMessage reports an append-only host summary record
 // written by workerresults.Cards.Project. It carries durable WorkerSummary
-// metadata for UI card projection and host grounding without mutating the
-// persisted dispatch row; model-visible delivery is owned exclusively by the
-// worker-finished notice (guidancedelivery / AppendWorkerNotice).
+// metadata for UI card projection, host grounding, and batch wait-lease
+// delivery without mutating the persisted dispatch row. When a worker-finished
+// kick notice already delivers the same worker's result, FilterProviderPromptHistory
+// suppresses the duplicate completion record so the model sees exactly one delivery.
 func IsWorkerCompletionRecordMessage(msg Message) bool {
 	return msg.Role == MessageRoleUser &&
 		msg.Origin == MessageOriginHost &&
@@ -110,12 +111,10 @@ func IsWorkerCompletionRecordMessage(msg Message) bool {
 
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.
 // Internal host user nudges remain visible to the model; rows whose kind declares
-// model_history excluded, retracted attempts, and append-only worker completion
-// summary records do not.
+// model_history excluded and retracted attempts do not.
 func IsPromptHistoryMessage(msg Message) bool {
 	return !msg.Kind.ExcludedFromModelHistory() &&
-		!IsRetractedAttemptMessage(msg) &&
-		!IsWorkerCompletionRecordMessage(msg)
+		!IsRetractedAttemptMessage(msg)
 }
 
 // SpanScrollAnchor returns the message id history should scroll to for a workflow span start.
@@ -289,7 +288,7 @@ func FilterPromptHistory(messages []Message) []Message {
 
 // FilterProviderPromptHistory projects durable history for provider assembly.
 func FilterProviderPromptHistory(messages []Message) []Message {
-	return projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages)))
+	return dedupNoticeCoveredCompletionRecords(projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages))))
 }
 
 // rehydrateCanonical always come from the canonical row.
