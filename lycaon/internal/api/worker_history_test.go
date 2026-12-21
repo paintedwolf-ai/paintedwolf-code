@@ -709,7 +709,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	revBeforeClose, err := env.records.MessageHistoryRevision(ctx, coord, created.WorkerID)
 	testutil.FailErr(t, "rev before close", err)
 	settle(job2)
-	_, err = env.records.CloseWorker(ctx, coord, workerrecords.Op{ID: "i13-close"}, created.WorkerID, "done")
+	_, err = env.records.Close(ctx, coord, workerrecords.Op{ID: "i13-close"}, created.WorkerID, "done")
 	testutil.FailErr(t, "close worker", err)
 	revAfterClose, err := env.records.MessageHistoryRevision(ctx, coord, created.WorkerID)
 	testutil.FailErr(t, "rev after close", err)
