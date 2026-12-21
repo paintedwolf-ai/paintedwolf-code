@@ -8,12 +8,73 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
-// OperationLedger persists per-operation publication results so retries after
-// a crash between document mutation and settlement receipt save recover the
-// exact committed revision without duplicating writes.
+// OperationStatus records whether an operation is in-flight or durably committed.
+type OperationStatus string
+
+const (
+	OperationPending   OperationStatus = "pending"
+	OperationCommitted OperationStatus = "committed"
+)
+
+// OperationRecord binds a deterministic OperationID to a precise mutation step
+// and its durable outcome.
+type OperationRecord struct {
+	OperationID string          `json:"operation_id"`
+	Operation   string          `json:"operation,omitempty"`
+	Target      string          `json:"target,omitempty"`
+	Status      OperationStatus `json:"status"`
+	Result      PublishResult   `json:"result,omitempty"`
+}
+
+// OperationOutcome classifies what an effect owner can establish from its own
+// durable evidence when reconciling an in-flight OperationPending record.
+type OperationOutcome string
+
+const (
+	OperationOutcomeUnknown    OperationOutcome = "unknown"
+	OperationOutcomeNotApplied OperationOutcome = "not_applied"
+	OperationOutcomeCommitted  OperationOutcome = "committed"
+)
+
+// OperationResolution is the effect owner's authoritative answer for an
+// in-flight OperationID after a crash or failed ledger persistence.
+type OperationResolution struct {
+	Outcome OperationOutcome
+	Result  PublishResult
+}
+
+// OperationResolver is optionally implemented by effect owners that retain
+// durable per-operation evidence and can establish whether an in-flight
+// operation committed without guessing from file bytes.
+type OperationResolver interface {
+	ResolveOperation(ctx context.Context, opID string) (OperationResolution, error)
+}
+
+// OperationAwareDoor is implemented by MutationDoors that consume OperationID
+// directly (including distinct steps of compound operations such as modified
+// moves) using the shared durable OperationLedger.
+type OperationAwareDoor interface {
+	SetOperationLedger(ledger OperationLedger)
+}
+
+// OperationOutcomeUnresolvedError is returned when an operation was recorded
+// as in-flight before an interruption and the effect owner cannot durably
+// establish whether the mutation committed. Callers preserve unresolved state
+// rather than repeating the mutation or guessing from file contents.
+type OperationOutcomeUnresolvedError struct {
+	OperationID string
+}
+
+func (e *OperationOutcomeUnresolvedError) Error() string {
+	return "operation outcome unresolved after interruption: " + e.OperationID
+}
+
+// OperationLedger persists 2-phase per-operation intent and committed results
+// so retries after a crash between document mutation and receipt save recover
+// without duplicating writes or discarding external changes.
 type OperationLedger interface {
-	LoadOperation(opID string) (PublishResult, bool, error)
-	SaveOperation(opID string, res PublishResult) error
+	LoadOperation(opID string) (OperationRecord, bool, error)
+	SaveOperation(rec OperationRecord) error
 }
 
 // StagedFileMutation is a durable, serializable representation of one

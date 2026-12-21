@@ -67,7 +67,7 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 
 func (b *editorDocumentsBridge) PublishDraft(
 	ctx context.Context,
-	rootID, branch, relPath string,
+	opID, rootID, branch, relPath string,
 	baseRev pythondocuments.DocumentRevision,
 	data []byte,
 ) (pythondocuments.DocumentRevision, bool, error) {
@@ -89,11 +89,15 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 	}
 
+	editOpID := strings.TrimSpace(opID)
+	if editOpID == "" {
+		editOpID = uuid.NewString()
+	}
 	edit := tools.EditorDocumentEdit{
 		DocumentID:       doc.ID,
 		ExpectedRevision: expectedRev,
 		Content:          string(data),
-		OperationID:      uuid.NewString(),
+		OperationID:      editOpID,
 		SessionID:        b.sessionID,
 		Turn:             b.turn,
 		ToolCallID:       b.callID,

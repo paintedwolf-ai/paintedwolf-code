@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -552,14 +551,41 @@ func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T)
 		release1, err := store1.Acquire(t.Context(), "shared-exec-id")
 		testutil.FailErr(t, "store1 acquire", err)
 
-		shortCtx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+		contended := make(chan struct{}, 1)
+		store2.OnLockContention = func(string) {
+			select {
+			case contended <- struct{}{}:
+			default:
+			}
+		}
+
+		cancelCtx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		if _, err := store2.Acquire(shortCtx, "shared-exec-id"); !errors.Is(err, context.DeadlineExceeded) {
+		acquireErr := make(chan error, 1)
+		go func() {
+			rel, err := store2.Acquire(cancelCtx, "shared-exec-id")
+			if err == nil {
+				rel()
+			}
+			acquireErr <- err
+		}()
+
+		select {
+		case <-contended:
+			// Observed real OS-level lock contention on store2; now cancel explicitly.
+			cancel()
+		case err := <-acquireErr:
 			release1()
-			t.Fatalf("expected second independent store to block until DeadlineExceeded, got %v", err)
+			t.Fatalf("second independent store returned before contention was observed: err=%v", err)
+		}
+
+		if err := <-acquireErr; !errors.Is(err, context.Canceled) {
+			release1()
+			t.Fatalf("expected context.Canceled after explicit cancel under contention, got %v", err)
 		}
 
 		release1()
+		store2.OnLockContention = nil
 		release2, err := store2.Acquire(t.Context(), "shared-exec-id")
 		testutil.FailErr(t, "store2 acquire after release", err)
 		release2()
