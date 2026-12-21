@@ -281,7 +281,7 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, an
 			}
 			if b.collectProv && typed.text != "" && len(typed.values) > 0 {
 				b.hasProv = true
-				return val, provValue{text: typed.text, values: typed.values}, nil
+				return val, provValue(typed), nil
 			}
 			return val, typed.text, nil
 		}
