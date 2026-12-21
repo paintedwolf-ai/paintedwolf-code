@@ -573,7 +573,7 @@ func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 			ID:             "fixture",
 			Tools:          map[string]bool{"command": true},
 			CommandEffects: toolcontract.AllCommandEffects(),
-			Records:        []string{"session", "root"},
+			Records:        []recordrelations.Kind{"session", "root"},
 		}}
 	})
 	readers := &recordrelations.Readers{
