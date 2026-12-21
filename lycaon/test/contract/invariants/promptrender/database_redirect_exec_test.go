@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -21,8 +22,11 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -41,6 +45,8 @@ type stagedFrame struct {
 
 type redirectExecHarness struct {
 	fixture       *programtest.Fixture
+	ledger        *sourceledger.Store
+	mutations     *projectsource.SourceMutationService
 	rtWithPython  *toolhost.Runtime
 	rtNoPython    *toolhost.Runtime
 	stockProfiles []sandbox.ToolProfile
@@ -73,6 +79,14 @@ func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *r
 	t.Helper()
 	svc := databaseGuest(t)
 	f := programtest.New(t, programtest.Options{})
+	root, err := filepath.EvalSymlinks(f.Dir)
+	contractcheck.FailErr(t, "canonicalize fixture root", err)
+	f.Dir = root
+	_, err = f.Database.ExecContext(t.Context(), `INSERT INTO project_roots (id,project_id,path,label,is_primary,added_at) VALUES ('r1',?,?,'root',1,?)`, testdbseed.DefaultProjectID, root, timelayout.Format(time.Now().UTC()))
+	contractcheck.FailErr(t, "attach durable fixture root", err)
+	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
+	mutations := projectsource.NewSourceMutationService(f.Database, ledger)
+	t.Cleanup(func() { contractcheck.FailErr(t, "close source mutation service", mutations.Close()) })
 	contractcheck.FailErr(t, "seed source", os.WriteFile(filepath.Join(f.Dir, pythonFixturePath), []byte(pythonFixture), 0o600))
 	stockProfiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "load stock profiles", err)
@@ -83,6 +97,8 @@ func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *r
 	}
 	return &redirectExecHarness{
 		fixture:       f,
+		ledger:        ledger,
+		mutations:     mutations,
 		rtWithPython:  newRedirectRuntime(t, f, catalog, svc),
 		rtNoPython:    newRedirectRuntime(t, f, catalog, nil),
 		stockProfiles: stockProfiles,
@@ -109,6 +125,7 @@ func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writabl
 	t.Cleanup(func() { contractcheck.FailErr(t, "close workspace dir", wsDir.Close()) })
 
 	var roots []workspace.Root
+	refs := []projectroot.RootRef{{ID: "r1", Label: "root", Path: h.fixture.Dir, IsPrimary: true}}
 	for i := range visibleCount {
 		id := fmt.Sprintf("visible-%d", i)
 		label := id
@@ -119,8 +136,8 @@ func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writabl
 		roots = append(roots, workspace.Root{
 			ID: id, Label: label, Variable: label, Authority: "one", Visible: true, ReadOnly: ro,
 		})
+		refs = append(refs, projectroot.RootRef{ID: id, Label: label, Path: h.fixture.Dir})
 	}
-	refs := []projectroot.RootRef{{ID: "r1", Label: "root", Path: h.fixture.Dir, IsPrimary: true}}
 	scope := workspace.Scope{Project: testdbseed.DefaultProjectID, Session: h.fixture.Session, Actor: "agent"}
 	frame, err := wsDir.Capture(t.Context(), fixtureRegistry{workspace.Inventory{Scope: scope, Roots: roots}}, scope)
 	contractcheck.FailErr(t, "capture workspace frame", err)
@@ -199,10 +216,15 @@ func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecu
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{
 			Roots: refs, ActiveRootID: refs[0].ID, SourceWorkspaceKind: api.SourceWorkspaceKindProject,
-			AskMode:  spec.Mode == api.SessionModeAsk,
-			ReadOnly: readOnlyTurn,
+			AskMode:         spec.Mode == api.SessionModeAsk,
+			ReadOnly:        readOnlyTurn,
+			SourceLedger:    h.ledger,
+			SourceMutations: h.mutations,
+			Commands:        h.ledger.Commands,
+			Observations:    h.ledger.Inventory,
 		},
 	}
+	tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
 	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = profile, testdbseed.DefaultProjectID, sessionID, callID
 	if exec.Role == "worker" {
 		tc.Identity.ParentSessionID = "coord-parent-" + h.fixture.Session
