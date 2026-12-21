@@ -81,7 +81,7 @@ func (d *ProgramDispatcher) checkRecordsCommandScope(ctx context.Context, spec t
 	if d.run == nil || d.run.executor == nil || d.run.executor.Metadata == nil {
 		return nil
 	}
-	reach, ok := d.run.executor.Metadata.RecordsReach(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID(), nil, nil, recordrelations.Topology{})
+	reach, ok := d.run.executor.Metadata.ProfileRecordsReach(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID(), recordrelations.Topology{})
 	if !ok || reach.CommandScope != recordrelations.CommandScopeRecords {
 		return nil
 	}

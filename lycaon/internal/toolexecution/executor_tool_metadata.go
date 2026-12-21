@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -242,23 +241,21 @@ func (e *Metadata) SetPolicy(policy platform.PolicyEngine) {
 	}
 }
 
-// RecordsReach computes the effective records reach from the executor's policy engine.
-func (e *Metadata) RecordsReach(
+// ProfileRecordsReach computes the effective records reach from the executor's policy engine.
+func (e *Metadata) ProfileRecordsReach(
 	ctx context.Context,
 	sessionID string,
 	profileID string,
-	approvalRules []settings.ApprovalRule,
-	explicitAllow map[recordrelations.Kind]bool,
 	topology recordrelations.Topology,
 ) (recordrelations.Reach, bool) {
 	if e == nil || e.policy == nil {
 		return recordrelations.Reach{}, false
 	}
 	source, ok := e.policy.(interface {
-		RecordsReach(context.Context, string, string, []settings.ApprovalRule, map[recordrelations.Kind]bool, recordrelations.Topology) (recordrelations.Reach, bool)
+		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
 	})
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
-	return source.RecordsReach(ctx, sessionID, profileID, approvalRules, explicitAllow, topology)
+	return source.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }

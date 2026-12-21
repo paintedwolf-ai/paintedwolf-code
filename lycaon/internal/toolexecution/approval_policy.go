@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -53,19 +52,17 @@ func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID str
 	return p.profile.CommandEffects(ctx, profileID)
 }
 
-// RecordsReach delegates to the underlying profile policy engine.
-func (p *ApprovalPolicyEngine) RecordsReach(
+// ProfileRecordsReach delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) ProfileRecordsReach(
 	ctx context.Context,
 	sessionID string,
 	profileID string,
-	approvalRules []settings.ApprovalRule,
-	explicitAllow map[recordrelations.Kind]bool,
 	topology recordrelations.Topology,
 ) (recordrelations.Reach, bool) {
 	if p == nil || p.profile == nil {
 		return recordrelations.Reach{}, false
 	}
-	return p.profile.RecordsReach(ctx, sessionID, profileID, approvalRules, explicitAllow, topology)
+	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }
 
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).

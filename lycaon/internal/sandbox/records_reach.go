@@ -8,6 +8,16 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// ProfileRecordsReach computes the pinned effective record reach for
+// session/profile without caller-supplied approval rule overrides.
+func (b *Boundary) ProfileRecordsReach(
+	ctx context.Context,
+	session, profile string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	return b.RecordsReach(ctx, session, profile, nil, nil, topology)
+}
+
 // RecordsReach computes the pinned effective record reach for session/profile
 // from the intersection of the live and frozen profile (so neither can widen
 // access lost by the other), further tightened by denied/asked record-kind rules.
