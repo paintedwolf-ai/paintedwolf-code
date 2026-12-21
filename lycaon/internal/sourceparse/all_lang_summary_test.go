@@ -376,7 +376,7 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 			fullCalls := callRowMultiset(t, fullSnap)
 
 			leftOutDoc := maps.Clone(fx.files)
-			leftOutDoc[fx.declFile] = fx.files[fx.declFile] + "\n" + oversizedTail
+			leftOutDoc[fx.declaringFile] = fx.files[fx.declaringFile] + "\n" + oversizedTail
 			leftOutSum := padWorkspaceTo(leftOutDoc, len(leftOutDoc)+32)
 
 			docSnap := loadCallsSnapshot(t, leftOutDoc, nil)
@@ -384,7 +384,7 @@ func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
 			sumCalls := callRowMultiset(t, sumSnap)
 			for row, count := range sumCalls {
 				if fullCalls[row] < count {
-					t.Fatalf("A2 violated on summaries: leaving out %s added call row %+v", fx.declFile, row)
+					t.Fatalf("A2 violated on summaries: leaving out %s added call row %+v", fx.declaringFile, row)
 				}
 			}
 			if !maps.Equal(callRowMultiset(t, docSnap), sumCalls) {
