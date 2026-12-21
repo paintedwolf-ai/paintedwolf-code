@@ -143,7 +143,7 @@ func workerContinuationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			case 2:
 				facts.OpeningInstructions = []string{"Keep the public signature.", "Cover empty input."}
 			}
-			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, "wsess-cont", facts)
+			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, wr.auth.Reader, "wsess-cont", facts)
 			if err != nil {
 				return guidanceRender{}, err
 			}

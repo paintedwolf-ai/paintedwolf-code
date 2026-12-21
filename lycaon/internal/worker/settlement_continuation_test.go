@@ -121,7 +121,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	// Enqueue a dependent job waiting on job-1 (I3: must not release on partial).
 	depTask := api.WorkerTask{
 		ID: "job-dep", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
-		AgentType: "repo-researcher", Prompt: "verify", Brief: "verify",
+		AgentType: "repo-researcher", Prompt: "verify", Brief: "verify", ExecutionTarget: api.ExecutionTargetLocal,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AfterWorkers: []string{"job-1"},
 	}
 	testutil.FailErr(t, "insert dependent", f.q.store.InsertTask(t.Context(), depTask))
@@ -170,7 +170,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	if !ok || nextTask == nil {
 		t.Fatalf("next task %s missing", wantNextID)
 	}
-	if nextTask.Status != api.WorkerStatusPending || nextTask.SpawnReason != api.SpawnReasonContinuation {
+	if nextTask.Status != api.WorkerStatusPending || nextTask.SpawnReason != api.SpawnReasonCloseout {
 		t.Fatalf("next task status=%s spawn=%s", nextTask.Status, nextTask.SpawnReason)
 	}
 	if nextTask.Scope == nil || nextTask.Scope.Mode != api.TaskScopeModeWrite || nextTask.Scope.BaseOverlayID != "base-ov-1" || len(nextTask.Scope.Paths) != 1 || nextTask.Scope.Paths[0] != "pkg/a.go" {
@@ -413,7 +413,7 @@ func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 		exec := newTestWorkerExecutor(t, runner)
 		_, err := exec.Execute(t.Context(), api.WorkerTask{
 			ID: "job-2", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-			SpawnReason: api.SpawnReasonContinuation, Prompt: "", Brief: "Ship the parser",
+			SpawnReason: api.SpawnReasonCloseout, Prompt: "", Brief: "Ship the parser",
 			AgentType: "implementer",
 		}, WorkerRunContext{ProjectDir: "/p"})
 		testutil.FailErr(t, "execute continuation", err)
@@ -433,7 +433,7 @@ func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 		exec := newTestWorkerExecutor(t, runner)
 		_, err := exec.Execute(t.Context(), api.WorkerTask{
 			ID: "job-2", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-			SpawnReason: api.SpawnReasonContinuation, Prompt: "entry", Brief: "Ship the parser",
+			SpawnReason: api.SpawnReasonCloseout, Prompt: "entry", Brief: "Ship the parser",
 			AgentType: "implementer", Attempt: 2,
 		}, WorkerRunContext{ProjectDir: "/p"})
 		testutil.FailErr(t, "execute continuation retry", err)
