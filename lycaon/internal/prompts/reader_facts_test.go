@@ -495,7 +495,7 @@ func TestReaderFactToolDependenciesCaptureActualContributors(t *testing.T) {
 	}
 
 	t.Run("survey_repo with unreachable repo-map attributes only survey_repo", func(t *testing.T) {
-		reader := makeReader(t, []string{"command", "survey_repo"}, []string{"repo-map"})
+		reader := makeReader(t, []string{"command", "survey_repo"}, []string{"survey_repo"})
 		if reader.CanReachProgram("repo-map") {
 			t.Fatal("expected repo-map to be unreachable when denied")
 		}
@@ -540,17 +540,17 @@ func TestReaderFactToolDependenciesCaptureActualContributors(t *testing.T) {
 	})
 
 	t.Run("page controls attribute actual page family members not page_ prefix", func(t *testing.T) {
-		withFamily := makeReader(t, []string{"page_open", "page_custom_nonfamily"}, nil)
+		withFamily := makeReader(t, []string{"page_act", "page_open"}, nil)
 		if got, _ := withFamily.Facts()["profile_has_page_controls"].(bool); !got {
-			t.Fatal("profile_has_page_controls = false, want true when page_open is offered")
+			t.Fatal("profile_has_page_controls = false, want true when page_act is offered")
 		}
 		got := withFamily.FactToolDependencies()["profile_has_page_controls"]
-		want := []string{"page_open"}
+		want := []string{"page_act"}
 		if !slices.Equal(got, want) {
 			t.Fatalf("profile_has_page_controls contributors = %v, want %v", got, want)
 		}
 
-		prefixOnly := makeReader(t, []string{"page_custom_nonfamily"}, nil)
+		prefixOnly := makeReader(t, []string{"page_open"}, nil)
 		if got, _ := prefixOnly.Facts()["profile_has_page_controls"].(bool); got {
 			t.Fatal("profile_has_page_controls = true, want false when only non-family page_* tool is offered")
 		}
