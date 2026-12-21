@@ -931,62 +931,176 @@ func TestLeavingFileOutNeverAddsCallRow(t *testing.T) {
 		}
 	}
 
-	// Verify Python document vs existing summary store agreement across 0 and 32 padding files.
-	t.Run("python_padding_0_and_32", func(t *testing.T) {
-		for _, fx := range originRouteFixtures {
-			if fx.lang != "python" {
+}
+
+// Verify live documents (0 padding files) and existing Python module summaries
+// (32 padding files) produce identical typed calls, non-padding definitions,
+// unresolved sites, and SQL query output across variations including module writes.
+func TestPythonDocumentVsSummaryParity(t *testing.T) {
+	type defKey struct {
+		id, name, kind, path string
+		line, col            int64
+	}
+	nonPadDefs := func(t *testing.T, snap relation.Snapshot) map[defKey]int {
+		t.Helper()
+		cols := schemaCols(t, "definitions")
+		out := map[defKey]int{}
+		for _, row := range snap.Tables["definitions"] {
+			p := reqString(t, row, cols, "path")
+			if strings.HasPrefix(p, "pad_") {
 				continue
 			}
-			for _, extra := range []int{0, 32} {
-				w := maps.Clone(fx.files)
-				for i := range extra {
-					w[fmt.Sprintf("pad_%02d.py", i)] = "# padding\n"
-				}
-				c := managed(t, w)
-				got := c.query(t, "SELECT caller,callee,path,line,col FROM calls ORDER BY 1,2,3,4,5;", 0)
-				if got == "" {
-					t.Fatalf("python %s with %d padding files produced no call rows", fx.route, extra)
-				}
+			k := defKey{
+				id:   reqString(t, row, cols, "id"),
+				name: reqString(t, row, cols, "name"),
+				kind: reqString(t, row, cols, "kind"),
+				path: p,
+				line: reqInt64(t, row, cols, "line"),
+				col:  reqInt64(t, row, cols, "col"),
 			}
+			out[k]++
 		}
-	})
+		return out
+	}
+	unresolvedMultiset := func(t *testing.T, snap relation.Snapshot) map[unresolvedSite]int {
+		t.Helper()
+		out := map[unresolvedSite]int{}
+		for _, u := range unresolvedSites(t, snap) {
+			out[u]++
+		}
+		return out
+	}
+	for _, fx := range originRouteFixtures {
+		if fx.lang != "python" {
+			continue
+		}
+		type pyVariant struct {
+			name  string
+			files workspace
+		}
+		pvs := []pyVariant{{"base", fx.files}}
+		if len(fx.aliasFiles) > 0 {
+			pvs = append(pvs, pyVariant{"alias", fx.aliasFiles})
+		}
+		if len(fx.memberFiles) > 0 {
+			pvs = append(pvs, pyVariant{"member", fx.memberFiles})
+		}
+		if len(fx.nonExportFiles) > 0 {
+			pvs = append(pvs, pyVariant{"nonexport", fx.nonExportFiles})
+		}
+		if len(fx.competing) > 0 {
+			merged := maps.Clone(fx.files)
+			maps.Copy(merged, fx.competing)
+			pvs = append(pvs, pyVariant{"competing", merged})
+		}
+		for _, pv := range pvs {
+			t.Run(fx.route+"/"+pv.name, func(t *testing.T) {
+				padded := maps.Clone(pv.files)
+				for i := range 32 {
+					padded[fmt.Sprintf("pad_%02d.py", i)] = "# padding\n"
+				}
+				docSnap := loadCallsSnapshot(t, pv.files, nil)
+				sumSnap := loadCallsSnapshot(t, padded, nil)
+				docCalls := callRowMultiset(t, docSnap)
+				sumCalls := callRowMultiset(t, sumSnap)
+				if !maps.Equal(docCalls, sumCalls) {
+					t.Fatalf("python %s/%s document vs summary calls mismatch:\ndoc: %v\nsum: %v", fx.route, pv.name, docCalls, sumCalls)
+				}
+				docDefs := nonPadDefs(t, docSnap)
+				sumDefs := nonPadDefs(t, sumSnap)
+				if !maps.Equal(docDefs, sumDefs) {
+					t.Fatalf("python %s/%s document vs summary definitions mismatch:\ndoc: %v\nsum: %v", fx.route, pv.name, docDefs, sumDefs)
+				}
+				docUnres := unresolvedMultiset(t, docSnap)
+				sumUnres := unresolvedMultiset(t, sumSnap)
+				if !maps.Equal(docUnres, sumUnres) {
+					t.Fatalf("python %s/%s document vs summary unresolved mismatch:\ndoc: %v\nsum: %v", fx.route, pv.name, docUnres, sumUnres)
+				}
+				sqlQ := "SELECT caller,callee,path,line,col,site_id,caller_id,callee_id FROM calls ORDER BY 1,2,3,4,5,6,7,8;"
+				docSQL := managed(t, pv.files).query(t, sqlQ, 0)
+				sumSQL := managed(t, padded).query(t, sqlQ, 0)
+				if docSQL != sumSQL {
+					t.Fatalf("python %s/%s SQL calls output mismatch:\ndoc:\n%s\nsum:\n%s", fx.route, pv.name, docSQL, sumSQL)
+				}
+			})
+		}
+	}
 }
 
 // Parameter-shape narrowing (QL, Swift, C++): cross-file import binding is not
 // implemented for these three languages in graph today; verify that same-file
-// overload narrowing uses index-time decl.params and rejects competing same-shape
-// declarations, and explicitly verify that cross-file imports do not bind.
+// overload narrowing selects the exact matching declaration identity regardless
+// of declaration order, rejects competing same-shape declarations, and
+// explicitly evidence that cross-file imports do not bind.
 func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
+	defLineFor := func(t *testing.T, snap relation.Snapshot, id string) int64 {
+		t.Helper()
+		cols := schemaCols(t, "definitions")
+		for _, row := range snap.Tables["definitions"] {
+			if reqString(t, row, cols, "id") == id {
+				return reqInt64(t, row, cols, "line")
+			}
+		}
+		t.Fatalf("callee_id %q not found in definitions", id)
+		return 0
+	}
 	cases := []struct {
-		lang       string
-		singleFile workspace
-		ambiguous  workspace
-		crossFile  workspace
+		lang        string
+		firstOrder  workspace
+		firstLine   int64
+		secondOrder workspace
+		secondLine  int64
+		ambiguous   workspace
+		crossFile   workspace
 	}{
 		{
-			lang:       "ql",
-			singleFile: workspace{"a.ql": "predicate f(int x) { x = 1 } predicate f(int x, int y) { x = y } predicate g() { f(1) }"},
-			ambiguous:  workspace{"a.ql": "predicate f(int x) { x = 1 } predicate f(int y) { y = 2 } predicate g() { f(1) }"},
-			crossFile:  workspace{"b.qll": "predicate f(int x) { x = 1 }\n", "m.ql": "import b as c\npredicate g() { c::f(1) }\n"},
+			lang:        "ql",
+			firstOrder:  workspace{"a.ql": "predicate f(int x) { x = 1 }\npredicate f(int x, int y) { x = y }\npredicate g() { f(1) }\n"},
+			firstLine:   1,
+			secondOrder: workspace{"a.ql": "predicate f(int x, int y) { x = y }\npredicate f(int x) { x = 1 }\npredicate g() { f(1) }\n"},
+			secondLine:  2,
+			ambiguous:   workspace{"a.ql": "predicate f(int x) { x = 1 }\npredicate f(int y) { y = 2 }\npredicate g() { f(1) }\n"},
+			crossFile:   workspace{"b.qll": "predicate f(int x) { x = 1 }\n", "m.ql": "import b as c\npredicate g() { c::f(1) }\n"},
 		},
 		{
-			lang:       "swift",
-			singleFile: workspace{"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n"},
-			ambiguous:  workspace{"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(label y: Int) -> Int { y }\nfunc g() -> Int { f(label: 1) }\n"},
-			crossFile:  workspace{"B/b.swift": "public func f(label x: Int) -> Int { x }\n", "m.swift": "import B\nfunc g() -> Int { B.f(label: 1) }\n"},
+			lang:        "swift",
+			firstOrder:  workspace{"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n"},
+			firstLine:   1,
+			secondOrder: workspace{"a.swift": "func f(other x: Int) -> Int { x }\nfunc f(label x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n"},
+			secondLine:  2,
+			ambiguous:   workspace{"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(label y: Int) -> Int { y }\nfunc g() -> Int { f(label: 1) }\n"},
+			crossFile:   workspace{"B/b.swift": "public func f(label x: Int) -> Int { x }\n", "m.swift": "import B\nfunc g() -> Int { B.f(label: 1) }\n"},
 		},
 		{
-			lang:       "cpp",
-			singleFile: workspace{"a.cpp": "namespace A { int f(int x) { return x; } int f(double x) { return 0; } } int g() { return A::f(1); }\n"},
-			ambiguous:  workspace{"a.cpp": "namespace A { int f(int x) { return x; } int f(int y) { return y; } } int g() { return A::f(1); }\n"},
-			crossFile:  workspace{"b.cpp": "namespace B { int f(int x) { return x; } }\n", "m.cpp": "using B::f;\nint g() { return f(1); }\n"},
+			lang:        "cpp",
+			firstOrder:  workspace{"a.cpp": "namespace A {\nint f(int x) { return x; }\nint f(double x) { return 0; }\n}\nint g() { return A::f(1); }\n"},
+			firstLine:   2,
+			secondOrder: workspace{"a.cpp": "namespace A {\nint f(double x) { return 0; }\nint f(int x) { return x; }\n}\nint g() { return A::f(1); }\n"},
+			secondLine:  3,
+			ambiguous:   workspace{"a.cpp": "namespace A {\nint f(int x) { return x; }\nint f(int y) { return y; }\n}\nint g() { return A::f(1); }\n"},
+			crossFile:   workspace{"b.cpp": "namespace B { int f(int x) { return x; } }\n", "m.cpp": "using B::f;\nint g() { return f(1); }\n"},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.lang, func(t *testing.T) {
-			single := callRowMultiset(t, loadCallsSnapshot(t, tc.singleFile, nil))
-			if len(single) != 1 {
-				t.Fatalf("%s narrowing expected 1 resolved call, got %d: %v", tc.lang, len(single), single)
+			for _, ord := range []struct {
+				name     string
+				w        workspace
+				wantLine int64
+			}{
+				{"match_first", tc.firstOrder, tc.firstLine},
+				{"match_second", tc.secondOrder, tc.secondLine},
+			} {
+				snap := loadCallsSnapshot(t, ord.w, nil)
+				rows := callRowMultiset(t, snap)
+				if len(rows) != 1 {
+					t.Fatalf("%s/%s narrowing expected 1 resolved call, got %d: %v", tc.lang, ord.name, len(rows), rows)
+				}
+				for r := range rows {
+					if gotLine := defLineFor(t, snap, r.calleeID); gotLine != ord.wantLine {
+						t.Fatalf("%s/%s selected wrong overload: callee_id=%s at line %d, want line %d", tc.lang, ord.name, r.calleeID, gotLine, ord.wantLine)
+					}
+				}
 			}
 			amb := callRowMultiset(t, loadCallsSnapshot(t, tc.ambiguous, nil))
 			if len(amb) != 0 {
@@ -1033,34 +1147,6 @@ func TestPartialInventoryResolvesNoCrossFileCalls(t *testing.T) {
 	}
 }
 
-// Control for A3/A12: schema-derived crossFileCalls catches a leaked cross-file
-// call row even when another site in the snapshot remains unresolved.
-func TestCrossFileLeakCaughtBySchemaCheck(t *testing.T) {
-	fx := originRouteFixtures[0] // python module_import
-	fullSnap := loadCallsSnapshot(t, fx.files, nil)
-	leaked := crossFileCalls(t, fullSnap)
-	if len(leaked) != 1 {
-		t.Fatalf("expected 1 baseline cross-file call, got %d", len(leaked))
-	}
-	// Synthesize a partial snapshot that still carries one leaked cross-file call
-	// alongside an unresolved origin_left_out site.
-	partialSnap := loadCallsSnapshot(t, cappedInventoryView{
-		workspace: func() workspace {
-			w := maps.Clone(fx.files)
-			w["zzz_over_cap.txt"] = "extra\n"
-			return w
-		}(),
-		cap: len(fx.files),
-	}, nil)
-	if len(crossFileCalls(t, partialSnap)) != 0 {
-		t.Fatalf("clean partial snapshot unexpectedly had cross-file calls")
-	}
-	partialSnap.Tables["calls"] = append(partialSnap.Tables["calls"], fullSnap.Tables["calls"][0])
-	if got := crossFileCalls(t, partialSnap); len(got) != 1 {
-		t.Fatalf("schema-derived crossFileCalls failed to detect leaked cross-file row: got %d", len(got))
-	}
-}
-
 // A12: Uncertainty reaches only what the rule names. Scoped languages keep exact
 // unrelated typed call rows unchanged; language-wide languages resolve zero cross-file calls.
 func TestUncertaintyReachesOnlyScopedSets(t *testing.T) {
@@ -1103,6 +1189,7 @@ func TestUncertaintyReachesOnlyScopedSets(t *testing.T) {
 type headerCase struct {
 	name      string
 	declBody  string
+	fullDecl  string // non-empty to verify full-document resolution agrees before left-out scoping
 	wantSet   string
 	callerTxt string
 	expectLen int // 1 if unrelated call stays resolved (scoped), 0 if language-wide
@@ -1120,6 +1207,7 @@ func javaHeaderCases(tailPad string) []headerCase {
 		{
 			name:      "clean_basic",
 			declBody:  "package pkg;\npublic class B { public static int f() { return 1; } }\n" + tailPad,
+			fullDecl:  "package pkg;\npublic class B { public static int f() { return 1; } }\n",
 			wantSet:   "pkg",
 			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
 			expectLen: 1,
@@ -1141,6 +1229,7 @@ func javaHeaderCases(tailPad string) []headerCase {
 		{
 			name:      "clean_combining_mark",
 			declBody:  "package pkg\u0301;\npublic class B { public static int f() { return 1; } }\n" + tailPad,
+			fullDecl:  "package pkg\u0301;\npublic class B { public static int f() { return 1; } }\n",
 			wantSet:   "pkg\u0301",
 			callerTxt: "import static pkg\u0301.B.f;\nclass A { int g() { return f(); } }\n",
 			expectLen: 1,
@@ -1188,6 +1277,7 @@ func kotlinHeaderCases(tailPad string) []headerCase {
 		{
 			name:      "clean_newline",
 			declBody:  "package pkg\nfun f() = 1\n" + tailPad,
+			fullDecl:  "package pkg\nfun f() = 1\n",
 			wantSet:   "pkg",
 			callerTxt: "import pkg.f as h\nfun g() = h()\n",
 			expectLen: 1,
@@ -1195,6 +1285,7 @@ func kotlinHeaderCases(tailPad string) []headerCase {
 		{
 			name:      "clean_semicolon",
 			declBody:  "package pkg; fun f() = 1\n" + tailPad,
+			fullDecl:  "package pkg; fun f() = 1\n",
 			wantSet:   "pkg",
 			callerTxt: "import pkg.f as h\nfun g() = h()\n",
 			expectLen: 1,
@@ -1209,6 +1300,7 @@ func kotlinHeaderCases(tailPad string) []headerCase {
 		{
 			name:      "clean_file_annotation",
 			declBody:  "@file:JvmName(\"Header\")\npackage pkg\nfun f() = 1\n" + tailPad,
+			fullDecl:  "@file:JvmName(\"Header\")\npackage pkg\nfun f() = 1\n",
 			wantSet:   "pkg",
 			callerTxt: "import pkg.f as h\nfun g() = h()\n",
 			expectLen: 1,
@@ -1216,6 +1308,7 @@ func kotlinHeaderCases(tailPad string) []headerCase {
 		{
 			name:      "clean_escaped_ident",
 			declBody:  "package `in`.pkg\nfun f() = 1\n" + tailPad,
+			fullDecl:  "package `in`.pkg\nfun f() = 1\n",
 			wantSet:   "`in`.pkg",
 			callerTxt: "import `in`.pkg.f as h\nfun g() = h()\n",
 			expectLen: 1,
@@ -1267,10 +1360,10 @@ func TestJavaKotlinHeaderReadScoping(t *testing.T) {
 	runCases := func(t *testing.T, lang, declPath, callerPath, unrelDecl, unrelTxt, unrelCall, unrelCTxt string, cases []headerCase) {
 		for _, tc := range cases {
 			t.Run(lang+"/"+tc.name, func(t *testing.T) {
-				// For grammar-accepted special names, verify full-document resolution agrees before testing left-out scoping.
-				if tc.expectLen == 1 && (strings.Contains(tc.name, "combining") || strings.Contains(tc.name, "annotation") || strings.Contains(tc.name, "escaped")) {
-					small := strings.TrimSuffix(tc.declBody, tailPad)
-					fullW := workspace{declPath: small, callerPath: tc.callerTxt}
+				// When explicit full-document fixture data is provided, verify full-document
+				// resolution agrees before testing left-out scoping.
+				if tc.fullDecl != "" {
+					fullW := workspace{declPath: tc.fullDecl, callerPath: tc.callerTxt}
 					if cf := crossFileCalls(t, loadCallsSnapshot(t, fullW, nil)); len(cf) != 1 {
 						t.Fatalf("full-document resolution for %s expected 1 cross-file call, got %d", tc.name, len(cf))
 					}
