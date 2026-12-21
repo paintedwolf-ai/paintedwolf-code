@@ -6169,9 +6169,17 @@ CREATE TABLE watch_runs (
 ) STRICT;
 
 CREATE UNIQUE INDEX idx_watch_runs_active_watch ON watch_runs(watch_id)
-    WHERE reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner');
+    WHERE reserved_at IS NOT NULL OR status IN (
+        -- codegen:WatchRunStatus.in_session:start
+        'running', 'waiting_for_owner'
+        -- codegen:WatchRunStatus.in_session:end
+    );
 CREATE UNIQUE INDEX idx_watch_runs_active_session ON watch_runs(session_id)
-    WHERE session_id IS NOT NULL AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner'));
+    WHERE session_id IS NOT NULL AND (reserved_at IS NOT NULL OR status IN (
+        -- codegen:WatchRunStatus.in_session:start
+        'running', 'waiting_for_owner'
+        -- codegen:WatchRunStatus.in_session:end
+    ));
 CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, rtrim(scheduled_for,'Z') || '!' || rtrim(created_at,'Z') || '!' || run_id DESC);
 CREATE INDEX idx_watch_runs_project_ended ON watch_runs(project_id, rtrim(ended_at,'Z')) WHERE ended_at IS NOT NULL;
 CREATE INDEX idx_watch_runs_project_status ON watch_runs(project_id, status, scheduled_for);
@@ -6199,10 +6207,18 @@ CREATE INDEX idx_watch_run_charges_run_fk ON watch_run_charges(run_id);
 CREATE VIEW watch_billable_sessions AS
 SELECT s.id AS session_id, r.run_id
 FROM sessions s JOIN watch_runs r ON s.root_session_id = r.session_id
-WHERE r.status IN ('running','waiting_for_owner') AND (
+WHERE r.status IN (
+    -- codegen:WatchRunStatus.in_session:start
+    'running', 'waiting_for_owner'
+    -- codegen:WatchRunStatus.in_session:end
+) AND (
     s.id = r.session_id OR EXISTS (
         SELECT 1 FROM worker_jobs j JOIN watch_run_workers w ON j.id = w.job_id
-        WHERE j.child_session_id = s.id AND j.status IN ('running','waiting') AND w.run_id = r.run_id
+        WHERE j.child_session_id = s.id AND j.status IN (
+            -- codegen:WorkerStatus.started_unsettled:start
+            'running', 'waiting'
+            -- codegen:WorkerStatus.started_unsettled:end
+        ) AND w.run_id = r.run_id
     )
 );
 
@@ -6471,8 +6487,15 @@ CREATE TABLE invocation_program_objectives (
     turn_id TEXT NOT NULL,
     objective_id TEXT NOT NULL,
     tool_call_id TEXT NOT NULL,
-    tool_name TEXT NOT NULL CHECK (tool_name IN ('command','verify')),
-    run_disposition TEXT NOT NULL CHECK (run_disposition IN ('exact','related')),
+    tool_name TEXT NOT NULL CHECK (tool_name IN (
+        -- values:internal/invocation.ObjectiveToolName
+        'command', 'verify'
+    )),
+    run_disposition TEXT NOT NULL CHECK (run_disposition IN (
+        -- codegen:VerificationRunDisposition.bound:start
+        'exact', 'related'
+        -- codegen:VerificationRunDisposition.bound:end
+    )),
     artifact_kind TEXT NOT NULL,
     artifact_identity TEXT NOT NULL,
     artifact_version TEXT NOT NULL,
@@ -6500,10 +6523,26 @@ CREATE TABLE verification_settlements (
     objective_id TEXT NOT NULL DEFAULT '',
     tool_call_id TEXT NOT NULL DEFAULT '',
     child_receipt_id TEXT NOT NULL DEFAULT '',
-    run_disposition TEXT NOT NULL CHECK (run_disposition IN ('exact','related','configured_project_check','observation')),
-    execution_state TEXT NOT NULL CHECK (execution_state IN ('unstarted','running','executed','unknown')),
-    observed_verdict TEXT NOT NULL DEFAULT '' CHECK (observed_verdict IN ('','passed','failed','unverifiable','skipped')),
-    objective_decision TEXT NOT NULL DEFAULT '' CHECK (objective_decision IN ('','verified','failed','unverified','skipped')),
+    run_disposition TEXT NOT NULL CHECK (run_disposition IN (
+        -- codegen:VerificationRunDisposition:start
+        'exact', 'related', 'configured_project_check', 'observation'
+        -- codegen:VerificationRunDisposition:end
+    )),
+    execution_state TEXT NOT NULL CHECK (execution_state IN (
+        -- codegen:VerificationExecutionState:start
+        'unstarted', 'running', 'executed', 'unknown'
+        -- codegen:VerificationExecutionState:end
+    )),
+    observed_verdict TEXT NOT NULL DEFAULT '' CHECK (observed_verdict IN ('',
+        -- codegen:VerificationObservedVerdict:start
+        'passed', 'failed', 'unverifiable', 'skipped'
+        -- codegen:VerificationObservedVerdict:end
+    )),
+    objective_decision TEXT NOT NULL DEFAULT '' CHECK (objective_decision IN ('',
+        -- codegen:VerificationDecision:start
+        'verified', 'failed', 'unverified', 'skipped'
+        -- codegen:VerificationDecision:end
+    )),
     exit_code INTEGER,
     assertion_satisfied INTEGER CHECK (assertion_satisfied IS NULL OR assertion_satisfied IN (0,1)),
     source_revision TEXT NOT NULL DEFAULT '',
@@ -6535,7 +6574,10 @@ CREATE TABLE IF NOT EXISTS mid_turn_note_repairs (
     screened_draft_ref TEXT NOT NULL DEFAULT '',
     screened_draft_text TEXT NOT NULL DEFAULT '',
     evidence_boundary_json TEXT NOT NULL CHECK (json_valid(evidence_boundary_json)),
-    status TEXT NOT NULL CHECK (status IN ('pending', 'published', 'exhausted', 'retired')),
+    status TEXT NOT NULL CHECK (status IN (
+        -- values:internal/session/store.MidTurnNoteRepairStatus
+        'pending', 'published', 'exhausted', 'retired'
+    )),
     published_note_id TEXT NOT NULL DEFAULT '',
     published_content_sha256 TEXT NOT NULL DEFAULT '',
     accepted_body_sha256 TEXT NOT NULL DEFAULT '',

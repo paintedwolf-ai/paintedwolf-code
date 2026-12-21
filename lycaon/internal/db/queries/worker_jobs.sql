@@ -464,7 +464,11 @@ SELECT id FROM worker_jobs
 WHERE project_id = sqlc.arg(project_id)
   AND parent_session_id = sqlc.arg(parent_session_id)
   AND (
-    status IN ('complete', 'failed', 'canceled') OR
+    status IN (
+      -- codegen:WorkerStatus.terminal:start
+      'complete', 'failed', 'canceled'
+      -- codegen:WorkerStatus.terminal:end
+    ) OR
     (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
   )
   AND NOT EXISTS (

@@ -148,7 +148,7 @@ func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx,
 		return err
 	}
 	var pendingID string
-	err = tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id=? AND status IN ('pending','queued') AND reserved_at IS NULL AND run_key LIKE 'change:%' AND config_generation=? AND json_extract(condition_detail_json,'$.alternative')=? LIMIT 1`, sw.WatchID, sw.Revision, change.Alternative).Scan(&pendingID)
+	err = tx.QueryRowContext(ctx, pendingChangeRunSQL, sw.WatchID, sw.Revision, change.Alternative).Scan(&pendingID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

@@ -85,7 +85,7 @@ func (sample *sourceSample) advance(ctx context.Context, s *Store, updates map[s
 	if err != nil {
 		return false, err
 	}
-	if !acceptsObservation(current, updates) || (current.Lifecycle.State != StateLive && current.Lifecycle.State != StateEnabled) {
+	if !acceptsObservation(current, updates) || !current.Lifecycle.State.IsWatching() {
 		return false, nil
 	}
 	maps.Copy(current.Cursors, updates)

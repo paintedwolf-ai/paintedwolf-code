@@ -80,7 +80,7 @@ func authorizeSourceRead(ctx context.Context, s *Store, reg Registration) (bool,
 func filterProbeSubscribers(ctx context.Context, s *Store, group *probeGroup) error {
 	for key, sub := range group.subscribers {
 		reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=?`, sub.watchID))
-		if errors.Is(err, sql.ErrNoRows) || err == nil && reg.Lifecycle.State != StateLive && reg.Lifecycle.State != StateEnabled {
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !reg.Lifecycle.State.IsWatching() {
 			delete(group.subscribers, key)
 			if errors.Is(err, sql.ErrNoRows) || reg.Owner.Kind != OwnerPerson {
 				retireWatchRuntime(s, sub.watchID)

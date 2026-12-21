@@ -27,7 +27,7 @@ func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID stri
 		return nil
 	}
 	projectID = strings.TrimSpace(projectID)
-	rows, err := e.store.db.QueryContext(ctx, `SELECT run_id,scheduled_for,created_at FROM watch_runs WHERE project_id=? AND status IN ('pending','queued') AND reserved_at IS NULL`, projectID)
+	rows, err := e.store.db.QueryContext(ctx, dispatchableRunsSQL, projectID)
 	if err != nil {
 		return err
 	}
@@ -389,9 +389,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 	}
 
 	res, err := tx.ExecContext(ctx,
-		`UPDATE watch_runs
-		 SET status = ?,reserved_at=NULL, session_id = CASE WHEN ? != '' THEN ? ELSE session_id END, ended_at = ?
-		 WHERE run_id = ? AND status IN ('pending', 'queued', 'running', 'waiting_for_owner') AND (?='' OR session_id IS NULL OR session_id=?)`,
+		settleStandingRunSQL,
 		string(status), strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), nowStr, runID, sessionID, sessionID)
 	if err != nil {
 		return err
@@ -609,9 +607,7 @@ func scanWatchRun(row scanner) (WatchRun, error) {
 
 func activeRunForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (string, bool, error) {
 	var runID string
-	err := tx.QueryRowContext(ctx,
-		`SELECT run_id FROM watch_runs WHERE watch_id = ? AND status IN ('pending','queued', 'running', 'waiting_for_owner') ORDER BY created_at DESC,run_id LIMIT 1`,
-		watchID).Scan(&runID)
+	err := tx.QueryRowContext(ctx, activeRunForWatchSQL, watchID).Scan(&runID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -658,7 +654,7 @@ func cancelPendingAndQueuedRunsTx(ctx context.Context, tx *sql.Tx, watchID, nowS
 	}
 	_ = rows.Close()
 	if len(ids) > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', reserved_at=NULL,ended_at = ? WHERE watch_id = ? AND status IN ('pending', 'queued')`, nowStr, watchID); err != nil {
+		if _, err := tx.ExecContext(ctx, cancelNotStartedRunsSQL, nowStr, watchID); err != nil {
 			return nil, err
 		}
 	}
