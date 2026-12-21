@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -34,6 +35,30 @@ func (d *countingDiskDoor) ApplyFile(_ context.Context, req pythondocuments.Publ
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
+	var cur pythondocuments.DocumentRevision
+	if existing, err := os.ReadFile(full); err == nil {
+		cur = pythondocuments.DocumentRevision{
+			RootID:     req.Target.RootID,
+			Branch:     req.Target.Branch,
+			DiskSHA256: pythondocuments.SHA256Hex(existing),
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		cur = pythondocuments.DocumentRevision{
+			RootID: req.Target.RootID,
+			Branch: req.Target.Branch,
+			Absent: true,
+		}
+	} else {
+		return pythondocuments.PublishResult{}, err
+	}
+	if !req.BaseRevision.Matches(cur) {
+		c := &pythonruntime.RevisionConflict{
+			Target:           req.Target,
+			ExpectedRevision: req.BaseRevision.Identity(),
+			ActualRevision:   cur.Identity(),
+		}
+		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
