@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -83,7 +84,7 @@ func turnDenialCode(sess *api.Session, tc *tools.ToolContext, name string) polic
 	allowed := surfaceAllowsTool(turn.TurnToolPlan, turn.TurnSurfaceID, name)
 	if !allowed && turn.TurnToolPlan.Compiled() && !sess.IsWorkerChild() &&
 		guard.IsCoordinatorProfile(tc.Identity.Agent) && toolcontract.MutatesContent(name) &&
-		surface.ExecutionModeFamily(turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate {
+		surfacecatalog.ExecutionMode(turn.TurnSurfaceID) == surfacecatalog.ExecutionModeOrchestrate {
 		return policycode.CoordinatorOrchestrateWriteDenied
 	}
 	if turn.TurnOfferedToolNames != nil && !slices.Contains(turn.TurnOfferedToolNames, name) {
