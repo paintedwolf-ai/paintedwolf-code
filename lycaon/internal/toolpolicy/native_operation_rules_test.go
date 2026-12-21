@@ -163,3 +163,45 @@ rules:
 		t.Fatal("expected non-remediation write to fail on ErrFormatInvalid")
 	}
 }
+
+func TestEvaluateProjectOverlayPropagatesCallerContext(t *testing.T) {
+	t.Parallel()
+	type ctxKey struct{}
+
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
+	testutil.FailErr(t, "build conditions registry", err)
+	var observed any
+	testutil.FailErr(t, "register ctx-observing condition", reg.Register("ctx_value_present", func(eval conditions.EvalContext) bool {
+		if eval.Ctx == nil {
+			return false
+		}
+		observed = eval.Ctx.Value(ctxKey{})
+		return observed == "caller-token"
+	}))
+
+	projectDir := t.TempDir()
+	rulesDir := rules.ProjectRulesDir(projectDir)
+	testutil.FailErr(t, "create rules dir", os.MkdirAll(rulesDir, 0o755))
+	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(rulesDir, "rules.yaml"), []byte(`
+rules:
+  - when: ctx_value_present
+    code: PROJECT_CTX_PROPAGATED
+    message: context value observed
+`), 0o644))
+
+	ruleEngine, err := rules.NewPostureRuleEngine(stubPosturesSource{}, map[string]*rules.RulesConfig{"noop": {}}, reg)
+	testutil.FailErr(t, "build posture rule engine", err)
+	ruleEngine.Overlay = rules.NewProjectRulesOverlay(reg)
+	ruleEngine.ProjectSettingsApply = func(context.Context, string) bool { return true }
+
+	callerCtx := context.WithValue(t.Context(), ctxKey{}, "caller-token")
+	outcome, err := ruleEngine.EvaluateProjectOverlay(callerCtx, rules.EvalContext{
+		ProjectID:        "proj-ctx",
+		ProjectDir:       projectDir,
+		OverlayRootPaths: []string{projectDir},
+	})
+	testutil.FailErr(t, "EvaluateProjectOverlay", err)
+	if outcome == nil || outcome.Allowed || outcome.Code != "PROJECT_CTX_PROPAGATED" {
+		t.Fatalf("expected PROJECT_CTX_PROPAGATED refusal with propagated ctx, got outcome=%+v observed=%v", outcome, observed)
+	}
+}

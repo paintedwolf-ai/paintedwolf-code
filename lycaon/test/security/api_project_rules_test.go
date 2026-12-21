@@ -23,8 +23,11 @@ import (
 
 func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 	mock := newScriptedLLM().on("project_rule_write",
-		toolStep("", call("write-denied", "command", map[string]any{"command": "printf x > out.txt"})),
-		textStep("The project rule blocked the write."),
+		toolStep("",
+			call("write-denied", "command", map[string]any{"command": "printf x > out.txt"}),
+			call("mkdir-denied", "command", map[string]any{"command": "mkdir denied_dir"}),
+		),
+		textStep("The project rule blocked both mutations."),
 	)
 	recording := llmtest.NewRecordingClient(mock)
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
@@ -81,20 +84,32 @@ rules:
 	}
 	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
 	testutil.FailErr(t, "read denied tool result", err)
-	seenRejection := false
+	seenWriteRejection := false
+	seenMkdirRejection := false
 	for _, message := range messages {
-		if result := message.ToolResult; result != nil && result.ToolCallID == "write-denied" {
-			if result.Tool != "command" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, "PROJECT_DENY_WRITE") {
-				t.Fatalf("project-denied write result = %+v", result)
+		if result := message.ToolResult; result != nil {
+			switch result.ToolCallID {
+			case "write-denied":
+				if result.Tool != "command" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, "PROJECT_DENY_WRITE") {
+					t.Fatalf("project-denied redirect write result = %+v", result)
+				}
+				seenWriteRejection = true
+			case "mkdir-denied":
+				if result.Tool != "command" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, "PROJECT_DENY_WRITE") {
+					t.Fatalf("project-denied mkdir mutation result = %+v", result)
+				}
+				seenMkdirRejection = true
 			}
-			seenRejection = true
 		}
 	}
-	if !seenRejection {
-		t.Fatal("project-denied write has no structured rejection")
+	if !seenWriteRejection || !seenMkdirRejection {
+		t.Fatalf("project-denied mutations missing structured rejection: write=%v mkdir=%v", seenWriteRejection, seenMkdirRejection)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, "out.txt")); !os.IsNotExist(err) {
 		t.Fatalf("denied write reached filesystem: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(projectDir, "denied_dir")); !os.IsNotExist(err) {
+		t.Fatalf("denied mkdir reached filesystem: %v", err)
 	}
 }
 

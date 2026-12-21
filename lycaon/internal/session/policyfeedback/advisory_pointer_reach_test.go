@@ -153,3 +153,52 @@ func TestExtractAdvisoryListEditorConfigStructuredAndLegacyOpaque(t *testing.T) 
 		})
 	}
 }
+
+func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
+	hostile := []string{
+		"a; b, c | d.go",
+		" leading; space, tab\tname.py",
+		"日本語/x; y, z.ts",
+	}
+	places := make([]map[string]any, len(hostile))
+	for i, name := range hostile {
+		places[i] = map[string]any{"kind": "file", "path": name, "count": 2}
+	}
+	cases := []struct {
+		code string
+		data map[string]any
+	}{
+		{toolrejection.GrepStoppedFilesCode, map[string]any{
+			"grep_stopped_inputs": hostile, "grep_stopped_count": len(hostile), "grep_stopped_inputs_complete": true,
+		}},
+		{"OPTIONAL_PROTECTED_READ_WITHHELD", map[string]any{
+			"paths": hostile, "optional_read_paths_complete": true,
+		}},
+		{"SYNTAX_CHECK_OVERRIDDEN", map[string]any{
+			"paths": hostile, "paths_total": len(hostile), "paths_complete": true,
+		}},
+		{toolrejection.SourceAnalysisUnavailableCode, map[string]any{
+			"parse_paths": hostile, "parse_failure_count": len(hostile),
+		}},
+		{toolrejection.EditorConfigMismatchCode, map[string]any{
+			"editorconfig_entries": hostile, "editorconfig_entries_total": len(hostile), "editorconfig_entries_complete": true,
+			"editorconfig_lines": strings.Join(hostile, "; "),
+		}},
+		{toolrejection.SecretReferenceNotResolvedCode, map[string]any{
+			"secret_unresolved_places": places, "secret_unresolved_places_total": len(hostile), "secret_unresolved_places_omitted": 0,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			got, complete := extractAdvisoryList(tc.code, tc.data)
+			if !complete || len(got.items) != len(hostile) || got.total != len(hostile) {
+				t.Fatalf("items=%d total=%d complete=%v, want %d/%d/true", len(got.items), got.total, complete, len(hostile), len(hostile))
+			}
+			for i, want := range hostile {
+				if !strings.Contains(got.items[i], want) {
+					t.Fatalf("item %d mangled: got %q want containing %q", i, got.items[i], want)
+				}
+			}
+		})
+	}
+}

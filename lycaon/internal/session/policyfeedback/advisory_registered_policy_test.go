@@ -2,6 +2,9 @@ package policyfeedback_test
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -151,9 +154,63 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 				"editorconfig_lines":            strings.Join(items, "; "),
 			}
 		}, true},
+		{toolrejection.SourceAnalysisUnavailableCode, func(items []string, total int, _ bool) map[string]any {
+			return map[string]any{
+				"parse_paths":         items,
+				"parse_failure_count": total,
+			}
+		}, true},
+		{toolrejection.SecretReferenceNotResolvedCode, func(items []string, total int, complete bool) map[string]any {
+			places := make([]map[string]any, len(items))
+			for i, item := range items {
+				places[i] = map[string]any{"kind": "file", "path": item, "count": 2}
+			}
+			omitted := 0
+			if !complete {
+				omitted = max(total-len(items), 1)
+			}
+			return map[string]any{
+				"secret_unresolved_places":         places,
+				"secret_unresolved_places_total":   total,
+				"secret_unresolved_places_omitted": omitted,
+			}
+		}, true},
+	}
+
+	// Verify closure: every case handled by extractAdvisoryList in advisory_bound.go
+	// must be covered here, and every covered code must exist in the stock OAR catalog.
+	fset := token.NewFileSet()
+	boundAST, err := parser.ParseFile(fset, "advisory_bound.go", nil, 0)
+	testutil.FailErr(t, "parse advisory_bound.go", err)
+	switchCases := 0
+	ast.Inspect(boundAST, func(n ast.Node) bool {
+		fn, ok := n.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "extractAdvisoryList" {
+			return true
+		}
+		ast.Inspect(fn.Body, func(inner ast.Node) bool {
+			if cc, ok := inner.(*ast.CaseClause); ok && len(cc.List) > 0 {
+				switchCases += len(cc.List)
+			}
+			return true
+		})
+		return false
+	})
+	if switchCases != len(shapes) {
+		t.Fatalf("extractAdvisoryList has %d code cases, test shapes cover %d; add new list-bearing codes to this invariant", switchCases, len(shapes))
+	}
+	registeredCodes := map[string]bool{}
+	for _, r := range stockPostInvokeWarnRules(t) {
+		registeredCodes[r.ID] = true
 	}
 	for _, shape := range shapes {
-		for _, width := range []string{"x", "界"} {
+		if !registeredCodes[shape.code] {
+			t.Fatalf("advisory list code %q is not registered in the stock tool.post_invoke warn catalog", shape.code)
+		}
+	}
+
+	for _, shape := range shapes {
+		for _, width := range []string{"x", "界", "a; b, "} {
 			for _, nameRunes := range []int{4, 300} {
 				for _, count := range []int{1, 3, 40, guidance.MaxAdvisoryProducerListItems} {
 					for _, complete := range []bool{true, false} {

@@ -46,16 +46,22 @@ func retiredCoordinatorContext(t *testing.T, sessionID string, loadableCommand b
 // matching the receiving request's compiled reach for command, independently
 // of live native program dispositions.
 func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
-	for _, retiredTool := range []string{"summarize", "survey_repo"} {
-		if toolcontract.CommandFormTool(retiredTool) {
-			t.Fatalf("%s must not remain a live command-form tool", retiredTool)
+	allRetired := toolcontract.RetiredNames()
+	if len(allRetired) == 0 {
+		t.Fatal("expected non-empty compiled retired tool catalog")
+	}
+	var retiredTools []string
+	for _, name := range allRetired {
+		if toolcontract.CommandFormTool(name) {
+			t.Fatalf("%s must not remain a live command-form tool", name)
 		}
-		if _, ok := toolcontract.RetiredCommandForms(retiredTool); ok {
-			t.Fatalf("%s must not remain in live native program dispositions", retiredTool)
+		if _, ok := toolcontract.RetiredCommandForms(name); ok {
+			t.Fatalf("%s must not remain in live native program dispositions", name)
 		}
-		if !toolcontract.RetiredToCommand(retiredTool) {
-			t.Fatalf("%s must remain retired with command as public successor", retiredTool)
-		}
+		retiredTools = append(retiredTools, name)
+	}
+	if !slices.Contains(retiredTools, "summarize") || !slices.Contains(retiredTools, "survey_repo") {
+		t.Fatalf("compiled retired tools missing expected orientation retirements: %v", retiredTools)
 	}
 
 	reg := tools.NewDefaultRegistry()
@@ -134,7 +140,8 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		},
 	}
 
-	for _, retiredTool := range []string{"summarize", "survey_repo"} {
+	for _, retiredTool := range retiredTools {
+		retiredToCommand := toolcontract.RetiredToCommand(retiredTool)
 		for _, tc := range cases {
 			t.Run(retiredTool+"/"+tc.name, func(t *testing.T) {
 				sess, tctx := tc.build(t)
@@ -170,8 +177,9 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 				}
 				details := inv.facts.Feedback[0].Details
 				gotRetired, _ := details["tool_retired_to_command"].(bool)
-				if gotRetired != tc.wantRetiredCommand {
-					t.Fatalf("tool_retired_to_command = %v, want %v (details=%+v)", gotRetired, tc.wantRetiredCommand, details)
+				wantRetiredCmd := retiredToCommand && tc.wantRetiredCommand
+				if gotRetired != wantRetiredCmd {
+					t.Fatalf("tool_retired_to_command = %v, want %v (details=%+v)", gotRetired, wantRetiredCmd, details)
 				}
 				if details["tool_loadable"] != false {
 					t.Fatalf("retired tool must never be loadable: %+v", details)

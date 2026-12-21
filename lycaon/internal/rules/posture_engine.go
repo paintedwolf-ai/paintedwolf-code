@@ -128,6 +128,9 @@ func (e *PostureRuleEngine) EvaluateProjectOverlay(ctx context.Context, eval Eva
 	if len(eval.OverlayRootPaths) == 0 && strings.TrimSpace(eval.ProjectDir) == "" {
 		return &RuleOutcome{Allowed: true}, nil
 	}
+	if eval.Ctx == nil {
+		eval.Ctx = ctx
+	}
 	return e.Overlay.Evaluate(e.Registry, eval)
 }
 

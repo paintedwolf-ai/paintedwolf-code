@@ -84,4 +84,95 @@ var commandDoors = []invariants.Invariant{{
 			}
 		}
 	},
+}, {
+	// CT14: Portable Command dispatch never invokes native write/tool handlers directly
+	// around Executor.InvokeNative, and production promptloop wires EvaluateNativeRules
+	// into ToolContext.Effects so project rules govern reached native operations.
+	Name: "native-effects-through-invoke-native-and-rule-evaluator",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/toolexecution", "Executor.InvokeNative"),
+		invariants.Decl("internal/tools", "InvocationEffects"),
+	},
+	Check: func(r *invariants.Run) {
+		var invokeNativeCalls int
+		for _, pkg := range r.TypedPackages("internal/tools/native/command") {
+			for _, f := range pkg.Files {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+					sel, ok := n.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					ts := pkg.Info.Selections[sel]
+					if ts == nil {
+						return true
+					}
+					fn, ok := ts.Obj().(*types.Func)
+					if !ok {
+						return true
+					}
+					switch fn.FullName() {
+					case "(github.com/lycaon/lycaon/internal/tools/native/command.NativeExecutor).InvokeNative",
+						"(*github.com/lycaon/lycaon/internal/toolexecution.Executor).InvokeNative":
+						invokeNativeCalls++
+					case "(*github.com/lycaon/lycaon/internal/tools/native.WriteTool).Execute",
+						"(*github.com/lycaon/lycaon/internal/tools.Registry).Invoke":
+						r.Report("%s calls %s directly: native command effects must route through Executor.InvokeNative",
+							f.Site(sel.Pos()), fn.FullName())
+					}
+					return true
+				})
+			}
+		}
+		r.Expect("internal/tools/native/command routes native effects through InvokeNative", invokeNativeCalls > 0)
+
+		var wiredRuleEvaluators int
+		for _, pkg := range r.TypedPackages("internal/coordinator/promptloop") {
+			for _, f := range pkg.Files {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+					assign, ok := n.(*ast.AssignStmt)
+					if !ok {
+						return true
+					}
+					for i, lhs := range assign.Lhs {
+						sel, ok := lhs.(*ast.SelectorExpr)
+						if !ok || sel.Sel.Name != "EvaluateNativeRules" {
+							continue
+						}
+						if ts := pkg.Info.Selections[sel]; ts != nil && ts.Obj().Pkg() != nil && ts.Obj().Pkg().Path() == toolsPkg {
+							if i < len(assign.Rhs) {
+								if ident, ok := assign.Rhs[i].(*ast.Ident); ok && ident.Name == "nil" {
+									r.Report("%s assigns nil to ToolContext.Effects.EvaluateNativeRules", f.Site(assign.Pos()))
+									continue
+								}
+							}
+							wiredRuleEvaluators++
+						}
+					}
+					return true
+				})
+			}
+		}
+		r.Expect("internal/coordinator/promptloop wires ToolContext.Effects.EvaluateNativeRules", wiredRuleEvaluators > 0)
+
+		var invokedRuleEvaluators int
+		for _, pkg := range r.TypedPackages("internal/toolexecution") {
+			for _, f := range pkg.Files {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					sel, ok := call.Fun.(*ast.SelectorExpr)
+					if !ok || sel.Sel.Name != "EvaluateNativeRules" {
+						return true
+					}
+					if ts := pkg.Info.Selections[sel]; ts != nil && ts.Obj().Pkg() != nil && ts.Obj().Pkg().Path() == toolsPkg {
+						invokedRuleEvaluators++
+					}
+					return true
+				})
+			}
+		}
+		r.Expect("internal/toolexecution invokes ToolContext.Effects.EvaluateNativeRules", invokedRuleEvaluators > 0)
+	},
 }}
