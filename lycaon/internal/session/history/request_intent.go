@@ -170,6 +170,6 @@ func preserveAuthorityNoticePrefix(existing, replacement api.Message) api.Messag
 		},
 	}
 	replacement.Content = authPart.Content + "\n\n" + replacement.Content
-	replacement.ModelProjected = existing.ModelProjected
+	replacement.Projection.ModelProjected = existing.Projection.ModelProjected
 	return replacement
 }

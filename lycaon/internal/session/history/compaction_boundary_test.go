@@ -813,7 +813,7 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 				TrustTier:      api.ContentTrustTierTrusted,
 				HostSignalID:   formatOmissionSignal(1, 99),
 				ContextPinned:  true,
-				ModelProjected: true,
+				Projection: api.MessageProjectionMeta{ModelProjected: true},
 				ContentParts: []api.MessageContentPart{{
 					Source:    api.ContentSourceAuthorityNotice,
 					Content:   "Authority header",

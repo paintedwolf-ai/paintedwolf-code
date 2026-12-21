@@ -89,7 +89,7 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 			DraftRecoveryTarget:   api.DraftRecoveryTarget(m),
 			SourceContext:         m.SourceContext,
 			HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
-			ModelProjected:        m.ModelProjected,
+			ModelProjected:        m.Projection.ModelProjected,
 			ModelReasoning:        m.ModelReasoning,
 		},
 		ContextMessageCompaction: ContextMessageCompaction{
@@ -153,7 +153,7 @@ func ContextMessageToAPI(m ContextMessage) api.Message {
 		SourceContext:         m.SourceContext,
 		HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
 		Diet:                  m.Diet,
-		ModelProjected:        m.ModelProjected,
+		Projection:            api.MessageProjectionMeta{ModelProjected: m.ModelProjected},
 		ModelReasoning:        m.ModelReasoning,
 	}
 	if m.Role == string(api.MessageRoleTool) {
