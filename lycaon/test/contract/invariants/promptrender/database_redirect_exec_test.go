@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -36,12 +37,12 @@ type redirectExecHarness struct {
 	calls   int
 }
 
-func newRedirectExecHarness(t *testing.T) *redirectExecHarness {
+func newRedirectExecHarness(t *testing.T, catalog *extpacks.EffectiveCatalog) *redirectExecHarness {
 	t.Helper()
 	svc := databaseGuest(t)
 	f := programtest.New(t, programtest.Options{})
 	contractcheck.FailErr(t, "seed source", os.WriteFile(filepath.Join(f.Dir, pythonFixturePath), []byte(pythonFixture), 0o600))
-	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{PortablePython: svc})
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{Catalog: catalog, PortablePython: svc})
 	contractcheck.FailErr(t, "new toolhost runtime", err)
 	contractcheck.FailErr(t, "bind program services", rt.Commands.SetProgramServices(toolhost.ProgramServices{
 		Recorder:       f.Recorder,
@@ -204,7 +205,7 @@ func TestDatabaseRedirectCallsExecute(t *testing.T) {
 		}
 	}
 
-	h := newRedirectExecHarness(t)
+	h := newRedirectExecHarness(t, stock.Catalog)
 	t.Logf("%d redirect cells (%d no-call) map to %d distinct executions", sum.DatabaseRedirectCells, sum.DatabaseRedirectNoCalls, len(execs))
 	for _, e := range execs {
 		if err := h.execute(t, e); err != nil {
@@ -256,7 +257,9 @@ func TestDatabaseRedirectCallsExecute(t *testing.T) {
 // A syntactically admitted redirect call targeting an unavailable database
 // must fail execution rather than silently passing.
 func TestDatabaseRedirectUnavailableTargetFailsExecution(t *testing.T) {
-	h := newRedirectExecHarness(t)
+	stock, err := LoadStock(t.Context())
+	contractcheck.FailErr(t, "LoadStock failed", err)
+	h := newRedirectExecHarness(t, stock.Catalog)
 	for _, tc := range []struct {
 		name string
 		exec DatabaseRedirectExecution
