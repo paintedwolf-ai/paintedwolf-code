@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
-	"strings"
 )
 
 // ValidateInventoryCoverage enforces exact set parity against the pinned

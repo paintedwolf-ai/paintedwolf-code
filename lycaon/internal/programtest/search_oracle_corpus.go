@@ -309,6 +309,8 @@ func NormalizeProgramOutcome(out command.ProgramOutcome) NormalizedProgramOutcom
 type CompatibilityFlagEntry struct {
 	Canonical    string   `json:"canonical"`
 	Spellings    []string `json:"spellings"`
+	Arity        int      `json:"arity,omitempty"`
+	TakesArg     bool     `json:"takes_arg,omitempty"`
 	Owner        string   `json:"owner"`
 	Modes        []string `json:"modes"`
 	UpstreamRef  string   `json:"upstream_ref"`
