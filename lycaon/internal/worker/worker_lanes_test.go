@@ -212,8 +212,8 @@ func TestI6ClearMarkForcesExactRebuildThenSkips(t *testing.T) {
 
 	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
 	testutil.FailErr(t, "preview after clear", err)
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("preview after clear applied %d entries, want exact manifest count %d", got, len(manifest.Entries))
+	if got := applied.Load(); got != 0 {
+		t.Fatalf("preview after clear applied %d entries to workspace, want 0", got)
 	}
 
 	applied.Store(0)
@@ -339,7 +339,7 @@ func TestI6WorkspaceRemovedOrRecreatedBehindHostForcesRebuild(t *testing.T) {
 	completed := f.completeWithChange(t, task, func() {
 		writeNChanges(t, task.WorkspaceRoot, "gone-dir", 4)
 	})
-	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
+	_, _, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
 	testutil.FailErr(t, "open checkpoint", err)
 	if !hasCP {
 		t.Fatal("expected checkpoint")
@@ -348,34 +348,31 @@ func TestI6WorkspaceRemovedOrRecreatedBehindHostForcesRebuild(t *testing.T) {
 	svc := newMergeServiceForFixture(t, f)
 	applied := countWorkerSyncApplies(t)
 
-	// Subcase 1: directory removed behind host's back.
+	// Subcase 1: directory removed behind host's back; preview reads the sealed
+	// checkpoint directly without recreating or writing into the workspace.
 	testutil.FailErr(t, "remove workspace", os.RemoveAll(completed.WorkspaceRoot))
 	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
 	testutil.FailErr(t, "preview after removal", err)
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("preview after removal applied %d entries, want %d", got, len(manifest.Entries))
-	}
-	applied.Store(0)
-	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
-	testutil.FailErr(t, "second preview after removal", err)
 	if got := applied.Load(); got != 0 {
-		t.Fatalf("second preview after removal applied %d entries, want 0", got)
+		t.Fatalf("preview after removal applied %d entries to workspace, want 0", got)
+	}
+	if _, statErr := os.Lstat(completed.WorkspaceRoot); !os.IsNotExist(statErr) {
+		t.Fatalf("preview recreated removed workspace: err=%v", statErr)
 	}
 
-	// Subcase 2: directory removed and recreated at the exact same path.
-	testutil.FailErr(t, "remove for recreate", os.RemoveAll(completed.WorkspaceRoot))
+	// Subcase 2: directory recreated empty at the exact same path; preview still
+	// reads the sealed checkpoint without writing into the workspace.
 	testutil.FailErr(t, "recreate at same path", os.MkdirAll(completed.WorkspaceRoot, 0o755))
 	applied.Store(0)
 	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
 	testutil.FailErr(t, "preview after recreate", err)
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("preview after recreate applied %d entries, want %d", got, len(manifest.Entries))
-	}
-	applied.Store(0)
-	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
-	testutil.FailErr(t, "second preview after recreate", err)
 	if got := applied.Load(); got != 0 {
-		t.Fatalf("second preview after recreate applied %d entries, want 0", got)
+		t.Fatalf("preview after recreate applied %d entries to workspace, want 0", got)
+	}
+	entries, readErr := os.ReadDir(completed.WorkspaceRoot)
+	testutil.FailErr(t, "readdir recreated workspace", readErr)
+	if len(entries) != 0 {
+		t.Fatalf("preview wrote %d entries into recreated workspace, want 0", len(entries))
 	}
 }
 

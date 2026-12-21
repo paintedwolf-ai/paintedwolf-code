@@ -402,24 +402,24 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask)
 }
 
 // holdBranch leases the overlay's branch tree for a merge read, rebuilding a
-// reclaimed tree. A tree that cannot be rebuilt rejects as not pending.
+// reclaimed tree for legacy baseline-backed overlays. Checkpoint-backed results
+// are read directly from the immutable checkpoint store without writing to or
+// rebuilding the worker's workspace.
 func (s *MergeService) holdBranch(ctx context.Context, jobID string) (*BranchLease, error) {
 	if s.Branches == nil {
 		return nil, fmt.Errorf("worker branch access unavailable")
 	}
 	task, exists := s.Queue.Get(jobID)
-	checkpointed := exists && task != nil && session.CheckpointStoreDirForTask(task) != ""
-	if checkpointed {
-		if err := session.SyncTaskCheckpointToWorkspace(task, s.taskRootRefs(ctx, task)); err != nil {
-			return nil, fmt.Errorf("rehydrate checkpoint branch: %w", err)
+	if exists && task != nil && session.CheckpointStoreDirForTask(task) != "" {
+		if _, _, hasCP, err := session.OpenTaskCheckpointStore(task, ""); err != nil {
+			return nil, fmt.Errorf("open sealed checkpoint: %w", err)
+		} else if hasCP {
+			return &BranchLease{}, nil
 		}
 	}
 	_, lease, _, err := s.Branches.EnsureWorkerBranch(ctx, jobID)
 	if err != nil {
 		if errors.Is(err, ErrWorkerBranchUnavailable) {
-			if checkpointed {
-				return LeaseExistingBranch(ctx, task, BranchLeaseOptions{Touch: true})
-			}
 			return nil, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
 				"job_id": jobID, "reason": "overlay workspace unavailable",
 			})
