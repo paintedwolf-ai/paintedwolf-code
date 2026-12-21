@@ -457,7 +457,7 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (
 	}
 	now := s.stamp()
 	if _, err := q.SetWorkerStopRequested(ctx, db.SetWorkerStopRequestedParams{
-		RequestedAt: nullString(now),
+		RequestedAt: now,
 		ID:          w.ID,
 	}); err != nil {
 		return "", err
