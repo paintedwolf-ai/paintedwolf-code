@@ -69,7 +69,7 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 		completion.Role != api.MessageRoleUser || completion.ToolResult != nil ||
 		completion.Visibility != api.MessageVisibilityInternal || completion.WorkerSummary == nil ||
 		completion.Content != envelope || completion.Authority != api.ContentAuthorityNone ||
-		!api.IsWorkerCompletionRecordMessage(completion) || api.IsPromptHistoryMessage(completion) {
+		!api.IsWorkerCompletionRecordMessage(completion) || !api.IsPromptHistoryMessage(completion) {
 		t.Fatalf("append-only completion row malformed: %+v", completion)
 	}
 }

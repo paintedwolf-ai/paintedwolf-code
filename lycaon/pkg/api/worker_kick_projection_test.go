@@ -525,6 +525,7 @@ func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testin
 		Kind:         MessageKindHostKick,
 		HostSignalID: "worker.task.finished",
 		Visibility:   MessageVisibilityInternal,
+		WorkerID:     "job-1",
 		Content:      "Account for r-1.\n\nWorker researcher-1 finished (complete), handle r-1.",
 		ContentParts: []MessageContentPart{
 			{
@@ -543,25 +544,50 @@ func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testin
 			},
 		},
 	}
+	// Second worker completed under an AllWorkersIdle wait lease with no separate kick notice:
+	// its append-only completion record MUST remain in provider history as its sole delivery.
+	batchCompletionRecord := Message{
+		ID:         "worker-completion-record-2",
+		Role:       MessageRoleUser,
+		Origin:     MessageOriginHost,
+		Authority:  ContentAuthorityNone,
+		TrustTier:  ContentTrustTierTrusted,
+		Visibility: MessageVisibilityInternal,
+		WorkerID:   "job-2",
+		Content:    `<task agent_type="researcher" state="complete"><summary>Inspected worker_b.go</summary></task>`,
+		WorkerSummary: &WorkerSummaryMeta{
+			WorkerID:       "job-2",
+			ChildSessionID: "child-2",
+			AgentType:      "researcher",
+			ResultHandle:   "r-2",
+			Status:         WorkerSummaryStatusComplete,
+			Envelope:       `<task agent_type="researcher" state="complete"><summary>Inspected worker_b.go</summary></task>`,
+		},
+	}
 
 	durable := []Message{
 		{ID: "u-1", Role: MessageRoleUser, Content: "Inspect worker_a.go"},
 		dispatchAsst,
 		dispatchTool,
 		completionRecord,
+		batchCompletionRecord,
 		workerKick,
 	}
 	hist := FilterProviderPromptHistory(durable)
-	if len(hist) != 4 {
-		t.Fatalf("len(hist) = %d, want 4 (completionRecord excluded, single workerKick retained): %+v", len(hist), hist)
+	if len(hist) != 5 {
+		t.Fatalf("len(hist) = %d, want 5 (job-1 completionRecord suppressed by kick-worker-1; job-2 batchCompletionRecord retained): %+v", len(hist), hist)
 	}
 	if hist[2].ID != "tool-dispatch" || hist[2].Content != dispatchTool.Content {
 		t.Fatalf("dispatch tool row mutated: %+v", hist[2])
 	}
 	workerDataCount := 0
+	sawBatchCompletion := false
 	for _, msg := range hist {
 		if msg.ID == completionRecord.ID {
-			t.Fatalf("Cards.Project completion record leaked into model history: %+v", msg)
+			t.Fatalf("kick-covered completion record leaked into model history: %+v", msg)
+		}
+		if msg.ID == batchCompletionRecord.ID {
+			sawBatchCompletion = true
 		}
 		for _, p := range msg.ContentParts {
 			if p.Source == ContentSourceWorkerResultData {
@@ -569,8 +595,11 @@ func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testin
 			}
 		}
 	}
-	if workerDataCount != 1 || hist[3].ID != "kick-worker-1" {
-		t.Fatalf("expected exactly 1 model-visible worker_result_data delivery on kick-worker-1, got count=%d hist[3]=%+v", workerDataCount, hist[3])
+	if !sawBatchCompletion {
+		t.Fatalf("batch-resumed completion record (job-2) dropped from model history: %+v", hist)
+	}
+	if workerDataCount != 1 || hist[4].ID != "kick-worker-1" {
+		t.Fatalf("expected exactly 1 model-visible worker_result_data kick delivery on kick-worker-1, got count=%d hist[4]=%+v", workerDataCount, hist[4])
 	}
 	tail := LiveHostSignalTailMessages(durable)
 	if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-worker-1" || tail[0].Content != "Account for r-1." {
