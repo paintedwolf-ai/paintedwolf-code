@@ -162,9 +162,11 @@ func reconcileSourceDispositions(sources []messageview.ContinuationSource, summa
 			if len(kept) == 0 {
 				sources[i].SummaryPages = nil
 				sources[i].SummaryComplete = false
+				sources[i].SummaryEvicted = true
 				sources[i].Disposition = "reference"
 			} else {
 				sources[i].SummaryPages = kept
+				sources[i].SummaryEvicted = false
 				if sources[i].SummaryComplete {
 					sources[i].Disposition = "summary_and_reference"
 				} else {
@@ -175,6 +177,7 @@ func reconcileSourceDispositions(sources []messageview.ContinuationSource, summa
 		}
 		if sources[i].Disposition != "reference" && !ordCoveredBySummary(sources[i].Ord, summary) {
 			sources[i].Disposition = "reference"
+			sources[i].SummaryEvicted = true
 			evicted[i] = true
 		}
 	}

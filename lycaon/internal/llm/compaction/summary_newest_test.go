@@ -451,9 +451,39 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	if gen2Record.Reason != messageview.ContinuationReasonSummarized {
 		t.Fatalf("gen2 Reason = %q, want %q", gen2Record.Reason, messageview.ContinuationReasonSummarized)
 	}
+	// Evicted oldest source carries explicit SummaryEvicted provenance through JSON persistence.
+	raw, err := json.Marshal(gen2Record)
+	testutil.FailErr(t, "marshal gen2Record", err)
+	var reloaded messageview.Continuation
+	testutil.FailErr(t, "unmarshal gen2Record", json.Unmarshal(raw, &reloaded))
+	var evictedM1 *messageview.ContinuationSource
+	for i := range reloaded.Sources {
+		if reloaded.Sources[i].MessageID == "m1" {
+			evictedM1 = &reloaded.Sources[i]
+		}
+	}
+	if evictedM1 == nil || !evictedM1.SummaryEvicted {
+		t.Fatalf("reloaded m1 provenance lost SummaryEvicted: %+v", reloaded.Sources)
+	}
+	if hasPendingReferenceSource(reloaded.Sources) {
+		t.Fatalf("evicted oldest source falsely reported as pending: %+v", reloaded.Sources)
+	}
+	reoffered, err := synthesisPrefix(t.Context(), SessionInfo{
+		PriorContinuation: &reloaded,
+		ReadSource: func(_ context.Context, id string) (api.Message, bool, error) {
+			return api.Message{ID: id, Role: api.MessageRoleAssistant, Content: "loaded " + id}, true, nil
+		},
+	}, nil)
+	testutil.FailErr(t, "synthesisPrefix on evicted source", err)
+	if len(reoffered) != 0 {
+		t.Fatalf("synthesisPrefix re-offered evicted source: %+v", reoffered)
+	}
 }
 
-func TestApplySynthesisResultKeepsReferencesOnlyForUnprocessedEarlierGap(t *testing.T) {
+func TestOldestUnavailableSourceRemainsPendingUnlikeEvictedPage(t *testing.T) {
+	// m1 (oldest) was never summarized or evicted (e.g., unavailable on an earlier pass),
+	// while m2 was summarized. Even when m1 is not offered in this pass, it must remain
+	// pending (Reason = references_only) rather than inferred as evicted.
 	prior := &messageview.Continuation{
 		Format:            messageview.ContinuationFormat,
 		ThroughOrd:        2,
@@ -469,23 +499,21 @@ func TestApplySynthesisResultKeepsReferencesOnlyForUnprocessedEarlierGap(t *test
 		},
 	}
 
-	// Pass where m1 was offered and remained unprocessed (not evicted) while m2 stays summarized.
-	stillGapped, err := applySynthesisResult(prior, compactionSummary{
+	// Pass where m1 is unavailable (never offered in sources) while m2 stays summarized.
+	notOffered, err := applySynthesisResult(prior, compactionSummary{
 		NextSummaryPageID: 2,
 		Facts:             prior.Summary.Facts,
-	}, []messageview.ContinuationSource{
-		{MessageID: "m1", Ord: 1, Disposition: messageview.ContinuationSourceReference},
-	}, nil)
-	testutil.FailErr(t, "applySynthesisResult with unprocessed gap", err)
-	if stillGapped.SummaryThroughOrd != 2 {
-		t.Fatalf("SummaryThroughOrd = %d, want 2", stillGapped.SummaryThroughOrd)
+	}, nil, nil)
+	testutil.FailErr(t, "applySynthesisResult with unavailable oldest source", err)
+	if notOffered.Reason != messageview.ContinuationReasonReferencesOnly {
+		t.Fatalf("Reason = %q, want %q when oldest source was never evicted", notOffered.Reason, messageview.ContinuationReasonReferencesOnly)
 	}
-	if stillGapped.Reason != messageview.ContinuationReasonReferencesOnly {
-		t.Fatalf("Reason = %q, want %q while unprocessed earlier gap remains", stillGapped.Reason, messageview.ContinuationReasonReferencesOnly)
+	if notOffered.Sources[0].SummaryEvicted {
+		t.Fatalf("unavailable oldest source falsely marked SummaryEvicted: %+v", notOffered.Sources[0])
 	}
 
-	// Pass that closes m1 transitions Reason to summarized while keeping SummaryThroughOrd at 2.
-	closed, err := applySynthesisResult(stillGapped, compactionSummary{
+	// Closing m1 transitions Reason to summarized while keeping SummaryThroughOrd at 2.
+	closed, err := applySynthesisResult(notOffered, compactionSummary{
 		NextSummaryPageID: 3,
 		Facts: []messageview.ContinuationSummaryItem{
 			{Text: "m1 fact", PageID: 2, StartOrd: 1, EndOrd: 1},
@@ -495,10 +523,7 @@ func TestApplySynthesisResultKeepsReferencesOnlyForUnprocessedEarlierGap(t *test
 		{MessageID: "m1", Ord: 1, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{2}, SummaryComplete: true},
 	}, nil)
 	testutil.FailErr(t, "applySynthesisResult closing gap", err)
-	if closed.SummaryThroughOrd != 2 {
-		t.Fatalf("closed SummaryThroughOrd = %d, want 2", closed.SummaryThroughOrd)
-	}
-	if closed.Reason != messageview.ContinuationReasonSummarized {
-		t.Fatalf("closed Reason = %q, want %q", closed.Reason, messageview.ContinuationReasonSummarized)
+	if closed.SummaryThroughOrd != 2 || closed.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("closed = (through=%d, reason=%q), want (2, %q)", closed.SummaryThroughOrd, closed.Reason, messageview.ContinuationReasonSummarized)
 	}
 }

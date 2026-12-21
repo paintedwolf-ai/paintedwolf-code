@@ -2,8 +2,12 @@ package history
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -30,7 +34,7 @@ type synthesisSource struct {
 	first, last     attemptSource
 	through, from   int64
 	rows            int
-	references      int
+	pendingDigest   string
 	provider, model string
 }
 
@@ -78,8 +82,8 @@ func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, s
 	source := synthesisSource{
 		rows: len(originals),
 		from: snapshot.Continuation.SummaryThroughOrd, through: snapshot.Continuation.ThroughOrd,
-		references: referenceSourceCount(snapshot.Continuation.Sources),
-		provider:   info.ProviderID, model: info.Model,
+		pendingDigest: pendingSourcesDigest(snapshot.Continuation.Sources),
+		provider:      info.ProviderID, model: info.Model,
 	}
 	if len(originals) > 0 {
 		source.first = attemptSource{ord: originals[0].Ord, id: originals[0].ID}
@@ -226,14 +230,27 @@ func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, vi
 	return nil
 }
 
-func referenceSourceCount(sources []messageview.ContinuationSource) int {
-	n := 0
+func isPendingReferenceSource(src messageview.ContinuationSource) bool {
+	return src.Disposition == messageview.ContinuationSourceReference && !src.SummaryEvicted
+}
+
+func pendingSourcesDigest(sources []messageview.ContinuationSource) string {
+	var keys []string
 	for _, src := range sources {
-		if src.Disposition == messageview.ContinuationSourceReference {
-			n++
+		if isPendingReferenceSource(src) {
+			keys = append(keys, fmt.Sprintf("%d:%s", src.Ord, src.MessageID))
 		}
 	}
-	return n
+	if len(keys) == 0 {
+		return ""
+	}
+	slices.Sort(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		_, _ = h.Write([]byte(k))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func continuationAdvanced(prior, enriched *messageview.Continuation) bool {
@@ -246,12 +263,14 @@ func continuationAdvanced(prior, enriched *messageview.Continuation) bool {
 	if enriched.SummaryThroughOrd < prior.SummaryThroughOrd {
 		return false
 	}
-	priorDisp := make(map[string]string, len(prior.Sources))
+	priorPending := make(map[string]bool)
 	for _, src := range prior.Sources {
-		priorDisp[src.MessageID] = src.Disposition
+		if isPendingReferenceSource(src) {
+			priorPending[src.MessageID] = true
+		}
 	}
 	for _, src := range enriched.Sources {
-		if priorDisp[src.MessageID] == messageview.ContinuationSourceReference && src.Disposition != messageview.ContinuationSourceReference {
+		if priorPending[src.MessageID] && !isPendingReferenceSource(src) {
 			return true
 		}
 	}

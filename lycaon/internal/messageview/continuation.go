@@ -85,6 +85,7 @@ type ContinuationSource struct {
 	Disposition     string                 `json:"disposition"`
 	SummaryPages    []uint64               `json:"summary_pages,omitempty"`
 	SummaryComplete bool                   `json:"summary_complete,omitempty"`
+	SummaryEvicted  bool                   `json:"summary_evicted,omitempty"`
 	Tokens          int                    `json:"tokens"`
 	Execution       *ContinuationExecution `json:"execution,omitempty"`
 }

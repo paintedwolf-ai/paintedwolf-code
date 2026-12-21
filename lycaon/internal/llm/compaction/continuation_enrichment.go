@@ -39,14 +39,15 @@ func applySynthesisResult(record *messageview.Continuation, summary compactionSu
 			enriched.Sources[i].Disposition = updated.Disposition
 			enriched.Sources[i].SummaryPages = append([]uint64(nil), updated.SummaryPages...)
 			enriched.Sources[i].SummaryComplete = updated.SummaryComplete
+			enriched.Sources[i].SummaryEvicted = updated.SummaryEvicted
 		}
 	}
-	evicted := reconcileSourceDispositions(enriched.Sources, summary)
+	reconcileSourceDispositions(enriched.Sources, summary)
 	enriched.SummaryThroughOrd = summarizedThrough(enriched.Sources)
 	enriched.NextSummaryPageID = summary.NextSummaryPageID
 	enriched.Summary = summaryRecord(summary)
 	enriched.Reason = messageview.ContinuationReasonSummarized
-	if err != nil || enriched.SummaryThroughOrd < enriched.ThroughOrd || hasUnclosedReferenceGap(enriched.Sources, evicted, byID) {
+	if err != nil || enriched.SummaryThroughOrd < enriched.ThroughOrd || hasPendingReferenceSource(enriched.Sources) {
 		enriched.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	return enriched, nil

@@ -260,3 +260,96 @@ func TestSynthesisAcceptsAndPersistsEarlierReferenceGapBeforeLaterSummarizedPage
 		t.Fatalf("earlier gap remained reference-only: %+v", view.Continuation.Sources)
 	}
 }
+
+func TestSynthesisEqualCountPendingReplacementAvoidsChurnAndLostWork(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	mem := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "append canonical observations", mem.Transcript.AppendMessages(t.Context(), sess.ID,
+		api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: strings.Repeat("First observation. ", 40)},
+		api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: strings.Repeat("Second observation. ", 40)},
+		api.Message{ID: "three", Role: api.MessageRoleAssistant, Content: strings.Repeat("Third observation. ", 40)}))
+	rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read canonical observations", err)
+
+	makeView := func(pendingIdx, summarizedIdx int) store.CompactionView {
+		sources := []messageview.ContinuationSource{
+			{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
+			{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
+			{MessageID: rows[2].ID, Ord: rows[2].Ord, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
+		}
+		sources[pendingIdx].Disposition = messageview.ContinuationSourceReference
+		sources[pendingIdx].SummaryPages = nil
+		sources[pendingIdx].SummaryComplete = false
+		record := &messageview.Continuation{
+			Format:            messageview.ContinuationFormat,
+			Window:            8192,
+			ThroughOrd:        rows[2].Ord,
+			SummaryThroughOrd: rows[2].Ord,
+			Reason:            messageview.ContinuationReasonReferencesOnly,
+			NextSummaryPageID: 2,
+			Sources:           sources,
+			Summary: messageview.ContinuationSummary{
+				Facts: []messageview.ContinuationSummaryItem{{Text: "Existing fact", PageID: 1, StartOrd: rows[summarizedIdx].Ord, EndOrd: rows[2].Ord}},
+			},
+		}
+		v := synthesisTestBaseline(rows[2], record, "published")
+		v.Continuation = record
+		return v
+	}
+
+	unit := &Service{sessionStore: mem.Sessions, transcriptStore: mem.Transcript, compactionStore: mem.Compaction, Gate: lifecycle.New(mem.Sessions), Runner: NewRunner()}
+	token, err := unit.Gate.Capture(t.Context(), sess.ID)
+	testutil.FailErr(t, "capture session admission", err)
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.SummaryInputTokens, cfg.SummaryMessageTokens = 900, 500
+	readSource := func(_ context.Context, messageID string) (api.Message, bool, error) {
+		for _, r := range rows {
+			if r.ID == messageID {
+				return r, true, nil
+			}
+		}
+		return api.Message{}, false, nil
+	}
+	info := compaction.SessionInfo{ID: sess.ID, ReadSource: readSource}
+
+	// Pass 1: pending={one} fails; retry on identical pending={one} must dedup (no churn).
+	viewOne := makeView(0, 1)
+	testutil.FailErr(t, "publish viewOne", mem.Compaction.PutCompactionView(t.Context(), sess.ID, viewOne))
+	failing := &synthesisTestModel{callback: func() (string, error) { return "", errors.New("fixture failure") }}
+	unit.continuationEnricher().run(t.Context(), token, compaction.NewSimpleCompactor(cfg, failing), info, nil, viewOne)
+	if failing.calls != 1 {
+		t.Fatalf("first pass calls = %d, want 1", failing.calls)
+	}
+	output.Reset()
+	failing.calls = 0
+	unit.continuationEnricher().run(t.Context(), token, compaction.NewSimpleCompactor(cfg, failing), info, nil, viewOne)
+	if logs := readSynthesisLog(t, output.String()); len(logs) != 1 || logs[0].Reason != "no_advance" || failing.calls != 0 {
+		t.Fatalf("duplicate pending={one} pass was not deduped: logs=%+v calls=%d", logs, failing.calls)
+	}
+
+	// Pass 2: equal-count replacement pending={two} (still 1 pending source, same SummaryThroughOrd)
+	// must NOT be deduped against pending={one} and must publish.
+	viewTwo := makeView(1, 0)
+	testutil.FailErr(t, "publish viewTwo", mem.Compaction.PutCompactionView(t.Context(), sess.ID, viewTwo))
+	output.Reset()
+	succeeding := &synthesisTestModel{callback: func() (string, error) {
+		return `{"facts":["Second observation"],"completed":[],"reacquire":[]}`, nil
+	}}
+	unit.continuationEnricher().run(t.Context(), token, compaction.NewSimpleCompactor(cfg, succeeding), info, nil, viewTwo)
+	if logs := readSynthesisLog(t, output.String()); len(logs) != 1 || logs[0].Outcome != "published" || succeeding.calls != 1 {
+		t.Fatalf("equal-count replacement pending={two} did not publish: logs=%+v calls=%d", logs, succeeding.calls)
+	}
+	persisted, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload persisted viewTwo", err)
+	if !ok || persisted.Continuation == nil || persisted.Continuation.Reason != messageview.ContinuationReasonSummarized ||
+		persisted.Continuation.Sources[1].Disposition == messageview.ContinuationSourceReference {
+		t.Fatalf("persisted viewTwo did not close pending={two}: %+v", persisted.Continuation)
+	}
+}
