@@ -220,12 +220,12 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			Effects: tools.InvocationEffects{Out: out},
 		}
 		bridge := newEditorDocumentsBridge(tc)
-		_, handled, err := bridge.PublishDraft(ctx, "r1", "", "empty.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("filled\n"))
+		_, handled, err := bridge.PublishDraft(ctx, "", "r1", "", "empty.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("filled\n"))
 		testutil.FailErr(t, "publish empty.txt", err)
 		if !handled {
 			t.Fatal("expected empty.txt to be handled by editor bridge")
 		}
-		_, handled, err = bridge.PublishDraft(ctx, "r1", "", "absent.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1", Absent: true}, []byte("created\n"))
+		_, handled, err = bridge.PublishDraft(ctx, "", "r1", "", "absent.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1", Absent: true}, []byte("created\n"))
 		testutil.FailErr(t, "publish absent.txt", err)
 		if !handled {
 			t.Fatal("expected absent.txt to be handled by editor bridge")

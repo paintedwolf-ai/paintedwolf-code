@@ -100,7 +100,7 @@ func (e *fakeEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string)
 
 func (e *fakeEditorBridge) PublishDraft(
 	_ context.Context,
-	rootID, branch, relPath string,
+	_, rootID, branch, relPath string,
 	baseRev pythondocuments.DocumentRevision,
 	data []byte,
 ) (pythondocuments.DocumentRevision, bool, error) {
