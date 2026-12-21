@@ -146,6 +146,17 @@ class GitHub:
     def writes(self, kind):
         return [(path, body) for method, path, body in self.calls if method != 'GET' and kind in path]
 
+    def dispatches(self):
+        return [(path.split('/')[-2], body) for path, body in self.writes('dispatches')]
+
+    def expected_checks(self, *numbers):
+        checks = []
+        for n in numbers:
+            sha = self.pulls[n]['head']['sha']
+            checks.append(('ci.yml', {'ref': f'feat/{n}', 'inputs': {'profile': 'fast', 'pull_request': str(n)}}))
+            checks.append(('dco.yml', {'ref': 'main', 'inputs': {'pull_request': str(n), 'pull_request_sha': sha}}))
+        return checks
+
     def run(self, event):
         sleeps = []
         with patch.object(d, 'api', side_effect=self.api), patch.object(d, 'open_pulls', return_value=self.nodes), \
@@ -243,12 +254,7 @@ class LandedTests(unittest.TestCase):
                                   'outcomes': {'2': 'updated_and_checked', '3': 'updated_and_checked'}})
         self.assertEqual(github.writes('pulls/2')[0], (f'repos/{REPO}/pulls/2', {'base': 'main'}))
         self.assertFalse(any(path == f'repos/{REPO}/pulls/3' for path, _ in github.writes('pulls/3')))
-        dispatches = [(path.split('/')[-2], body) for path, body in github.writes('dispatches')]
-        self.assertEqual(dispatches, [
-            ('ci.yml', {'ref': 'feat/3', 'inputs': {'profile': 'fast', 'pull_request': '3'}}),
-            ('dco.yml', {'ref': 'main', 'inputs': {'pull_request': '3', 'pull_request_sha': github.pulls[3]['head']['sha']}}),
-            ('ci.yml', {'ref': 'feat/2', 'inputs': {'profile': 'fast', 'pull_request': '2'}}),
-            ('dco.yml', {'ref': 'main', 'inputs': {'pull_request': '2', 'pull_request_sha': github.pulls[2]['head']['sha']}})])
+        self.assertEqual(github.dispatches(), github.expected_checks(3, 2))
         self.assertEqual(sleeps, [d.INTERVAL, d.INTERVAL])
 
     def test_a_retargeted_ready_branch_gets_checks_even_when_already_current(self):
@@ -256,8 +262,7 @@ class LandedTests(unittest.TestCase):
         github.behind.update({3: 0, 4: 0})
         record, _ = github.run(landed())
         self.assertEqual(record['outcomes'], {'2': 'updated', '3': 'current_and_checked', '4': 'current'})
-        self.assertEqual([body for _, body in github.writes('dispatches')], [
-            {'ref': 'feat/3', 'inputs': {'profile': 'fast', 'pull_request': '3'}}, {'ref': 'main', 'inputs': {'pull_request': '3', 'pull_request_sha': github.pulls[3]['head']['sha']}}])
+        self.assertEqual(github.dispatches(), github.expected_checks(3))
         self.assertEqual(github.writes('update-branch'), [(f'repos/{REPO}/pulls/2/update-branch', {'expected_head_sha': node(2)['headRefOid']})])
 
     def test_an_owner_push_during_the_update_is_kept_and_the_new_head_is_brought_current(self):
@@ -274,8 +279,7 @@ class LandedTests(unittest.TestCase):
         self.assertEqual(len(requests), 2)
         self.assertNotEqual(requests[1], requests[0])
         self.assertEqual(github.writes('pulls/4/update-branch'), [])
-        self.assertEqual(sorted(body['inputs'].get('pull_request', body['ref']) for _, body in github.writes('dispatches')),
-                         ['2', '3', '4', 'feat/2', 'feat/3', 'feat/4'])
+        self.assertCountEqual(github.dispatches(), github.expected_checks(2, 3, 4))
 
     def test_owner_push_after_accepted_update_is_not_mistaken_for_the_main_merge(self):
         github = GitHub(node(2))
