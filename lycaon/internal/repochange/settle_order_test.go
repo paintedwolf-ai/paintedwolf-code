@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math"
 	"os"
 	"path/filepath"
@@ -538,4 +541,49 @@ func TestSettleStatusDistinguishesHealthyUnorderedFromStreamInterruption(t *test
 			t.Fatalf("SettleStatus(prior fault) = %v, want SettleInterrupted", got)
 		}
 	})
+}
+
+// TestSettleStatusCountCoversAllDeclaredStatuses verifies that SettleStatusCount
+// remains the exclusive upper bound of every SettleStatus constant declared in
+// platform_watcher.go, so cross-package domain guards automatically cover any
+// newly added SettleStatus value.
+func TestSettleStatusCountCoversAllDeclaredStatuses(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "platform_watcher.go", nil, 0)
+	testutil.FailErr(t, "parse platform_watcher.go", err)
+	var declared []string
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		inSettleBlock := false
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			if ident, ok := vs.Type.(*ast.Ident); ok && ident.Name == "SettleStatus" {
+				inSettleBlock = true
+			} else if vs.Type != nil {
+				inSettleBlock = false
+			}
+			if !inSettleBlock {
+				continue
+			}
+			for _, name := range vs.Names {
+				declared = append(declared, name.Name)
+			}
+		}
+	}
+	if len(declared) < 2 {
+		t.Fatalf("failed to discover SettleStatus constants in platform_watcher.go: got %v", declared)
+	}
+	if last := declared[len(declared)-1]; last != "SettleStatusCount" {
+		t.Fatalf("SettleStatusCount must be the final constant in the SettleStatus iota block, got %v", declared)
+	}
+	if got, want := int(SettleStatusCount), len(declared)-1; got != want {
+		t.Fatalf("SettleStatusCount = %d, want %d for declared constants %v", got, want, declared)
+	}
 }

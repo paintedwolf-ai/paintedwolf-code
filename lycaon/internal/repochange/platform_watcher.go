@@ -45,6 +45,9 @@ const (
 	// SettleUnsettled means the barrier or expedited delivery wait timed out
 	// or was canceled before settling; authoritative callers must fail closed.
 	SettleUnsettled
+	// SettleStatusCount is the exclusive upper bound of defined SettleStatus
+	// values; keep it last so domain guards cover new statuses automatically.
+	SettleStatusCount
 )
 
 // flushingPlatformWatcher is implemented by platform watchers that can flush

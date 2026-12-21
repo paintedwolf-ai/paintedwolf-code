@@ -143,6 +143,21 @@ func TestFixtureAwaitFailsOnceASettledWatchMissedAPath(t *testing.T) {
 	}
 }
 
+func TestFixtureAwaitRejectsInterruptedStream(t *testing.T) {
+	root := t.TempDir()
+	d := RecordDeliveries(t, root)
+	f := d.Begin()
+	f.want = append(f.want, "never.go")
+	tb := &deadlineTB{TB: t, ctx: t.Context()}
+	f.awaitWith(tb, func(context.Context, testing.TB, string) repochange.SettleStatus {
+		return repochange.SettleInterrupted
+	})
+	want := fmt.Sprintf("watcher stream interrupted before delivering fixture writes under %s: [never.go]", d.root)
+	if tb.fatal != want {
+		t.Fatalf("report = %q, want %q", tb.fatal, want)
+	}
+}
+
 func TestFixtureAwaitsEveryObserverOfTheDelivery(t *testing.T) {
 	root := t.TempDir()
 	d := RecordDeliveries(t, root)

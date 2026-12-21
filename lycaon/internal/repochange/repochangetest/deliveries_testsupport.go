@@ -147,6 +147,11 @@ func (f *Fixture) expectNewParents(rel string) {
 // deadline it is unbounded.
 func (f *Fixture) Await(t testing.TB) {
 	t.Helper()
+	f.awaitWith(t, settle)
+}
+
+func (f *Fixture) awaitWith(t testing.TB, settleFn func(context.Context, testing.TB, string) repochange.SettleStatus) {
+	t.Helper()
 	ctx := t.Context()
 	if deadline, ok := testutil.WaitDeadline(t); ok {
 		var cancel context.CancelFunc
@@ -163,7 +168,7 @@ func (f *Fixture) Await(t testing.TB) {
 				return
 			}
 		} else {
-			status := settle(ctx, t, f.d.root)
+			status := settleFn(ctx, t, f.d.root)
 			if missing, changed = f.missing(); len(missing) == 0 {
 				continue
 			}
@@ -180,6 +185,9 @@ func (f *Fixture) Await(t testing.TB) {
 				if ctx.Err() == nil {
 					continue
 				}
+			case repochange.SettleInterrupted:
+				t.Fatalf("watcher stream interrupted before delivering fixture writes under %s: %v", f.d.root, missing)
+				return
 			case repochange.SettleUnproven:
 			}
 		}
