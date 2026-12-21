@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -80,7 +81,7 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 	if msgs[1].WorkerID != jobID || msgs[1].WorkerSummary == nil || msgs[1].WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
 		t.Fatalf("append-only completion status = %+v want canceled for %s", msgs[1].WorkerSummary, jobID)
 	}
-	page, err := mgr.Transcript.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 10})
+	page, err := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, mgr.Workspace).GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 10})
 	testutil.FailErr(t, "get transcript page", err)
 	if len(page.Messages) != 2 || page.Messages[0].ID != canonicalID || page.Messages[0].WorkerSummary == nil || page.Messages[0].WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
 		t.Fatalf("projected canonical card = %+v want canceled", page.Messages)
@@ -242,7 +243,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 	if msgs[1].WorkerID != jobID || msgs[1].WorkerSummary == nil || msgs[1].WorkerSummary.Status != api.WorkerSummaryStatusHeld {
 		t.Fatalf("append-only hold status = %+v want held for %s", msgs[1].WorkerSummary, jobID)
 	}
-	page, err := mgr.Transcript.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 10})
+	page, err := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, mgr.Workspace).GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 10})
 	testutil.FailErr(t, "get transcript page", err)
 	if len(page.Messages) != 2 || page.Messages[0].ID != canonicalID || page.Messages[0].WorkerSummary == nil || page.Messages[0].WorkerSummary.Status != api.WorkerSummaryStatusHeld {
 		t.Fatalf("projected canonical card = %+v want held", page.Messages)
