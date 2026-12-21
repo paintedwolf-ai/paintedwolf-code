@@ -430,11 +430,14 @@ func TestRecordCompletenessUnqualifiedAttachedCoverageAndRevocation(t *testing.T
 
 	// Fail closed when rec's lease authority is missing.
 	delete(h.blocked, "rootB")
+	recLease := s.store.leases["rec"]
 	delete(s.store.leases, "rec")
 	stdout.Reset()
 	if qErr := s.script(ctx, strings.NewReader("SELECT count(*) FROM coverage;")); qErr == nil {
+		s.store.leases["rec"] = recLease
 		t.Fatalf("missing rec lease did not fail closed: stdout=%q", stdout.String())
 	}
+	s.store.leases["rec"] = recLease
 }
 
 type ruleMatrixCase struct {
@@ -454,6 +457,8 @@ func bindRecordsTablesOnMain(t *testing.T, ctx context.Context, s *session) {
 		if o.Kind != schema.Record || o.Name == "coverage" {
 			continue
 		}
+		_, err = s.store.c.ExecContext(ctx, "DROP TABLE IF EXISTS main."+o.Name)
+		testutil.FailErr(t, "drop main."+o.Name, err)
 		_, err = s.store.c.ExecContext(ctx, "CREATE VIRTUAL TABLE main."+o.Name+" USING "+schema.RecordModule)
 		testutil.FailErr(t, "create main."+o.Name, err)
 		s.store.policy.Objects[o.Name] = o
