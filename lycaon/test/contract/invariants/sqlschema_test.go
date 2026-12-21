@@ -64,6 +64,15 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 );
 `
 	markedGo := "package db\n\nconst q = \"SELECT * FROM items WHERE status IN (\\n-- values:internal/sample.Status\\n'open', 'closed')\"\n"
+	quotedDashDashQuery := `SELECT * FROM items WHERE tag = '--' AND status IN ('open', 'closed');
+`
+	escapedQuoteDashDashQuery := `SELECT * FROM items WHERE tag = 'it''s -- ok' AND status IN ('open', 'closed');
+`
+	plainCommentQuery := `SELECT * FROM items WHERE status IN (
+    -- plain SQL comment
+    'open', 'closed'
+);
+`
 
 	base := func(extra map[string]string) map[string]string {
 		files := map[string]string{
@@ -95,6 +104,24 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 		"go sql literal values mark rejected": {
 			files: base(map[string]string{
 				"lycaon/internal/db/sample.go": markedGo,
+			}),
+			want: invariantstest.Violates,
+		},
+		"quoted dash-dash literal does not hide following IN list": {
+			files: base(map[string]string{
+				"lycaon/internal/db/queries/quoted.sql": quotedDashDashQuery,
+			}),
+			want: invariantstest.Violates,
+		},
+		"escaped single quote before dash-dash does not hide following IN list": {
+			files: base(map[string]string{
+				"lycaon/internal/db/queries/escaped.sql": escapedQuoteDashDashQuery,
+			}),
+			want: invariantstest.Violates,
+		},
+		"plain SQL line comment inside IN list rejected": {
+			files: base(map[string]string{
+				"lycaon/internal/db/queries/comment.sql": plainCommentQuery,
 			}),
 			want: invariantstest.Violates,
 		},

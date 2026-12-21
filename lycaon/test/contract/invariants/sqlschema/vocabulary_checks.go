@@ -71,11 +71,10 @@ func stringConstants(r *invariants.Run, dir, name string) []string {
 }
 
 var (
-	codegenRegion  = regexp.MustCompile(`(?s)--\s*codegen:(\S+):start[^\n]*\n.*?--\s*codegen:(\S+):end`)
-	markedList     = regexp.MustCompile(`--\s*values:\S+[ \t]*\n\s*(?:'[^']*'\s*,\s*)*'[^']*'`)
-	sqlLineComment = regexp.MustCompile(`--[^\n]*`)
-	columnList     = regexp.MustCompile(`([A-Za-z_][\w.]*)\s+(?:NOT\s+)?IN\s*\(\s*((?:'[^']*'\s*,\s*)*'[^']*')\s*\)`)
-	vocabularyID   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	codegenRegion = regexp.MustCompile(`(?s)--\s*codegen:(\S+):start[^\n]*\n.*?--\s*codegen:(\S+):end`)
+	markedList    = regexp.MustCompile(`--\s*values:\S+[ \t]*\n\s*(?:'[^']*'\s*,\s*)*'[^']*'`)
+	columnList    = regexp.MustCompile(`([A-Za-z_][\w.]*)\s+(?:NOT\s+)?IN\s*\(\s*((?:'[^']*'\s*,\s*)*'[^']*')\s*\)`)
+	vocabularyID  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
 // Check literal IN lists in SQL and Go source. Frozen migrations retain
@@ -112,7 +111,7 @@ func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool)
 	if allowMarked {
 		text = markedList.ReplaceAllString(text, "")
 	}
-	text = sqlLineComment.ReplaceAllString(text, "")
+	text = stripSQLLineComments(text)
 	for _, m := range columnList.FindAllStringSubmatch(text, -1) {
 		var declared []string
 		for _, literal := range strings.Split(m[2], ",") {
@@ -124,4 +123,78 @@ func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool)
 			r.Report("%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", source, m[1], strings.Join(declared, ", "))
 		}
 	}
+}
+
+// stripSQLLineComments removes SQL -- line comments outside single-quoted
+// literals, double-quoted identifiers, and /* ... */ block comments.
+func stripSQLLineComments(sql string) string {
+	var out strings.Builder
+	out.Grow(len(sql))
+	for i := 0; i < len(sql); {
+		switch sql[i] {
+		case '\'':
+			out.WriteByte(sql[i])
+			i++
+			for i < len(sql) {
+				out.WriteByte(sql[i])
+				if sql[i] == '\'' {
+					i++
+					if i < len(sql) && sql[i] == '\'' {
+						out.WriteByte(sql[i])
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		case '"':
+			out.WriteByte(sql[i])
+			i++
+			for i < len(sql) {
+				out.WriteByte(sql[i])
+				if sql[i] == '"' {
+					i++
+					if i < len(sql) && sql[i] == '"' {
+						out.WriteByte(sql[i])
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		case '/':
+			if i+1 < len(sql) && sql[i+1] == '*' {
+				out.WriteString("/*")
+				i += 2
+				for i < len(sql) {
+					if sql[i] == '*' && i+1 < len(sql) && sql[i+1] == '/' {
+						out.WriteString("*/")
+						i += 2
+						break
+					}
+					out.WriteByte(sql[i])
+					i++
+				}
+				continue
+			}
+			out.WriteByte(sql[i])
+			i++
+		case '-':
+			if i+1 < len(sql) && sql[i+1] == '-' {
+				i += 2
+				for i < len(sql) && sql[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			out.WriteByte(sql[i])
+			i++
+		default:
+			out.WriteByte(sql[i])
+			i++
+		}
+	}
+	return out.String()
 }
