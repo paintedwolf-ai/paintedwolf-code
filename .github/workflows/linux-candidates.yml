@@ -9,7 +9,7 @@ on:
         type: string
         default: ''
   schedule:
-    - cron: '17 9 * * 1'
+    - cron: '17 7 * * 1'
   pull_request:
     types: [opened, ready_for_review]
     branches: [main]
@@ -49,7 +49,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-candidates-${{ github.event.pull_request.number || github.run_id }}
+  # An opened draft can arrive after the only ready event for this PR.
+  group: >-
+    ${{ github.event.pull_request.number &&
+        format('linux-candidates-pr-{0}-{1}', github.event.pull_request.number,
+          github.event.pull_request.draft && github.event.action != 'ready_for_review' && 'draft' || 'ready') ||
+        format('linux-candidates-run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
