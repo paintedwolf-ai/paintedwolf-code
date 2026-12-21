@@ -79,14 +79,14 @@ type sessionLoads struct {
 	// tool event ranks skills against; empty after a restart.
 	request string
 	// toolEvent names the loadable tool that claimed this turn's skill read.
-	toolEvent    string
+	toolEvent           string
 	restored            bool
 	restoreOrderPending bool
 	surfaceKnown        bool
-	immediate    map[string]bool
-	loadable     map[string]bool
-	authorized   map[string]bool
-	identities   map[string]string
+	immediate           map[string]bool
+	loadable            map[string]bool
+	authorized          map[string]bool
+	identities          map[string]string
 	// standing is the durable set of loaded tools across turns and surfaces,
 	// including requested tools temporarily on a floor or hidden by a surface.
 	standing map[string]Load

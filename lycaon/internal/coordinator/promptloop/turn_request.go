@@ -41,6 +41,34 @@ func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 }
 
 // buildTurnRequest assembles and detaches one provider request.
+func (l *modelTurn) projectRequestReaderAndProcedures(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	projection coordinatorToolProjection,
+	callable []tools.ToolMeta,
+	messages []api.Message,
+) (prompts.Reader, []string, []api.Message, error) {
+	readerCtx, readerSpan := observability.BeginBlockingPhase(ctx, observability.PhaseReaderProjection, observability.PhaseOwner{}, nil)
+	reader, readerErr := l.Context.requestReader(readerCtx, sess, projection, callable)
+	if readerErr != nil {
+		readerSpan.End(readerErr)
+		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
+		return reader, nil, messages, nil
+	}
+	var procedureTools []string
+	var err error
+	messages, err = l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
+	if err == nil && l.Context.Deps.ToolProcedureInputs != nil {
+		procedureTools, err = l.Context.Deps.ToolProcedureInputs(reader)
+	}
+	readerSpan.End(err)
+	if err != nil {
+		return reader, nil, nil, err
+	}
+	return reader, procedureTools, messages, nil
+}
+
 func (l *modelTurn) buildTurnRequest(
 	ctx context.Context,
 	sess *api.Session,
@@ -109,21 +137,9 @@ func (l *modelTurn) buildTurnRequest(
 		toolUse = modelcall.ToolUseForbidden
 		callable = []tools.ToolMeta{}
 	}
-	var procedureTools []string
-	readerCtx, readerSpan := observability.BeginBlockingPhase(ctx, observability.PhaseReaderProjection, observability.PhaseOwner{}, nil)
-	reader, readerErr := l.Context.requestReader(readerCtx, sess, projection, callable)
-	if readerErr != nil {
-		readerSpan.End(readerErr)
-		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
-	} else {
-		messages, err = l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
-		if err == nil && l.Context.Deps.ToolProcedureInputs != nil {
-			procedureTools, err = l.Context.Deps.ToolProcedureInputs(reader)
-		}
-		readerSpan.End(err)
-		if err != nil {
-			return coordinatorTurnRequest{}, err
-		}
+	reader, procedureTools, messages, err := l.projectRequestReaderAndProcedures(ctx, sess, sessionID, projection, callable, messages)
+	if err != nil {
+		return coordinatorTurnRequest{}, err
 	}
 	if st != nil {
 		st.reader = reader
