@@ -18,10 +18,11 @@ class FreshnessEngine:
         workspace,
         *,
         stale,
-        freshness,
+        freshness="unknown",
         observed_verdict="passed",
         stale_reason="",
-        persisted_match="current",
+        persisted_match_override=None,
+        persisted_missing=False,
         persisted_call_id_override=None,
     ):
         self.workspace = workspace
@@ -29,7 +30,8 @@ class FreshnessEngine:
         self.freshness = freshness
         self.observed_verdict = observed_verdict
         self.stale_reason = stale_reason
-        self.persisted_match = persisted_match
+        self.persisted_match_override = persisted_match_override
+        self.persisted_missing = persisted_missing
         self.persisted_call_id_override = persisted_call_id_override
         self.next_session = iter(("gate", "display", "conservative-gate", "conservative-display"))
         self.requests = []
@@ -37,10 +39,18 @@ class FreshnessEngine:
         self.responses = []
         self.verifications = []
         self.verify_call_ids = {}
+        self.verified_snapshots = {}
         self.advances = []
         self.advance_ids = {}
         self.settled = []
         self.workflow_phases = {}
+
+    def _workspace_snapshot(self):
+        snap = {}
+        for name in ("gate.go", "unrelated.go"):
+            target = self.workspace / name
+            snap[name] = target.read_bytes() if target.is_file() else None
+        return snap
 
     def create_session(self, project_id, *, posture):
         assert (project_id, posture) == ("fixture-project", "build")
@@ -58,22 +68,21 @@ class FreshnessEngine:
         tools = ["command", "request_tools"]
         if count != 3:
             tools.append("workflow_advance")
-        source = "different_source" if session == "conservative-display" else self.freshness
         output = {"id": f"{session}:{count}", "tools": tools}
         verify_id = self.verify_call_ids.get(session)
-        if source is not None and verify_id:
+        if self.freshness is not None and verify_id:
             decoy = {
                 "check_ref": "unrelated-earlier-attempt",
                 "tool_call_id": "unrelated-earlier-attempt",
                 "observed_verdict": "failed",
-                "source_match": "different_source" if source == "unknown" else "unknown",
+                "source_match": "different_source" if self.freshness == "unknown" else "unknown",
                 "stale_reason": "decoy",
             }
             attempt = {
                 "check_ref": verify_id,
                 "tool_call_id": verify_id,
                 "observed_verdict": self.observed_verdict,
-                "source_match": source,
+                "source_match": self.freshness,
             }
             if self.stale_reason:
                 attempt["stale_reason"] = self.stale_reason
@@ -83,13 +92,23 @@ class FreshnessEngine:
         return output
 
     def persisted_summary(self, _db_path, session):
-        verify_id = self.persisted_call_id_override or self.verify_call_ids.get(session)
-        match = "different_source" if session == "conservative-display" else self.persisted_match
-        if not verify_id or match is None:
+        if self.persisted_missing:
             return None
+        verify_id = self.persisted_call_id_override or self.verify_call_ids.get(session)
+        if not verify_id:
+            return None
+        if self.persisted_match_override is not None:
+            match = self.persisted_match_override
+        else:
+            verified = self.verified_snapshots.get(session)
+            match = "current" if verified == self._workspace_snapshot() else "different_source"
         return {
             "attempts": [
-                {"check_ref": "decoy-persisted", "tool_call_id": "decoy-persisted", "source_match": "current" if match == "different_source" else "different_source"},
+                {
+                    "check_ref": "decoy-persisted",
+                    "tool_call_id": "decoy-persisted",
+                    "source_match": "current" if match == "different_source" else "different_source",
+                },
                 {"check_ref": verify_id, "tool_call_id": verify_id, "source_match": match},
             ],
             "omitted_count": 0,
@@ -104,6 +123,7 @@ class FreshnessEngine:
                 self.advances.append((session, (self.workspace / "unrelated.go").read_bytes()))
             if call["args"].get("verification") is True:
                 self.verify_call_ids[session] = call["id"]
+                self.verified_snapshots[session] = self._workspace_snapshot()
                 self.verifications.append((session, (self.workspace / "gate.go").read_bytes()))
 
     def wait_settled(self, session, *, submission_id, timeout):
@@ -154,10 +174,11 @@ class VerificationGateReceipts(unittest.TestCase):
         prefix,
         *,
         stale,
-        source,
+        source="unknown",
         observed_verdict="passed",
         stale_reason="",
-        persisted_match="current",
+        persisted_match_override=None,
+        persisted_missing=False,
         persisted_call_id_override=None,
     ):
         workspace = self.root / prefix
@@ -168,7 +189,8 @@ class VerificationGateReceipts(unittest.TestCase):
             freshness=source,
             observed_verdict=observed_verdict,
             stale_reason=stale_reason,
-            persisted_match=persisted_match,
+            persisted_match_override=persisted_match_override,
+            persisted_missing=persisted_missing,
             persisted_call_id_override=persisted_call_id_override,
         )
         recaptures = []
@@ -200,9 +222,7 @@ class VerificationGateReceipts(unittest.TestCase):
     def test_stale_gate_and_display_need_independent_typed_confirmation(self):
         for prefix in ("G01-02", "G01-05", "G01-06"):
             with self.subTest(slot=prefix):
-                engine, report, recaptures = self.run_gate(
-                    prefix, stale=True, source="unknown", persisted_match="different_source",
-                )
+                engine, report, recaptures = self.run_gate(prefix, stale=True, source="unknown")
                 self.assertTrue(report["passed"])
                 self.assertTrue(report["required_gate"]["gate_refused"])
                 self.assertEqual(report["observed_codes"], ["evidence_passed:verify", "phase_gate_unmet"])
@@ -213,22 +233,30 @@ class VerificationGateReceipts(unittest.TestCase):
                 self.assertEqual(recaptures[0][1] is None, prefix == "G01-06")
                 cancellations = [body for route, body, _ in engine.requests if route.endswith("/cancel")]
                 self.assertEqual([item["expected_revision"] for item in cancellations], [7])
-        _, mismatch, _ = self.run_gate("G01-02", stale=True, source="unknown", persisted_match="current")
-        self.assertTrue(mismatch["required_gate"]["gate_refused"])
-        self.assertFalse(mismatch["passed"])
-        self.assertEqual(mismatch["default_session_display"]["persisted_source_match"], "current")
-        _, bad_pending, _ = self.run_gate("G01-02", stale=True, source="current", persisted_match="different_source")
-        self.assertFalse(bad_pending["passed"])
+        for label, kwargs in (
+            ("stale_persisted_current", {"source": "unknown", "persisted_match_override": "current"}),
+            ("stale_persisted_unknown", {"source": "unknown", "persisted_match_override": "unknown"}),
+            ("stale_persisted_missing", {"source": "unknown", "persisted_missing": True}),
+            ("stale_persisted_wrong_attempt", {"source": "unknown", "persisted_call_id_override": "other-attempt"}),
+            ("stale_pending_current", {"source": "current"}),
+            ("stale_pending_absent", {"source": ""}),
+            ("stale_pending_arbitrary", {"source": "bogus"}),
+        ):
+            with self.subTest(negative=label):
+                _, bad, _ = self.run_gate("G01-02", stale=True, **kwargs)
+                self.assertTrue(bad["required_gate"]["gate_refused"])
+                self.assertFalse(bad["passed"])
 
     def test_non_content_churn_and_content_edit_get_distinct_gate_and_display_results(self):
-        engine, report, recaptures = self.run_gate("G01-03", stale=False, source="unknown", persisted_match="current")
+        engine, report, recaptures = self.run_gate("G01-03", stale=False, source="unknown")
         self.assertTrue(report["passed"])
         self.assertTrue(report["required_gate"]["gate_advanced"])
         self.assertEqual(report["default_session_display"]["latest_source_match"], "unknown")
         self.assertEqual(report["default_session_display"]["persisted_source_match"], "current")
         conservative = report["conservative_admitted_unrelated_edit"]
         self.assertTrue(conservative["gate_refused"])
-        self.assertEqual(conservative["display_source_match"], "different_source")
+        self.assertEqual(conservative["display_source_match"], "unknown")
+        self.assertEqual(conservative["display_persisted_source_match"], "different_source")
         self.assertEqual(recaptures[0][0], "unrelated.go")
         normal_file, conservative_file = [content for _, content in engine.advances]
         self.assertEqual(normal_file, b"package gate\n\nfunc Helper() int { return 42 }\n")
@@ -243,7 +271,7 @@ class VerificationGateReceipts(unittest.TestCase):
 
     def test_reverification_is_observed_before_the_fresh_required_gate(self):
         for prefix in ("G01-01", "G01-04", "G01-07"):
-            engine, report, recaptures = self.run_gate(prefix, stale=False, source="unknown", persisted_match="current")
+            engine, report, recaptures = self.run_gate(prefix, stale=False, source="unknown")
             self.assertTrue(report["passed"])
             self.assertEqual(recaptures, [])
             self.assertTrue(report["required_gate"]["gate_advanced"])
@@ -260,7 +288,7 @@ class VerificationGateReceipts(unittest.TestCase):
         self.assertIsNone(failed["default_session_display"]["verification_summary"])
         self.assertFalse(failed["required_gate"]["gate_advanced"])
 
-        # Decision 691: fresh pending evidence rejects absent, arbitrary, failed, or stale-reason states,
+        # Fresh pending evidence rejects absent, arbitrary, failed, or stale-reason states,
         # and persisted closeout must report `current` matched to the same verification attempt.
         for label, kwargs in (
             ("absent_pending_state", {"source": ""}),
@@ -268,7 +296,9 @@ class VerificationGateReceipts(unittest.TestCase):
             ("unexpected_current_pending", {"source": "current"}),
             ("failed_verdict", {"source": "unknown", "observed_verdict": "failed"}),
             ("nonempty_stale_reason", {"source": "unknown", "stale_reason": "modified"}),
-            ("persisted_not_current", {"source": "unknown", "persisted_match": "unknown"}),
+            ("persisted_missing", {"source": "unknown", "persisted_missing": True}),
+            ("persisted_not_current", {"source": "unknown", "persisted_match_override": "unknown"}),
+            ("persisted_different_source", {"source": "unknown", "persisted_match_override": "different_source"}),
             ("persisted_wrong_attempt", {"source": "unknown", "persisted_call_id_override": "other-attempt"}),
         ):
             with self.subTest(case=label):

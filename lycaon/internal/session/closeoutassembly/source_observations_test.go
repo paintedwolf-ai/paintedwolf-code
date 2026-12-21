@@ -3,6 +3,8 @@ package closeoutassembly
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -149,4 +151,104 @@ func holdSourceSurvey(t *testing.T, ledger *sourceledger.Store, root string) fun
 		t.Fatal("source capture returned before its survey")
 		return finish
 	}
+}
+
+func TestCloseoutObservationsTransitionFromPendingUnknownToPersistedSourceMatch(t *testing.T) {
+	ctx := t.Context()
+	workspace := t.TempDir()
+	gatePath := filepath.Join(workspace, "gate.go")
+	unrelatedPath := filepath.Join(workspace, "unrelated.go")
+	testutil.FailErr(t, "write gate.go", os.WriteFile(gatePath, []byte("package gate\nfunc Verify() bool { return true }\n"), 0o600))
+	testutil.FailErr(t, "write unrelated.go", os.WriteFile(unrelatedPath, []byte("package gate\nfunc Helper() int { return 42 }\n"), 0o600))
+
+	sess := &api.Session{ID: "parent-transition", ProjectID: "project", WorkspacePath: workspace}
+	store := assemblySession{sess}
+	t.Cleanup(func() { repochange.CloseRoot(sess.WorkspacePath) })
+	ledger := sourceledger.New(testdbfixture.Open(t, "store.db"), t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { _ = ledger.Snapshots.Close() })
+
+	v := verification.New(store, closeoutSession{}, scope.New(nil), nil)
+	v.SetDataDir(t.TempDir())
+	records := inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
+	v.SetEvidenceStore(records)
+	v.SetSourceObservations(ledger.Inventory)
+	s := New(store, closeoutSession{}, closeoutSession{}, nil, nil)
+	s.SetSourceVerification(v)
+
+	recordPassingCheck := func(checkID string, ts time.Time) {
+		t.Helper()
+		rev, rootDigest := v.Revision(ctx, v.SourceEvidenceRoot(ctx, sess))
+		if rev == "" || rootDigest == "" {
+			t.Fatalf("empty verification revision/root: rev=%q root=%q", rev, rootDigest)
+		}
+		rec := evidence.Record{
+			GateType: string(evidence.GateTypeVerify), Slot: verification.VerifySlot, RunID: sess.ID,
+			GateVerdict: string(evidence.GateVerdictPassed), RecordedAt: ts.UTC().Format(time.RFC3339Nano),
+			Artifacts: map[string]any{
+				"check_id": checkID, "is_check": true, "producer": verification.ProducerVerify,
+				"command": "echo VERIFY_OK gate.go", "cwd": ".",
+				"source_revision": rev, "source_root_digest": rootDigest,
+			},
+		}
+		testutil.FailErr(t, "persist check "+checkID, records.Append(ctx, v.EvidenceRootFor(sess), rec))
+	}
+
+	attemptByRef := func(summary *api.CompletionReportVerificationSummary, checkRef string) *api.CompletionReportVerificationAttempt {
+		if summary == nil {
+			return nil
+		}
+		for i := range summary.Attempts {
+			if summary.Attempts[i].CheckRef == checkRef || summary.Attempts[i].ToolCallID == checkRef {
+				return &summary.Attempts[i]
+			}
+		}
+		return nil
+	}
+
+	assertTransition := func(label, checkRef, wantPersisted string) {
+		t.Helper()
+		_, pendingObs := s.SynthesisEvidenceForAssembly(ctx, sess, "", surface.ImplementSessionState{})
+		if pendingObs == nil {
+			t.Fatalf("%s: pending CloseoutObservations is nil", label)
+		}
+		pendingAtt := attemptByRef(pendingObs.VerificationSummary, checkRef)
+		if pendingAtt == nil {
+			t.Fatalf("%s: pending summary missing attempt %q", label, checkRef)
+		}
+		if pendingAtt.SourceMatch != string(verification.SourceUnknown) || pendingAtt.ObservedVerdict != api.VerificationObservedVerdictPassed || pendingAtt.StaleReason != "" {
+			t.Fatalf("%s: pending attempt = %+v, want unread unknown+passed with empty stale_reason", label, pendingAtt)
+		}
+		persisted := v.VerificationSummary(ctx, sess, nil)
+		persistedAtt := attemptByRef(persisted, checkRef)
+		if persistedAtt == nil {
+			t.Fatalf("%s: persisted summary missing attempt %q", label, checkRef)
+		}
+		if persistedAtt.SourceMatch != wantPersisted {
+			t.Fatalf("%s: persisted source_match = %q, want %q", label, persistedAtt.SourceMatch, wantPersisted)
+		}
+	}
+
+	// 1. Fresh unchanged source transitions unknown -> current.
+	recordPassingCheck("check-initial", time.Unix(1700000100, 0))
+	assertTransition("fresh unchanged", "check-initial", string(verification.SourceCurrent))
+
+	// 2. Stale content edit transitions unknown -> different_source.
+	testutil.FailErr(t, "edit gate.go", os.WriteFile(gatePath, []byte("package gate\nfunc Verify() bool { return false }\n"), 0o600))
+	assertTransition("stale content edit", "check-initial", string(verification.SourceChanged))
+
+	// 3. Stale deletion transitions unknown -> different_source.
+	testutil.FailErr(t, "delete gate.go", os.Remove(gatePath))
+	assertTransition("stale deletion", "check-initial", string(verification.SourceChanged))
+
+	// 4. Re-verification restores freshness on a new check while old check remains different_source.
+	testutil.FailErr(t, "restore gate.go", os.WriteFile(gatePath, []byte("package gate\nfunc Verify() bool { return true /* rev2 */ }\n"), 0o600))
+	recordPassingCheck("check-reverify", time.Unix(1700000200, 0))
+	assertTransition("reverified fresh", "check-reverify", string(verification.SourceCurrent))
+	if oldAtt := attemptByRef(v.VerificationSummary(ctx, sess, nil), "check-initial"); oldAtt == nil || oldAtt.SourceMatch != string(verification.SourceChanged) {
+		t.Fatalf("superseded check-initial = %+v, want different_source", oldAtt)
+	}
+
+	// 5. Admitted unrelated-file edit transitions the re-verified check unknown -> different_source.
+	testutil.FailErr(t, "edit unrelated.go", os.WriteFile(unrelatedPath, []byte("package gate\nfunc Helper() int { return 99 }\n"), 0o600))
+	assertTransition("stale admitted unrelated edit", "check-reverify", string(verification.SourceChanged))
 }

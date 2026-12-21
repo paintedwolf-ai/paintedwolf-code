@@ -191,7 +191,7 @@ def _run_freshness_slot(
         reverify_call_id=reverify_call_id,
     )
     active_verify_call_id = reverify_call_id or verify_call_id
-    # Decision 098: for external-edit display slots (G01-02, G01-05, G01-06), wait for the typed
+    # For external-edit display slots (G01-02, G01-05, G01-06), wait for the typed
     # fact in store.db that the watcher/snapshot recaptured the edit or deletion before reading
     # `closeout_observations.verification_summary` (never a fixed timer).
     display_recapture_wait: dict[str, Any] | None = None
