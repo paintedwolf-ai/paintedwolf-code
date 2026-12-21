@@ -12,7 +12,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -51,7 +50,6 @@ func (b nativeRequestBudgets) RequestBudget(ctx context.Context, _ string, req m
 }
 
 func TestCompleteRequestFitsColdOllamaWindowWithoutChangingFrame(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/ps" {
 			t.Errorf("budget planning attempted inference: %s", r.URL.Path)
@@ -216,7 +214,6 @@ func TestEveryRequestAdoptsPublishedHistoryProjection(t *testing.T) {
 }
 
 func TestActiveToolBodyCanBecomeARecoverableProjection(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"models":[]}`))
 	}))
@@ -435,7 +432,6 @@ func TestRequestFittingDiscardsOtherReceiverCalibration(t *testing.T) {
 }
 
 func TestRequestFittingCanProjectRecallBelowSixteenKilobytes(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	raw, err := json.Marshal(map[string]any{"resolution": "matched", "hits": []any{map[string]any{"snippet": strings.Repeat("recorded observation ", 500)}}})
 	testutil.FailErr(t, "encode recall observation", err)
 	if len(raw) <= 2048 || len(raw) >= 16384 {
@@ -502,7 +498,6 @@ func TestRequestProjectionReplaceKeepsTrailingFrameAfterOpenerFirstAndMovedCover
 }
 
 func TestFitRequestRecipientAuthorityOverridesCallbackAndBroadContext(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "small", ContextLength: 4096}})}
 
 	t.Run("callback true but recall absent from completion request omits recall calls", func(t *testing.T) {
