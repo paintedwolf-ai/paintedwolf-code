@@ -56,7 +56,7 @@ func IntentTables() []IntentTable { return slices.Clone(intentTables) }
 
 // IsIntentTable reports whether name is a declared host-owned intent table.
 func IsIntentTable(name string) bool {
-	for _, t := range intentTables {
+	for _, t := range IntentTables() {
 		if strings.EqualFold(t.Name, name) {
 			return true
 		}
@@ -67,7 +67,7 @@ func IsIntentTable(name string) bool {
 // IntentRequiresSnapshot reports whether the named intent table requires a
 // snapshot dependency in its selection.
 func IntentRequiresSnapshot(name string) bool {
-	for _, t := range intentTables {
+	for _, t := range IntentTables() {
 		if strings.EqualFold(t.Name, name) {
 			return t.RequiresSnapshot
 		}
