@@ -2,6 +2,7 @@
 
 import json
 import contextlib
+import math
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -36,6 +37,13 @@ def measured_durations(environment=os.environ):
     """Package seconds the hosted plan measured; every shard of one run reads the same values."""
     path = environment.get("PW_GO_TIMINGS")
     return json.loads(Path(path).read_text()) if path else {}
+
+
+def package_order(packages, durations):
+    """Give unknowns the selected packages' mean, keeping measured work first on ties."""
+    known = {p: durations[p] for p in packages if p in durations and math.isfinite(durations[p]) and durations[p] >= 0}
+    unknown = statistics.mean(known.values()) if known else 0
+    return sorted(packages, key=lambda p: (-known.get(p, unknown), p not in known, p))
 
 
 def read_events(path):
@@ -569,7 +577,7 @@ class Executor:
             durations = {**self.measured, **package_durations(self.queue, key)}
             flags = [*first["options"], *first["flags"]]
             go_stage = packages, durations, go_flags(os.environ, flags).race, flags
-            command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p)))
+            command = digest_command(first, package_order(packages, durations))
         else:
             command = task_command(first)
         spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
