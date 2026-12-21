@@ -279,6 +279,228 @@ func compareSummaryWithFull(t *testing.T, label string, p graph.Parser, v graph.
 	}
 }
 
+type cacheReuseStep struct {
+	snapID         string
+	files          memView
+	wantHitDelta   uint64
+	wantMissDelta  uint64
+	wantCallCount  int
+	wantCalleePath string
+}
+
+type cacheReuseCase struct {
+	name              string
+	steps             []cacheReuseStep
+	wantIDChangeSteps [2]int // indices of two steps whose bound CalleeID must differ
+}
+
+var nonPythonCacheReuseCases = []cacheReuseCase{
+	{
+		name: "js_reexport_reuse_and_rebind",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"real.js":   "export function run() { return 1 }\n",
+					"index.js":  "export { run } from './real.js';\n",
+					"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
+				},
+				wantHitDelta:   0,
+				wantMissDelta:  3,
+				wantCallCount:  1,
+				wantCalleePath: "caller.js",
+			},
+			{
+				// caller.js and index.js are unchanged (must hit readSummary cache);
+				// real.js shifts run() to line 2 so bound CalleeID changes.
+				snapID: "2",
+				files: memView{
+					"real.js":   "export function helper() { return 0 }\nexport function run() { return 2 }\n",
+					"index.js":  "export { run } from './real.js';\n",
+					"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
+				},
+				wantHitDelta:   2,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "caller.js",
+			},
+			{
+				// caller.js and index.js still unchanged (hit cache); real.js drops run().
+				snapID: "3",
+				files: memView{
+					"real.js":   "export function other() { return 3 }\n",
+					"index.js":  "export { run } from './real.js';\n",
+					"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
+				},
+				wantHitDelta:  2,
+				wantMissDelta: 1,
+				wantCallCount: 0,
+			},
+		},
+		wantIDChangeSteps: [2]int{0, 1},
+	},
+	{
+		name: "java_static_overload_reuse_and_rebind",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"pkg/B.java": "package pkg;\npublic class B { public static int f() { return 1; } }\n",
+					"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+				},
+				wantHitDelta:   0,
+				wantMissDelta:  2,
+				wantCallCount:  1,
+				wantCalleePath: "A.java",
+			},
+			{
+				// A.java unchanged (must hit readSummary cache); pkg/B.java adds a
+				// competing overload so reused deferred call becomes unresolved.
+				snapID: "2",
+				files: memView{
+					"pkg/B.java": "package pkg;\npublic class B {\n  public static int f() { return 1; }\n  public static int f(int x) { return x; }\n}\n",
+					"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+				},
+				wantHitDelta:  1,
+				wantMissDelta: 1,
+				wantCallCount: 0,
+			},
+			{
+				// A.java unchanged (hits cache); pkg/B.java keeps a single overload on a new line.
+				snapID: "3",
+				files: memView{
+					"pkg/B.java": "package pkg;\npublic class B {\n  public static int pad() { return 0; }\n  public static int f() { return 2; }\n}\n",
+					"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+				},
+				wantHitDelta:   1,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "A.java",
+			},
+		},
+		wantIDChangeSteps: [2]int{0, 2},
+	},
+	{
+		name: "ql_overload_reuse_with_surrounding_change",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"a.ql":     "predicate f(int x) { x = 1 }\npredicate f(int x, int y) { x = y }\npredicate g() { f(1) }\n",
+					"other.ql": "predicate h() { 1 = 1 }\n",
+				},
+				wantHitDelta:   0,
+				wantMissDelta:  2,
+				wantCallCount:  1,
+				wantCalleePath: "a.ql",
+			},
+			{
+				// a.ql unchanged (hits readSummary cache) while surrounding file changes.
+				snapID: "2",
+				files: memView{
+					"a.ql":     "predicate f(int x) { x = 1 }\npredicate f(int x, int y) { x = y }\npredicate g() { f(1) }\n",
+					"other.ql": "predicate h2() { 2 = 2 }\n",
+				},
+				wantHitDelta:   1,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "a.ql",
+			},
+			{
+				// other.ql unchanged (hits cache); a.ql reverses overload order so CalleeID changes.
+				snapID: "3",
+				files: memView{
+					"a.ql":     "predicate f(int x, int y) { x = y }\npredicate f(int x) { x = 1 }\npredicate g() { f(1) }\n",
+					"other.ql": "predicate h2() { 2 = 2 }\n",
+				},
+				wantHitDelta:   1,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "a.ql",
+			},
+		},
+		wantIDChangeSteps: [2]int{0, 2},
+	},
+	{
+		name: "swift_overload_reuse_with_surrounding_change",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"a.swift":     "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
+					"other.swift": "func h() -> Int { 1 }\n",
+				},
+				wantHitDelta:   0,
+				wantMissDelta:  2,
+				wantCallCount:  1,
+				wantCalleePath: "a.swift",
+			},
+			{
+				snapID: "2",
+				files: memView{
+					"a.swift":     "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
+					"other.swift": "func h2() -> Int { 2 }\n",
+				},
+				wantHitDelta:   1,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "a.swift",
+			},
+			{
+				snapID: "3",
+				files: memView{
+					"a.swift":     "func f(other x: Int) -> Int { x }\nfunc f(label x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
+					"other.swift": "func h2() -> Int { 2 }\n",
+				},
+				wantHitDelta:   1,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "a.swift",
+			},
+		},
+		wantIDChangeSteps: [2]int{0, 2},
+	},
+	{
+		name: "cpp_overload_reuse_with_surrounding_change",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"a.cpp":     "namespace A {\nint f(int x) { return x; }\nint f(double x) { return 0; }\n}\nint g() { return A::f(1); }\n",
+					"other.cpp": "int h() { return 1; }\n",
+				},
+				wantHitDelta:   0,
+				wantMissDelta:  2,
+				wantCallCount:  1,
+				wantCalleePath: "a.cpp",
+			},
+			{
+				snapID: "2",
+				files: memView{
+					"a.cpp":     "namespace A {\nint f(int x) { return x; }\nint f(double x) { return 0; }\n}\nint g() { return A::f(1); }\n",
+					"other.cpp": "int h2() { return 2; }\n",
+				},
+				wantHitDelta:   1,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "a.cpp",
+			},
+			{
+				snapID: "3",
+				files: memView{
+					"a.cpp":     "namespace A {\nint f(double x) { return 0; }\nint f(int x) { return x; }\n}\nint g() { return A::f(1); }\n",
+					"other.cpp": "int h2() { return 2; }\n",
+				},
+				wantHitDelta:   1,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "a.cpp",
+			},
+		},
+		wantIDChangeSteps: [2]int{0, 2},
+	},
+}
+
 // A16: Exercise actual Cache.readSummary reuse for re-export and overload
 // variations without changing production eligibility. Unchanged files must hit
 // the summary cache (verified by ModuleHits/ModuleMisses deltas) while changed
@@ -286,227 +508,7 @@ func compareSummaryWithFull(t *testing.T, label string, p graph.Parser, v graph.
 // summary and full analysis on every call/definition field and bound identity.
 func TestNonPythonSummaryCacheReuseForReexportAndOverload(t *testing.T) {
 	p := sourceparse.New()
-
-	type step struct {
-		snapID         string
-		files          memView
-		wantHitDelta   uint64
-		wantMissDelta  uint64
-		wantCallCount  int
-		wantCalleePath string
-	}
-	cases := []struct {
-		name              string
-		steps             []step
-		wantIDChangeSteps [2]int // indices of two steps whose bound CalleeID must differ
-	}{
-		{
-			name: "js_reexport_reuse_and_rebind",
-			steps: []step{
-				{
-					snapID: "1",
-					files: memView{
-						"real.js":   "export function run() { return 1 }\n",
-						"index.js":  "export { run } from './real.js';\n",
-						"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
-					},
-					wantHitDelta:   0,
-					wantMissDelta:  3,
-					wantCallCount:  1,
-					wantCalleePath: "caller.js",
-				},
-				{
-					// caller.js and index.js are unchanged (must hit readSummary cache);
-					// real.js shifts run() to line 2 so bound CalleeID changes.
-					snapID: "2",
-					files: memView{
-						"real.js":   "export function helper() { return 0 }\nexport function run() { return 2 }\n",
-						"index.js":  "export { run } from './real.js';\n",
-						"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
-					},
-					wantHitDelta:   2,
-					wantMissDelta:  1,
-					wantCallCount:  1,
-					wantCalleePath: "caller.js",
-				},
-				{
-					// caller.js and index.js still unchanged (hit cache); real.js drops run().
-					snapID: "3",
-					files: memView{
-						"real.js":   "export function other() { return 3 }\n",
-						"index.js":  "export { run } from './real.js';\n",
-						"caller.js": "import { run } from './index.js';\nexport function g() { return run() }\n",
-					},
-					wantHitDelta:  2,
-					wantMissDelta: 1,
-					wantCallCount: 0,
-				},
-			},
-			wantIDChangeSteps: [2]int{0, 1},
-		},
-		{
-			name: "java_static_overload_reuse_and_rebind",
-			steps: []step{
-				{
-					snapID: "1",
-					files: memView{
-						"pkg/B.java": "package pkg;\npublic class B { public static int f() { return 1; } }\n",
-						"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
-					},
-					wantHitDelta:   0,
-					wantMissDelta:  2,
-					wantCallCount:  1,
-					wantCalleePath: "A.java",
-				},
-				{
-					// A.java unchanged (must hit readSummary cache); pkg/B.java adds a
-					// competing overload so reused deferred call becomes unresolved.
-					snapID: "2",
-					files: memView{
-						"pkg/B.java": "package pkg;\npublic class B {\n  public static int f() { return 1; }\n  public static int f(int x) { return x; }\n}\n",
-						"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
-					},
-					wantHitDelta:  1,
-					wantMissDelta: 1,
-					wantCallCount: 0,
-				},
-				{
-					// A.java unchanged (hits cache); pkg/B.java keeps a single overload on a new line.
-					snapID: "3",
-					files: memView{
-						"pkg/B.java": "package pkg;\npublic class B {\n  public static int pad() { return 0; }\n  public static int f() { return 2; }\n}\n",
-						"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
-					},
-					wantHitDelta:   1,
-					wantMissDelta:  1,
-					wantCallCount:  1,
-					wantCalleePath: "A.java",
-				},
-			},
-			wantIDChangeSteps: [2]int{0, 2},
-		},
-		{
-			name: "ql_overload_reuse_with_surrounding_change",
-			steps: []step{
-				{
-					snapID: "1",
-					files: memView{
-						"a.ql":     "predicate f(int x) { x = 1 }\npredicate f(int x, int y) { x = y }\npredicate g() { f(1) }\n",
-						"other.ql": "predicate h() { 1 = 1 }\n",
-					},
-					wantHitDelta:   0,
-					wantMissDelta:  2,
-					wantCallCount:  1,
-					wantCalleePath: "a.ql",
-				},
-				{
-					// a.ql unchanged (hits readSummary cache) while surrounding file changes.
-					snapID: "2",
-					files: memView{
-						"a.ql":     "predicate f(int x) { x = 1 }\npredicate f(int x, int y) { x = y }\npredicate g() { f(1) }\n",
-						"other.ql": "predicate h2() { 2 = 2 }\n",
-					},
-					wantHitDelta:   1,
-					wantMissDelta:  1,
-					wantCallCount:  1,
-					wantCalleePath: "a.ql",
-				},
-				{
-					// other.ql unchanged (hits cache); a.ql reverses overload order so CalleeID changes.
-					snapID: "3",
-					files: memView{
-						"a.ql":     "predicate f(int x, int y) { x = y }\npredicate f(int x) { x = 1 }\npredicate g() { f(1) }\n",
-						"other.ql": "predicate h2() { 2 = 2 }\n",
-					},
-					wantHitDelta:   1,
-					wantMissDelta:  1,
-					wantCallCount:  1,
-					wantCalleePath: "a.ql",
-				},
-			},
-			wantIDChangeSteps: [2]int{0, 2},
-		},
-		{
-			name: "swift_overload_reuse_with_surrounding_change",
-			steps: []step{
-				{
-					snapID: "1",
-					files: memView{
-						"a.swift":     "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
-						"other.swift": "func h() -> Int { 1 }\n",
-					},
-					wantHitDelta:   0,
-					wantMissDelta:  2,
-					wantCallCount:  1,
-					wantCalleePath: "a.swift",
-				},
-				{
-					snapID: "2",
-					files: memView{
-						"a.swift":     "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
-						"other.swift": "func h2() -> Int { 2 }\n",
-					},
-					wantHitDelta:   1,
-					wantMissDelta:  1,
-					wantCallCount:  1,
-					wantCalleePath: "a.swift",
-				},
-				{
-					snapID: "3",
-					files: memView{
-						"a.swift":     "func f(other x: Int) -> Int { x }\nfunc f(label x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
-						"other.swift": "func h2() -> Int { 2 }\n",
-					},
-					wantHitDelta:   1,
-					wantMissDelta:  1,
-					wantCallCount:  1,
-					wantCalleePath: "a.swift",
-				},
-			},
-			wantIDChangeSteps: [2]int{0, 2},
-		},
-		{
-			name: "cpp_overload_reuse_with_surrounding_change",
-			steps: []step{
-				{
-					snapID: "1",
-					files: memView{
-						"a.cpp":     "namespace A {\nint f(int x) { return x; }\nint f(double x) { return 0; }\n}\nint g() { return A::f(1); }\n",
-						"other.cpp": "int h() { return 1; }\n",
-					},
-					wantHitDelta:   0,
-					wantMissDelta:  2,
-					wantCallCount:  1,
-					wantCalleePath: "a.cpp",
-				},
-				{
-					snapID: "2",
-					files: memView{
-						"a.cpp":     "namespace A {\nint f(int x) { return x; }\nint f(double x) { return 0; }\n}\nint g() { return A::f(1); }\n",
-						"other.cpp": "int h2() { return 2; }\n",
-					},
-					wantHitDelta:   1,
-					wantMissDelta:  1,
-					wantCallCount:  1,
-					wantCalleePath: "a.cpp",
-				},
-				{
-					snapID: "3",
-					files: memView{
-						"a.cpp":     "namespace A {\nint f(double x) { return 0; }\nint f(int x) { return x; }\n}\nint g() { return A::f(1); }\n",
-						"other.cpp": "int h2() { return 2; }\n",
-					},
-					wantHitDelta:   1,
-					wantMissDelta:  1,
-					wantCallCount:  1,
-					wantCalleePath: "a.cpp",
-				},
-			},
-			wantIDChangeSteps: [2]int{0, 2},
-		},
-	}
-
-	for _, tc := range cases {
+	for _, tc := range nonPythonCacheReuseCases {
 		t.Run(tc.name, func(t *testing.T) {
 			warmCache := graph.NewCacheWithBudget(nil)
 			defer func() { testutil.FailErr(t, "close warm cache", warmCache.Close()) }()
