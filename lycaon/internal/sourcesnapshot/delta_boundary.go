@@ -49,7 +49,7 @@ func resolveDeltaPaths(ctx context.Context, s *Store, c *rootCandidate, paths []
 		if !b.Budgeted() {
 			continue
 		}
-		if b.Path == "." || b.Reason == string(sandbox.BoundaryWalkBudget) {
+		if b.Path == "." || b.Reason == sandbox.BoundaryWalkBudget {
 			return nil, SurveyBudgetBoundary, nil
 		}
 		nestedBudgeted = append(nestedBudgeted, b)
@@ -111,7 +111,7 @@ func (r *deltaBoundaryReconciler) reconcilePath(ctx context.Context, rel string)
 		if rel != b.Path && !underDir(rel, b.Path) && !underDir(b.Path, rel) {
 			continue
 		}
-		if r.needsRootResurvey || b.Reason == string(sandbox.BoundarySubtreeCap) {
+		if r.needsRootResurvey || b.Reason == sandbox.BoundarySubtreeCap {
 			return "", SurveyBudgetBoundary, false, nil
 		}
 		if underDir(rel, b.Path) {

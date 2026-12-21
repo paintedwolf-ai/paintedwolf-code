@@ -10,6 +10,7 @@ const (
 	WatchStateReasonPerson              WatchStateReason = "person"
 	WatchStateReasonConsecutiveFailures WatchStateReason = "consecutive_failures"
 	WatchStateReasonTargetUnavailable   WatchStateReason = "target_unavailable"
+	WatchStateReasonSourceUnavailable   WatchStateReason = "source_unavailable"
 	WatchStateReasonOwnerAccessRevoked  WatchStateReason = "owner_access_revoked"
 )
 
@@ -17,6 +18,7 @@ var allWatchStateReasonValues = []WatchStateReason{
 	WatchStateReasonPerson,
 	WatchStateReasonConsecutiveFailures,
 	WatchStateReasonTargetUnavailable,
+	WatchStateReasonSourceUnavailable,
 	WatchStateReasonOwnerAccessRevoked,
 }
 

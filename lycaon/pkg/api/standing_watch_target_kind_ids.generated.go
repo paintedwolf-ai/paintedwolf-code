@@ -3,11 +3,14 @@
 
 package api
 
-// StandingWatchTargetKind is a closed wire enum from docs/openapi/vocab.
+// StandingWatchTargetKind — Where a standing watch run delivers its work.
 type StandingWatchTargetKind string
 
 const (
-	StandingWatchTargetKindNewChat      StandingWatchTargetKind = "new_chat"
+	// StandingWatchTargetKindNewChat starts a new project chat for each run.
+	StandingWatchTargetKindNewChat StandingWatchTargetKind = "new_chat"
+	// StandingWatchTargetKindExistingChat delivers each run to one existing
+	// project chat.
 	StandingWatchTargetKindExistingChat StandingWatchTargetKind = "existing_chat"
 )
 

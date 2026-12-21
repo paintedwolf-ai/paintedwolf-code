@@ -230,6 +230,22 @@ type ActivityEvent struct {
 	DecisionTrigger TurnLoadTrigger `json:"decision_trigger,omitempty"`
 	// Present only on indexing_credentials.
 	Indexing *CredentialIndexingProgress `json:"indexing,omitempty"`
+	// Turn identifier correlated with this activity lease, when known.
+	TurnID string `json:"turn_id,omitempty"`
+	// Turn attempt identifier correlated with this activity lease, when known.
+	AttemptID string `json:"attempt_id,omitempty"`
+	// Model or utility call identifier correlated with this activity lease, when known.
+	CallID string `json:"call_id,omitempty"`
+	// Call role that opened or joined this activity lease.
+	Role ActivityCallRole `json:"role"`
+	// Monotonic host-assigned sequence within epoch, in publication order across every lease, so clients can reject stale or out-of-order deliveries. When a new foreground attempt opens, the host closes the leases of earlier attempts before it.
+	Seq int64 `json:"seq"`
+	// Opaque host publisher instance identifier scoping seq across host restarts.
+	Epoch string `json:"epoch"`
+	// Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing.
+	LocalPhase ActivityLocalPhase `json:"local_phase,omitempty"`
+	// True when a required local preparation child crossed the no-progress stall threshold.
+	Stalled bool `json:"stalled,omitempty"`
 }
 
 // AddSecretIgnoreRequest
@@ -2608,6 +2624,8 @@ type CompletionReportMeta struct {
 	SetAsides []CompletionReportSetAside `json:"set_asides,omitempty"`
 	// Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted.
 	Defects []CompletionReportDefect `json:"defects,omitempty"`
+	// Host-authored bounded verification summary captured at closeout. Persisted once on the completion message so reload reads the historical snapshot.
+	VerificationSummary *CompletionReportVerificationSummary `json:"verification_summary,omitempty"`
 }
 
 // CompletionReportRating The report's own answer to the workflow's rating question, made from all the run's work: one declared level and the reason for it.
@@ -2618,6 +2636,18 @@ type CompletionReportRating struct {
 	Why string `json:"why"`
 }
 
+// CompletionReportRequestedCheck Primary declared verification objective for the closeout.
+type CompletionReportRequestedCheck struct {
+	ObjectiveID string               `json:"objective_id"`
+	Subject     string               `json:"subject"`
+	Version     string               `json:"version,omitempty"`
+	Assertion   string               `json:"assertion,omitempty"`
+	Selector    string               `json:"selector,omitempty"`
+	Expected    string               `json:"expected,omitempty"`
+	Decision    VerificationDecision `json:"decision"`
+	Reason      string               `json:"reason,omitempty"`
+}
+
 // CompletionReportSetAside Scanner groups accounted for together: named by id, or selected as every group one scanner reported entirely inside the listed path globs.
 type CompletionReportSetAside struct {
 	ScanGroupIds []string `json:"scan_group_ids,omitempty"`
@@ -2625,6 +2655,46 @@ type CompletionReportSetAside struct {
 	Paths        []string `json:"paths,omitempty"`
 	// Why these groups need no assessment of their own.
 	Reason string `json:"reason"`
+}
+
+// CompletionReportVerificationAttempt One host-observed verification attempt or check observation.
+type CompletionReportVerificationAttempt struct {
+	CheckRef string `json:"check_ref"`
+	// Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise.
+	ToolCallID         string                      `json:"tool_call_id,omitempty"`
+	DisplayName        string                      `json:"display_name"`
+	ObjectiveID        string                      `json:"objective_id,omitempty"`
+	Subject            string                      `json:"subject,omitempty"`
+	ObservedVersion    string                      `json:"observed_version,omitempty"`
+	ObjectiveDecision  VerificationDecision        `json:"objective_decision,omitempty"`
+	RunDisposition     VerificationRunDisposition  `json:"run_disposition"`
+	ExecutionState     VerificationExecutionState  `json:"execution_state"`
+	ObservedVerdict    VerificationObservedVerdict `json:"observed_verdict,omitempty"`
+	ExitCode           *int                        `json:"exit_code,omitempty"`
+	AssertionSatisfied *bool                       `json:"assertion_satisfied,omitempty"`
+	SourceMatch        string                      `json:"source_match"`
+	Coverage           VerificationCoverage        `json:"coverage"`
+	PriorUserIntent    bool                        `json:"prior_user_intent,omitempty"`
+	DetailRef          string                      `json:"detail_ref,omitempty"`
+	StaleReason        string                      `json:"stale_reason,omitempty"`
+	RefusalCode        string                      `json:"refusal_code,omitempty"`
+}
+
+// CompletionReportVerificationSummary Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence.
+type CompletionReportVerificationSummary struct {
+	RequestedCheck *CompletionReportRequestedCheck       `json:"requested_check,omitempty"`
+	Attempts       []CompletionReportVerificationAttempt `json:"attempts"`
+	OmittedCount   int                                   `json:"omitted_count"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CompletionReportVerificationSummary) MarshalJSON() ([]byte, error) {
+	type wire CompletionReportVerificationSummary
+	value := wire(v)
+	if value.Attempts == nil {
+		value.Attempts = []CompletionReportVerificationAttempt{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ComposeDecisionPhase
@@ -3305,6 +3375,8 @@ type CostEvent struct {
 	Workers          CostBreakdown `json:"workers"`
 	// Summarizer utility calls (compaction, curate, commit draft, and similar).
 	Summarizer CostBreakdown `json:"summarizer"`
+	// Background prompt-cache refresh calls during host-managed waits.
+	CacheRefresh *CostBreakdown `json:"cache_refresh,omitempty"`
 }
 
 // CostPricingProvenance
@@ -3327,7 +3399,9 @@ type CostSummary struct {
 	Coordinator      CostBreakdown `json:"coordinator"`
 	Workers          CostBreakdown `json:"workers"`
 	// Summarizer utility calls (compaction, curate, commit draft, and similar).
-	Summarizer       CostBreakdown        `json:"summarizer"`
+	Summarizer CostBreakdown `json:"summarizer"`
+	// Background prompt-cache refresh calls during host-managed waits.
+	CacheRefresh     *CostBreakdown       `json:"cache_refresh,omitempty"`
 	EstimateCoverage CostEstimateCoverage `json:"estimate_coverage"`
 	// Every pricing source represented in the estimate, sorted by source id.
 	PricingProvenance []CostPricingProvenance `json:"pricing_provenance"`
@@ -3563,18 +3637,19 @@ type CreateSessionRequest struct {
 
 // CreateStandingWatchRequest
 type CreateStandingWatchRequest struct {
-	Name                 string               `json:"name"`
-	Prompt               string               `json:"prompt"`
-	Conditions           []WatchCondition     `json:"conditions"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	MinGapMinutes        int                  `json:"min_gap_minutes,omitempty"`
-	Target               *StandingWatchTarget `json:"target,omitempty"`
-	WorkflowID           string               `json:"workflow_id,omitempty"`
-	ModelID              string               `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        bool                 `json:"allow_unpriced,omitempty"`
-	DailyRunCap          int                  `json:"daily_run_cap,omitempty"`
-	TimeZone             string               `json:"time_zone,omitempty"`
+	Name          string               `json:"name"`
+	Prompt        string               `json:"prompt"`
+	Conditions    []WatchCondition     `json:"conditions"`
+	Gate          *WatchGate           `json:"gate,omitempty"`
+	MinGapMinutes *int                 `json:"min_gap_minutes,omitempty"`
+	Target        *StandingWatchTarget `json:"target,omitempty"`
+	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
+	WorkflowID           string  `json:"workflow_id,omitempty"`
+	ModelID              *string `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64  `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        bool    `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int    `json:"daily_run_cap,omitempty"`
+	TimeZone             string  `json:"time_zone,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -3593,6 +3668,14 @@ type CredentialIndexingProgress struct {
 	RootLabel           string `json:"root_label"`
 	DirectoriesVisited  int    `json:"directories_visited"`
 	CredentialFilesRead int    `json:"credential_files_read"`
+	// Closed reason why the current credential indexing step is running.
+	StepReason CredentialIndexingStepReason `json:"step_reason,omitempty"`
+	// Per-root step sequence. The host publishes no progress from a step older than the latest one.
+	StepSequence int64 `json:"step_sequence,omitempty"`
+	// Monotonic cumulative directories visited across steps for this root lifetime.
+	CumulativeDirectoriesVisited int64 `json:"cumulative_directories_visited,omitempty"`
+	// Monotonic cumulative credential files read across steps for this root lifetime.
+	CumulativeCredentialFilesRead int64 `json:"cumulative_credential_files_read,omitempty"`
 }
 
 // CurrentComparisonSource A read-only, immutable snapshot of the current on-disk file. Frames and search remain bounded for files above the editing limit.
@@ -5841,19 +5924,25 @@ func (v InvocationReceiptList) MarshalJSON() ([]byte, error) {
 
 // KeepWatchRequest
 type KeepWatchRequest struct {
-	Name                 string               `json:"name,omitempty"`
-	Prompt               string               `json:"prompt,omitempty"`
-	Conditions           []WatchCondition     `json:"conditions,omitempty"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	MinGapMinutes        int                  `json:"min_gap_minutes,omitempty"`
-	Target               *StandingWatchTarget `json:"target,omitempty"`
-	WorkflowID           string               `json:"workflow_id,omitempty"`
-	ModelID              string               `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        bool                 `json:"allow_unpriced,omitempty"`
-	DailyRunCap          int                  `json:"daily_run_cap,omitempty"`
-	TimeZone             string               `json:"time_zone,omitempty"`
-	Revision             int                  `json:"revision,omitempty"`
+	Name       string           `json:"name,omitempty"`
+	Prompt     string           `json:"prompt,omitempty"`
+	Conditions []WatchCondition `json:"conditions,omitempty"`
+	// Clear the replacement gate. Do not send a gate with this option.
+	ClearGate     bool                 `json:"clear_gate,omitempty"`
+	Gate          *WatchGate           `json:"gate,omitempty"`
+	MinGapMinutes *int                 `json:"min_gap_minutes,omitempty"`
+	Target        *StandingWatchTarget `json:"target,omitempty"`
+	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
+	WorkflowID           string  `json:"workflow_id,omitempty"`
+	ModelID              *string `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64  `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        *bool   `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int    `json:"daily_run_cap,omitempty"`
+	TimeZone             string  `json:"time_zone,omitempty"`
+	// Required when replacing a standing watch. Use the revision reviewed by the person.
+	Revision int `json:"revision,omitempty"`
+	// Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch.
+	Enable *bool `json:"enable,omitempty"`
 }
 
 // KeepWatchResponse
@@ -5881,6 +5970,22 @@ type LLMCallEvent struct {
 	RetryReason LLMRetryReason `json:"retry_reason,omitempty"`
 	// How long the previous attempt went unanswered after its request was delivered, in milliseconds. Present only with retry_reason silent. This is the number that separates a slow model from a stalled one: both look identical while a turn is open, and only this says which.
 	SilenceMs int64 `json:"silence_ms,omitempty"`
+	// Monotonic host-assigned sequence within epoch so clients can reject stale or out-of-order deliveries.
+	Seq int64 `json:"seq,omitempty"`
+	// Opaque host publisher instance identifier scoping seq across host restarts. A changed epoch resets client sequence watermarks.
+	Epoch     string           `json:"epoch,omitempty"`
+	WaitPhase LLMCallWaitPhase `json:"wait_phase,omitempty"`
+	// Host UTC timestamp when the logical model call began. Preserved across retry attempts and reconnect snapshots.
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	// Host UTC timestamp for the next scheduled retry attempt during capacity_backoff or timed backoff. Client countdowns format this timestamp only and never assert a send when it reaches zero.
+	NextRetryAt *time.Time `json:"next_retry_at,omitempty"`
+	// Actual request writes observed on the wire so far for this logical call. A scheduled retry does not increment writes until its send occurs.
+	Writes int `json:"writes,omitempty"`
+	// 1-based ordinal of a future attempt scheduled during backoff before its request write occurs.
+	ScheduledAttempt int                  `json:"scheduled_attempt,omitempty"`
+	TerminalCause    LLMCallTerminalCause `json:"terminal_cause,omitempty"`
+	// True on a terminal failure when a request was written on the wire without receiving response headers.
+	UncertainDelivery bool `json:"uncertain_delivery,omitempty"`
 }
 
 // LLMTokenCounts
@@ -6607,7 +6712,9 @@ type NavigationReference struct {
 	RootID    string `json:"root_id,omitempty"`
 	Path      string `json:"path"`
 	// Host-recorded logical identity for a file outside the project folders.
-	FileID            string                      `json:"file_id,omitempty"`
+	FileID string `json:"file_id,omitempty"`
+	// Host-recorded visible chat location identifier that admitted an outside reference.
+	LocationID        string                      `json:"location_id,omitempty"`
 	EntryKind         NavigationEntryKind         `json:"entry_kind,omitempty"`
 	Status            NavigationStatus            `json:"status"`
 	UnavailableReason NavigationUnavailableReason `json:"unavailable_reason,omitempty"`
@@ -6636,9 +6743,11 @@ type NavigationTarget struct {
 	RootID    string `json:"root_id"`
 	Path      string `json:"path"`
 	// Host-recorded logical identity for a file outside the project folders.
-	FileID    string              `json:"file_id,omitempty"`
-	EntryKind NavigationEntryKind `json:"entry_kind"`
-	WorkerID  string              `json:"worker_id,omitempty"`
+	FileID string `json:"file_id,omitempty"`
+	// Host-recorded visible chat location identifier that admitted an outside target.
+	LocationID string              `json:"location_id,omitempty"`
+	EntryKind  NavigationEntryKind `json:"entry_kind"`
+	WorkerID   string              `json:"worker_id,omitempty"`
 	// Worker workspace key when this target belongs to a worker's own copy of the project.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Opaque incarnation token of the worker workspace at resolution time.
@@ -7088,12 +7197,12 @@ type ProgressUpdateSummary struct {
 
 // ProgressVerification
 type ProgressVerification struct {
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
-	ReceiptID string `json:"receipt_id,omitempty"`
-	Subject   string `json:"subject,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Assertion string `json:"assertion,omitempty"`
+	Status    VerificationDecision `json:"status"`
+	Reason    string               `json:"reason,omitempty"`
+	ReceiptID string               `json:"receipt_id,omitempty"`
+	Subject   string               `json:"subject,omitempty"`
+	Version   string               `json:"version,omitempty"`
+	Assertion string               `json:"assertion,omitempty"`
 }
 
 // Project
@@ -7419,7 +7528,7 @@ type ProjectRoot struct {
 
 // ProjectSettingsRejectedRow
 type ProjectSettingsRejectedRow struct {
-	// Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. Clients branch on this rather than on detail.
+	// Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
 	Code string `json:"code"`
 	// What was wrong, naming the file.
 	Detail string `json:"detail"`
@@ -7579,8 +7688,14 @@ type ProjectWatch struct {
 	StandingWatch *StandingWatch `json:"standing_watch,omitempty"`
 }
 
-// ProjectWatchListResponse
-type ProjectWatchListResponse struct {
+// ProjectWatchSnapshot Watches and recent runs share an event position for reconciliation.
+// The owner filter selects watches. Agent-only snapshots return an
+// empty runs array. Spend estimates include all enabled standing watches in the project.
+type ProjectWatchSnapshot struct {
+	// Monotone project watch event position, independent of the editable watch revision.
+	Sequence int64 `json:"sequence"`
+	// Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches.
+	Runs                     []WatchRun     `json:"runs"`
 	Watches                  []ProjectWatch `json:"watches"`
 	DailySpendCapNanoUsd     int64          `json:"daily_spend_cap_nano_usd"`
 	HasUnpricedStandingWatch bool           `json:"has_unpriced_standing_watch"`
@@ -7588,9 +7703,12 @@ type ProjectWatchListResponse struct {
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
-func (v ProjectWatchListResponse) MarshalJSON() ([]byte, error) {
-	type wire ProjectWatchListResponse
+func (v ProjectWatchSnapshot) MarshalJSON() ([]byte, error) {
+	type wire ProjectWatchSnapshot
 	value := wire(v)
+	if value.Runs == nil {
+		value.Runs = []WatchRun{}
+	}
 	if value.Watches == nil {
 		value.Watches = []ProjectWatch{}
 	}
@@ -9332,17 +9450,23 @@ type SessionBootstrap struct {
 	ContinuationNotice *ContinuationNotice  `json:"continuation_notice,omitempty"`
 	Continuations      []ActionContinuation `json:"continuations,omitempty"`
 	// Current host work leases for this session. Omitted when no leases remain.
-	Activities        []ActivityEvent           `json:"activities,omitempty"`
-	Transcript        SessionTranscriptPage     `json:"transcript"`
-	Progress          ProgressDigest            `json:"progress"`
-	TurnClock         TurnClock                 `json:"turn_clock"`
-	Findings          FindingsDigest            `json:"findings"`
-	Queue             QueueDraft                `json:"queue"`
-	Coordinator       CoordinatorRunContext     `json:"coordinator"`
-	Workers           []WorkerTask              `json:"workers"`
-	Checkpoints       []CheckpointEvent         `json:"checkpoints"`
-	BackgroundOutputs []BackgroundProcessOutput `json:"background_outputs"`
-	Previews          []PreviewAttachment       `json:"previews"`
+	Activities []ActivityEvent `json:"activities,omitempty"`
+	// Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active.
+	ActiveLLMCall *LLMCallEvent `json:"active_llm_call,omitempty"`
+	// Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+	ActiveLLMCallSeq int64 `json:"active_llm_call_seq,omitempty"`
+	// Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts.
+	ActiveLLMCallEpoch string                    `json:"active_llm_call_epoch,omitempty"`
+	Transcript         SessionTranscriptPage     `json:"transcript"`
+	Progress           ProgressDigest            `json:"progress"`
+	TurnClock          TurnClock                 `json:"turn_clock"`
+	Findings           FindingsDigest            `json:"findings"`
+	Queue              QueueDraft                `json:"queue"`
+	Coordinator        CoordinatorRunContext     `json:"coordinator"`
+	Workers            []WorkerTask              `json:"workers"`
+	Checkpoints        []CheckpointEvent         `json:"checkpoints"`
+	BackgroundOutputs  []BackgroundProcessOutput `json:"background_outputs"`
+	Previews           []PreviewAttachment       `json:"previews"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -9554,17 +9678,17 @@ type SettingsEvent struct {
 	Action string        `json:"action"`
 }
 
-// SettingsLimitsPatch Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope.
+// SettingsLimitsPatch Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything. A project can only tighten the device's spend guardrail: a higher or disabled ceiling, or a soft landing the device turned off, is refused with project_spend_looser; any other spend change the project could not hold without its ceiling on is refused with project_spend_ceiling_required. A ceiling equal to the device's leaves the project without its own.
 type SettingsLimitsPatch struct {
 	// Tool-loop iteration cap per prompt turn.
 	MaxIterations *int `json:"max_iterations,omitempty"`
 	// Iteration cap for coordinator overlay promote surface.
 	OverlayPromoteMaxIterations *int `json:"overlay_promote_max_iterations,omitempty"`
-	// Tool results larger than this are truncated before LLM history append.
+	// Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies.
 	MaxToolResultBytes *int `json:"max_tool_result_bytes,omitempty"`
 	// When true (default), host may auto-prompt coordinator after worker legs.
 	CoordinatorLoop *bool `json:"coordinator_loop,omitempty"`
-	// Per workflow run cap on coordinator loop wake cycles.
+	// Per workflow run cap on coordinator loop wake cycles. 0 uses the value derived from the coordinator model's context window.
 	MaxCoordinatorLoopCycles *int `json:"max_coordinator_loop_cycles,omitempty"`
 	// Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds.
 	LLMTurnTimeoutMs *int `json:"llm_turn_timeout_ms,omitempty"`
@@ -9584,18 +9708,18 @@ type SettingsLimitsPatch struct {
 	SpendSoftStop *bool `json:"spend_soft_stop,omitempty"`
 }
 
-// SettingsLimitsResponse
+// SettingsLimitsResponse Limits in effect for the scope. GET and PATCH both return effective values: the saved preferences under the ceilings derived from the coordinator model's context window and live budget under the scope's model policy. These are the values a session on that scope without a pinned model runs under. The saved preferences themselves are kept unchanged.
 type SettingsLimitsResponse struct {
 	Scope SettingsScope `json:"scope"`
 	// Tool-loop iteration cap per prompt turn.
 	MaxIterations int `json:"max_iterations"`
 	// Iteration cap for coordinator overlay promote surface.
 	OverlayPromoteMaxIterations int `json:"overlay_promote_max_iterations"`
-	// Tool results larger than this are truncated before LLM history append.
+	// Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset.
 	MaxToolResultBytes int `json:"max_tool_result_bytes"`
 	// When true (default), host may auto-prompt coordinator after worker legs.
 	CoordinatorLoop *bool `json:"coordinator_loop,omitempty"`
-	// Per workflow run cap on coordinator loop wake cycles.
+	// Effective per workflow run cap on coordinator loop wake cycles. The saved preference, or the value derived for the scope when the preference is 0 or unset.
 	MaxCoordinatorLoopCycles int `json:"max_coordinator_loop_cycles,omitempty"`
 	// Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds.
 	LLMTurnTimeoutMs int `json:"llm_turn_timeout_ms"`
@@ -9614,7 +9738,7 @@ type SettingsLimitsResponse struct {
 	// When true, a coordinator that crosses the ceiling while already running receives one final tool-capable wind-down round. A response without tool calls is final; after tool calls, the host requests one prose-only closeout. New prompts and worker sessions remain blocked at the ceiling.
 	SpendSoftStop bool     `json:"spend_soft_stop"`
 	MergedFrom    []string `json:"merged_from"`
-	// Present on project scope when the project's limits.yaml could not be applied. The limits shown are the device's, and the project's limits cannot be saved until the file is fixed.
+	// Present on project scope when the project's limits.yaml was not fully applied: an unreadable file, so the limits shown are the device's, or device-only keys, which are ignored while the file's spend guardrail applies. The project's limits cannot be saved until the file is fixed.
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
 
@@ -11633,23 +11757,26 @@ type StandingWatch struct {
 	Gate             *WatchGate          `json:"gate,omitempty"`
 	MinGapMinutes    int                 `json:"min_gap_minutes"`
 	Target           StandingWatchTarget `json:"target"`
-	WorkflowID       string              `json:"workflow_id"`
+	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
+	WorkflowID string `json:"workflow_id"`
 	// Model override. An empty value uses the project model when the watch runs.
-	ModelID              string               `json:"model_id"`
-	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd"`
-	AllowUnpriced        bool                 `json:"allow_unpriced"`
-	DailyRunCap          int                  `json:"daily_run_cap"`
-	TimeZone             string               `json:"time_zone"`
-	State                string               `json:"state"`
-	StateReason          *string              `json:"state_reason,omitempty"`
-	KeptFrom             *StandingWatchOrigin `json:"kept_from,omitempty"`
-	NextRunAt            *time.Time           `json:"next_run_at,omitempty"`
-	LastOutcome          string               `json:"last_outcome,omitempty"`
-	ActiveRun            *WatchRun            `json:"active_run,omitempty"`
-	RecentRuns           []WatchRun           `json:"recent_runs,omitempty"`
-	Revision             int                  `json:"revision"`
-	CreatedAt            time.Time            `json:"created_at"`
-	UpdatedAt            time.Time            `json:"updated_at"`
+	ModelID              string `json:"model_id"`
+	RunSpendLimitNanoUsd int64  `json:"run_spend_limit_nano_usd"`
+	AllowUnpriced        bool   `json:"allow_unpriced"`
+	// UTC instant when the current run allowance resets.
+	DailyResetAt time.Time            `json:"daily_reset_at,omitempty"`
+	DailyRunCap  int                  `json:"daily_run_cap"`
+	TimeZone     string               `json:"time_zone"`
+	State        string               `json:"state"`
+	StateReason  *string              `json:"state_reason,omitempty"`
+	KeptFrom     *StandingWatchOrigin `json:"kept_from,omitempty"`
+	NextRunAt    *time.Time           `json:"next_run_at,omitempty"`
+	LastOutcome  string               `json:"last_outcome,omitempty"`
+	ActiveRun    *WatchRun            `json:"active_run,omitempty"`
+	RecentRuns   []WatchRun           `json:"recent_runs,omitempty"`
+	Revision     int                  `json:"revision"`
+	CreatedAt    time.Time            `json:"created_at"`
+	UpdatedAt    time.Time            `json:"updated_at"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -12113,7 +12240,7 @@ type TurnComparisonSource struct {
 type TurnLoad struct {
 	SessionID string          `json:"session_id"`
 	Trigger   TurnLoadTrigger `json:"trigger"`
-	// The user message that opened the turn the decision belongs to.
+	// The transcript message that opened the turn the decision belongs to: a person's prompt, a worker assignment, or a standing watch run's prompt.
 	OpeningMessageID string `json:"opening_message_id"`
 	// The model call that asked: the request_tools or skills_read call, or the loadable tool call of a tool_event. Omitted for a turn decision.
 	ToolCallID string `json:"tool_call_id,omitempty"`
@@ -12415,21 +12542,22 @@ type UpdateSourceChatLocationRequest struct {
 
 // UpdateStandingWatchRequest
 type UpdateStandingWatchRequest struct {
-	Revision             int                  `json:"revision"`
-	Name                 *string              `json:"name,omitempty"`
-	Prompt               *string              `json:"prompt,omitempty"`
-	Conditions           []WatchCondition     `json:"conditions,omitempty"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	ClearGate            bool                 `json:"clear_gate,omitempty"`
-	MinGapMinutes        *int                 `json:"min_gap_minutes,omitempty"`
-	Target               *StandingWatchTarget `json:"target,omitempty"`
-	WorkflowID           *string              `json:"workflow_id,omitempty"`
-	ModelID              *string              `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd *int64               `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        *bool                `json:"allow_unpriced,omitempty"`
-	DailyRunCap          *int                 `json:"daily_run_cap,omitempty"`
-	TimeZone             *string              `json:"time_zone,omitempty"`
-	State                *string              `json:"state,omitempty"`
+	Revision      int                  `json:"revision"`
+	Name          *string              `json:"name,omitempty"`
+	Prompt        *string              `json:"prompt,omitempty"`
+	Conditions    []WatchCondition     `json:"conditions,omitempty"`
+	Gate          *WatchGate           `json:"gate,omitempty"`
+	ClearGate     bool                 `json:"clear_gate,omitempty"`
+	MinGapMinutes *int                 `json:"min_gap_minutes,omitempty"`
+	Target        *StandingWatchTarget `json:"target,omitempty"`
+	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
+	WorkflowID           *string                   `json:"workflow_id,omitempty"`
+	ModelID              *string                   `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64                    `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        *bool                     `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int                      `json:"daily_run_cap,omitempty"`
+	TimeZone             *string                   `json:"time_zone,omitempty"`
+	State                *StandingWatchUpdateState `json:"state,omitempty"`
 }
 
 // UpdateTrustSettingsRequest
@@ -12690,15 +12818,17 @@ func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
 
 // WatchCondition
 type WatchCondition struct {
-	Kind         WatchConditionKind     `json:"kind"`
-	ProcessID    string                 `json:"process_id,omitempty"`
-	Cursor       int64                  `json:"cursor,omitempty"`
-	URL          string                 `json:"url,omitempty"`
-	Host         string                 `json:"host,omitempty"`
-	Port         int                    `json:"port,omitempty"`
-	DelayMs      int64                  `json:"delay_ms,omitempty"`
+	Kind      WatchConditionKind `json:"kind"`
+	ProcessID string             `json:"process_id,omitempty"`
+	Cursor    int64              `json:"cursor,omitempty"`
+	URL       string             `json:"url,omitempty"`
+	Host      string             `json:"host,omitempty"`
+	Port      int                `json:"port,omitempty"`
+	TimeZone  string             `json:"time_zone,omitempty"`
+	DelayMs   *int64             `json:"delay_ms,omitempty"`
+	// A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset.
 	At           string                 `json:"at,omitempty"`
-	EveryMinutes int64                  `json:"every_minutes,omitempty"`
+	EveryMinutes *int64                 `json:"every_minutes,omitempty"`
 	Calendar     *WatchCalendarSchedule `json:"calendar,omitempty"`
 	RootID       string                 `json:"root_id,omitempty"`
 	Path         string                 `json:"path,omitempty"`
@@ -12709,6 +12839,8 @@ type WatchCondition struct {
 
 // WatchEvent
 type WatchEvent struct {
+	// Monotone project watch event position, independent of the editable watch revision.
+	Sequence  int64         `json:"sequence"`
 	Action    string        `json:"action"`
 	WatchID   string        `json:"watch_id"`
 	OwnerKind string        `json:"owner_kind"`
@@ -12730,6 +12862,10 @@ type WatchGate struct {
 
 // WatchRun
 type WatchRun struct {
+	// Monotone project watch event position, independent of the editable watch revision.
+	Sequence          int64          `json:"sequence"`
+	WatchState        string         `json:"watch_state"`
+	ReservedAt        *time.Time     `json:"reserved_at,omitempty"`
 	RunID             string         `json:"run_id"`
 	WatchID           string         `json:"watch_id"`
 	WatchName         string         `json:"watch_name"`
@@ -13667,3 +13803,44 @@ type WorkspacePreparation struct {
 func GetProjectSourceRawImageMediaTypes() []string {
 	return []string{"image/avif", "image/bmp", "image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/vnd.microsoft.icon", "image/webp", "image/x-icon"}
 }
+
+// DefaultWorkflowID is the workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
+const DefaultWorkflowID = "default"
+
+// Bounds declared by the schemas marked x-export-bounds.
+const (
+	WatchCalendarScheduleDaysMinItems                 = 1
+	WatchCalendarScheduleDaysMaxItems                 = 7
+	WatchCalendarScheduleTimesMinItems                = 1
+	WatchCalendarScheduleTimesMaxItems                = 8
+	WatchConditionCursorMin                           = 0
+	WatchConditionURLMinLength                        = 1
+	WatchConditionHostMinLength                       = 1
+	WatchConditionPortMin                             = 1
+	WatchConditionPortMax                             = 65535
+	WatchConditionTimeZoneMinLength                   = 1
+	WatchConditionDelayMsMin                          = 1
+	WatchConditionEveryMinutesMin                     = 15
+	WatchConditionEveryMinutesMax                     = 10080
+	WatchConditionRefMinLength                        = 1
+	AgentStandingDraftNameMinLength                   = 1
+	AgentStandingDraftNameMaxLength                   = 80
+	AgentStandingDraftPromptMinLength                 = 1
+	AgentStandingDraftPromptMaxLength                 = 8000
+	AgentWatchConditionsMinItems                      = 1
+	AgentWatchConditionsMaxItems                      = 8
+	AgentWatchRevisionMin                             = 1
+	CreateStandingWatchRequestNameMinLength           = 1
+	CreateStandingWatchRequestNameMaxLength           = 80
+	CreateStandingWatchRequestPromptMinLength         = 1
+	CreateStandingWatchRequestPromptMaxLength         = 8000
+	CreateStandingWatchRequestConditionsMinItems      = 1
+	CreateStandingWatchRequestConditionsMaxItems      = 8
+	CreateStandingWatchRequestMinGapMinutesMin        = 15
+	CreateStandingWatchRequestMinGapMinutesMax        = 1440
+	CreateStandingWatchRequestRunSpendLimitNanoUsdMin = 100000000
+	CreateStandingWatchRequestRunSpendLimitNanoUsdMax = 100000000000
+	CreateStandingWatchRequestDailyRunCapMin          = 1
+	CreateStandingWatchRequestDailyRunCapMax          = 96
+	CreateStandingWatchRequestTimeZoneMinLength       = 1
+)

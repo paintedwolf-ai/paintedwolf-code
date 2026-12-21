@@ -33,6 +33,8 @@ func ObservePythonOutsidePaths(ctx context.Context, gc *oar.GuardContext, obs *g
 		return
 	}
 	p := projectPythonOutsidePaths(ctx, obs)
+	gc.Invocation.PythonOutsideAttempts = int64(p.attempts)
+	gc.Invocation.PythonOutsideReadRoute = p.readRoute
 	gc.PutRejectData(toolrejection.PythonPathOutsideFoldersCode, map[string]any{
 		"python_outside_attempts":   p.attempts,
 		"python_outside_read_route": p.readRoute,

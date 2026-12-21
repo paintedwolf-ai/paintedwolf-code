@@ -258,7 +258,7 @@ func projectMessagesWithOrigins(msgs []api.Message, vision bool, sessionID strin
 				})
 			}
 		case api.MessageRoleUser:
-			add("user", vertexExpressUserParts(m.Content, m.ArtifactIDs, vision, sessionID)...)
+			add("user", i, vertexExpressUserParts(m.Content, m.ArtifactIDs, vision, sessionID)...)
 		default:
 			add("user", i, vertexExpressUserParts(m.Content, m.ArtifactIDs, vision, sessionID)...)
 		}

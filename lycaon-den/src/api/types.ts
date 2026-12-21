@@ -2188,7 +2188,9 @@ export interface paths {
          *     nearest configuration file between the path's directory and the root.
          *     A nearer configuration the host cannot read, such as a JavaScript
          *     file, means that tool declares nothing for the path. The file itself
-         *     need not exist; unrecognized keys and values are ignored.
+         *     need not exist; unrecognized keys and values are ignored. When
+         *     `root_id` matches the project's outside root, returns 200 with empty
+         *     `sources`.
          */
         get: operations["getProjectSourceFormatSettings"];
         put?: never;
@@ -5889,10 +5891,22 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List agent watches and person-owned standing watches for a project */
-        get: operations["listProjectWatches"];
+        /** Get the project watch snapshot */
+        get: operations["getProjectWatchSnapshot"];
         put?: never;
-        /** Create a person-owned standing watch in a project */
+        /**
+         * Create a person-owned standing watch in a project
+         * @description A run consumes one daily start when its prompt is admitted. The allowance
+         *     resets at watch-local midnight. A zone change defers the current reset to
+         *     the first midnight in the new zone at or after the previous reset time.
+         *
+         *     The daily estimate assumes the current schedule and configured limits.
+         *     Actual charges can differ. A priced run counts estimated provider usage
+         *     from its own chat turn, workers and checkpoint continuations. Paid calls
+         *     already in flight can finish above the limit. Missing or unpriced usage
+         *     stops further paid calls. Allowing unpriced execution disables the run
+         *     limit and leaves the cumulative session ceiling in effect.
+         */
         post: operations["createStandingWatch"];
         delete?: never;
         options?: never;
@@ -5911,7 +5925,12 @@ export interface paths {
         get: operations["getProjectWatch"];
         put?: never;
         post?: never;
-        /** Delete a standing watch and its stored run history */
+        /**
+         * Remove a standing watch from the project and cancel future starts
+         * @description Deleting a watch preserves its chats and their origin. Admitted work
+         *     keeps its slot and spend guard until it settles. The host clears prompt
+         *     and gate snapshots after the completed-run retention window.
+         */
         delete: operations["deleteStandingWatch"];
         options?: never;
         head?: never;
@@ -6469,10 +6488,13 @@ export interface components {
         WatchConditionKind: "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "scan_done" | "process_done" | "http_ready" | "port_ready" | "worker_decision_needed" | "worker_failed" | "process_output" | "file_change" | "git_ref" | "timer";
         /** @enum {string} */
         WatchGateKind: "file_change" | "git_ref";
-        /** @enum {string} */
+        /**
+         * @description Where a standing watch run delivers its work.
+         * @enum {string}
+         */
         StandingWatchTargetKind: "new_chat" | "existing_chat";
         /** @enum {string} */
-        WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "turn_settled" | "defect";
+        WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "duplicate" | "turn_settled" | "defect";
         /** @enum {string} */
         TurnOutcomeKind: "completed" | "failed" | "canceled" | "refused";
         /** @enum {string} */
@@ -6621,6 +6643,31 @@ export interface components {
              * @description How long the previous attempt went unanswered after its request was delivered, in milliseconds. Present only with retry_reason silent. This is the number that separates a slow model from a stalled one: both look identical while a turn is open, and only this says which.
              */
             silence_ms?: number;
+            /**
+             * Format: int64
+             * @description Monotonic host-assigned sequence within epoch so clients can reject stale or out-of-order deliveries.
+             */
+            seq?: number;
+            /** @description Opaque host publisher instance identifier scoping seq across host restarts. A changed epoch resets client sequence watermarks. */
+            epoch?: string;
+            wait_phase?: components["schemas"]["LLMCallWaitPhase"];
+            /**
+             * Format: date-time
+             * @description Host UTC timestamp when the logical model call began. Preserved across retry attempts and reconnect snapshots.
+             */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description Host UTC timestamp for the next scheduled retry attempt during capacity_backoff or timed backoff. Client countdowns format this timestamp only and never assert a send when it reaches zero.
+             */
+            next_retry_at?: string;
+            /** @description Actual request writes observed on the wire so far for this logical call. A scheduled retry does not increment writes until its send occurs. */
+            writes?: number;
+            /** @description 1-based ordinal of a future attempt scheduled during backoff before its request write occurs. */
+            scheduled_attempt?: number;
+            terminal_cause?: components["schemas"]["LLMCallTerminalCause"];
+            /** @description True on a terminal failure when a request was written on the wire without receiving response headers. */
+            uncertain_delivery?: boolean;
         };
         /** @description One session-scoped host activity lease. The active edge opens the lease and the done edge with the same activity_id closes it. Further active edges replace measured progress on that lease; arguments remain on the canonical transcript tool call. A lease outlives the turn that opened it: an awaiting_wake lease spans an idle session, so a client closes leases on their done edge or an authoritative session activity snapshot, never on a session status change. */
         ActivityEvent: {
@@ -6647,6 +6694,34 @@ export interface components {
             decision_trigger?: components["schemas"]["TurnLoadTrigger"];
             /** @description Present only on indexing_credentials. */
             indexing?: components["schemas"]["CredentialIndexingProgress"];
+            /**
+             * Format: uuid
+             * @description Turn identifier correlated with this activity lease, when known.
+             */
+            turn_id?: string;
+            /**
+             * Format: uuid
+             * @description Turn attempt identifier correlated with this activity lease, when known.
+             */
+            attempt_id?: string;
+            /**
+             * Format: uuid
+             * @description Model or utility call identifier correlated with this activity lease, when known.
+             */
+            call_id?: string;
+            /** @description Call role that opened or joined this activity lease. */
+            role: components["schemas"]["ActivityCallRole"];
+            /**
+             * Format: int64
+             * @description Monotonic host-assigned sequence within epoch, in publication order across every lease, so clients can reject stale or out-of-order deliveries. When a new foreground attempt opens, the host closes the leases of earlier attempts before it.
+             */
+            seq: number;
+            /** @description Opaque host publisher instance identifier scoping seq across host restarts. */
+            epoch: string;
+            /** @description Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing. */
+            local_phase?: components["schemas"]["ActivityLocalPhase"];
+            /** @description True when a required local preparation child crossed the no-progress stall threshold. */
+            stalled?: boolean;
         };
         /**
          * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.
@@ -6976,6 +7051,8 @@ export interface components {
             workers: components["schemas"]["CostBreakdown"];
             /** @description Summarizer utility calls (compaction, curate, commit draft, and similar). */
             summarizer: components["schemas"]["CostBreakdown"];
+            /** @description Background prompt-cache refresh calls during host-managed waits. */
+            cache_refresh?: components["schemas"]["CostBreakdown"];
         };
         /** @enum {string} */
         CostScope: "session" | "project";
@@ -6993,6 +7070,8 @@ export interface components {
             workers: components["schemas"]["CostBreakdown"];
             /** @description Summarizer utility calls (compaction, curate, commit draft, and similar). */
             summarizer: components["schemas"]["CostBreakdown"];
+            /** @description Background prompt-cache refresh calls during host-managed waits. */
+            cache_refresh?: components["schemas"]["CostBreakdown"];
             estimate_coverage: components["schemas"]["CostEstimateCoverage"];
             /** @description Every pricing source represented in the estimate, sorted by source id. */
             pricing_provenance: components["schemas"]["CostPricingProvenance"][];
@@ -7147,10 +7226,20 @@ export interface components {
         /** @enum {string} */
         LLMCallStatus: "active" | "ok" | "error";
         /**
-         * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), hold (turn-level wait), cooldown (slot), unreachable (the request never reached the provider), or silent (the provider took the request and sent no response headers), or empty_completion (the provider completed without assistant text or a tool call). The last three carry no HTTP status, so a client must not expect one alongside them.
+         * @description Host-authoritative wait phase for an active logical model call. awaiting_response begins when a request write is observed on the wire and clears when response headers arrive; capacity_backoff begins on a classified capacity rejection and carries next_retry_at. Omitted once headers arrive, during normal streaming between headers and first output, or on terminal status.
          * @enum {string}
          */
-        LLMRetryReason: "status" | "capacity" | "hold" | "cooldown" | "unreachable" | "silent" | "empty_completion";
+        LLMCallWaitPhase: "awaiting_response" | "capacity_backoff";
+        /**
+         * @description Structured host cause when a logical model call reaches a terminal status. Omitted while status is active.
+         * @enum {string}
+         */
+        LLMCallTerminalCause: "ok" | "canceled" | "capacity_exhausted" | "response_header_timeout" | "uncertain_delivery" | "provider_error";
+        /**
+         * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), cooldown (slot), unreachable (the request never reached the provider), silent (the provider took the request and sent no response headers), empty_completion (the provider completed without assistant text or a tool call), or interrupted (the response failed after its headers arrived). The last four carry no HTTP status, so a client must not expect one alongside them.
+         * @enum {string}
+         */
+        LLMRetryReason: "status" | "capacity" | "cooldown" | "unreachable" | "silent" | "empty_completion" | "interrupted";
         /**
          * @description append adds a new transcript row; patch replaces the row with the same message id.
          * @enum {string}
@@ -8165,9 +8254,11 @@ export interface components {
          *     continuation; retrying the same query advances it.
          *     `symbol_budget`: a terminal declaration resource bound stopped discovery,
          *     so more declarations may match; retrying alone does not resolve it.
+         *     `watch_unproven`: a resumed multi-page scan continued without complete
+         *     ordered watch coverage, so changes on earlier pages may not be reflected.
          * @enum {string}
          */
-        SearchIssueReason: "result_limit" | "executor_error" | "files_skipped" | "time_budget" | "catalog_warming" | "catalog_incomplete" | "catalog_bounded" | "catalog_failed" | "catalog_refresh_failed" | "catalog_refreshing" | "index_warming" | "symbol_pending" | "symbol_budget";
+        SearchIssueReason: "result_limit" | "executor_error" | "files_skipped" | "time_budget" | "catalog_warming" | "catalog_incomplete" | "catalog_bounded" | "catalog_failed" | "catalog_refresh_failed" | "catalog_refreshing" | "index_warming" | "symbol_pending" | "symbol_budget" | "watch_unproven";
         SearchIssue: {
             executor: string;
             reason: components["schemas"]["SearchIssueReason"];
@@ -8827,6 +8918,15 @@ export interface components {
             continuations?: components["schemas"]["ActionContinuation"][];
             /** @description Current host work leases for this session. Omitted when no leases remain. */
             activities?: components["schemas"]["ActivityEvent"][];
+            /** @description Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active. */
+            active_llm_call?: components["schemas"]["LLMCallEvent"];
+            /**
+             * Format: int64
+             * @description Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+             */
+            active_llm_call_seq?: number;
+            /** @description Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts. */
+            active_llm_call_epoch?: string;
             transcript: components["schemas"]["SessionTranscriptPage"];
             progress: components["schemas"]["ProgressDigest"];
             turn_clock: components["schemas"]["TurnClock"];
@@ -9623,7 +9723,7 @@ export interface components {
             trigger: components["schemas"]["TurnLoadTrigger"];
             /**
              * Format: uuid
-             * @description The user message that opened the turn the decision belongs to.
+             * @description The transcript message that opened the turn the decision belongs to: a person's prompt, a worker assignment, or a standing watch run's prompt.
              */
             opening_message_id: string;
             /** @description The model call that asked: the request_tools or skills_read call, or the loadable tool call of a tool_event. Omitted for a turn decision. */
@@ -10547,17 +10647,17 @@ export interface components {
         SetProviderCredentialRequest: {
             api_key: string;
         };
-        /** @description Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. */
+        /** @description Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything. A project can only tighten the device's spend guardrail: a higher or disabled ceiling, or a soft landing the device turned off, is refused with project_spend_looser; any other spend change the project could not hold without its ceiling on is refused with project_spend_ceiling_required. A ceiling equal to the device's leaves the project without its own. */
         SettingsLimitsPatch: {
             /** @description Tool-loop iteration cap per prompt turn. */
             max_iterations?: number | null;
             /** @description Iteration cap for coordinator overlay promote surface. */
             overlay_promote_max_iterations?: number | null;
-            /** @description Tool results larger than this are truncated before LLM history append. */
+            /** @description Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies. */
             max_tool_result_bytes?: number | null;
             /** @description When true (default), host may auto-prompt coordinator after worker legs. */
             coordinator_loop?: boolean | null;
-            /** @description Per workflow run cap on coordinator loop wake cycles. */
+            /** @description Per workflow run cap on coordinator loop wake cycles. 0 uses the value derived from the coordinator model's context window. */
             max_coordinator_loop_cycles?: number | null;
             /** @description Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds. */
             llm_turn_timeout_ms?: number | null;
@@ -10579,17 +10679,18 @@ export interface components {
             /** @description When true (default), a coordinator that crosses the ceiling while already running receives one final tool-capable wind-down round. A response without tool calls is final; after tool calls, the host requests one prose-only closeout. New prompts and worker sessions remain blocked at the ceiling. */
             spend_soft_stop?: boolean | null;
         };
+        /** @description Limits in effect for the scope. GET and PATCH both return effective values: the saved preferences under the ceilings derived from the coordinator model's context window and live budget under the scope's model policy. These are the values a session on that scope without a pinned model runs under. The saved preferences themselves are kept unchanged. */
         SettingsLimitsResponse: {
             scope: components["schemas"]["SettingsScope"];
             /** @description Tool-loop iteration cap per prompt turn. */
             max_iterations: number;
             /** @description Iteration cap for coordinator overlay promote surface. */
             overlay_promote_max_iterations: number;
-            /** @description Tool results larger than this are truncated before LLM history append. */
+            /** @description Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset. */
             max_tool_result_bytes: number;
             /** @description When true (default), host may auto-prompt coordinator after worker legs. */
             coordinator_loop?: boolean;
-            /** @description Per workflow run cap on coordinator loop wake cycles. */
+            /** @description Effective per workflow run cap on coordinator loop wake cycles. The saved preference, or the value derived for the scope when the preference is 0 or unset. */
             max_coordinator_loop_cycles?: number;
             /** @description Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds. */
             llm_turn_timeout_ms: number;
@@ -10614,7 +10715,7 @@ export interface components {
              */
             spend_soft_stop: boolean;
             merged_from: string[];
-            /** @description Present on project scope when the project's limits.yaml could not be applied. The limits shown are the device's, and the project's limits cannot be saved until the file is fixed. */
+            /** @description Present on project scope when the project's limits.yaml was not fully applied: an unreadable file, so the limits shown are the device's, or device-only keys, which are ignored while the file's spend guardrail applies. The project's limits cannot be saved until the file is fixed. */
             rejected?: components["schemas"]["ProjectSettingsRejectedRow"][];
         };
         ContentReviewRule: {
@@ -11605,6 +11706,11 @@ export interface components {
                 [key: string]: components["schemas"]["WorkflowTemplateParameter"];
             };
         };
+        /**
+         * @description The workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
+         * @constant
+         */
+        DefaultWorkflowId: "default";
         WatchCalendarSchedule: {
             days: ("every_day" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
             times: string[];
@@ -11617,8 +11723,10 @@ export interface components {
             url?: string;
             host?: string;
             port?: number;
+            time_zone?: string;
             /** Format: int64 */
             delay_ms?: number;
+            /** @description A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset. */
             at?: string;
             /** Format: int64 */
             every_minutes?: number;
@@ -11714,6 +11822,15 @@ export interface components {
             updated_at: string;
         };
         WatchRun: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
+            /** @enum {string} */
+            watch_state: "enabled" | "paused" | "disabled" | "completed" | "deleted";
+            /** Format: date-time */
+            reserved_at?: string;
             /** Format: uuid */
             run_id: string;
             /** Format: uuid */
@@ -11755,18 +11872,24 @@ export interface components {
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes: number;
             target: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id: string;
             /** @description Model override. An empty value uses the project model when the watch runs. */
             model_id: string;
             /** Format: int64 */
             run_spend_limit_nano_usd: number;
             allow_unpriced: boolean;
+            /**
+             * Format: date-time
+             * @description UTC instant when the current run allowance resets.
+             */
+            daily_reset_at?: string;
             daily_run_cap: number;
             time_zone: string;
             /** @enum {string} */
             state: "enabled" | "paused" | "disabled" | "completed";
             /** @enum {string|null} */
-            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "owner_access_revoked" | null;
+            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "source_unavailable" | "owner_access_revoked" | null;
             kept_from?: components["schemas"]["StandingWatchOrigin"];
             /** Format: date-time */
             next_run_at?: string | null;
@@ -11793,7 +11916,19 @@ export interface components {
             agent_watch?: components["schemas"]["AgentWatch"];
             standing_watch?: components["schemas"]["StandingWatch"];
         };
-        ProjectWatchListResponse: {
+        /**
+         * @description Watches and recent runs share an event position for reconciliation.
+         *     The owner filter selects watches. Agent-only snapshots return an
+         *     empty runs array. Spend estimates include all enabled standing watches in the project.
+         */
+        ProjectWatchSnapshot: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
+            /** @description Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches. */
+            runs: components["schemas"]["WatchRun"][];
             watches: components["schemas"]["ProjectWatch"][];
             /** Format: int64 */
             daily_spend_cap_nano_usd: number;
@@ -11814,6 +11949,7 @@ export interface components {
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -11831,6 +11967,7 @@ export interface components {
             clear_gate?: boolean;
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -11838,8 +11975,7 @@ export interface components {
             allow_unpriced?: boolean;
             daily_run_cap?: number;
             time_zone?: string;
-            /** @enum {string} */
-            state?: "enabled" | "paused";
+            state?: components["schemas"]["StandingWatchUpdateState"];
         };
         StandingWatchRevisionRequest: {
             revision: number;
@@ -11852,9 +11988,12 @@ export interface components {
             name?: string;
             prompt?: string;
             conditions?: components["schemas"]["WatchCondition"][];
+            /** @description Clear the replacement gate. Do not send a gate with this option. */
+            clear_gate?: boolean;
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -11862,7 +12001,10 @@ export interface components {
             allow_unpriced?: boolean;
             daily_run_cap?: number;
             time_zone?: string;
+            /** @description Required when replacing a standing watch. Use the revision reviewed by the person. */
             revision?: number;
+            /** @description Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch. */
+            enable?: boolean;
         };
         KeepWatchResponse: {
             standing_watch: components["schemas"]["StandingWatch"];
@@ -11881,6 +12023,11 @@ export interface components {
             deleted: boolean;
         };
         WatchEvent: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
             /** @enum {string} */
             action: "updated" | "deleted";
             /** Format: uuid */
@@ -11909,7 +12056,7 @@ export interface components {
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid";
+        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -12371,6 +12518,11 @@ export interface components {
         };
         /** @enum {string} */
         WaitDeliveryState: "waiting" | "report_pending" | "delivering";
+        /**
+         * @description Closed reason why the credential indexer is running the current step.
+         * @enum {string}
+         */
+        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh" | "coverage_repair" | "publication_wait";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
@@ -12378,7 +12530,34 @@ export interface components {
             root_label: string;
             directories_visited: number;
             credential_files_read: number;
+            /** @description Closed reason why the current credential indexing step is running. */
+            step_reason?: components["schemas"]["CredentialIndexingStepReason"];
+            /**
+             * Format: int64
+             * @description Per-root step sequence. The host publishes no progress from a step older than the latest one.
+             */
+            step_sequence?: number;
+            /**
+             * Format: int64
+             * @description Monotonic cumulative directories visited across steps for this root lifetime.
+             */
+            cumulative_directories_visited?: number;
+            /**
+             * Format: int64
+             * @description Monotonic cumulative credential files read across steps for this root lifetime.
+             */
+            cumulative_credential_files_read?: number;
         };
+        /**
+         * @description Why a host activity lease exists on behalf of a call or background job.
+         * @enum {string}
+         */
+        ActivityCallRole: "coordinator" | "worker" | "utility" | "background";
+        /**
+         * @description Closed local preparation phase active or stalled before provider transport.
+         * @enum {string}
+         */
+        ActivityLocalPhase: "turn_preparation" | "message_assembly" | "tool_projection" | "policy_binding" | "history_read" | "history_fit" | "outbound_gate" | "credential_wait";
         /**
          * @description Structured source of model-visible content; independent of provider role.
          * @enum {string}
@@ -12442,8 +12621,13 @@ export interface components {
             /** @description Inclusive 1-based last line of a path_file reference's scope. */
             end_line?: number;
         };
+        /**
+         * @description The host decision on a declared verification objective.
+         * @enum {string}
+         */
+        VerificationDecision: "verified" | "failed" | "unverified" | "skipped";
         ProgressVerification: {
-            status: string;
+            status: components["schemas"]["VerificationDecision"];
             reason?: string;
             receipt_id?: string;
             subject?: string;
@@ -12657,6 +12841,66 @@ export interface components {
             /** @description How many subjects there are; larger than the sample when it was capped. */
             count?: number;
         };
+        /** @description Primary declared verification objective for the closeout. */
+        CompletionReportRequestedCheck: {
+            objective_id: string;
+            subject: string;
+            version?: string;
+            assertion?: string;
+            selector?: string;
+            expected?: string;
+            decision: components["schemas"]["VerificationDecision"];
+            reason?: string;
+        };
+        /**
+         * @description How a verification attempt relates to the declared objective.
+         * @enum {string}
+         */
+        VerificationRunDisposition: "exact" | "related" | "configured_project_check" | "observation";
+        /**
+         * @description How far a verification attempt ran.
+         * @enum {string}
+         */
+        VerificationExecutionState: "unstarted" | "running" | "executed" | "unknown";
+        /**
+         * @description The verdict a settled verification attempt observed.
+         * @enum {string}
+         */
+        VerificationObservedVerdict: "passed" | "failed" | "unverifiable" | "skipped";
+        /**
+         * @description What a verification attempt covers, derived from its run disposition.
+         * @enum {string}
+         */
+        VerificationCoverage: "declared_objective" | "related_attempt" | "project_check" | "undeclared";
+        /** @description One host-observed verification attempt or check observation. */
+        CompletionReportVerificationAttempt: {
+            check_ref: string;
+            /** @description Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise. */
+            tool_call_id?: string;
+            display_name: string;
+            objective_id?: string;
+            subject?: string;
+            observed_version?: string;
+            objective_decision?: components["schemas"]["VerificationDecision"];
+            run_disposition: components["schemas"]["VerificationRunDisposition"];
+            execution_state: components["schemas"]["VerificationExecutionState"];
+            observed_verdict?: components["schemas"]["VerificationObservedVerdict"];
+            exit_code?: number;
+            assertion_satisfied?: boolean;
+            /** @enum {string} */
+            source_match: "current" | "different_source" | "unknown";
+            coverage: components["schemas"]["VerificationCoverage"];
+            prior_user_intent?: boolean;
+            detail_ref?: string;
+            stale_reason?: string;
+            refusal_code?: string;
+        };
+        /** @description Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence. */
+        CompletionReportVerificationSummary: {
+            requested_check?: components["schemas"]["CompletionReportRequestedCheck"];
+            attempts: components["schemas"]["CompletionReportVerificationAttempt"][];
+            omitted_count: number;
+        };
         /** @description Identity of a grounded completion report. Present on every message of kind completion_report. Only a run-scoped completion from a workflow with enabled reports can produce a PDF; session and phase completions are ordinary replies without document downloads. */
         CompletionReportMeta: {
             scope: components["schemas"]["CompletionReportScope"];
@@ -12678,6 +12922,8 @@ export interface components {
             set_asides?: components["schemas"]["CompletionReportSetAside"][];
             /** @description Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted. */
             defects?: components["schemas"]["CompletionReportDefect"][];
+            /** @description Host-authored bounded verification summary captured at closeout. Persisted once on the completion message so reload reads the historical snapshot. */
+            verification_summary?: components["schemas"]["CompletionReportVerificationSummary"];
         };
         /**
          * @description Source of a web index warming operation.
@@ -13199,6 +13445,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside target.
+             */
+            location_id?: string;
             entry_kind: components["schemas"]["NavigationEntryKind"];
             /** Format: uuid */
             worker_id?: string;
@@ -13268,6 +13519,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside reference.
+             */
+            location_id?: string;
             entry_kind?: components["schemas"]["NavigationEntryKind"];
             status: components["schemas"]["NavigationStatus"];
             unavailable_reason?: components["schemas"]["NavigationUnavailableReason"];
@@ -17866,10 +18122,10 @@ export interface components {
         };
         ProjectSettingsRejectedRow: {
             /**
-             * @description Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. Clients branch on this rather than on detail.
+             * @description Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
              * @enum {string}
              */
-            code: "project_unreadable";
+            code: "project_unreadable" | "project_fields_forbidden";
             /** @description What was wrong, naming the file. */
             detail: string;
         };
@@ -19404,6 +19660,11 @@ export interface components {
             id: string;
             view: components["schemas"]["SourceView"];
         };
+        /**
+         * @description State a standing watch update may request.
+         * @enum {string}
+         */
+        StandingWatchUpdateState: "enabled";
         /** @enum {string} */
         EventScopeKind: "device" | "project" | "session";
         /** @description Closed, attributable delivery scope for an event. */
@@ -26156,13 +26417,15 @@ export interface operations {
     };
     listProjectSourceSymbols: {
         parameters: {
-            query: {
+            query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
-                /** @description Root-relative path */
-                path: string;
+                /** @description Recorded file ID. Required for outside files. Use without path or root_id. */
+                file_id?: string;
+                /** @description Attached-root-relative path. Required when file_id is omitted. */
+                path?: string;
                 /** @description Pin the read to one attached root */
                 root_id?: string;
             };
@@ -30776,7 +31039,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Settings limits */
+            /** @description Effective settings limits */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -30807,7 +31070,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated settings limits */
+            /** @description Effective settings limits after the update */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -33978,7 +34241,7 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    listProjectWatches: {
+    getProjectWatchSnapshot: {
         parameters: {
             query?: {
                 owner?: "agent" | "person" | "all";
@@ -33991,13 +34254,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Project watches and daily spend ceiling summary */
+            /** @description Project watches, standing run history, event position and daily spend estimate */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectWatchListResponse"];
+                    "application/json": components["schemas"]["ProjectWatchSnapshot"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -34076,7 +34339,9 @@ export interface operations {
     };
     deleteStandingWatch: {
         parameters: {
-            query?: never;
+            query: {
+                revision: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectId"];
@@ -34227,9 +34492,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandingWatchRevisionRequest"];
+            };
+        };
         responses: {
-            /** @description Created and dispatched standing-watch run */
+            /** @description Recorded standing-watch run with its current admission status */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -34243,6 +34512,8 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
@@ -34553,6 +34824,8 @@ export type LogDigestFieldStat = components["schemas"]["LogDigestFieldStat"];
 export type LogDigestTimeSpan = components["schemas"]["LogDigestTimeSpan"];
 export type LogFormat = components["schemas"]["LogFormat"];
 export type LLMCallStatus = components["schemas"]["LLMCallStatus"];
+export type LLMCallWaitPhase = components["schemas"]["LLMCallWaitPhase"];
+export type LLMCallTerminalCause = components["schemas"]["LLMCallTerminalCause"];
 export type LLMRetryReason = components["schemas"]["LLMRetryReason"];
 export type MessageChangeOp = components["schemas"]["MessageChangeOp"];
 export type AgentPool = components["schemas"]["AgentPool"];
@@ -34963,6 +35236,7 @@ export type WorkflowScope = components["schemas"]["WorkflowScope"];
 export type WorkflowSummary = components["schemas"]["WorkflowSummary"];
 export type WorkflowTemplateParameter = components["schemas"]["WorkflowTemplateParameter"];
 export type WorkflowTemplateSummary = components["schemas"]["WorkflowTemplateSummary"];
+export type DefaultWorkflowId = components["schemas"]["DefaultWorkflowId"];
 export type WatchCalendarSchedule = components["schemas"]["WatchCalendarSchedule"];
 export type WatchCondition = components["schemas"]["WatchCondition"];
 export type WatchGate = components["schemas"]["WatchGate"];
@@ -34975,7 +35249,7 @@ export type AgentWatch = components["schemas"]["AgentWatch"];
 export type WatchRun = components["schemas"]["WatchRun"];
 export type StandingWatch = components["schemas"]["StandingWatch"];
 export type ProjectWatch = components["schemas"]["ProjectWatch"];
-export type ProjectWatchListResponse = components["schemas"]["ProjectWatchListResponse"];
+export type ProjectWatchSnapshot = components["schemas"]["ProjectWatchSnapshot"];
 export type AgentWatchListResponse = components["schemas"]["AgentWatchListResponse"];
 export type WatchRunListResponse = components["schemas"]["WatchRunListResponse"];
 export type CreateStandingWatchRequest = components["schemas"]["CreateStandingWatchRequest"];
@@ -35032,12 +35306,16 @@ export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOu
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
 export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];
+export type CredentialIndexingStepReason = components["schemas"]["CredentialIndexingStepReason"];
 export type CredentialIndexingProgress = components["schemas"]["CredentialIndexingProgress"];
+export type ActivityCallRole = components["schemas"]["ActivityCallRole"];
+export type ActivityLocalPhase = components["schemas"]["ActivityLocalPhase"];
 export type MessageOrigin = components["schemas"]["MessageOrigin"];
 export type ContentAuthority = components["schemas"]["ContentAuthority"];
 export type ContentTrustTier = components["schemas"]["ContentTrustTier"];
 export type MessageReferenceKind = components["schemas"]["MessageReferenceKind"];
 export type MessageContentPart = components["schemas"]["MessageContentPart"];
+export type VerificationDecision = components["schemas"]["VerificationDecision"];
 export type ProgressVerification = components["schemas"]["ProgressVerification"];
 export type ProgressState = components["schemas"]["ProgressState"];
 export type ProgressCompleteMeta = components["schemas"]["ProgressCompleteMeta"];
@@ -35065,6 +35343,13 @@ export type CompletionReportRating = components["schemas"]["CompletionReportRati
 export type CompletionReportSetAside = components["schemas"]["CompletionReportSetAside"];
 export type CompletionReportDefectCode = components["schemas"]["CompletionReportDefectCode"];
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
+export type CompletionReportRequestedCheck = components["schemas"]["CompletionReportRequestedCheck"];
+export type VerificationRunDisposition = components["schemas"]["VerificationRunDisposition"];
+export type VerificationExecutionState = components["schemas"]["VerificationExecutionState"];
+export type VerificationObservedVerdict = components["schemas"]["VerificationObservedVerdict"];
+export type VerificationCoverage = components["schemas"]["VerificationCoverage"];
+export type CompletionReportVerificationAttempt = components["schemas"]["CompletionReportVerificationAttempt"];
+export type CompletionReportVerificationSummary = components["schemas"]["CompletionReportVerificationSummary"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
 export type IndexWarmingTrigger = components["schemas"]["IndexWarmingTrigger"];
 export type IndexWarmingTier = components["schemas"]["IndexWarmingTier"];
@@ -35715,6 +36000,7 @@ export type SourceComparisonSearchPage = components["schemas"]["SourceComparison
 export type SourceViewSearchPage = components["schemas"]["SourceViewSearchPage"];
 export type SourcePresentationCreate = components["schemas"]["SourcePresentationCreate"];
 export type SourcePresentation = components["schemas"]["SourcePresentation"];
+export type StandingWatchUpdateState = components["schemas"]["StandingWatchUpdateState"];
 export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];
 export type EventEnvelopeBase = components["schemas"]["EventEnvelopeBase"];

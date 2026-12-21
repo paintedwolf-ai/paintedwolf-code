@@ -72,6 +72,7 @@ anchor_stages:
   content.output: pre_invoke
   content.tool_result: pre_invoke
   credential.assignment: pre_invoke
+  credential.reference_publication: post_tool
 
 profiles:
   - filesystem
@@ -870,12 +871,15 @@ host_facts:
    observation: Saturating 32-bit count of post-activation filesystem operations refused by Portable Python's catch-all root mount in this tool call.
  - name: paintedwolf.python_outside_paths_display
    type: string
+   diagnostic: true
    observation: Bounded, screened, quoted and control-escaped display of up to eight first-seen refused outside paths within 128 UTF-8 bytes, or empty when no showable path was recorded.
  - name: paintedwolf.python_outside_withheld
    type: bool
+   diagnostic: true
    observation: True when at least one refused outside path exceeded the retained path length and was withheld from the display.
  - name: paintedwolf.python_folders_display
    type: string
+   diagnostic: true
    observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or empty when none apply.
  - name: paintedwolf.python_outside_read_route
    type: string

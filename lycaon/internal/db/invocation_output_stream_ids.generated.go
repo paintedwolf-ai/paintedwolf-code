@@ -9,6 +9,7 @@ type InvocationOutputStream string
 const (
 	InvocationOutputStreamStdout    InvocationOutputStream = "stdout"
 	InvocationOutputStreamStderr    InvocationOutputStream = "stderr"
+	InvocationOutputStreamEffects   InvocationOutputStream = "effects"
 	InvocationOutputStreamDetail    InvocationOutputStream = "detail"
 	InvocationOutputStreamSource    InvocationOutputStream = "source"
 	InvocationOutputStreamArguments InvocationOutputStream = "arguments"
@@ -17,6 +18,7 @@ const (
 var allInvocationOutputStreamValues = []InvocationOutputStream{
 	InvocationOutputStreamStdout,
 	InvocationOutputStreamStderr,
+	InvocationOutputStreamEffects,
 	InvocationOutputStreamDetail,
 	InvocationOutputStreamSource,
 	InvocationOutputStreamArguments,
@@ -32,7 +34,7 @@ func AllInvocationOutputStreamValues() []InvocationOutputStream {
 // commits.
 func (v InvocationOutputStream) IsAwaitsPublication() bool {
 	switch v {
-	case InvocationOutputStreamStdout, InvocationOutputStreamStderr, InvocationOutputStreamDetail:
+	case InvocationOutputStreamStdout, InvocationOutputStreamStderr, InvocationOutputStreamEffects, InvocationOutputStreamDetail:
 		return true
 	}
 	return false
@@ -40,7 +42,7 @@ func (v InvocationOutputStream) IsAwaitsPublication() bool {
 
 // InvocationOutputStreamAwaitsPublicationValues returns the awaits_publication group in vocab order.
 func InvocationOutputStreamAwaitsPublicationValues() []InvocationOutputStream {
-	return []InvocationOutputStream{InvocationOutputStreamStdout, InvocationOutputStreamStderr, InvocationOutputStreamDetail}
+	return []InvocationOutputStream{InvocationOutputStreamStdout, InvocationOutputStreamStderr, InvocationOutputStreamEffects, InvocationOutputStreamDetail}
 }
 
 // IsProcess reports whether the value is in the process group: The stream

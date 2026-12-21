@@ -179,6 +179,9 @@ export const API_ERROR_CODE_GROUPS = {
   overlay_format_unsupported: [],
   overlay_format_invalid: [],
   project_settings_need_repair: [],
+  project_limits_device_only: [],
+  project_spend_looser: [],
+  project_spend_ceiling_required: [],
   project_approvals_need_repair: [],
   root_not_found: [],
   root_busy: [],
@@ -422,6 +425,7 @@ export const API_ERROR_CODE_GROUPS = {
   watch_not_person_owned: [],
   watch_keep_unavailable: [],
   watch_condition_invalid: [],
+  watch_capacity_reached: [],
 } as const satisfies Record<ApiErrorCode, readonly ApiErrorCodeGroup[]>;
 
 /** Whether value is a ApiErrorCode this build knows. */
