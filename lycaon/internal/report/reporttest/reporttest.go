@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/report"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 // AssertReportInput validates required core fields and well-formed optional
@@ -196,7 +196,7 @@ func LoadReportInputFixture(t testing.TB, name string) report.ReportInput {
 }
 
 func reportInputTestdataDir() string {
-	_, file, _, _ := runtime.Caller(0)
+	file := testpath.CallerFile()
 	return filepath.Join(filepath.Dir(file), "..", "testdata", "report_input")
 }
 
