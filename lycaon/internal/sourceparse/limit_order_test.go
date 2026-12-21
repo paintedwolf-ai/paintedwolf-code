@@ -95,6 +95,7 @@ type statement struct {
 	limitedFiles    int64
 	limitedUnscoped bool
 	narrows         bool
+	statements      []shell.StatementResult
 }
 
 const mark = "SELECT 'statement';"
@@ -124,6 +125,7 @@ func (s *session) run(limit int64, statements ...string) statement {
 		limitedFiles:    res.LimitedFiles,
 		limitedUnscoped: res.LimitedUnscoped,
 		narrows:         res.PrefixNarrows(),
+		statements:      res.Statements,
 	}
 	parts := strings.Split(out.String(), "statement\n")
 	answer.perStatement = make([][]string, len(parts))
@@ -448,6 +450,9 @@ func TestMixedLimitedSequencePreservesPerStatementEffectsAndAttribution(t *testi
 	if standalone[unscopedSQL].status != 3 || standalone[unscopedSQL].limitedFiles == 0 || !standalone[unscopedSQL].limitedUnscoped || standalone[unscopedSQL].narrows || len(standalone[unscopedSQL].rows) == 0 {
 		t.Fatalf("standalone unscoped = %+v", standalone[unscopedSQL])
 	}
+	if standalone[scopedSQL].limitedFiles == standalone[unscopedSQL].limitedFiles {
+		t.Fatalf("scoped and unscoped standalone omitted counts collided (%d); need distinct counts to catch swapped attribution", standalone[scopedSQL].limitedFiles)
+	}
 	for _, okSQL := range []string{successSQL, coverageSQL} {
 		if standalone[okSQL].status != 0 || standalone[okSQL].incomplete || standalone[okSQL].limitedFiles != 0 || len(standalone[okSQL].rows) == 0 {
 			t.Fatalf("standalone %s = %+v", okSQL, standalone[okSQL])
@@ -473,30 +478,30 @@ func TestMixedLimitedSequencePreservesPerStatementEffectsAndAttribution(t *testi
 				wantUnscoped = wantUnscoped || standalone[sql].limitedUnscoped
 			}
 
-			// Single invocation: check every statement's rows, per-statement
-			// stderr diagnostics, and whole-invocation attribution.
+			// Single invocation: check every statement's rows and typed
+			// per-statement identity, status, and omission attribution before
+			// formatting, plus whole-invocation aggregate attribution.
 			one := openSession(t, w)
 			got := one.run(limit, seq.stmts...)
 			one.close()
 			if len(got.perStatement) != len(seq.stmts) {
 				t.Fatalf("got %d statement outputs, want %d", len(got.perStatement), len(seq.stmts))
 			}
+			wantStmtCount := 2*len(seq.stmts) - 1
+			if len(got.statements) != wantStmtCount {
+				t.Fatalf("got %d typed statement results, want %d", len(got.statements), wantStmtCount)
+			}
 			for i, sql := range seq.stmts {
 				want := standalone[sql]
 				if !slices.Equal(got.perStatement[i], want.rows) {
 					t.Fatalf("statement %d (%s) rows = %d, standalone %d", i+1, sql, len(got.perStatement[i]), len(want.rows))
 				}
-				stmtNum := 2*i + 1 // mark sits between statements
-				prefix := fmt.Sprintf("sqlite3: statement %d: incomplete evidence:", stmtNum)
-				hasDiag := strings.Contains(got.stderr, prefix)
-				if hasDiag != (want.status == 3) {
-					t.Fatalf("statement %d (%s) diagnostic=%v, want %v; stderr=%q", stmtNum, sql, hasDiag, want.status == 3, got.stderr)
-				}
-				if want.limitedFiles > 0 {
-					wantNote := fmt.Sprintf("resource_limit_files=%d", want.limitedFiles)
-					if !strings.Contains(got.stderr, wantNote) {
-						t.Fatalf("statement %d missing %q in stderr=%q", stmtNum, wantNote, got.stderr)
-					}
+				stmt := got.statements[2*i]
+				wantIndex := 2*i + 1
+				if stmt.Index != wantIndex || stmt.Status != want.status || stmt.IncompleteEvidence != want.incomplete ||
+					stmt.LimitedFiles != want.limitedFiles || stmt.LimitedUnscoped != want.limitedUnscoped {
+					t.Fatalf("statement %d (%s) typed = %+v, want (Index=%d Status=%d Incomplete=%v LimitedFiles=%d LimitedUnscoped=%v)",
+						wantIndex, sql, stmt, wantIndex, want.status, want.incomplete, want.limitedFiles, want.limitedUnscoped)
 				}
 			}
 			if got.status != 3 || !got.incomplete || got.limitedFiles != wantLimited || got.limitedUnscoped != wantUnscoped || got.narrows != seq.wantPrefix {

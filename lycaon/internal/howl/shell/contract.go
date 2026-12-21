@@ -75,6 +75,20 @@ type Result struct {
 	LimitedUnscoped bool
 	Commits         []Commit
 	Evidence        []Source
+	// Statements records each completed statement's typed status and
+	// resource-limit attribution before stderr formatting.
+	Statements []StatementResult
+}
+
+// StatementResult holds one completed statement's typed identity, status,
+// and resource-limit attribution before stderr formatting.
+type StatementResult struct {
+	Index              int
+	Status             int
+	IncompleteEvidence bool
+	UnresolvedCalls    int64
+	LimitedFiles       int64
+	LimitedUnscoped    bool
 }
 
 // PrefixNarrows reports files left out at the resource limit only by reads

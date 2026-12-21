@@ -175,12 +175,19 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		}
 	}
 	s.store.retainViews()
+	stmt := StatementResult{Index: s.statements}
 	if reason := s.result.recordSources(deps); reason != "" {
+		stmt.Status = 3
+		stmt.IncompleteEvidence = true
+		stmt.UnresolvedCalls = s.unresolved
+		stmt.LimitedFiles = s.limited
+		stmt.LimitedUnscoped = s.unscoped
 		s.result.UnresolvedCalls += s.unresolved
 		s.result.LimitedFiles += s.limited
 		s.result.LimitedUnscoped = s.result.LimitedUnscoped || s.unscoped
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, EvidenceNote(s.unresolved, s.limited))
 	}
+	s.result.Statements = append(s.result.Statements, stmt)
 	return nil
 }
 
