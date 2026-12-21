@@ -40,7 +40,7 @@ Setup installs Den dependencies and distribution tools. Verification checks
 prerequisites and copies staged inputs without fetching; prepare worktrees first.
 Hosted and offline hosts use `./task setup-dev -- --ci-inputs`
 (`./task --summary setup-dev` lists modes). With direnv, setup authorizes `.envrc`;
-run `./task` from the repo root.
+run `./task` from repo root.
 
 ### Apple silicon hosts
 
