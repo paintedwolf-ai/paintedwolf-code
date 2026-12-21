@@ -212,11 +212,22 @@ func RebindableWatch(t testing.TB) (root string, replace func()) {
 	}
 }
 
-// SettleWatch requires the platform barrier and observer delivery. The
-// harness controls cancellation, including tests without a wall deadline.
+func expectedSettleStatus(barrierOrdered bool) repochange.SettleStatus {
+	if barrierOrdered {
+		return repochange.SettleQuiet
+	}
+	return repochange.SettleUnproven
+}
+
+// SettleWatch requires the platform's strongest settle guarantee and observer
+// delivery: SettleQuiet where the platform barrier is ordered, and
+// SettleUnproven where the platform cannot prove stream ordering (still
+// draining in-process debouncer and observer deliveries). The harness controls
+// cancellation, including tests without a wall deadline.
 func SettleWatch(t testing.TB, root string) {
 	t.Helper()
-	if status := SettleRootStatus(t, root); status != repochange.SettleQuiet {
-		t.Fatalf("settle %q: %v", root, status)
+	want := expectedSettleStatus(repochange.PlatformBarrierOrdered)
+	if status := SettleRootStatus(t, root); status != want {
+		t.Fatalf("settle %q: got %v, want %v", root, status, want)
 	}
 }

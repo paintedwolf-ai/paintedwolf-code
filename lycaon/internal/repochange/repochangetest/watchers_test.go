@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -167,5 +168,15 @@ func TestSuiteCleanupRunsUnboundedWithoutSharedDeadline(t *testing.T) {
 	panicErr, ok := recovered.(error)
 	if !ok || !errors.Is(panicErr, wantErr) {
 		t.Fatalf("unbounded failure panic = %T (%v), want error wrapping %v", recovered, recovered, wantErr)
+	}
+}
+
+func TestExpectedSettleStatusMatchesBarrierOrdering(t *testing.T) {
+	t.Parallel()
+	if got := expectedSettleStatus(true); got != repochange.SettleQuiet {
+		t.Fatalf("expectedSettleStatus(true) = %v, want SettleQuiet", got)
+	}
+	if got := expectedSettleStatus(false); got != repochange.SettleUnproven {
+		t.Fatalf("expectedSettleStatus(false) = %v, want SettleUnproven", got)
 	}
 }
