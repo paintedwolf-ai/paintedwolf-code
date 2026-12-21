@@ -622,7 +622,6 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		`cat < outside.txt`,
 		`cat "$skills/demo/SKILL.md" > out.txt`,
 		`ls .`,
-		`sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
 	} {
@@ -633,6 +632,9 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		if got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
 			t.Fatalf("forbidden records-scope %q refusal = %+v, want COMMAND_RECORDS_NOT_AVAILABLE", script, got.Refusal)
 		}
+	}
+	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`); got.Status == 0 || got.CompletedEffects != 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_DATABASE_STOPPED" || got.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
+		t.Fatalf("root write under records-scope: status=%d effects=%d refusal=%+v", got.Status, got.CompletedEffects, got.Refusal)
 	}
 }
 
