@@ -172,7 +172,7 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 		return nil, nil
 	}
 	pid := strings.TrimSpace(projectID)
-	rows, err := s.db.QueryContext(ctx, windowQuery, pid, pid, endedSince.UTC().Format(time.RFC3339Nano))
+	rows, err := s.db.QueryContext(ctx, watchRunsWindowSQL, pid, pid, endedSince.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, err
 	}

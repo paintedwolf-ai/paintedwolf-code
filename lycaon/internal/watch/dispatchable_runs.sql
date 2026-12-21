@@ -1,9 +1,5 @@
-SELECT r.run_id
-		FROM watch_runs r
-		JOIN watch_registrations wr ON wr.watch_id = r.watch_id
-		WHERE r.project_id = ? AND r.status IN (
-		  -- codegen:WatchRunStatus.not_started:start
-		  'pending', 'queued'
-		  -- codegen:WatchRunStatus.not_started:end
-		)
-		ORDER BY r.scheduled_for ASC, wr.created_at ASC, r.created_at ASC
+SELECT run_id,scheduled_for,created_at FROM watch_runs WHERE project_id=? AND status IN (
+  -- codegen:WatchRunStatus.not_started:start
+  'pending', 'queued'
+  -- codegen:WatchRunStatus.not_started:end
+) AND reserved_at IS NULL

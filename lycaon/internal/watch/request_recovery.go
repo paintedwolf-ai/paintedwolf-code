@@ -43,11 +43,7 @@ func (r reservedRequest) reconcile(ctx context.Context, s *Store) error {
 	release := true
 	if r.attempt != "" {
 		var admitted, outstanding bool
-		err := s.db.QueryRowContext(ctx, `SELECT
- EXISTS(SELECT 1 FROM model_outputs WHERE session_id=? AND turn_attempt_id=? AND iteration=?),
- EXISTS(SELECT 1 FROM turn_attempts a JOIN turns t ON t.id=a.turn_id
- WHERE t.session_id=? AND t.active_attempt_id=a.id AND t.status IN ('running','recovering')
- AND a.id=? AND a.status='running')`, r.session, r.attempt, r.iteration, r.session, r.attempt).Scan(&admitted, &outstanding)
+		err := s.db.QueryRowContext(ctx, reconcileReservedRequestAttemptSQL, r.session, r.attempt, r.iteration, r.session, r.attempt).Scan(&admitted, &outstanding)
 		if err != nil {
 			return err
 		}
@@ -58,7 +54,7 @@ func (r reservedRequest) reconcile(ctx context.Context, s *Store) error {
 	}
 	if r.worker != "" && !release {
 		var retired bool
-		err := s.db.QueryRowContext(ctx, `SELECT status IN ('complete','failed','canceled') FROM worker_jobs WHERE child_session_id=? AND id=?`, r.session, r.worker).Scan(&retired)
+		err := s.db.QueryRowContext(ctx, reconcileReservedRequestWorkerSQL, r.session, r.worker).Scan(&retired)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
