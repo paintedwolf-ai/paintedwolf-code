@@ -72,3 +72,33 @@ func TestProgramProgressExposesOnlyInstalledMutationDependencies(t *testing.T) {
 		t.Fatal("command envelope did not receive the installed mutation dependencies")
 	}
 }
+
+func TestClassifyTurnAdoption_InconsistentProgressKindAndPayload(t *testing.T) {
+	t.Parallel()
+
+	intent := api.Message{ID: "u-1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Do work"}
+
+	// Progress update kind without payload still classifies as adopted (kind-first).
+	kindOnly := []api.Message{
+		intent,
+		{ID: "p-1", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Kind: api.MessageKindProgressUpdate},
+	}
+	if got := classifyTurnAdoption(kindOnly, nil); got != turnAdoptionAdopted {
+		t.Fatalf("kind-only progress update = %v, want turnAdoptionAdopted", got)
+	}
+
+	// ProgressUpdate payload on a non-progress-update kind must not classify as adopted.
+	payloadOnly := []api.Message{
+		intent,
+		{
+			ID:             "n-1",
+			Role:           api.MessageRoleAssistant,
+			Origin:         api.MessageOriginModel,
+			Kind:           api.MessageKindAgentNote,
+			ProgressUpdate: &api.ProgressUpdateMeta{},
+		},
+	}
+	if got := classifyTurnAdoption(payloadOnly, nil); got != turnAdoptionNone {
+		t.Fatalf("payload-only non-progress kind = %v, want turnAdoptionNone", got)
+	}
+}

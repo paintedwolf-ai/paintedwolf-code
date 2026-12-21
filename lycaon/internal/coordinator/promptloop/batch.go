@@ -28,6 +28,9 @@ import (
 // storedCode resolves a code the session carries by identifier, such as a
 // program receipt's stop code, against the session's catalog.
 func (l *toolInvocations) storedCode(ctx context.Context, sessionID, id string) policycode.Code {
+	if l == nil || l.Deps.PolicyCode == nil {
+		return policycode.Code{}
+	}
 	code, _ := l.Deps.PolicyCode(ctx, sessionID, id)
 	return code
 }
