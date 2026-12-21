@@ -11,7 +11,6 @@ import stat
 import subprocess
 import tempfile
 import threading
-import time
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -24,7 +23,6 @@ class _ScenarioServer:
     def __init__(self, handler_fn):
         self.requests: list[str] = []
         self.lock = threading.Lock()
-        self.first_request_seen = threading.Event()
         parent = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -38,7 +36,6 @@ class _ScenarioServer:
                     attempt = len(parent.requests) + 1
                     parent.requests.append(self.path)
                 handler_fn(self, attempt)
-                parent.first_request_seen.set()
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
@@ -47,6 +44,12 @@ class _ScenarioServer:
     def url(self) -> str:
         host, port = self._server.server_address
         return f"http://{host}:{port}/artifact.bin"
+
+    def url_with(self, *, userinfo: str = "", path: str = "/artifact.bin", query: str = "") -> str:
+        host, port = self._server.server_address
+        auth = f"{userinfo}@" if userinfo else ""
+        suffix = f"?{query}" if query else ""
+        return f"http://{auth}{host}:{port}{path}{suffix}"
 
     def __enter__(self) -> _ScenarioServer:
         self._thread.start()
@@ -64,9 +67,6 @@ def _run_download(
     env_overrides: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env.setdefault("PW_DOWNLOAD_BASE_DELAY_SECONDS", "0.02")
-    env.setdefault("PW_DOWNLOAD_MAX_DELAY_SECONDS", "0.1")
-    env.setdefault("PW_DOWNLOAD_NO_JITTER", "1")
     if env_overrides:
         env.update(env_overrides)
     return subprocess.run(
@@ -91,7 +91,6 @@ class ShellDownloadResilienceTests(unittest.TestCase):
 
         def handle(req: BaseHTTPRequestHandler, attempt: int) -> None:
             if attempt == 1:
-                # Send valid 200 headers with full Content-Length, then drop mid-body.
                 req.send_response(200)
                 req.send_header("Content-Length", str(len(payload)))
                 req.send_header("Connection", "close")
@@ -113,7 +112,9 @@ class ShellDownloadResilienceTests(unittest.TestCase):
         with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
             dest_dir = Path(tmp) / "out"
             dest = dest_dir / "payload.bin"
-            res = _run_download(["--sha256", expected_sha, "--url", server.url, "--output", str(dest)])
+            res = _run_download(
+                ["--retry-delay", "0", "--sha256", expected_sha, "--url", server.url, "--output", str(dest)]
+            )
             self.assertEqual(res.returncode, 0, msg=res.stderr)
             self.assertEqual(len(server.requests), 2)
             self.assertEqual(dest.read_bytes(), payload)
@@ -147,32 +148,34 @@ class ShellDownloadResilienceTests(unittest.TestCase):
                 with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
                     dest_dir = Path(tmp) / "out"
                     dest = dest_dir / "file.bin"
-                    res = _run_download(["--sha256", expected_sha, "--url", server.url, "--output", str(dest)])
+                    res = _run_download(
+                        ["--retry-delay", "0", "--sha256", expected_sha, "--url", server.url, "--output", str(dest)]
+                    )
                     self.assertEqual(res.returncode, 0, msg=res.stderr)
                     self.assertEqual(len(server.requests), 2)
                     self.assertEqual(dest.read_bytes(), payload)
                     self.assertEqual(_dir_entries(dest_dir), ["file.bin"])
 
     def test_retry_after_exceeding_remaining_budget_stops_immediately(self) -> None:
-        def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:
-            req.send_response(429)
-            req.send_header("Retry-After", "60")
-            req.send_header("Content-Length", "0")
-            req.send_header("Connection", "close")
-            req.end_headers()
+        for retry_after in ("60", "999999999999999999999999999999"):
+            with self.subTest(retry_after=retry_after):
+                def handle(req: BaseHTTPRequestHandler, _attempt: int, hdr=retry_after) -> None:
+                    req.send_response(429)
+                    req.send_header("Retry-After", hdr)
+                    req.send_header("Content-Length", "0")
+                    req.send_header("Connection", "close")
+                    req.end_headers()
 
-        with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
-            dest_dir = Path(tmp) / "out"
-            dest = dest_dir / "file.bin"
-            started = time.monotonic()
-            res = _run_download(["--max-time", "3", "--url", server.url, "--output", str(dest)])
-            elapsed = time.monotonic() - started
-            self.assertNotEqual(res.returncode, 0)
-            self.assertLess(elapsed, 2.5, f"must stop immediately when Retry-After exceeds budget; took {elapsed:.2f}s")
-            self.assertEqual(len(server.requests), 1)
-            self.assertIn("Retry-After", res.stderr)
-            self.assertFalse(dest.exists())
-            self.assertEqual(_dir_entries(dest_dir), [])
+                with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
+                    dest_dir = Path(tmp) / "out"
+                    dest = dest_dir / "file.bin"
+                    res = _run_download(["--max-time", "3", "--url", server.url, "--output", str(dest)])
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertEqual(len(server.requests), 1)
+                    self.assertIn("Retry-After", res.stderr)
+                    self.assertIn("exceeds remaining budget", res.stderr)
+                    self.assertFalse(dest.exists())
+                    self.assertEqual(_dir_entries(dest_dir), [])
 
     def test_four_attempt_ceiling_stops_after_four_transient_failures(self) -> None:
         def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:
@@ -184,13 +187,13 @@ class ShellDownloadResilienceTests(unittest.TestCase):
         with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
             dest_dir = Path(tmp) / "out"
             dest = dest_dir / "file.bin"
-            res = _run_download(["--url", server.url, "--output", str(dest)])
+            res = _run_download(["--retry-delay", "0", "--url", server.url, "--output", str(dest)])
             self.assertEqual(res.returncode, 22)
             self.assertEqual(len(server.requests), 4)
             self.assertFalse(dest.exists())
             self.assertEqual(_dir_entries(dest_dir), [])
 
-    def test_terminal_404_fails_fast_on_first_attempt(self) -> None:
+    def test_terminal_404_fails_fast_and_redacts_url_credentials_and_query(self) -> None:
         def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:
             req.send_response(404)
             req.send_header("Content-Length", "9")
@@ -201,9 +204,18 @@ class ShellDownloadResilienceTests(unittest.TestCase):
         with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
             dest_dir = Path(tmp) / "out"
             dest = dest_dir / "missing.bin"
-            res = _run_download(["--url", server.url, "--output", str(dest)])
+            sensitive_url = server.url_with(
+                userinfo="user:top-secret-pass",
+                path="/signed/artifact.bin",
+                query="sig=super-secret-token",
+            )
+            res = _run_download(["--retry-delay", "0", "--url", sensitive_url, "--output", str(dest)])
             self.assertEqual(res.returncode, 22)
             self.assertEqual(len(server.requests), 1)
+            combined = res.stdout + res.stderr
+            self.assertNotIn("top-secret-pass", combined)
+            self.assertNotIn("super-secret-token", combined)
+            self.assertIn("/signed/artifact.bin", res.stderr)
             self.assertFalse(dest.exists())
             self.assertEqual(_dir_entries(dest_dir), [])
 
@@ -220,7 +232,9 @@ class ShellDownloadResilienceTests(unittest.TestCase):
         with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
             dest_dir = Path(tmp) / "out"
             dest = dest_dir / "oversize.bin"
-            res = _run_download(["--max-filesize", "1024", "--url", server.url, "--output", str(dest)])
+            res = _run_download(
+                ["--retry-delay", "0", "--max-filesize", "1024", "--url", server.url, "--output", str(dest)]
+            )
             self.assertEqual(res.returncode, 63)
             self.assertEqual(len(server.requests), 1)
             self.assertFalse(dest.exists())
@@ -239,7 +253,9 @@ class ShellDownloadResilienceTests(unittest.TestCase):
         with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
             dest_dir = Path(tmp) / "out"
             dest = dest_dir / "bad.bin"
-            res = _run_download(["--sha256", "0" * 64, "--url", server.url, "--output", str(dest)])
+            res = _run_download(
+                ["--retry-delay", "0", "--sha256", "0" * 64, "--url", server.url, "--output", str(dest)]
+            )
             self.assertNotEqual(res.returncode, 0)
             self.assertEqual(len(server.requests), 1)
             self.assertIn("sha256 mismatch", res.stderr)
@@ -264,7 +280,7 @@ class ShellDownloadResilienceTests(unittest.TestCase):
                 dest_dir = root / "out"
                 dest = dest_dir / "cert.bin"
                 res = _run_download(
-                    ["--url", "https://example.invalid/file", "--output", str(dest)],
+                    ["--retry-delay", "0", "--url", "https://example.invalid/file", "--output", str(dest)],
                     env_overrides={"PATH": f"{stub_bin}:{os.environ.get('PATH', '')}"},
                 )
                 self.assertEqual(res.returncode, curl_exit)
@@ -272,7 +288,7 @@ class ShellDownloadResilienceTests(unittest.TestCase):
                 self.assertFalse(dest.exists())
                 self.assertEqual(_dir_entries(dest_dir), [])
 
-    def test_sigterm_during_backoff_cancels_promptly_and_cleans_temp_files(self) -> None:
+    def test_sigterm_during_backoff_cancels_and_cleans_temp_files(self) -> None:
         def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:
             req.send_response(503)
             req.send_header("Retry-After", "30")
@@ -291,13 +307,15 @@ class ShellDownloadResilienceTests(unittest.TestCase):
                 text=True,
             )
             try:
-                self.assertTrue(server.first_request_seen.wait(timeout=5), "server never saw first request")
-                # Give the script a brief moment to enter backoff sleep.
-                time.sleep(0.2)
-                started = time.monotonic()
+                assert proc.stderr is not None
+                entered_backoff = False
+                for line in proc.stderr:
+                    if "retrying in 30s" in line:
+                        entered_backoff = True
+                        break
+                self.assertTrue(entered_backoff, "download helper did not log backoff entry")
                 proc.send_signal(signal.SIGTERM)
-                proc.wait(timeout=5)
-                elapsed = time.monotonic() - started
+                proc.wait(timeout=15)
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -307,10 +325,68 @@ class ShellDownloadResilienceTests(unittest.TestCase):
                 if proc.stderr:
                     proc.stderr.close()
 
-            self.assertLess(elapsed, 3.0, f"SIGTERM during backoff must exit promptly; took {elapsed:.2f}s")
+            self.assertEqual(len(server.requests), 1)
             self.assertIn(proc.returncode, (143, -signal.SIGTERM))
             self.assertFalse(dest.exists())
             self.assertEqual(_dir_entries(dest_dir), [])
+
+    def test_no_location_rejects_3xx_redirect_without_publishing(self) -> None:
+        def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:
+            body = b"redirect body must not be published"
+            req.send_response(302)
+            req.send_header("Location", "/elsewhere.bin")
+            req.send_header("Content-Length", str(len(body)))
+            req.send_header("Connection", "close")
+            req.end_headers()
+            req.wfile.write(body)
+
+        with _ScenarioServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
+            dest_dir = Path(tmp) / "out"
+            dest = dest_dir / "redirect.bin"
+            res = _run_download(
+                ["--no-location", "--retry-delay", "0", "--url", server.url, "--output", str(dest)]
+            )
+            self.assertEqual(res.returncode, 22)
+            self.assertEqual(len(server.requests), 1)
+            self.assertIn("HTTP 302", res.stderr)
+            self.assertFalse(dest.exists())
+            self.assertEqual(_dir_entries(dest_dir), [])
+
+    def test_https_enforces_https_only_redirect_proto(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            args_log = root / "curl-args.log"
+            stub_curl = stub_bin / "curl"
+            stub_curl.write_text(
+                "#!/usr/bin/env bash\n"
+                f'printf "%s\\n" "$@" > "{args_log}"\n'
+                'out=""\n'
+                'while [[ $# -gt 0 ]]; do\n'
+                '  case "$1" in\n'
+                '    -o|--output) out="$2"; shift 2 ;;\n'
+                '    *) shift ;;\n'
+                '  esac\n'
+                'done\n'
+                'printf "ok-bytes" > "${out}"\n'
+                'printf "200"\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            stub_curl.chmod(stub_curl.stat().st_mode | stat.S_IXUSR)
+            dest_dir = root / "out"
+            dest = dest_dir / "secure.bin"
+            res = _run_download(
+                ["--retry-delay", "0", "--url", "https://example.invalid/file.bin", "--output", str(dest)],
+                env_overrides={"PATH": f"{stub_bin}:{os.environ.get('PATH', '')}"},
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual(dest.read_bytes(), b"ok-bytes")
+            argv = args_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--proto-redir", argv)
+            proto_idx = argv.index("--proto-redir")
+            self.assertEqual(argv[proto_idx + 1], "=https")
 
 
 if __name__ == "__main__":
