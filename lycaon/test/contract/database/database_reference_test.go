@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testsetup/relationships"
@@ -90,7 +89,7 @@ func callerRows(t *testing.T, output string) {
 	}
 }
 
-func verifyCallerCLI(t *testing.T, f *programtest.Fixture, reader prompts.Reader, operand string) {
+func verifyCallerCLI(t *testing.T, f *databaseFixture, reader prompts.Reader, operand string) {
 	t.Helper()
 	blocks := callerBlocks(t, reader)
 	if len(blocks["sqlite"]) != 1 {
@@ -120,7 +119,7 @@ func verifyCallerGuest(t *testing.T, reader prompts.Reader, header string, run f
 
 // Use the same collision and encoding decisions in the rendered help,
 // Bash expansion and guest. The root variable belongs to a real folder.
-func verifyPythonCollision(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse, ordinary string) {
+func verifyPythonCollision(t *testing.T, f *databaseFixture, run func(map[string]any) portablepython.ToolResponse, ordinary string) {
 	t.Helper()
 	const label = "$x %名"
 	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "fixture"}, Roots: []workspace.Root{

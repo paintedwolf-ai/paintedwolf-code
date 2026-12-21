@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"context"
@@ -58,14 +58,16 @@ func (g *databaseListingGate) take() []listingReview {
 func TestDatabaseListingAuthority(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	for _, operation := range []string{"list_dir", "stat"} {
-		testutil.FailErr(t, "bind native catalog operation", f.Runtime.Registry.RegisterOperation(operation))
+		if _, exists := f.Host.Registry.Operation(operation); !exists {
+			testutil.FailErr(t, "bind native catalog operation", f.Host.Registry.RegisterOperation(operation))
+		}
 	}
 	ctx := t.Context()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "bundled approval rules", err)
 	defer store.Close()
 	gate := &databaseListingGate{ApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources())}
-	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
 	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{
 		{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true, ReadOnly: true},
 		{ID: "r2", Label: "peer", Variable: "peer", Authority: "two", Visible: true, ReadOnly: true},
@@ -178,12 +180,14 @@ func TestDatabaseListingAuthority(t *testing.T) {
 func TestDatabaseListingNamesake(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	ctx := t.Context()
-	testutil.FailErr(t, "bind listing", f.Runtime.Registry.RegisterOperation("list_dir"))
+	if _, exists := f.Host.Registry.Operation("list_dir"); !exists {
+		testutil.FailErr(t, "bind listing", f.Host.Registry.RegisterOperation("list_dir"))
+	}
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "bundled rules", err)
 	defer store.Close()
 	gate := &databaseListingGate{ApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources())}
-	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
 	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{
 		{ID: "r1", Label: "db", Variable: "db", Authority: "registered", Visible: true, ReadOnly: true},
 		{ID: "hidden", Label: "hidden", Variable: "hidden", Authority: "hidden", ReadOnly: true},
@@ -281,14 +285,16 @@ func requireListingBlockedAtApproval(t *testing.T, raw string, err error, code s
 func TestDatabasePathReview(t *testing.T) {
 	f := newComposedProgramFixture(t, "http_request")
 	for _, name := range []string{"find", "grep", "read"} {
-		testutil.FailErr(t, "register "+name, f.Runtime.Registry.RegisterOperation(name))
+		if _, exists := f.Host.Registry.Operation(name); !exists {
+			testutil.FailErr(t, "register "+name, f.Host.Registry.RegisterOperation(name))
+		}
 	}
 	ctx := t.Context()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "rules", err)
 	defer store.Close()
 	gate := &databaseListingGate{ApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources())}
-	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
 	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{
 		{ID: "r", Label: "root", Variable: "root", Authority: "source", Visible: true},
 	}}}

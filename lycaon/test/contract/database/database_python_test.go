@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"context"
@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -36,7 +36,7 @@ func TestComposedPythonRegistry(t *testing.T) {
 	composedRegistry(t, true)
 }
 
-func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope.Service, sess *api.Session) {
+func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Service, sess *api.Session) {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
 	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
@@ -75,10 +75,8 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 			t.Fatalf("help delivery changed: %d renders, %d validations", renders, checks)
 		}
 	}
-	runner := &portablePythonRunner{boundary: f.Boundary}
-	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
-	commands.SetPortablePython(py)
-	commands.setProgramExecutor(f.Runtime.Executor)
+	f.Host.Commands.SetPortablePython(py)
+	defer f.Host.Commands.SetPortablePython(nil)
 	effects, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	profile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
@@ -104,7 +102,7 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	}
 	execute := func(t *testing.T, args map[string]any) portablepython.ToolResponse {
 		t.Helper()
-		raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
+		raw, err := f.Invoke(t, ctx, "python", args)
 		testutil.FailErr(t, "direct guest", err)
 		var out portablepython.ToolResponse
 		testutil.FailErr(t, "decode direct guest", json.Unmarshal([]byte(raw), &out))
@@ -196,7 +194,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 
 // The verified Go toolchain supplies a real OSS source without a network
 // dependency. Caller names and call order come from the Go source itself.
-func verifyPythonStandardLibrary(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse) {
+func verifyPythonStandardLibrary(t *testing.T, f *databaseFixture, run func(map[string]any) portablepython.ToolResponse) {
 	t.Helper()
 	goroot := build.Default.GOROOT
 	if goroot == "" {
@@ -257,9 +255,27 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	}
 }
 
-type workspaceDrafts struct{ *pythonEditorDocsStub }
+type workspaceDrafts struct {
+	tools.EditorDocuments
+	mu   sync.Mutex
+	docs map[string]*tools.EditorDocumentText
+}
 
-func (d workspaceDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, root, path string, recursive bool, visit func(tools.EditorDocumentState) error) error {
+func newWorkspaceDrafts() *workspaceDrafts {
+	return &workspaceDrafts{docs: make(map[string]*tools.EditorDocumentText)}
+}
+
+func (d *workspaceDrafts) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	doc, ok := d.docs[rootID+"/"+path]
+	if !ok {
+		return tools.EditorDocumentText{}, false, nil
+	}
+	return *doc, true, nil
+}
+
+func (d *workspaceDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, root, path string, recursive bool, visit func(tools.EditorDocumentState) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, doc := range d.docs {
@@ -290,11 +306,11 @@ func renderedPythonFolder(t *testing.T, text string) string {
 	return key
 }
 
-func verifyPythonDrafts(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse, folder string) {
+func verifyPythonDrafts(t *testing.T, f *databaseFixture, run func(map[string]any) portablepython.ToolResponse, folder string) {
 	t.Helper()
 	old := f.Configure
 	defer func() { f.Configure = old }()
-	d := workspaceDrafts{newPythonEditorDocsStub()}
+	d := newWorkspaceDrafts()
 	f.Configure = func(tc *tools.ToolContext) {
 		old(tc)
 		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
@@ -335,7 +351,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	}
 }
 
-func verifyPythonImports(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse, prompt func() string, pointer string) {
+func verifyPythonImports(t *testing.T, f *databaseFixture, run func(map[string]any) portablepython.ToolResponse, prompt func() string, pointer string) {
 	t.Helper()
 	ordinary := filepath.Join(f.Dir, "workspace.py")
 	testutil.FailErr(t, "create unrelated module", os.WriteFile(ordinary, []byte("OWNED=True\n"), 0600))
@@ -367,7 +383,7 @@ func verifyPythonImports(t *testing.T, f *programtest.Fixture, run func(map[stri
 	}
 }
 
-func verifyPythonOperands(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse) {
+func verifyPythonOperands(t *testing.T, f *databaseFixture, run func(map[string]any) portablepython.ToolResponse) {
 	t.Helper()
 	const query = "SELECT path,callee FROM guest_saved"
 	cli := callComposedProgram(t, f, `sqlite3 "$db/root.db" "`+query+`"`)
@@ -391,7 +407,7 @@ assert os.environ["db"] == "@db"
 
 // A single query visits every grammar through both installed routes. The
 // independent marker set specifies exact byte offsets, not parser ordinals.
-func verifyPythonGrammarMatrix(t *testing.T, ctx context.Context, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse) {
+func verifyPythonGrammarMatrix(t *testing.T, ctx context.Context, f *databaseFixture, run func(map[string]any) portablepython.ToolResponse) {
 	t.Helper()
 	for pass := range 2 {
 		files := map[string]string{}

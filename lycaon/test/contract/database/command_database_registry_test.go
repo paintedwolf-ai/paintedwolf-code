@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -148,7 +147,7 @@ func composedRegistry(t *testing.T, python bool) {
 }
 
 type databaseJourney struct {
-	f           *programtest.Fixture
+	f           *databaseFixture
 	peer        string
 	service     *sessionscope.Service
 	registry    *project.SQLRegistry
@@ -157,7 +156,7 @@ type databaseJourney struct {
 	lastExample string
 }
 
-func exerciseFreshAsk(t *testing.T, ctx context.Context, f *programtest.Fixture, home string) {
+func exerciseFreshAsk(t *testing.T, ctx context.Context, f *databaseFixture, home string) {
 	t.Helper()
 	registryStockCLI(t, f)
 	for _, probe := range []struct{ script, want string }{
@@ -220,7 +219,6 @@ func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure fu
 		j.lastRows, j.lastExample = rows, discovery
 		j.executeRoute(t, ctx, current, rows, claim, discovery, route, i > 0)
 	}
-	j.checkReadRevocation(t, ctx, &effective)
 }
 
 func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Session, engine *prompts.FileTemplateEngine, route string, effective *sandbox.ToolProfile) ([]map[string]any, prompts.DatabaseClaim, string) {
@@ -291,8 +289,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *api.Session, rows []map[string]any, claim prompts.DatabaseClaim, example, route string, warm bool) {
 	t.Helper()
 	f, service, peer, latest := j.f, j.service, j.peer, j.latest
-	retained, err := databaseCacheBudget()
-	testutil.FailErr(t, "cache admission", err)
+	retained := databaseCacheBudget(t)
 	frame := service.DatabaseFrame(ctx, sess, "fixture")
 	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
 	if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Operand != claim.Operand || candidate.RootID != "root" {

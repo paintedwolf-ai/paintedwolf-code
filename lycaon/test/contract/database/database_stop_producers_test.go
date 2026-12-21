@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package toolhost
+package database
 
 import (
 	"encoding/json"
@@ -53,7 +53,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	frame, err := d.Capture(ctx, reg, reg.Scope)
 	testutil.FailErr(t, "bind", err)
 	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
-	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
+	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
 	observations := installDatabaseRecoveryPlane(t, f, nil)
 
 	stop := func(script string) command.ProgramOutcome {
@@ -151,7 +151,7 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 	frame, err := d.Capture(ctx, reg, reg.Scope)
 	testutil.FailErr(t, "bind", err)
 	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
-	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
+	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
 	observations := installDatabaseRecoveryPlane(t, f, nil)
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "hints", err)

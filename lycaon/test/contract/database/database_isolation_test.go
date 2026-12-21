@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"archive/zip"
@@ -11,14 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // Exercise both the virtual spelling and an independently discovered live
 // backing file. A missing database or a globally read-only fixture cannot pass.
-func protectSavedDatabase(t *testing.T, f *programtest.Fixture, dir string) func(*testing.T) {
+func protectSavedDatabase(t *testing.T, f *databaseFixture, dir string) func(*testing.T) {
 	t.Helper()
 	snapshot := func() map[string][32]byte {
 		entries, err := os.ReadDir(dir)

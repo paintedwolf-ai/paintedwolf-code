@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -21,7 +20,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func exerciseDatabaseProjection(t *testing.T, ctx context.Context, f *programtest.Fixture, svc *sessionscope.Service, reg *project.SQLRegistry, sess *api.Session) {
+func exerciseDatabaseProjection(t *testing.T, ctx context.Context, f *databaseFixture, svc *sessionscope.Service, reg *project.SQLRegistry, sess *api.Session) {
 	t.Helper()
 	refs, err := svc.Roots(ctx, sess)
 	testutil.FailErr(t, "refs", err)

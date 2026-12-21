@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"bytes"
@@ -44,7 +44,7 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 		return n
 	}
 	gate := new(observedDatabaseGate)
-	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
 	// A missing ordinary path retains device ownership. The external program
 	// can be absent or subject to its existing device policy.
 	fresh := filepath.Join(f.Dir, "fresh.db")

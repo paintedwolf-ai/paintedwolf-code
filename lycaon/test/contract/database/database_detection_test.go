@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"context"
@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testsetup/relationships"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -71,7 +70,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 	testutil.FailErr(t, "bind", err)
 	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
 	gate := new(observedDatabaseGate)
-	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
 	for _, tc := range []struct {
 		script          string
 		local, redirect bool
@@ -165,7 +164,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 
 // Stock policy observes a settled child of the submitted program. Capture the
 // structured action, then independently run it in the same read-only registry.
-func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixture) {
+func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture) {
 	t.Helper()
 	// Preserve the ordinary active-catalog path, then exercise installed
 	// variants with the same authority, command and underlying source.
@@ -195,7 +194,7 @@ func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.
 
 // installDatabaseRecoveryPlane delivers rejections through effective policy and
 // records the next steps resolved for either database stop code.
-func installDatabaseRecoveryPlane(t *testing.T, f *programtest.Fixture, catalog *extpacks.EffectiveCatalog) *[]oar.ResolvedSteps {
+func installDatabaseRecoveryPlane(t *testing.T, f *databaseFixture, catalog *extpacks.EffectiveCatalog) *[]oar.ResolvedSteps {
 	t.Helper()
 	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
@@ -211,8 +210,8 @@ func installDatabaseRecoveryPlane(t *testing.T, f *programtest.Fixture, catalog 
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "hints", err)
-	f.Runtime.Executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)})
-	t.Cleanup(func() { f.Runtime.Executor.Rejections.SetBlockPlane(nil) })
+	f.Host.Executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)})
+	t.Cleanup(func() { f.Host.Executor.Rejections.SetBlockPlane(nil) })
 	observed := new([]oar.ResolvedSteps)
 	oar.ActiveNextStepObservers.Store(t.Name(), oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
 		if r.ID == DatabaseStoppedCode || r.ID == DatabaseStateUnverifiedCode {
@@ -223,7 +222,7 @@ func installDatabaseRecoveryPlane(t *testing.T, f *programtest.Fixture, catalog 
 	return observed
 }
 
-func runDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixture, catalog *extpacks.EffectiveCatalog, recovery string) {
+func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, catalog *extpacks.EffectiveCatalog, recovery string) {
 	t.Helper()
 	observations := installDatabaseRecoveryPlane(t, f, catalog)
 	reach := promptstest.StockToolReach(t, "command").WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))

@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"encoding/json"
@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -21,7 +20,7 @@ import (
 
 // The command receipt proves the displayed row, not the source it describes.
 // Load the committed ledger so this covers the actual citation boundary.
-func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
+func checkQueryCitations(t *testing.T, f *databaseFixture) {
 	t.Helper()
 	ctx := t.Context()
 	before := len(f.Delivered())
@@ -156,7 +155,7 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 
 // A receipt keeps attributing the bytes it displayed after the source moves
 // on, and an excerpt shared by two receipts is attributed by its full row.
-func checkStaleAndAmbiguousCitations(t *testing.T, f *programtest.Fixture, sessions *store.Repositories, roots evidence.CitationRoots, stale, staleRow string) {
+func checkStaleAndAmbiguousCitations(t *testing.T, f *databaseFixture, sessions *store.Repositories, roots evidence.CitationRoots, stale, staleRow string) {
 	t.Helper()
 	ctx := t.Context()
 	commit := func(sql string, status int) (string, string) {

@@ -1,17 +1,16 @@
-package toolhost
+package database
 
 import (
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell/testdata"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Check both program output and the persisted terminal stage. A working
 // external executable or a masked pipe error cannot satisfy this oracle.
-func registryStockCLI(t *testing.T, f *programtest.Fixture) {
+func registryStockCLI(t *testing.T, f *databaseFixture) {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 	t.Run("stock", func(t *testing.T) {
 		stock.Compare(t, func(t *testing.T, entry stock.Trial) {
@@ -34,7 +33,7 @@ func registryStockCLI(t *testing.T, f *programtest.Fixture) {
 	})
 }
 
-func checkSQLiteStage(t *testing.T, f *programtest.Fixture, program string, status int) {
+func checkSQLiteStage(t *testing.T, f *databaseFixture, program string, status int) {
 	t.Helper()
 	var count, managed int
 	testutil.FailErr(t, "read SQL execution", f.Database.QueryRowContext(t.Context(), `
@@ -45,7 +44,7 @@ func checkSQLiteStage(t *testing.T, f *programtest.Fixture, program string, stat
 	}
 }
 
-func registrySQLStreams(t *testing.T, f *programtest.Fixture) {
+func registrySQLStreams(t *testing.T, f *databaseFixture) {
 	for _, tc := range []struct {
 		name, script, output string
 		stage                int
