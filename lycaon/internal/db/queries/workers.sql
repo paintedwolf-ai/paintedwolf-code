@@ -566,12 +566,6 @@ WHERE m.worker_id = sqlc.arg(worker_id)
   AND r.seq IS NULL
   AND b.seq IS NULL;
 
--- name: GetWorkerMessageBySeq :one
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-FROM worker_messages
-WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
-
 -- name: InsertWorkerMessageReply :exec
 INSERT INTO worker_message_replies (worker_id, message_seq, reply_to_seq)
 VALUES (?, ?, ?);
@@ -643,12 +637,14 @@ ORDER BY seq;
 
 -- name: GetWorkerMessageHistoryRevision :one
 SELECT CAST(
-    (SELECT COUNT(*) FROM worker_messages WHERE worker_id = sqlc.arg(worker_id)) +
-    (SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = sqlc.arg(worker_id)) +
-    (SELECT COUNT(*) FROM worker_message_blocks WHERE worker_id = sqlc.arg(worker_id)) +
-    (SELECT COUNT(*) FROM worker_reply_requests WHERE worker_id = sqlc.arg(worker_id) AND state = 'waiting') +
-    2 * (SELECT COUNT(*) FROM worker_reply_requests WHERE worker_id = sqlc.arg(worker_id) AND state = 'answered') +
-    2 * (SELECT COUNT(*) FROM worker_reply_requests WHERE worker_id = sqlc.arg(worker_id) AND state = 'ended') +
-    (SELECT COUNT(*) FROM worker_round_openings WHERE worker_id = sqlc.arg(worker_id))
+    (SELECT COUNT(*) FROM worker_messages m WHERE m.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_message_reads r WHERE r.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_message_blocks b WHERE b.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'waiting') +
+    2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'answered') +
+    2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'ended') +
+    (SELECT COUNT(*) FROM worker_round_openings o WHERE o.worker_id = w.id)
     AS INTEGER
-) AS revision;
+) AS revision
+FROM workers w
+WHERE w.id = sqlc.arg(worker_id);

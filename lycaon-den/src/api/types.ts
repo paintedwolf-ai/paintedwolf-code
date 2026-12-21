@@ -6346,10 +6346,15 @@ export interface components {
             disposition_label?: string;
             /** @description Derived display label for workspace_state. */
             workspace_label?: string;
-            /** @description Worker messages not yet delivered to a coordinator turn. */
+            /** @description Worker messages not yet read by the coordinator. */
             unread_message_count?: number;
             /** @description Open worker reply requests waiting for a coordinator answer. */
             replies_waiting?: number;
+            /**
+             * Format: int64
+             * @description Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+             */
+            message_history_revision?: number;
             /**
              * Format: date-time
              * @description Most recent activity timestamp for recency ordering.
@@ -9122,7 +9127,7 @@ export interface components {
             egress?: "proxy_only" | "direct" | "local_only";
             /** @description worker: the worker's role. */
             role?: string;
-            /** @description worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
+            /** @description worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
             state?: string;
             /**
              * Format: int64
@@ -11134,8 +11139,11 @@ export interface components {
         };
         /** @enum {string} */
         WorkerMessageSenderRole: "coordinator" | "worker" | "person" | "host";
-        /** @enum {string} */
-        WorkerInstructionStatus: "applied" | "queued" | "not_applied";
+        /**
+         * @description Delivery queue state of an unread coordinator instruction on a running round.
+         * @enum {string}
+         */
+        WorkerInstructionStatus: "queued";
         WorkerHistoryRound: {
             ordinal: number;
             /**
@@ -11167,6 +11175,8 @@ export interface components {
             seq: number;
             sender_role: components["schemas"]["WorkerMessageSenderRole"];
             round_ordinal?: number;
+            /** @description Latest later round whose opening set carried this instruction. */
+            opened_round?: number;
             body: string;
             artifact_ref?: string;
             needs_reply?: boolean;
@@ -11175,7 +11185,16 @@ export interface components {
             reply_to?: number[];
             /** @description Reply request state when needs_reply is true. */
             reply_state?: components["schemas"]["WorkerReplyState"];
-            delivered: boolean;
+            /** @description True exactly when read_at is present. */
+            read: boolean;
+            read_state: components["schemas"]["WorkerMessageReadState"];
+            /**
+             * Format: date-time
+             * @description When the recipient's model read the complete body; absent until read.
+             */
+            read_at?: string;
+            /** @description Why the message could not be shown whole when read_state is blocked. */
+            blocked_reason?: components["schemas"]["WorkerMessageBlockReason"];
             instruction_status?: components["schemas"]["WorkerInstructionStatus"];
             /** Format: date-time */
             created_at: string;
@@ -16992,6 +17011,16 @@ export interface components {
          * @enum {string}
          */
         WorkerReplyState: "waiting" | "answered" | "ended";
+        /**
+         * @description Whether a message's complete body reached its recipient's model.
+         * @enum {string}
+         */
+        WorkerMessageReadState: "read" | "unread" | "blocked";
+        /**
+         * @description Why a message could not be shown whole to its recipient.
+         * @enum {string}
+         */
+        WorkerMessageBlockReason: "screened";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -34983,6 +35012,8 @@ export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
+export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
+export type WorkerMessageBlockReason = components["schemas"]["WorkerMessageBlockReason"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];

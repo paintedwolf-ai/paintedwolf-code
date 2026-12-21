@@ -726,6 +726,28 @@ func (q *Queries) GetWorkerMessageBySeq(ctx context.Context, arg GetWorkerMessag
 	return i, err
 }
 
+const getWorkerMessageHistoryRevision = `-- name: GetWorkerMessageHistoryRevision :one
+SELECT CAST(
+    (SELECT COUNT(*) FROM worker_messages m WHERE m.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_message_reads r WHERE r.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_message_blocks b WHERE b.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'waiting') +
+    2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'answered') +
+    2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'ended') +
+    (SELECT COUNT(*) FROM worker_round_openings o WHERE o.worker_id = w.id)
+    AS INTEGER
+) AS revision
+FROM workers w
+WHERE w.id = ?1
+`
+
+func (q *Queries) GetWorkerMessageHistoryRevision(ctx context.Context, workerID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerMessageHistoryRevision, workerID)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
 const getWorkerNameByJob = `-- name: GetWorkerNameByJob :one
 SELECT w.name FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = ?
 `
@@ -1935,36 +1957,70 @@ func (q *Queries) ListWorkerLaterPendingJobs(ctx context.Context, jobID string) 
 	return items, nil
 }
 
-const listWorkerMessageRepliesRange = `-- name: ListWorkerMessageRepliesRange :many
-SELECT message_seq, reply_to_seq
-FROM worker_message_replies
+const listWorkerLatestRoundOpenings = `-- name: ListWorkerLatestRoundOpenings :many
+SELECT seq, CAST(MAX(round) AS INTEGER) AS opened_round
+FROM worker_round_openings
 WHERE worker_id = ?1
-  AND message_seq >= ?2
-  AND message_seq <= ?3
-ORDER BY message_seq, reply_to_seq
+GROUP BY seq
+ORDER BY seq
 `
 
-type ListWorkerMessageRepliesRangeParams struct {
-	WorkerID string `json:"worker_id"`
-	MinSeq   int64  `json:"min_seq"`
-	MaxSeq   int64  `json:"max_seq"`
+type ListWorkerLatestRoundOpeningsRow struct {
+	Seq         int64 `json:"seq"`
+	OpenedRound int64 `json:"opened_round"`
 }
 
-type ListWorkerMessageRepliesRangeRow struct {
-	MessageSeq int64 `json:"message_seq"`
-	ReplyToSeq int64 `json:"reply_to_seq"`
-}
-
-func (q *Queries) ListWorkerMessageRepliesRange(ctx context.Context, arg ListWorkerMessageRepliesRangeParams) ([]ListWorkerMessageRepliesRangeRow, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerMessageRepliesRange, arg.WorkerID, arg.MinSeq, arg.MaxSeq)
+func (q *Queries) ListWorkerLatestRoundOpenings(ctx context.Context, workerID string) ([]ListWorkerLatestRoundOpeningsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerLatestRoundOpenings, workerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListWorkerMessageRepliesRangeRow
+	var items []ListWorkerLatestRoundOpeningsRow
 	for rows.Next() {
-		var i ListWorkerMessageRepliesRangeRow
-		if err := rows.Scan(&i.MessageSeq, &i.ReplyToSeq); err != nil {
+		var i ListWorkerLatestRoundOpeningsRow
+		if err := rows.Scan(&i.Seq, &i.OpenedRound); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerMessageBlocksByReader = `-- name: ListWorkerMessageBlocksByReader :many
+SELECT worker_id, seq, reader_session_id, reason, at
+FROM worker_message_blocks
+WHERE worker_id = ?1 AND reader_session_id = ?2
+ORDER BY seq
+`
+
+type ListWorkerMessageBlocksByReaderParams struct {
+	WorkerID        string `json:"worker_id"`
+	ReaderSessionID string `json:"reader_session_id"`
+}
+
+func (q *Queries) ListWorkerMessageBlocksByReader(ctx context.Context, arg ListWorkerMessageBlocksByReaderParams) ([]WorkerMessageBlocks, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerMessageBlocksByReader, arg.WorkerID, arg.ReaderSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerMessageBlocks
+	for rows.Next() {
+		var i WorkerMessageBlocks
+		if err := rows.Scan(
+			&i.WorkerID,
+			&i.Seq,
+			&i.ReaderSessionID,
+			&i.Reason,
+			&i.At,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2007,6 +2063,49 @@ func (q *Queries) ListWorkerMessageReadsByReader(ctx context.Context, arg ListWo
 			&i.Source,
 			&i.Ref,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerMessageRepliesRange = `-- name: ListWorkerMessageRepliesRange :many
+SELECT message_seq, reply_to_seq
+FROM worker_message_replies
+WHERE worker_id = ?1
+  AND message_seq >= ?2
+  AND message_seq <= ?3
+ORDER BY message_seq, reply_to_seq
+`
+
+type ListWorkerMessageRepliesRangeParams struct {
+	WorkerID string `json:"worker_id"`
+	MinSeq   int64  `json:"min_seq"`
+	MaxSeq   int64  `json:"max_seq"`
+}
+
+type ListWorkerMessageRepliesRangeRow struct {
+	MessageSeq int64 `json:"message_seq"`
+	ReplyToSeq int64 `json:"reply_to_seq"`
+}
+
+func (q *Queries) ListWorkerMessageRepliesRange(ctx context.Context, arg ListWorkerMessageRepliesRangeParams) ([]ListWorkerMessageRepliesRangeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerMessageRepliesRange, arg.WorkerID, arg.MinSeq, arg.MaxSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkerMessageRepliesRangeRow
+	for rows.Next() {
+		var i ListWorkerMessageRepliesRangeRow
+		if err := rows.Scan(&i.MessageSeq, &i.ReplyToSeq); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -120,7 +120,7 @@ type ActionFact struct {
 	Egress string `json:"egress,omitempty"`
 	// worker: the worker's role.
 	Role string `json:"role,omitempty"`
-	// worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
+	// worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
 	State string `json:"state,omitempty"`
 	// budget: amount used.
 	Used int64 `json:"used,omitempty"`
@@ -1513,10 +1513,12 @@ type BoardWorker struct {
 	DispositionLabel string `json:"disposition_label,omitempty"`
 	// Derived display label for workspace_state.
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
-	// Worker messages not yet delivered to a coordinator turn.
+	// Worker messages not yet read by the coordinator.
 	UnreadMessageCount int `json:"unread_message_count,omitempty"`
 	// Open worker reply requests waiting for a coordinator answer.
 	RepliesWaiting int `json:"replies_waiting,omitempty"`
+	// Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+	MessageHistoryRevision int64 `json:"message_history_revision,omitempty"`
 	// Most recent activity timestamp for recency ordering.
 	UpdatedAt      string   `json:"updated_at,omitempty"`
 	ReadPaths      []string `json:"read_paths,omitempty"`
@@ -13024,17 +13026,25 @@ type WorkerHistoryMessage struct {
 	Seq          int                     `json:"seq"`
 	SenderRole   WorkerMessageSenderRole `json:"sender_role"`
 	RoundOrdinal int                     `json:"round_ordinal,omitempty"`
-	Body         string                  `json:"body"`
-	ArtifactRef  string                  `json:"artifact_ref,omitempty"`
-	NeedsReply   bool                    `json:"needs_reply,omitempty"`
-	ReplyToSeq   int                     `json:"reply_to_seq,omitempty"`
+	// Latest later round whose opening set carried this instruction.
+	OpenedRound int    `json:"opened_round,omitempty"`
+	Body        string `json:"body"`
+	ArtifactRef string `json:"artifact_ref,omitempty"`
+	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	ReplyToSeq  int    `json:"reply_to_seq,omitempty"`
 	// Earlier message numbers this message answers.
 	ReplyTo []int `json:"reply_to,omitempty"`
 	// Reply request state when needs_reply is true.
-	ReplyState        WorkerReplyState        `json:"reply_state,omitempty"`
-	Delivered         bool                    `json:"delivered"`
-	InstructionStatus WorkerInstructionStatus `json:"instruction_status,omitempty"`
-	CreatedAt         string                  `json:"created_at"`
+	ReplyState WorkerReplyState `json:"reply_state,omitempty"`
+	// True exactly when read_at is present.
+	Read      bool                   `json:"read"`
+	ReadState WorkerMessageReadState `json:"read_state"`
+	// When the recipient's model read the complete body; absent until read.
+	ReadAt string `json:"read_at,omitempty"`
+	// Why the message could not be shown whole when read_state is blocked.
+	BlockedReason     WorkerMessageBlockReason `json:"blocked_reason,omitempty"`
+	InstructionStatus WorkerInstructionStatus  `json:"instruction_status,omitempty"`
+	CreatedAt         string                   `json:"created_at"`
 }
 
 // WorkerHistoryResponse
