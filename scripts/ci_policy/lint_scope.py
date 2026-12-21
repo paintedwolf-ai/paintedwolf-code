@@ -1,5 +1,6 @@
 """Run Go analysis over an explicit scope."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,9 +10,19 @@ from verification_plan import go_selection, validate_selection
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def analysis_width(workers):
+    """Bound the analyzer pool independently of the Go package loader."""
+    # Full analysis peaked at 10,963 MiB with one worker and 11,672 with two.
+    # Round both the initial cost and each additional worker up.
+    spare_mib = workers * 2048 - 11 * 1024
+    return min(workers, 1 + max(0, spare_mib) // 768)
+
+
 def commands(mode, binary, arguments):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument('--scope', action='append')
+    if mode == 'full':
+        parser.add_argument('-j', '--concurrency', type=int)
     options, flags = parser.parse_known_args(arguments)
     packages = options.scope or ['./...']
     if not go_selection(packages, 'Go lint')['shareable']:
@@ -24,7 +35,12 @@ def commands(mode, binary, arguments):
     if mode == 'fast':
         return [[binary, 'run', '--enable-only', 'govet', *flags, *packages],
                 [binary, 'run', '--fast-only', *flags, *packages]]
-    return [[binary, 'run', *flags, *packages]]
+    width = analysis_width(int(os.environ.get('PW_TEST_WORKERS', '1')))
+    if options.concurrency:
+        if options.concurrency < 0:
+            raise ValueError('lint concurrency cannot be negative')
+        width = min(width, options.concurrency)
+    return [[binary, 'run', f'--concurrency={width}', *flags, *packages]]
 
 
 def main(arguments):
