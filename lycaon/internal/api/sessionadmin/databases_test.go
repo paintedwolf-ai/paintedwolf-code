@@ -20,8 +20,10 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -137,6 +139,11 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 
 	profile, err := deps.Sessions.Profiles.PromptToolProfile(ctx, sess)
 	testutil.FailErr(t, "resolve profile", err)
+	folders := scratch.New(t.TempDir())
+	folders.BindNames(deps.Store.Sessions)
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: profile, Tools: map[string]bool{"command": true, "python": true}, CommandEffects: toolcontract.AllCommandEffects()}})
+	testutil.FailErr(t, "bind databases", deps.Sessions.Workspace.BindDatabases(ctx, folders, boundary))
+	t.Cleanup(func() { testutil.FailErr(t, "close database views", deps.Sessions.Workspace.CloseDatabases()) })
 	sessCtx := sandbox.WithSessionID(ctx, sess.ID)
 	frame := deps.Sessions.Workspace.DatabaseFrame(sessCtx, sess, profile)
 	if frame == nil || len(frame.Entries()) < 2 {

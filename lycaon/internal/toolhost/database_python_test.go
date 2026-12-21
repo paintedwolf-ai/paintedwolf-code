@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/build"
 	"os"
@@ -696,7 +697,8 @@ func verifyAuthorityMatrixCell(
 	wantPyRW := wantCmdRW && cell.pyWrites
 
 	// 1. Independently provisioned command route via databaseOperation + databaseBroker.
-	paths := projectpaths.NewProgramPaths(tc, nil)
+	paths, err := projectpaths.NewProgramPaths(reachCtx, boundary, tc, workDir)
+	testutil.FailErr(t, "program paths", err)
 	op := databaseOperation(boundary, nil, memory, paths)
 	budget := projectpaths.DatabaseBudget{Memory: memory}
 	targets := []struct {
@@ -713,7 +715,11 @@ func verifyAuthorityMatrixCell(
 	for _, target := range targets {
 		operand := filepath.Join(frame.Namespace(), target.name)
 		sqlStmt := fmt.Sprintf("CREATE TABLE IF NOT EXISTS cmd_probe(cell INTEGER); INSERT INTO cmd_probe VALUES(%d)", cell.id)
-		argv := commandprogram.StaticFields([]string{"sqlite3", operand, sqlStmt})
+		argv := commandprogram.Fields{
+			{Value: "sqlite3"},
+			{Value: operand},
+			{Value: sqlStmt},
+		}
 		mode, ok := op.SelectMode(reachCtx, argv)
 		if !ok {
 			t.Fatalf("command SelectMode failed for %s", target.name)
@@ -786,7 +792,7 @@ with sqlite3.connect(p) as db:
 				t.Fatalf("permitted python write did not commit row for %s", target.name)
 			}
 		} else {
-			if resp.Workspace == nil || resp.Workspace.Refused == 0 {
+			if resp.Workspace.Refused == 0 {
 				t.Fatalf("expected host refusal count > 0 for %s, got workspace=%+v", target.name, resp.Workspace)
 			}
 			if resp.Databases != nil && resp.Databases.Outcome == portablepython.DatabasePublished {
