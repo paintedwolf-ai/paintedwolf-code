@@ -231,12 +231,12 @@ func (r *Reviews) get(ctx context.Context, id string) (Review, error) {
 	return review, err
 }
 
-func (r *Reviews) applyCommitted(ctx context.Context, planID, digest string) (Review, error) {
+func (r *Reviews) applyCommitted(ctx context.Context, planID, digest string) error {
 	applied, err := r.Decide(ctx, planID, digest, true, r.publish)
 	if err == nil && applied.State == "applied" {
-		return applied, nil
+		return nil
 	}
-	return applied, outcomeError(planID, applied, err)
+	return outcomeError(planID, applied, err)
 }
 
 func (r *Reviews) reconcileApplying(ctx context.Context, planID, digest string) (Review, error) {
@@ -302,8 +302,7 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 			return err
 		case "ready":
 			if !in.PreviewOnly {
-				_, err := r.applyCommitted(ctx, in.PlanID, prior.Digest)
-				return err
+				return r.applyCommitted(ctx, in.PlanID, prior.Digest)
 			}
 			return nil
 		default:
@@ -329,8 +328,7 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: review.State, Reason: review.Reason, MovedSources: review.MovedSources}
 	}
 	if !in.PreviewOnly && review.State == "ready" {
-		_, err := r.applyCommitted(ctx, in.PlanID, review.Digest)
-		return err
+		return r.applyCommitted(ctx, in.PlanID, review.Digest)
 	}
 	return nil
 }
