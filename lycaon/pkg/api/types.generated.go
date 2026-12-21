@@ -13185,8 +13185,12 @@ type WorkerResult struct {
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
 	// Host-recorded origin of the result.
-	Provenance     string                `json:"provenance,omitempty"`
-	PolicyFeedback *WorkerPolicyFeedback `json:"policy_feedback,omitempty"`
+	Provenance string `json:"provenance,omitempty"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused    WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 }
 
 // WorkerResultBriefingTarget

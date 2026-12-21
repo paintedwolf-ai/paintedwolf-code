@@ -10858,6 +10858,10 @@ export interface components {
             hint_code?: string;
             /** @description Host-recorded origin of the result. */
             provenance?: string;
+            /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
         };
         /** @enum {string} */
