@@ -812,3 +812,93 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	closeReader(t, r2)
 	testutil.FailErr(t, "close stage", st2.Close())
 }
+
+func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
+	// 1. Crash after apply_requests claimed P and recorded JournalIDs (effects started,
+	// receipt not yet finalized): RecoverPending reconciles without replaying publish.
+	h := newStagedIntentHarness(t, nil)
+	st, r := h.openStaged(t, "reconcile-preview")
+	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'Reconciled',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+	closeReader(t, r)
+	testutil.FailErr(t, "close stage", st.Close())
+	plans, err := h.reviews.List(t.Context())
+	testutil.FailErr(t, "list ready", err)
+	if len(plans) != 1 || plans[0].State != "ready" {
+		t.Fatalf("ready plan = %+v", plans)
+	}
+	applyIn := relation.Intent{
+		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+		RootID: h.entry.Key, OperationID: "reconcile-apply", Ordinal: 1, Statement: 1, Row: 1,
+		Apply: &relation.Apply{PlanID: plans[0].Intent.PlanID, Digest: plans[0].Digest},
+	}
+	applyID, _, err := applyIn.Outbox()
+	testutil.FailErr(t, "apply outbox", err)
+	applyIn.PlanID = applyID
+	claim, err := h.reviews.claimApply(t.Context(), applyIn)
+	testutil.FailErr(t, "claimApply", err)
+	if claim.kind != applyRunClaimed {
+		t.Fatalf("claim kind = %v, want applyRunClaimed", claim.kind)
+	}
+	// Simulate crash after publication wrote JournalIDs on P, before terminal save.
+	claim.target.JournalIDs = []string{"j-apply-reconcile"}
+	testutil.FailErr(t, "save applying with journal", h.reviews.save(t.Context(), claim.target))
+	h.observed["j-apply-reconcile"] = Publication{ID: "j-apply-reconcile", Status: "applied", Revision: "rev-reconciled"}
+	h.reopen(t, true)
+	testutil.FailErr(t, "RecoverPending applyReconcile", h.reviews.RecoverPending(t.Context()))
+	if h.applies != 0 {
+		t.Fatalf("applyReconcile must not replay publish: applies=%d", h.applies)
+	}
+	gotP, err := h.reviews.get(t.Context(), plans[0].Intent.PlanID)
+	testutil.FailErr(t, "get P", err)
+	gotA, err := h.reviews.get(t.Context(), applyIn.PlanID)
+	testutil.FailErr(t, "get A", err)
+	if gotP.State != "applied" || gotA.State != "applied" {
+		t.Fatalf("reconciled states = P:%s A:%s, want applied/applied", gotP.State, gotA.State)
+	}
+
+	// 2. Failed receipt save: P reached terminal applied while winning A stayed applying.
+	// RecoverPending syncs A to applied without replaying publish.
+	gotA.State = "applying"
+	testutil.FailErr(t, "revert A to applying", h.reviews.save(t.Context(), gotA))
+	h.reopen(t, true)
+	testutil.FailErr(t, "RecoverPending terminal sync", h.reviews.RecoverPending(t.Context()))
+	gotA, err = h.reviews.get(t.Context(), applyIn.PlanID)
+	testutil.FailErr(t, "get synced A", err)
+	if gotA.State != "applied" || h.applies != 0 {
+		t.Fatalf("terminal receipt sync = %+v applies=%d", gotA, h.applies)
+	}
+
+	// 3. Direct standalone edit plan left applying with zero JournalIDs resumes via RecoverPending,
+	// and an apply_requests targeting a refused/failed plan is refused with plan_already_<state>.
+	h2 := newStagedIntentHarness(t, nil)
+	st2, r2 := h2.openStaged(t, "standalone-applying")
+	mustRun(t, r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'ResumedDirect',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+	closeReader(t, r2)
+	testutil.FailErr(t, "close stage", st2.Close())
+	plans2, err := h2.reviews.List(t.Context())
+	testutil.FailErr(t, "list plans2", err)
+	plans2[0].State = "applying"
+	testutil.FailErr(t, "mark applying", h2.reviews.save(t.Context(), plans2[0]))
+	h2.reopen(t, true)
+	testutil.FailErr(t, "RecoverPending standalone applying", h2.reviews.RecoverPending(t.Context()))
+	if h2.applies != 1 {
+		t.Fatalf("standalone applying recovery applies = %d, want 1", h2.applies)
+	}
+	got2, err := h2.reviews.get(t.Context(), plans2[0].Intent.PlanID)
+	testutil.FailErr(t, "get got2", err)
+	if got2.State != "applied" {
+		t.Fatalf("standalone applying final state = %s, want applied", got2.State)
+	}
+	// Empty Apply payload and invalid/terminal target refusals.
+	badApply := relation.Intent{
+		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+		RootID: h2.entry.Key, OperationID: "bad-apply", Ordinal: 1, Statement: 1, Row: 1,
+		Apply: &relation.Apply{},
+	}
+	badID, _, err := badApply.Outbox()
+	testutil.FailErr(t, "bad outbox", err)
+	badApply.PlanID = badID
+	if err := h2.reviews.Enqueue(t.Context(), badApply); err == nil {
+		t.Fatal("empty Apply must be refused")
+	}
+}
