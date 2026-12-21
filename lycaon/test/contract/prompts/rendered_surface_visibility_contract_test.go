@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/testcorpus"
@@ -119,10 +120,10 @@ func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 					}
 				}
 
-				input, err := compaction.BuildCompactionInput(
+				input, err := buildCompactionInputForVisibilityTest(
 					context.Background(),
 					compaction.SessionInfo{ID: "session-visibility"},
-					compaction.ContextMessagesFromAPI([]api.Message{msg}),
+					[]api.Message{msg},
 					4096,
 					1024,
 				)
@@ -198,10 +199,10 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 				}
 			}
 
-			compactNoParts, err := compaction.BuildCompactionInput(
+			compactNoParts, err := buildCompactionInputForVisibilityTest(
 				context.Background(),
 				compaction.SessionInfo{ID: "session-noparts"},
-				compaction.ContextMessagesFromAPI([]api.Message{noParts}),
+				[]api.Message{noParts},
 				4096,
 				1024,
 			)
@@ -288,10 +289,10 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 					}
 				}
 
-				input, err := compaction.BuildCompactionInput(
+				input, err := buildCompactionInputForVisibilityTest(
 					context.Background(),
 					compaction.SessionInfo{ID: "session-inherited"},
-					compaction.ContextMessagesFromAPI([]api.Message{msg}),
+					[]api.Message{msg},
 					4096,
 					1024,
 				)
@@ -350,10 +351,10 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 				t.Errorf("ProjectFor(%s) dynamic repeat changed for origin=%s", audience, tc.origin)
 			}
 		}
-		input, err := compaction.BuildCompactionInput(
+		input, err := buildCompactionInputForVisibilityTest(
 			context.Background(),
 			compaction.SessionInfo{ID: "session-dyn"},
-			compaction.ContextMessagesFromAPI([]api.Message{msg}),
+			[]api.Message{msg},
 			4096,
 			1024,
 		)
@@ -386,10 +387,10 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 				t.Errorf("ProjectFor(%s) origin=%s leaked undeclared named source", audience, unknownOrigin)
 			}
 		}
-		input, err := compaction.BuildCompactionInput(
+		input, err := buildCompactionInputForVisibilityTest(
 			context.Background(),
 			compaction.SessionInfo{ID: "session-unk"},
-			compaction.ContextMessagesFromAPI([]api.Message{undeclaredMsg}),
+			[]api.Message{undeclaredMsg},
 			4096,
 			1024,
 		)
@@ -400,6 +401,51 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 			t.Errorf("BuildCompactionInput origin=%s leaked undeclared named source", unknownOrigin)
 		}
 	}
+}
+
+type captureCompactionSummarizer struct {
+	prompts []string
+}
+
+func (c *captureCompactionSummarizer) Summarize(_ context.Context, _, user string, _ int) (string, error) {
+	c.prompts = append(c.prompts, user)
+	return `{"facts":[],"completed":[],"reacquire":[]}`, nil
+}
+
+type capturedCompactionInput struct {
+	Text string
+}
+
+func buildCompactionInputForVisibilityTest(
+	ctx context.Context,
+	info compaction.SessionInfo,
+	msgs []api.Message,
+	maxTokens int,
+	maxMessageTokens int,
+) (capturedCompactionInput, error) {
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.SummaryInputTokens = maxTokens
+	cfg.SummaryMessageTokens = maxMessageTokens
+	capture := &captureCompactionSummarizer{}
+	baseline := &messageview.Continuation{
+		Format:     messageview.ContinuationFormat,
+		ThroughOrd: int64(len(msgs)),
+		Reason:     messageview.ContinuationReasonReferencesOnly,
+	}
+	for i, m := range msgs {
+		ord := m.Ord
+		if ord == 0 {
+			ord = int64(i + 1)
+			msgs[i].Ord = ord
+		}
+		baseline.Sources = append(baseline.Sources, messageview.ContinuationSource{
+			MessageID:   m.ID,
+			Ord:         ord,
+			Disposition: messageview.ContinuationSourceReference,
+		})
+	}
+	_, err := compaction.NewSimpleCompactor(cfg, capture).EnrichContinuation(ctx, info, msgs, baseline, nil)
+	return capturedCompactionInput{Text: strings.Join(capture.prompts, "\n")}, err
 }
 
 type hostContentSourceCase struct {

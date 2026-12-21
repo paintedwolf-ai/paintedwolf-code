@@ -514,7 +514,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 			var parsed map[string]any
 			testutil.FailErr(t, "decode dual", json.Unmarshal([]byte(raw), &parsed))
 			mu.Lock()
-			if parsed["outcome"] == string(workerops.OutcomeStarted) {
+			if parsed["outcome"] == string(api.WorkerInstructOutcomeStarted) {
 				startedCount++
 			}
 			if eff.Dispatch != nil {

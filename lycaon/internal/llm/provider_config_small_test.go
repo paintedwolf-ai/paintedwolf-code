@@ -289,10 +289,10 @@ model_prompt_cache:
     models: [reload-probe-v1]
     mode: none
 provider_capacity:
-  hold:
-    max_holds: 2
-    wait_ms: [100, 200]
-    max_wait_ms: 500
+  retry:
+    window_ms: 2000
+    initial_backoff_ms: 100
+    max_backoff_ms: 500
   cooldown:
     overloaded_ms: 1000
 `
@@ -317,8 +317,8 @@ provider_capacity:
 	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheNone {
 		t.Fatalf("v1 prompt cache mode = %q, want none", got)
 	}
-	if cat.CapacityPolicy().HoldMax != 2 {
-		t.Fatalf("v1 HoldMax = %d, want 2", cat.CapacityPolicy().HoldMax)
+	if cat.CapacityPolicy().Retry.WindowMs != 2000 {
+		t.Fatalf("v1 WindowMs = %d, want 2000", cat.CapacityPolicy().Retry.WindowMs)
 	}
 
 	// 1. Failed reload (invalid local capacity) must leave ALL last valid behavior intact.
@@ -337,8 +337,8 @@ model_prompt_cache:
     models: [reload-probe-bad]
     mode: none
 provider_capacity:
-  hold:
-    max_holds: -1
+  retry:
+    window_ms: -1
 `
 	testutil.FailErr(t, "write invalid v2", os.WriteFile(localPath, []byte(invalidV2), 0o600))
 	if err := cat.Reload(); err == nil {
@@ -362,8 +362,8 @@ provider_capacity:
 	if got := openaiCache.ForModel("reload-probe-bad").Mode; got != providerprofile.PromptCacheAutomaticPrefix {
 		t.Fatalf("failed reload leaked prompt cache mode = %q, want automatic_prefix", got)
 	}
-	if cat.CapacityPolicy().HoldMax != 2 {
-		t.Fatalf("failed reload altered HoldMax = %d, want 2", cat.CapacityPolicy().HoldMax)
+	if cat.CapacityPolicy().Retry.WindowMs != 2000 {
+		t.Fatalf("failed reload altered WindowMs = %d, want 2000", cat.CapacityPolicy().Retry.WindowMs)
 	}
 
 	// 2. Valid replacement clears stale rules from v1 and installs v3.
@@ -378,10 +378,10 @@ model_cutoff:
   - models: [reload-probe-v3]
     cutoff: "2026-03"
 provider_capacity:
-  hold:
-    max_holds: 3
-    wait_ms: [100, 200, 300]
-    max_wait_ms: 500
+  retry:
+    window_ms: 3000
+    initial_backoff_ms: 100
+    max_backoff_ms: 500
   cooldown:
     overloaded_ms: 1000
 `
@@ -402,8 +402,8 @@ provider_capacity:
 	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheAutomaticPrefix {
 		t.Fatalf("valid replacement inherited stale v1 prompt cache rule: got %q, want automatic_prefix", got)
 	}
-	if cat.CapacityPolicy().HoldMax != 3 {
-		t.Fatalf("v3 HoldMax = %d, want 3", cat.CapacityPolicy().HoldMax)
+	if cat.CapacityPolicy().Retry.WindowMs != 3000 {
+		t.Fatalf("v3 WindowMs = %d, want 3000", cat.CapacityPolicy().Retry.WindowMs)
 	}
 }
 
@@ -464,10 +464,10 @@ model_prompt_cache:
     models: [race-probe]
     mode: none
 provider_capacity:
-  hold:
-    max_holds: 2
-    wait_ms: [100, 200]
-    max_wait_ms: 500
+  retry:
+    window_ms: 2000
+    initial_backoff_ms: 100
+    max_backoff_ms: 500
   cooldown:
     overloaded_ms: 1000
 `
@@ -488,10 +488,10 @@ model_prompt_cache:
     mode: automatic_prefix
     retention: 24h
 provider_capacity:
-  hold:
-    max_holds: 3
-    wait_ms: [100, 200, 300]
-    max_wait_ms: 500
+  retry:
+    window_ms: 3000
+    initial_backoff_ms: 100
+    max_backoff_ms: 500
   cooldown:
     overloaded_ms: 1000
 `
@@ -518,8 +518,8 @@ model_prompt_cache:
     mode: automatic_prefix
     retention: 1h
 provider_capacity:
-  hold:
-    max_holds: -1
+  retry:
+    window_ms: -1
 `
 )
 

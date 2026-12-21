@@ -23,7 +23,7 @@ func TestWireConstantsReachGoAndDenFromOneDeclaration(t *testing.T) {
       description: The mode a request selects
         when it names none.
 `)
-	goSource, err := renderGoDTOs(source)
+	goSource, err := renderGoDTOs(source, nil)
 	testutil.FailErr(t, "generate Go", err)
 	file, err := parser.ParseFile(token.NewFileSet(), "types.go", goSource, parser.ParseComments)
 	testutil.FailErr(t, "parse Go", err)

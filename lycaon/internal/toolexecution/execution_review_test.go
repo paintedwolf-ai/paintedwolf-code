@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestExecutionReviewPreservesPackageAndPolicyFacts(t *testing.T) {
@@ -53,8 +54,8 @@ func TestMergeHostResourceConnectionsBounds(t *testing.T) {
 	merged, reject := mergeHostResourceConnections(origArgs, hostresources.ConnectionRequest{
 		LocalServices: []hostresources.LocalServiceEndpoint{{Transport: "tcp_invalid", Target: "127.0.0.1:9999"}},
 	})
-	if merged != nil || reject == nil || reject.Code != isolation.CodeCapabilityRequestInvalid {
-		t.Fatalf("unsupported transport = (%v, %+v), want nil + %s", merged, reject, isolation.CodeCapabilityRequestInvalid)
+	if merged != nil || reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
+		t.Fatalf("unsupported transport = (%v, %+v), want nil + %s", merged, reject, policycode.SandboxCapabilityRequestInvalid)
 	}
 
 	// Positive control: unix sockets and direct destinations merge, sort, and do not mutate origArgs.
@@ -146,7 +147,7 @@ func TestInvokeNativeArgumentMergeAndDisclosureBounds(t *testing.T) {
 				Operation: bound,
 				InvokeOwner: func(ctx context.Context, actual tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					_, _ = streams.Output.Write([]byte("ok"))
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 				},
 			}, nil
 		},

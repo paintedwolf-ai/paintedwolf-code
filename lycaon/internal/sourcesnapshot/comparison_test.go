@@ -29,7 +29,7 @@ func TestComparisonSurveysContentWithoutProvenDelivery(t *testing.T) {
 		}
 		writeSource(t, root, "input.go", "package a\n")
 		first := read()
-		repochange.Advance(root)
+		repochange.Notify(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged})
 		second := read()
 		if first.MerkleSHA256 != second.MerkleSHA256 || first.RootsKey != second.RootsKey {
 			t.Fatal("watcher activity changed the comparison identity")

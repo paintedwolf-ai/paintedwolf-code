@@ -118,7 +118,7 @@ func newMidTurnRepairHarness(t *testing.T) *midTurnRepairHarness {
 				}
 				gc := oar.NewGuardContext()
 				guard.ObserveWaitVisibility(sess, history, tool, true, gc)
-				if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText) {
+				if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 					return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "")
 				}
 				return "", false, nil

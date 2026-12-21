@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type checkpointPolicy struct{}
@@ -80,7 +81,7 @@ func TestMCPApprovalKeepsOfferedGenerationUntilOwnerReturns(t *testing.T) {
 	}
 	testutil.FailErr(t, "provider replacement", testutil.Receive(t, "publish after handler", published))
 	_, err = executor.Invoke(ctx, name, nil, tc)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_NOT_OFFERED" || requests.Load() != 1 {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolNotOffered || requests.Load() != 1 {
 		t.Fatalf("replacement inherited authorization: %v", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func assertFileUnchanged(t *testing.T, path string, wantBytes []byte, wantModTime time.Time, label string) {
@@ -440,7 +441,7 @@ func TestViewGateAndControlBridgeEdgeContracts(t *testing.T) {
 
 	stoppedGate := NewViewGate()
 	latch := NewStopLatch(nil)
-	latch.Trigger(TerminalStop{Code: StopCancelled, Reason: "timed out"})
+	latch.Trigger(TerminalStop{Code: policycode.PythonCancelled, Reason: "timed out"})
 	stoppedBridge := newControlBridgeFS(stoppedGate, nil, latch)
 	if _, errno := stoppedBridge.OpenFile(GuestActivateFile, experimentalsys.O_RDONLY, 0); errno != experimentalsys.EACCES {
 		t.Fatalf("stopped control bridge OpenFile: got %v, want EACCES", errno)

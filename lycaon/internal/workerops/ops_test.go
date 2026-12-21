@@ -495,7 +495,7 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 	started, stale := 0, 0
 	for i := range 2 {
 		if errs[i] == nil {
-			if receipts[i].Outcome == workerops.OutcomeStarted {
+			if receipts[i].Outcome == api.WorkerInstructOutcomeStarted {
 				started++
 			}
 			continue

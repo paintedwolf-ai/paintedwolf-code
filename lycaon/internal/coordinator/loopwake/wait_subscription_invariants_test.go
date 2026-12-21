@@ -91,7 +91,7 @@ func TestSleepingSubscriptionDistinguishesWakeAdmissionFromSatisfaction(t *testi
 	loop.SetDeps(leaseTestDeps(newLeaseRecorder()))
 	ctx := t.Context()
 	const sessionID = "sleeping"
-	loop.Waits.EnterSleep(ctx, sessionID, time.Now().Add(time.Hour), "scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost)
+	loop.Waits.EnterSleep(ctx, sessionID, time.Now().Add(time.Hour), "scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost, SleepHoldNone)
 	defer loop.Waits.StopSleep(ctx, sessionID)
 	for _, tc := range []struct {
 		wake, inform      anchor.ID

@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"reflect"
 )
 
 const testAdvisoryText = "Code: DELIVERY_PROBE\nCarry this boundary observation forward"
@@ -427,7 +428,7 @@ func TestBuildTurnRequestRealHistoryRejectedInputNoSideEffects(t *testing.T) {
 		Messages: append([]api.Message{standing}, rows...),
 	}, generous, nil)
 	testutil.FailErr(t, "subsequent FitRequest", err)
-	if fitted.Debug.HistoryCut != (modelcall.HistoryCutFacts{}) {
+	if !reflect.DeepEqual(fitted.Debug.HistoryCut, modelcall.HistoryCutFacts{}) {
 		t.Fatalf("premature HistoryCut leaked into subsequent request: %+v", fitted.Debug.HistoryCut)
 	}
 	if len(fitted.Messages) != len(rows)+1 {

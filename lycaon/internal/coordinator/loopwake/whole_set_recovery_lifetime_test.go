@@ -255,7 +255,7 @@ func TestUnknownWinnerReplaySurfacesHostFailureThroughProductionDelivery(t *test
 	// Persist an undelivered unknown winner (simulating restart after settlement).
 	won, err := h.awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
 		Kind:    string(WaitTriggerAllWorkersIdle),
-		Outcome: string(workeroutcomes.WaitInterruptUnknown),
+		Outcome: await.Outcome(workeroutcomes.WaitInterruptUnknown),
 		Code:    workerStateUnknownCode,
 		Report:  workerStateUnknownRecoveryReport,
 	})
@@ -267,7 +267,7 @@ func TestUnknownWinnerReplaySurfacesHostFailureThroughProductionDelivery(t *test
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(context.Background(), h.loop.Subscriptions, h.awaitDB))
 	select {
 	case failure := <-h.failureCh:
-		if failure.LeaseID != lease.ID || failure.Condition.Outcome != string(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
+		if failure.LeaseID != lease.ID || failure.Condition.Outcome != await.Outcome(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
 			t.Fatalf("unexpected replayed unknown failure: %+v", failure)
 		}
 	case <-time.After(2 * time.Second):

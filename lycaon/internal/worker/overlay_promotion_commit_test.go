@@ -819,11 +819,11 @@ func overlayOARPipeline(t *testing.T) *oar.GuardPipeline {
 		}
 		declaration, err := oar.ParseEngineDeclaration(rawDecl)
 		if err != nil {
-			tb04PipelineErr = err
+			overlayPipelineErr = err
 			return
 		}
 		if err := oar.InstallEngineDeclaration(declaration); err != nil {
-			tb04PipelineErr = err
+			overlayPipelineErr = err
 			return
 		}
 		schemaDir := filepath.Join(filepath.Dir(root), "schemas")

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func (sm *Sampler) subscriberCountLocked() int {
@@ -85,7 +86,7 @@ func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
 	_, rejection := callWW04Tool(t, reg, "watch", map[string]any{
 		"conditions": []any{map[string]any{"kind": "file_change", "root": "repo", "path": "tracked.txt"}},
 	}, invocation)
-	if rejection == nil || rejection.Code != "WATCH_CAPACITY_REACHED" || rejection.Data["reason"] != refusal.Error() {
+	if rejection == nil || rejection.Code != policycode.WatchCapacityReached || rejection.Data["reason"] != refusal.Error() {
 		t.Fatalf("saturated file selector did not surface the sampled capacity error: %+v", rejection)
 	}
 	assertCount(MaxSamplerSubscribers)

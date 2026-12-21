@@ -105,7 +105,6 @@ func TestStatusCache_NotifyInvalidates(t *testing.T) {
 
 	_, err := cache.GetOrLoad(context.Background(), dir, false)
 	testutil.FailErr(t, "load", err)
-	repochange.WaitQuiet(t.Context(), dir, repochange.DefaultDebounce, 5*time.Second)
 	repochange.Notify(context.Background(), repochange.Event{ProjectDir: dir, Kind: repochange.HeadMoved})
 	_, err = cache.GetOrLoad(context.Background(), dir, false)
 	testutil.FailErr(t, "reload", err)
@@ -124,7 +123,6 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 	testutil.FailErr(t, "load", err)
 	// The load's own index refresh reaches the watcher later and would
 	// supersede the reload below.
-	repochange.WaitQuiet(t.Context(), dir, repochange.DefaultDebounce, 5*time.Second)
 	repochange.Notify(context.Background(), repochange.Event{
 		ProjectDir: dir,
 		Kind:       repochange.WorktreeChanged,

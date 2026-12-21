@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestBufferedBytesAdmitsCapacityBeforeGrowthAndReleases(t *testing.T) {
@@ -95,7 +96,7 @@ func TestBufferedBytesExactLimitAndOverflow(t *testing.T) {
 	}
 	if _, err := buf.Write([]byte("x")); err == nil {
 		t.Fatal("expected error writing one byte past limit")
-	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" {
+	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandLimitExceeded {
 		t.Fatalf("err = %v, want COMMAND_LIMIT_EXCEEDED", err)
 	}
 }

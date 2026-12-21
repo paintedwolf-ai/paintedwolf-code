@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {
@@ -26,9 +27,9 @@ func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {
 			names = append(names, "source_history")
 		}
 		ctx := toolreach.WithRequest(context.Background(), toolreach.Offered(names))
-		raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.GitNoRepositoryOnWriteLegCode, nil, nil)
+		raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
 		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "git status"}, output, 1, raised)
-		if !facts.HasCode(toolrejection.GitNoRepositoryOnWriteLegCode) || !facts.Succeeded() {
+		if !facts.HasCode(policycode.GitNoRepositoryOnWriteLeg) || !facts.Succeeded() {
 			t.Fatalf("facts = %+v, want the warning on a result that still succeeded", facts)
 		}
 		if strings.Contains(out, "`source_history(") != offered {
@@ -44,13 +45,13 @@ func TestGrepStoppedFilesWarnsOnACompletedCommand(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-grep-stopped"}
 	const output = `{"status":2}`
-	raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 		"grep_input_path": "b.txt", "grep_stop_line": 2, "grep_record_bytes": int64(200001), "grep_stop_resource": "regex_work_steps",
 		"grep_stop_memory": false, "grep_lines_emitted_before_stop": 1, "grep_pattern_literal": false, "grep_stopped_count": 1,
 		"grep_stopped_inputs": []string{"b.txt:2"}, "grep_searched_files": 3, "grep_matched_files": 3,
 	}, nil)
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "grep -r x ."}, output, 1, raised)
-	if !facts.HasCode(toolrejection.GrepStoppedFilesCode) || out == output {
+	if !facts.HasCode(policycode.GrepStoppedFiles) || out == output {
 		t.Fatalf("facts = %+v, out = %q", facts, out)
 	}
 }
@@ -73,8 +74,8 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 			if out != base {
 				t.Fatalf("%s without outside denials modified output: %q", tool, out)
 			}
-			if facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
-				t.Fatalf("%s unexpectedly raised %s", tool, toolrejection.PythonPathOutsideFoldersCode)
+			if facts.HasCode(policycode.PythonPathOutsideFolders) {
+				t.Fatalf("%s unexpectedly raised %s", tool, policycode.PythonPathOutsideFolders)
 			}
 		}
 	})
@@ -119,8 +120,8 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				})
 				base := `{"exit_code":0}`
 				out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "python", map[string]any{}, base, 1, raised)
-				if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
-					t.Fatalf("expected %s advisory, got codes=%v", toolrejection.PythonPathOutsideFoldersCode, facts.Codes)
+				if !facts.HasCode(policycode.PythonPathOutsideFolders) {
+					t.Fatalf("expected %s advisory, got codes=%v", policycode.PythonPathOutsideFolders, facts.Codes)
 				}
 				if !strings.HasPrefix(out, base) {
 					t.Fatalf("primary output prefix was altered")
@@ -132,7 +133,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				t.Logf("route=%s full_advisory_bytes=%d", tc.wantRoute, len(advisory))
 				renderedByRoute[tc.wantRoute] = advisory
 
-				fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
+				fb := facts.FeedbackFor(policycode.PythonPathOutsideFolders)
 				if fb.Details["python_outside_read_route"] != tc.wantRoute {
 					t.Fatalf("read_route detail = %v, want %q", fb.Details["python_outside_read_route"], tc.wantRoute)
 				}
@@ -162,13 +163,13 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		})
 		base := `{"exit_code":1}`
 		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "pytest -q test_a.py"}, base, 1, raised)
-		if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
-			t.Fatalf("expected %s advisory on managed terminal stop", toolrejection.PythonPathOutsideFoldersCode)
+		if !facts.HasCode(policycode.PythonPathOutsideFolders) {
+			t.Fatalf("expected %s advisory on managed terminal stop", policycode.PythonPathOutsideFolders)
 		}
 		if !strings.HasPrefix(out, base) || len(out) <= len(base) {
 			t.Fatal("expected primary output followed by rendered advisory")
 		}
-		fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
+		fb := facts.FeedbackFor(policycode.PythonPathOutsideFolders)
 		if fb.Details["python_outside_read_route"] != "attach" {
 			t.Fatalf("read_route detail = %v, want attach", fb.Details["python_outside_read_route"])
 		}
@@ -199,13 +200,13 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		raised := guidance.ToolResultFacts{}.WithPythonOutsidePaths(first).WithPythonOutsidePaths(second)
 		base := `{"exit_code":0}`
 		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "pytest -q test_a.py && pytest -q test_b.py"}, base, 1, raised)
-		if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
-			t.Fatalf("expected %s advisory", toolrejection.PythonPathOutsideFoldersCode)
+		if !facts.HasCode(policycode.PythonPathOutsideFolders) {
+			t.Fatalf("expected %s advisory", policycode.PythonPathOutsideFolders)
 		}
 		if !strings.HasPrefix(out, base) || len(out) <= len(base) {
 			t.Fatal("expected primary output followed by rendered advisory")
 		}
-		fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
+		fb := facts.FeedbackFor(policycode.PythonPathOutsideFolders)
 		if got, ok := fb.Details["python_outside_attempts"].(int64); !ok || got != 4 {
 			t.Fatalf("aggregated attempts = %#v, want int64(4)", fb.Details["python_outside_attempts"])
 		}
@@ -213,7 +214,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 }
 
 func TestPublicationAndCredentialPolicyReplacement(t *testing.T) {
-	const outside = toolrejection.PythonPathOutsideFoldersCode
+	const outside = policycode.PythonPathOutsideFolders
 	const refs = toolrejection.SecretReferenceNotResolvedCode
 	const literal = "WEAK_CREDENTIAL_LITERAL"
 	const original = "original tool result"
@@ -259,7 +260,7 @@ func TestPublicationAndCredentialPolicyReplacement(t *testing.T) {
 }
 
 func TestReplacingPostToolPolicySupersedesRaisedBannersAtEnrichment(t *testing.T) {
-	const outside = toolrejection.PythonPathOutsideFoldersCode
+	const outside = policycode.PythonPathOutsideFolders
 	const raisedCode = toolrejection.CommandNotFoundCode
 	const original = "original tool result"
 	outsidePaths := &guidance.PythonOutsidePaths{

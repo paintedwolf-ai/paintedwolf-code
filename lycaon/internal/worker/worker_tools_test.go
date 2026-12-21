@@ -898,7 +898,7 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		testutil.FailErr(t, "first instruct_worker", err)
 		var first workerops.Receipt
 		testutil.FailErr(t, "decode first receipt", json.Unmarshal([]byte(raw), &first))
-		if first.Outcome != workerops.OutcomeStarted || first.Round != 2 {
+		if first.Outcome != api.WorkerInstructOutcomeStarted || first.Round != 2 {
 			t.Fatalf("first receipt = %+v, want started round 2", first)
 		}
 

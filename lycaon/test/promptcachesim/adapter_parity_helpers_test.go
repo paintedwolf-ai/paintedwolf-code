@@ -44,8 +44,9 @@ func loadShippedCatalog(t *testing.T) shippedProviderCatalog {
 	var cat shippedProviderCatalog
 	testutil.FailErr(t, "parse providers catalog", yaml.Unmarshal(data, &cat))
 	testutil.FailErr(t, "validate shipped prompt cache catalog", providerprofile.ValidatePromptCache(cat.Profiles, cat.Rules))
-	providerprofile.PublishCatalogRules(nil, nil, nil, cat.Rules)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	prev := providerprofile.ActiveCatalogRules()
+	providerprofile.RestoreCatalogRules(prev.WithPromptCacheRules(cat.Rules))
+	t.Cleanup(func() { providerprofile.RestoreCatalogRules(prev) })
 	return cat
 }
 
@@ -70,7 +71,7 @@ func catalogModelCases(profileName string, rules []providerprofile.PromptCacheRu
 		for _, exact := range rule.Exact {
 			cases = append(cases, modelCase{label: "exact:" + exact, model: exact})
 		}
-		for _, sub := range rule.Match {
+		for _, sub := range slices.Concat(rule.Models, rule.Prefixes) {
 			cases = append(cases, modelCase{
 				label: fmt.Sprintf("rule[%d]:%s", i, sub),
 				model: representativeModelForMatch(sub),

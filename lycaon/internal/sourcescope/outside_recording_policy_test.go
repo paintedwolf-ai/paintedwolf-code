@@ -32,10 +32,10 @@ func TestOutsideRecordingPolicyLocationIndependentParity(t *testing.T) {
 	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
-	prevKeys := confine.SetKeyMaterialPathsSource(func() []string {
-		return []string{"~/.ssh/"}
+	prevKeys := confine.SetKeyMaterialSource(func() confine.KeyMaterial {
+		return confine.KeyMaterial{Paths: []string{"~/.ssh/"}}
 	})
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(prevKeys) })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(prevKeys) })
 
 	ordinaryDir := filepath.Join(home, "work-ordinary", "target-a")
 	sameBasenameDir := filepath.Join(home, "unrelated-parent", "secrets")

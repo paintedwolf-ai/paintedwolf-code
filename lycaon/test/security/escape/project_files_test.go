@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func escapeToolBoundary() *sandbox.Boundary {
@@ -63,7 +64,7 @@ func TestHardLinkCannotAlterProtectedTarget(t *testing.T) {
 		"paths": []any{"innocent-link.txt"},
 		"mode":  "600",
 	}, escapeToolContext(project))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "METADATA_TARGET_HARD_LINKED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.MetadataTargetHardLinked {
 		t.Fatalf("chmod on hard-linked protected path = %v, want METADATA_TARGET_HARD_LINKED", err)
 	}
 	info, err := os.Stat(protectedFile)

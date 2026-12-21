@@ -420,7 +420,7 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 			args["cwd"] = tcCase.cwd
 		}
 		roUnk := runInstalledPython(t, ctx, rt, args, workspaceTC("sess-unknown-ro-"+tcCase.name, "nonexistent_profile_xyz", "implement_investigate", wsDir))
-		if roUnk.CleanCompletion || roUnk.Stop == nil || roUnk.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		if roUnk.CleanCompletion || roUnk.Stop == nil || roUnk.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("unresolved profile read-only (%s) = %+v, want COMMAND_EFFECT_NOT_ALLOWED", tcCase.name, roUnk)
 		}
 		if strings.Contains(roUnk.Stdout, "SHOULD_NOT_RUN") {

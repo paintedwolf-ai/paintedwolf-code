@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type prodTestRegistry struct {
@@ -124,7 +125,7 @@ func (l *prodPolicyLister) Evaluate(_ context.Context, eval rules.EvalContext) (
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	if l.revoked[eval.ToolName] {
-		return &rules.RuleOutcome{Allowed: false, Code: "POLICY_REVOKED"}, nil
+		return &rules.RuleOutcome{Allowed: false, Code: policycode.PolicyRevoked}, nil
 	}
 	return &rules.RuleOutcome{Allowed: true}, nil
 }

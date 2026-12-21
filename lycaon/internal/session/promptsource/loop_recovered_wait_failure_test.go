@@ -135,7 +135,7 @@ func TestRecoveredWaitFailurePendingReplayRoutesWithDurableProjectOnFaultedSessi
 	const report = "Worker state remained unavailable after bounded recovery rechecks."
 	won, err := awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
 		Kind:    "all_workers_idle",
-		Outcome: string(workeroutcomes.WaitInterruptUnknown),
+		Outcome: await.Outcome(workeroutcomes.WaitInterruptUnknown),
 		Code:    "WORKER_STATE_UNKNOWN",
 		Report:  report,
 	})
@@ -323,7 +323,7 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 	const report = "Worker state remained unavailable after bounded recovery rechecks."
 	won, err := awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
 		Kind:    "all_workers_idle",
-		Outcome: string(workeroutcomes.WaitInterruptUnknown),
+		Outcome: await.Outcome(workeroutcomes.WaitInterruptUnknown),
 		Code:    "WORKER_STATE_UNKNOWN",
 		Report:  report,
 	})
@@ -425,7 +425,7 @@ func TestPublishRecoveredWaitFailureEdgeCases(t *testing.T) {
 		LeaseID:   "lease-edge",
 		Condition: awaitstore.Condition{
 			Kind:    "all_workers_idle",
-			Outcome: string(workeroutcomes.WaitInterruptUnknown),
+			Outcome: await.Outcome(workeroutcomes.WaitInterruptUnknown),
 			Code:    "WORKER_STATE_UNKNOWN",
 			Report:  "Worker state unavailable.",
 		},

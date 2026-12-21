@@ -23,8 +23,6 @@ func shippedPromptCache(t *testing.T) map[string]providerprofile.PromptCachePoli
 	if err != nil {
 		testutil.FailErr(t, "load provider kind catalog", err)
 	}
-	providerprofile.PublishCatalogRules(nil, nil, nil, cfg.ModelPromptCache)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 	out := make(map[string]providerprofile.PromptCachePolicy, len(cfg.Providers))
 	for _, p := range cfg.Providers {
 		out[p.Kind] = p.PromptCache
@@ -99,7 +97,8 @@ func TestDeviceRulesKeepTheCatalogBridge(t *testing.T) {
 		"  - profiles: [bedrock]\n    match: [\"meta.llama\"]\n" + explicit
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	writeProvidersLocal(t, localPath, []byte(local))
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	prev := providerprofile.ActiveCatalogRules()
+	t.Cleanup(func() { providerprofile.RestoreCatalogRules(prev) })
 	_, err = NewProviderCatalogAt(localPath)
 	testutil.FailErr(t, "load device rules", err)
 
@@ -141,7 +140,8 @@ func TestReleasedRequestMarkerRuleRendersTheSameMarkedParts(t *testing.T) {
 		},
 		Debug: modelcall.RequestDebug{SessionID: "sess-device"},
 	}
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	prev := providerprofile.ActiveCatalogRules()
+	t.Cleanup(func() { providerprofile.RestoreCatalogRules(prev) })
 	render := func(local string, wantNotices int) []byte {
 		t.Helper()
 		_, notices, err := decodeDeviceProviderConfig([]byte(local))

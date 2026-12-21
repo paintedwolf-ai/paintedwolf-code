@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func mustActivation(t *testing.T, gc *GuardContext) map[string]any {
@@ -231,7 +232,10 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				"python_outside_route_command": !tc.wantCommand,
 				"python_outside_route_read":    !tc.wantRead,
 			}
-			facts := activation(gc)
+			facts, err := ProjectActivation(gc)
+			if err != nil {
+				t.Fatalf("ProjectActivation: %v", err)
+			}
 			if facts["paintedwolf.python_outside_route_command"] != tc.wantCommand ||
 				facts["paintedwolf.python_outside_route_read"] != tc.wantRead {
 				t.Fatalf("route=%q derived flags = (%v, %v), want (%v, %v)",
@@ -242,7 +246,7 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("EvaluateBlock(route=%q): %v", tc.route, err)
 			}
-			if res == nil || res.Decision == nil || res.Decision.Code != "PYTHON_PATH_OUTSIDE_FOLDERS" {
+			if res == nil || res.Decision == nil || res.Decision.Code != policycode.PythonPathOutsideFolders {
 				t.Fatalf("route=%q did not emit PYTHON_PATH_OUTSIDE_FOLDERS: res=%+v", tc.route, res)
 			}
 			fixes[tc.route] = res.Decision.Copy["fix"]
@@ -276,7 +280,10 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				if tc.route != nil {
 					gc.ObservationData["python_outside_read_route"] = tc.route
 				}
-				facts := activation(gc)
+				facts, err := ProjectActivation(gc)
+			if err != nil {
+				t.Fatalf("ProjectActivation: %v", err)
+			}
 				if _, ok := facts["paintedwolf.python_outside_route_command"]; ok {
 					t.Fatalf("invalid/absent route=%v must not leave derived route_command flag", tc.route)
 				}
@@ -287,7 +294,7 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				if err != nil {
 					t.Fatalf("EvaluateBlock: %v", err)
 				}
-				if res != nil && res.Decision != nil && res.Decision.Code == "PYTHON_PATH_OUTSIDE_FOLDERS" {
+				if res != nil && res.Decision != nil && res.Decision.Code == policycode.PythonPathOutsideFolders {
 					t.Fatalf("invalid/absent route=%v must not fire PYTHON_PATH_OUTSIDE_FOLDERS", tc.route)
 				}
 			})

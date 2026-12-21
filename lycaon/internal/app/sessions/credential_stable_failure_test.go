@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func coverageControlledCoverage(t *testing.T) (*credentialFiles, string, *security.Runtime) {
@@ -175,7 +176,7 @@ func coverageCheckBlockedRecipients(t *testing.T, files *credentialFiles, rt *se
 			Effects:  tools.InvocationEffects{CredentialFiles: files},
 		})
 		rejected := toolrejection.AsToolReject(err)
-		if rejected == nil || rejected.Code != toolrejection.OutboundSecretScreenFailedCode {
+		if rejected == nil || rejected.Code != policycode.OutboundSecretScreenFailed {
 			t.Fatalf("unexpected tool failure %T", err)
 		}
 		message, _ := rejected.Data["reason"].(string)

@@ -116,7 +116,9 @@ func TestCatalogCapacityScheduleBindsProviderRetries(t *testing.T) {
 	}
 	t0 := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
 	now := t0
-	core := &registryCore{catalog: &ProviderCatalog{capacity: custom}}
+	cat := &ProviderCatalog{}
+	cat.snap.Store(&providerCatalogSnapshot{capacity: custom})
+	core := &registryCore{catalog: cat}
 	bound := core.providerRetryPolicy(CatalogEntry{
 		ID:        "gateway",
 		HTTPRetry: hostedRetryProfileForTest().HTTPRetry,
