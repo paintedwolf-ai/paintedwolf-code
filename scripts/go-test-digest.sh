@@ -185,7 +185,12 @@ else
     GO_TEST_TIMEOUT_SECONDS="$(python3 "${ROOT}/scripts/test-execution.py" backstop --name "${NAME}")"
   fi
   # The watchdog below is the run's one limit; the exec program gives each binary what is left of it.
-  TEST_ARGS=(-json -p "${P_PKGS}" -parallel "${P_INTRA}" -timeout 0)
+  TEST_ARGS=(-json -p "${P_PKGS}")
+  # The exec wrapper chooses test parallelism when it knows the package.
+  if [[ -z "${PW_TEST_STAGE_EVENTS:-}" ]] || (( P_INTRA < GOMAXPROCS )); then
+    TEST_ARGS+=(-parallel "${P_INTRA}")
+  fi
+  TEST_ARGS+=(-timeout 0)
   # Go's result cache cannot see what a test's child processes read, so every package executes.
   TEST_ARGS+=(-count=1)
   if ((${#SHORT_FLAG[@]})); then TEST_ARGS+=("${SHORT_FLAG[@]}"); fi
