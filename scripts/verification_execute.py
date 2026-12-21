@@ -749,9 +749,11 @@ class Executor:
                         write_lease(lease, entry)
                 if self.is_stopping():
                     return 128 + self._terminated_signal
+                from verification_lifecycle.worktree_inputs import verify_request_inputs
                 for request in self.requests:
                     try:
                         request["plan"]["stages"] = resolve_request(request)
+                        verify_request_inputs(Path.cwd(), request, self.catalog)
                     except (OSError, ValueError) as error:
                         self.receipt(request, "unverified", 2, f"Cannot resolve the request on the captured source: {error}")
                 write_json(self.directory / "resolved-plan.json", self.requests)
