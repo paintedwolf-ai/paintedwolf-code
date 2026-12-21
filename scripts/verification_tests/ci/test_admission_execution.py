@@ -286,6 +286,7 @@ class AdmissionTests(unittest.TestCase):
         spec.loader.exec_module(wrapper)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            started = root / 'started'
             report_path = root / 'report.json'
             release_fifo = root / 'release.fifo'
             os.mkfifo(release_fifo)
@@ -300,6 +301,7 @@ class AdmissionTests(unittest.TestCase):
                 '        if line.startswith("VmHWM:"):\n'
                 '            return int(line.split()[1]) * 1024\n'
                 '    raise RuntimeError("VmHWM missing")\n'
+                f'Path({str(started)!r}).touch()\n'
                 'read_fd, write_fd = os.pipe()\n'
                 'pid = os.fork()\n'
                 'if pid == 0:\n'
@@ -330,6 +332,10 @@ class AdmissionTests(unittest.TestCase):
 
             def synchronized_proc_status_memory(pid):
                 nonlocal released
+                # Before exec the PID still has the test runner's address space.
+                # The fixture signals before it forks its helper.
+                if not started.exists():
+                    return None, None
                 rss, hwm = orig_proc_status_memory(pid)
                 if not released and report_path.exists() and hwm is not None:
                     released = True

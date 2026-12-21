@@ -25,6 +25,7 @@ const rewordedContinuationTemplate = `{% if level == "references" %}{% if omitte
 {% if can_recall_history and through_ord %}Page {{ history_index_call }}{% else %}Re-read live sources.{% endif %}{% else %}Summary through {{ through_ord }}
 {% for s in compacted_sources %}{% for h in s.handles %}{{ h.id }}{% if can_recall_query %} -> {{ h.recall_call }}{% endif %}{% endfor %}{% endfor %}{% if can_recall_history %} · {{ history_index_call }}{% endif %}{% endif %}`
 
+// Keep callers serial until cleanup restores process-wide guidance.
 func installRewordedContinuationRenderer(t *testing.T) {
 	t.Helper()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
@@ -72,7 +73,6 @@ func TestRequestIntentSurvivesViewReplacementWithoutDuplication(t *testing.T) {
 }
 
 func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	opener := api.Message{ID: "request", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Build a game"}
 	middle := api.Message{ID: "earlier", Ord: 3, Role: api.MessageRoleAssistant, Content: "Earlier work"}
 	latest := api.Message{ID: "latest", Ord: 4, Role: api.MessageRoleAssistant, Content: "Recent work"}
@@ -265,7 +265,6 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 
 func assertUnrecoverableOmissionFallback(t *testing.T, budgets RequestBudgets) {
 	t.Helper()
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	staleNotice := api.Message{
 		ID:            historyCoverageNoticeID,
 		Role:          api.MessageRoleSystem,

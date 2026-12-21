@@ -3,9 +3,7 @@ package guidancedelivery
 import (
 	"context"
 	"maps"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -15,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,15 +78,6 @@ func (m *mutableDecisions) GetByJob(context.Context, string) (api.WorkerDecision
 	return api.WorkerDecisionRequest{Question: "Proceed?"}, true, nil
 }
 
-func br07ConfigRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-}
-
 func br07CoordinatorReader(t *testing.T) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
@@ -115,7 +105,7 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 	const jobID = "job-worker-1"
 
 	reader := br07CoordinatorReader(t)
-	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: br07ConfigRoot(t)})
+	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})
 	dispositions := []string{"pending", "landed", "rejected", "shelved", "none"}
 
 	for _, disp := range dispositions {
@@ -250,7 +240,7 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 	const jobID = "job-open-decision"
 
 	reader := br07CoordinatorReader(t)
-	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: br07ConfigRoot(t)})
+	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})
 	decisions := &mutableDecisions{pending: true, err: context.DeadlineExceeded}
 	cycleState := &mutableCycleState{state: surface.ImplementSessionState{}}
 
