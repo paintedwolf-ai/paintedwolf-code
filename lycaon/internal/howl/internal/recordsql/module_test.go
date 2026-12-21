@@ -45,9 +45,12 @@ func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 					f.Set(reflect.New(f.Type().Elem()))
 					target = f.Elem()
 				}
-				if target.Kind() == reflect.String {
+				switch target.Kind() {
+				case reflect.String:
 					target.SetString("x")
-				} else {
+				case reflect.Bool:
+					target.SetBool(false)
+				default:
 					target.SetInt(1)
 				}
 			}
@@ -70,11 +73,16 @@ func goName(snake string) string {
 // database and each root database declare theirs.
 func openRecords(t *testing.T, rec *recorded) (*Module, *sql.Conn) {
 	t.Helper()
+	return openRecordsWithReaders(t, fakeReaders(t, rec))
+}
+
+func openRecordsWithReaders(t *testing.T, readers *recordrelations.Readers) (*Module, *sql.Conn) {
+	t.Helper()
 	ctx := t.Context()
 	d := sqlite.NewPrivateDriver()
 	m, err := Register(d)
 	testutil.FailErr(t, "register", err)
-	testutil.FailErr(t, "bind", m.Bind("main", fakeReaders(t, rec)))
+	testutil.FailErr(t, "bind", m.Bind("main", readers))
 	db, c, err := sqlconn.Open(ctx, d, ":memory:")
 	testutil.FailErr(t, "open", err)
 	t.Cleanup(func() { _ = c.Close(); _ = db.Close(); d.ReleasePrivateModules() })

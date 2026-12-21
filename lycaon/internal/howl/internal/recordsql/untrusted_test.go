@@ -29,7 +29,7 @@ func TestUntrustedMarkingRequiresUntrustedRowAndReadColumn(t *testing.T) {
 		},
 	}
 
-	db, m := openTestDB(t, readers)
+	m, conn := openRecordsWithReaders(t, readers)
 
 	cases := []struct {
 		name          string
@@ -74,7 +74,7 @@ func TestUntrustedMarkingRequiresUntrustedRowAndReadColumn(t *testing.T) {
 			m.Begin(t.Context())
 			m.SetReadColumns(tc.readCols)
 			defer m.End()
-			rows, err := db.QueryContext(t.Context(), tc.query)
+			rows, err := conn.QueryContext(t.Context(), tc.query)
 			if err != nil {
 				t.Fatalf("query %q: %v", tc.query, err)
 			}
