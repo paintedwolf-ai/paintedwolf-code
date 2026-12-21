@@ -224,7 +224,7 @@ var workerViews = []invariants.Invariant{{
 		writes := 0
 		workerResultsPkgs := 0
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
-			pkgPath := pkg.Pkg.Path()
+			pkgPath := pkg.Path
 			if pkgPath == workerResultsPkg {
 				workerResultsPkgs++
 			}
