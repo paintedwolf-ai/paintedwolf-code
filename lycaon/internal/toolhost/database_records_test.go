@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -604,11 +606,14 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 		t.Fatalf("rootless+resolver explicit $db live recovery: outcome=%+v refusal=%+v observed=%+v", dbDDLOut, dbDDLOut.Refusal, *observed)
 	}
 
-	// 3. Lookalike host directory ending in /@db is refused (CWD_OUT_OF_SCOPE).
+	// 3. Lookalike host directory ending in /@db is refused before program execution (PROJECT_HAS_NO_ROOTS).
 	lookalike := filepath.Join(t.TempDir(), "@"+noRootFrame.Namespace())
 	testutil.FailErr(t, "mkdir lookalike", os.MkdirAll(lookalike, 0o700))
 	rawLookalike, err := f.CallArgs(t, ctx, map[string]any{"command": `ls`, "cwd": lookalike})
-	requireDatabasePathRefusal(t, "lookalike cwd", rawLookalike, err, "CWD_OUT_OF_SCOPE")
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != "PROJECT_HAS_NO_ROOTS" || rawLookalike != "" {
+		t.Fatalf("lookalike cwd %q: raw=%q err=%v, want PROJECT_HAS_NO_ROOTS rejection", lookalike, rawLookalike, err)
+	}
 
 	if entries, err := os.ReadDir(noRootPrivate); err != nil || len(entries) != 0 {
 		t.Fatalf("rootless+resolver records mount wrote session storage %s: %v %v", noRootPrivate, entries, err)
