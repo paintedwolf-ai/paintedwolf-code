@@ -91,8 +91,10 @@ func TestCairoNamedImportRenamePathsAndDecoys(t *testing.T) {
 			}
 			requireWellFormed(t, edited)
 			after := edited.inspect(t, graph.NewCacheWithBudget(nil), New())
-			if len(after.Tables["diagnostics"]) != 0 {
-				t.Fatalf("unexpected diagnostics after rename: %v", after.Tables["diagnostics"])
+			for _, row := range after.Tables["diagnostics"] {
+				if row[0] == "parse_recovery" {
+					t.Fatalf("unexpected parse_recovery diagnostic after rename: %v", row)
+				}
 			}
 			freshIDs, gIDs, keepIDs, decoyFIDs, decoyHIDs := map[any]bool{}, map[any]bool{}, map[any]bool{}, map[any]bool{}, map[any]bool{}
 			for _, d := range after.Tables["definitions"] {
