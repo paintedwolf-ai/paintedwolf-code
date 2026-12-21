@@ -3,6 +3,7 @@ package workercontrol_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -108,6 +109,20 @@ func TestMessageCoordinatorRejections(t *testing.T) {
 	for _, bad := range []any{float64(0), float64(1.5), "2"} {
 		if _, _, err := runMessage(t, &fakeMessageRecords{}, map[string]any{"text": "x", "reply_to": bad}, workerIdentity); err == nil {
 			t.Fatalf("reply_to %v accepted", bad)
+		}
+	}
+	for _, body := range []string{
+		strings.Repeat("a", workerrecords.MaxMessageBodyBytes+1),
+		strings.Repeat("é", 4097),
+	} {
+		records := &fakeMessageRecords{}
+		wakes, _, err := runMessage(t, records, map[string]any{"text": body, "needs_reply": true}, workerIdentity)
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != "WORKER_MESSAGE_TOO_LARGE" {
+			t.Fatalf("oversized err = %v, want WORKER_MESSAGE_TOO_LARGE", err)
+		}
+		if len(records.specs) != 0 || len(wakes) != 0 {
+			t.Fatalf("oversized message stored=%d wakes=%d", len(records.specs), len(wakes))
 		}
 	}
 }

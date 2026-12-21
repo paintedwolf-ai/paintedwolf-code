@@ -1,0 +1,32 @@
+spec_version: "1.0"
+id: WORKER_MESSAGE_TOO_LARGE
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - instruct_worker
+    - message_coordinator
+requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "WORKER_MESSAGE_TOO_LARGE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:instruct_worker
+message: Message body is {{ paintedwolf.bytes }} bytes; limit is {{ paintedwolf.cap }} UTF-8 bytes.
+what: The message body is {{ paintedwolf.bytes }} UTF-8 bytes, above the {{ paintedwolf.cap }}-byte limit.
+cause: Worker messages are bounded so each message fits on a single page and reads whole.
+why: Oversized message bodies cannot be stored or delivered in full.
+fix: Shorten the message to at most {{ paintedwolf.cap }} UTF-8 bytes, and put longer content in a file or artifact reference.
+instead: Branch on Code WORKER_MESSAGE_TOO_LARGE; shorten the body to at most {{ paintedwolf.cap }} UTF-8 bytes and reference a file or artifact for longer content
+x-paintedwolf-scenarios:
+  - id: instruct_worker
+    vars:
+      bytes: 9000
+      cap: 8192
+      session_role: coordinator
+      tool: instruct_worker
+  - id: message_coordinator
+    vars:
+      bytes: 9000
+      cap: 8192
+      profile: explore
+      tool: message_coordinator

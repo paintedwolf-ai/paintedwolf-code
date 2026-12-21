@@ -172,6 +172,9 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		(len(start.ReviewSubject) > 0 && !json.Valid(start.ReviewSubject)) {
 		return RoundStartReceipt{}, ErrInvalidRound
 	}
+	if len(start.Instruction) > MaxMessageBodyBytes {
+		return RoundStartReceipt{}, ErrMessageTooLarge
+	}
 	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != "read" && start.ScopeMode != "write") {
 		return RoundStartReceipt{}, ErrInvalidProfile
 	}

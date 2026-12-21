@@ -48,6 +48,12 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		if text == "" {
 			return "", fmt.Errorf("text is required")
 		}
+		if len(text) > workerrecords.MaxMessageBodyBytes {
+			return "", &toolrejection.ToolReject{
+				Code: "WORKER_MESSAGE_TOO_LARGE",
+				Data: map[string]any{"tool": MessageCoordinatorTool, "bytes": len(text), "cap": workerrecords.MaxMessageBodyBytes},
+			}
+		}
 		needsReply, _ := args["needs_reply"].(bool)
 		replyTo, err := replyToArg(args)
 		if err != nil {
@@ -63,6 +69,12 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		}
 		receipt, err := deps.Records.AppendMessage(ctx, actor, workerrecords.Op{ID: "message_coordinator:" + child + ":" + callID}, worker.ID,
 			workerrecords.MessageSpec{Body: text, ReplyToSeq: replyTo, NeedsReply: needsReply})
+		if errors.Is(err, workerrecords.ErrMessageTooLarge) {
+			return "", &toolrejection.ToolReject{
+				Code: "WORKER_MESSAGE_TOO_LARGE",
+				Data: map[string]any{"tool": MessageCoordinatorTool, "bytes": len(text), "cap": workerrecords.MaxMessageBodyBytes},
+			}
+		}
 		if errors.Is(err, workerrecords.ErrReplyUnknown) {
 			return "", &toolrejection.ToolReject{Code: "MESSAGE_COORDINATOR_REPLY_UNKNOWN", Data: map[string]any{"reply_to": replyTo}}
 		}

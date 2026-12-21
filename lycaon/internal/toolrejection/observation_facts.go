@@ -101,6 +101,7 @@ var rejectCodeObservation = map[string]string{
 	"MESSAGE_COORDINATOR_ADDRESSED_SESSION":     "message_addressed_session",
 	"MESSAGE_COORDINATOR_NO_WORKER":             "message_no_worker",
 	"MESSAGE_COORDINATOR_REPLY_UNKNOWN":         "message_reply_unknown",
+	"WORKER_MESSAGE_TOO_LARGE":                  "resource_limit",
 	"REQUEST_DECISION_ADDRESSED_SESSION":        "decision_addressed_session",
 	"REQUEST_DECISION_ARTIFACT_ARITY":           "decision_artifact_arity",
 	"REQUEST_DECISION_ARTIFACT_FOREIGN":         "decision_artifact_foreign",

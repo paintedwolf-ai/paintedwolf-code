@@ -3,15 +3,19 @@ package workerrecords
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// MaxPageMessages and MaxHistoryPageBytes bound message pages by count and bytes.
+// MaxMessageBodyBytes, MaxPageMessages and MaxHistoryPageBytes bound stored
+// message bodies and message pages by count and bytes.
 const (
+	MaxMessageBodyBytes = 8 * 1024
 	MaxPageMessages     = 64
 	MaxHistoryPageBytes = 16 * 1024
 )
@@ -41,12 +45,14 @@ func messageFromRow(m db.WorkerMessages) Message {
 }
 
 // MessageSpec is a message's content. Sender, recipient and originating
-// round come from the caller's identity and the worker's state.
+// round come from the caller's identity and the worker's state. A non-empty
+// Goal updates the worker's standing brief in the same transaction.
 type MessageSpec struct {
 	Body        string `json:"body,omitempty"`
 	ArtifactRef string `json:"artifact_ref,omitempty"`
 	ReplyToSeq  int64  `json:"reply_to_seq,omitempty"`
 	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	Goal        string `json:"goal,omitempty"`
 }
 
 // MessageReceipt names a stored message.
@@ -55,6 +61,7 @@ type MessageReceipt struct {
 	WorkerID     string `json:"worker_id"`
 	Seq          int64  `json:"seq"`
 	RoundOrdinal int64  `json:"round_ordinal,omitempty"`
+	JobID        string `json:"job_id,omitempty"`
 }
 
 // AppendMessage stores a message on a worker. The coordinator's session
@@ -62,8 +69,12 @@ type MessageReceipt struct {
 // from its unsettled round.
 func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID string, spec MessageSpec) (MessageReceipt, error) {
 	spec.ArtifactRef = strings.TrimSpace(spec.ArtifactRef)
+	spec.Goal = strings.TrimSpace(spec.Goal)
 	if strings.TrimSpace(spec.Body) == "" && spec.ArtifactRef == "" {
 		return MessageReceipt{}, ErrInvalidMessage
+	}
+	if len(spec.Body) > MaxMessageBodyBytes {
+		return MessageReceipt{}, ErrMessageTooLarge
 	}
 	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (MessageReceipt, error) {
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
@@ -73,15 +84,20 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if w.ClosedAt.Valid {
 			return MessageReceipt{}, ErrWorkerClosed
 		}
+		if spec.Goal != "" && sd != sideCoordinator {
+			return MessageReceipt{}, ErrCoordinatorOnly
+		}
 		// Every message belongs to the round it was sent during. A coordinator
 		// instructs a running round here; a stopped worker starts one with
 		// StartRound instead.
 		recipient := RoleWorker
 		var round sql.NullInt64
+		roundJobID := ""
 		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 		switch {
 		case err == nil:
 			round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
+			roundJobID = r.JobID
 		case !db.IsNoRows(err):
 			return MessageReceipt{}, err
 		case sd == sideCoordinator:
@@ -96,6 +112,17 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			}
 		}
 		now := s.stamp()
+		if spec.Goal != "" {
+			charterJSON, err := encodeCharter(api.WorkerTaskCharter{Goal: spec.Goal})
+			if err != nil {
+				return MessageReceipt{}, err
+			}
+			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{
+				AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID,
+			}); err != nil {
+				return MessageReceipt{}, err
+			}
+		}
 		seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
 		if err != nil {
 			return MessageReceipt{}, err
@@ -112,7 +139,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}); err != nil {
 			return MessageReceipt{}, err
 		}
-		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64}, nil
+		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64, JobID: roundJobID}, nil
 	})
 }
 
@@ -123,9 +150,8 @@ type Page struct {
 	More     bool      `json:"more,omitempty"`
 }
 
-// OpenPageBounded opens or replays an undelivered page bounded by message
-// count and byte budget, always delivering at least one message when unread
-// messages exist so oversized bodies never stall delivery.
+// OpenPageBounded opens or replays an undelivered page strictly bounded by
+// message count and framed byte budget, never exceeding maxBytes.
 func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID string, generation int64, limit, maxBytes int) (Page, error) {
 	if err := actor.check(); err != nil {
 		return Page{}, err
@@ -195,6 +221,10 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 	if len(rows) == 0 {
 		return Page{}, nil
 	}
+	framedName := ""
+	if recipient == RoleCoordinator {
+		framedName = w.Name
+	}
 	page := Page{ID: uuid.Must(uuid.NewV7()).String()}
 	usedBytes := 0
 	for i, row := range rows {
@@ -203,13 +233,19 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 			break
 		}
 		m := messageFromRow(row)
-		msgBytes := messageByteLen(m)
-		if len(page.Messages) > 0 && usedBytes+msgBytes > maxBytes {
+		msgBytes := FramedMessageBytes(m, framedName)
+		if len(page.Messages) > 0 {
+			msgBytes++ // "\n" separator between lines
+		}
+		if usedBytes+msgBytes > maxBytes {
 			page.More = true
 			break
 		}
 		page.Messages = append(page.Messages, m)
 		usedBytes += msgBytes
+	}
+	if len(page.Messages) == 0 {
+		return Page{More: true}, nil
 	}
 	lastSeq := page.Messages[len(page.Messages)-1].Seq
 	if _, err := q.OpenWorkerMessagePage(ctx, db.OpenWorkerMessagePageParams{
@@ -240,8 +276,28 @@ func pageMessages(ctx context.Context, q *db.Queries, workerID string, recipient
 	return out, more, nil
 }
 
-func messageByteLen(m Message) int {
-	return len(m.Body) + len(m.ArtifactRef)
+// FramedMessageBytes returns the rendered byte length of m including its
+// delivery framing: optional worker name prefix, sequence label, reply and
+// needs-reply tags, body, and optional artifact reference.
+func FramedMessageBytes(m Message, workerName string) int {
+	n := 1 + len(strconv.FormatInt(m.Seq, 10))
+	if name := strings.TrimSpace(workerName); name != "" {
+		n += len(name) + 1
+	}
+	if m.ReplyToSeq > 0 {
+		n += len(" (reply to #)") + len(strconv.FormatInt(m.ReplyToSeq, 10))
+	}
+	if m.NeedsReply {
+		n += len(" [needs reply]")
+	}
+	n += len(": ") + len(m.Body)
+	if ref := strings.TrimSpace(m.ArtifactRef); ref != "" {
+		if strings.TrimSpace(m.Body) != "" {
+			n++
+		}
+		n += len("[artifact: ]") + len(ref)
+	}
+	return n
 }
 
 // CommitPage records that a response including the page succeeded.
@@ -342,8 +398,11 @@ func (s *Store) HistoryBounded(ctx context.Context, actor Actor, workerID string
 			break
 		}
 		m := messageFromRow(row)
-		msgBytes := messageByteLen(m)
-		if len(out) > 0 && usedBytes+msgBytes > maxBytes {
+		msgBytes := FramedMessageBytes(m, "")
+		if len(out) > 0 {
+			msgBytes++
+		}
+		if usedBytes+msgBytes > maxBytes {
 			break
 		}
 		out = append(out, m)

@@ -240,9 +240,13 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	return frame, true, nil
 }
 
+// frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round
+// frame's instruction list ("Instructions this round:\n").
+const frameInstructionsHeaderBytes = len("Instructions this round:\n")
+
 // boundRoundInstructions keeps the round's starting instruction and the newest
-// instructions within count and byte limits so extreme instruction bursts
-// cannot overflow the frame.
+// instructions strictly within count and framed byte limits so instruction
+// bursts never exceed MaxFrameInstructionBytes.
 func boundRoundInstructions(rows []db.WorkerMessages) []Message {
 	if len(rows) == 0 {
 		return nil
@@ -255,23 +259,24 @@ func boundRoundInstructions(rows []db.WorkerMessages) []Message {
 		tail := msgs[len(msgs)-(MaxFrameInstructions-1):]
 		msgs = append([]Message{msgs[0]}, tail...)
 	}
-	if len(msgs) <= 1 {
-		return msgs
-	}
 	first := msgs[0]
-	budget := MaxFrameInstructionBytes - messageByteLen(first)
-	if budget <= 0 {
-		return []Message{first, msgs[len(msgs)-1]}
+	used := frameInstructionsHeaderBytes + FramedMessageBytes(first, "")
+	if used > MaxFrameInstructionBytes {
+		return nil
 	}
+	if len(msgs) == 1 {
+		return []Message{first}
+	}
+	budget := MaxFrameInstructionBytes - used
 	var tail []Message
-	used := 0
+	tailUsed := 0
 	for i := len(msgs) - 1; i >= 1; i-- {
-		sz := messageByteLen(msgs[i])
-		if len(tail) > 0 && used+sz > budget {
+		sz := 1 + FramedMessageBytes(msgs[i], "")
+		if tailUsed+sz > budget {
 			break
 		}
 		tail = append(tail, msgs[i])
-		used += sz
+		tailUsed += sz
 	}
 	slices.Reverse(tail)
 	return append([]Message{first}, tail...)
