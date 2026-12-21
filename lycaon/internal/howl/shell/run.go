@@ -270,14 +270,22 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
-	if err == nil && len(mappings) > 0 {
-		if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
-			for _, m := range mappings {
-				m.OutputStartByte += chunkBase
-				m.OutputEndByte += chunkBase
-				if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
-					_ = recorder.RecordSourceMapping(m)
+	if len(mappings) > 0 {
+		if err == nil {
+			if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
+				for _, m := range mappings {
+					m.OutputStartByte += chunkBase
+					m.OutputEndByte += chunkBase
+					if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+						_ = recorder.RecordSourceMapping(m)
+					}
 				}
+			}
+		} else if pinRecorder, ok := s.store.in.Stdout.(interface {
+			RecordEmittedPin(toolcontract.SourcePin)
+		}); ok {
+			for _, m := range mappings {
+				pinRecorder.RecordEmittedPin(m.Source)
 			}
 		}
 	}
