@@ -2,6 +2,7 @@ package turnload
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,6 +38,17 @@ type Load struct {
 	// Identity binds the load to its catalog origin (empty for native tools,
 	// "mcp:<source_id>" for MCP tools) so collisions cannot inherit activation.
 	Identity string `json:"identity,omitempty"`
+	// RequestID is the monotonic activation sequence assigned when
+	// request_tools added or rebound this standing tool; retired automatically
+	// when the tool leaves standing.
+	RequestID uint64 `json:"-"`
+}
+
+// ActivationRecord identifies one explicit successful request_tools activation
+// whose tools currently stand in the session.
+type ActivationRecord struct {
+	ID    uint64
+	Tools []string
 }
 
 // Standing is the durable state of a chat's standing surface: the tools the
@@ -52,6 +64,9 @@ type Standing struct {
 	// skill this turn; a turn asks once.
 	ToolEvent string `json:"tool_event,omitempty"`
 	Tools     []Load `json:"tools"`
+	// Offered records the exact offered tool order the provider last cached so
+	// restore preserves relative order across surface transitions and restarts.
+	Offered []string `json:"offered,omitempty"`
 	// HistoryEpoch identifies the compaction view the turn's history read.
 	HistoryEpoch string `json:"history_epoch,omitempty"`
 }
@@ -67,10 +82,10 @@ type sessionLoads struct {
 	toolEvent    string
 	restored     bool
 	surfaceKnown bool
-	immediate    map[string]bool
-	loadable     map[string]bool
-	authorized   map[string]bool
-	identities   map[string]string
+	immediate           map[string]bool
+	loadable            map[string]bool
+	authorized          map[string]bool
+	identities          map[string]string
 	// standing is the durable set of loaded tools across turns and surfaces,
 	// including requested tools temporarily on a floor or hidden by a surface.
 	standing map[string]Load
@@ -87,6 +102,9 @@ type sessionLoads struct {
 	openingMessageID string
 	// kind is the current turn's decided kind, empty when undecided.
 	kind string
+	// activationSeq assigns a distinct monotonic ID to each successful
+	// request_tools activation that expands standing tools.
+	activationSeq uint64
 }
 
 // WithdrawalReason classifies why a standing tool was mandatorily withdrawn.
@@ -158,6 +176,7 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
+	var requestID uint64
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
 			if s.surfaceKnown && !s.loadable[name] {
@@ -166,10 +185,49 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 			s.requested[name] = need
 			id := strings.TrimSpace(s.identities[name])
 			if cur, standing := s.standing[name]; !standing || cur.Source != SourceRequested || cur.Identity != id {
-				s.standing[name] = Load{Tool: name, Source: SourceRequested, Need: need, Turn: s.openingMessageID, Identity: id}
+				reqID := cur.RequestID
+				if !standing || cur.Identity != id {
+					if requestID == 0 {
+						s.activationSeq++
+						requestID = s.activationSeq
+					}
+					reqID = requestID
+				}
+				s.standing[name] = Load{Tool: name, Source: SourceRequested, Need: need, Turn: s.openingMessageID, Identity: id, RequestID: reqID}
 			}
 		}
 	}
+}
+
+// StandingActivations returns the active request_tools activations bound to
+// current standing membership, bounded by the number of standing tools.
+func (l *Ledger) StandingActivations(sessionID string) []ActivationRecord {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	s := l.sessions[strings.TrimSpace(sessionID)]
+	if s == nil || len(s.standing) == 0 {
+		return nil
+	}
+	byID := make(map[uint64][]string)
+	for _, load := range s.standing {
+		if load.RequestID == 0 {
+			continue
+		}
+		byID[load.RequestID] = append(byID[load.RequestID], load.Tool)
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	out := make([]ActivationRecord, 0, len(byID))
+	for id, tools := range byID {
+		sort.Strings(tools)
+		out = append(out, ActivationRecord{ID: id, Tools: tools})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 // Use records a tool the chat called.
@@ -421,7 +479,7 @@ func (s *sessionLoads) standingRecord() Standing {
 		tools = append(tools, load)
 	}
 	sortByOffer(tools, s.offered)
-	return Standing{FullCatalog: s.fullCatalog, Tools: tools, HistoryEpoch: s.epoch, Skill: clonePreload(s.preload), Pointer: clonePointer(s.pointer), ToolEvent: s.toolEvent}
+	return Standing{FullCatalog: s.fullCatalog, Tools: tools, Offered: slices.Clone(s.offered), HistoryEpoch: s.epoch, Skill: clonePreload(s.preload), Pointer: clonePointer(s.pointer), ToolEvent: s.toolEvent}
 }
 
 func sortedKeys[V any](set map[string]V) []string {
@@ -455,7 +513,6 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	}
 	requested, used := replayLoads(history)
 	standing := make(map[string]Load, len(recorded.Tools))
-	offered := make([]string, 0, len(recorded.Tools))
 	for _, load := range recorded.Tools {
 		name := strings.TrimSpace(load.Tool)
 		if name == "" || (load.Source != SourcePredicted && load.Source != SourceRequested && load.Source != SourceCompanion && load.Source != SourceFallback) {
@@ -463,11 +520,23 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 		}
 		load.Tool = name
 		standing[name] = load
-		offered = append(offered, name)
 		if load.Source == SourceRequested {
 			if _, ok := requested[name]; !ok {
 				requested[name] = load.Need
 			}
+		}
+	}
+	var offered []string
+	if len(recorded.Offered) > 0 {
+		offered = make([]string, 0, len(recorded.Offered))
+		seen := make(map[string]bool, len(recorded.Offered))
+		for _, name := range recorded.Offered {
+			name = strings.TrimSpace(name)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			offered = append(offered, name)
 		}
 	}
 	l.mu.Lock()

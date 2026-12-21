@@ -237,3 +237,115 @@ func TestRestoreReadsAStandingRecordThatCarriesOmittedUnits(t *testing.T) {
 		t.Fatalf("restored standing kept the omitted units: %s", encoded)
 	}
 }
+
+func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *testing.T) {
+	l := NewLedger()
+	l.BeginTurn("s1", opening("u1", cold, "task", "verify"), Decision{Abstained: true})
+	if got := l.StandingActivations("s1"); len(got) != 0 {
+		t.Fatalf("activations before request_tools = %+v, want none", got)
+	}
+	l.Activate("s1", []string{"task"}, "task")
+	first := l.StandingActivations("s1")
+	if len(first) != 1 || first[0].ID == 0 || len(first[0].Tools) != 1 || first[0].Tools[0] != "task" {
+		t.Fatalf("first activation = %+v, want one distinct record for task", first)
+	}
+	// Reading StandingActivations must not consume it.
+	if again := l.StandingActivations("s1"); len(again) != 1 || again[0].ID != first[0].ID {
+		t.Fatalf("second read = %+v, want identical non-consumed activation", again)
+	}
+	// Re-activating an already-standing tool does not assign a new ID.
+	l.Activate("s1", []string{"task"}, "task")
+	if dup := l.StandingActivations("s1"); len(dup) != 1 || dup[0].ID != first[0].ID {
+		t.Fatalf("duplicate activation = %+v, want unchanged ID %d", dup, first[0].ID)
+	}
+	// Two distinct active requests preserve distinct IDs.
+	l.Activate("s1", []string{"verify"}, "verify")
+	both := l.StandingActivations("s1")
+	if len(both) != 2 || both[0].ID == both[1].ID {
+		t.Fatalf("two distinct active requests = %+v, want 2 distinct IDs", both)
+	}
+	// Repeated withdrawal and reactivation keeps state bounded by current standing membership
+	// and assigns a fresh monotonic ID on every reactivation.
+	prevID := both[1].ID
+	for range 20 {
+		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"verify"}}, "")
+		if afterWithdraw := l.StandingActivations("s1"); len(afterWithdraw) != 1 || afterWithdraw[0].Tools[0] != "verify" {
+			t.Fatalf("withdrawn binding not retired: %+v", afterWithdraw)
+		}
+		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"task", "verify"}}, "")
+		l.Activate("s1", []string{"task"}, "task")
+		reactivated := l.StandingActivations("s1")
+		if len(reactivated) != 2 {
+			t.Fatalf("standing activations grew unboundedly: len=%d (%+v)", len(reactivated), reactivated)
+		}
+		var taskID uint64
+		for _, rec := range reactivated {
+			if len(rec.Tools) == 1 && rec.Tools[0] == "task" {
+				taskID = rec.ID
+			}
+		}
+		if taskID <= prevID {
+			t.Fatalf("reactivation did not assign a fresh ID: got %d <= %d", taskID, prevID)
+		}
+		prevID = taskID
+	}
+}
+
+func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *testing.T) {
+	t.Parallel()
+
+	t.Run("recorded offered order preserved across restart", func(t *testing.T) {
+		l := NewLedger()
+		l.BeginTurn("s1", TurnOpening{
+			OpeningMessageID: "u1",
+			Immediate:        []string{"beta", "delta"},
+			Loadable:         []string{"alpha", "zeta"},
+			Authorized:       []string{"alpha", "beta", "delta", "zeta"},
+			Boundary:         cold,
+		}, Decision{})
+		l.Activate("s1", []string{"zeta"}, "need zeta")
+		// Record an explicit prior offer order where joined tool zeta precedes alpha.
+		wantBefore := []string{"beta", "delta", "zeta", "alpha"}
+		if got := l.OfferOrder("s1", wantBefore); !slices.Equal(got, wantBefore) {
+			t.Fatalf("pre-restart OfferOrder = %v, want %v", got, wantBefore)
+		}
+
+		recorded := l.Standing("s1")
+		if !slices.Equal(recorded.Offered, wantBefore) {
+			t.Fatalf("Standing.Offered = %v, want %v", recorded.Offered, wantBefore)
+		}
+
+		restarted := NewLedger()
+		restarted.Restore("s1", recorded, nil)
+		// Present arrives in a different floor/joined order plus a newly offered tool omega.
+		gotAfter := restarted.OfferOrder("s1", []string{"alpha", "beta", "delta", "omega", "zeta"})
+		wantAfter := []string{"beta", "delta", "zeta", "alpha", "omega"}
+		if !slices.Equal(gotAfter, wantAfter) {
+			t.Fatalf("post-restart OfferOrder = %v, want %v", gotAfter, wantAfter)
+		}
+	})
+
+	t.Run("unrecorded offer order adopts deterministic present order without guessing from standing", func(t *testing.T) {
+		restarted := NewLedger()
+		restarted.Restore("s1", Standing{
+			Tools: []Load{
+				{Tool: "zeta", Source: SourceRequested, Need: "need zeta"},
+				{Tool: "alpha", Source: SourceRequested, Need: "need alpha"},
+			},
+		}, nil)
+		if got := restarted.Standing("s1").Offered; len(got) != 0 {
+			t.Fatalf("unrecorded restore invented Standing.Offered = %v", got)
+		}
+		// orderOffered supplies deterministic [sorted floor..., sorted joined...].
+		present := []string{"beta", "delta", "alpha", "zeta"}
+		if got := restarted.OfferOrder("s1", present); !slices.Equal(got, present) {
+			t.Fatalf("first OfferOrder after unrecorded restore = %v, want %v", got, present)
+		}
+		// Subsequent turns preserve that recorded order.
+		next := restarted.OfferOrder("s1", []string{"alpha", "beta", "delta", "omega", "zeta"})
+		wantNext := []string{"beta", "delta", "alpha", "zeta", "omega"}
+		if !slices.Equal(next, wantNext) {
+			t.Fatalf("subsequent OfferOrder = %v, want %v", next, wantNext)
+		}
+	})
+}

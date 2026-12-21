@@ -449,12 +449,15 @@ type WorkerResultRef struct {
 }
 
 type Message struct {
-	ID        string           `json:"id"`
-	Role      MessageRole      `json:"role"`
-	Content   string           `json:"content"`
-	Origin    MessageOrigin    `json:"origin"`
-	Authority ContentAuthority `json:"authority"`
-	TrustTier ContentTrustTier `json:"trust_tier"`
+	// NoticeMessageID preserves the persisted notice message ID on a projected
+	// live tail kick without exposing it on the wire.
+	NoticeMessageID string           `json:"-"`
+	ID              string           `json:"id"`
+	Role            MessageRole      `json:"role"`
+	Content         string           `json:"content"`
+	Origin          MessageOrigin    `json:"origin"`
+	Authority       ContentAuthority `json:"authority"`
+	TrustTier       ContentTrustTier `json:"trust_tier"`
 	// AuthorPersonID names the person who wrote a prompt message.
 	AuthorPersonID string `json:"author_person_id,omitempty"`
 	// ContentParts preserves instruction and data boundaries.

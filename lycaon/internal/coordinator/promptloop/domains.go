@@ -60,9 +60,12 @@ type ContextDeps struct {
 	RefreshToolContext func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
 	LoadedTools        func(sessionID string) map[string]bool
 	LiveResources      func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
-	// OfferOrder orders the tools a request offers beyond its floor in the
-	// order they joined the session's requests.
-	OfferOrder func(sessionID string, joined []string) []string
+	// OfferOrder preserves the relative order of surviving tools across
+	// membership changes and appends newly offered tools deterministically.
+	OfferOrder func(sessionID string, present []string) []string
+	// StandingActivations returns active request_tools activations bound to
+	// current standing membership without mutating or consuming them.
+	StandingActivations func(sessionID string) []modelcall.StandingActivation
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
@@ -81,9 +84,10 @@ type ContextSurfaceDeps struct {
 	BatchSnapshot func(sessionID, leaseID string) (int, await.BatchClaims)
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
-	CommitTurnContext  func(context.Context, string, string) error
-	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
-	ToolProcedures     func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
+	CommitTurnContext   func(context.Context, string, string) error
+	PrepareAgentPolicy  func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
+	ToolProcedures      func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
+	ToolProcedureInputs func(ctx context.Context, reader prompts.Reader) ([]string, error)
 	// PromptSurface reports the host facts that selected a request's tools and units.
 	PromptSurface                   func(ctx context.Context, sess *api.Session, reader prompts.Reader, offered []string) (trainingcapture.PromptSurface, error)
 	CoordinatorSurfaceActivityLabel func(surfaceID string) string

@@ -13,20 +13,32 @@ import (
 type ToolAuthority string
 
 const (
-	ToolSurface    ToolAuthority = "surface"
-	ToolActivation ToolAuthority = "activation"
-	ToolResource   ToolAuthority = "live_resource"
-	ToolWorkers    ToolAuthority = "worker_roster"
-	ToolWorkflow   ToolAuthority = "workflow"
-	ToolBinding    ToolAuthority = "provider_binding"
-	ToolDeferred   ToolAuthority = "deferred"
-	ToolExcluded   ToolAuthority = "excluded"
-	ToolCloseout   ToolAuthority = "closeout"
-	ToolSpend      ToolAuthority = "spend"
-	ToolSpawnScope ToolAuthority = "spawn_scope"
-	ToolVerdict    ToolAuthority = "phase_verdict"
-	ToolProgress   ToolAuthority = "progress"
+	ToolSurface        ToolAuthority = "surface"
+	ToolActivation     ToolAuthority = "activation"
+	ToolResource       ToolAuthority = "live_resource"
+	ToolWorkers        ToolAuthority = "worker_roster"
+	ToolWorkflow       ToolAuthority = "workflow"
+	ToolBinding        ToolAuthority = "provider_binding"
+	ToolDeferred       ToolAuthority = "deferred"
+	ToolExcluded       ToolAuthority = "excluded"
+	ToolCloseout       ToolAuthority = "closeout"
+	ToolSpend          ToolAuthority = "spend"
+	ToolSpawnScope     ToolAuthority = "spawn_scope"
+	ToolVerdict        ToolAuthority = "phase_verdict"
+	ToolProgress       ToolAuthority = "progress"
+	ToolCommandEffects ToolAuthority = "command_effects"
 )
+
+// IsAdmittedSchemaAuthority reports whether a is an admitted schema-projection
+// authority for a surviving tool definition change.
+func IsAdmittedSchemaAuthority(a ToolAuthority) bool {
+	switch a {
+	case ToolSpawnScope, ToolVerdict, ToolProgress, ToolCommandEffects:
+		return true
+	default:
+		return false
+	}
+}
 
 // ToolDecision retains identities only, including the schema before projection.
 type ToolDecision struct {
@@ -112,12 +124,10 @@ func (s ToolSelection) TransitionReceipts(previous ToolSelection, before map[str
 			if old.Binding != next.Binding || old.Input != next.Input || old.Schema != next.Schema || old.Option == next.Option {
 				continue
 			}
-			switch next.Schema {
-			case ToolSpawnScope, ToolVerdict, ToolProgress:
-				reason = next.Schema
-			default:
+			if !IsAdmittedSchemaAuthority(next.Schema) {
 				continue
 			}
+			reason = next.Schema
 		}
 		out = append(out, PromptChangeReceipt{
 			Kind: ReceiptToolSurfaceChange, Tier: PromptSourceTierTools, SourceID: id,

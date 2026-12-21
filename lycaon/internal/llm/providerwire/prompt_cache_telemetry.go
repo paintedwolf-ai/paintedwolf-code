@@ -27,6 +27,7 @@ type promptCacheSample struct{ input, read, written int }
 
 type promptCacheSessionStats struct {
 	selection                          modelcall.ToolSelection
+	standingState                      modelcall.StandingState
 	standing, tools, controls, history [sha256.Size]byte
 	historyCount                       int
 	started, finished                  time.Time
@@ -125,16 +126,23 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 	out.LateResponse = isLate
 
 	var selection modelcall.ToolSelection
+	var standingState modelcall.StandingState
 	if req.Provenance != nil {
 		selection = req.Provenance.ToolSelection
+		standingState = req.Provenance.Standing
 	}
-	// Only adjacent selections can authorize a change to a tool definition.
-	isOffer := func(r modelcall.PromptChangeReceipt) bool { return r.Kind == modelcall.ReceiptToolSurfaceChange }
-	if slices.ContainsFunc(receipts, isOffer) {
-		receipts = slices.DeleteFunc(slices.Clone(receipts), isOffer)
+	// Only adjacent dispatches can authorize tool or standing definition changes.
+	isDispatchDerived := func(r modelcall.PromptChangeReceipt) bool {
+		return r.Kind == modelcall.ReceiptToolSurfaceChange || r.Kind == modelcall.ReceiptStandingDecision
+	}
+	if slices.ContainsFunc(receipts, isDispatchDerived) {
+		receipts = slices.DeleteFunc(slices.Clone(receipts), isDispatchDerived)
 	}
 	if transitions := selection.TransitionReceipts(st.selection, st.ledger.sources, curSources); len(transitions) > 0 {
 		receipts = slices.Concat(receipts, transitions)
+	}
+	if standingTransitions := standingState.TransitionReceipts(st.standingState, st.ledger.sources, curSources); len(standingTransitions) > 0 {
+		receipts = slices.Concat(receipts, standingTransitions)
 	}
 	changes, writes, unattributed := evaluateBreakLedger(
 		st.ledger, st.hasLedger, curSources, receipts, wireBlocks, policy, namespace,
@@ -170,6 +178,7 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 			if !failed && usage.Reported() && !usage.Incomplete {
 				st.ledger = newBreakBaseline(curSources, wireBlocks, namespace, identity.controls)
 				st.selection = maps.Clone(selection)
+				st.standingState = standingState.Clone()
 				st.hasLedger = true
 				if dispatchSeq > 0 {
 					st.dispatchSeq = dispatchSeq
