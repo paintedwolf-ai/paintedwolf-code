@@ -37,6 +37,7 @@ _CGO_CLEAN_SOURCE = (
     "\treturn int(C.answer())\n"
     "}\n"
 )
+_CGO_UNFORMATTED_LINE = 9
 _CGO_UNFORMATTED_SOURCE = _CGO_CLEAN_SOURCE.replace("\treturn int(C.answer())\n", "\treturn   int(C.answer())\n")
 
 
@@ -50,7 +51,7 @@ def _write_cgo_slot(slot_dir: Path) -> Path:
     return module_dir
 
 
-def _compiled_cgo_file(module_dir: Path, env: dict[str, str]) -> Path:
+def _compiled_cgo_files(module_dir: Path, env: dict[str, str]) -> list[str]:
     listed = subprocess.run(
         ["go", "list", "-compiled", "-json", "./pkg"],
         cwd=module_dir,
@@ -60,11 +61,30 @@ def _compiled_cgo_file(module_dir: Path, env: dict[str, str]) -> Path:
         check=True,
     )
     info = json.loads(listed.stdout)
-    for path in info.get("CompiledGoFiles", []):
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-        if "//line " in text and "cgo_sample.go" in text:
-            return Path(path)
-    raise AssertionError(f"no compiled cgo file with //line directive in {info.get('CompiledGoFiles')}")
+    files = info.get("CompiledGoFiles", [])
+    if not files:
+        raise AssertionError(f"go list -compiled returned no CompiledGoFiles for {module_dir}")
+    return files
+
+
+def _run_golangci_json(golangci: Path, module_dir: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            str(golangci),
+            "run",
+            "--concurrency=1",
+            "--show-stats=false",
+            "--output.json.path=stdout",
+            "--config",
+            str(module_dir / ".golangci.yml"),
+            "./pkg",
+        ],
+        cwd=module_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 class LintScopeTests(unittest.TestCase):
@@ -124,70 +144,84 @@ class LintScopeTests(unittest.TestCase):
             root = Path(tmp)
             gocache = root / "gocache"
             gocache.mkdir()
+            goenv = root / "go.env"
+            goenv.write_text("GOFLAGS=-trimpath\n", encoding="utf-8")
             lint_cache_b = root / "lint-cache-b"
+            lint_cache_explicit = root / "lint-cache-explicit"
             lint_cache_diag = root / "lint-cache-diag"
-            lint_cache_b.mkdir()
-            lint_cache_diag.mkdir()
+            for cache in (lint_cache_b, lint_cache_explicit, lint_cache_diag):
+                cache.mkdir()
 
             slot_a = root / "slotA"
             slot_b = root / "slotB"
             mod_a = _write_cgo_slot(slot_a)
             mod_b = _write_cgo_slot(slot_b)
 
+            base_env = {k: v for k, v in os.environ.items() if k != "PW_TEST_WORKERS"}
             build_env = {
-                **bounded_environment({**os.environ, "GOFLAGS": "-tags=cgotest -ldflags='-s -w'"}, 2),
+                **bounded_environment({**base_env, "GOFLAGS": "-tags=cgotest -ldflags='-s -w'"}, 2),
                 "GOTOOLCHAIN": toolchain,
                 "GOCACHE": str(gocache),
+                "GOENV": str(goenv),
                 "CGO_ENABLED": "1",
                 "GOWORK": "off",
             }
-            self.assertIn("-trimpath", shlex.split(build_env["GOFLAGS"]))
-            self.assertIn("-tags=cgotest", shlex.split(build_env["GOFLAGS"]))
-            self.assertIn("-ldflags=-s -w", shlex.split(build_env["GOFLAGS"]))
+            build_flags = shlex.split(build_env["GOFLAGS"])
+            self.assertIn("-trimpath", build_flags)
+            self.assertIn("-tags=cgotest", build_flags)
+            self.assertIn("-ldflags=-s -w", build_flags)
 
-            # Ordinary build in slotA populates the shared private GOCACHE with -trimpath.
+            # Ordinary build in slotA populates the shared private GOCACHE with -trimpath,
+            # and slotB reuses the same compiled cache entries under -trimpath.
             subprocess.run(["go", "build", "./pkg"], cwd=mod_a, env=build_env, check=True)
-            compiled_a = _compiled_cgo_file(mod_a, build_env)
-            compiled_b_trimpath = _compiled_cgo_file(mod_b, build_env)
-            # Ordinary builds across slots reuse the same compiled GOCACHE entry under -trimpath,
-            # whose cgo //line directive still points to slotA's absolute path.
+            compiled_a = _compiled_cgo_files(mod_a, build_env)
+            compiled_b_trimpath = _compiled_cgo_files(mod_b, build_env)
             self.assertEqual(compiled_a, compiled_b_trimpath)
-            self.assertIn(str(mod_a / "pkg" / "cgo_sample.go"), compiled_a.read_text(encoding="utf-8", errors="replace"))
 
             # Delete slotA, then verify ordinary -trimpath build in slotB still succeeds.
             shutil.rmtree(slot_a)
             subprocess.run(["go", "build", "./pkg"], cwd=mod_b, env=build_env, check=True)
 
             # Scoped lint environment removes only -trimpath while preserving all other inherited GOFLAGS.
+            expected_kept = [tok for tok in build_flags if tok != "-trimpath"]
             lint_env = lint_scope.lint_environment({**build_env, "GOLANGCI_LINT_CACHE": str(lint_cache_b)})
-            self.assertNotIn("-trimpath", shlex.split(lint_env["GOFLAGS"]))
-            self.assertEqual(shlex.split(lint_env["GOFLAGS"]), ["-tags=cgotest", "-ldflags=-s -w", "-p=2"])
+            self.assertEqual(shlex.split(lint_env["GOFLAGS"]), expected_kept)
 
-            # Second lint in slotB succeeds after slotA is gone, using the shared private GOCACHE.
-            clean_run = subprocess.run(
-                [str(golangci), "run", "--concurrency=1", "--config", str(mod_b / ".golangci.yml"), "./pkg"],
+            clean_run = _run_golangci_json(golangci, mod_b, lint_env)
+            self.assertEqual(clean_run.returncode, 0, f"stdout:\n{clean_run.stdout}\nstderr:\n{clean_run.stderr}")
+            clean_report = json.loads(clean_run.stdout)
+            self.assertEqual(clean_report.get("Issues") or [], [])
+
+            # Inherited explicit -trimpath=true alone must disable trimpath without reactivating
+            # the persistent GOENV GOFLAGS=-trimpath default.
+            explicit_trim_env = lint_scope.lint_environment({
+                **build_env,
+                "GOFLAGS": "-trimpath=true",
+                "GOLANGCI_LINT_CACHE": str(lint_cache_explicit),
+            })
+            self.assertEqual(explicit_trim_env["GOFLAGS"], "-trimpath=false")
+            effective_goflags = subprocess.run(
+                ["go", "env", "GOFLAGS"],
                 cwd=mod_b,
-                env=lint_env,
+                env=explicit_trim_env,
                 capture_output=True,
                 text=True,
-                check=False,
-            )
-            self.assertEqual(clean_run.returncode, 0, f"stdout:\n{clean_run.stdout}\nstderr:\n{clean_run.stderr}")
+                check=True,
+            ).stdout.strip()
+            self.assertEqual(effective_goflags, "-trimpath=false")
+            explicit_run = _run_golangci_json(golangci, mod_b, explicit_trim_env)
+            self.assertEqual(explicit_run.returncode, 0, f"stdout:\n{explicit_run.stdout}\nstderr:\n{explicit_run.stderr}")
 
-            # Introducing a real formatting issue in slotB is reported at slotB's current path.
+            # Introducing a real formatting issue in slotB yields exit status 1 and a structured
+            # diagnostic naming gofmt at slotB's exact current file and line (not a tool error).
             (mod_b / "pkg" / "cgo_sample.go").write_text(_CGO_UNFORMATTED_SOURCE, encoding="utf-8")
             diag_env = lint_scope.lint_environment({**build_env, "GOLANGCI_LINT_CACHE": str(lint_cache_diag)})
-            diag_run = subprocess.run(
-                [str(golangci), "run", "--concurrency=1", "--config", str(mod_b / ".golangci.yml"), "./pkg"],
-                cwd=mod_b,
-                env=diag_env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            combined = diag_run.stdout + diag_run.stderr
-            self.assertNotEqual(diag_run.returncode, 0, f"expected gofmt diagnostic, got clean run:\n{combined}")
-            self.assertIn("pkg/cgo_sample.go", combined)
-            self.assertIn("gofmt", combined)
-            self.assertNotIn("unable to open file", combined)
-            self.assertNotIn(str(slot_a), combined)
+            diag_run = _run_golangci_json(golangci, mod_b, diag_env)
+            self.assertEqual(diag_run.returncode, 1, f"expected issue exit 1, got {diag_run.returncode}\nstdout:\n{diag_run.stdout}\nstderr:\n{diag_run.stderr}")
+            report = json.loads(diag_run.stdout)
+            issues = report.get("Issues") or []
+            self.assertEqual(len(issues), 1, f"expected 1 structured issue, got {issues}")
+            issue = issues[0]
+            self.assertEqual(issue["FromLinter"], "gofmt")
+            self.assertEqual(issue["Pos"]["Filename"], "pkg/cgo_sample.go")
+            self.assertEqual(issue["Pos"]["Line"], _CGO_UNFORMATTED_LINE)

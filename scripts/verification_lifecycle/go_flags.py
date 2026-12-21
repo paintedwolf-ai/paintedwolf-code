@@ -58,8 +58,7 @@ def without_trimpath(environment):
         if name != "-trimpath"
         for token in group
     ]
-    if kept:
-        env["GOFLAGS"] = shlex.join(kept)
-    else:
-        env.pop("GOFLAGS", None)
+    # Keep GOFLAGS non-empty when trimming leaves no other flags so a persistent
+    # GOENV GOFLAGS=-trimpath default is not reactivated.
+    env["GOFLAGS"] = shlex.join(kept) if kept else "-trimpath=false"
     return env

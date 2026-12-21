@@ -67,8 +67,8 @@ class GoFlagTests(unittest.TestCase):
     def test_without_trimpath_removes_only_trimpath_and_preserves_other_flags_and_operands(self):
         base = {"PATH": "/usr/bin"}
         self.assertEqual(without_trimpath(base), base)
-        self.assertNotIn("GOFLAGS", without_trimpath({"GOFLAGS": "-trimpath --trimpath=true"}))
-        self.assertNotIn("GOFLAGS", without_trimpath({"GOFLAGS": ""}))
+        self.assertEqual(without_trimpath({"GOFLAGS": "-trimpath --trimpath=true"})["GOFLAGS"], "-trimpath=false")
+        self.assertEqual(without_trimpath({"GOFLAGS": ""})["GOFLAGS"], "-trimpath=false")
 
         other = ["-tags=integration", "-ldflags=-s -w", "-run", "-trimpath", "-p=4"]
         for trim in (["-trimpath"], ["--trimpath"], ["-trimpath=true"], ["--trimpath=false"], ["-trimpath=0"]):
