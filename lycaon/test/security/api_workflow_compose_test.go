@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -76,10 +76,7 @@ func TestWorkflowComposeE2E(t *testing.T) {
 	srv := h.Server
 	sess := createSessionHTTP(t, srv, t.TempDir())
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	file := testpath.CallerFile()
 	manifestPath := filepath.Join(filepath.Dir(file), "..", "contract", "testdata", "workflow", "compose_session_plan.yaml")
 	manifestYAML, err := os.ReadFile(manifestPath)
 	testutil.FailErr(t, "read file", err)
