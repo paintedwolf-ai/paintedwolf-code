@@ -217,10 +217,26 @@ exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
             with patch.object(Path, "read_text", read_after_exit):
                 self.assertIsNone(custody.birth(child.pid))
 
-    def test_a_process_gone_before_it_is_named_is_not_a_leak(self):
+    def load_wrapper(self):
         spec = importlib.util.spec_from_file_location("go_test_exec", WRAPPER)
         wrapper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(wrapper)
+        return wrapper
+
+    def test_missing_mount_data_never_invents_a_filesystem(self):
+        wrapper = self.load_wrapper()
+        with patch.object(Path, "read_bytes", side_effect=FileNotFoundError):
+            self.assertEqual(wrapper.scratch_filesystems(self.scratch), {})
+
+        device = self.scratch.stat().st_dev
+        key = f"{os.major(device)}:{os.minor(device)}"
+        mounts = f"1 0 {key} / / rw - tmpfs tmpfs rw\n".encode()
+        with patch.object(Path, "read_bytes", return_value=mounts), \
+                patch.object(wrapper.os, "stat", side_effect=[self.scratch.stat(), FileNotFoundError]):
+            self.assertEqual(wrapper.scratch_filesystems(self.scratch), {"tmpdir": "tmpfs"})
+
+    def test_a_process_gone_before_it_is_named_is_not_a_leak(self):
+        wrapper = self.load_wrapper()
         births = {11: 100, 12: 200}
         with tempfile.NamedTemporaryFile() as owner, \
                 patch.object(wrapper, "SETTLE_WINDOW", 0.05), \
