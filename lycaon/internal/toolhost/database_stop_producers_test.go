@@ -568,17 +568,25 @@ func TestDatabaseBrokerTopologyBindingAndWorkerIsolation(t *testing.T) {
 	if got := reach.FilterRows(recordrelations.Observations, rows, ""); len(got) != 1 || got[0][0] != "h-self" {
 		t.Fatalf("worker isolation filtered = %v, want only h-self", got)
 	}
-	// Root session binds ChildSessionIDs/ChildWorkerIDs and never admits unrelated sessions.
+	// Root session binds paired ChildWorkerSessions, excludes swapped siblings
+	// within its visible subtree as well as unrelated sessions, and keeps SandboxID empty.
 	rootTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-root"},
 		Host: tools.InvocationHost{
-			ChildSessionIDs: map[string]bool{"sess-w1": true},
-			ChildWorkerIDs:  map[string]bool{"job-w1": true},
+			ChildWorkerSessions: map[string]string{
+				"job-w1": "sess-w1",
+				"job-w2": "sess-w2",
+			},
 		},
 	}
-	rootReach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: buildRecordsTopology(rootTC)}
-	if got := rootReach.FilterRows(recordrelations.Observations, rows, ""); len(got) != 1 || got[0][0] != "h-self" {
-		t.Fatalf("root lineage filtered = %v, want only child h-self", got)
+	rootTop := buildRecordsTopology(rootTC)
+	if rootTop.SandboxID != "" {
+		t.Fatalf("local root SandboxID = %q, want empty", rootTop.SandboxID)
+	}
+	rootReach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: rootTop}
+	swappedRows := append(slices.Clone(rows), makeObs("h-swapped", "sess-w1", "job-w2", "leg-w1"))
+	if got := rootReach.FilterRows(recordrelations.Observations, swappedRows, ""); len(got) != 2 || got[0][0] != "h-self" || got[1][0] != "h-sibling" {
+		t.Fatalf("root lineage filtered = %v, want [h-self h-sibling] (swapped sibling and unrelated excluded)", got)
 	}
 }
 
@@ -753,18 +761,29 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	cpMgr := &recordsTestCheckpointMgr{}
 	f.Runtime.Executor.Approvals.SetCheckpointManager(t.Context(), cpMgr, gate)
 
-	// Mixed-kind query (coordination + review) denied: ONE card covering both kinds.
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs JOIN workers'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
-		t.Fatalf("mixed ask denied in command: status=%d refusal=%+v", got.Status, got.Refusal)
-	}
-	if cpMgr.cards.Load() != 1 || cpMgr.lastSub != "coordination,review" {
-		t.Fatalf("mixed denied cards=%d subject=%q, want 1 and coordination,review", cpMgr.cards.Load(), cpMgr.lastSub)
+	// Ordinary non-ask read produces zero checkpoint cards.
+	beforeOrdinary := cpMgr.cards.Load()
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT 1'`); got.Status != 0 || cpMgr.cards.Load() != beforeOrdinary {
+		t.Fatalf("ordinary read prompted or failed: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
 	}
 
-	// Mixed-kind query approved: ONE card covering both kinds, clears authority gate.
+	// Sequential SQL statements in one command call combine demand into ONE card (denied, then approved).
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("sequential ask denied in command: status=%d refusal=%+v", got.Status, got.Refusal)
+	}
+	if cpMgr.cards.Load() != 1 || cpMgr.lastSub != "coordination,review" {
+		t.Fatalf("sequential denied cards=%d subject=%q, want 1 and coordination,review", cpMgr.cards.Load(), cpMgr.lastSub)
+	}
+
+	// Sequential SQL statements approved: ONE card covering both kinds, clears authority gate.
 	cpMgr.approve.Store(true)
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs JOIN workers'`); cpMgr.cards.Load() != 2 || cpMgr.lastSub != "coordination,review" || (got.Refusal != nil && got.Refusal.Code == "COMMAND_RECORDS_NOT_AVAILABLE") {
-		t.Fatalf("mixed ask approved in command: cards=%d subject=%q refusal=%+v", cpMgr.cards.Load(), cpMgr.lastSub, got.Refusal)
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); cpMgr.cards.Load() != 2 || cpMgr.lastSub != "coordination,review" || (got.Refusal != nil && got.Refusal.Code == "COMMAND_RECORDS_NOT_AVAILABLE") {
+		t.Fatalf("sequential ask approved in command: cards=%d subject=%q refusal=%+v", cpMgr.cards.Load(), cpMgr.lastSub, got.Refusal)
+	}
+	// Approval must NOT persist into the next invocation: a fresh call re-evaluates and denies.
+	cpMgr.approve.Store(false)
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" || cpMgr.cards.Load() != 3 {
+		t.Fatalf("next invocation must not inherit prior call approval: status=%d cards=%d refusal=%+v", got.Status, cpMgr.cards.Load(), got.Refusal)
 	}
 
 	// Revoking session kind in profile immediately withholds observations.
@@ -774,7 +793,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	}
 	profile.Records = slices.Clone(recordrelations.Kinds)
 
-	// Guest Python route: RuleApprovalGate sandbox deny and ask denial are enforced through production review path.
+	// Guest Python route: RuleApprovalGate sandbox deny and strict one-decision-per-call ask enforcement.
 	image, err := portablepython.DiscoverImageDir()
 	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
 		return
@@ -803,18 +822,44 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
 		t.Fatalf("sandbox deny in python guest did not fail via records broker: %s", raw)
 	}
 
+	// Dynamic guest call 1: denied first ask caught in try/except, then second ask kind refuses WITHOUT re-prompting.
 	cpMgr.approve.Store(false)
-	beforeGuestCards := cpMgr.cards.Load()
-	guestAsk := `import os, sqlite3
+	beforeGuestDenied := cpMgr.cards.Load()
+	guestCaughtDeny := `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
-    con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
+    try:
+        con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
+        raise AssertionError("review_runs unexpectedly succeeded")
+    except sqlite3.Error:
+        pass
+    con.execute("SELECT COUNT(*) FROM workers").fetchone()
 `
-	rawAsk, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestAsk}, runner.Run)
-	testutil.FailErr(t, "invoke python guest ask", err)
-	var pyAskOut portablepython.ToolResponse
-	testutil.FailErr(t, "decode python guest ask", json.Unmarshal([]byte(rawAsk), &pyAskOut))
-	if pyAskOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestCards+1 {
-		t.Fatalf("review ask denial in python guest: exit=%d cards=%d (want %d) raw=%s", pyAskOut.ExitCode, cpMgr.cards.Load(), beforeGuestCards+1, rawAsk)
+	rawDeny, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestCaughtDeny}, runner.Run)
+	testutil.FailErr(t, "invoke python guest caught deny", err)
+	var pyDenyOut portablepython.ToolResponse
+	testutil.FailErr(t, "decode python guest caught deny", json.Unmarshal([]byte(rawDeny), &pyDenyOut))
+	if pyDenyOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestDenied+1 {
+		t.Fatalf("caught deny follow-up in python guest: exit=%d cards=%d (want %d) raw=%s", pyDenyOut.ExitCode, cpMgr.cards.Load(), beforeGuestDenied+1, rawDeny)
+	}
+
+	// Dynamic guest call 2: approved first ask (review) covers only review; unreviewed second ask (coordination) refuses WITHOUT re-prompting.
+	cpMgr.approve.Store(true)
+	beforeGuestApproved := cpMgr.cards.Load()
+	guestApproveThenUnreviewed := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
+    try:
+        con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
+    except sqlite3.Error:
+        pass
+    con.execute("SELECT COUNT(*) FROM workers").fetchone()
+`
+	rawApp, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestApproveThenUnreviewed}, runner.Run)
+	testutil.FailErr(t, "invoke python guest approved then unreviewed", err)
+	var pyAppOut portablepython.ToolResponse
+	testutil.FailErr(t, "decode python guest approved then unreviewed", json.Unmarshal([]byte(rawApp), &pyAppOut))
+	if pyAppOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestApproved+1 || cpMgr.lastSub != "review" {
+		t.Fatalf("approved then unreviewed follow-up in python guest: exit=%d cards=%d (want %d) subject=%q raw=%s", pyAppOut.ExitCode, cpMgr.cards.Load(), beforeGuestApproved+1, cpMgr.lastSub, rawApp)
 	}
 }
