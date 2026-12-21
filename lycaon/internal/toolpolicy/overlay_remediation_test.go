@@ -21,10 +21,10 @@ func TestOverlayRepairWritesAreTheFormatGatedFiles(t *testing.T) {
 	}
 	root := t.TempDir()
 	outside := t.TempDir()
-	eval := rules.EvalContext{EvalContext: conditions.EvalContext{
-		ProjectDir:       root,
+	eval := rules.EvalContext{
+		EvalContext:      conditions.EvalContext{ProjectDir: root},
 		OverlayRootPaths: []string{root},
-	}}
+	}
 
 	for _, name := range settingsoverlay.FormatGatedFiles() {
 		rel := settingsoverlay.Rel(name)
@@ -55,9 +55,9 @@ func TestOverlayRepairWritesAreTheFormatGatedFiles(t *testing.T) {
 	if isOverlayRemediationWrite(rules.EvalContext{}, writer, map[string]any{"path": relFormat}) {
 		t.Fatal("missing project/overlay authority must not admit repair")
 	}
-	ambiguous := rules.EvalContext{EvalContext: conditions.EvalContext{
+	ambiguous := rules.EvalContext{
 		OverlayRootPaths: []string{root},
-	}}
+	}
 	if isOverlayRemediationWrite(ambiguous, writer, map[string]any{"path": relFormat}) {
 		t.Fatal("relative target without bound ProjectDir must not admit repair")
 	}
