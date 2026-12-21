@@ -63,16 +63,6 @@ var paddedVocabExemptions = []invariants.Exemption{
 		),
 		Reason: "Benchmark case generator route tuple exercising file operations including synthetic copy.",
 	},
-	{
-		Key: copyIdentity(
-			"scripts/coordinator-benchmark/portable_command/diagnostics.py",
-			"=TERMINAL_STATES/frozenset()/set",
-			"set",
-			"TurnOutcomeKind",
-			[]string{"canceled", "cancelled", "completed", "failed", "interrupted", "refused", "rejected"},
-		),
-		Reason: "Benchmark diagnostic terminal-state set spanning multiple spelling and outcome domains.",
-	},
 }
 
 // isStrictSuperset reports whether members strictly contain every active value
