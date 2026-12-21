@@ -88,7 +88,7 @@ func TestCairoUseAndRecoveryCoverage(t *testing.T) {
 	if private := files.inspect(t, c, p); len(private.Tables["calls"]) != 0 {
 		t.Errorf("private function crossed module: %v", private.Tables["calls"])
 	}
-	files["a.cairo"] = "mod a { pub fn f() -> felt252 { 1 } } use a::f; fn g() -> felt252 { f() }"
+	files["a.cairo"] = "mod a { pub fn f( -> felt252 { 1 } } use a::f; fn g() -> felt252 { f() }"
 	r = files.inspect(t, c, p)
 	if len(r.Tables["calls"]) != 0 {
 		t.Errorf("malformed scope lent a target: %v", r.Tables["calls"])

@@ -66,6 +66,14 @@ func (u *unit) generated() bool {
 }
 func (u *unit) declarationName(i int) int {
 	switch u.file.Lang {
+	case "cairo":
+		if u.nodes[i].Kind == "function_item" {
+			for c := u.first[i]; c > 0; c = u.next[c] {
+				if u.nodes[c].Kind == "function" {
+					return u.word(u.field(c, "name"))
+				}
+			}
+		}
 	case "ocaml":
 		if u.nodes[i].Kind == "value_definition" && u.first[i] > 0 {
 			return u.field(u.first[i], "pattern")

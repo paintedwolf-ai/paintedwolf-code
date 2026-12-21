@@ -15,7 +15,6 @@ type unit struct {
 	first, next     []int
 	decls           []Declaration
 	malformed       bool
-	recoveredPublic bool
 	// scratch is the parse reservation that admitted this unit.
 	scratch int64
 }
@@ -35,7 +34,7 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		}
 		end = c.End
 	}
-	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed, recoveredPublic: syn.RecoveredPublic}
+	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed}
 	if f.Lang == "go" {
 		// Cgo consumes the preamble and example tests consume comment output.
 		u.specialComments = strings.Contains(u.text, `"C"`) || strings.Contains(u.text, "`C`") || strings.Contains(u.text, "func Example")

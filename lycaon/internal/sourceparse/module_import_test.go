@@ -542,7 +542,6 @@ type namedRenameFixture struct {
 	caller, callerText     string
 	exportMarker           string
 	alias                  string
-	cairoRecovery          bool
 }
 
 // Required rename coverage is derived directly from grammar.ImportForms:
@@ -635,12 +634,9 @@ var namedRenameFixtures = map[string]namedRenameFixture{
 		caller: "m.rs", callerText: "use crate::b::f;\nfn g() -> i32 { f() }\nfn keep() -> i32 { 2 }\n",
 	},
 	"cairo": {
-		// The pinned Cairo grammar does not parse `pub` natively, so any
-		// exported Cairo function requires RecoveredPublic -> visibility_recovery,
-		// which Preview must refuse as incomplete_source.
 		provider: "b.cairo", providerText: "pub fn f() -> felt252 { 1 }\n",
 		caller: "m.cairo", callerText: "use super::b::f;\nfn g() -> felt252 { f() }\nfn keep() -> felt252 { 2 }\n",
-		cairoRecovery: true,
+		exportMarker: "pub fn fresh()",
 	},
 }
 
@@ -676,6 +672,14 @@ func TestRenameThroughResolvedNamedImports(t *testing.T) {
 				provider: "b.rs", providerText: "pub fn f() -> i32 { 1 }\n",
 				caller: "m.rs", callerText: "use crate::b::f as h;\nfn g() -> i32 { h() }\nfn keep() -> i32 { 2 }\n",
 				alias: "h",
+			},
+		},
+		{
+			name: "cairo/alias",
+			tc: namedRenameFixture{
+				provider: "b.cairo", providerText: "pub fn f() -> felt252 { 1 }\n",
+				caller: "m.cairo", callerText: "use super::b::f as h;\nfn g() -> felt252 { h() }\nfn keep() -> felt252 { 2 }\n",
+				alias: "h", exportMarker: "pub fn fresh()",
 			},
 		},
 		{
@@ -893,18 +897,6 @@ func verifyNamedImportRename(t *testing.T, tc namedRenameFixture) {
 	}
 	plan, err := src.Preview(t.Context(), req)
 	testutil.FailErr(t, "rename preview", err)
-	if tc.cairoRecovery {
-		hasRecovery := false
-		for _, row := range facts.Tables["diagnostics"] {
-			if row[0] == "visibility_recovery" && row[4] == tc.provider {
-				hasRecovery = true
-			}
-		}
-		if plan.Reason != "incomplete_source" || !hasRecovery {
-			t.Fatalf("cairo recovery contract changed: plan=%+v diagnostics=%v", plan, facts.Tables["diagnostics"])
-		}
-		return
-	}
 	if plan.Reason != "" || len(plan.Hunks) == 0 {
 		t.Fatalf("rename failed: %+v diagnostics=%v unresolved=%v", plan, facts.Tables["diagnostics"], facts.Tables["unresolved_calls"])
 	}

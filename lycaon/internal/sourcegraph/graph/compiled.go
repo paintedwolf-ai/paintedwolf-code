@@ -22,10 +22,12 @@ func (b binding) exported() bool {
 		r, _ := utf8.DecodeRuneInString(b.name)
 		return unicode.IsUpper(r) && d.unit.nodes[b.index].Kind != "method_declaration"
 	case "cairo":
-		if d.unit.recoveredPublic && strings.TrimSpace(d.unit.text[:d.unit.nodes[b.index].Start]) == "pub" {
-			return true
+		for c := d.unit.first[b.index]; c > 0; c = d.unit.next[c] {
+			if d.unit.nodes[c].Kind == "visibility_modifier" {
+				return d.unit.first[c] == 0 && strings.TrimSpace(d.unit.raw(c)) == "pub"
+			}
 		}
-		fallthrough
+		return false
 	case "rust":
 		return strings.HasPrefix(strings.TrimSpace(d.unit.raw(b.index)), "pub ")
 	case "typescript", "javascript":

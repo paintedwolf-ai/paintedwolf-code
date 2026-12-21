@@ -76,11 +76,10 @@ type CommentSpan struct{ Start, End, Line, Column int }
 // Syntax uses preorder with the parent index preceding each non-root child.
 // The root parent is -1. All offsets address the original file.
 type Syntax struct {
-	Comments        []CommentSpan
-	Nodes           []Node
-	Declarations    []Declaration
-	Malformed       bool
-	RecoveredPublic bool
+	Comments     []CommentSpan
+	Nodes        []Node
+	Declarations []Declaration
+	Malformed    bool
 }
 
 // Node uses a half-open byte range, one-based line and UTF-8 byte column.
