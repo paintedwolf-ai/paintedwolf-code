@@ -1,6 +1,7 @@
 package native
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,6 +18,22 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type shaUpdatingEditorDocuments struct {
+	*fakeEditorDocuments
+}
+
+func (s *shaUpdatingEditorDocuments) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	applied, err := s.fakeEditorDocuments.ApplyAgentEdit(ctx, projectID, edit)
+	if err != nil {
+		return applied, err
+	}
+	applied.Document.SHA256 = textfile.SHA256([]byte(applied.Document.Text))
+	if applied.Saved {
+		applied.Document.BaseSHA256 = applied.Document.SHA256
+	}
+	return applied, nil
+}
 
 func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testing.T) {
 	beforeText := "package pkg\nfunc Alpha() int { return 1 }\n"
@@ -42,7 +59,7 @@ func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testi
 			}
 
 			out := &tools.ToolInvocationOut{}
-			docs := &fakeEditorDocuments{
+			docs := &shaUpdatingEditorDocuments{fakeEditorDocuments: &fakeEditorDocuments{
 				docs: map[string]*tools.EditorDocumentText{
 					"r1/" + relPath: {
 						ID:         "doc-1",
@@ -55,7 +72,7 @@ func TestSourceMutatingLandingDoorsRecordAuthenticWritesThroughDelivery(t *testi
 						ReadWhole:  true,
 					},
 				},
-			}
+			}}
 			tctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{
 					ProjectID:  "proj-doors",

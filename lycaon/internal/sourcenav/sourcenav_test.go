@@ -1157,8 +1157,10 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 			// 2. Completed handoff within budget preserves pointer; unclaimed settlement
 			// withdraws exactly once, while claimed delivery preserves the view.
 			synctest.Test(t, func(t *testing.T) {
+				var pubCalls atomic.Int32
 				var withdraws atomic.Int32
 				pub := hookReachPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+					pubCalls.Add(1)
 					return sourcenav.PublishedReach{
 						Path:     "@output/reach/committed.txt",
 						Withdraw: func() { withdraws.Add(1) },
@@ -1170,7 +1172,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
 				})
 				if !ok || !p.HasNote() || p.Note.Policy != pol.want {
-					t.Fatalf("got ok=%v note=%+v, want policy %s", ok, p.Note, pol.want)
+					t.Fatalf("got ok=%v note=%+v pubCalls=%d withdraws=%d, want policy %s", ok, p.Note, pubCalls.Load(), withdraws.Load(), pol.want)
 				}
 				if p.Note.Pointer != "@output/reach/committed.txt" || !strings.Contains(p.Note.Summary, "@output/reach/committed.txt") {
 					t.Fatalf("committed publication missing pointer: pointer=%q summary=%q", p.Note.Pointer, p.Note.Summary)

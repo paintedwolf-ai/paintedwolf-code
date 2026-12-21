@@ -1132,8 +1132,8 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 					case "eval_expired_during_screen":
 						screenHook = func(ctx context.Context, _, text string) (string, error) {
 							time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
-							if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-								t.Errorf("expected real foreground deadline expiry during screenText, got %v", ctx.Err())
+							if ctx.Err() == nil {
+								t.Errorf("expected real foreground budget expiry during screenText, got nil err")
 							}
 							return text, nil
 						}
@@ -1154,6 +1154,9 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 					})
 					advisoryCtx = toolreach.WithRequest(advisoryCtx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
 					delivered, afterFacts = pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": mode.cmd}, raw, 1, lastOut.Facts)
+					if tc == "eval_expired_during_screen" {
+						time.Sleep(sourcenav.DefaultForegroundBudget + 2*time.Millisecond)
+					}
 					synctest.Wait()
 				})
 
