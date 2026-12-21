@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from unittest.mock import patch
+
+from verification_tests.support import GoFixture
 
 import verification_cache as cache
 from verification_resources import Reservation
@@ -19,19 +20,14 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 
 
-class CacheTests(unittest.TestCase):
+class CacheTests(GoFixture):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "cache"
+        super().setUp()
+        self.root = Path(os.environ["GOCACHE"])
         self.root.mkdir()
         self.now = time.time()
         self.sequence = 0
-        self.host = Path(self.temporary.name) / "host-temp"
-        self.host.mkdir()
-        patcher = patch.object(cache, "host_temp", return_value=self.host)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.host = self.host_temp
 
     def go_temp(self, name, age, child_age=None):
         path = self.host / name
@@ -61,8 +57,8 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(result["failures"], [])
 
     def test_temp_sweep_runs_once_per_interval_across_runners(self):
-        queue = execution.Queue(Path(self.temporary.name) / "queue", Path(self.temporary.name) / "history")
-        environment = {"GOCACHE": str(self.root)}
+        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+        environment = dict(os.environ)
         with patch.object(cache, "sweep_go_temp", wraps=cache.sweep_go_temp) as sweep:
             cache.Maintenance(queue, environment).scheduled("batch")
             cache.Maintenance(queue, environment).admitted()
@@ -127,7 +123,7 @@ class CacheTests(unittest.TestCase):
         self.assertFalse(old.exists())
 
     def test_unknown_files_fuzz_inputs_and_symlinks_are_untouched(self):
-        external = Path(self.temporary.name) / "external"
+        external = Path(self.temp.name) / "external"
         external.write_text("keep")
         entry = self.entry(10000)
         link = entry.with_name("f" * 64 + "-d")
@@ -155,8 +151,8 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(result["removed_entries"], 0)
 
     def test_scan_cooldown_is_shared_and_budget_changes_force_recheck(self):
-        queue = execution.Queue(Path(self.temporary.name) / "queue", Path(self.temporary.name) / "history")
-        environment = {"GOCACHE": str(self.root)}
+        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+        environment = dict(os.environ)
         maintenance = cache.Maintenance(queue, environment)
         with patch.object(cache, "trim", wraps=cache.trim) as trim:
             maintenance.admitted()
@@ -167,8 +163,8 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(len(list(queue.root.glob("go-cache-*.json"))), 2)
 
     def test_failed_cleanup_has_no_success_stamp_and_can_retry(self):
-        queue = execution.Queue(Path(self.temporary.name) / "queue", Path(self.temporary.name) / "history")
-        maintenance = cache.Maintenance(queue, {"GOCACHE": str(self.root)})
+        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+        maintenance = cache.Maintenance(queue, dict(os.environ))
         with patch.object(cache, "trim", side_effect=OSError("fixture failure")):
             maintenance.admitted()
         self.assertEqual(list(queue.root.glob("go-cache-*.json")), [])
@@ -178,8 +174,8 @@ class CacheTests(unittest.TestCase):
 
     def test_maintenance_waits_for_active_builds_to_drain(self):
         old = self.entry(10000)
-        queue = execution.Queue(Path(self.temporary.name) / "queue", Path(self.temporary.name) / "history")
-        maintenance = cache.Maintenance(queue, {"GOCACHE": str(self.root)})
+        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+        maintenance = cache.Maintenance(queue, dict(os.environ))
         with Reservation(queue, execution.lock_file, "fixture", "Active build",
                          {"locks": ["go"], "shared_locks": ["go"], "workers": 1}, 1) as active:
             self.assertTrue(active.acquire(lambda: True))
@@ -193,8 +189,8 @@ class CacheTests(unittest.TestCase):
 
     def test_maintenance_skips_instead_of_waiting_when_not_admissible(self):
         old = self.entry(10000)
-        queue = execution.Queue(Path(self.temporary.name) / "queue", Path(self.temporary.name) / "history")
-        maintenance = cache.Maintenance(queue, {"GOCACHE": str(self.root)})
+        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+        maintenance = cache.Maintenance(queue, dict(os.environ))
         with Reservation(queue, execution.lock_file, "fixture", "Explicit trim", cache.MAINTENANCE, 1) as active:
             self.assertTrue(active.try_acquire())
             with patch.object(cache.Budget, "environment", return_value=cache.Budget(1, 1)):
@@ -213,8 +209,8 @@ class CacheTests(unittest.TestCase):
 
     def test_maintenance_skips_when_worker_capacity_is_full(self):
         old = self.entry(10000)
-        queue = execution.Queue(Path(self.temporary.name) / "queue", Path(self.temporary.name) / "history")
-        maintenance = cache.Maintenance(queue, {"GOCACHE": str(self.root)})
+        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+        maintenance = cache.Maintenance(queue, dict(os.environ))
         with patch("verification_resources.capacity", return_value=1), \
                 Reservation(queue, execution.lock_file, "fixture", "Finished stage", {"locks": [], "workers": 1}, 1) as active:
             self.assertTrue(active.try_acquire())
@@ -224,8 +220,8 @@ class CacheTests(unittest.TestCase):
 
     def test_under_budget_measurement_does_not_block_an_active_build(self):
         self.entry(10000)
-        queue = execution.Queue(Path(self.temporary.name) / "queue", Path(self.temporary.name) / "history")
-        maintenance = cache.Maintenance(queue, {"GOCACHE": str(self.root)})
+        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+        maintenance = cache.Maintenance(queue, dict(os.environ))
         with Reservation(queue, execution.lock_file, "fixture", "Active build",
                          {"locks": [], "workers": 1}, 1) as active:
             self.assertTrue(active.acquire(lambda: True))

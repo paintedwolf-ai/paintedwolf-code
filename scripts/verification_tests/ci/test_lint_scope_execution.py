@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import patch
 
@@ -5,10 +6,30 @@ from ci_policy import lint_scope
 
 
 class LintScopeTests(unittest.TestCase):
+    @patch.dict(os.environ, PW_TEST_WORKERS="6")
     def test_explicit_scope_reaches_analysis_without_appending_the_whole_module(self):
         commands = lint_scope.commands('full', '/tool/golangci-lint',
                                        ['--scope', './internal/launchguard', '--show-stats'])
-        self.assertEqual(commands, [['/tool/golangci-lint', 'run', '--show-stats', './internal/launchguard']])
+        self.assertEqual(commands, [['/tool/golangci-lint', 'run', '--concurrency=2', '--show-stats', './internal/launchguard']])
+
+    def test_analysis_uses_the_grant_without_widening_go_list(self):
+        for workers, width in [(1, 1), (5, 1), (6, 2), (7, 5), (8, 7), (12, 12)]:
+            env = dict(PW_TEST_WORKERS=str(workers), GOFLAGS=f'-p={workers}', GOMAXPROCS='1')
+            with self.subTest(workers=workers), patch.dict(os.environ, env), \
+                    patch.object(lint_scope.subprocess, 'call', return_value=0) as run:
+                self.assertEqual(lint_scope.main(['full', 'lint', '--verbose']), 0)
+                run.assert_called_once_with(['lint', 'run', f'--concurrency={width}', '--verbose', './...'],
+                                            cwd=lint_scope.ROOT / 'lycaon')
+                self.assertEqual({key: os.environ[key] for key in env}, env)
+
+    @patch.dict(os.environ, PW_TEST_WORKERS='6')
+    def test_explicit_concurrency_can_narrow_analysis(self):
+        for flags, width in [(['-j', '1'], 1), (['--concurrency=4'], 2), (['-j3'], 2), (['-j0'], 2)]:
+            with self.subTest(flags=flags):
+                self.assertEqual(lint_scope.commands('full', 'lint', flags),
+                                 [['lint', 'run', f'--concurrency={width}', './...']])
+        with self.assertRaises(ValueError):
+            lint_scope.commands('full', 'lint', ['-j', '-1'])
 
     def test_default_and_fast_modes_keep_their_original_obligations(self):
         commands = lint_scope.commands('fast', 'golangci-lint', ['--show-stats'])

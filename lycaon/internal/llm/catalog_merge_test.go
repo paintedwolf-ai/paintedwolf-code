@@ -3,20 +3,17 @@ package llm
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/modelfeed/modelfeedtest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func fixtureDoc(t *testing.T) *modelfeed.Document {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := testpath.CallerFile()
 	raw, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "modelfeed", "testdata", "models_dev_fixture.json"))
 	if err != nil {
 		t.Fatalf("fixture: %v", err)

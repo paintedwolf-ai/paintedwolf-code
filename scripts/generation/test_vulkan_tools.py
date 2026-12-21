@@ -65,7 +65,7 @@ class VulkanToolTests(unittest.TestCase):
             (destination / ".sha256").write_text(vulkan_tools.SHA256 + "\n")
             sink = []
             with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.ARCHIVE_ARCH), \
-                    patch.object(vulkan_tools.subprocess, "run",
+                    patch.object(vulkan_tools, "download_file",
                                  side_effect=self.download_dispatch(b"", sink)):
                 self.assertEqual(vulkan_tools.prepare(cache), destination)
             self.assertEqual(sink, [])
@@ -76,20 +76,20 @@ class VulkanToolTests(unittest.TestCase):
             sink = []
             with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.ARCHIVE_ARCH), \
                     patch.object(vulkan_tools, "SHA256", digest), \
-                    patch.object(vulkan_tools.subprocess, "run",
+                    patch.object(vulkan_tools, "download_file",
                                  side_effect=self.download_dispatch(archive_bytes, sink)):
                 prepared = vulkan_tools.prepare(cache)
             self.assertEqual(prepared, destination)
             self.assertEqual((prepared / ".sha256").read_text(), digest + "\n")
             self.assertEqual((prepared / "bin/glslc").read_text(), GLSLC_SCRIPT)
-            self.assertEqual(sink[0][0], "curl")
+            self.assertEqual(sink[0], vulkan_tools.URL)
 
     def test_prepare_rejects_download_digest_mismatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             cache = Path(temporary)
             sink = []
             with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.ARCHIVE_ARCH), \
-                    patch.object(vulkan_tools.subprocess, "run",
+                    patch.object(vulkan_tools, "download_file",
                                  side_effect=self.download_dispatch(b"wrong", sink)):
                 with self.assertRaisesRegex(ValueError, "digest mismatch"):
                     vulkan_tools.prepare(cache)
@@ -107,7 +107,7 @@ class VulkanToolTests(unittest.TestCase):
             with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.AARCH64), \
                     patch.object(vulkan_tools, "SHA256", digest), \
                     patch.object(vulkan_tools.shutil, "which", return_value=str(system)), \
-                    patch.object(vulkan_tools.subprocess, "run",
+                    patch.object(vulkan_tools, "download_file",
                                  side_effect=self.download_dispatch(archive_bytes, sink)):
                 prepared = vulkan_tools.prepare(cache)
             self.assertEqual((prepared / "bin/glslc").read_text(), GLSLC_SCRIPT)
@@ -115,7 +115,7 @@ class VulkanToolTests(unittest.TestCase):
             self.assertEqual((prepared / ".sha256").read_text(), f"{digest}:aarch64\n")
             self.assertTrue((prepared / "include/vulkan/vulkan.h").is_file())
             self.assertTrue((prepared / "share/cmake/Vulkan/VulkanConfig.cmake").is_file())
-            self.assertEqual(sink[0][0], "curl")
+            self.assertEqual(sink[0], vulkan_tools.URL)
 
     def test_prepare_requires_system_glslc_on_aarch64(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -125,7 +125,7 @@ class VulkanToolTests(unittest.TestCase):
             with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.AARCH64), \
                     patch.object(vulkan_tools, "SHA256", digest), \
                     patch.object(vulkan_tools.shutil, "which", return_value=None), \
-                    patch.object(vulkan_tools.subprocess, "run",
+                    patch.object(vulkan_tools, "download_file",
                                  side_effect=self.download_dispatch(archive_bytes, [])):
                 with self.assertRaisesRegex(ValueError, "system glslc"):
                     vulkan_tools.prepare(cache)
@@ -142,7 +142,7 @@ class VulkanToolTests(unittest.TestCase):
             with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.AARCH64), \
                     patch.object(vulkan_tools, "SHA256", digest), \
                     patch.object(vulkan_tools.shutil, "which", return_value=str(system)), \
-                    patch.object(vulkan_tools.subprocess, "run",
+                    patch.object(vulkan_tools, "download_file",
                                  side_effect=self.download_dispatch(archive_bytes, [])):
                 with self.assertRaisesRegex(ValueError, "cannot be executed"):
                     vulkan_tools.prepare(cache)
@@ -164,7 +164,7 @@ class VulkanToolTests(unittest.TestCase):
                 sink = []
                 with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.ARCHIVE_ARCH), \
                         patch.object(vulkan_tools, "SHA256", digest), \
-                        patch.object(vulkan_tools.subprocess, "run",
+                        patch.object(vulkan_tools, "download_file",
                                      side_effect=self.download_dispatch(archive_bytes, sink)):
                     prepared = vulkan_tools.prepare(cache)
                 self.assertEqual(len(sink), 1)
@@ -185,7 +185,7 @@ class VulkanToolTests(unittest.TestCase):
             with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.AARCH64), \
                     patch.object(vulkan_tools, "SHA256", headers_digest), \
                     patch.object(vulkan_tools.shutil, "which", return_value=None), \
-                    patch.object(vulkan_tools.subprocess, "run",
+                    patch.object(vulkan_tools, "download_file",
                                  side_effect=self.download_dispatch(headers, sink)):
                 with self.assertRaisesRegex(ValueError, "system glslc"):
                     vulkan_tools.prepare(cache)
@@ -198,7 +198,7 @@ class VulkanToolTests(unittest.TestCase):
             sink = []
             with patch.object(vulkan_tools, "host_arch", return_value=vulkan_tools.ARCHIVE_ARCH), \
                     patch.object(vulkan_tools, "SHA256", full_digest), \
-                    patch.object(vulkan_tools.subprocess, "run",
+                    patch.object(vulkan_tools, "download_file",
                                  side_effect=self.download_dispatch(full, sink)):
                 prepared = vulkan_tools.prepare(cache)
             self.assertEqual(len(sink), 1)
@@ -224,13 +224,11 @@ class VulkanToolTests(unittest.TestCase):
 
     @staticmethod
     def download_dispatch(archive_bytes, sink):
-        real_run = vulkan_tools.subprocess.run
-
-        def dispatch(command, **kwargs):
-            if command[0] == "curl":
-                sink.append(command)
-                Path(command[command.index("--output") + 1]).write_bytes(archive_bytes)
-                return None
-            return real_run(command, **kwargs)
+        def dispatch(url, destination, *, sha256=None, **_kwargs):
+            sink.append(url)
+            if sha256 is not None and hashlib.sha256(archive_bytes).hexdigest() != sha256:
+                raise ValueError("download digest mismatch")
+            Path(destination).write_bytes(archive_bytes)
+            return Path(destination)
 
         return dispatch

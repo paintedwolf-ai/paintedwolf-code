@@ -2,8 +2,6 @@ package assembly
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil/prompttest"
 	"github.com/lycaon/lycaon/internal/testutil/surfacetest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,11 +55,7 @@ func TestBuildCompletionMessages_pinsSynthesisPromptAcrossGroundingRetry(t *test
 
 func synthesisPromptStabilityEngine(t *testing.T) *AssemblyEngine {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..", "..")
+	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	deps := AssemblyDeps{
 		Prompts: pe,

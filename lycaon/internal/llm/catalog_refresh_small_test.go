@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func TestKnownModelMetadataDoesNotWaitForCatalogRefresh(t *testing.T) {
@@ -148,10 +148,7 @@ providers:
 	testutil.FailErr(t, "registry", err)
 	reg.discoveryClient = srv.Client()
 
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("caller")
-	}
+	thisFile := testpath.CallerFile()
 	raw, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "modelfeed", "testdata", "models_dev_fixture.json"))
 	testutil.FailErr(t, "fixture", err)
 	feed, err := modelfeed.New(modelfeed.Options{

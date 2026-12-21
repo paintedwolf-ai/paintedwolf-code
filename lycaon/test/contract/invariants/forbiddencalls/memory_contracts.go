@@ -41,7 +41,7 @@ var memoryContracts = []invariants.Invariant{{
 	// outside the same instance's owning once.Do initialization.
 	Name: "shared-once-memo-results-stay-immutable",
 	Anchors: []invariants.Anchor{
-		invariants.Decl("test/contract/invariants", "onceValue"),
+		invariants.Package("test/contract/invariants"),
 		invariants.Decl("pkg/testcorpus", "cacheEntry"),
 		invariants.Decl("pkg/testcorpus", "goCacheEntry"),
 	},

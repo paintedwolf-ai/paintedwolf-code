@@ -127,7 +127,7 @@ func TestDynamicInjectsFollowHistory(t *testing.T) {
 }
 
 func TestBoardOrientationRefreshesAtomicTurnFrameBeforeRender(t *testing.T) {
-	root := prefixStabilityTestRoot(t)
+	root := kickTestRoot(t)
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	source := &advancingTurnFrameSource{phase: "boot", revision: 1}
 	eng := &AssemblyEngine{}
@@ -183,7 +183,7 @@ func (r *childStartOrientRecorder) RecordBoardOrientReady(context.Context, strin
 }
 
 func TestBoardOrientationRecordsInjectForRefreshedRun(t *testing.T) {
-	root := prefixStabilityTestRoot(t)
+	root := kickTestRoot(t)
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	source := &childStartTurnFrameSource{runID: "parent", phase: "execute"}
 	recorder := &childStartOrientRecorder{source: source}
@@ -212,7 +212,7 @@ func TestBoardOrientationRecordsInjectForRefreshedRun(t *testing.T) {
 }
 
 func TestWorkerPackBoardFollowsHistory(t *testing.T) {
-	root := prefixStabilityTestRoot(t)
+	root := kickTestRoot(t)
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	inj := prompts.NewInjectRenderer(pe)
 	boardEng := NewBoardEngine(placementStubBoardBuilder{hash: "worker-board"}, nil, nil)
@@ -461,7 +461,7 @@ type commandJobsAxisCase struct {
 }
 
 func TestCommandJobsInjectMatchesProjectedTurnRequestAcrossAxes(t *testing.T) {
-	root := prefixStabilityTestRoot(t)
+	root := kickTestRoot(t)
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	baseProfiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)

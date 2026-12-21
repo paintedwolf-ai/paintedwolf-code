@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func TestMergeBedrockInferenceProfilesExposesOnlyCallableProfileIDs(t *testing.T) {
@@ -254,10 +254,7 @@ providers:
 	}
 	testutil.FailErr(t, "registry", err)
 
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("caller")
-	}
+	thisFile := testpath.CallerFile()
 	raw, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "modelfeed", "testdata", "models_dev_fixture.json"))
 	testutil.FailErr(t, "fixture", err)
 

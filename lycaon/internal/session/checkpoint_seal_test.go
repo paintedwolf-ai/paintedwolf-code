@@ -413,12 +413,16 @@ func TestManualCompactionDoesNotHoldSessionStopAdmission(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, err := mgr.Runner.History.ForceCompact(ctx, sess.ID); done <- err }()
-	select {
-	case <-started:
-	case <-t.Context().Done():
-		t.Fatal("summarizer did not start")
-	}
+	go func() {
+		_, err := mgr.Runner.History.ForceCompact(ctx, sess.ID)
+		// A successful return can hand off synthesis. Only a drained runner
+		// proves that the summarizer can no longer start.
+		if err == nil {
+			err = mgr.Runner.History.Runner.WaitContext(ctx)
+		}
+		done <- err
+	}()
+	testutil.FailErr(t, "manual compaction", testutil.WaitForStart(t, "summarizer", started, done))
 	stopEntered := make(chan *lifecycle.Flight, 1)
 	go func() { flight, _ := mgr.Chats.Gate.Begin(sess.ID); stopEntered <- flight }()
 	select {

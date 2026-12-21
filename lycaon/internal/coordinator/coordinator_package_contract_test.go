@@ -3,11 +3,11 @@ package coordinator_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 var deletedSessionCoordinatorFiles = []string{
@@ -20,10 +20,7 @@ var deletedSessionCoordinatorFiles = []string{
 }
 
 func TestSessionPackageCoordinatorFilesRemoved(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	file := testpath.CallerFile()
 	sessionDir := filepath.Join(filepath.Dir(file), "..", "session")
 	for _, name := range deletedSessionCoordinatorFiles {
 		path := filepath.Join(sessionDir, name)
@@ -34,10 +31,7 @@ func TestSessionPackageCoordinatorFilesRemoved(t *testing.T) {
 }
 
 func TestAPICannotImportCoordinator(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	file := testpath.CallerFile()
 	apiDir := filepath.Join(filepath.Dir(file), "..", "api")
 	entries, err := os.ReadDir(apiDir)
 	testutil.FailErr(t, "read directory entries", err)
@@ -54,10 +48,7 @@ func TestAPICannotImportCoordinator(t *testing.T) {
 }
 
 func TestBuildCompletionMessagesSingleImplementation(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	file := testpath.CallerFile()
 	coordDir := filepath.Dir(file)
 	sessionDir := filepath.Join(coordDir, "..", "session")
 	sessionCount := countSubstringInGoFiles(t, sessionDir, "func (m *Manager) buildCompletionMessages")

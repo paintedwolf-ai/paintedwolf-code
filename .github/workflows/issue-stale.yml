@@ -5,8 +5,8 @@ name: issue-stale
 
 on:
   schedule:
-    # 09:00 UTC on Mondays. Inactivity is a weekly-granularity signal.
-    - cron: "0 9 * * 1"
+    # Inactivity is a weekly-granularity signal.
+    - cron: "29 18 * * 1"
   workflow_dispatch:
     inputs:
       debug_only:

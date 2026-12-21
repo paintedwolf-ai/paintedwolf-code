@@ -11,6 +11,7 @@ from unittest.mock import patch
 import verification_batch as batch
 import verification_plan as planning
 import verification_resources as resources
+from verification_lifecycle.grants import allocated
 from verification_results import package_results
 from verification_execute import shared_peers
 from verification_state import read_json, write_json
@@ -162,9 +163,11 @@ class PlanningTests(unittest.TestCase):
             return {**spec, "workers": resources.demand(spec, 6), "name": name,
                     "ticket": ticket, "state": state}
 
-        with patch.object(resources, "capacity", return_value=6):
+        with patch.object(resources, "capacity", return_value=6), \
+                patch.object(resources, "dedicated_host", return_value=False):
             harness = operation("den:harness:test", "1", "running")
             go = operation("test:digest", "3", "queued")
+            fixed = resources.bounded_profile(go, {}, ["-race"])
             for name in lightweight + generators:
                 with self.subTest(stage=name):
                     check = operation(name, "2", "queued")
@@ -173,7 +176,15 @@ class PlanningTests(unittest.TestCase):
                     self.assertIn("earlier operation", resources.blocked_reason(go, [harness, check, go]))
                     check["state"] = "running"
                     self.assertIsNone(resources.blocked_reason(go, [check, go]))
-                    self.assertEqual(resources.blocked_reason(go, [harness, check, go]), "worker capacity")
+                    running = [harness, check]
+                    self.assertEqual(resources.blocked_reason(fixed, running), "worker capacity")
+                    if name in lightweight:
+                        self.assertIsNone(resources.blocked_reason(go, running))
+                        self.assertEqual(allocated(go, running, 6)["workers"], 2)
+                    else:
+                        self.assertEqual(resources.blocked_reason(go, running), "worker capacity")
+                    below_floor = [harness, {**check, "workers": 2}]
+                    self.assertEqual(resources.blocked_reason(go, below_floor), "worker capacity")
                     exclusive = {**check, "locks": ["*"], "ticket": "0", "name": "exclusive"}
                     self.assertIsNotNone(resources.blocked_reason(check, [exclusive, check]))
                     busy = {**harness, "workers": 5}

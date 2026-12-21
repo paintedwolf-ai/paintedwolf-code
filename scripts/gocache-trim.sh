@@ -44,5 +44,5 @@ if [[ -n "${CHECKOUT_CACHE}" ]]; then
 fi
 python3 "${ROOT}/scripts/verification_cache.py" --abandoned-temp "${PW_HOST_TMPDIR:-${TMPDIR:-/tmp}}"
 
-echo "gocache-trim: applied Go cache budget and >${unused_hours}h age cleanup" >&2
+echo "gocache-trim: finished cache maintenance with a ${unused_hours}h age limit" >&2
 exit 0

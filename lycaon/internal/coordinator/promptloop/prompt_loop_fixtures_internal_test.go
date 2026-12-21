@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -272,19 +272,10 @@ func stableKey(tool string, args map[string]any) (string, error) {
 	return tool + ":" + string(b), nil
 }
 
-func kickTestRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Join(filepath.Dir(file), "..", "..", "..")
-}
-
 func discoveredPromptProfileIDs(t *testing.T) []string {
 	t.Helper()
 	seen := map[string]struct{}{prompts.CoordinatorProfileID: {}}
-	packs := filepath.Join(kickTestRoot(t), "config", "packs")
+	packs := filepath.Join(testpath.ModuleRoot(), "config", "packs")
 	err := filepath.WalkDir(packs, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".yaml") {
 			return err

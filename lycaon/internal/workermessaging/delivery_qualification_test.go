@@ -2,8 +2,6 @@ package workermessaging_test
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -256,11 +255,7 @@ func TestFindingsAndMessagesStreamsNeverStarveOrCrossAcknowledge(t *testing.T) {
 		},
 	}
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	moduleRoot := filepath.Join(filepath.Dir(file), "..", "..")
+	moduleRoot := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot})
 	inj := prompts.NewInjectRenderer(pe)
 

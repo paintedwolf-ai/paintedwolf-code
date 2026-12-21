@@ -8,9 +8,16 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import fetch_bytes
 
 from release_distribution import PUBLIC_READ_HEADERS, cask_version
 from release_distribution_contract import confirmation
@@ -42,12 +49,13 @@ def api(token: str, endpoint: str, method: str = "GET", body: dict | None = None
 
 def download(key: str) -> bytes:
     url = os.environ["DOWNLOAD_BASE_URL"].rstrip("/") + "/" + key
-    request = urllib.request.Request(url, headers=PUBLIC_READ_HEADERS)
-    with urllib.request.urlopen(request, timeout=30) as response:
-        value = response.read(2 * 1024 * 1024 + 1)
-        if len(value) > 2 * 1024 * 1024:
-            raise ValueError("release metadata exceeds its bound")
-        return value
+    return fetch_bytes(
+        url,
+        max_bytes=2 * 1024 * 1024,
+        headers=PUBLIC_READ_HEADERS,
+        socket_timeout=30.0,
+        total_timeout=90.0,
+    )
 
 
 def token_for(channel: str) -> str:

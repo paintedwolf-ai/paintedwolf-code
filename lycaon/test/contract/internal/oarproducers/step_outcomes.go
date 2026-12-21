@@ -3,7 +3,6 @@ package oarproducers
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/chats"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -48,15 +48,9 @@ func ObserveIndirectProducerCall(moduleRoot string, facts ...string) []string {
 	loc := ""
 	for {
 		fr, more := frames.Next()
-		if fr.File != "" {
-			rel, err := filepath.Rel(moduleRoot, fr.File)
-			if err == nil {
-				slash := filepath.ToSlash(rel)
-				if strings.HasPrefix(slash, "internal/") {
-					loc = fmt.Sprintf("%s:%d", slash, fr.Line)
-					break
-				}
-			}
+		if name, ok := testpath.ModuleRelative(moduleRoot, fr.File); ok && strings.HasPrefix(name, "internal/") {
+			loc = fmt.Sprintf("%s:%d", name, fr.Line)
+			break
 		}
 		if !more {
 			break

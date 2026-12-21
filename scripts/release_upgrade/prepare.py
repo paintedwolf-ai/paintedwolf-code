@@ -7,7 +7,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import urllib.request
+import sys
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 from feed_signing import sign, verify
 from release_control import capture_published, capture_sources
@@ -39,16 +45,16 @@ def file_digest(path: Path) -> str:
 def fetch_archive(manifest: dict, target: Path) -> None:
     from release_distribution import PUBLIC_READ_HEADERS
     url = manifest["platforms"][PLATFORM]["url"]
-    request = urllib.request.Request(url, headers=PUBLIC_READ_HEADERS)
-    with urllib.request.urlopen(request, timeout=300) as response, target.open("xb") as output:
-        if response.geturl() != url:
-            raise ValueError("upgrade archives must not follow redirects")
-        total = 0
-        while block := response.read(1024 * 1024):
-            total += len(block)
-            if total > ARCHIVE_LIMIT:
-                raise ValueError("upgrade archive exceeds its size bound")
-            output.write(block)
+    download_file(
+        url,
+        target,
+        max_bytes=ARCHIVE_LIMIT,
+        headers=PUBLIC_READ_HEADERS,
+        no_redirect=True,
+        https_only=True,
+        socket_timeout=60.0,
+        total_timeout=600.0,
+    )
 
 
 def prepare(candidate_path: Path, archives: Path, source: Path, output: Path) -> dict:

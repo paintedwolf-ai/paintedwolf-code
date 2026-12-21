@@ -3,7 +3,6 @@ package promptrender
 import (
 	"context"
 	"runtime"
-	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -11,31 +10,48 @@ import (
 
 type templateSweep func(context.Context, *CartesianSummary) error
 
-type sweepResult[T any] struct {
-	value T
-	err   error
-}
-
-// runOrderedSweeps joins each bounded batch in input order.
+// Claim sweeps in order. At the first failure all earlier sweeps have
+// already started, so they still determine the merged prefix and error.
 func runOrderedSweeps[Job, Result any](jobs []Job, run func(Job) (Result, error), merge func(Result)) error {
-	for batch := range slices.Chunk(jobs, runtime.GOMAXPROCS(0)) {
-		results := make([]sweepResult[Result], len(batch))
-		var group sync.WaitGroup
-		for i, job := range batch {
-			group.Go(func() {
-				results[i].value, results[i].err = run(job)
-			})
-		}
-		group.Wait()
-		for i := range results {
-			result := &results[i]
-			if result.err != nil {
-				return result.err
+	var mu sync.Mutex
+	next, cursor, end := 0, 0, len(jobs)
+	var firstErr error
+	pending := make(map[int]Result)
+	var group sync.WaitGroup
+	for range min(len(jobs), runtime.GOMAXPROCS(0)) {
+		group.Go(func() {
+			mu.Lock()
+			for next < end {
+				i := next
+				next++
+				mu.Unlock()
+				value, err := run(jobs[i])
+				mu.Lock()
+				if i >= end {
+					break
+				}
+				if err != nil {
+					end, firstErr = i, err
+					break
+				}
+				// Release completed recording forks as soon as their
+				// predecessors have merged, even while later sweeps run.
+				pending[i] = value
+				for {
+					v, ok := pending[cursor]
+					if !ok {
+						break
+					}
+					merge(v)
+					delete(pending, cursor)
+					cursor++
+				}
 			}
-			merge(result.value)
-		}
+			mu.Unlock()
+		})
 	}
-	return nil
+	group.Wait()
+	return firstErr
 }
 
 type recordedTemplateSweep struct {

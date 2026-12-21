@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -59,11 +59,7 @@ func (*feedbackForbiddenStart) BeforeNativeApprovalWait(context.Context, toolcon
 
 func stockFeedbackBlockPlane(t *testing.T) *toolfeedback.BlockPlane {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	moduleRoot := filepath.Join(filepath.Dir(file), "..", "..")
+	moduleRoot := testpath.ModuleRoot()
 	repoRoot := filepath.Join(moduleRoot, "..")
 	testutil.FailErr(t, "install catalog", anchorcatalog.InstallFile(filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))
 	loader, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))

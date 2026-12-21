@@ -8,10 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/limits"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -207,7 +205,6 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 			name = "without_enrichment"
 		}
 		t.Run(name, func(t *testing.T) {
-			guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 			database := testdbfixture.Open(t, "reopen-damaged-"+name+".db")
 			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 			st := store.NewSQL(database)

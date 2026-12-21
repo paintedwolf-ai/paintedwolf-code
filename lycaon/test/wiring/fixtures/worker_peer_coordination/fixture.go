@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 // ParallelWorkersReplayFixture is a synthetic parallel-worker replay.
@@ -46,9 +46,6 @@ func Load(t *testing.T) ParallelWorkersReplayFixture {
 
 func fixtureDir(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	file := testpath.CallerFile()
 	return filepath.Dir(file)
 }

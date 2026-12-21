@@ -99,6 +99,41 @@ class ArchLintChangesTest(unittest.TestCase):
         again = arch_lint_changes.base_checks(self.repo, self.base, self.binary, POLICY, self.work)
         self.assertEqual(list(again), [("dead-func", "x/store.Old")])
 
+    def test_check_subprocesses_use_the_module_toolchain_with_modules_off(self):
+        toolchain = self.tmp / "module toolchain"
+        (toolchain / "bin").mkdir(parents=True)
+        self.executable("module toolchain/bin/go", '#!/bin/sh\necho module\n')
+        self.executable("go", """#!/bin/sh
+if [ "$GO111MODULE" = off ]; then
+    echo system
+elif [ "$PWD" = "$MODULE" ] && [ "$*" = "env GOROOT" ]; then
+    echo resolve >> "$PROBES"
+    echo "$TOOLCHAIN"
+else
+    exit 1
+fi
+""")
+        probes = self.tmp / "probes"
+        scope = change_report.Scope(self.base, "test base", ["lycaon/go.mod"])
+        env = {"PATH": str(self.tmp) + os.pathsep + os.environ["PATH"], "MODULE": str((self.repo / "lycaon").resolve()),
+               "TOOLCHAIN": str(toolchain), "PROBES": str(probes), "GOROOT": str(self.tmp / "old")}
+
+        def check(*args):
+            probe = 'GO111MODULE=off go version && echo "$GOROOT"'
+            self.assertEqual(subprocess.check_output(["sh", "-c", probe], text=True).splitlines(),
+                             ["module", str(toolchain)])
+            return "checked", [], False
+
+        with mock.patch.dict(os.environ, env), mock.patch.object(arch_lint_changes, "ROOT", self.repo), \
+                mock.patch.object(change_report, "resolve", return_value=scope), mock.patch.object(change_report, "emit"), \
+                mock.patch.object(arch_lint_changes, "build"), mock.patch.object(arch_lint_changes, "golangci_lint"), \
+                mock.patch.object(arch_lint_changes, "changes", side_effect=check) as run_check:
+            self.assertEqual(arch_lint_changes.main([]), 0)
+            run_check.assert_called_once()
+            self.assertEqual(os.environ["PATH"], env["PATH"])
+            self.assertEqual(os.environ["GOROOT"], env["GOROOT"])
+        self.assertEqual(probes.read_text().splitlines(), ["resolve"])
+
     def test_a_change_without_go_runs_only_cross_language_checks(self):
         self.write_findings({
             "reach": [finding("dead-func", "x/store.New")],

@@ -2,8 +2,6 @@
 package promptstest
 
 import (
-	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 
@@ -65,12 +63,9 @@ func GuidanceRenderer(t testing.TB) *prompts.GuidanceRenderer {
 
 // BundledRenderer returns a bundled guidance renderer.
 func BundledRenderer() *prompts.GuidanceRenderer {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		panic("promptstest: runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-	return prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}))
+	// Re-executed test helpers can start outside the checkout. Bundled
+	// guidance reads the effective catalog without a filesystem overlay.
+	return prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 }
 
 // InjectRenderer returns a bundled inject renderer.

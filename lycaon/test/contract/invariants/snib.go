@@ -1,0 +1,97 @@
+// Package invariants binds the shared snib invariant core to the
+// paintedwolf-code repository layout and product-specific corpus parts.
+package invariants
+
+import (
+	"sync"
+
+	"github.com/paintedwolf-ai/snib"
+)
+
+// Layout describes the paintedwolf-code repository layout.
+var Layout = snib.Layout{
+	ModuleSubdir:        "lycaon",
+	GoRoots:             []string{"internal", "cmd", "pkg", "config", "test"},
+	SourceRoots:         []string{"internal", "cmd", "pkg"},
+	FixturePlaceholders: []string{"cmd", "pkg", "config", "test"},
+}
+
+// Source names the module's product source directories.
+var Source = []string{"internal", "cmd", "pkg"}
+
+// Type aliases re-exported from github.com/paintedwolf-ai/snib.
+type (
+	Family       = snib.Family
+	Invariant    = snib.Invariant
+	Anchor       = snib.Anchor
+	Exemption    = snib.Exemption
+	Result       = snib.Result
+	Run          = snib.Run
+	Corpus       = snib.Corpus
+	Stats        = snib.Stats
+	GoCorpus     = snib.GoCorpus
+	GoFile       = snib.GoFile
+	Declaration  = snib.Declaration
+	Program      = snib.Program
+	TypedPackage = snib.TypedPackage
+	Entry        = snib.Entry
+	GitEntry     = snib.GitEntry
+	TreeFile     = snib.TreeFile
+)
+
+// Core evaluation, anchor, and AST helpers re-exported from snib.
+var (
+	Evaluate     = snib.Evaluate
+	AnchorFunc   = snib.AnchorFunc
+	File         = snib.File
+	Dir          = snib.Dir
+	GoPath       = snib.GoPath
+	Package      = snib.Package
+	Decl         = snib.Decl
+	Func         = snib.Func
+	Named        = snib.Named
+	Production   = snib.Production
+	Tests        = snib.Tests
+	AnyGo        = snib.AnyGo
+	Under        = snib.Under
+	FuncName     = snib.FuncName
+	StringLit    = snib.StringLit
+	StringLits   = snib.StringLits
+	SelectorName = snib.SelectorName
+	CalleeName   = snib.CalleeName
+	ReceiverType = snib.ReceiverType
+	TypeName     = snib.TypeName
+)
+
+// Part memoizes a derived input on c under name.
+func Part[T any](c *Corpus, name string, load func() (T, error)) T {
+	return snib.Part(c, name, load)
+}
+
+// Load returns a corpus rooted at root with paintedwolf-code's layout.
+func Load(root string) *Corpus {
+	return snib.Load(root, Layout)
+}
+
+// LoadFixture returns a fixture corpus rooted at root with paintedwolf-code's layout.
+func LoadFixture(root string) *Corpus {
+	return snib.LoadFixture(root, Layout)
+}
+
+var shared struct {
+	once   sync.Once
+	corpus *Corpus
+	err    error
+}
+
+// Shared returns the process-wide corpus of the enclosing repository.
+func Shared() (*Corpus, error) {
+	shared.once.Do(func() {
+		var root string
+		root, shared.err = snib.FindRoot("lycaon/go.mod")
+		if shared.err == nil {
+			shared.corpus = Load(root)
+		}
+	})
+	return shared.corpus, shared.err
+}

@@ -24,8 +24,11 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
+  # The matrix gets all three nightly slots after the other suites finish.
+  # Ordering limits concurrency. Independent checks still run after a failure.
   verification:
-    if: ${{ inputs.suite != 'release' }}
+    needs: [release-rehearsal, installed-upgrade-fixtures, platform, e2e, installed-upgrade]
+    if: ${{ !cancelled() && inputs.suite != 'release' }}
     uses: ./.github/workflows/verification.yml
     # Reads the measured durations that plan the matrix.
     permissions:
@@ -37,13 +40,16 @@ jobs:
       source-sha: ${{ inputs.source-sha }}
 
   platform:
-    if: ${{ (inputs.suite || 'all') == 'all' }}
+    needs: installed-upgrade-fixtures
+    if: ${{ !cancelled() && (inputs.suite || 'all') == 'all' }}
     uses: ./.github/workflows/platform-verification.yml
     with:
       source-sha: ${{ inputs.source-sha }}
 
+  # The desktop and two browser shards can use all three slots.
   e2e:
-    if: ${{ contains(fromJSON('["all", "e2e"]'), inputs.suite || 'all') }}
+    needs: [platform, release-rehearsal]
+    if: ${{ !cancelled() && contains(fromJSON('["all", "e2e"]'), inputs.suite || 'all') }}
     uses: ./.github/workflows/e2e-verification.yml
     permissions:
       contents: read
@@ -97,9 +103,8 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  # One case at a time, after the release rehearsal's macOS job, keeps nightly within the plan's macOS runners.
   installed-upgrade:
-    needs: [installed-upgrade-fixtures, release-rehearsal]
+    needs: [installed-upgrade-fixtures, release-rehearsal, e2e]
     if: ${{ !cancelled() && needs.installed-upgrade-fixtures.result == 'success' }}
     strategy:
       fail-fast: false

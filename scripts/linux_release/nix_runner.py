@@ -11,8 +11,12 @@ import sys
 import tarfile
 import tempfile
 import threading
-import urllib.request
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 from .build_environment import allowlisted
 
 NIX = ["nix", "--extra-experimental-features", "nix-command flakes"]
@@ -42,7 +46,17 @@ def install_command(directory: Path, machine: str) -> list[str]:
             "--nix-extra-conf-file", str(directory / "nix.conf")]
 
 
-def install(environment=os.environ, fetch=urllib.request.urlretrieve, run=subprocess.run) -> Path:
+def _download_installer(url: str, destination: Path) -> Path:
+    return download_file(
+        url,
+        destination,
+        https_only=True,
+        socket_timeout=60.0,
+        total_timeout=600.0,
+    )
+
+
+def install(environment=os.environ, fetch=_download_installer, run=subprocess.run) -> Path:
     """Install the pinned multi-user Nix on an ephemeral hosted runner; elsewhere require an existing one."""
     if (PROFILE / "nix").exists():
         return PROFILE

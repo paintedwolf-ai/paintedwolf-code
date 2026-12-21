@@ -3,16 +3,14 @@ package modelfeed
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func TestFeedKeyMapMatchesFixture(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := testpath.CallerFile()
 	fixture := filepath.Join(filepath.Dir(thisFile), "testdata", "models_dev_fixture.json")
 	raw, err := os.ReadFile(fixture)
 	if err != nil {

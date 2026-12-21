@@ -3,6 +3,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
+if [[ "$(uname -s)" == Linux ]]; then
+  cd lycaon/internal/launchguard
+  exec go run ./testdata/warm
+fi
 # Match the release build rustflags so the warmed cache is the one release reuses.
 # shellcheck source=toolchain/rust-path-remap.sh
 source "${ROOT}/scripts/toolchain/rust-path-remap.sh"

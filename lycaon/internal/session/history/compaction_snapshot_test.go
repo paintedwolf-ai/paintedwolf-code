@@ -8,10 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -22,7 +20,6 @@ import (
 )
 
 func TestSynthesisKeepsRecoveryAddressesOutsideItsCapturedPage(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	record := &messageview.Continuation{Format: 1, ThroughOrd: 11, SummaryThroughOrd: 1,
 		Sources: []messageview.ContinuationSource{
 			{MessageID: "original-result", Ord: 1, Tool: "read", Handles: []string{"read#1"}, Disposition: "summary_and_reference"},
@@ -38,7 +35,6 @@ func TestSynthesisKeepsRecoveryAddressesOutsideItsCapturedPage(t *testing.T) {
 }
 
 func TestDelayedSynthesisLeavesNewerProjectionIntact(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	for _, newerSummary := range []bool{false, true} {
 		t.Run(fmt.Sprint(newerSummary), func(t *testing.T) {
 			sessionStore := storetest.New(t, testdbseed.DefaultProjectID)

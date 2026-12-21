@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -205,11 +205,7 @@ func drainBackground(t *testing.T, srv *Server) {
 // testUserNotices loads the bundled user-notice catalog.
 func testUserNotices(t *testing.T) *usernotice.Catalog {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	cfg, err := usernotice.LoadNoticeDir(filepath.Join(filepath.Dir(file), "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	cfg, err := usernotice.LoadNoticeDir(filepath.Join(testpath.ModuleRoot(), "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
 	if err != nil {
 		t.Fatalf("load user notices: %v", err)
 	}

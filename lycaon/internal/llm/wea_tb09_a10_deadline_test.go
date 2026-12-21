@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,10 +55,7 @@ func (b *tb09Barrier) Release() {
 
 func tb09OverlayIdentity(t *testing.T) (string, string) {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatalf("unable to resolve fixture overlay path")
-	}
+	file := testpath.CallerFile()
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatalf("read fixture overlay %s: %v", file, err)

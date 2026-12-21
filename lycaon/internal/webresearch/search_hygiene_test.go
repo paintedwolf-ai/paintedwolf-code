@@ -3,9 +3,10 @@ package webresearch
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func TestSanitizeHitsStripsProviderAuthoredMarkup(t *testing.T) {
@@ -90,10 +91,7 @@ func TestSanitizeHitsFallsBackToURLWhenTitleEmpties(t *testing.T) {
 // ahead of index ingest and the fuse, so a catalog provider inherits it.
 func TestEveryProviderHitPassesTheFanInSanitizer(t *testing.T) {
 	t.Parallel()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := testpath.CallerFile()
 	src, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "search.go"))
 	if err != nil {
 		t.Fatalf("read search.go: %v", err)

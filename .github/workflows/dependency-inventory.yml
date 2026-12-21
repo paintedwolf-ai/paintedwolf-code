@@ -3,8 +3,7 @@ name: dependency inventory
 # Refresh dependency evidence independently of feature PRs.
 on:
   schedule:
-    # Mondays 06:00 UTC.
-    - cron: "0 6 * * 1"
+    - cron: "7 19 * * 1"
   workflow_dispatch:
 
 permissions:

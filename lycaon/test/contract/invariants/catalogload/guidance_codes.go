@@ -34,7 +34,7 @@ func codesOnChannel(name, emit string, goSite bool, codes ...string) invariants.
 			cfg := invariants.HintConfig(r.Corpus)
 			var scan *invariants.GuidanceEmission
 			if goSite {
-				scan = r.GuidanceEmission()
+				scan = invariants.GuidanceEmissionOf(r.Corpus)
 			}
 			for _, code := range codes {
 				entry := cfg.HintCodes[code]
@@ -97,7 +97,7 @@ var guidanceCodes = []invariants.Invariant{
 		Name:    "banner-hint-codes-have-production-reference",
 		Anchors: []invariants.Anchor{invariants.Decl("internal/guidance", "EmitBanner")},
 		Check: func(r *invariants.Run) {
-			scan := r.GuidanceEmission()
+			scan := invariants.GuidanceEmissionOf(r.Corpus)
 			banners := 0
 			for code, entry := range invariants.HintConfig(r.Corpus).HintCodes {
 				if strings.TrimSpace(entry.Emit) != guidance.EmitBanner {

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Fetch and verify the pinned Git toolchain.
 #
-#   scripts/gitengine-fetch.sh [--archive FILE] [--defer-run-checks]
+#   scripts/gitengine-fetch.sh [--archive FILE] [--defer-run-checks] [--verify]
 #
 # --archive stages a local copy of the pinned archive; it must match the pin.
 # --defer-run-checks skips running the staged tools, for a build sandbox that
 # can run them only after patching; rerunning without it on the staged tree
 # re-applies the layout and runs them.
+# --verify validates an already-staged toolchain against pin.yaml offline without
+# modifying files or downloading anything.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,15 +16,29 @@ source "${ROOT}/scripts/sha256.sh"
 PIN="${GITENGINE_PIN:-${ROOT}/lycaon/config/gitengine/pin.yaml}"
 # The Docker E2E tier stages a Linux toolchain outside the checkout.
 DEST="${GITENGINE_DEST:-${ROOT}/lycaon-den/src-tauri/engine-root/gitengine}"
-TARGET="${GITENGINE_TARGET:-$(rustc --print host-tuple)}"
+detect_host_target() {
+  if command -v rustc >/dev/null 2>&1; then
+    rustc --print host-tuple
+    return
+  fi
+  case "$(uname -sm)" in
+    "Darwin arm64") printf '%s\n' "aarch64-apple-darwin" ;;
+    "Linux x86_64") printf '%s\n' "x86_64-unknown-linux-gnu" ;;
+    "Linux aarch64") printf '%s\n' "aarch64-unknown-linux-gnu" ;;
+    *) printf '%s\n' "$(uname -sm)" ;;
+  esac
+}
+TARGET="${GITENGINE_TARGET:-$(detect_host_target)}"
 INPUT_ARCHIVE=""
 RUN_CHECKS=1
+VERIFY_ONLY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --archive)
       [[ $# -ge 2 ]] || { echo "gitengine-fetch: --archive requires a release archive" >&2; exit 2; }
       INPUT_ARCHIVE="$2"; shift ;;
     --defer-run-checks) RUN_CHECKS=0 ;;
+    --verify) VERIFY_ONLY=1 ;;
     *) echo "gitengine-fetch: unsupported argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -104,10 +120,11 @@ REPORTED_VERSION="$(read_platform reported_version)"
 EXPECTED_SHA="$(read_platform sha256)"
 GIT_REL="$(read_platform git)"
 LFS_REL="$(read_platform lfs)"
+EXEC_PATH_REL="$(read_platform exec_path)"
 
-if [[ -z "${GIT_VERSION}" || -z "${LFS_VERSION}" || -z "${URL_TMPL}" || -z "${BUILD}" || -z "${REPORTED_VERSION}" || -z "${EXPECTED_SHA}" || -z "${GIT_REL}" || -z "${LFS_REL}" ]]; then
+if [[ -z "${GIT_VERSION}" || -z "${LFS_VERSION}" || -z "${URL_TMPL}" || -z "${BUILD}" || -z "${REPORTED_VERSION}" || -z "${EXPECTED_SHA}" || -z "${GIT_REL}" || -z "${LFS_REL}" ]] || { (( VERIFY_ONLY )) && [[ -z "${EXEC_PATH_REL}" ]]; }; then
   echo "error: incomplete ${PLATFORM_KEY} pin in ${PIN}" >&2
-  echo "  git_version=${GIT_VERSION:-<empty>} lfs_version=${LFS_VERSION:-<empty>} build=${BUILD:-<empty>} reported_version=${REPORTED_VERSION:-<empty>} sha256=${EXPECTED_SHA:-<empty>} git=${GIT_REL:-<empty>} lfs=${LFS_REL:-<empty>}" >&2
+  echo "  git_version=${GIT_VERSION:-<empty>} lfs_version=${LFS_VERSION:-<empty>} build=${BUILD:-<empty>} reported_version=${REPORTED_VERSION:-<empty>} sha256=${EXPECTED_SHA:-<empty>} git=${GIT_REL:-<empty>} lfs=${LFS_REL:-<empty>} exec_path=${EXEC_PATH_REL:-<empty>}" >&2
   exit 1
 fi
 
@@ -308,19 +325,51 @@ finalize_gitengine_tree() {
 
 verify_gitengine_versions() {
   local root="$1" git_output git_found lfs_output lfs_found
-  git_output="$("$(git_path "${root}")" --version)"
+  git_output="$("$(git_path "${root}")" --version 2>&1)" || {
+    echo "error: ${PLATFORM_KEY} Git binary failed --version" >&2
+    return 1
+  }
   git_found="$(printf '%s\n' "${git_output}" | awk '$1 == "git" && $2 == "version" { print $3; exit }')"
   if [[ "${git_found}" != "${REPORTED_VERSION}" ]]; then
     echo "error: ${PLATFORM_KEY} Git reports ${git_found:-<empty>}; expected ${REPORTED_VERSION}" >&2
-    exit 1
+    return 1
   fi
-  lfs_output="$("$(lfs_path "${root}")" version)"
+  lfs_output="$("$(lfs_path "${root}")" version 2>&1)" || {
+    echo "error: ${PLATFORM_KEY} Git LFS binary failed version" >&2
+    return 1
+  }
   lfs_found="$(printf '%s\n' "${lfs_output}" | sed -n 's#^git-lfs/\([^[:space:]]*\).*$#\1#p')"
   if [[ "${lfs_found}" != "${LFS_VERSION}" ]]; then
     echo "error: ${PLATFORM_KEY} Git LFS reports ${lfs_found:-<empty>}; expected ${LFS_VERSION}" >&2
-    exit 1
+    return 1
   fi
 }
+
+verify_gitengine_tree() {
+  local root="$1"
+  if [[ ! -d "${root}" ]]; then
+    echo "error: missing staged toolchain directory ${root}" >&2
+    return 1
+  fi
+  if [[ ! -f "$(git_path "${root}")" || ! -x "$(git_path "${root}")" ]]; then
+    echo "error: staged tree missing executable ${GIT_REL}" >&2
+    return 1
+  fi
+  if [[ ! -f "$(lfs_path "${root}")" || ! -x "$(lfs_path "${root}")" ]]; then
+    echo "error: staged tree missing executable ${LFS_REL}" >&2
+    return 1
+  fi
+  if [[ -n "${EXEC_PATH_REL}" && ! -d "${root}/${EXEC_PATH_REL}" ]]; then
+    echo "error: staged tree missing exec_path directory ${EXEC_PATH_REL}" >&2
+    return 1
+  fi
+  verify_gitengine_versions "${root}"
+}
+
+if (( VERIFY_ONLY )); then
+  verify_gitengine_tree "${DEST}"
+  exit $?
+fi
 
 EXPECTED_SHA_LOWER="$(printf '%s' "${EXPECTED_SHA}" | tr '[:upper:]' '[:lower:]')"
 
@@ -329,13 +378,16 @@ EXPECTED_SHA_LOWER="$(printf '%s' "${EXPECTED_SHA}" | tr '[:upper:]' '[:lower:]'
 if [[ -f "${DEST}/VERSION" && -f "${DEST}/ARCHIVE_SHA256" ]]; then
   CURRENT="$(tr -d '[:space:]' < "${DEST}/VERSION")"
   CURRENT_SHA="$(tr -d '[:space:]' < "${DEST}/ARCHIVE_SHA256")"
-  if [[ "${CURRENT}" == "${GIT_VERSION}" && "${CURRENT_SHA}" == "${EXPECTED_SHA_LOWER}" && -e "$(git_path "${DEST}")" && -e "$(lfs_path "${DEST}")" ]]; then
-    echo "gitengine:fetch — already at ${GIT_VERSION}; re-applying prune invariants" >&2
-    SIZE_MB="$(finalize_gitengine_tree "${DEST}")"
-    if (( RUN_CHECKS )); then verify_gitengine_versions "${DEST}"; fi
-    codesign_gitengine_machos "${DEST}"
-    echo "gitengine:fetch — staged ${DEST#${ROOT}/} (git ${GIT_VERSION}, ~${SIZE_MB} MB)" >&2
-    exit 0
+  if [[ "${CURRENT}" == "${GIT_VERSION}" && "${CURRENT_SHA}" == "${EXPECTED_SHA_LOWER}" ]]; then
+    if ((! RUN_CHECKS)) && [[ -x "$(git_path "${DEST}")" && -x "$(lfs_path "${DEST}")" ]] || verify_gitengine_tree "${DEST}" >/dev/null 2>&1; then
+      echo "gitengine:fetch — already at ${GIT_VERSION}; re-applying prune invariants" >&2
+      SIZE_MB="$(finalize_gitengine_tree "${DEST}")"
+      if (( RUN_CHECKS )); then verify_gitengine_versions "${DEST}" || exit 1; fi
+      codesign_gitengine_machos "${DEST}"
+      echo "gitengine:fetch — staged ${DEST#${ROOT}/} (git ${GIT_VERSION}, ~${SIZE_MB} MB)" >&2
+      exit 0
+    fi
+    echo "gitengine:fetch — staged toolchain failed verification; re-staging ${GIT_VERSION}" >&2
   fi
 fi
 
@@ -354,8 +406,10 @@ if [[ -n "${INPUT_ARCHIVE}" ]]; then
   cp "${INPUT_ARCHIVE}" "${ARCHIVE}"
 else
   echo "gitengine:fetch — downloading ${URL}" >&2
-  # A release host outage must not fail a run; the job limit bounds a real one.
-  curl -fsSL --retry 20 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o "${ARCHIVE}" "${URL}"
+  bash "${ROOT}/scripts/lib/download.sh" \
+    --connect-timeout 20 --max-time 300 \
+    --sha256 "${EXPECTED_SHA_LOWER}" \
+    --url "${URL}" --output "${ARCHIVE}"
 fi
 
 ACTUAL_SHA="$(sha256 "${ARCHIVE}" | awk '{print tolower($1)}')"

@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -55,7 +56,7 @@ func TestInterruptedPayloadResumesAfterRestart(t *testing.T) {
 					}
 					return resp, nil
 				})
-				src := modelBucket{base: "https://example.test", client: &http.Client{Transport: transport}}
+				src := modelBucket{base: "https://example.test", client: &http.Client{Transport: transport}, retry: &httpclient.RetryPolicy{MaxAttempts: 1}}
 				err := s.download(ctx, src, pin, nil)
 				want := errPayloadStalled
 				if mode == "cancel" {

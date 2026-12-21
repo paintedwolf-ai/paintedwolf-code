@@ -87,7 +87,7 @@ fetch_prior_engine() {
   fi
   local url="${base%/}/releases/${tag}/painted-wolf-code_${tag}_darwin-aarch64.app.tar.gz"
   local tarball="${dest}/prior.app.tar.gz"
-  if ! curl -sf --location --retry 5 --retry-delay 3 --max-time 300 "${url}" -o "${tarball}"; then
+  if ! bash "${ROOT}/scripts/lib/download.sh" --max-time 300 --url "${url}" --output "${tarball}"; then
     echo "error: could not download ${url}" >&2
     return 1
   fi

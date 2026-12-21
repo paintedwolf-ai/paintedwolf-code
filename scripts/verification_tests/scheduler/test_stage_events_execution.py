@@ -105,7 +105,8 @@ fi
         self.binary.chmod(0o755)
 
     def run_wrapper(self, mode="pass", **extra):
-        env = {"PATH": os.environ["PATH"], "FIXTURE_MODE": mode, "PW_TEST_STAGE_EVENTS": str(self.events), **extra,
+        env = {"PATH": os.environ["PATH"], "FIXTURE_MODE": mode, "PW_TEST_STAGE_EVENTS": str(self.events),
+               "GOMAXPROCS": "1", "GO_TEST_PARALLEL": "1", **extra,
                "PW_TEST_SCRATCH_ROOT": str(self.scratch), "PW_TEST_MODULE_ROOT": str(self.module),
                "PW_TEST_BATCH_DIRECTORY": str(self.root / f"batch-{mode}"), "PW_TEST_STAGE_ID": "stage-001"}
         result = subprocess.run([sys.executable, str(WRAPPER), str(self.binary), "-test.paniconexit0",
@@ -117,12 +118,63 @@ fi
                       f"stdout: {result.stdout.decode(errors='replace')}\nstderr: {result.stderr.decode(errors='replace')}")
         return result, events["fixture/pkg"]
 
+    def test_fallback_preserves_both_run_directories_and_reaches_the_failure_receipt(self):
+        self.binary.write_text("""#!/bin/sh
+exec python3 -c 'import json, os, sys; print(json.dumps(dict(os.environ))); sys.exit(1)'
+""")
+        rule = {"files": 2048, "rss": 512}
+        result, event = self.run_wrapper(
+            TMPDIR=str(self.scratch), GOTMPDIR=str(self.scratch), GOMAXPROCS="1", GO_TEST_PARALLEL="1",
+            PW_TEST_PACKAGE_SCRATCH=json.dumps({"fixture/pkg": rule}))
+        self.assertEqual(result.returncode, 1)
+        env = json.loads(result.stdout)
+        self.assertNotIn("PW_TEST_PACKAGE_SCRATCH", env)
+        self.assertEqual((env["TMPDIR"], env["GOTMPDIR"]), (str(self.scratch),) * 2)
+        failed = StageEvents(self.events, self.root / "raw").failures()["fixture/pkg"]
+        self.assertEqual(failed["scratch"], event["scratch"])
+        self.assertEqual(failed["scratch"]["reason"], "grant" if sys.platform == "linux" else "platform")
+
     def test_outside_a_stage_the_binary_runs_unchanged(self):
         result = subprocess.run([sys.executable, str(WRAPPER), str(self.binary)], cwd=self.package,
                                 env={"PATH": os.environ["PATH"]}, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b"PASS one", result.stdout)
         self.assertFalse(self.events.exists())
+
+    def test_scratch_mount_observation_follows_the_test_directory(self):
+        result, event = self.run_wrapper(TMPDIR=str(self.scratch))
+        self.assertEqual(result.returncode, 0)
+        if Path("/proc/self/mountinfo").is_file():
+            self.assertTrue(event["filesystems"]["tmpdir"])
+            if Path("/dev/shm").is_dir():
+                _, shared = self.run_wrapper(TMPDIR="/dev/shm")
+                self.assertEqual(shared["filesystems"]["tmpdir"], event["filesystems"]["shm"])
+        else:
+            self.assertEqual(event["filesystems"], {})
+
+    def test_binary_and_descendants_receive_only_their_package_grant(self):
+        self.binary.write_text("""#!/bin/sh
+exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.argv[1:]]))' "$@"
+""")
+        for overrides, width, trim in (({"fixture/pkg": 4}, "4", "-trimpath"),
+                                       ({"fixture/other": 4}, "1", "-trimpath=false")):
+            starts = self.root / f"starts-{width}"
+            result, event = self.run_wrapper(PW_TEST_PACKAGE_WORKERS=json.dumps(overrides), PW_TEST_PACKAGE_STARTS=str(starts),
+                                             PW_TEST_WORKERS="6", GO_TEST_P="3", GOMAXPROCS="1", GOFLAGS=f"{trim} -p=3")
+            self.assertEqual((result.returncode, event["exit_code"]), (0, 0))
+            self.assertEqual(event["gomaxprocs"], int(width))
+            self.assertGreaterEqual(event["cpu"]["user_seconds"], 0)
+            self.assertGreaterEqual(event["cpu"]["system_seconds"], 0)
+            self.assertGreater(sum(event["cpu"].values()), 0)
+            self.assertEqual(json.loads(starts.read_text()), {"package": "fixture/pkg", "workers": int(width)})
+            environment, arguments = json.loads(result.stdout)
+            self.assertEqual([a for a in arguments if a.startswith("-test.parallel=")], [f"-test.parallel={width}"])
+            self.assertEqual(environment["GOMAXPROCS"], width)
+            self.assertEqual(environment["GO_TEST_PARALLEL"], width)
+            self.assertEqual(environment["PW_TEST_WORKERS"], width)
+            self.assertEqual(environment["GOFLAGS"], f"{trim} -p=1")
+            self.assertNotIn("PW_TEST_PACKAGE_WORKERS", environment)
+            self.assertNotIn("PW_TEST_PACKAGE_STARTS", environment)
 
     def test_a_race_build_gets_a_scaled_memory_ceiling_the_binary_never_sees(self):
         ceiling = resources.budget("fixture/pkg")
@@ -185,10 +237,26 @@ fi
             with patch.object(Path, "read_text", read_after_exit):
                 self.assertIsNone(custody.birth(child.pid))
 
-    def test_a_process_gone_before_it_is_named_is_not_a_leak(self):
+    def load_wrapper(self):
         spec = importlib.util.spec_from_file_location("go_test_exec", WRAPPER)
         wrapper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(wrapper)
+        return wrapper
+
+    def test_missing_mount_data_never_invents_a_filesystem(self):
+        wrapper = self.load_wrapper()
+        with patch.object(Path, "read_bytes", side_effect=FileNotFoundError):
+            self.assertEqual(wrapper.go_scratch.scratch_filesystems(self.scratch), {})
+
+        device = self.scratch.stat().st_dev
+        key = f"{os.major(device)}:{os.minor(device)}"
+        mounts = f"1 0 {key} / / rw - tmpfs tmpfs rw\n".encode()
+        with patch.object(Path, "read_bytes", return_value=mounts), \
+                patch.object(wrapper.os, "stat", side_effect=[self.scratch.stat(), FileNotFoundError]):
+            self.assertEqual(wrapper.go_scratch.scratch_filesystems(self.scratch), {"tmpdir": "tmpfs"})
+
+    def test_a_process_gone_before_it_is_named_is_not_a_leak(self):
+        wrapper = self.load_wrapper()
         births = {11: 100, 12: 200}
         with tempfile.NamedTemporaryFile() as owner, \
                 patch.object(wrapper, "SETTLE_WINDOW", 0.05), \

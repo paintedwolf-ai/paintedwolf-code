@@ -58,24 +58,36 @@ func (s *Store) download(ctx context.Context, source modelBucket, pin ModelPin, 
 type modelBucket struct {
 	base   string
 	client *http.Client
+	retry  *httpclient.RetryPolicy
+}
+
+func (b modelBucket) retryPolicy() httpclient.RetryPolicy {
+	policy := httpclient.DefaultDownloadRetry()
+	if b.retry != nil {
+		policy = *b.retry
+	}
+	if policy.Classify == nil {
+		policy.Classify = isTransientModelStoreError
+	}
+	return policy
+}
+
+func isTransientModelStoreError(err error) bool {
+	return errors.Is(err, errPayloadStalled) || httpclient.IsTransientDownloadError(err)
 }
 
 func (b modelBucket) fetchManifest(ctx context.Context, pin ModelPin) (signed SignedManifest, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.base+"manifest.json", nil)
-	if err != nil {
-		return signed, err
-	}
-	resp, err := b.client.Do(req)
-	if err != nil {
-		return signed, err
-	}
-	defer func() { resultErr = errors.Join(resultErr, resp.Body.Close()) }()
-	if resp.StatusCode != http.StatusOK {
-		return signed, fmt.Errorf("modelstore: manifest HTTP %d", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBundleManifestBytes+1))
+	var raw []byte
+	err := httpclient.DoRetry(ctx, b.retryPolicy(), func(int) error {
+		fetched, fetchErr := b.fetchManifestOnce(ctx)
+		if fetchErr != nil {
+			return fetchErr
+		}
+		raw = fetched
+		return nil
+	})
 	if err != nil {
 		return signed, err
 	}
@@ -91,6 +103,33 @@ func (b modelBucket) fetchManifest(ctx context.Context, pin ModelPin) (signed Si
 		return signed, errors.New("modelstore: manifest does not match pinned model")
 	}
 	return signed, nil
+}
+
+func (b modelBucket) fetchManifestOnce(ctx context.Context) (raw []byte, resultErr error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.base+"manifest.json", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, resp.Body.Close()) }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, &httpclient.HTTPStatusError{
+			StatusCode: resp.StatusCode,
+			RetryAfter: resp.Header.Get("Retry-After"),
+			Message:    fmt.Sprintf("modelstore: manifest HTTP %d", resp.StatusCode),
+		}
+	}
+	raw, err = io.ReadAll(io.LimitReader(resp.Body, maxBundleManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if resp.ContentLength >= 0 && int64(len(raw)) < resp.ContentLength && len(raw) <= maxBundleManifestBytes {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return raw, nil
 }
 
 func manifestSize(m Manifest) int64 {
@@ -137,7 +176,11 @@ func (b modelBucket) openPayload(ctx context.Context, a Artifact, offset int64) 
 			err = errors.New("modelstore: inconsistent range response")
 		}
 	default:
-		err = fmt.Errorf("modelstore: payload HTTP %d", resp.StatusCode)
+		err = &httpclient.HTTPStatusError{
+			StatusCode: resp.StatusCode,
+			RetryAfter: resp.Header.Get("Retry-After"),
+			Message:    fmt.Sprintf("modelstore: payload HTTP %d", resp.StatusCode),
+		}
 	}
 	if err == nil && resp.ContentLength >= 0 && resp.ContentLength != a.Bytes-offset {
 		err = errors.New("modelstore: payload length differs from manifest")

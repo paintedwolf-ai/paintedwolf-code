@@ -9,10 +9,11 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+
+from verification_tests.support import GoFixture
 
 import verification_lifecycle.custody as custody
 import verification_lifecycle.terminal as lifetime
@@ -31,11 +32,9 @@ spec.loader.exec_module(execution)
 
 
 @unittest.skipIf(os.name == "nt", "requires inherited POSIX capability locks")
-class TerminalFixture(unittest.TestCase):
+class TerminalFixture(GoFixture):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        super().setUp()
         self.queue = execution.Queue(self.root / "queue", self.root / "history")
         self.sequence = 0
 
@@ -312,8 +311,7 @@ class TerminalProcessTests(TerminalFixture):
         git_ok = subprocess.CompletedProcess(["git"], 0, stdout="d" * 40 + "\n")
         fake_git = lambda cmd, *a, **kw: git_ok if cmd[0] == "git" else real_run(cmd, *a, **kw)
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
-                        PW_TEST_EXECUTION_FD=str(batch.file.fileno()),
-                        GOCACHE="off", PW_HOST_TMPDIR=str(self.root)), \
+                        PW_TEST_EXECUTION_FD=str(batch.file.fileno())), \
                 patch.object(subprocess, "run", side_effect=fake_git), \
                 patch.object(verification_advisories, "source_stamp", return_value={}), \
                 patch.object(verification_execute, "resolve_request", side_effect=lambda r: r["plan"]["stages"]), \

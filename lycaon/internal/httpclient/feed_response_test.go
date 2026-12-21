@@ -40,7 +40,9 @@ func TestFeedResponseBoundsAndCleanup(t *testing.T) {
 			tr := &feedTestTransport{roundTrip: func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.status, Body: b, ContentLength: tc.length}, nil
 			}}
-			body, err := getFeed(t.Context(), "https://8.8.8.8/feed", feedTestOptions(), feedTestNetwork(tr))
+			net := feedTestNetwork(tr)
+			net.retry = &RetryPolicy{MaxAttempts: 1}
+			body, err := getFeed(t.Context(), "https://8.8.8.8/feed", feedTestOptions(), net)
 			var large *ResponseBodyTooLargeError
 			var status *FeedStatusError
 			if errors.As(err, &large) != tc.oversized || errors.As(err, &status) != tc.statusError || (tc.cause != nil && !errors.Is(err, tc.cause)) {

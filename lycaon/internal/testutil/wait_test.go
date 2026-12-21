@@ -1,6 +1,8 @@
 package testutil
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,5 +43,43 @@ func TestReceiveReturnsTheSentValue(t *testing.T) {
 	values <- 7
 	if got := Receive(t, "the value arrives", values); got != 7 {
 		t.Fatalf("Receive = %d, want 7", got)
+	}
+}
+
+type waitContext struct {
+	testing.TB
+	ctx context.Context
+}
+
+func (w waitContext) Context() context.Context { return w.ctx }
+
+func TestWaitForStart(t *testing.T) {
+	started := make(chan struct{})
+	settled := make(chan error, 1)
+	failed := errors.New("admission refused")
+	settled <- failed
+	if err := WaitForStart(t, "admission", started, settled); !errors.Is(err, failed) {
+		t.Fatalf("lost producer failure: %v", err)
+	}
+	settled <- nil
+	if err := WaitForStart(t, "admission", started, settled); !errors.Is(err, ErrNotStarted) {
+		t.Fatalf("unexpected result for skipped work: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := WaitForStart(waitContext{t, ctx}, "admission", started, settled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected cancellation result: %v", err)
+	}
+	release := make(chan struct{})
+	go func() {
+		close(started)
+		<-release
+		settled <- failed
+	}()
+	err := WaitForStart(t, "admission", started, settled)
+	close(release)
+	FailErr(t, "start", err)
+	if got := Receive(t, "completion", settled); !errors.Is(got, failed) {
+		t.Fatalf("lost completion after start: %v", got)
 	}
 }

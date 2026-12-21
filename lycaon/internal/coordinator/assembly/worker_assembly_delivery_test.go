@@ -2,8 +2,6 @@ package assembly
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -12,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,11 +30,7 @@ func (s *deliverySpy) CommitSiblingNotes(_ context.Context, _, _ string, _ int64
 }
 
 func TestWorkerLegInjectRecordsDeliveredSiblingNotes(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..", "..")
+	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	inj := prompts.NewInjectRenderer(pe)
 
@@ -105,11 +100,7 @@ func TestWorkerLegInjectRecordsDeliveredSiblingNotes(t *testing.T) {
 }
 
 func TestWorkerLegInjectSkipsDeliveryWhenNoNotes(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..", "..")
+	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	inj := prompts.NewInjectRenderer(pe)
 
@@ -144,11 +135,7 @@ func TestWorkerLegInjectSkipsDeliveryWhenNoNotes(t *testing.T) {
 }
 
 func TestWorkerGuidanceAppearsOnceOnStartAndResume(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..", "..")
+	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	policy := api.Message{Role: api.MessageRoleSystem, Content: "Project policy sentinel: use the managed task runner.", Origin: api.MessageOriginProject, Authority: api.ContentAuthorityDeveloper, TrustTier: api.ContentTrustTierTrusted}
 	eng := &AssemblyEngine{}

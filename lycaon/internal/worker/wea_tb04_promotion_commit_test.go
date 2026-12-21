@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -798,12 +798,7 @@ var (
 func tb04OARPipeline(t *testing.T) *oar.GuardPipeline {
 	t.Helper()
 	tb04PipelineOnce.Do(func() {
-		_, file, _, ok := runtime.Caller(0)
-		if !ok {
-			tb04PipelineErr = errors.New("runtime.Caller failed")
-			return
-		}
-		root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+		root := testpath.ModuleRoot()
 		profile := filepath.Join(root, "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
 		if err := anchorcatalog.InstallBundled(); err != nil {
 			tb04PipelineErr = err

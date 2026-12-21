@@ -5,6 +5,7 @@ pub(crate) fn client_builder() -> reqwest::ClientBuilder {
 
 #[cfg(target_os = "linux")]
 mod linux_proxy;
+pub(crate) mod retry;
 
 /// Redirects are refused so the decision and any credentials stay bound to target.
 pub(crate) async fn update_client(

@@ -99,10 +99,16 @@ validate_toolchains() {
 source "$(dirname "$0")/artifact-paths.sh"
 
 bootstrap_golangci_lint() {
-  bash "${ROOT}/scripts/lint-go.sh" fast >/dev/null 2>&1 || bash "${ROOT}/scripts/lint-go.sh" fast
+  PYTHONPATH="$ROOT/scripts${PYTHONPATH:+:$PYTHONPATH}" python3 -m workflow_lint --provision
+  bash "${ROOT}/scripts/lint-go.sh" fast
 }
 
 validate_toolchains
+
+echo "==> Preparing decision heads"
+python3 scripts/stage-decide-heads.py --provision \
+  --manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json \
+  --destination "${PW_BIN_DIR}/decide-heads"
 
 bootstrap_golangci_lint
 

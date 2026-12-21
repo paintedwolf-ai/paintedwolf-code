@@ -8,8 +8,8 @@ on:
   issues:
     types: [labeled]
   schedule:
-    # 10:00 and 22:00 UTC. Twice a day is enough for a day-granularity clock.
-    - cron: "0 10,22 * * *"
+    # Twice a day is enough for a day-granularity clock.
+    - cron: "11 8,20 * * *"
   workflow_dispatch:
     inputs:
       debug_only:
