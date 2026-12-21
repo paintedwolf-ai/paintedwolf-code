@@ -2423,6 +2423,7 @@
         "den:harness:canary": [],
         "den:webkit:scroll": [],
         "e2e:den": [],
+        "e2e:den:desktop": [],
         "perf:sidecar": [],
         "perf:soak": [],
         "test:confine:linux": [],
@@ -2487,6 +2488,12 @@
         },
         "den:webkit:scroll": {
           "bins": [
+            "vite"
+          ]
+        },
+        "den:bundle": {
+          "bins": [
+            "tsc",
             "vite"
           ]
         },

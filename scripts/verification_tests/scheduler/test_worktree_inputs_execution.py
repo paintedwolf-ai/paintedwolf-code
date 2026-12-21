@@ -100,16 +100,19 @@ class WorktreeInputResolutionTests(unittest.TestCase):
         needed, _ = required_worktree_inputs(["den:test:rust"], data=live)
         self.assertEqual(needed, ["shell_resources"])
 
-        # Unrelated, repair, self-staging packaging, and bootstrap scopes require no pre-staged inputs.
+        # Unrelated, repair, and bootstrap scopes require no pre-staged inputs.
         for target in ("lint:fast", "docs:links", "comments:check", "build", "decide:test",
-                       "gitengine:fetch", "setup-dev", "den:bundle", "den:webkit:atspi"):
+                       "gitengine:fetch", "setup-dev", "den:webkit:atspi"):
             needed, _ = required_worktree_inputs([target], data=live)
             self.assertEqual(needed, [], target)
+        # den:bundle self-stages gitengine and notices, but requires pre-installed frontend dependencies (tsc, vite).
+        needed, _ = required_worktree_inputs(["den:bundle"], data=live)
+        self.assertEqual(needed, ["node_modules"])
         needed, _ = required_worktree_inputs(["den:bundle"], ["--pacman-container"], data=live)
-        self.assertEqual(needed, [])
-        # e2e:den:desktop self-stages gitengine via stage-engine.sh --minimal, so it only requires node_modules + shell_resources.
+        self.assertEqual(needed, ["node_modules"])
+        # e2e:den:desktop calls stage-engine.sh --minimal (which does not fetch gitengine), so it requires all three.
         needed, _ = required_worktree_inputs(["e2e:den:desktop"], data=live)
-        self.assertEqual(needed, ["node_modules", "shell_resources"])
+        self.assertEqual(needed, ["gitengine", "node_modules", "shell_resources"])
 
         # Leg-scoped target arguments: only matching legs require the input.
         leg_spec = {"targets": {"test:confine:linux": ["browser"]}}
@@ -292,14 +295,25 @@ class WorktreeInputAdmissionTests(BatchFixture):
             self.assertEqual(self._queue_entries(), [])
             self.assertFalse(self.calls.exists())
 
-    def test_unrelated_and_producer_scopes_pass_on_empty_worktree(self):
-        # Producer/bootstrap targets (like den:bundle, which stages gitengine and notices itself)
-        # and unrelated scopes pass admission on a clean checkout, while consumers stay gated.
+    def test_unrelated_and_bundle_producer_consumer_admission(self):
+        # den:bundle produces gitengine/notices itself, but consumes frontend dependencies (tsc, vite) at entry.
         self.catalog["tasks"]["den:bundle"] = ["den:bundle"]
+        self.catalog["worktree_inputs"]["node_modules"]["consumers"]["den:bundle"] = {"bins": ["tsc", "vite"]}
         self.save_catalog()
         self.git("add", "scripts/verification-plan.json")
         self.git("-c", "user.name=Verification fixture", "-c", "user.email=fixture@example.invalid",
-                 "commit", "-qm", "Add producer task den:bundle")
+                 "commit", "-qm", "Add den:bundle frontend consumer declaration")
+        # Without frontend dependencies, den:bundle is refused before queueing.
+        output = self.collect(self.start("den:bundle"), code=2)
+        self.assertIn(NODE_MODULES_REPAIR, output)
+        self.assertNotIn(GITENGINE_REPAIR, output)
+        self.assertNotIn(SHELL_RESOURCES_REPAIR, output)
+        self.assertIn("No verification was queued", output)
+        self.assertEqual(self._queue_entries(), [])
+        self.assertFalse(self.calls.exists())
+
+        # With frontend installed (and gitengine/notices still absent), den:bundle and unrelated scopes pass admission.
+        _stage_usable_node_modules(self.repo, tools=("tsc", "vite"))
         self.queue.resume()
         self.collect(self.start("build"), code=0)
         self.collect(self.start("lint"), code=0)
