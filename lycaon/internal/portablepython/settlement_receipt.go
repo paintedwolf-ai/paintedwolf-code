@@ -168,6 +168,13 @@ func copyReviewRecord(r shell.StagedReviewRecord) *shell.StagedReviewRecord {
 	return &cp
 }
 
+func rootOperationID(execID, rootName string, total int) string {
+	if total > 1 {
+		return execID + ":" + rootName
+	}
+	return execID
+}
+
 type inflightSlot struct {
 	ch   chan struct{}
 	refs int

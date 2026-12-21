@@ -6,11 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	_ "modernc.org/sqlite"
 )
@@ -88,8 +92,8 @@ func TestStagedReviewBindsEveryEffect(t *testing.T) {
 		if sample.SampledRows != shell.ReviewSampleLimit || sample.TotalRows != totalRows || !sample.Truncated {
 			t.Fatalf("sample = %+v, want sampled=%d total=%d truncated=true", sample, shell.ReviewSampleLimit, totalRows)
 		}
-		if prep.Summary.Review.Decision != shell.ReviewDecisionApproved {
-			t.Fatalf("review decision = %q, want approved", prep.Summary.Review.Decision)
+		if prep.Summary.Review.Decision != shell.ReviewDecisionUnnecessary {
+			t.Fatalf("review decision = %q, want unnecessary for non-destructive write", prep.Summary.Review.Decision)
 		}
 		return h, stage, req, prep
 	}
@@ -386,34 +390,229 @@ func TestStagedReviewDestructiveCheckpointReservedBeforeApproval(t *testing.T) {
 	okReq.Invocation.OperationID = "ckpt-ok"
 	prep, err := shell.PreflightStaged(t.Context(), okReq)
 	testutil.FailErr(t, "preflight with sufficient budget", err)
+	defer prep.Release()
 	if !prep.Summary.Destructive || !prep.Summary.Review.CheckpointReserved {
 		t.Fatalf("expected destructive=true checkpoint_reserved=true, got %+v", prep.Summary.Review)
+	}
+	if prep.Summary.Review.Decision != shell.ReviewDecisionGranted {
+		t.Fatalf("destructive decision = %q, want granted", prep.Summary.Review.Decision)
 	}
 	if admitCalls != 1 {
 		t.Fatalf("AdmitWrite calls = %d, want 1", admitCalls)
 	}
+
+	// Verify the reservation is actually held under constrained competing demand
+	// until CommitStaged or Release discharges it.
+	shared := &cappedBudget{limit: (32 << 20) + 6000}
+	heldReq := okReq
+	heldReq.Invocation.Budget = shared
+	heldReq.Invocation.OperationID = "ckpt-held"
+	heldPrep, err := shell.PreflightStaged(t.Context(), heldReq)
+	testutil.FailErr(t, "preflight holding checkpoint", err)
+	if _, compErr := shared.Reserve(t.Context(), "competing", 4096); compErr == nil {
+		heldPrep.Release()
+		t.Fatal("competing reservation succeeded while destructive checkpoint reservation should be held")
+	}
+	heldPrep.Release()
+	compRel, compErr := shared.Reserve(t.Context(), "competing", 4096)
+	testutil.FailErr(t, "competing reservation after discharge", compErr)
+	compRel()
 }
 
-// TestStagedReviewExcludesRequestTables verifies that request tables stay
-// outside the staged changeset and review digest, and that triggers cannot
-// write into request tables.
-func TestStagedReviewExcludesRequestTables(t *testing.T) {
-	for _, name := range []string{"rename_requests", "RETARGET_REQUESTS", "apply_requests"} {
-		if !shell.IsExcludedRequestTable(name) {
-			t.Fatalf("IsExcludedRequestTable(%q) = false, want true", name)
-		}
-	}
-	if shell.IsExcludedRequestTable("user_items") {
-		t.Fatal("IsExcludedRequestTable(user_items) = true, want false")
-	}
-
-	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)"
+// TestStagedReviewRowIDIdentity verifies that observable rowid identity is
+// bound into the digest for rowid tables even when column values stay equal.
+func TestStagedReviewRowIDIdentity(t *testing.T) {
+	seed := "CREATE TABLE notes(body TEXT)"
 	h := newPublishHarness(t, seed)
 	stage, err := h.stager.Stage(t.Context(), h.operand)
 	testutil.FailErr(t, "stage", err)
 	defer func() { _ = stage.Close() }()
+	execStagedSQL(t, h, stage, "INSERT INTO notes(rowid, body) VALUES(1, 'same')")
+
+	req := shell.PublishStagedRequest{
+		Invocation: shell.Invocation{
+			Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "rowid-bind",
+			AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		},
+		Stage: stage,
+	}
+	prep, err := shell.PreflightStaged(t.Context(), req)
+	testutil.FailErr(t, "preflight", err)
+	defer prep.Release()
+
+	// Change only the observable rowid while preserving identical column data.
+	execStagedSQL(t, h, stage, "UPDATE notes SET rowid=42 WHERE rowid=1")
+	if _, _, err := shell.CommitStaged(t.Context(), req, prep); err == nil || shell.Kind(err) != shell.ReviewDenied {
+		t.Fatalf("CommitStaged after rowid change = %v (kind=%q), want ReviewDenied", err, shell.Kind(err))
+	}
+}
+
+// TestStagedReviewRealWriteGateFlow exercises the real workspace.Frame
+// WriteGate challenge/pending/grant/deny lifecycle and verifies screened
+// review details (sample, resulting rows, file effects) are carried onto the
+// pending WriteChallenge without leaking raw secrets.
+func TestStagedReviewRealWriteGateFlow(t *testing.T) {
+	seed := "CREATE TABLE docs(id INTEGER PRIMARY KEY, body TEXT); INSERT INTO docs VALUES(1, 'keep'), (2, 'drop')"
+	private, dir := t.TempDir(), t.TempDir()
+	reg := &publishRegistry{inv: workspace.Inventory{
+		Scope: workspace.Scope{Project: "proj", Session: "sess-gate", Actor: "coordinator"},
+		Roots: []workspace.Root{{ID: "root-A", Label: "src", Authority: "v1", Visible: true}},
+	}}
+	d := workspace.NewDirectory(private, nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
+	frame, err := d.Capture(t.Context(), reg, reg.inv.Scope)
+	testutil.FailErr(t, "capture", err)
+	b, err := frame.StoredBroker(dir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		s := &noopSource{}
+		return s, s, nil
+	})
+	testutil.FailErr(t, "broker", err)
+	e := frame.Entries()[0]
+	h := &publishHarness{
+		private: private, dir: dir, broker: b, stager: b.(shell.Stager),
+		budget: &noopSource{}, operand: filepath.Join(dir, e.Name), committed: filepath.Join(private, e.Key+".sqlite"),
+	}
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args: []string{h.operand, seed}, Broker: h.broker, Budget: h.budget, OperationID: "seed-gate",
+		AdmitWrite: func(context.Context, shell.Write) error { return nil },
+	})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("seed: res=%+v err=%v", res, err)
+	}
+
+	secret := "sk-proj-GateSecretToken1234567890"
+	stage, err := h.stager.Stage(t.Context(), h.operand)
+	testutil.FailErr(t, "stage", err)
+	defer func() { _ = stage.Close() }()
+	execStagedSQL(t, h, stage,
+		"DELETE FROM docs WHERE id=2",
+		fmt.Sprintf("INSERT INTO docs VALUES(3, '%s')", secret),
+	)
+
+	screener := func(text string) (string, int) {
+		if strings.Contains(text, secret) {
+			return strings.ReplaceAll(text, secret, "[REDACTED]"), 1
+		}
+		return text, 0
+	}
+
+	// Missing AdmitWrite on a destructive write reports ReviewDecisionRequired.
+	noGateReq := shell.PublishStagedRequest{
+		Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "no-gate"},
+		Stage:      stage,
+		Screen:     screener,
+	}
+	noGatePrep, err := shell.PreflightStaged(t.Context(), noGateReq)
+	if err == nil || noGatePrep.Summary.Review.Decision != shell.ReviewDecisionRequired {
+		t.Fatalf("missing gate on destructive write: err=%v decision=%q, want required", err, noGatePrep.Summary.Review.Decision)
+	}
+
+	// First attempt through real WriteGate posts a pending challenge carrying the screened review.
+	gate1 := frame.WriteGate(e, []string{"python", "op-gate", e.Name})
+	gateReq := shell.PublishStagedRequest{
+		Invocation: shell.Invocation{
+			Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "op-gate",
+			AdmitWrite: func(ctx context.Context, w shell.Write) error { return gate1.Admit(ctx, w) },
+		},
+		Stage:  stage,
+		Screen: screener,
+		FileEffects: []shell.StagedFileEffect{
+			{Op: "write", RootID: "visible", Path: "out.txt", Content: []byte("k=" + secret)},
+		},
+	}
+	pendPrep, err := shell.PreflightStaged(t.Context(), gateReq)
+	if err == nil || pendPrep.Summary.Review.Decision != shell.ReviewDecisionPending {
+		t.Fatalf("first gate preflight: err=%v decision=%q, want pending", err, pendPrep.Summary.Review.Decision)
+	}
+
+	pending, err := frame.PendingWrites(t.Context(), e, pendPrep.Summary.BaseGeneration, h.budget)
+	testutil.FailErr(t, "pending writes", err)
+	if len(pending) != 1 || pending[0].Review == nil {
+		t.Fatalf("pending challenges = %+v, want 1 with screened Review", pending)
+	}
+	ch := pending[0]
+	if ch.Impacts[0].Rows != 2 || ch.Impacts[0].ResultingRows != 2 || len(ch.Review.FileEffects) != 1 || len(ch.Review.Sample) != 1 {
+		t.Fatalf("challenge missing screened review details: impacts=%+v review=%+v", ch.Impacts, ch.Review)
+	}
+	raw, err := json.Marshal(ch.Review)
+	testutil.FailErr(t, "marshal challenge review", err)
+	if strings.Contains(string(raw), secret) {
+		t.Fatalf("challenge review leaked raw secret: %s", string(raw))
+	}
+
+	// Grant the exact challenge and retry preflight + commit.
+	_, err = frame.DecideWrite(t.Context(), e, ch.Generation, ch.ID, ch.Digest, true, h.budget)
+	testutil.FailErr(t, "decide write allow", err)
+	gate2 := frame.WriteGate(e, []string{"python", "op-gate", e.Name})
+	gateReq.Invocation.AdmitWrite = func(ctx context.Context, w shell.Write) error { return gate2.Admit(ctx, w) }
+	grantedPrep, err := shell.PreflightStaged(t.Context(), gateReq)
+	testutil.FailErr(t, "preflight after grant", err)
+	if grantedPrep.Summary.Review.Decision != shell.ReviewDecisionGranted {
+		t.Fatalf("decision after grant = %q, want granted", grantedPrep.Summary.Review.Decision)
+	}
+	_, _, err = shell.CommitStaged(t.Context(), gateReq, grantedPrep)
+	testutil.FailErr(t, "commit after grant", err)
+	if got := countRows(t, h.committed, "docs"); got != 2 {
+		t.Fatalf("committed docs rows = %d, want 2", got)
+	}
+}
+
+// TestStagedReviewExcludesRequestTables behaviorally verifies that request
+// table rows stay outside the staged changeset and review digest (request-only
+// stages stay empty; mixed stages have identical digests with or without
+// request rows), and that triggers cannot write into request tables.
+func TestStagedReviewExcludesRequestTables(t *testing.T) {
+	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)"
+
+	// Request-only staged DB: inserting a row into rename_requests must not enter review.
+	hReqOnly := newPublishHarness(t, seed)
+	stReqOnly, err := hReqOnly.stager.Stage(t.Context(), hReqOnly.operand)
+	testutil.FailErr(t, "stage req-only", err)
+	defer func() { _ = stReqOnly.Close() }()
+	injectRequestRow(t, stReqOnly.Path())
+	prepReqOnly, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+		Invocation: shell.Invocation{Args: []string{hReqOnly.operand}, Broker: hReqOnly.broker, Budget: hReqOnly.budget, OperationID: "req-only"},
+		Stage:      stReqOnly,
+	})
+	testutil.FailErr(t, "preflight req-only", err)
+	if !prepReqOnly.Empty {
+		t.Fatalf("request-only staged DB entered review: objects=%v", prepReqOnly.Summary.AllObjects())
+	}
+
+	// Mixed staged DB vs plain DB edit: digest and objects must be identical.
+	proposeMixed := func(withReq bool) *shell.PreparedStagedPublish {
+		h := newPublishHarness(t, seed)
+		st, err := h.stager.Stage(t.Context(), h.operand)
+		testutil.FailErr(t, "stage", err)
+		defer func() { _ = st.Close() }()
+		execStagedSQL(t, h, st, "INSERT INTO items VALUES(1, 'plain')")
+		if withReq {
+			injectRequestRow(t, st.Path())
+		}
+		prep, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+			Invocation: shell.Invocation{
+				Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "mixed-req",
+				AdmitWrite: func(context.Context, shell.Write) error { return nil },
+			},
+			Stage: st,
+		})
+		testutil.FailErr(t, "preflight mixed", err)
+		return prep
+	}
+	plain := proposeMixed(false)
+	mixed := proposeMixed(true)
+	if plain.Summary.Digest != mixed.Summary.Digest {
+		t.Fatalf("request row altered changeset digest: plain=%q mixed=%q", plain.Summary.Digest, mixed.Summary.Digest)
+	}
+	if len(mixed.Summary.AllObjects()) != 1 || mixed.Summary.AllObjects()[0] != "items" {
+		t.Fatalf("mixed objects = %v, want [items]", mixed.Summary.AllObjects())
+	}
 
 	// A trigger on an agent table that writes rename_requests must be refused.
+	h := newPublishHarness(t, seed)
+	stage, err := h.stager.Stage(t.Context(), h.operand)
+	testutil.FailErr(t, "stage", err)
+	defer func() { _ = stage.Close() }()
 	sb := stageOnlyBroker{Broker: h.broker, operand: h.operand, stage: stage}
 	r, err := shell.OpenStaged(t.Context(), shell.Invocation{
 		Args: []string{h.operand}, Broker: sb, Budget: h.budget,
@@ -428,6 +627,15 @@ func TestStagedReviewExcludesRequestTables(t *testing.T) {
 	if err == nil {
 		t.Fatal("trigger writing rename_requests was unexpectedly allowed")
 	}
+}
+
+func injectRequestRow(t *testing.T, dbPath string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", dbPath)
+	testutil.FailErr(t, "open staged db", err)
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec("CREATE TABLE IF NOT EXISTS apply_requests(id TEXT PRIMARY KEY, plan_id TEXT); INSERT INTO apply_requests VALUES('req-1', 'plan-1')")
+	testutil.FailErr(t, "inject apply_requests row", err)
 }
 
 func countRows(t *testing.T, dbPath, table string) int {

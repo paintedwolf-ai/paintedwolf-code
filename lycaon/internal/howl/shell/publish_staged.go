@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -59,23 +60,88 @@ func (s StagedChangeSummary) AllObjects() []string {
 // PublishStagedRequest configures publication of one staged root through the
 // existing import path.
 type PublishStagedRequest struct {
-	Invocation      Invocation
-	Stage           Staging
-	OverlayOutbox   *OverlayOutboxEntry
-	FileEffects     []StagedFileEffect
-	InvocationBases map[string]int64
-	Screen          func(string) (string, int)
-	ScreenKey       []byte
-	Preflight       func(ctx context.Context, summary StagedChangeSummary) error
-	BeforeStep      func(ctx context.Context, step string) error
+	Invocation            Invocation
+	Stage                 Staging
+	OverlayOutbox         *OverlayOutboxEntry
+	FileEffects           []StagedFileEffect
+	InvocationBases       map[string]int64
+	InvocationRootDigests map[string]string
+	Screen                func(string) (string, int)
+	ScreenKey             []byte
+	Preflight             func(ctx context.Context, summary StagedChangeSummary) error
+	BeforeStep            func(ctx context.Context, step string) error
 }
 
 // PreparedStagedPublish is the verified, approved plan produced by
 // PreflightStaged before any destination database is mutated.
 type PreparedStagedPublish struct {
-	Summary StagedChangeSummary
-	Write   Write
-	Empty   bool
+	Summary           StagedChangeSummary
+	Write             Write
+	Empty             bool
+	checkpointOnce    sync.Once
+	checkpointRelease func()
+}
+
+// Release discharges any retained destructive checkpoint reservation held by p.
+// It is idempotent and safe to call on a nil receiver.
+func (p *PreparedStagedPublish) Release() {
+	if p == nil {
+		return
+	}
+	p.checkpointOnce.Do(func() {
+		if p.checkpointRelease != nil {
+			p.checkpointRelease()
+			p.checkpointRelease = nil
+		}
+	})
+}
+
+// InspectStagedSummary computes the verified root identity, base generation,
+// and normalized root digest for one staged root without mutating or approving
+// it, so multi-root settlement can bind the complete invocation before review.
+func InspectStagedSummary(ctx context.Context, req PublishStagedRequest) (StagedChangeSummary, bool, error) {
+	if req.Stage == nil {
+		return StagedChangeSummary{}, false, fail(Admission, "missing staged namespace")
+	}
+	changes, err := req.Stage.Changes()
+	if err != nil {
+		return StagedChangeSummary{}, false, err
+	}
+	if changes.Empty() {
+		return StagedChangeSummary{}, true, nil
+	}
+	var summary StagedChangeSummary
+	var empty bool
+	_, err = runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
+		if err := s.checkDelivery(ctx); err != nil {
+			return err
+		}
+		stagedDB, stagedConn, err := openStagedReadOnly(ctx, req.Stage.Path())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = errors.Join(stagedConn.Close(), stagedDB.Close()) }()
+		pub := &stagedPublisher{s: s, changes: changes}
+		if err := pub.verifyBase(ctx, nil); err != nil {
+			return err
+		}
+		in, err := inspectStaged(ctx, s.store.c, stagedConn, s.store.policy, changes)
+		if err != nil {
+			return err
+		}
+		summary, err = buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
+		if err != nil {
+			return err
+		}
+		if err := buildStagedReviewAndDigest(ctx, in, &summary, req, s.store.in.Budget); err != nil {
+			return err
+		}
+		if len(summary.Created) == 0 && len(summary.Changed) == 0 && len(summary.Dropped) == 0 && !changes.SequenceChanged {
+			empty = true
+		}
+		return nil
+	})
+	return summary, empty, err
 }
 
 // PreflightStaged computes, preflights, and obtains required write approvals
@@ -123,7 +189,7 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		if err != nil {
 			return err
 		}
-		if err := buildStagedReviewAndDigest(ctx, in, &summary, req); err != nil {
+		if err := buildStagedReviewAndDigest(ctx, in, &summary, req, s.store.in.Budget); err != nil {
 			return err
 		}
 		prepared.Summary = summary
@@ -145,10 +211,12 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		}
 
 		if summary.Destructive {
-			if err := reserveDestructiveCheckpoint(ctx, s, &summary); err != nil {
+			release, err := reserveDestructiveCheckpoint(ctx, s, &summary)
+			if err != nil {
 				prepared.Summary = summary
 				return err
 			}
+			prepared.checkpointRelease = release
 			prepared.Summary = summary
 		}
 
@@ -156,21 +224,37 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 			return err
 		}
 		w := buildStagedWrite(summary)
+		if s.store.in.AdmitWrite == nil {
+			if summary.Destructive {
+				summary.Review.Decision = ReviewDecisionRequired
+				prepared.Summary = summary
+				return fail(Admission, "missing analytical write admission")
+			}
+			summary.Review.Decision = ReviewDecisionUnnecessary
+			prepared.Summary = summary
+			prepared.Write = w
+			return nil
+		}
 		if err := s.approve(ctx, w); err != nil {
-			summary.Review.Decision = ReviewDecisionDenied
+			if errors.Is(err, ErrReviewPending) {
+				summary.Review.Decision = ReviewDecisionPending
+			} else {
+				summary.Review.Decision = ReviewDecisionDenied
+			}
 			prepared.Summary = summary
 			return err
 		}
-		if summary.Destructive || s.store.in.AdmitWrite != nil {
-			summary.Review.Decision = ReviewDecisionApproved
+		if summary.Destructive {
+			summary.Review.Decision = ReviewDecisionGranted
 		} else {
-			summary.Review.Decision = ReviewDecisionNotRequired
+			summary.Review.Decision = ReviewDecisionUnnecessary
 		}
 		prepared.Summary = summary
 		prepared.Write = w
 		return nil
 	})
 	if err != nil {
+		prepared.Release()
 		return &prepared, err
 	}
 	return &prepared, nil
@@ -183,6 +267,7 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 	if prepared == nil {
 		return Result{Status: 1}, StagedChangeSummary{}, fail(Admission, "missing prepared staged publish")
 	}
+	defer prepared.Release()
 	if prepared.Empty {
 		return Result{}, prepared.Summary, nil
 	}
@@ -227,7 +312,7 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		if err != nil {
 			return err
 		}
-		if err := buildStagedReviewAndDigest(ctx, in, &rebuilt, req); err != nil {
+		if err := buildStagedReviewAndDigest(ctx, in, &rebuilt, req, s.store.in.Budget); err != nil {
 			return err
 		}
 		if rebuilt.Digest != summary.Digest {
@@ -421,16 +506,26 @@ func buildStagedWrite(summary StagedChangeSummary) Write {
 	for _, name := range summary.Dropped {
 		effects[name] = "drop"
 	}
+	peers := map[string]int64{}
+	for id, gen := range summary.Review.InvocationBases {
+		if id != summary.RootID {
+			peers[id] = gen
+		}
+	}
+	revCopy := summary.Review
 	return Write{
-		RootID:      summary.RootID,
-		Generation:  summary.BaseGeneration,
-		Objects:     summary.AllObjects(),
-		Effects:     effects,
-		PriorRows:   maps.Clone(summary.PriorRows),
-		Destructive: summary.Destructive,
-		Digest:      summary.Digest,
-		SQL:         "PUBLISH_STAGED " + summary.Digest,
-		Sources:     []Source{{Root: summary.RootID, Relation: "workspace"}},
+		RootID:        summary.RootID,
+		Generation:    summary.BaseGeneration,
+		Objects:       summary.AllObjects(),
+		Effects:       effects,
+		PriorRows:     maps.Clone(summary.PriorRows),
+		ResultingRows: maps.Clone(summary.ResultingRows),
+		Peers:         peers,
+		Destructive:   summary.Destructive,
+		Digest:        summary.Digest,
+		SQL:           "PUBLISH_STAGED " + summary.Digest,
+		Sources:       []Source{{Root: summary.RootID, Relation: "workspace"}},
+		Review:        &revCopy,
 	}
 }
 

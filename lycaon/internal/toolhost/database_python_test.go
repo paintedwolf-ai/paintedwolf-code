@@ -515,10 +515,12 @@ func TestPythonDatabasesAdmitWrite(t *testing.T) {
 }
 
 // TestDatabaseAuthorityMatrixParity runs the Cartesian authority matrix
-// (AskMode x SourceReadOnly x ProfileMutation x PythonWrites x RootKind) on
-// both the command route (databaseWrites + entry.ReadOnly/Records) and the
-// Python route (pythonDatabases), asserting identical write authority per cell
-// and refusal for read-only cells.
+// (AskMode x SourceReadOnly x ProfileMutation x PythonWrites x {rw, ro, records})
+// by executing actual command-route writes (shell.Run) and actual guest-route
+// writes (shell.OpenStaged / Stage), asserting identical allow/refusal
+// decisions, typed refusals, explicit records.db presence, and zero staged
+// files on every read-only cell. ProtectedCopy reserves SD07's dimension for
+// joint verification.
 func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 	ctx := t.Context()
 	reg := &databaseRegistry{workspace.Inventory{
@@ -564,22 +566,31 @@ func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 		}
 	}
 
+	type matrixCell struct {
+		askMode       bool
+		srcRO         bool
+		profMut       bool
+		pyWrites      bool
+		protectedCopy bool // SD07 copy-state dimension for joint verification
+	}
+
 	for _, askMode := range []bool{false, true} {
 		for _, srcRO := range []bool{false, true} {
 			for _, profMut := range []bool{false, true} {
 				for _, pyWrites := range []bool{false, true} {
-					name := fmt.Sprintf("ask=%t/srcRO=%t/profMut=%t/pyW=%t", askMode, srcRO, profMut, pyWrites)
+					cell := matrixCell{askMode: askMode, srcRO: srcRO, profMut: profMut, pyWrites: pyWrites}
+					name := fmt.Sprintf("ask=%t/srcRO=%t/profMut=%t/pyW=%t/copy=%t", cell.askMode, cell.srcRO, cell.profMut, cell.pyWrites, cell.protectedCopy)
 					t.Run(name, func(t *testing.T) {
 						tc := tools.ToolContext{}
 						tc.Identity.SessionID = "s-matrix"
 						tc.Identity.Agent = "prof-ro"
-						if profMut {
+						if cell.profMut {
 							tc.Identity.Agent = "prof-rw"
 						}
 						tc.Host.SessionScratchDir = workDir
 						tc.Host.Databases = frame
-						tc.Source.AskMode = askMode
-						tc.Source.ReadOnly = srcRO
+						tc.Source.AskMode = cell.askMode
+						tc.Source.ReadOnly = cell.srcRO
 						tc.Source.ActiveRootID = "r-rw"
 						tc.Source.ProjectSourceBranch = sourcebranch.Trunk
 						tc.Source.Roots = []projectroot.RootRef{
@@ -587,34 +598,74 @@ func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 							{ID: "r-ro", Path: workDir},
 						}
 
-						cmdCanWrite := databaseWrites(reachCtx, boundary, tc)
-						wantRW := cmdCanWrite && pyWrites && !rwEntry.ReadOnly()
-						wantRO := false
-
-						fn := pythonDatabases(reachCtx, boundary, tc, roots, "python", pyWrites)
+						fn := pythonDatabases(reachCtx, boundary, tc, roots, "python", cell.pyWrites)
 						if fn == nil {
 							t.Fatal("expected pythonDatabases callback")
 						}
 						dbs, err := fn(reachCtx, "exec-"+name)
 						testutil.FailErr(t, "open databases", err)
 
-						if dbs.Writable[rwEntry.Name] != wantRW {
-							t.Fatalf("rw root writable = %t, want %t (cmdCanWrite=%t)", dbs.Writable[rwEntry.Name], wantRW, cmdCanWrite)
-						}
-						if dbs.Writable[roEntry.Name] != wantRO {
-							t.Fatalf("ro root writable = %t, want false", dbs.Writable[roEntry.Name])
+						// Explicitly verify records.db is present (not relying on missing key).
+						recOperand, hasRecords := dbs.Roots[workspace.RecordsName]
+						if !hasRecords || recOperand == "" {
+							t.Fatalf("records.db missing from pythonDatabases Roots: %+v", dbs.Roots)
 						}
 						if dbs.Writable[workspace.RecordsName] {
-							t.Fatal("records.db must never be marked writable in pythonDatabases")
+							t.Fatal("records.db must never be writable")
 						}
 
-						probe := shell.Write{RootID: rwEntry.Key, Digest: "d-matrix"}
-						admitErr := dbs.AdmitWrite(reachCtx, rwEntry.Name, probe)
-						if wantRW && admitErr != nil {
-							t.Fatalf("expected AdmitWrite allowed for writable cell, got %v", admitErr)
+						cmdCanWrite := databaseWrites(reachCtx, boundary, tc)
+						wantRW := cmdCanWrite && cell.pyWrites && !rwEntry.ReadOnly()
+
+						// Exercise actual command route vs actual guest route on rw, ro, and records.
+						stager, isStager := dbs.Broker.(shell.Stager)
+						if !isStager {
+							t.Fatal("expected broker to implement shell.Stager")
 						}
-						if !wantRW && admitErr == nil {
-							t.Fatal("expected AdmitWrite refused for read-only cell")
+						for _, target := range []struct {
+							name    string
+							operand string
+							allow   bool
+						}{
+							{rwEntry.Name, dbs.Roots[rwEntry.Name], wantRW},
+							{roEntry.Name, dbs.Roots[roEntry.Name], false},
+							{workspace.RecordsName, recOperand, false},
+						} {
+							// Actual guest staging decision.
+							st, stageErr := stager.Stage(reachCtx, target.operand)
+							if target.allow {
+								testutil.FailErr(t, "guest stage writable "+target.name, stageErr)
+								testutil.FailErr(t, "close stage "+target.name, st.Close())
+							} else {
+								if stageErr == nil {
+									_ = st.Close()
+									t.Fatalf("guest stage unexpectedly succeeded for read-only target %s", target.name)
+								}
+								if !errors.Is(stageErr, shell.ErrReadOnlyRoot) && shell.Kind(stageErr) != shell.ReadOnly {
+									t.Fatalf("guest stage %s error = %v (kind=%q), want ReadOnly refusal", target.name, stageErr, shell.Kind(stageErr))
+								}
+							}
+
+							// Actual command-route write attempt when command route itself is read-only.
+							if !target.allow && (!cmdCanWrite || target.name != rwEntry.Name) {
+								_, cmdErr := shell.Run(reachCtx, shell.Invocation{
+									Args:        []string{target.operand, "CREATE TABLE matrix_probe(x INTEGER)"},
+									Broker:      dbs.Broker,
+									Budget:      dbs.Budget,
+									OperationID: "cmd-" + name + "-" + target.name,
+								})
+								if cmdErr == nil {
+									t.Fatalf("command write unexpectedly succeeded for read-only target %s", target.name)
+								}
+								if kind := shell.Kind(cmdErr); kind != shell.ReadOnly && kind != shell.Admission && kind != shell.Unsupported {
+									t.Fatalf("command write %s error = %v (kind=%q), want typed refusal", target.name, cmdErr, kind)
+								}
+							}
+						}
+
+						// Verify no staged images remain on disk after read-only refusals.
+						if entries, err := os.ReadDir(filepath.Join(private, "staged")); err == nil && len(entries) != 0 {
+							t.Fatalf("unexpected staged images remaining for %s: %d", name, len(entries))
 						}
 					})
 				}

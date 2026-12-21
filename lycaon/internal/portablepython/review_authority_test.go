@@ -56,8 +56,13 @@ conn.close()
 			t.Fatalf("missing typed review receipt: %+v", resp.Databases)
 		}
 		rev := resp.Databases.RootOutcomes[0].Review
-		if rev.Decision != shell.ReviewDecisionApproved || rev.Digest == "" || rev.PriorRows["items"] != 1 || rev.ResultingRows["items"] != 2 {
+		if rev.Decision != shell.ReviewDecisionUnnecessary || rev.Digest == "" || rev.PriorRows["items"] != 1 || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
+		}
+		replayed, ok, err := receipts.Load("pw03-ctx-commit")
+		testutil.FailErr(t, "load replay receipt", err)
+		if !ok || len(replayed.RootOutcomes) != 1 || replayed.RootOutcomes[0].Review == nil || replayed.RootOutcomes[0].Review.Decision != shell.ReviewDecisionUnnecessary {
+			t.Fatalf("replay did not preserve unnecessary decision: %+v", replayed)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 2 {
 			t.Fatalf("committed rows = %d, want 2", got)
@@ -146,7 +151,7 @@ conn.close()
 			t.Fatalf("unexpected settlement: exit=%d stderr=%q db=%+v", resp.ExitCode, resp.Stderr, resp.Databases)
 		}
 		rev := resp.Databases.RootOutcomes[0].Review
-		if rev == nil || rev.Decision != shell.ReviewDecisionApproved || rev.ResultingRows["items"] != 2 {
+		if rev == nil || rev.Decision != shell.ReviewDecisionUnnecessary || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 2 {
@@ -197,6 +202,11 @@ conn.close()
 		rev := resp.Databases.RootOutcomes[0].Review
 		if rev == nil || !rev.Destructive || !rev.CheckpointReserved || rev.Decision != shell.ReviewDecisionDenied {
 			t.Fatalf("unexpected denied review receipt: %+v", rev)
+		}
+		replayed, ok, err := receipts.Load("pw03-destructive-deny")
+		testutil.FailErr(t, "load denied replay receipt", err)
+		if !ok || len(replayed.RootOutcomes) != 1 || replayed.RootOutcomes[0].Review == nil || replayed.RootOutcomes[0].Review.Decision != shell.ReviewDecisionDenied {
+			t.Fatalf("replay did not preserve denied decision: %+v", replayed)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 1 {
 			t.Fatalf("committed rows = %d after denied destructive write, want 1", got)
