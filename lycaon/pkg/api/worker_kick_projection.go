@@ -20,57 +20,40 @@ const (
 	LiveHostSignalTailIDPrefix = "tail:host_signal:"
 )
 
-// dedupNoticeCoveredCompletionRecords suppresses an append-only terminal worker
-// completion record from provider history ONLY when a typed worker-finished kick
-// notice for the same worker appears in the same inter-turn host segment (with
-// no intervening assistant turn). Scoping to the inter-turn segment guarantees
-// a later delayed notice can never retroactively mutate previously sent history,
-// and restricting to terminal summaries preserves distinct nonterminal outcomes
-// (held, needs_decision) for the same job.
-func dedupNoticeCoveredCompletionRecords(messages []Message) []Message {
+// dedupKickDataCoveredByCompletionRecords drops a projected worker-finished
+// kick's duplicate data row from history when an earlier terminal completion
+// record for the same worker already delivers that result. Earlier completion
+// records stay immutable across turns and retries, distinct nonterminal
+// outcomes remain intact, and live kick instructions still project to the tail.
+func dedupKickDataCoveredByCompletionRecords(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
 	}
+	var terminalJobs map[string]struct{}
 	var out []Message
-	segStart := 0
-	for segStart < len(messages) {
-		segEnd := segStart
-		for segEnd < len(messages) && messages[segEnd].Role != MessageRoleAssistant {
-			segEnd++
-		}
-		var covered map[string]struct{}
-		for i := segStart; i < segEnd; i++ {
-			if jobID := workerNoticeKickJobID(messages[i]); jobID != "" {
-				if covered == nil {
-					covered = make(map[string]struct{})
-				}
-				covered[jobID] = struct{}{}
+	for i, msg := range messages {
+		if jobID := terminalCompletionRecordJobID(msg); jobID != "" {
+			if terminalJobs == nil {
+				terminalJobs = make(map[string]struct{})
 			}
-		}
-		if len(covered) > 0 {
-			for i := segStart; i < segEnd; i++ {
-				msg := messages[i]
-				if isSuppressedTerminalCompletionRecord(msg, covered) {
-					if out == nil {
-						out = make([]Message, 0, len(messages)-1)
-						out = append(out, messages[:i]...)
-					}
-					continue
-				}
-				if out != nil {
-					out = append(out, msg)
-				}
-			}
-		} else if out != nil {
-			out = append(out, messages[segStart:segEnd]...)
-		}
-		if segEnd < len(messages) {
+			terminalJobs[jobID] = struct{}{}
 			if out != nil {
-				out = append(out, messages[segEnd])
+				out = append(out, msg)
 			}
-			segEnd++
+			continue
 		}
-		segStart = segEnd
+		if jobID := workerNoticeKickJobID(msg); jobID != "" {
+			if _, covered := terminalJobs[jobID]; covered {
+				if out == nil {
+					out = make([]Message, 0, len(messages)-1)
+					out = append(out, messages[:i]...)
+				}
+				continue
+			}
+		}
+		if out != nil {
+			out = append(out, msg)
+		}
 	}
 	if out == nil {
 		return messages
@@ -78,22 +61,18 @@ func dedupNoticeCoveredCompletionRecords(messages []Message) []Message {
 	return out
 }
 
-func isSuppressedTerminalCompletionRecord(msg Message, covered map[string]struct{}) bool {
+func terminalCompletionRecordJobID(msg Message) string {
 	if !IsWorkerCompletionRecordMessage(msg) || msg.WorkerSummary == nil {
-		return false
+		return ""
 	}
-	// Nonterminal outcomes (held, needs_decision) are distinct events and must
-	// never be suppressed by a terminal worker-finished kick notice.
 	switch msg.WorkerSummary.Status {
 	case WorkerSummaryStatusHeld, WorkerSummaryStatusNeedsDecision:
-		return false
+		return ""
 	}
-	jobID := strings.TrimSpace(msg.WorkerID)
-	if jobID == "" {
-		jobID = strings.TrimSpace(msg.WorkerSummary.WorkerID)
+	if id := strings.TrimSpace(msg.WorkerID); id != "" {
+		return id
 	}
-	_, dup := covered[jobID]
-	return dup
+	return strings.TrimSpace(msg.WorkerSummary.WorkerID)
 }
 
 func workerNoticeKickJobID(msg Message) string {
@@ -224,6 +203,7 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 				Kind:         MessageKindHostKick,
 				HostSignalID: msg.HostSignalID,
 				Visibility:   MessageVisibilityInternal,
+				WorkerID:     workerNoticeKickJobID(msg),
 				Content:      strings.Join(bodies, "\n\n"),
 				ContentParts: instParts,
 			})

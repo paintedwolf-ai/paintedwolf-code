@@ -575,35 +575,29 @@ func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testin
 	}
 	hist := FilterProviderPromptHistory(durable)
 	if len(hist) != 5 {
-		t.Fatalf("len(hist) = %d, want 5 (job-1 completionRecord suppressed by kick-worker-1; job-2 batchCompletionRecord retained): %+v", len(hist), hist)
+		t.Fatalf("len(hist) = %d, want 5 (comp-1 and comp-2 kept; duplicate kick-worker-1 data suppressed): %+v", len(hist), hist)
 	}
 	if hist[2].ID != "tool-dispatch" || hist[2].Content != dispatchTool.Content {
 		t.Fatalf("dispatch tool row mutated: %+v", hist[2])
 	}
-	workerDataCount := 0
-	sawBatchCompletion := false
+	var sawJob1Comp, sawJob2Comp bool
 	for _, msg := range hist {
+		if msg.ID == workerKick.ID {
+			t.Fatalf("duplicate worker_result_data kick leaked into history alongside completion record: %+v", msg)
+		}
 		if msg.ID == completionRecord.ID {
-			t.Fatalf("kick-covered completion record leaked into model history: %+v", msg)
+			sawJob1Comp = true
 		}
 		if msg.ID == batchCompletionRecord.ID {
-			sawBatchCompletion = true
-		}
-		for _, p := range msg.ContentParts {
-			if p.Source == ContentSourceWorkerResultData {
-				workerDataCount++
-			}
+			sawJob2Comp = true
 		}
 	}
-	if !sawBatchCompletion {
-		t.Fatalf("batch-resumed completion record (job-2) dropped from model history: %+v", hist)
-	}
-	if workerDataCount != 1 || hist[4].ID != "kick-worker-1" {
-		t.Fatalf("expected exactly 1 model-visible worker_result_data kick delivery on kick-worker-1, got count=%d hist[4]=%+v", workerDataCount, hist[4])
+	if !sawJob1Comp || !sawJob2Comp {
+		t.Fatalf("expected single completion data delivery for both job-1 and job-2: %+v", hist)
 	}
 	tail := LiveHostSignalTailMessages(durable)
-	if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-worker-1" || tail[0].Content != "Account for r-1." {
-		t.Fatalf("live tail = %+v, want single live instruction for kick-worker-1", tail)
+	if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-worker-1" || tail[0].WorkerID != "job-1" || tail[0].Content != "Account for r-1." {
+		t.Fatalf("live tail = %+v, want single live instruction for kick-worker-1 with WorkerID=job-1", tail)
 	}
 }
 
@@ -646,7 +640,7 @@ func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *te
 		}
 	}
 
-	t.Run("hold then resume then terminal preserves hold and deduplicates terminal", func(t *testing.T) {
+	t.Run("hold then resume then terminal preserves distinct outcomes and delivers terminal data once", func(t *testing.T) {
 		holdRec := makeCompletion("comp-hold-1", "job-1", WorkerSummaryStatusHeld, "held rev 1")
 		decisionRec := makeCompletion("comp-dec-1", "job-1", WorkerSummaryStatusNeedsDecision, "decision attempt 1")
 		termRec := makeCompletion("comp-term-1", "job-1", WorkerSummaryStatusComplete, "complete")
@@ -665,9 +659,7 @@ func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *te
 		for _, m := range hist {
 			gotIDs = append(gotIDs, m.ID)
 		}
-		// holdRec (earlier segment) AND decisionRec (nonterminal, even in same segment) MUST survive;
-		// only termRec (terminal in same segment as termKick) is deduplicated.
-		wantIDs := []string{"u-1", "comp-hold-1", "a-resume", "comp-dec-1", "kick-term-1"}
+		wantIDs := []string{"u-1", "comp-hold-1", "a-resume", "comp-dec-1", "comp-term-1"}
 		if len(gotIDs) != len(wantIDs) {
 			t.Fatalf("got IDs = %v, want %v", gotIDs, wantIDs)
 		}
@@ -676,9 +668,13 @@ func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *te
 				t.Fatalf("got IDs = %v, want %v", gotIDs, wantIDs)
 			}
 		}
+		tail := LiveHostSignalTailMessages(durable)
+		if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-term-1" || tail[0].WorkerID != "job-1" {
+			t.Fatalf("live tail = %+v, want live instruction for kick-term-1", tail)
+		}
 	})
 
-	t.Run("delayed notice after earlier send never removes previously sent completion row", func(t *testing.T) {
+	t.Run("delayed notice keeps prior prefix byte-identical without repeating result data", func(t *testing.T) {
 		termRec := makeCompletion("comp-term-2", "job-2", WorkerSummaryStatusComplete, "complete")
 		delayedKick := makeKick("kick-delayed-2", "job-2", "Delayed worker notice.")
 
@@ -695,11 +691,15 @@ func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *te
 		if len(histBefore) != 3 || histBefore[1].ID != "comp-term-2" {
 			t.Fatalf("histBefore = %+v, want comp-term-2 at index 1", histBefore)
 		}
-		if len(histAfter) != 4 || histAfter[1].ID != "comp-term-2" || histAfter[3].ID != "kick-delayed-2" {
-			t.Fatalf("delayed notice retroactively altered prior history: histAfter=%+v", histAfter)
+		if len(histAfter) != 3 || histAfter[1].ID != "comp-term-2" || histAfter[2].ID != "a-1" {
+			t.Fatalf("delayed notice duplicated data or altered prior history: histAfter=%+v", histAfter)
 		}
-		if histAfter[1].Content != histBefore[1].Content || histAfter[2].ID != histBefore[2].ID {
-			t.Fatalf("prefix before delayed notice mutated: before=%+v after=%+v", histBefore, histAfter[:3])
+		if histAfter[1].Content != histBefore[1].Content {
+			t.Fatalf("prefix before delayed notice mutated: before=%+v after=%+v", histBefore, histAfter)
+		}
+		tail := LiveHostSignalTailMessages(afterNotice)
+		if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-delayed-2" || tail[0].WorkerID != "job-2" || tail[0].Content != "Account." {
+			t.Fatalf("live tail = %+v, want live instruction for kick-delayed-2", tail)
 		}
 	})
 }

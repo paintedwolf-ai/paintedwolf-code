@@ -95,11 +95,8 @@ func IsRetractedAttemptMessage(msg Message) bool {
 }
 
 // IsWorkerCompletionRecordMessage reports an append-only host summary record
-// written by workerresults.Cards.Project. It carries durable WorkerSummary
-// metadata for UI card projection, host grounding, and batch wait-lease
-// delivery without mutating the persisted dispatch row. When a worker-finished
-// kick notice already delivers the same worker's result, FilterProviderPromptHistory
-// suppresses the duplicate completion record so the model sees exactly one delivery.
+// written by workerresults.Cards.Project for UI projection, grounding, and
+// single-copy model delivery without mutating the persisted dispatch row.
 func IsWorkerCompletionRecordMessage(msg Message) bool {
 	return msg.Role == MessageRoleUser &&
 		msg.Origin == MessageOriginHost &&
@@ -288,7 +285,7 @@ func FilterPromptHistory(messages []Message) []Message {
 
 // FilterProviderPromptHistory projects durable history for provider assembly.
 func FilterProviderPromptHistory(messages []Message) []Message {
-	return dedupNoticeCoveredCompletionRecords(projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages))))
+	return dedupKickDataCoveredByCompletionRecords(projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages))))
 }
 
 // rehydrateCanonical always come from the canonical row.
