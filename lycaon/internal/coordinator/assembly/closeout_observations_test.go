@@ -42,10 +42,10 @@ func TestBuildCompletionMessagesPropagatesAndClearsCloseoutObservations(t *testi
 		},
 	}
 	src := &stubSynthesisEvidence{block: "synthesis-block", obs: obs}
-	engine.SetDeps(AssemblyDeps{
+	engine.SetDeps(withTestTurnReader(AssemblyDeps{
 		Prompts:           prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join(testutil.CheckoutRoot(t), "lycaon")}),
 		SynthesisEvidence: src,
-	})
+	}))
 
 	sess := &api.Session{ID: "sess-1", AgentType: "coordinator"}
 	history := []api.Message{{ID: "m1", Role: api.MessageRoleUser, Content: "Verify gate.go"}}
