@@ -51,7 +51,8 @@ class MeasuredTimingsTests(unittest.TestCase):
             root = Path(directory)
             (root / "ci").mkdir()
             costs = [{"user_seconds": 8.2, "system_seconds": 1.1}, {"user_seconds": .5, "system_seconds": 0}]
-            events(root, "a", [{"package": "p", "elapsed": 4, "cpu": cost} for cost in costs])
+            mounts = {"tmpdir": "ext4", "shm": "tmpfs"}
+            events(root, "a", [{"package": "p", "elapsed": 4, "cpu": c, "filesystems": mounts} for c in costs])
             batch = root / "verification/a"
             with (batch / "stage-001-events.jsonl").open("a") as stream:
                 stream.write('null\n{"package":')
@@ -64,7 +65,7 @@ class MeasuredTimingsTests(unittest.TestCase):
                 timings.record(root, {**run, "shard": shard})
                 measured = json.loads((root / "ci/timings.json").read_text())
                 self.assertEqual(measured["packages"], weights)
-                self.assertEqual(measured["package_cpu"], [{"package": "p", "seconds": 4, **c} for c in costs])
+                self.assertEqual(measured["package_cpu"], [{"package": "p", "seconds": 4, "filesystems": mounts, **c} for c in costs])
                 self.assertEqual(measured["stages"], [{"names": ["a", "b"], "workers": 4, "seconds": 12}])
 
     def test_frontend_file_times_exclude_unfinished_files_and_unrelated_runs(self):

@@ -203,6 +203,29 @@ def failure_report(events, package, output):
     return {"output": str(path), "tests": tests[:MAX_FAILED_TESTS]}
 
 
+def scratch_filesystems(tmpdir):
+    """Identify Linux mounts by device, without publishing paths or running another process."""
+    try:
+        mounts = Path("/proc/self/mountinfo").read_bytes().splitlines()
+    except OSError:
+        return {}
+    devices = {}
+    for line in mounts:
+        fields, _, details = line.partition(b" - ")
+        if details:
+            devices[fields.split()[2]] = details.split()[0].decode("ascii", "replace")
+    types = {}
+    for name, path in (("tmpdir", tmpdir), ("shm", "/dev/shm")):
+        try:
+            device = os.stat(path).st_dev
+        except OSError:
+            continue
+        key = f"{os.major(device)}:{os.minor(device)}".encode()
+        if key in devices:
+            types[name] = devices[key]
+    return types
+
+
 def main():
     binary, *arguments = sys.argv[1:]
     environment = dict(os.environ)
@@ -254,6 +277,8 @@ def main():
         output += diagnostic
         write_all(diagnostic)
     event = {"package": package, "exit_code": code, "elapsed": round(elapsed, 3), "forked": forked, "cpu": cpu}
+    if "TMPDIR" in child_environment:
+        event["filesystems"] = scratch_filesystems(child_environment["TMPDIR"])
     if "PW_TEST_PACKAGE_WORKERS" in environment:
         event["gomaxprocs"] = int(child_environment["GOMAXPROCS"])
     if scan:

@@ -116,7 +116,8 @@ def package_timings(root, sharded):
             if sharded:
                 packages[name] = packages.get(name, 0) + elapsed
             if "cpu" in event:
-                costs.append({"package": name, "seconds": elapsed, **event["cpu"]})
+                costs.append({"package": name, "seconds": elapsed, **event["cpu"],
+                              "filesystems": event.get("filesystems", {})})
     return {name: round(seconds, 3) for name, seconds in sorted(packages.items())}, costs
 
 

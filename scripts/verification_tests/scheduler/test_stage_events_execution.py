@@ -124,6 +124,17 @@ fi
         self.assertIn(b"PASS one", result.stdout)
         self.assertFalse(self.events.exists())
 
+    def test_scratch_mount_observation_follows_the_test_directory(self):
+        result, event = self.run_wrapper(TMPDIR=str(self.scratch))
+        self.assertEqual(result.returncode, 0)
+        if Path("/proc/self/mountinfo").is_file():
+            self.assertTrue(event["filesystems"]["tmpdir"])
+            if Path("/dev/shm").is_dir():
+                _, shared = self.run_wrapper(TMPDIR="/dev/shm")
+                self.assertEqual(shared["filesystems"]["tmpdir"], event["filesystems"]["shm"])
+        else:
+            self.assertEqual(event["filesystems"], {})
+
     def test_binary_and_descendants_receive_only_their_package_grant(self):
         self.binary.write_text("""#!/bin/sh
 exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
