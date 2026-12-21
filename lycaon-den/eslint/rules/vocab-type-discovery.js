@@ -30,7 +30,7 @@ export function discoverGeneratedUnionTypes(program, checker, denSrcRoot) {
   const unions = [...byName.values()].sort((a, b) =>
     a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
   );
-  return { unions, byName };
+  return { unions, byName, program };
 }
 
 export function isGeneratedDefinitionFile(rel) {
@@ -270,19 +270,9 @@ export function namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, nod
     if (refSym) {
       const found = namedGeneratedUnionInSymbol(checker, registry, denSrcRoot, refSym, visitedSymbols);
       if (found) return found;
-    }
-    if (node.typeArguments && node.typeArguments.length > 0) {
-      const resolvedLiterals = extractStringLiteralValues(checker.getTypeFromTypeNode(node));
-      if (resolvedLiterals) {
-        for (const arg of node.typeArguments) {
-          const found = namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, arg, visitedSymbols);
-          if (found && resolvedLiterals.every((lit) => found.members.has(lit))) {
-            return found;
-          }
-        }
-      }
-      if (node.typeArguments.length === 1) {
-        return namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node.typeArguments[0], visitedSymbols);
+      const projArg = defaultLibProjectionSourceArg(checker, registry.program, refSym, node.typeArguments);
+      if (projArg) {
+        return namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, projArg, visitedSymbols);
       }
     }
   }
@@ -302,6 +292,25 @@ export function namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, nod
     }
   }
   return undefined;
+}
+
+const DEFAULT_LIB_UNION_PROJECTIONS = new Map([
+  ["Exclude", { arity: 2, sourceArg: 0 }],
+  ["Extract", { arity: 2, sourceArg: 0 }],
+  ["NonNullable", { arity: 1, sourceArg: 0 }],
+]);
+
+function defaultLibProjectionSourceArg(checker, program, sym, typeArguments) {
+  if (!program || !typeArguments || typeArguments.length === 0) return undefined;
+  const resolved = sym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(sym) : sym;
+  const spec = DEFAULT_LIB_UNION_PROJECTIONS.get(resolved.getName());
+  if (!spec || typeArguments.length !== spec.arity) return undefined;
+  const decls = resolved.getDeclarations();
+  if (!decls || decls.length === 0) return undefined;
+  if (!decls.every((decl) => program.isSourceFileDefaultLibrary(decl.getSourceFile()))) {
+    return undefined;
+  }
+  return typeArguments[spec.sourceArg];
 }
 
 function symbolDeclaredInGenerated(denSrcRoot, sym) {
