@@ -175,9 +175,7 @@ func TestPromptCacheRuleReplacesOnlyTheBridgeMinimum(t *testing.T) {
 	if err := ValidatePromptCache(profiles, rules); err != nil {
 		t.Fatalf("ValidatePromptCache() = %v", err)
 	}
-	SetPromptCacheRules(rules)
-	t.Cleanup(func() { SetPromptCacheRules(nil) })
-	got := profiles["bridged"].ForModel("m-1").Bridge
+	got := profiles["bridged"].ForModelIn("m-1", rules).Bridge
 	if want := (PromptCacheBridge{MaxSlots: 4, Lookback: 20, CollapseToolRuns: true, MinPrefixTokens: minimum}); got != want {
 		t.Fatalf("bridge = %+v, want %+v", got, want)
 	}

@@ -21,8 +21,8 @@ var bedrockRegionPrefixes = []string{"", "us.", "eu."}
 func TestCatalogBridgeFactsMatchDocumentedCacheBounds(t *testing.T) {
 	cfg, err := llm.LoadProviderConfig()
 	testutil.FailErr(t, "load provider catalog", err)
-	providerprofile.SetPromptCacheRules(cfg.ModelPromptCache)
-	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+	providerprofile.PublishCatalogRules(nil, nil, nil, cfg.ModelPromptCache)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 
 	checked := 0
 	for _, entry := range cfg.Providers {

@@ -99,7 +99,7 @@ func TestDeviceRulesKeepTheCatalogBridge(t *testing.T) {
 		"  - profiles: [bedrock]\n    match: [\"meta.llama\"]\n" + explicit
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	writeProvidersLocal(t, localPath, []byte(local))
-	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 	_, err = NewProviderCatalogAt(localPath)
 	testutil.FailErr(t, "load device rules", err)
 
@@ -141,7 +141,7 @@ func TestReleasedRequestMarkerRuleRendersTheSameMarkedParts(t *testing.T) {
 		},
 		Debug: modelcall.RequestDebug{SessionID: "sess-device"},
 	}
-	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 	render := func(local string, wantNotices int) []byte {
 		t.Helper()
 		_, notices, err := decodeDeviceProviderConfig([]byte(local))
