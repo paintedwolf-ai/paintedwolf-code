@@ -512,7 +512,7 @@ class AdopterContractTests(unittest.TestCase):
             with patch.object(upgrade_prepare, "download_file") as mock_dl:
                 upgrade_prepare.fetch_archive(manifest, root / "upgrade.tar.gz")
                 mock_dl.assert_called_once()
-            with patch.object(release_distribution, "fetch_bytes", return_value=payload) as mock_fb:
+            with patch.object(dl, "fetch_bytes", return_value=payload) as mock_fb:
                 self.assertEqual(release_distribution.storage_bytes("https://api.cloudflare.com/x", "tok"), payload)
                 self.assertTrue(mock_fb.call_args.kwargs["no_redirect"])
                 self.assertTrue(mock_fb.call_args.kwargs["https_only"])

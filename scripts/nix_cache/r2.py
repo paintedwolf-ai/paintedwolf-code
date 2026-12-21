@@ -13,6 +13,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.parse
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(ROOT / "scripts")
@@ -39,6 +40,11 @@ def digest_file(path: Path) -> tuple[int, str]:
             digest.update(chunk)
             size += len(chunk)
     return size, digest.hexdigest()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("cache public verification cannot follow redirects")
 
 
 class R2Transport:
@@ -191,7 +197,6 @@ class R2Transport:
                 max_bytes=record["bytes"],
                 headers={"User-Agent": "painted-wolf-release/1"},
                 no_redirect=True,
-                https_only=True,
                 socket_timeout=60.0,
                 total_timeout=300.0,
                 on_response=check_headers,

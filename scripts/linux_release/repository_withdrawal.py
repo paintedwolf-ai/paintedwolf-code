@@ -154,15 +154,18 @@ def download(base_url: str, row: dict, directory: Path):
     for item, target in targets:
         target.parent.mkdir(parents=True, exist_ok=True)
         url = f"{base_url}/{row.get('storage_prefix', STORAGE_PREFIX)}/generations/{row['replacement']}/{item['path']}"
-        download_file(
-            url,
-            target,
-            max_bytes=item["size"],
-            sha256=item["sha256"],
-            headers={"User-Agent": "painted-wolf-release/1"},
-            socket_timeout=60.0,
-            total_timeout=300.0,
-        )
+        try:
+            download_file(
+                url,
+                target,
+                max_bytes=item["size"],
+                sha256=item["sha256"],
+                headers={"User-Agent": "painted-wolf-release/1"},
+                socket_timeout=60.0,
+                total_timeout=300.0,
+            )
+        except ValueError as error:
+            raise ValueError("retained Linux generation object differs from its inventory") from error
         if target.stat().st_size != item["size"]:
             raise ValueError("retained Linux generation object differs from its inventory")
     (directory / "generation.json").write_bytes(encoded(row["receipt"]))
@@ -170,13 +173,16 @@ def download(base_url: str, row: dict, directory: Path):
 
 def public_object(base_url: str, row: dict, generation: str, path: str, limit=1 << 20) -> bytes:
     url = f"{base_url}/{row.get('storage_prefix', STORAGE_PREFIX)}/generations/{generation}/{path}"
-    return fetch_bytes(
-        url,
-        max_bytes=limit,
-        headers={"User-Agent": "painted-wolf-release/1"},
-        socket_timeout=60.0,
-        total_timeout=180.0,
-    )
+    try:
+        return fetch_bytes(
+            url,
+            max_bytes=limit,
+            headers={"User-Agent": "painted-wolf-release/1"},
+            socket_timeout=60.0,
+            total_timeout=180.0,
+        )
+    except ValueError as error:
+        raise ValueError("retained Linux generation object exceeds its bound") from error
 
 
 def resign(rows: list[dict], base_url: str, output: Path, private: Path, *, fetch=download, read=public_object,

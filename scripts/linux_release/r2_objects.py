@@ -48,6 +48,9 @@ def prefix(value: str, rehearsal: bool):
 
 
 def warm_absence(url: str):
+    def fail_present(_response):
+        raise ValueError("isolated rehearsal authority unexpectedly exists")
+
     try:
         fetch_bytes(
             url,
@@ -55,8 +58,8 @@ def warm_absence(url: str):
             headers={"User-Agent": "painted-wolf-release/1"},
             socket_timeout=30.0,
             total_timeout=90.0,
+            on_response=fail_present,
         )
-        raise ValueError("isolated rehearsal authority unexpectedly exists")
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise
