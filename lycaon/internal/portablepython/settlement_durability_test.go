@@ -447,8 +447,8 @@ func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) 
 				Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
 				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-outbox"},
 				RawArgs: map[string]any{"code": `
-import sqlite3
-c = sqlite3.connect("/db/` + name + `")
+import os, sqlite3
+c = sqlite3.connect(os.environ['db'] + '/` + name + `')
 c.execute("INSERT INTO notes VALUES(2, 'from-py')")
 c.commit()
 c.close()
