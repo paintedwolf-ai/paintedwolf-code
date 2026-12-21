@@ -7,6 +7,8 @@ import (
 	"os"
 	"sort"
 	"strconv"
+
+	"github.com/lycaon/lycaon/internal/releasecontract"
 )
 
 // toolRetirement is one tools entry of the retirement catalog: a successor
@@ -54,14 +56,14 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 			return nil, fmt.Errorf("retired tool %s records no successor", name)
 		}
 	}
+	if err := releasecontract.ValidatePriorToolDispositions(doc.PriorToolDispositions, func(name string) bool {
+		_, ok := doc.Vocabularies.Tools[name]
+		return ok
+	}); err != nil {
+		return nil, err
+	}
 	for name, disp := range doc.PriorToolDispositions {
-		entry, ok := doc.Vocabularies.Tools[name]
-		if !ok {
-			return nil, fmt.Errorf("prior_tool_dispositions names non-retired tool %q", name)
-		}
-		if disp != "tool-and-command-form" {
-			return nil, fmt.Errorf("prior_tool_dispositions[%q] has unsupported disposition %q", name, disp)
-		}
+		entry := doc.Vocabularies.Tools[name]
 		entry.PriorDisposition = disp
 		doc.Vocabularies.Tools[name] = entry
 	}

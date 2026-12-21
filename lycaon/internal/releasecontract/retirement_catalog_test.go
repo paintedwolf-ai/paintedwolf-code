@@ -191,3 +191,39 @@ func TestShippedRetirementsOfNoteNameTheContentContract(t *testing.T) {
 		t.Fatalf("manifest %v, retirement catalog %v", manifest.RetiredToContentContract, want)
 	}
 }
+
+func TestReleasedPriorToolDispositionsPreservedAndValidated(t *testing.T) {
+	t.Parallel()
+
+	// 1. Older released catalog lacking prior_tool_dispositions stays compatible with candidate adding valid entries.
+	oldNoPrior, err := parseRetirements(retirementCatalog("", `"summarize":["command"]`))
+	testutil.FailErr(t, "parse old catalog without prior_tool_dispositions", err)
+	withOne, err := parseRetirements([]byte(`{"format_version":2,"prior_tool_dispositions":{"summarize":"tool-and-command-form"},"vocabularies":{"host_facts":{},"rejection_codes":{},"tools":{"summarize":["command"],"survey_repo":["command"]},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`))
+	testutil.FailErr(t, "parse catalog with one prior disposition", err)
+	testutil.FailErr(t, "older catalog lacking prior_tool_dispositions must stay compatible", checkReleasedRetirements(oldNoPrior, withOne))
+
+	// 2. Valid additive prior_tool_dispositions entry passes.
+	withTwo, err := parseRetirements([]byte(`{"format_version":2,"prior_tool_dispositions":{"summarize":"tool-and-command-form","survey_repo":"tool-and-command-form"},"vocabularies":{"host_facts":{},"rejection_codes":{},"tools":{"summarize":["command"],"survey_repo":["command"]},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`))
+	testutil.FailErr(t, "parse catalog with two prior dispositions", err)
+	testutil.FailErr(t, "adding valid prior_tool_dispositions entry must pass", checkReleasedRetirements(withOne, withTwo))
+
+	// 3. Deleting a previously published prior_tool_dispositions entry fails.
+	if err := checkReleasedRetirements(withTwo, withOne); err == nil {
+		t.Fatal("deleting previously published prior_tool_dispositions entry must fail")
+	}
+
+	// 4. Mutating a previously published prior_tool_dispositions entry fails.
+	mutated := withOne
+	mutated.PriorToolDispositions = map[string]string{"summarize": "other-disposition"}
+	if err := checkReleasedRetirements(withOne, mutated); err == nil {
+		t.Fatal("mutating previously published prior_tool_dispositions entry must fail")
+	}
+
+	// 5. Validation refuses non-retired tool or unsupported disposition.
+	if _, err := parseRetirements([]byte(`{"format_version":2,"prior_tool_dispositions":{"unknown_tool":"tool-and-command-form"},"vocabularies":{"host_facts":{},"rejection_codes":{},"tools":{"summarize":["command"]},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`)); err == nil {
+		t.Fatal("prior_tool_dispositions naming non-retired tool must fail")
+	}
+	if _, err := parseRetirements([]byte(`{"format_version":2,"prior_tool_dispositions":{"summarize":"replace-routine-schema"},"vocabularies":{"host_facts":{},"rejection_codes":{},"tools":{"summarize":["command"]},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`)); err == nil {
+		t.Fatal("prior_tool_dispositions with unsupported disposition must fail")
+	}
+}

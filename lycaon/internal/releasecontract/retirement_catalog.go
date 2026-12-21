@@ -100,15 +100,28 @@ func parseRetirements(raw []byte) (vocabularyRetirements, error) {
 			}
 		}
 	}
-	for name, disp := range retired.PriorToolDispositions {
-		if _, ok := retired.Vocabularies["tools"][name]; !ok {
-			return retired, fmt.Errorf("prior_tool_dispositions names non-retired tool %q", name)
-		}
-		if disp != "tool-and-command-form" {
-			return retired, fmt.Errorf("prior_tool_dispositions[%q] has unsupported disposition %q", name, disp)
-		}
+	if err := ValidatePriorToolDispositions(retired.PriorToolDispositions, func(name string) bool {
+		_, ok := retired.Vocabularies["tools"][name]
+		return ok
+	}); err != nil {
+		return retired, err
 	}
 	return retired, nil
+}
+
+// ValidatePriorToolDispositions is the single validation owner for the
+// prior_tool_dispositions section of schemas/agent-public-retirements.json,
+// shared by release checks and contract codegen.
+func ValidatePriorToolDispositions(prior map[string]string, isRetiredTool func(string) bool) error {
+	for name, disp := range prior {
+		if isRetiredTool == nil || !isRetiredTool(name) {
+			return fmt.Errorf("prior_tool_dispositions names non-retired tool %q", name)
+		}
+		if disp != "tool-and-command-form" {
+			return fmt.Errorf("prior_tool_dispositions[%q] has unsupported disposition %q", name, disp)
+		}
+	}
+	return nil
 }
 
 func resolveContract(kind, name string, ref *contentContractRef, contracts map[string]contentContract) error {
@@ -141,6 +154,11 @@ func checkReleasedRetirements(previous, current vocabularyRetirements) error {
 		}
 		if contract.Version < prior.Version {
 			return fmt.Errorf("released content contract %s regressed to version %d", name, contract.Version)
+		}
+	}
+	for name, priorDisp := range previous.PriorToolDispositions {
+		if current.PriorToolDispositions[name] != priorDisp {
+			return fmt.Errorf("released prior_tool_dispositions %s (%s) was removed or changed", name, priorDisp)
 		}
 	}
 	return nil
