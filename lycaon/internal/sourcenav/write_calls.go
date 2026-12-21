@@ -282,7 +282,7 @@ func buildWriteCallsNote(
 			ViewID:           res.ViewID,
 			Generation:       res.Generation,
 			Body:             body,
-		}); published && evalCtx.Err() == nil {
+		}); published && parentCtx.Err() == nil {
 			pointer = sanitizeDisplay(ptr)
 		}
 	}

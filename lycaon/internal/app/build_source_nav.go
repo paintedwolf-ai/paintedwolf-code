@@ -63,7 +63,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 		Origin:         "reach",
 		OutputDir:      outputDir,
 	})
-	if err != nil {
+	if err != nil || strings.TrimSpace(view.OutputPath) == "" {
 		return "", false
 	}
 	return view.OutputPath, true

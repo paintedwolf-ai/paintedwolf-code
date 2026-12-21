@@ -218,7 +218,7 @@ func evaluateAreaContext(
 			ViewID:           reachRes.ViewID,
 			Generation:       reachRes.Generation,
 			Body:             body,
-		}); published && evalCtx.Err() == nil {
+		}); published && parentCtx.Err() == nil {
 			pointer = sanitizeDisplay(ptr)
 		}
 	}

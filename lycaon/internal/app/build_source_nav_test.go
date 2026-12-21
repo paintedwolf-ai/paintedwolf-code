@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -319,31 +320,55 @@ type noopTurnSurface struct{}
 
 func (noopTurnSurface) PromptTurnSurfaceID(string) string { return "" }
 
+type endToEndSourceNavFixture struct {
+	f           *programtest.Fixture
+	proj        *project.Project
+	rootRef     projectroot.RootRef
+	outputViews *outputviews.Manager
+	sess        *api.Session
+	pfSvc       *policyfacts.Service
+	navSvc      *sourcenav.Service
+	getLastOut  func() *tools.ToolInvocationOut
+}
+
+type endToEndSourceNavOptions struct {
+	disableOutputViews bool
+	screenText         func(ctx context.Context, sessionID, text string) (string, error)
+}
+
 func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
-	// Warm Go grammar once so steady-state 25 ms foreground budget is exercised.
+	// Warm Go grammar once for deterministic capture parsing.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
-	f, proj, rootRef, outputViews, sess, pfSvc, getLastOut := setupEndToEndSourceNavFixture(t)
+	env := setupEndToEndSourceNavFixture(t, endToEndSourceNavOptions{})
+	var observedBudget time.Duration
+	env.navSvc.SetEvalContextForTest(func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+		observedBudget = budget
+		return context.WithCancel(parent)
+	})
 
 	// 1. Run a REAL command reading pkg/target.go so SourceNav facts come from production command delivery.
-	raw1, err := f.Call(t, t.Context(), "cat pkg/target.go")
+	raw1, err := env.f.Call(t, t.Context(), "cat pkg/target.go")
 	testutil.FailErr(t, "real command cat pkg/target.go", err)
-	lastOut := getLastOut()
+	lastOut := env.getLastOut()
 	if lastOut == nil || len(lastOut.Facts.SourceNav.AreaReads) == 0 {
 		t.Fatalf("real command did not record SourceNav.AreaReads: out=%+v", lastOut)
 	}
 
 	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_AREA_CONTEXT note with @output/reach/ pointer.
 	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
-		SessionID:        sess.ID,
-		ProjectID:        proj.ID,
+		SessionID:        env.sess.ID,
+		ProjectID:        env.proj.ID,
 		TurnID:           "turn-e2e-1",
-		CallerID:         sess.ID,
+		CallerID:         env.sess.ID,
 		OccurrenceKey:    "call-e2e-1",
-		SessionOutputDir: f.OutputDir,
+		SessionOutputDir: env.f.OutputDir,
 		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
-	delivered, afterFacts := pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
+	delivered, afterFacts := env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
+	if observedBudget != sourcenav.DefaultForegroundBudget {
+		t.Fatalf("foreground budget = %v, want %v", observedBudget, sourcenav.DefaultForegroundBudget)
+	}
 	if !afterFacts.HasCode(sourcenav.PolicyAreaContext) {
 		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
 	}
@@ -352,18 +377,143 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 		t.Fatalf("rendered OAR note missing @output/reach/<host-id>.txt pointer: %q", delivered)
 	}
 
-	assertEndToEndReachReadAndControls(t, f, proj, rootRef, outputViews, sess, pointer)
+	assertEndToEndReachReadAndControls(t, env.f, env.proj, env.rootRef, env.outputViews, env.sess, pointer, "func Alpha() int")
 }
 
-func setupEndToEndSourceNavFixture(t *testing.T) (
-	*programtest.Fixture,
-	*project.Project,
-	projectroot.RootRef,
-	*outputviews.Manager,
-	*api.Session,
-	*policyfacts.Service,
-	func() *tools.ToolInvocationOut,
-) {
+func TestEndToEndWriteCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+
+	env := setupEndToEndSourceNavFixture(t, endToEndSourceNavOptions{})
+	var observedBudget time.Duration
+	env.navSvc.SetEvalContextForTest(func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+		observedBudget = budget
+		return context.WithCancel(parent)
+	})
+
+	// 1. Run a REAL command mutating pkg/target.go signature so SourceNav.Writes comes from production command delivery.
+	writeCmd := "printf 'package pkg\\n\\nfunc Alpha(n int) int {\\n\\treturn n\\n}\\n' > pkg/target.go"
+	raw1, err := env.f.Call(t, t.Context(), writeCmd)
+	testutil.FailErr(t, "real command write pkg/target.go", err)
+	lastOut := env.getLastOut()
+	if lastOut == nil || len(lastOut.Facts.SourceNav.Writes) == 0 {
+		t.Fatalf("real write command did not record SourceNav.Writes: out=%+v", lastOut)
+	}
+
+	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_WRITE_CALLS note with @output/reach/ pointer.
+	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID:        env.sess.ID,
+		ProjectID:        env.proj.ID,
+		TurnID:           "turn-e2e-write-1",
+		CallerID:         env.sess.ID,
+		OccurrenceKey:    "call-e2e-write-1",
+		SessionOutputDir: env.f.OutputDir,
+		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	delivered, afterFacts := env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": writeCmd}, raw1, 1, lastOut.Facts)
+	if observedBudget != sourcenav.DefaultForegroundBudget {
+		t.Fatalf("foreground budget = %v, want %v", observedBudget, sourcenav.DefaultForegroundBudget)
+	}
+	if !afterFacts.HasCode(sourcenav.PolicyWriteCalls) {
+		t.Fatalf("expected SOURCE_WRITE_CALLS from real write command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
+	}
+	pointer := reachPointerPattern.FindString(delivered)
+	if pointer == "" {
+		t.Fatalf("rendered SOURCE_WRITE_CALLS note missing @output/reach/<host-id>.txt pointer: %q", delivered)
+	}
+
+	assertEndToEndReachReadAndControls(t, env.f, env.proj, env.rootRef, env.outputViews, env.sess, pointer, "func Alpha(n int) int")
+}
+
+func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t *testing.T) {
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+
+	modes := []struct {
+		name        string
+		cmd         string
+		wantPolicy  string
+		expectWrite bool
+	}{
+		{
+			name:       "area_read",
+			cmd:        "cat pkg/target.go",
+			wantPolicy: sourcenav.PolicyAreaContext,
+		},
+		{
+			name:        "committed_write",
+			cmd:         "printf 'package pkg\\n\\nfunc Alpha(n int) int {\\n\\treturn n\\n}\\n' > pkg/target.go",
+			wantPolicy:  sourcenav.PolicyWriteCalls,
+			expectWrite: true,
+		},
+	}
+
+	cases := []string{"screen_error", "output_views_unavailable", "eval_expired_during_screen"}
+	for _, mode := range modes {
+		for _, tc := range cases {
+			t.Run(mode.name+"/"+tc, func(t *testing.T) {
+				var cancelEval context.CancelFunc
+				opts := endToEndSourceNavOptions{}
+				switch tc {
+				case "screen_error":
+					opts.screenText = func(context.Context, string, string) (string, error) {
+						return "", errors.New("screening failed")
+					}
+				case "output_views_unavailable":
+					opts.disableOutputViews = true
+				case "eval_expired_during_screen":
+					opts.screenText = func(_ context.Context, _, text string) (string, error) {
+						cancelEval()
+						return text, nil
+					}
+				}
+				env := setupEndToEndSourceNavFixture(t, opts)
+				env.navSvc.SetEvalContextForTest(func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+					if budget != sourcenav.DefaultForegroundBudget {
+						t.Errorf("foreground budget = %v, want %v", budget, sourcenav.DefaultForegroundBudget)
+					}
+					ctx, cancel := context.WithCancel(parent)
+					cancelEval = cancel
+					return ctx, cancel
+				})
+
+				raw, err := env.f.Call(t, t.Context(), mode.cmd)
+				testutil.FailErr(t, "real command "+mode.name, err)
+				lastOut := env.getLastOut()
+				if lastOut == nil {
+					t.Fatal("missing ToolInvocationOut")
+				}
+				if mode.expectWrite && len(lastOut.Facts.SourceNav.Writes) == 0 {
+					t.Fatalf("missing SourceNav.Writes for %s", mode.name)
+				}
+				if !mode.expectWrite && len(lastOut.Facts.SourceNav.AreaReads) == 0 {
+					t.Fatalf("missing SourceNav.AreaReads for %s", mode.name)
+				}
+
+				advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+					SessionID:        env.sess.ID,
+					ProjectID:        env.proj.ID,
+					TurnID:           "turn-unavail-" + mode.name + "-" + tc,
+					CallerID:         env.sess.ID,
+					OccurrenceKey:    "call-unavail-" + mode.name + "-" + tc,
+					SessionOutputDir: env.f.OutputDir,
+					Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+				})
+				delivered, afterFacts := env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": mode.cmd}, raw, 1, lastOut.Facts)
+				if !afterFacts.HasCode(mode.wantPolicy) {
+					t.Fatalf("expected %s note without false pointer, got codes=%v delivered=%q", mode.wantPolicy, afterFacts.Codes, delivered)
+				}
+				if ptr := reachPointerPattern.FindString(delivered); ptr != "" {
+					t.Fatalf("unavailable/expired publication must not emit false pointer %q in %q", ptr, delivered)
+				}
+				entries, readDirErr := os.ReadDir(filepath.Join(env.f.OutputDir, "reach"))
+				if readDirErr == nil && len(entries) != 0 {
+					t.Fatalf("unavailable/expired publication must not materialize reach files, found %d", len(entries))
+				}
+			})
+		}
+	}
+}
+
+func setupEndToEndSourceNavFixture(t *testing.T, opts endToEndSourceNavOptions) endToEndSourceNavFixture {
 	t.Helper()
 	f, _, proj := documentProgram(t)
 	pkgDir := filepath.Join(f.Dir, "pkg")
@@ -377,7 +527,10 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 	testutil.FailErr(t, "write README.md", os.WriteFile(filepath.Join(f.Dir, "README.md"), []byte("# repo guide\n"), 0o644))
 
 	dataDir := t.TempDir()
-	outputViews := outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	var outputViews *outputviews.Manager
+	if !opts.disableOutputViews {
+		outputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	}
 	prevContext := f.Context
 	var lastOut *tools.ToolInvocationOut
 	f.Context = func(dir string, tc *tools.ToolContext) {
@@ -393,11 +546,10 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 	cat := sourcecatalog.New()
 	rootRef := projectroot.RootRef{ID: "r1", Path: f.Dir, IsPrimary: true}
 	catRoot := sourcecatalog.Root{ID: "r1", Path: f.Dir}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
-		if snap := cat.Current(t.Context(), proj.ID, []sourcecatalog.Root{catRoot}); snap.State == sourcecatalog.StateReady && len(snap.Entries) >= 3 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
+	snap, snapErr := cat.Snapshot(t.Context(), proj.ID, []sourcecatalog.Root{catRoot})
+	testutil.FailErr(t, "warm catalog snapshot", snapErr)
+	if snap.State != sourcecatalog.StateReady || len(snap.Entries) < 3 {
+		t.Fatalf("expected ready snapshot with >=3 entries, got state=%s entries=%d", snap.State, len(snap.Entries))
 	}
 
 	sess := &api.Session{ID: f.Session, ProjectID: proj.ID}
@@ -408,10 +560,14 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 		},
 		currentSnapshot: cat.Current,
 	}
+	screenFn := opts.screenText
+	if screenFn == nil {
+		screenFn = func(_ context.Context, _, text string) (string, error) { return text, nil }
+	}
 	publisher := outputReachPublisher{
 		dataDir:     dataDir,
 		outputViews: outputViews,
-		screenText:  func(_ context.Context, _, text string) (string, error) { return text, nil },
+		screenText:  screenFn,
 	}
 	navSvc := sourcenav.NewService(cat.Captures, provider, publisher)
 	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
@@ -440,7 +596,16 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 	pfSvc.SetSources(nil, nil, nil, fb, nil)
 	pfSvc.SetSurface(noopTurnSurface{})
 	pfSvc.SetSourceNav(navSvc)
-	return f, proj, rootRef, outputViews, sess, pfSvc, func() *tools.ToolInvocationOut { return lastOut }
+	return endToEndSourceNavFixture{
+		f:           f,
+		proj:        proj,
+		rootRef:     rootRef,
+		outputViews: outputViews,
+		sess:        sess,
+		pfSvc:       pfSvc,
+		navSvc:      navSvc,
+		getLastOut:  func() *tools.ToolInvocationOut { return lastOut },
+	}
 }
 
 func assertEndToEndReachReadAndControls(
@@ -451,6 +616,7 @@ func assertEndToEndReachReadAndControls(
 	outputViews *outputviews.Manager,
 	sess *api.Session,
 	pointer string,
+	wantTargetSubstr string,
 ) {
 	t.Helper()
 	// 3. Perform an AUTHORIZED structured read via @output/reach/ AND an AUTHORIZED
@@ -477,7 +643,7 @@ func assertEndToEndReachReadAndControls(
 	if out2.Status != 0 {
 		t.Fatalf("authorized nested-cwd command read of %s failed: status=%d out=%+v", shellReachPath, out2.Status, out2)
 	}
-	if !strings.Contains(out2.Stdout, "func Alpha() int") {
+	if !strings.Contains(out2.Stdout, wantTargetSubstr) {
 		t.Fatalf("nested-cwd relative project read missing target.go content:\n%s", out2.Stdout)
 	}
 	if !strings.Contains(out2.Stdout, "caller/use.go") || !strings.Contains(out2.Stdout, "Alpha") {
@@ -486,7 +652,7 @@ func assertEndToEndReachReadAndControls(
 
 	// 4. Permitted $scratch write + read from a nested working directory.
 	outScratch := callDocumentProgram(t, f, "cd pkg && cat target.go > $scratch/copied.go && cat $scratch/copied.go")
-	if outScratch.Status != 0 || !strings.Contains(outScratch.Stdout, "func Alpha() int") {
+	if outScratch.Status != 0 || !strings.Contains(outScratch.Stdout, wantTargetSubstr) {
 		t.Fatalf("nested-cwd $scratch write/read failed: status=%d out=%+v", outScratch.Status, outScratch)
 	}
 

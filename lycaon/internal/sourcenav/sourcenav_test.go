@@ -1020,3 +1020,125 @@ func TestPendingNoteHasNoteRequiresNonblankSummary(t *testing.T) {
 		}
 	}
 }
+
+type hookPublisher struct {
+	fn func(ctx context.Context, req sourcenav.ReachPublishRequest) (string, bool)
+}
+
+func (h hookPublisher) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) (string, bool) {
+	return h.fn(ctx, req)
+}
+
+func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished(t *testing.T) {
+	t.Parallel()
+
+	callerSrc := []byte("package caller\n\nimport \"example.com/pkg\"\n\nfunc Use() int {\n\treturn pkg.Alpha()\n}\n")
+	manifest := navcapture.CaptureManifest{
+		ScopeID:    "proj-exp",
+		RootID:     "r1",
+		ViewID:     "primary",
+		Revision:   1,
+		Enumerated: true,
+		Files: []navcapture.PinnedFile{{
+			RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)), ContentDigest: "d-caller-1",
+			ReadBytes: func(context.Context) ([]byte, error) { return callerSrc, nil },
+		}},
+	}
+	manifests := staticManifestProvider{manifest: manifest, ok: true}
+
+	areaObs := guidance.SourceNavObservation{
+		AreaReads: []guidance.SourceNavAreaRead{{
+			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/target.go", Revision: "rev1",
+			FirstLine: 1, LastLine: 5, ObservedLines: 5, DirectFiles: 1, CountsKnown: true,
+			Language: "go", DeclaredCallables: []string{"Alpha"},
+		}},
+	}
+	writeObs := guidance.SourceNavObservation{
+		Writes: []guidance.SourceNavCommittedWrite{{
+			RootID: "r1", ViewID: "primary", Path: "pkg/target.go",
+			BeforeRevision: "rev1", AfterRevision: "rev2",
+			BeforeBytes: []byte("package pkg\nfunc Alpha() int { return 1 }\n"),
+			AfterBytes:  []byte("package pkg\nfunc Alpha(n int) int { return n }\n"),
+		}},
+	}
+
+	policies := []struct {
+		name string
+		want string
+		obs  guidance.SourceNavObservation
+	}{
+		{name: "area_context", want: sourcenav.PolicyAreaContext, obs: areaObs},
+		{name: "write_calls", want: sourcenav.PolicyWriteCalls, obs: writeObs},
+	}
+
+	for _, pol := range policies {
+		t.Run(pol.name, func(t *testing.T) {
+			// 1. evalCtx expires AFTER PublishReach succeeds while parentCtx is live:
+			// the already-published pointer MUST be preserved (not dropped).
+			var cancelEval context.CancelFunc
+			var observedBudget time.Duration
+			pub := hookPublisher{fn: func(_ context.Context, _ sourcenav.ReachPublishRequest) (string, bool) {
+				cancelEval()
+				return "@output/reach/committed.txt", true
+			}}
+			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
+			svc.SetEvalContextForTest(func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+				observedBudget = budget
+				ctx, cancel := context.WithCancel(parent)
+				cancelEval = cancel
+				return ctx, cancel
+			})
+			p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+				SessionID: "s1", ProjectID: "proj-exp", SessionOutputDir: "/out",
+				TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+			})
+			if observedBudget != sourcenav.DefaultForegroundBudget {
+				t.Fatalf("foreground budget = %v, want %v", observedBudget, sourcenav.DefaultForegroundBudget)
+			}
+			if !ok || !p.HasNote() || p.Note.Policy != pol.want {
+				t.Fatalf("got ok=%v note=%+v, want policy %s", ok, p.Note, pol.want)
+			}
+			if p.Note.Pointer != "@output/reach/committed.txt" || !strings.Contains(p.Note.Summary, "@output/reach/committed.txt") {
+				t.Fatalf("committed publication dropped on post-commit evalCtx expiry: pointer=%q summary=%q", p.Note.Pointer, p.Note.Summary)
+			}
+
+			// 2. PublishReach declines (screening/storage/publish failure):
+			// note still renders without any false @output/reach/ link.
+			declinePub := hookPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) (string, bool) {
+				return "", false
+			}}
+			svcDecline := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, declinePub)
+			svcDecline.SetEvalContextForTest(func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+				return context.WithCancel(parent)
+			})
+			pDec, okDec := svcDecline.Prepare(t.Context(), sourcenav.EvaluateInput{
+				SessionID: "s2", ProjectID: "proj-exp", SessionOutputDir: "/out",
+				TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+			})
+			if !okDec || !pDec.HasNote() || pDec.Note.Policy != pol.want {
+				t.Fatalf("declined publish got ok=%v note=%+v, want policy %s", okDec, pDec.Note, pol.want)
+			}
+			if pDec.Note.Pointer != "" || strings.Contains(pDec.Note.Summary, "@output/reach/") {
+				t.Fatalf("declined publish leaked false pointer: pointer=%q summary=%q", pDec.Note.Pointer, pDec.Note.Summary)
+			}
+
+			// 3. parentCtx canceled during PublishReach: note is suppressed cleanly.
+			parentCtx, cancelParent := context.WithCancel(t.Context())
+			cancelParentPub := hookPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) (string, bool) {
+				cancelParent()
+				return "@output/reach/canceled.txt", true
+			}}
+			svcCanceled := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, cancelParentPub)
+			svcCanceled.SetEvalContextForTest(func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+				return context.WithCancel(parent)
+			})
+			pCan, okCan := svcCanceled.Prepare(parentCtx, sourcenav.EvaluateInput{
+				SessionID: "s3", ProjectID: "proj-exp", SessionOutputDir: "/out",
+				TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+			})
+			if okCan && pCan.HasNote() {
+				t.Fatalf("canceled parentCtx must suppress note, got %+v", pCan.Note)
+			}
+		})
+	}
+}

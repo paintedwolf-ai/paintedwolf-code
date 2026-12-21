@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
@@ -97,6 +98,19 @@ type Service struct {
 	emittedAreas  map[sessionAreaKey]struct{}
 	inFlightAreas map[sessionAreaKey]uint64
 	activePreps   map[prepKey]*navcapture.ReachPreparation
+	evalContext   func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc)
+}
+
+// SetEvalContextForTest installs a deterministic foreground-budget context
+// factory for tests. Production callers leave this nil and enforce
+// context.WithTimeout(ctx, budget) with budget <= DefaultForegroundBudget.
+func (s *Service) SetEvalContextForTest(fn func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.evalContext = fn
+	s.mu.Unlock()
 }
 
 // NewService constructs a Service bound to optional catalog captures, manifest
@@ -131,7 +145,16 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	if budget <= 0 || budget > DefaultForegroundBudget {
 		budget = DefaultForegroundBudget
 	}
-	evalCtx, cancel := context.WithTimeout(ctx, budget)
+	s.mu.Lock()
+	evalCtxFn := s.evalContext
+	s.mu.Unlock()
+	var evalCtx context.Context
+	var cancel context.CancelFunc
+	if evalCtxFn != nil {
+		evalCtx, cancel = evalCtxFn(ctx, budget)
+	} else {
+		evalCtx, cancel = context.WithTimeout(ctx, budget)
+	}
 	defer cancel()
 	if evalCtx.Err() != nil {
 		if len(deliveredReads) > 0 {
