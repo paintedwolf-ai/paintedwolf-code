@@ -39,6 +39,7 @@ type scan struct {
 	projection, digest string
 	rows               [][]any
 	indexes            map[int]map[string][]int
+	lease              *imageLease
 }
 
 func Register(d *sqlite.Driver) (*Module, error) {
@@ -139,21 +140,36 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
-		return relation.Snapshot{}, ErrGeneration
+	var snapRelease func()
+	if snapshot.Retain != nil {
+		snapRelease = snapshot.Retain()
 	}
-	release, err := m.reserve(m.statement, root, snapshot)
-	if errors.Is(err, graph.ErrLimit) {
-		snapshot, release, err = m.shed(root, load, names, snapshot)
-	}
-	if err != nil {
-		return relation.Snapshot{}, err
-	}
+	var release func()
 	defer func() {
 		if release != nil {
 			release()
 		}
+		if snapRelease != nil {
+			snapRelease()
+		}
 	}()
+	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
+		return relation.Snapshot{}, ErrGeneration
+	}
+	release, err = m.reserve(m.statement, root, snapshot)
+	if errors.Is(err, graph.ErrLimit) {
+		if snapRelease != nil {
+			snapRelease()
+			snapRelease = nil
+		}
+		snapshot, release, err = m.shed(root, load, names, snapshot)
+		if err == nil && snapshot.Retain != nil {
+			snapRelease = snapshot.Retain()
+		}
+	}
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
 	for name, rows := range snapshot.Tables {
 		m.work.Validated += int64(len(rows))
 		o, ok := m.objects[name]
@@ -175,11 +191,12 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	if err := m.statement.Err(); err != nil {
 		return relation.Snapshot{}, err
 	}
+	lease := &imageLease{refs: 1, release: release, snapRelease: snapRelease}
+	release, snapRelease = nil, nil
 	root.id = snapshot.ID
-	root.cache = cached{names: key, release: release, scans: map[string]*scan{}, snapshot: snapshot}
-	release = nil
+	root.cache = cached{names: key, lease: lease, scans: map[string]*scan{}, snapshot: snapshot}
 	for _, name := range names {
-		entry := &scan{rows: snapshot.Tables[name]}
+		entry := &scan{rows: snapshot.Tables[name], lease: lease}
 		m.scans[tableKey{alias, name}] = entry
 		root.cache.scans[name] = entry
 	}

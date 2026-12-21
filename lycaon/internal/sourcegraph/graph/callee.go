@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -16,20 +17,70 @@ type pkgDeclEntry struct {
 	decl summaryDecl
 }
 
+type calleeProjection struct {
+	name     string
+	rows     rows
+	releases []func()
+	refs     int
+	released bool
+}
+
+func (p *calleeProjection) release() {
+	if p == nil || p.released {
+		return
+	}
+	p.released = true
+	rollbackSlice(&p.releases, 0)
+	for k, slice := range p.rows {
+		clear(slice)
+		delete(p.rows, k)
+	}
+	p.rows = nil
+}
+
 type summaryView struct {
-	root        string
-	writes      pythonMutations
-	byTarget    rows
-	projections map[string]rows
-	docs        []*fileSummary
-	byPath      map[string]*fileSummary
-	modules     map[namespace][]*fileSummary
-	pkgEntries  map[namespace][]pkgDeclEntry
-	goFuncs     map[goFunction][]pkgDeclEntry
-	omissions   []omission
-	visited     int
-	packages    pythonPackages
-	leftOut     leftOutIndex
+	root         string
+	writes       pythonMutations
+	recentCallee *calleeProjection
+	liveCallees  map[*calleeProjection]bool
+	projections  map[string]rows
+	docs         []*fileSummary
+	byPath       map[string]*fileSummary
+	modules      map[namespace][]*fileSummary
+	pkgEntries   map[namespace][]pkgDeclEntry
+	goFuncs      map[goFunction][]pkgDeclEntry
+	omissions    []omission
+	visited      int
+	packages     pythonPackages
+	leftOut      leftOutIndex
+}
+
+func (v *summaryView) releaseRecentCallee() {
+	if v == nil || v.recentCallee == nil {
+		return
+	}
+	old := v.recentCallee
+	v.recentCallee = nil
+	if old.refs == 0 {
+		delete(v.liveCallees, old)
+		old.release()
+	}
+}
+
+func (v *summaryView) releaseAllCallees() {
+	if v == nil {
+		return
+	}
+	if v.recentCallee != nil {
+		old := v.recentCallee
+		v.recentCallee = nil
+		delete(v.liveCallees, old)
+		old.release()
+	}
+	for p := range v.liveCallees {
+		delete(v.liveCallees, p)
+		p.release()
+	}
 }
 
 func (s *Source) summaryInventory(ctx context.Context) error {
@@ -47,6 +98,7 @@ func (s *Source) summaryInventory(ctx context.Context) error {
 		return err
 	}
 	v := &summaryView{
+		liveCallees: map[*calleeProjection]bool{},
 		projections: map[string]rows{},
 		byPath:      map[string]*fileSummary{},
 		modules:     map[namespace][]*fileSummary{},
@@ -113,6 +165,9 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	if err := s.summaryInventory(ctx); err != nil {
 		return relation.Snapshot{}, err
 	}
+	if name != "" {
+		return s.projectCallee(ctx, name)
+	}
 	requested := demand{}
 	for _, table := range tables {
 		requested[table] = true
@@ -125,7 +180,10 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		}
 	}
 	if ready := s.compact.projections[which]; ready != nil {
-		return s.filter(ctx, ready, name)
+		if err := s.valid(ctx); err != nil {
+			return relation.Snapshot{}, err
+		}
+		return s.snapshot(ready, true, false), nil
 	}
 	mark := len(s.releases)
 	defer func() {
@@ -133,6 +191,82 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			s.rollback(mark)
 		}
 	}()
+	built, err := s.buildProjection(ctx, requested, "", &s.releases)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	if err := s.valid(ctx); err != nil {
+		return relation.Snapshot{}, err
+	}
+	s.compact.projections[which] = built
+	return s.snapshot(built, true, false), nil
+}
+
+func (s *Source) projectCallee(ctx context.Context, name string) (relation.Snapshot, error) {
+	if p := s.compact.recentCallee; p != nil && p.name == name {
+		if err := s.valid(ctx); err != nil {
+			return relation.Snapshot{}, err
+		}
+		return s.calleeSnapshot(p), nil
+	}
+	if err := ctx.Err(); err != nil {
+		return relation.Snapshot{}, err
+	}
+	s.compact.releaseRecentCallee()
+	p := &calleeProjection{name: name}
+	defer func() {
+		if p != nil {
+			p.release()
+		}
+	}()
+	built, err := s.buildProjection(ctx, demand{"calls": true}, name, &p.releases)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	if err := s.valid(ctx); err != nil {
+		return relation.Snapshot{}, err
+	}
+	p.rows = built
+	s.compact.recentCallee = p
+	snap := s.calleeSnapshot(p)
+	p = nil
+	return snap, nil
+}
+
+func (s *Source) calleeSnapshot(p *calleeProjection) relation.Snapshot {
+	snap := s.snapshot(p.rows, true, false)
+	v := s.compact
+	snap.Retain = func() func() {
+		s.mu.Lock()
+		if p.released || s.closed || s.compact != v {
+			s.mu.Unlock()
+			return func() {}
+		}
+		p.refs++
+		v.liveCallees[p] = true
+		s.mu.Unlock()
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if p.released {
+					return
+				}
+				p.refs--
+				if p.refs == 0 {
+					delete(v.liveCallees, p)
+					if v.recentCallee != p {
+						p.release()
+					}
+				}
+			})
+		}
+	}
+	return snap
+}
+
+func (s *Source) buildProjection(ctx context.Context, requested demand, callee string, chargeDst *[]func()) (rows, error) {
 	a := newAnalysis(rows{}, requested)
 	for table := range requested {
 		a.rows[table] = nil
@@ -147,19 +281,18 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	a.leftOut.emitted = map[namespace]bool{}
 	for _, m := range s.compact.docs {
 		if err := ctx.Err(); err != nil {
-			return relation.Snapshot{}, err
+			return nil, err
 		}
-		if err := s.projectFile(ctx, a, requested, root, m); err != nil {
-			return relation.Snapshot{}, err
+		if err := s.projectFile(ctx, a, requested, callee, chargeDst, root, m); err != nil {
+			return nil, err
 		}
 	}
 	a.finish()
-	s.compact.projections[which] = a.rows
-	return s.filter(ctx, a.rows, name)
+	return a.rows, nil
 }
 
-func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand, root string, m *fileSummary) error {
-	chargeMark := len(s.releases)
+func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand, callee string, chargeDst *[]func(), root string, m *fileSummary) error {
+	chargeMark := len(*chargeDst)
 	defMark := len(a.rows["definitions"])
 	callMark := len(a.rows["calls"])
 	diagMark := len(a.rows["diagnostics"])
@@ -169,7 +302,7 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 		a.rows[rel] = slice[:mark]
 	}
 	rollbackFile := func() {
-		s.rollback(chargeMark)
+		rollbackSlice(chargeDst, chargeMark)
 		clearRows("definitions", defMark)
 		clearRows("calls", callMark)
 		clearRows("diagnostics", diagMark)
@@ -183,7 +316,7 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 	}
 	prefix := filePrefix(root, m.exports.file)
 	if requested["definitions"] {
-		if err := s.charge(ctx, int64(512*len(m.exports.decls))); err != nil {
+		if err := s.chargeTo(ctx, chargeDst, int64(512*len(m.exports.decls))); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
@@ -206,7 +339,7 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 	}
 	var unresolvedByReason map[string]int
 	if m.sites.unresolved > 0 {
-		if err := s.charge(ctx, int64(256*m.sites.unresolved)); err != nil {
+		if err := s.chargeTo(ctx, chargeDst, int64(256*m.sites.unresolved)); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
@@ -238,7 +371,7 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 			}
 		}
 		if !resolved {
-			if err := s.charge(ctx, 256); err != nil {
+			if err := s.chargeTo(ctx, chargeDst, 256); err != nil {
 				if errors.Is(err, ErrLimit) {
 					rollbackFile()
 					return nil
@@ -251,8 +384,10 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 			unresolvedByReason[classifyUnresolved(len(options), basis)]++
 			continue
 		}
-
-		if err := s.charge(ctx, 1024); err != nil {
+		if callee != "" && target.qualified != callee {
+			continue
+		}
+		if err := s.chargeTo(ctx, chargeDst, 1024); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
@@ -266,9 +401,10 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 			a.gap(m.exports.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
 		}
 		a.emit("calls", owner.qualified, target.qualified, m.exports.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), target.id, int64(n.Column), site.use, m.exports.file.Lang)
+		s.callRowsBuilt++
 	}
 	if len(leftOutSets) > 0 {
-		if err := s.charge(ctx, int64(256*len(leftOutSets))); err != nil {
+		if err := s.chargeTo(ctx, chargeDst, int64(256*len(leftOutSets))); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
@@ -287,30 +423,4 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 		}
 	}
 	return nil
-}
-
-func (s *Source) filter(ctx context.Context, ready rows, name string) (relation.Snapshot, error) {
-	if name != "" {
-		if s.compact.byTarget == nil {
-			mark := len(s.releases)
-			if err := s.charge(ctx, int64(512+len(ready["calls"])*256)); err != nil {
-				return relation.Snapshot{}, err
-			}
-			projected := make(rows)
-			for _, row := range ready["calls"] {
-				if err := ctx.Err(); err != nil {
-					s.rollback(mark)
-					return relation.Snapshot{}, err
-				}
-				target := row[1].(string)
-				projected[target] = append(projected[target], row)
-			}
-			s.compact.byTarget = projected
-		}
-		ready = rows{"calls": s.compact.byTarget[name], "coverage": ready["coverage"], "diagnostics": ready["diagnostics"]}
-	}
-	if err := s.valid(ctx); err != nil {
-		return relation.Snapshot{}, err
-	}
-	return s.snapshot(ready, true, false), nil
 }

@@ -39,6 +39,7 @@ type Source struct {
 	liveMark                    int
 	comparison                  rows
 	base                        View
+	callRowsBuilt               uint64
 }
 
 var _ relation.LimitedSource = (*Source)(nil)
@@ -83,6 +84,9 @@ func (s *Source) Close() error {
 	s.paths = nil
 	s.live = nil
 	s.calls = nil
+	if s.compact != nil {
+		s.compact.releaseAllCallees()
+	}
 	s.compact = nil
 	s.comparison = nil
 	s.base = nil
@@ -92,20 +96,37 @@ func (s *Source) Close() error {
 	return nil
 }
 
+// CallRowsBuilt returns the number of calls relation rows constructed by this
+// source across its lifetime.
+func (s *Source) CallRowsBuilt() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.callRowsBuilt
+}
+
 func (s *Source) rollback(mark int) {
-	for i := len(s.releases) - 1; i >= mark; i-- {
-		s.releases[i]()
-		s.releases[i] = nil
+	rollbackSlice(&s.releases, mark)
+}
+
+func rollbackSlice(dst *[]func(), mark int) {
+	releases := *dst
+	for i := len(releases) - 1; i >= mark; i-- {
+		releases[i]()
+		releases[i] = nil
 	}
-	s.releases = s.releases[:mark]
+	*dst = releases[:mark]
 }
 
 func (s *Source) charge(ctx context.Context, n int64) error {
+	return s.chargeTo(ctx, &s.releases, n)
+}
+
+func (s *Source) chargeTo(ctx context.Context, dst *[]func(), n int64) error {
 	free, err := s.cache.reserveTransient(ctx, s.id.RootID, n, s.transient)
 	if err != nil {
 		return err
 	}
-	s.releases = append(s.releases, free)
+	*dst = append(*dst, free)
 	return nil
 }
 
@@ -257,6 +278,10 @@ func (s *Source) Trim() bool {
 		return true
 	}
 	if s.compact != nil && s.live == nil {
+		if len(s.compact.liveCallees) > 0 {
+			return false
+		}
+		s.compact.releaseRecentCallee()
 		s.compact = nil
 		s.rollback(s.compactMark)
 		return true
