@@ -5,7 +5,6 @@ package settings
 // Approval tiers come from platform/tools/native-tools.yaml.
 var (
 	reversibleTools = []string{
-		"adjust_worker",
 		"answer_decision",
 		"ask_user",
 		"code_rewrite",
