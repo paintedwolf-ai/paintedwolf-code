@@ -1,11 +1,20 @@
 package repomap
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
@@ -71,36 +80,129 @@ func TestTaggerInitializationFailuresRemainVisible(t *testing.T) {
 	}
 }
 
-func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
-	fixtures := []struct{ language, source string }{
-		{"go", "package p\ntype Box struct{}\nfunc (b *Box) Run() {}\n"},
-		{"python", "class Box:\n    def run(self):\n        return 1\n"},
-		{"typescript", "export interface Box { run(): void }\nexport function make() {}\n"},
-		{"rust", "pub struct Box {}\npub fn run() {}\n"},
-		{"css", "#main { color: red; }\n.item { display: block; }\n"},
-		{"html", "<!DOCTYPE html><html><body><h1>Title</h1></body></html>\n"},
-	}
-	cache := &taggerCache{}
-	for _, fixture := range fixtures {
-		t.Run(fixture.language, func(t *testing.T) {
-			entry := *grammars.DetectLanguageByName(fixture.language)
-			src := []byte(fixture.source)
-			parsed := cache.tagWithOptions(t.Context(), entry, src, true)
-			if parsed.failure != nil || parsed.noTagger || parsed.tree == nil {
-				t.Fatalf("cached tag %s: %+v", fixture.language, parsed)
-			}
-			defer parsed.tree.Release()
+type supportedTaggerFixture struct {
+	language string
+	source   string
+}
 
-			q := grammars.ResolveTagsQuery(entry)
-			tg, err := gotreesitter.NewTagger(entry.Language(), q)
-			if err != nil {
-				t.Fatalf("NewTagger %s: %v", fixture.language, err)
+func loadSupportedTaggerFixtures(t *testing.T) []supportedTaggerFixture {
+	t.Helper()
+	supported := filekind.SupportedLanguages()
+	if len(supported) == 0 {
+		t.Fatal("filekind.SupportedLanguages() returned empty list")
+	}
+	matrixPath := filepath.Join("..", "structrewrite", "language_matrix_test.go")
+	parsed, err := parser.ParseFile(token.NewFileSet(), matrixPath, nil, 0)
+	if err != nil {
+		t.Fatalf("parse supported-language matrix %s: %v", matrixPath, err)
+	}
+	byLang := map[string]string{}
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		values, ok := node.(*ast.ValueSpec)
+		if !ok || len(values.Names) != 1 || values.Names[0].Name != "languageShapeMatrix" || len(values.Values) != 1 {
+			return true
+		}
+		matrix, ok := values.Values[0].(*ast.CompositeLit)
+		if !ok {
+			return false
+		}
+		for _, element := range matrix.Elts {
+			entry, ok := element.(*ast.CompositeLit)
+			if !ok || len(entry.Elts) < 2 {
+				continue
 			}
-			want := tg.TagTree(parsed.tree)
-			if !reflect.DeepEqual(parsed.tags, want) {
-				t.Fatalf("tag parity mismatch for %s:\ngot:  %+v\nwant: %+v", fixture.language, parsed.tags, want)
+			langLit, langOK := entry.Elts[0].(*ast.BasicLit)
+			srcLit, srcOK := entry.Elts[1].(*ast.BasicLit)
+			if !langOK || !srcOK {
+				continue
 			}
-		})
+			lang, langErr := strconv.Unquote(langLit.Value)
+			src, srcErr := strconv.Unquote(srcLit.Value)
+			if langErr != nil || srcErr != nil {
+				continue
+			}
+			byLang[lang] = src
+		}
+		return false
+	})
+	var missing []string
+	fixtures := make([]supportedTaggerFixture, 0, len(supported))
+	for _, lang := range supported {
+		src, ok := byLang[lang]
+		if !ok {
+			missing = append(missing, lang)
+			continue
+		}
+		fixtures = append(fixtures, supportedTaggerFixture{language: lang, source: src})
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		t.Fatalf("supported languages missing from languageShapeMatrix: %v", missing)
+	}
+	return fixtures
+}
+
+// TestCachedQueryMatchesGotreesitterTaggerParity enforces direct equality
+// between taggerCache.tagWithOptions and gotreesitter.NewTagger.TagTree across
+// every supported language with a non-empty tags query (plus CSS), checking
+// exact tag name, kind, range, order, and multiplicity and rejecting vacuous
+// empty reference tag lists.
+func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
+	fixtures := loadSupportedTaggerFixtures(t)
+	fixtures = append(fixtures, supportedTaggerFixture{
+		language: "css",
+		source:   "#main { color: red; }\n.item { display: block; }\n",
+	})
+
+	cache := &taggerCache{}
+	var checked int
+	var violations []string
+	for _, fixture := range fixtures {
+		entry := grammars.DetectLanguageByName(fixture.language)
+		if entry == nil {
+			violations = append(violations, fmt.Sprintf("%s: grammar not found", fixture.language))
+			continue
+		}
+		q := grammars.ResolveTagsQuery(*entry)
+		if strings.TrimSpace(q) == "" {
+			continue
+		}
+		checked++
+		src := []byte(fixture.source)
+		op := uuid.NewString()
+		opCtx := workcount.Operation(t.Context(), op)
+		parsed := cache.tagWithOptions(opCtx, *entry, src, true)
+		if parsed.failure != nil || parsed.noTagger || parsed.tree == nil {
+			violations = append(violations, fmt.Sprintf("%s: cached tag failed: %+v", fixture.language, parsed))
+			if parsed.tree != nil {
+				parsed.tree.Release()
+			}
+			continue
+		}
+		if parses := tsparsetest.Total(op); parses != 1 {
+			violations = append(violations, fmt.Sprintf("%s: cached tag ran %d parses, want 1", fixture.language, parses))
+		}
+		tg, err := gotreesitter.NewTagger(entry.Language(), q)
+		if err != nil {
+			violations = append(violations, fmt.Sprintf("%s: NewTagger failed: %v", fixture.language, err))
+			parsed.tree.Release()
+			continue
+		}
+		want := tg.TagTree(parsed.tree)
+		parsed.tree.Release()
+		if len(want) == 0 {
+			violations = append(violations, fmt.Sprintf("%s: reference tagger produced 0 tags (vacuous parity)", fixture.language))
+			continue
+		}
+		if !reflect.DeepEqual(parsed.tags, want) {
+			violations = append(violations, fmt.Sprintf("%s: cached tagger mismatch:\ngot:  %+v\nwant: %+v", fixture.language, parsed.tags, want))
+		}
+	}
+	if checked == 0 {
+		t.Fatal("discovered 0 supported languages with a tags query")
+	}
+	if len(violations) > 0 {
+		t.Fatalf("cached tagger parity violations across %d languages:\n%s", checked, strings.Join(violations, "\n"))
 	}
 }
 

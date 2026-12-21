@@ -703,12 +703,19 @@ func (it *PathCandidateIterator) validateOneDirectory(ctx context.Context, osRoo
 	} else {
 		it.dirBaselines[dir] = info
 	}
-	f, err := osRoot.Open(rel)
+	f, err := it.openDirForCheck(osRoot, rel)
 	if err != nil {
 		return FrontierFault, err.Error()
 	}
 	_ = f.Close()
 	return "", ""
+}
+
+func (it *PathCandidateIterator) openDirForCheck(osRoot *os.Root, rel string) (*os.File, error) {
+	if it.openDirHook != nil {
+		return it.openDirHook(osRoot, rel)
+	}
+	return osRoot.Open(rel)
 }
 
 // SubtreeEntryCount returns the total count of indexed descendant entries under

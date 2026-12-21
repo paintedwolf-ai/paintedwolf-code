@@ -45,7 +45,7 @@ func buildRgCandidateQuery(spec rgCandidatePlanSpec) sourcecatalog.PathCandidate
 	if len(posGlobs) == 1 {
 		g := posGlobs[0]
 		if !g.anchored {
-			a := analyzeGlob(g.raw)
+			a := analyzeGlob(g.raw, false)
 			switch {
 			case a.exact != "":
 				q.BasenameExact = a.exact
@@ -58,7 +58,7 @@ func buildRgCandidateQuery(spec rgCandidatePlanSpec) sourcecatalog.PathCandidate
 				q.RequiredLiterals = append(q.RequiredLiterals, a.longestLiteral)
 			}
 		} else if !strings.Contains(spec.dirDisplay, "..") && !strings.Contains(g.raw, "..") {
-			if lit := pathGlobNecessaryLiteral(g.raw); lit != "" {
+			if lit := pathGlobNecessaryLiteral(g.raw, true); lit != "" {
 				q.RequiredLiterals = append(q.RequiredLiterals, lit)
 			}
 		}
@@ -125,16 +125,20 @@ func (r *grepRun) newIndexedRgTraversal() *indexedRgTraversal {
 	}
 }
 
-func pathGlobNecessaryLiteral(pat string) string {
+func pathGlobNecessaryLiteral(pat string, filenames bool) string {
 	trimmed := strings.TrimPrefix(pat, "./")
 	trimmed = strings.TrimPrefix(trimmed, "/")
 	if trimmed == "" || strings.Contains(trimmed, "..") || strings.Contains(trimmed, "//") {
 		return ""
 	}
-	a := analyzeGlob(trimmed)
+	a := analyzeGlob(trimmed, filenames)
 	best := ""
-	for _, lit := range a.literals {
+	for i, lit := range a.literals {
 		lit = strings.TrimPrefix(lit, "./")
+		lit = strings.TrimLeft(lit, "/")
+		if !filenames && i == 0 && strings.HasPrefix(trimmed, ".") {
+			lit = strings.TrimLeft(lit, ".")
+		}
 		if len(lit) > len(best) {
 			best = lit
 		}
