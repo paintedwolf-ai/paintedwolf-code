@@ -14,13 +14,14 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// AdvisoryRetentionDeps configures sibling @output/ view and CT09 recall
+// AdvisoryRetentionDeps configures sibling @output/ view and recall
 // evidence retention for overflowing optional tool.post_invoke warnings.
 type AdvisoryRetentionDeps struct {
 	DataDir                string
@@ -38,9 +39,12 @@ func (m *Service) SetAdvisoryRetention(deps AdvisoryRetentionDeps) {
 }
 
 type advisoryRetentionResult struct {
-	outputPath        string
-	evidenceHandle    string
-	complete          bool
+	outputPath     string
+	evidenceHandle string
+	complete       bool
+	// recallComplete holds when one recall handle read returns the whole
+	// retained detail.
+	recallComplete    bool
 	unavailableReason string
 }
 
@@ -76,7 +80,7 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	if displaySubject == nil {
 		displaySubject = Subject("", decision.Data)
 	}
-	itemCap := guidance.OptionalPostInvokeCeiling(decision.Code)
+	itemCap := guidance.OptionalPostInvokeCeiling(decision.Emit)
 	ceiling := meta.Budget.RemainingFor(itemCap, needsSep)
 
 	// Fail closed on ALL optional paths (within-budget AND overflowing) whenever
@@ -305,6 +309,7 @@ func (m *Service) retainAdvisoryOverflow(
 			slog.WarnContext(ctx, "advisory evidence commit failed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
 		} else {
 			res.evidenceHandle = strings.TrimSpace(handle)
+			res.recallComplete = complete && strings.Count(strings.TrimRight(retained, "\n"), "\n") < recall.BodyMaxLines
 		}
 	}
 	if res.outputPath == "" && res.evidenceHandle == "" {
@@ -386,6 +391,11 @@ type advisoryListInfo struct {
 	total int
 }
 
+// extractAdvisoryList decodes producer-specific list items, totals, and
+// completeness flags from Decision.Data. It cannot be derived from the OAR
+// policy catalog because each producer uses a distinct fact shape (string
+// slices, semicolon-delimited strings, or place maps with separate total and
+// omitted keys) that requires_facts does not describe.
 func extractAdvisoryList(code string, data map[string]any) (advisoryListInfo, bool) {
 	if data == nil {
 		return advisoryListInfo{}, true
@@ -411,18 +421,18 @@ func extractAdvisoryList(code string, data map[string]any) (advisoryListInfo, bo
 		complete := len(items) >= total
 		return advisoryListInfo{items: items, total: total}, complete
 	case toolrejection.EditorConfigMismatchCode:
-		raw, _ := data["editorconfig_lines"].(string)
-		var items []string
-		if raw != "" {
-			for _, part := range strings.Split(raw, "; ") {
-				if p := strings.TrimSpace(part); p != "" {
-					items = append(items, p)
-				}
-			}
+		if _, hasStructured := data["editorconfig_entries"]; hasStructured {
+			items := stringSliceFromAny(data["editorconfig_entries"])
+			total := intFromAny(data["editorconfig_entries_total"], len(items))
+			complete := boolFromAny(data["editorconfig_entries_complete"]) && len(items) >= total
+			return advisoryListInfo{items: items, total: total}, complete
 		}
-		total := intFromAny(data["editorconfig_files_total"], len(items))
-		complete := boolFromAny(data["editorconfig_lines_complete"])
-		return advisoryListInfo{items: items, total: total}, complete
+		// Legacy display-only editorconfig_lines carries joined prose without
+		// item boundaries; treat it as opaque rather than splitting on "; ".
+		if raw, _ := data["editorconfig_lines"].(string); raw != "" {
+			return advisoryListInfo{}, false
+		}
+		return advisoryListInfo{}, true
 	case toolrejection.SecretReferenceNotResolvedCode:
 		items := pythonPlaceLabels(data["secret_unresolved_places"])
 		total := intFromAny(data["secret_unresolved_places_total"], len(items))
@@ -525,15 +535,52 @@ func renderBoundedAdvisory(
 	return tryWithPointer("")
 }
 
+func canReadOutputFile(reach toolreach.Request) bool {
+	if !reach.Known() {
+		return false
+	}
+	if reach.Status("read") == toolreach.Callable || reach.Status("python") == toolreach.Callable {
+		return true
+	}
+	if reach.Status("command") == toolreach.Callable {
+		for _, prog := range []string{"cat", "head", "tail", "sed", "grep", "read", "python"} {
+			if reach.Program(prog) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func canRecallHandle(reach toolreach.Request) bool {
+	return reach.Known() && reach.Status("recall") == toolreach.Callable && reach.AcceptsField("recall", "query")
+}
+
 func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult) (longPtr, shortPtr string) {
+	canReadFile := canReadOutputFile(reach)
+	canRecall := canRecallHandle(reach)
+
 	prefix := "Full detail"
 	if !ret.complete {
 		prefix = "Partial detail"
 	}
+	hasFile := canReadFile && ret.outputPath != ""
+	hasRecall := canRecall && ret.evidenceHandle != ""
+
 	switch {
-	case reach.CanReadOutputFile() && ret.outputPath != "":
+	case hasFile && hasRecall && ret.recallComplete:
+		longPtr = fmt.Sprintf("%s: %s (or recall handle:%s).", prefix, ret.outputPath, ret.evidenceHandle)
+		shortPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
+	case hasFile:
 		longPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
 		shortPtr = longPtr
+	case hasRecall:
+		recallPrefix := "Full detail"
+		if !ret.recallComplete {
+			recallPrefix = "Partial detail"
+		}
+		longPtr = fmt.Sprintf(`%s: recall(query="handle:%s").`, recallPrefix, ret.evidenceHandle)
+		shortPtr = fmt.Sprintf("%s: recall handle:%s.", recallPrefix, ret.evidenceHandle)
 	case ret.unavailableReason == "quota_exceeded":
 		longPtr = "Full detail unavailable (session output quota exceeded)."
 		shortPtr = "Detail unavailable (quota)."

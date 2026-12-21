@@ -1,6 +1,8 @@
 package promptsource
 
 import (
+	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -8,35 +10,95 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestMergePostToolFactsPreservesCodeOnlyFactsAndWinningOrder(t *testing.T) {
-	subjA := &api.FeedbackSubject{Kind: "file", ID: "a.go"}
-	raised := guidance.ToolResultFacts{}.
-		WithFeedback("CODE_A", map[string]any{"raw": "secret"}, subjA)
+type raisedEntry struct {
+	code    string
+	subject *api.FeedbackSubject
+}
 
-	// Post replaces CODE_A and also carries an unrelated code-only fact CODE_B
-	// (present in Codes with no corresponding Feedback entry).
-	post := guidance.ToolResultFacts{
-		Codes: []string{"CODE_A", "CODE_B"},
-		Feedback: []api.ToolFeedback{
-			{Code: "CODE_A", Details: map[string]any{"raw": "[REDACTED]"}, Subject: subjA},
-		},
-		Rendered: []string{"CODE_A"},
-	}.WithReplacedFeedback("CODE_A", subjA)
+// Over raised feedback lists, every subset of them replaced by post-tool
+// delivery, and post-tool code-only facts in either order: each replaced entry
+// takes the screened details in its own place, the others keep theirs, raised
+// code order leads, every post-tool code survives once, and no replaced code
+// gains an empty duplicate.
+func TestMergePostToolFactsOverReplacementsAndCodeOnlyFacts(t *testing.T) {
+	s1 := &api.FeedbackSubject{Kind: "file", ID: "a.go"}
+	s2 := &api.FeedbackSubject{Kind: "file", ID: "b.go"}
+	pool := []raisedEntry{{"CODE_A", s1}, {"CODE_A", s2}, {"CODE_B", nil}}
+	var raisedLists [][]raisedEntry
+	for _, perm := range [][]int{{0}, {2}, {0, 1}, {1, 0}, {0, 2}, {2, 0}, {0, 1, 2}, {2, 1, 0}, {1, 2, 0}} {
+		var list []raisedEntry
+		for _, i := range perm {
+			list = append(list, pool[i])
+		}
+		raisedLists = append(raisedLists, list)
+	}
+	codeOnlySets := [][]string{nil, {"CODE_C"}, {"CODE_C", "CODE_D"}, {"CODE_D", "CODE_C"}}
+	for _, raisedList := range raisedLists {
+		raised := guidance.ToolResultFacts{}
+		for i, e := range raisedList {
+			raised = raised.WithFeedback(e.code, map[string]any{"raw": fmt.Sprintf("raw-%d", i)}, e.subject)
+		}
+		for mask := range 1 << len(raisedList) {
+			for _, codeOnly := range codeOnlySets {
+				post := guidance.ToolResultFacts{}
+				replaced := map[int]bool{}
+				for i, e := range raisedList {
+					if mask&(1<<i) == 0 {
+						continue
+					}
+					replaced[i] = true
+					post.Feedback = append(post.Feedback, api.ToolFeedback{Code: e.code, Details: map[string]any{"raw": fmt.Sprintf("screened-%d", i)}, Subject: e.subject})
+					if !slices.Contains(post.Codes, e.code) {
+						post.Codes = append(post.Codes, e.code)
+					}
+					post.Rendered = append(post.Rendered, e.code)
+					post = post.WithReplacedFeedback(e.code, e.subject)
+				}
+				for _, code := range codeOnly {
+					if !slices.Contains(post.Codes, code) {
+						post.Codes = append(post.Codes, code)
+					}
+				}
+				label := fmt.Sprintf("raised=%v mask=%b codeOnly=%v", raisedList, mask, codeOnly)
+				merged := mergePostToolFacts(raised, post)
 
-	merged := mergePostToolFacts(raised, post)
-	if !slices.Equal(merged.Codes, []string{"CODE_A", "CODE_B"}) {
-		t.Fatalf("merged.Codes = %v, want [CODE_A CODE_B] preserving winning order and code-only B", merged.Codes)
+				if len(merged.Feedback) < len(raised.Feedback) {
+					t.Fatalf("%s: feedback shrank to %+v", label, merged.Feedback)
+				}
+				for i, e := range raisedList {
+					got := merged.Feedback[i]
+					want := fmt.Sprintf("raw-%d", i)
+					if replaced[i] {
+						want = fmt.Sprintf("screened-%d", i)
+					}
+					if got.Code != e.code || !reflect.DeepEqual(got.Subject, e.subject) || got.Details["raw"] != want {
+						t.Fatalf("%s: entry %d = %+v, want %s %v with %s", label, i, got, e.code, e.subject, want)
+					}
+				}
+				if !slices.Equal(merged.Codes[:len(raised.Codes)], raised.Codes) {
+					t.Fatalf("%s: codes %v lost the raised order %v", label, merged.Codes, raised.Codes)
+				}
+				for _, code := range post.Codes {
+					if n := countOf(merged.Codes, code); n != 1 {
+						t.Fatalf("%s: code %s appears %d times in %v", label, code, n, merged.Codes)
+					}
+				}
+				for _, extra := range merged.Feedback[len(raised.Feedback):] {
+					if slices.ContainsFunc(raisedList, func(e raisedEntry) bool { return e.code == extra.Code }) {
+						t.Fatalf("%s: raised code %s gained a duplicate entry %+v", label, extra.Code, extra)
+					}
+				}
+			}
+		}
 	}
-	if merged.PrimaryCode() != "CODE_A" {
-		t.Fatalf("PrimaryCode = %q, want CODE_A", merged.PrimaryCode())
+}
+
+func countOf(codes []string, code string) int {
+	n := 0
+	for _, c := range codes {
+		if c == code {
+			n++
+		}
 	}
-	if len(merged.Feedback) != 2 {
-		t.Fatalf("expected exactly 2 feedback entries (screened A + code-only B, no duplicate empty A), got %d: %+v", len(merged.Feedback), merged.Feedback)
-	}
-	if merged.Feedback[0].Code != "CODE_A" || merged.Feedback[0].Details["raw"] != "[REDACTED]" {
-		t.Fatalf("CODE_A was not replaced in place with screened details: %+v", merged.Feedback[0])
-	}
-	if merged.Feedback[1].Code != "CODE_B" {
-		t.Fatalf("unrelated code-only fact CODE_B was dropped or reordered: %+v", merged.Feedback[1])
-	}
+	return n
 }

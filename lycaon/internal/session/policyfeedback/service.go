@@ -101,11 +101,11 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 	if err != nil || banner == nil || strings.TrimSpace(banner.Body) == "" {
 		return output, facts
 	}
-	if guidance.IsOptionalPostInvokeWarn(anchor, string(decision.Effect), decision.Category, decision.Code) {
+	if guidance.IsOptionalPostInvokeWarn(anchor, string(decision.Effect), decision.Category, decision.Emit) {
 		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
 		needsSep := output != ""
 		bounded := m.boundOptionalPostInvokeWarn(ctx, decision, banner.Body, needsSep, meta)
-		nextFacts := facts.WithInlineAdvisory(decision.Code, bounded.details, bounded.subject)
+		nextFacts := facts.WithFeedback(decision.Code, bounded.details, bounded.subject)
 		if bounded.hasOrig {
 			nextFacts = nextFacts.WithReplacedFeedback(decision.Code, bounded.origSubject)
 		}
