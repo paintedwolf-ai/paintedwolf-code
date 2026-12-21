@@ -184,7 +184,7 @@ else
   if [[ -z "${GO_TEST_TIMEOUT_SECONDS}" ]]; then
     GO_TEST_TIMEOUT_SECONDS="$(python3 "${ROOT}/scripts/test-execution.py" backstop --name "${NAME}")"
   fi
-  # No package fails on elapsed time; the watchdog below is the run's one limit.
+  # The watchdog below is the run's one limit; the exec program gives each binary what is left of it.
   TEST_ARGS=(-json -p "${P_PKGS}")
   # The exec wrapper chooses test parallelism when it knows the package.
   if [[ -z "${PW_TEST_STAGE_EVENTS:-}" ]] || (( P_INTRA < GOMAXPROCS )); then
@@ -199,7 +199,8 @@ else
   TEST_ARGS+=("${PKGS[@]}")
 fi
 
-python3 "$ROOT/scripts/process-group-watchdog.py" --validate "${GO_TEST_TIMEOUT_SECONDS}"
+PW_TEST_WATCHDOG_DEADLINE="$(python3 "$ROOT/scripts/process-group-watchdog.py" --deadline "${GO_TEST_TIMEOUT_SECONDS}")"
+export PW_TEST_WATCHDOG_DEADLINE
 python3 "$ROOT/scripts/test-execution.py" go-arguments -- "${TEST_ARGS[@]}" >"${RUN_DIR}/bounded-go.argv"
 BOUNDED_GO=()
 while IFS= read -r -d '' arg; do

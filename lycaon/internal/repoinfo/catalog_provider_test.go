@@ -38,8 +38,7 @@ func TestBoundedBriefSettlesWithoutEstablishingAnEmptyRepository(t *testing.T) {
 	defer func() { _ = provider.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	brief, err := repotest.AwaitBrief(ctx, provider, root)
-	testutil.FailErr(t, "await bounded brief", err)
+	brief := repotest.AwaitBrief(t, provider, root)
 	if brief.FileCount != 0 || !brief.Partial || brief.Refreshing {
 		t.Fatalf("bounded brief: %+v", brief)
 	}
@@ -66,9 +65,7 @@ func TestCatalogProviderProjectsSharedGeneration(t *testing.T) {
 		return repoinfo.CatalogRoot{ProjectID: "p1", RootID: "r1"}, true, nil
 	}, "")
 	defer func() { _ = provider.Close() }()
-	ctx := t.Context()
-	brief, err := repotest.AwaitBrief(ctx, provider, root)
-	testutil.FailErr(t, "await brief", err)
+	brief := repotest.AwaitBrief(t, provider, root)
 	if brief.FileCount != 1 || len(brief.Languages) != 1 || brief.Languages[0] != "Go" {
 		t.Fatalf("brief = %+v", brief)
 	}
@@ -85,8 +82,7 @@ func TestBriefRevokesEmptyClaimWhenItsIndexRefreshFails(t *testing.T) {
 	defer func() { _ = provider.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	brief, err := repotest.AwaitBrief(ctx, provider, root)
-	testutil.FailErr(t, "measure empty repository", err)
+	brief := repotest.AwaitBrief(t, provider, root)
 	if brief.Partial || brief.FileCount != 0 {
 		t.Fatalf("initial brief: %+v", brief)
 	}
@@ -96,7 +92,7 @@ func TestBriefRevokesEmptyClaimWhenItsIndexRefreshFails(t *testing.T) {
 		status, statusErr := catalog.Trees.IndexStatus(ctx, "p", sourcecatalog.Root{ID: "r", Path: root})
 		return statusErr != nil || status.Error != ""
 	})
-	brief, err = provider.Brief(ctx, root)
+	brief, err := provider.Brief(ctx, root)
 	testutil.FailErr(t, "read failed refresh", err)
 	if !brief.Partial || brief.Refreshing {
 		t.Fatalf("failed refresh did not revoke completeness: %+v", brief)
@@ -116,13 +112,8 @@ func TestSharedProviderMeasuresEachRootIndependently(t *testing.T) {
 		return repoinfo.CatalogRoot{ProjectID: "project", RootID: "root"}, path == primary, nil
 	}, "")
 	t.Cleanup(func() { _ = provider.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-
-	branchBrief, err := repotest.AwaitBrief(ctx, provider, branch)
-	testutil.FailErr(t, "measure branch", err)
-	mainBrief, err := repotest.AwaitBrief(ctx, provider, primary)
-	testutil.FailErr(t, "measure primary", err)
+	branchBrief := repotest.AwaitBrief(t, provider, branch)
+	mainBrief := repotest.AwaitBrief(t, provider, primary)
 	if branchBrief.FileCount != 2 || mainBrief.FileCount != 1 {
 		t.Fatalf("branch=%+v primary=%+v", branchBrief, mainBrief)
 	}

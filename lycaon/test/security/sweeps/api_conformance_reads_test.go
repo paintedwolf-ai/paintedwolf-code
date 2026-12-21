@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/fileops"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -219,11 +221,11 @@ type hostEffects struct {
 	events <-chan wire.EventEnvelope
 	pump   *eventPump
 	settle func(context.Context) error
+	// settleWatcher defaults to repochange.SettleRootStatus; tests override it to
+	// exercise watcher settle outcomes deterministically.
+	settleWatcher func(context.Context, string, time.Duration) repochange.SettleStatus
 	// projectDir is the watched fixture tree whose change pipeline must drain.
 	projectDir string
-	// quietGrace is how long the tree's changes must stay idle before the host
-	// counts as settled.
-	quietGrace time.Duration
 	// barrierStep numbers barrier files; barrierName is the one in place.
 	barrierStep int
 	barrierName string
@@ -233,35 +235,20 @@ type hostEffects struct {
 	silent error
 	// unmatched keeps the latest changes a barrier saw that were not its own.
 	unmatched []string
-	// indexWorking names the roots whose announced index pass has not yet
-	// published its result; held keeps events taken while waiting for them.
-	indexWorking map[string]bool
-	held         pumpTake
+	// held keeps events taken while waiting for index builds to settle.
+	held        pumpTake
+	deadline    time.Time
+	hasDeadline bool
 }
 
-// conformanceDebounce is the change coalesce window the sweep's host runs
-// with; every read waits on it twice.
+// conformanceDebounce is the change coalesce window the sweep's host runs with.
 const conformanceDebounce = time.Millisecond
-
-// watcherQuietBound caps one quiet wait so a continuously changing tree fails
-// the read it interferes with instead of hanging the sweep.
-const watcherQuietBound = 10 * time.Second
-
-// watcherBarrierFile proves the watcher has delivered every earlier change.
-const watcherBarrierFile = "conformance-barrier.txt"
 
 // settlePasses bounds the convergence loop against continuous producers.
 const settlePasses = 64
 
-// indexPassQuiet ends the wait for announced index passes once no root has
-// reported index progress for this long; a pass retired with its root never
-// publishes a result.
-const indexPassQuiet = 2 * time.Second
-
-// openConformanceEffects observes a host running with the given change
-// debounce. The quiet grace is two windows, so a write that reached the
-// platform stream late still lands in the same measurement.
-func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryHub, projectDir string, debounce time.Duration) *hostEffects {
+// openConformanceEffects observes a host's store, outbox, and event stream.
+func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryHub, projectDir string) *hostEffects {
 	t.Helper()
 	ctx := t.Context()
 	database, err := db.OpenReadOnly(ctx, h.DatabasePath())
@@ -276,7 +263,27 @@ func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryH
 		_ = database.Close()
 	})
 	pump := newEventPump(ch)
-	return &hostEffects{conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h), projectDir: projectDir, quietGrace: 2 * debounce}
+	deadline, hasDeadline := testutil.WaitDeadline(t)
+	return &hostEffects{
+		conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h),
+		projectDir: canonicalWatchDir(projectDir), deadline: deadline, hasDeadline: hasDeadline,
+	}
+}
+
+// canonicalWatchDir resolves symlinks such as macOS /tmp -> /private/tmp so
+// repochange.Coverage and SettleRootStatus match the server's bound watch key.
+func canonicalWatchDir(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != "" {
+		return resolved
+	}
+	return dir
+}
+
+func (e *hostEffects) withDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	if !e.hasDeadline {
+		return ctx, func() {}
+	}
+	return context.WithDeadline(ctx, e.deadline)
 }
 
 // eventPump keeps reading a subscription so a burst between two reads never
@@ -354,13 +361,23 @@ func (p *eventPump) collect() pumpTake {
 }
 
 func (e *hostEffects) mark(ctx context.Context) (int64, error) {
+	return e.markPaths(ctx)
+}
+
+// markPaths settles the watcher and host pipeline before capturing data_version.
+// Callers on unordered watchers pass any fixture paths written right before mark
+// so delivery of those specific paths is observed directly rather than inferred
+// from barrier ordering alone.
+func (e *hostEffects) markPaths(ctx context.Context, paths ...string) (int64, error) {
+	ctx, cancel := e.withDeadline(ctx)
+	defer cancel()
 	if _, err := os.Stat(e.projectDir); err != nil {
 		return 0, fmt.Errorf("the fixture project folder is gone: %w", err)
 	}
 	if e.silent != nil {
 		return 0, e.silent
 	}
-	if err := e.awaitWatcherBarrier(ctx); err != nil {
+	if err := e.awaitWatcherBarrier(ctx, paths...); err != nil {
 		e.silent = err
 		return 0, err
 	}
@@ -371,65 +388,51 @@ func (e *hostEffects) mark(ctx context.Context) (int64, error) {
 	return e.dataVersion(ctx)
 }
 
-// awaitWatcherBarrier writes a file and waits for the watcher to report it. The
-// platform stream is ordered, so every earlier write has then reached the
-// pipeline, however long a contended host took to deliver it. A rewrite leaves a
-// later report outstanding, which the read that follows would be charged with, so
-// only a round that wrote once proves the pipeline empty.
-func (e *hostEffects) awaitWatcherBarrier(ctx context.Context) error {
-	patience := time.Second
-	for range watcherBarrierRounds {
-		rewrote, err := e.watcherBarrierRound(ctx, patience)
-		if err != nil || !rewrote {
-			return err
-		}
-		if err := e.quiesce(ctx); err != nil {
-			return err
-		}
-		e.drain()
-		patience *= 2
-	}
-	return fmt.Errorf("the watcher reported none of %d barrier rounds in %s; it reported %v; coverage %+v", watcherBarrierRounds, e.projectDir, e.unmatched, repochange.Coverage(e.projectDir))
-}
-
-// watcherBarrierRounds bounds the rewrites of an unanswered barrier, so a
-// watcher that stopped reporting fails each read instead of hanging the sweep.
-const watcherBarrierRounds = 6
-
-func (e *hostEffects) watcherBarrierRound(ctx context.Context, patience time.Duration) (bool, error) {
+// awaitWatcherBarrier writes a barrier file and waits for the watcher to report
+// it (plus any explicitly listed fixture paths, which unordered watchers may
+// deliver after the barrier). A resync re-places the barrier so the read that
+// follows is not charged with an unconfirmed burst.
+func (e *hostEffects) awaitWatcherBarrier(ctx context.Context, paths ...string) error {
 	if err := e.placeBarrier(); err != nil {
-		return false, err
+		return err
 	}
-	retry := time.NewTicker(patience)
-	defer retry.Stop()
-	rewrote := false
-	for {
+	remaining := make(map[string]bool, 1+len(paths))
+	remaining[e.barrierName] = true
+	for _, p := range paths {
+		remaining[p] = true
+	}
+	for len(remaining) > 0 {
 		select {
 		case envelope, ok := <-e.events:
 			if !ok {
-				return rewrote, errors.New("event stream dropped while awaiting the watcher barrier")
+				return errors.New("event stream dropped while awaiting the watcher barrier")
 			}
-			e.noteIndex(envelope)
 			var changed wire.SourceChangesEvent
 			if envelope.Topic != wire.EventTopicSourceChanged || json.Unmarshal(envelope.Data, &changed) != nil {
 				continue
 			}
-			if slices.ContainsFunc(changed.Changes, func(c wire.SourceChange) bool { return c.Path == e.barrierName }) {
-				return rewrote, nil
-			}
-			e.noteUnmatched(changed)
-			if changed.Resync {
-				rewrote = true
-				if err := e.placeBarrier(); err != nil {
-					return rewrote, err
+			matched := false
+			for _, c := range changed.Changes {
+				if remaining[c.Path] {
+					delete(remaining, c.Path)
+					matched = true
 				}
 			}
-		case <-retry.C:
-			return true, nil
+			if !matched {
+				e.noteUnmatched(changed)
+			}
+			if changed.Resync {
+				if err := e.placeBarrier(); err != nil {
+					return err
+				}
+				remaining[e.barrierName] = true
+			}
 		case <-ctx.Done():
-			return rewrote, ctx.Err()
+			return fmt.Errorf("the watcher did not report %v in %s before deadline (unmatched=%v, coverage=%+v): %w",
+				remaining, e.projectDir, e.unmatched, repochange.Coverage(e.projectDir), ctx.Err())
 		}
 	}
+	return nil
 }
 
 // placeBarrier removes the previous barrier file and creates a new one. A new
@@ -447,6 +450,8 @@ func (e *hostEffects) placeBarrier() error {
 }
 
 func (e *hostEffects) since(ctx context.Context, mark int64) ([]string, error) {
+	ctx, cancel := e.withDeadline(ctx)
+	defer cancel()
 	if err := e.quiesce(ctx); err != nil {
 		return nil, err
 	}
@@ -462,84 +467,84 @@ func (e *hostEffects) since(ctx context.Context, mark int64) ([]string, error) {
 }
 
 // quiesce waits until the host is still: pending change bursts are delivered,
-// the fixture tree stays idle, detached work has drained, the outbox is empty,
-// and a whole pass committed nothing. A filesystem change travels platform
-// stream → debounce timer → watcher batch → ledger and outbox commits, and
-// only the last legs are joined by WaitForBackground, so one pass can finish
-// while a change is still in flight; a second pass that moves nothing proves
-// the pipeline is empty.
+// detached work has drained, the outbox is empty, and a whole pass committed
+// nothing. SettleRootStatus drains in-process watcher channels and expedites
+// pending debounced bursts without relying on an elapsed-time grace window;
+// any failed drain or exhaustion of settlePasses returns a diagnostic error.
 func (e *hostEffects) quiesce(ctx context.Context) error {
-	version, _ := e.dataVersion(ctx)
+	version, err := e.dataVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("quiesce: read initial data_version: %w", err)
+	}
 	for pass := 0; pass < settlePasses; pass++ {
-		repochange.WaitQuiet(ctx, e.projectDir, e.quietGrace, watcherQuietBound)
+		if err := e.drainWatcher(ctx, pass); err != nil {
+			return err
+		}
+		if err := e.settle(ctx); err != nil {
+			return err
+		}
+		if err := e.awaitIndexIdle(ctx); err != nil {
+			return err
+		}
 		if err := e.settle(ctx); err != nil {
 			return err
 		}
 		var pending int64
-		if err := e.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM event_outbox").Scan(&pending); err == nil && pending > 0 {
+		if err := e.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM event_outbox").Scan(&pending); err != nil {
+			return fmt.Errorf("quiesce: query event_outbox: %w", err)
+		}
+		if pending > 0 {
 			continue
 		}
 		next, err := e.dataVersion(ctx)
-		if err != nil || next == version {
-			break
+		if err != nil {
+			return fmt.Errorf("quiesce: read data_version: %w", err)
+		}
+		if next == version {
+			e.hub.FlushDebounced()
+			taken := e.pump.collect()
+			e.held.events = append(e.held.events, taken.events...)
+			e.held.dropped = e.held.dropped || taken.dropped
+			return nil
 		}
 		version = next
 	}
-	e.hub.FlushDebounced()
-	return e.awaitIndexIdle(ctx)
+	return fmt.Errorf("quiesce: host did not converge within %d passes for %s (last_data_version=%d)", settlePasses, e.projectDir, version)
 }
 
-// noteIndex follows a root's index pass through its coverage events: a pass
-// is working from its announcement until it publishes or fails. It reports
-// whether the envelope was index progress.
-func (e *hostEffects) noteIndex(envelope wire.EventEnvelope) bool {
-	var coverage wire.SourceIndexCoverageEvent
-	if envelope.Topic != wire.EventTopicSourceIndex || json.Unmarshal(envelope.Data, &coverage) != nil {
-		return false
+var (
+	errWatcherInterrupted = errors.New("watcher stream interrupted")
+	errWatcherUnsettled   = errors.New("watcher settle failed")
+)
+
+func (e *hostEffects) drainWatcher(ctx context.Context, pass int) error {
+	settle := e.settleWatcher
+	if settle == nil {
+		settle = repochange.SettleRootStatus
 	}
-	if e.indexWorking == nil {
-		e.indexWorking = map[string]bool{}
+	switch status := settle(ctx, e.projectDir, time.Duration(math.MaxInt64)); status {
+	case repochange.SettleQuiet, repochange.SettleUnwatched, repochange.SettleUnproven:
+		return nil
+	case repochange.SettleInterrupted:
+		return fmt.Errorf("quiesce: %w for %s on pass %d/%d", errWatcherInterrupted, e.projectDir, pass+1, settlePasses)
+	default:
+		return fmt.Errorf("quiesce: %w (%v) for %s on pass %d/%d", errWatcherUnsettled, status, e.projectDir, pass+1, settlePasses)
 	}
-	root := coverage.ProjectID + "/" + coverage.RootID
-	if coverage.Error == "" && (!coverage.DiscoveryComplete || coverage.Refreshing) {
-		e.indexWorking[root] = true
-		return true
-	}
-	delete(e.indexWorking, root)
-	return true
 }
 
-// awaitIndexIdle waits until every index pass the host announced has
-// published its result, so a pass the sweep's own barrier started does not
-// publish during the next read and get charged to it. A pass that reports
-// nothing for indexPassQuiet was retired unpublished and is no longer awaited.
-// Events taken while waiting are kept for drain.
+// awaitIndexIdle waits until every in-flight tree index build completes or
+// retires, so a pass started by setup or the sweep's barrier cannot publish
+// during the next read and get charged to it. Events taken while waiting are
+// kept for drain.
 func (e *hostEffects) awaitIndexIdle(ctx context.Context) error {
-	poll := time.NewTicker(10 * time.Millisecond)
-	defer poll.Stop()
-	quiet := time.NewTimer(indexPassQuiet)
-	defer quiet.Stop()
-	for {
-		taken := e.pump.collect()
-		e.held.events = append(e.held.events, taken.events...)
-		e.held.dropped = e.held.dropped || taken.dropped
-		for _, envelope := range taken.events {
-			if e.noteIndex(envelope) {
-				quiet.Reset(indexPassQuiet)
-			}
-		}
-		if len(e.indexWorking) == 0 || taken.dropped {
-			return nil
-		}
-		select {
-		case <-poll.C:
-		case <-quiet.C:
-			clear(e.indexWorking)
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	if err := sourcecatalog.Process().Trees.WaitIndexIdle(ctx); err != nil {
+		return err
 	}
+	e.hub.FlushDebounced()
+	taken := e.pump.collect()
+	e.held.events = append(e.held.events, taken.events...)
+	e.held.dropped = e.held.dropped || taken.dropped
+	return nil
 }
 
 // tables digests every table's rows.
@@ -607,9 +612,6 @@ func (e *hostEffects) dataVersion(ctx context.Context) (int64, error) {
 // drain empties the subscription without blocking and names each event.
 func (e *hostEffects) drain() []string {
 	taken := e.pump.collect()
-	for _, envelope := range taken.events {
-		e.noteIndex(envelope)
-	}
 	taken.events = append(e.held.events, taken.events...)
 	taken.dropped = taken.dropped || e.held.dropped
 	e.held = pumpTake{}
@@ -623,24 +625,36 @@ func (e *hostEffects) drain() []string {
 	return published
 }
 
-// settleSourceWatcher waits until the project's watcher has delivered every
-// filesystem change the fixtures made, so reads start with none in flight.
+// settleSourceWatcher waits until the project's watcher is covered and has
+// delivered a fresh barrier file, bounded by the shared test deadline.
 func settleSourceWatcher(t *testing.T, settle func(context.Context) error, hub *events.MemoryHub, projectDir string) {
 	t.Helper()
-	testutil.FailErr(t, "settle background work", settle(t.Context()))
-	ch, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{Viewer: testutil.HostOwner()})
+	watchDir := canonicalWatchDir(projectDir)
+	ctx := t.Context()
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		t.Cleanup(cancel)
+	}
+	testutil.FailErr(t, "settle background work", settle(ctx))
+	testutil.WaitFor(t, "source watcher coverage complete", func() bool {
+		return repochange.Coverage(watchDir).Complete
+	})
+	ch, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to source changes", err)
 	defer unsubscribe()
-	barrier := watcherBarrierFile
-	barrierPath := filepath.Join(projectDir, barrier)
+	var barrier string
 	writeBarrier := func(step int) {
-		testutil.FailErr(t, "write the watcher barrier", os.WriteFile(barrierPath, fmt.Appendf(nil, "barrier-%d\n", step), 0o644))
+		if barrier != "" {
+			if err := os.Remove(filepath.Join(watchDir, barrier)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("remove previous watcher barrier: %v", err)
+			}
+		}
+		barrier = fmt.Sprintf("conformance-barrier-init-%d.txt", step)
+		testutil.FailErr(t, "write the watcher barrier", os.WriteFile(filepath.Join(watchDir, barrier), fmt.Appendf(nil, "barrier-%d\n", step), 0o644))
 	}
 	step := 1
 	writeBarrier(step)
-	retry := time.NewTicker(time.Second)
-	defer retry.Stop()
-	deadline := time.After(30 * time.Second)
 	for {
 		select {
 		case envelope := <-ch:
@@ -655,13 +669,8 @@ func settleSourceWatcher(t *testing.T, settle func(context.Context) error, hub *
 				step++
 				writeBarrier(step)
 			}
-		case <-t.Context().Done():
-			t.Fatal("the source watcher did not report the barrier file")
-		case <-retry.C:
-			step++
-			writeBarrier(step)
-		case <-deadline:
-			t.Fatal("the source watcher did not report the barrier file")
+		case <-ctx.Done():
+			t.Fatalf("the source watcher did not report the barrier file before deadline (coverage=%+v): %v", repochange.Coverage(watchDir), ctx.Err())
 		}
 	}
 }
@@ -680,19 +689,27 @@ func TestConformanceEffectsSettleLandedWritesBeforeMark(t *testing.T) {
 	}
 	projectDir := h.ProjectDir(t, "effects")
 	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("effects\n"), 0o644))
-	security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	project := security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
 	ctx := t.Context()
 	published, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to source changes", err)
 	defer unsubscribe()
-	effects := openConformanceEffects(t, h, hub, projectDir, repochange.DefaultDebounce)
+	effects := openConformanceEffects(t, h, hub, projectDir)
 
-	const landed = "landed.txt"
+	var lastLanded string
 	for step := range 3 {
+		lastLanded = fmt.Sprintf("landed-%d.txt", step)
 		testutil.FailErr(t, "write the landed file",
-			os.WriteFile(filepath.Join(projectDir, landed), []byte{byte('a' + step), '\n'}, 0o644))
-		mark, err := effects.mark(ctx)
+			os.WriteFile(filepath.Join(projectDir, lastLanded), []byte{byte('a' + step), '\n'}, 0o644))
+		var mark int64
+		var err error
+		if repochange.PlatformBarrierOrdered {
+			mark, err = effects.mark(ctx)
+		} else {
+			mark, err = effects.markPaths(ctx, lastLanded)
+		}
 		testutil.FailErr(t, "mark host state", err)
 		changes, err := effects.since(ctx, mark)
 		testutil.FailErr(t, "observe host state", err)
@@ -700,7 +717,7 @@ func TestConformanceEffectsSettleLandedWritesBeforeMark(t *testing.T) {
 			t.Fatalf("step %d: a write that landed before mark was charged to the read: %v", step, changes)
 		}
 	}
-	if !sourceChangeNamed(published, landed) {
+	if !sourceChangeNamed(published, lastLanded) {
 		t.Fatal("the watcher never reported the landed file, so the settle was not exercised")
 	}
 }
@@ -735,7 +752,7 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
 	sess := security.CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
-	effects := openConformanceEffects(t, h, hub, projectDir, conformanceDebounce)
+	effects := openConformanceEffects(t, h, hub, projectDir)
 
 	body, err := json.Marshal(wire.CreateProjectSourceEntryRequest{
 		OperationID: uuid.NewString(),
@@ -786,6 +803,51 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	testutil.FailErr(t, "observe host state after getChatVault", err)
 	if len(changes) > 0 {
 		t.Fatalf("getChatVault blamed for background commit: %v", changes)
+	}
+}
+
+// TestConformanceEffectsRejectInterruptedWatcherAndAllowHealthyUnordered proves
+// that quiesce/mark rejects an interrupted watcher stream even when the store's
+// data_version is unchanged and event_outbox is empty, while still permitting
+// healthy unordered delivery (SettleUnproven).
+func TestConformanceEffectsRejectInterruptedWatcherAndAllowHealthyUnordered(t *testing.T) {
+	h := wiring.BuildForTest(t, wiring.WithChangeDebounce(conformanceDebounce))
+	hub := h.MemoryHub()
+	if hub == nil {
+		t.Fatal("the effects observer needs the in-memory event hub")
+	}
+	projectDir := h.ProjectDir(t, "watcher-interrupted")
+	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("ok\n"), 0o644))
+	project := security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
+	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
+	effects := openConformanceEffects(t, h, hub, projectDir)
+
+	ctx := t.Context()
+	// Establish a quiet baseline so data_version is stable and event_outbox is empty.
+	if _, err := effects.mark(ctx); err != nil {
+		t.Fatalf("baseline mark failed: %v", err)
+	}
+
+	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleInterrupted
+	}
+	if _, err := effects.mark(ctx); !errors.Is(err, errWatcherInterrupted) {
+		t.Fatalf("mark with SettleInterrupted = %v, want %v", err, errWatcherInterrupted)
+	}
+
+	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnsettled
+	}
+	if _, err := effects.mark(ctx); !errors.Is(err, errWatcherUnsettled) {
+		t.Fatalf("mark with SettleUnsettled = %v, want %v", err, errWatcherUnsettled)
+	}
+
+	effects.settleWatcher = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+	if _, err := effects.mark(ctx); err != nil {
+		t.Fatalf("mark with healthy unordered SettleUnproven failed: %v", err)
 	}
 }
 
