@@ -26,6 +26,7 @@ from wea.observers import blocked_native_den
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.receipt_sink import (
     PUBLIC_NATIVE_RECEIPT_KEYS,
+    canary_failure_receipt,
     emit_checked_stdout,
     emit_native_receipt,
     serialize_and_screen,
@@ -255,13 +256,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     checked = serialize_and_screen(
         receipt,
-        failure_receipt={
-            "schema": receipt.get("schema", "wea-desktop-driver-v1"),
-            "tier": receipt.get("tier", args.mode),
-            "status": "blocked",
-            "blocked_reason": "canary_in_receipt",
-            "passed": False,
-        },
+        failure_receipt=canary_failure_receipt(
+            receipt,
+            default_schema="wea-desktop-driver-v1",
+            default_tier=args.mode,
+        ),
         allowlist=PUBLIC_NATIVE_RECEIPT_KEYS,
         forbidden_values=token_forbidden_values(args.token),
     )

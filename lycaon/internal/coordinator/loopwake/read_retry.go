@@ -77,9 +77,6 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *
 	}
 	if st.stopped {
 		cancelReason := st.cancelReason
-		if cancelReason == "" {
-			cancelReason = api.WakeReasonTurnSettled
-		}
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
 		return readRetryDiscarded
@@ -175,9 +172,6 @@ func (l *Nudges) deliverReadRetries(retryCtx context.Context, sessionID string, 
 	st.mu.Unlock()
 	if stopped {
 		cancelReason := st.cancelReason
-		if cancelReason == "" {
-			cancelReason = api.WakeReasonTurnSettled
-		}
 		for _, item := range batch {
 			item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
 		}
@@ -190,9 +184,6 @@ func (l *Nudges) deliverReadRetries(retryCtx context.Context, sessionID string, 
 		exhausted := item.retryEpisode != 0 && item.retryEpisode <= st.exhaustedEpisode
 		st.mu.Unlock()
 		if itemStopped {
-			if cancelReason == "" {
-				cancelReason = api.WakeReasonTurnSettled
-			}
 			item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
 			continue
 		}

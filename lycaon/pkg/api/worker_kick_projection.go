@@ -73,6 +73,7 @@ func TerminalCompletionRecordJobID(msg Message) string {
 	switch msg.WorkerSummary.Status {
 	case WorkerSummaryStatusHeld, WorkerSummaryStatusNeedsDecision:
 		return ""
+	case WorkerSummaryStatusComplete, WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusCanceled, WorkerSummaryStatusOpen:
 	}
 	if id := strings.TrimSpace(msg.WorkerID); id != "" {
 		return id
@@ -212,6 +213,26 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 				Content:         strings.Join(bodies, "\n\n"),
 				ContentParts:    instParts,
 			})
+		case MessageKindWorkflowBoundary,
+			MessageKindProgressComplete,
+			MessageKindProgressUpdate,
+			MessageKindWorkflowFeedback,
+			MessageKindWorkflowExplain,
+			MessageKindDraft,
+			MessageKindIndexWarming,
+			MessageKindSuperseded,
+			MessageKindBlueprint,
+			MessageKindAgentNote,
+			MessageKindCompletionReport,
+			MessageKindIterationCapCloseout,
+			MessageKindCoordinatorGuidance,
+			MessageKindHostNudge,
+			MessageKindStandingWatchPrompt,
+			MessageKindHostSecretRedactionNotice,
+			MessageKindUserContinuation,
+			MessageKindWorkerAssignment,
+			MessageKindWorkerDecisionAnswer,
+			MessageKindCloseoutBlocked:
 		}
 	}
 	return out
@@ -301,6 +322,27 @@ func needsHistoricalSignalProjection(msg Message) bool {
 			return false
 		}
 		return true
+	case MessageKindWorkflowBoundary,
+		MessageKindProgressComplete,
+		MessageKindProgressUpdate,
+		MessageKindWorkflowFeedback,
+		MessageKindWorkflowExplain,
+		MessageKindDraft,
+		MessageKindIndexWarming,
+		MessageKindSuperseded,
+		MessageKindBlueprint,
+		MessageKindAgentNote,
+		MessageKindCompletionReport,
+		MessageKindIterationCapCloseout,
+		MessageKindCoordinatorGuidance,
+		MessageKindHostNudge,
+		MessageKindStandingWatchPrompt,
+		MessageKindHostSecretRedactionNotice,
+		MessageKindUserContinuation,
+		MessageKindWorkerAssignment,
+		MessageKindWorkerDecisionAnswer,
+		MessageKindCloseoutBlocked:
+		return false
 	default:
 		return false
 	}
@@ -368,6 +410,27 @@ func projectHistoricalHostSignal(msg Message) (Message, bool) {
 		}}
 		return projected, true
 
+	case MessageKindWorkflowBoundary,
+		MessageKindProgressComplete,
+		MessageKindProgressUpdate,
+		MessageKindWorkflowFeedback,
+		MessageKindWorkflowExplain,
+		MessageKindDraft,
+		MessageKindIndexWarming,
+		MessageKindSuperseded,
+		MessageKindBlueprint,
+		MessageKindAgentNote,
+		MessageKindCompletionReport,
+		MessageKindIterationCapCloseout,
+		MessageKindCoordinatorGuidance,
+		MessageKindHostNudge,
+		MessageKindStandingWatchPrompt,
+		MessageKindHostSecretRedactionNotice,
+		MessageKindUserContinuation,
+		MessageKindWorkerAssignment,
+		MessageKindWorkerDecisionAnswer,
+		MessageKindCloseoutBlocked:
+		return msg, true
 	default:
 		return msg, true
 	}

@@ -31,30 +31,6 @@ func calendarDayGroup(day string) bool {
 	return day == calendarEveryDay || day == calendarWeekdays
 }
 
-// conditionKindTraits declares each watch condition kind once. rootBound kinds
-// observe a project folder and need a root grant; standing kinds may run
-// unattended as standing watches.
-type conditionKindTraits struct {
-	rootBound bool
-	standing  bool
-}
-
-var allWatchConditionKinds = map[string]conditionKindTraits{
-	"next_worker_done":        {},
-	"all_workers_idle":        {},
-	"overlay_promote_pending": {},
-	"worker_decision_needed":  {},
-	"worker_failed":           {},
-	"scan_done":               {},
-	"process_done":            {},
-	"process_output":          {},
-	"http_ready":              {},
-	"port_ready":              {},
-	"file_change":             {rootBound: true, standing: true},
-	"git_ref":                 {rootBound: true, standing: true},
-	"timer":                   {standing: true},
-}
-
 func conditionNeedsRootGrant(kind string) bool {
 	return watchkind.Is(kind, watchkind.IsSourceBacked)
 }
@@ -69,13 +45,7 @@ func conditionStandingEligible(kind string) bool {
 
 // standingConditionKindList renders the standing-eligible kinds for rejection reasons.
 func standingConditionKindList() string {
-	kinds := make([]string, 0, len(allWatchConditionKinds))
-	for kind, traits := range allWatchConditionKinds {
-		if traits.standing {
-			kinds = append(kinds, kind)
-		}
-	}
-	sort.Strings(kinds)
+	kinds := watchkind.Matching(watchkind.IsStanding)
 	if len(kinds) < 2 {
 		return strings.Join(kinds, "")
 	}

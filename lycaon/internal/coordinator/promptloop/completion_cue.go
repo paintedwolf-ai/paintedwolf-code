@@ -135,7 +135,24 @@ func hasTrailingStructuredRemedy(history []api.Message, st *promptLoopTurnState)
 				api.MessageKindCoordinatorGuidance,
 				api.MessageKindCloseoutBlocked:
 				return true
-			default:
+			case api.MessageKindWorkflowBoundary,
+				api.MessageKindProgressComplete,
+				api.MessageKindProgressUpdate,
+				api.MessageKindWorkflowFeedback,
+				api.MessageKindWorkflowExplain,
+				api.MessageKindDraft,
+				api.MessageKindIndexWarming,
+				api.MessageKindSuperseded,
+				api.MessageKindBlueprint,
+				api.MessageKindAgentNote,
+				api.MessageKindCompletionReport,
+				api.MessageKindIterationCapCloseout,
+				api.MessageKindStandingWatchPrompt,
+				api.MessageKindHostLoopWake,
+				api.MessageKindHostSecretRedactionNotice,
+				api.MessageKindUserContinuation,
+				api.MessageKindWorkerAssignment,
+				api.MessageKindWorkerDecisionAnswer:
 			}
 		}
 		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil &&
