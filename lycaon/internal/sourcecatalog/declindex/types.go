@@ -119,6 +119,8 @@ func (s Scope) Mask() int {
 type FileStamp struct {
 	Modified int64
 	Changed  int64
+	Device   uint64
+	Inode    uint64
 }
 
 // BoundaryFunc identifies a lazy indexing boundary for a root-relative path.
@@ -196,6 +198,7 @@ type metaRecord struct {
 type fileRecord struct {
 	path          string
 	revisionKey   string
+	contentSHA256 string
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
@@ -205,13 +208,14 @@ type fileRecord struct {
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
 type fileUpdate struct {
-	path        string
-	revisionKey string
-	state       DeclarationState
-	errorMsg    string
-	verifiedSeq uint64
-	writeGen    uint64
-	rows        []DeclarationRow
+	path          string
+	revisionKey   string
+	contentSHA256 string
+	state         DeclarationState
+	errorMsg      string
+	verifiedSeq   uint64
+	writeGen      uint64
+	rows          []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64
@@ -221,8 +225,11 @@ type fileUpdate struct {
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
+	// ContentSHA256 optionally carries a proven content digest for the file
+	// when discovery already verified bytes (empty for stat/catalog discovery).
+	ContentSHA256 string
 	// CatalogMetaOnly is true when discovered from an index (size:mtime prefix)
-	// rather than live os.Lstat (size:mtime:ctime:mode).
+	// rather than live os.Lstat (size:mtime:ctime:mode:dev:ino).
 	CatalogMetaOnly bool
 	Size            int64
 }
@@ -272,9 +279,9 @@ func sortRows(rows []DeclarationRow) {
 	slices.SortFunc(rows, CompareDeclarationOrder)
 }
 
-// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode).
+// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode:dev:ino).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
-	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
+	return fmt.Sprintf("%d:%d:%d:%x:%x:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
 }
 
 // CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.
