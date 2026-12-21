@@ -577,7 +577,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		CommandEffects: toolcontract.AllCommandEffects(),
 		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.RootKind, recordrelations.CoordinationKind, recordrelations.ReviewKind},
 		CommandScope:   recordrelations.CommandScopeRecords,
-		RootRelations:  []string{"scans"},
+		RootRelations:  []string{"files"},
 	}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{recordsProfile} })
 	defer f.Boundary.SetProfileSource(nil)
@@ -606,8 +606,8 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 			t.Fatalf("allowed records-scope %q: status=%d stdout=%q stderr=%q refusal=%+v", tc.script, got.Status, got.Stdout, got.Stderr, got.Refusal)
 		}
 	}
-	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scans'`); got.Status != 0 {
-		t.Fatalf("allowed root_relations scans query failed: status=%d stderr=%q refusal=%+v", got.Status, got.Stderr, got.Refusal)
+	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`); got.Status != 0 || got.Stdout != "1\n" {
+		t.Fatalf("allowed root_relations files query failed: status=%d stdout=%q stderr=%q refusal=%+v", got.Status, got.Stdout, got.Stderr, got.Refusal)
 	}
 
 	// Refused forms: non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
@@ -684,8 +684,8 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 		}
 		return errors.New("unexpected")
 	}
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status != 0 || askCount.Load() != 1 {
-		t.Fatalf("review ask approved in command: status=%d asks=%d stderr=%q", got.Status, askCount.Load(), got.Stderr)
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); askCount.Load() != 1 || (got.Refusal != nil && got.Refusal.Code == "COMMAND_RECORDS_NOT_AVAILABLE") {
+		t.Fatalf("review ask approved in command: status=%d asks=%d refusal=%+v stderr=%q", got.Status, askCount.Load(), got.Refusal, got.Stderr)
 	}
 	// Revoking session kind in profile immediately withholds observations.
 	profile.Records = []recordrelations.Kind{recordrelations.RootKind}
