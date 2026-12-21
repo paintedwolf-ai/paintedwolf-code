@@ -118,11 +118,11 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 		if !isBoundImportReason(hUnresolved[0]) {
 			t.Errorf("%s/%s: missing call h reason=%q, want bound-import reason", m.Lang, m.Form, hUnresolved[0])
 		}
-		checkImportGaps(t, m, r, true)
+		checkImportGaps(t, m, r)
 		checkOutOfRootImport(t, m)
 		return true
 	case len(gResolved) == 0 && len(gUnresolved) == 1 && gUnresolved[0] != "":
-		checkImportGaps(t, m, r, false)
+		checkImportGaps(t, m, r)
 		return false
 	default:
 		t.Errorf("%s/%s: g resolved=%v (%s is %v) unresolved=%v; h resolved=%v unresolved=%v", m.Lang, m.Form, gResolved, m.Member, defined, gUnresolved, hResolved, hUnresolved)
@@ -131,14 +131,15 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 }
 
 // diagnostics columns are (reason, stage, relation, lang, path, line, col, id, detail).
-// Compare each file's partial_provider gap count against a matched import-free
-// baseline of the same caller so pre-existing provider limits are separated
-// from gaps introduced by the import form — including an import that newly
-// makes both calls and imports partial.
-func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot, bound bool) {
+// Compare every catalogued import form's file-wide partial_provider imports gap
+// count against its true import-free baseline from the catalog, with zero
+// language-list or unbound-form exemptions.
+func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot) {
 	t.Helper()
-	baseCaller := stripImportFromCaller(m)
-	baseFiles := workspace{m.Provider: m.ProviderText, m.Caller: baseCaller}
+	if m.BaselineCaller == "" || m.BaselineCaller == m.CallerText {
+		t.Fatalf("%s/%s: missing distinct import-free baseline caller in catalog", m.Lang, m.Form)
+	}
+	baseFiles := workspace{m.Provider: m.ProviderText, m.Caller: m.BaselineCaller}
 	requireWellFormed(t, baseFiles)
 	base := baseFiles.inspect(t, graph.NewCacheWithBudget(nil), New())
 	count := func(s relation.Snapshot, p, rel string) int {
@@ -152,78 +153,10 @@ func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot, bo
 	}
 	for _, p := range []string{m.Provider, m.Caller} {
 		gotImp, baseImp := count(r, p, "imports"), count(base, p, "imports")
-		if bound {
-			if gotImp > baseImp {
-				t.Errorf("%s/%s: %s added file-wide import gap (%d > baseline %d)", m.Lang, m.Form, p, gotImp, baseImp)
-			}
-			gotCalls, baseCalls := count(r, p, "calls"), count(base, p, "calls")
-			if gotCalls > baseCalls {
-				t.Errorf("%s/%s: %s added file-wide call gap (%d > baseline %d)", m.Lang, m.Form, p, gotCalls, baseCalls)
-			}
-		} else {
-			// Unbound forms on specialized languages may disable directScope on
-			// m.Caller, yielding at most one pre-existing enumerated partial_provider
-			// row. Any count above max(baseImp, 1) on specialized — or above baseImp
-			// on lexical (where enumerated imports is supported) — is an added gap.
-			limit := baseImp
-			if baseImp == 0 && !slices.Contains([]string{"c", "cairo", "go", "javascript", "python", "rust", "typescript"}, m.Lang) && p == m.Caller {
-				limit = 1
-			}
-			if gotImp > limit {
-				t.Errorf("%s/%s: %s added file-wide import gap (%d > baseline limit %d)", m.Lang, m.Form, p, gotImp, limit)
-			}
+		if gotImp > baseImp {
+			t.Errorf("%s/%s: %s added file-wide import gap (%d > baseline %d)", m.Lang, m.Form, p, gotImp, baseImp)
 		}
 	}
-}
-
-func stripImportFromCaller(m grammar.ImportForm) string {
-	text := m.CallerText
-	switch m.Lang {
-	case "clojure":
-		if _, rest, ok := strings.Cut(text, "\n"); ok {
-			return "(ns m)\n" + rest
-		}
-	case "commonlisp":
-		if _, rest, ok := strings.Cut(text, "\n"); ok {
-			return "(defpackage :m (:use :cl))\n" + rest
-		}
-	case "java":
-		if idx := strings.Index(text, "class M"); idx >= 0 {
-			return text[idx:]
-		}
-	case "php":
-		if idx := strings.Index(text, "function g"); idx >= 0 {
-			return "<?php namespace M; " + text[idx:]
-		}
-	case "move":
-		if idx := strings.Index(text, "fun g"); idx >= 0 {
-			return "module 0x1::m { " + text[idx:]
-		}
-	case "vue":
-		if idx := strings.Index(text, "function g"); idx >= 0 {
-			return "<template><b>x</b></template><script setup>\n" + text[idx:]
-		}
-	case "jsonnet":
-		if _, rest, ok := strings.Cut(text, "\n"); ok {
-			return rest
-		}
-	}
-	var kept []string
-	for _, line := range strings.Split(text, "\n") {
-		trim := strings.TrimSpace(line)
-		if strings.HasPrefix(trim, "import ") || strings.HasPrefix(trim, "from ") ||
-			strings.HasPrefix(trim, "use ") || strings.HasPrefix(trim, "using ") ||
-			strings.HasPrefix(trim, "alias ") || strings.HasPrefix(trim, "namespace C =") ||
-			strings.HasPrefix(trim, "include ") ||
-			strings.HasPrefix(trim, "local b = require") || strings.HasPrefix(trim, "module C =") ||
-			strings.HasPrefix(trim, "open ") || strings.HasPrefix(trim, "require_relative ") ||
-			strings.HasPrefix(trim, "source(") || strings.HasPrefix(trim, "source ") ||
-			strings.HasPrefix(trim, "(import ") || strings.HasPrefix(trim, ". ./") {
-			continue
-		}
-		kept = append(kept, line)
-	}
-	return strings.Join(kept, "\n")
 }
 
 func isBoundImportReason(reason string) bool {

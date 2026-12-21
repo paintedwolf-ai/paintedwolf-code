@@ -13,7 +13,8 @@ type document struct {
 	receivers   map[string]bool
 	pyWrites    map[symbol]bool
 	py          pythonModule
-	directProof bool
+	directProof   bool
+	directImports bool
 	reexports   map[symbol]imported
 	packageName string
 	aliases     map[string]string
@@ -178,8 +179,8 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		}
 	}
 	if len(u.text) > 0 && !u.malformed {
-		d.directProof = d.directScope()
-		a.recordScope(d.unit.file, d.unit.nodes[0], d.ids[0], d.directProof)
+		d.directProof, d.directImports = d.directScope()
+		a.recordScope(d.unit.file, d.unit.nodes[0], d.ids[0], d.directProof, d.directImports)
 	}
 	return nil
 }

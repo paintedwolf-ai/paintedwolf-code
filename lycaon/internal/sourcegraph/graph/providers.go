@@ -176,9 +176,12 @@ func capabilities(r rows) {
 		}
 	}
 }
-func (a *analysis) recordScope(file File, root Node, id string, direct bool) {
+func (a *analysis) recordScope(file File, root Node, id string, direct, directImports bool) {
 	for _, rel := range semantic {
 		if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
+			continue
+		}
+		if directImports && rel == "imports" {
 			continue
 		}
 		// A call through an unbound import form is recorded in

@@ -10,9 +10,9 @@ func (d descriptor) direct() bool {
 	return d.scope == specialized && d.construct != "range_selector"
 }
 
-func (d *document) directScope() bool {
+func (d *document) directScope() (bool, bool) {
 	if !d.provider.direct() {
-		return false
+		return false, false
 	}
 	names := map[int]bool{}
 	count := 0
@@ -29,33 +29,38 @@ func (d *document) directScope() bool {
 			}
 		case "tag":
 			if d.unit.file.Lang != "vue" {
-				return false
+				return false, false
 			}
 		case "function":
 			count++
 			name := d.unit.declarationName(b.index)
 			if name <= 0 || d.unit.raw(name) != b.name || !identifier(b.name) {
-				return false
+				return false, false
 			}
 			names[name] = true
 			if has("java c_sharp apex groovy", d.unit.file.Lang) && !d.static(b) {
-				return false
+				return false, false
 			}
 			if d.unit.file.Lang == "lua" && !strings.HasPrefix(d.unit.raw(b.index), "local function") {
-				return false
+				return false, false
 			}
 		default:
-			return false
+			return false, false
 		}
 	}
 	if count == 0 {
-		return false
+		return false, false
 	}
+	direct := true
 	for i := range d.unit.nodes {
 		if d.callSite(i) {
 			name := d.unit.callName(i)
 			if name <= 0 || !identifier(d.unit.raw(name)) || d.unit.raw(name) != d.unit.target(i) {
-				return false
+				if unboundImportLeaf(d.unit, i) {
+					direct = false
+					continue
+				}
+				return false, false
 			}
 			names[name] = true
 		}
@@ -85,9 +90,13 @@ func (d *document) directScope() bool {
 		if d.unit.file.Lang == "bash" && n.Kind == "null_command" || strings.TrimSpace(d.unit.raw(i)) == "" {
 			continue
 		}
-		return false
+		if unboundImportLeaf(d.unit, i) {
+			direct = false
+			continue
+		}
+		return false, false
 	}
-	return true
+	return direct, true
 }
 
 // Some grammars wrap the terminal in a command_name or name_access_chain.
@@ -773,4 +782,83 @@ func directCommonLispLeaf(u *unit, i int) bool {
 		}
 	}
 	return true
+}
+
+func lispTopForm(u *unit, i int, listKind string, heads string) bool {
+	top := 0
+	for p := i; p > 0; p = u.nodes[p].Parent {
+		if u.nodes[p].Kind == listKind {
+			top = p
+		}
+	}
+	return top > 0 && u.first[top] != 0 && has(heads, strings.ToLower(u.raw(u.first[top])))
+}
+
+// unboundImportLeaf reports whether node i lies inside a recognized import
+// construct that does not qualify for direct-scope completeness. Keeping
+// directProof false preserves honest partial_provider limits on calls and
+// prevents unsafe rename while avoiding a spurious file-wide imports gap.
+func unboundImportLeaf(u *unit, i int) bool {
+	switch u.file.Lang {
+	case "bash":
+		if cmd := u.ancestor(i, "command"); cmd > 0 {
+			return has("source .", u.raw(u.field(cmd, "name")))
+		}
+	case "c_sharp", "cpp":
+		return u.ancestor(i, "using_directive") > 0 || u.ancestor(i, "namespace_alias_definition") > 0
+	case "circom":
+		return u.ancestor(i, "include_directive") > 0
+	case "clojure":
+		return lispTopForm(u, i, "list_lit", "ns")
+	case "commonlisp":
+		return lispTopForm(u, i, "list_lit", "defpackage in-package")
+	case "dart":
+		return u.ancestor(i, "import_or_export") > 0
+	case "elixir":
+		if call := u.ancestor(i, "call"); call > 0 {
+			return has("import alias", u.raw(u.field(call, "target")))
+		}
+	case "groovy":
+		return u.ancestor(i, "groovy_import") > 0
+	case "hack", "php":
+		return u.ancestor(i, "namespace_use_declaration") > 0
+	case "java", "scala", "swift":
+		return u.ancestor(i, "import_declaration") > 0
+	case "julia":
+		if u.ancestor(i, "using_statement") > 0 || u.ancestor(i, "import_statement") > 0 {
+			return true
+		}
+		if call := u.ancestor(i, "call_expression"); call > 0 {
+			return u.raw(u.first[call]) == "include"
+		}
+	case "kotlin":
+		return u.ancestor(i, "import_header") > 0
+	case "move":
+		return u.ancestor(i, "use_declaration") > 0
+	case "ocaml":
+		return u.ancestor(i, "open_module") > 0
+	case "perl":
+		return u.ancestor(i, "use_statement") > 0
+	case "powershell":
+		if cmd := u.ancestor(i, "command"); cmd > 0 {
+			return u.raw(u.field(cmd, "command_name")) == "."
+		}
+	case "ql":
+		return u.ancestor(i, "import") > 0
+	case "r":
+		if call := u.ancestor(i, "call"); call > 0 {
+			return u.raw(u.field(call, "function")) == "source"
+		}
+	case "ruby":
+		if call := u.ancestor(i, "call"); call > 0 {
+			return has("require require_relative include", u.raw(u.field(call, "method")))
+		}
+	case "scheme":
+		return lispTopForm(u, i, "list", "import")
+	case "solidity":
+		return u.ancestor(i, "import_directive") > 0
+	case "vue":
+		return u.ancestor(i, "import_statement") > 0
+	}
+	return false
 }
