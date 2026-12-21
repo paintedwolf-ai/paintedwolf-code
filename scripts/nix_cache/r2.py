@@ -9,12 +9,17 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
-import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import stream_digest
 LOCK = "publication-lock.json"
 
 
@@ -34,11 +39,6 @@ def digest_file(path: Path) -> tuple[int, str]:
             digest.update(chunk)
             size += len(chunk)
     return size, digest.hexdigest()
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ValueError("cache public verification cannot follow redirects")
 
 
 class R2Transport:
@@ -175,23 +175,29 @@ class R2Transport:
         self._write(name, path, record["content_type"], record["cache_control"], "--if-match", observed[1])
 
     def verify_public(self, name: str, record: dict):
-        request = urllib.request.Request(self.public + "/" + relative_name(name), headers={"User-Agent": "painted-wolf-release/1"})
+        def check_headers(response):
+            control = {part.strip().lower() for part in response.headers.get("Cache-Control", "").split(",")}
+            if record["phase"] == "nar" and not {"public", "max-age=31536000", "immutable"} <= control:
+                raise ValueError("cache NAR delivery lacks immutable content caching")
+            if record["phase"] != "nar" and ("no-store" not in control or response.headers.get("Age", "0") != "0"
+                                              or response.headers.get("CF-Cache-Status", "").lower() in {"hit", "stale", "updating"}):
+                raise ValueError("cache metadata delivery permits stale or negative caching")
+            if response.status != 200:
+                raise ValueError("cache public delivery differs from its admitted object")
+
         try:
-            with urllib.request.build_opener(NoRedirect).open(request, timeout=120) as response:
-                control = {part.strip().lower() for part in response.headers.get("Cache-Control", "").split(",")}
-                if record["phase"] == "nar" and not {"public", "max-age=31536000", "immutable"} <= control:
-                    raise ValueError("cache NAR delivery lacks immutable content caching")
-                if record["phase"] != "nar" and ("no-store" not in control or response.headers.get("Age", "0") != "0"
-                                                  or response.headers.get("CF-Cache-Status", "").lower() in {"hit", "stale", "updating"}):
-                    raise ValueError("cache metadata delivery permits stale or negative caching")
-                digest, size = hashlib.sha256(), 0
-                while chunk := response.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > record["bytes"]:
-                        raise ValueError("cache public object exceeds its admitted size")
-                    digest.update(chunk)
-                if response.status != 200 or (size, digest.hexdigest()) != (record["bytes"], record["sha256"]):
-                    raise ValueError("cache public delivery differs from its admitted object")
+            size, digest = stream_digest(
+                self.public + "/" + relative_name(name),
+                max_bytes=record["bytes"],
+                headers={"User-Agent": "painted-wolf-release/1"},
+                no_redirect=True,
+                https_only=True,
+                socket_timeout=60.0,
+                total_timeout=300.0,
+                on_response=check_headers,
+            )
+            if (size, digest) != (record["bytes"], record["sha256"]):
+                raise ValueError("cache public delivery differs from its admitted object")
         except urllib.error.HTTPError as error:
             raise ValueError("cache public delivery is unavailable; publication remains incomplete") from error
 

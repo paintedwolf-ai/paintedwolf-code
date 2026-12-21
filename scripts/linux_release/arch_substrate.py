@@ -7,9 +7,15 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+import sys
 import tempfile
-import urllib.request
 import uuid
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 
 def command(*arguments, **options):
@@ -17,13 +23,14 @@ def command(*arguments, **options):
 
 
 def download(url, destination, limit):
-    with urllib.request.urlopen(url, timeout=60) as source, destination.open("xb") as output:
-        total = 0
-        while block := source.read(1 << 20):
-            total += len(block)
-            if total > limit:
-                raise ValueError("official packaging substrate exceeds its size bound")
-            output.write(block)
+    download_file(
+        url,
+        destination,
+        max_bytes=limit,
+        https_only=True,
+        socket_timeout=60.0,
+        total_timeout=900.0,
+    )
 
 
 def checksum(path):

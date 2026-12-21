@@ -9,14 +9,20 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
-import urllib.request
 import urllib.parse
 
 from release_semver import compare, parse
 from release_distribution_contract import ledger
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import fetch_bytes
 
 # Cloudflare refuses Python's default urllib agent on the public release domains.
 PUBLIC_READ_HEADERS = {"Cache-Control": "no-cache, no-store", "User-Agent": "painted-wolf-release/1"}
@@ -46,12 +52,15 @@ def activation_manifest(manifest: dict, record: dict) -> dict:
 
 
 def storage_bytes(url: str, token: str) -> bytes:
-    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        raw = response.read(2 * 1024 * 1024 + 1)
-        if len(raw) > 2 * 1024 * 1024:
-            raise ValueError("release storage metadata exceeds its bound")
-        return raw
+    return fetch_bytes(
+        url,
+        max_bytes=2 * 1024 * 1024,
+        headers={"Authorization": "Bearer " + token, "Cache-Control": "no-cache"},
+        no_redirect=True,
+        https_only=True,
+        socket_timeout=30.0,
+        total_timeout=90.0,
+    )
 
 
 def storage_json(url: str, token: str) -> tuple[bytes, dict]:
