@@ -183,7 +183,7 @@ def compare(path, checkouts):
         results.append(json.loads(child.stdout))
     before, after = results
     for ticket in sorted(before, key=lambda t: (before[t]["queued_at"], t)):
-        row = before[t]
+        row = before[ticket]
         row["before"] = row.pop("wait")
         yield {"ticket": ticket, **row, "after": after[ticket]["wait"]}
 
