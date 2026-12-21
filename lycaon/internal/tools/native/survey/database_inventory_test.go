@@ -2,18 +2,98 @@ package survey
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
+
+type scanAttemptRecord struct {
+	attempt     int
+	disk        []string
+	editorStart int
+	editor      []string
+	openDisk    int
+	discarded   bool
+	committed   bool
+}
+
+type scanAttemptTracker struct {
+	docs     *databaseDrafts
+	attempts []*scanAttemptRecord
+	active   *scanAttemptRecord
+}
+
+func attachScanTracker(v *DatabaseView, docs *databaseDrafts, onCapture func(attempt int, path string)) *scanAttemptTracker {
+	tr := &scanAttemptTracker{docs: docs}
+	baseCapture := v.Capture
+	v.onScanAttempt = func(attempt int, phase string) {
+		switch phase {
+		case "start":
+			rec := &scanAttemptRecord{attempt: attempt, editorStart: len(docs.opened)}
+			tr.attempts = append(tr.attempts, rec)
+			tr.active = rec
+		case "discard":
+			if tr.active != nil {
+				tr.active.editor = append([]string(nil), docs.opened[tr.active.editorStart:]...)
+				tr.active.discarded = true
+			}
+			tr.active = nil
+		case "commit":
+			if tr.active != nil {
+				tr.active.editor = append([]string(nil), docs.opened[tr.active.editorStart:]...)
+				tr.active.committed = true
+			}
+			tr.active = nil
+		}
+	}
+	v.Capture = func(ctx context.Context, path string) (string, func(), error) {
+		rec := tr.active
+		if rec != nil {
+			rec.disk = append(rec.disk, filepath.Base(path))
+		}
+		text, closeFn, err := baseCapture(ctx, path)
+		if err != nil {
+			return "", nil, err
+		}
+		if rec != nil {
+			rec.openDisk++
+			var once sync.Once
+			origClose := closeFn
+			closeFn = func() {
+				once.Do(func() {
+					rec.openDisk--
+					if origClose != nil {
+						origClose()
+					}
+				})
+			}
+			if onCapture != nil {
+				onCapture(rec.attempt, path)
+			}
+		}
+		return text, closeFn, nil
+	}
+	return tr
+}
+
+func (tr *scanAttemptTracker) finalizeUncommitted() {
+	if tr.active != nil {
+		tr.active.editor = append([]string(nil), tr.docs.opened[tr.active.editorStart:]...)
+		tr.active = nil
+	}
+}
 
 func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 	for _, state := range []string{"unwatched", "outdated", "indexed"} {
@@ -39,6 +119,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: name != "pkg/dirty.py" && name != "pkg/.secret.py"}
 			}
 			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
 			catalog := sourcecatalog.New()
 			v.Catalog = catalog
 			roots := []sourcecatalog.Root{{ID: v.Root.ID, Path: root}}
@@ -60,14 +141,8 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				}
 				return path != "pkg/off.py"
 			}
-			var disk []string
-			capture := v.Capture
-			v.Capture = func(ctx context.Context, path string) (string, func(), error) {
-				disk = append(disk, filepath.Base(path))
-				return capture(ctx, path)
-			}
 			v.ensureScope()
-			v.watched = repochange.Coverage(root).Complete
+			v.catalogProven = repochange.Coverage(root).Complete
 			indexed, found := false, false
 			err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 				if e.Path == "pkg/current.py" {
@@ -77,22 +152,32 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				return sourcecatalog.WalkContinue
 			})
 			testutil.FailErr(t, "inventory origin", err)
-			if !found || indexed != (state == "indexed") || indexed != v.watched {
-				t.Fatalf("expected %s, found=%v indexed=%v watched=%v", state, found, indexed, v.watched)
+			wantIndexed := state == "indexed" && platformWatchBarrierOrdered()
+			if !found || indexed != wantIndexed {
+				t.Fatalf("expected %s, found=%v indexed=%v wantIndexed=%v catalogProven=%v", state, found, indexed, wantIndexed, v.catalogProven)
 			}
 			// A selected path can arrive without an earlier full walk.
 			// Excluded parents must prevent both editor opens and disk
 			// captures, even when the filename itself passes the filter.
+			var excludedDisk []string
+			baseCapture := v.Capture
+			excludedCapture := func(ctx context.Context, path string) (string, func(), error) {
+				excludedDisk = append(excludedDisk, filepath.Base(path))
+				return baseCapture(ctx, path)
+			}
 			for _, denied := range []string{"pkg/private/hidden.py", "pkg/private/new.py", "ignored/new.py", "pkg/local-new.py", "pkg/.secret.py", "pkg/off.py"} {
 				probe, _, _ := scopedSource(t, root, tc)
-				probe.Scope.Filter, probe.Catalog, probe.Capture = v.Scope.Filter, catalog, v.Capture
+				probe.Scope.Filter, probe.Catalog, probe.Capture = v.Scope.Filter, catalog, excludedCapture
 				selected, err := probe.FilesAt(ctx, denied)
+				probe.Close()
 				testutil.FailErr(t, "check excluded selection", err)
-				if len(selected) != 0 || len(disk) != 0 || len(docs.opened) != 0 {
-					t.Fatalf("excluded selection %s reached a source owner: files=%v disk=%v editor=%v", denied, selected, disk, docs.opened)
+				if len(selected) != 0 || len(excludedDisk) != 0 || len(docs.opened) != 0 {
+					t.Fatalf("excluded selection %s reached a source owner: files=%v disk=%v editor=%v", denied, selected, excludedDisk, docs.opened)
 				}
 			}
-			for range 2 {
+			tr := attachScanTracker(v, docs, nil)
+			var attemptsAfterPin, editorAfterPin int
+			for iter := range 2 {
 				files, err := v.Files(ctx)
 				testutil.FailErr(t, "authorized inventory", err)
 				var paths []string
@@ -109,11 +194,727 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 					}
 				}
 				slices.Sort(paths)
-				slices.Sort(docs.opened)
-				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, []string{"current.py"}) {
-					t.Fatalf("paths=%v editor=%v disk=%v", paths, docs.opened, disk)
+				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) {
+					t.Fatalf("paths=%v", paths)
+				}
+				if iter == 0 {
+					if len(tr.attempts) == 0 || len(tr.attempts) > 2 {
+						t.Fatalf("attempts=%d, want 1 or 2 bounded attempts", len(tr.attempts))
+					}
+					committed := 0
+					for _, rec := range tr.attempts {
+						ed := slices.Clone(rec.editor)
+						slices.Sort(ed)
+						if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+							t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
+						}
+						if rec.discarded {
+							if rec.openDisk != 0 {
+								t.Fatalf("discarded attempt %d leaked %d open disk captures", rec.attempt, rec.openDisk)
+							}
+						} else if rec.committed {
+							committed++
+							if rec.openDisk != 1 {
+								t.Fatalf("committed attempt %d openDisk=%d, want 1", rec.attempt, rec.openDisk)
+							}
+						}
+					}
+					if committed != 1 {
+						t.Fatalf("committed=%d, want 1", committed)
+					}
+					attemptsAfterPin = len(tr.attempts)
+					editorAfterPin = len(docs.opened)
+				} else {
+					// Delivered pin reuse must perform zero additional scan attempts or captures.
+					if len(tr.attempts) != attemptsAfterPin || len(docs.opened) != editorAfterPin {
+						t.Fatalf("delivered pin reuse performed extra work: attempts %d->%d editor %d->%d", attemptsAfterPin, len(tr.attempts), editorAfterPin, len(docs.opened))
+					}
+				}
+			}
+			v.Close()
+			for _, rec := range tr.attempts {
+				if rec.openDisk != 0 {
+					t.Fatalf("attempt %d leaked %d open disk captures after Close", rec.attempt, rec.openDisk)
 				}
 			}
 		})
+	}
+}
+
+func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
+	ctx := t.Context()
+	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+	setup := func(t *testing.T) (string, *DatabaseView, *databaseDrafts) {
+		t.Helper()
+		root := t.TempDir()
+		write := func(rel, text string) {
+			full := filepath.Join(root, filepath.FromSlash(rel))
+			testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o700))
+			testutil.FailErr(t, "write", os.WriteFile(full, []byte(text), 0o600))
+		}
+		write(".gitignore", "ignored/\n")
+		write("pkg/current.py", "v1")
+		write("pkg/dirty.py", "disk")
+		write("ignored/hidden.py", "excluded")
+		write("pkg/off.py", "excluded")
+
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{
+			"pkg/dirty.py":   {ID: "d1", Path: "pkg/dirty.py", RootID: "r1", Revision: 2, Text: "draft", Dirty: true},
+			"pkg/new.py":     {ID: "d2", Path: "pkg/new.py", RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: true},
+			"ignored/new.py": {ID: "d3", Path: "ignored/new.py", RootID: "r1", Revision: 2, Text: "excluded", Dirty: true, Absent: true},
+			"pkg/off.py":     {ID: "d4", Path: "pkg/off.py", RootID: "r1", Revision: 2, Text: "excluded", Dirty: true},
+		}}
+		tc.Source.EditorDocuments = docs
+		v, _, _ := scopedSource(t, root, tc)
+		t.Cleanup(v.Close)
+		v.Catalog = sourcecatalog.New()
+		v.settleWatch = unproven
+		v.Scope.Filter = func(path string, dir bool) bool { return path != "pkg/off.py" }
+		return root, v, docs
+	}
+
+	t.Run("stable_single_attempt", func(t *testing.T) {
+		_, v, docs := setup(t)
+		tr := attachScanTracker(v, docs, nil)
+		files, err := v.Files(ctx)
+		testutil.FailErr(t, "first Files", err)
+		if len(tr.attempts) != 1 || !tr.attempts[0].committed || tr.attempts[0].discarded {
+			t.Fatalf("stable scan attempts = %+v, want 1 committed attempt", tr.attempts)
+		}
+		ed := slices.Clone(tr.attempts[0].editor)
+		slices.Sort(ed)
+		if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(tr.attempts[0].disk, []string{"current.py"}) {
+			t.Fatalf("stable captures editor=%v disk=%v", ed, tr.attempts[0].disk)
+		}
+		// Reuse delivered pin: zero additional captures or attempts.
+		again, err := v.Files(ctx)
+		testutil.FailErr(t, "second Files", err)
+		if !slices.Equal(again, files) || len(tr.attempts) != 1 || len(docs.opened) != 2 {
+			t.Fatalf("pin reuse caused extra work: attempts=%d editor=%v", len(tr.attempts), docs.opened)
+		}
+		v.Close()
+		if tr.attempts[0].openDisk != 0 {
+			t.Fatalf("committed capture not released on Close: openDisk=%d", tr.attempts[0].openDisk)
+		}
+	})
+
+	t.Run("controlled_epoch_change_retries_once_and_discards", func(t *testing.T) {
+		root, v, docs := setup(t)
+		var openBeforeRetry int
+		tr := attachScanTracker(v, docs, func(attempt int, path string) {
+			if attempt == 0 && filepath.Base(path) == "current.py" {
+				testutil.FailErr(t, "update current.py", os.WriteFile(filepath.Join(root, "pkg", "current.py"), []byte("v2"), 0o600))
+				repochange.Advance(root)
+			}
+		})
+		origHook := v.onScanAttempt
+		v.onScanAttempt = func(attempt int, phase string) {
+			if attempt == 1 && phase == "start" && len(tr.attempts) > 0 {
+				openBeforeRetry = tr.attempts[0].openDisk
+			}
+			origHook(attempt, phase)
+		}
+
+		files, err := v.Files(ctx)
+		testutil.FailErr(t, "Files after controlled epoch change", err)
+		if len(tr.attempts) != 2 || !tr.attempts[0].discarded || !tr.attempts[1].committed {
+			t.Fatalf("attempts = %+v, want [discarded, committed]", tr.attempts)
+		}
+		if openBeforeRetry != 0 || tr.attempts[0].openDisk != 0 {
+			t.Fatalf("abandoned attempt 0 not released before retry: openBeforeRetry=%d openDisk=%d", openBeforeRetry, tr.attempts[0].openDisk)
+		}
+		for _, rec := range tr.attempts {
+			ed := slices.Clone(rec.editor)
+			slices.Sort(ed)
+			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
+			}
+		}
+		for _, f := range files {
+			if f.Path == "pkg/current.py" {
+				raw, err := v.Read(ctx, f)
+				testutil.FailErr(t, "Read fresh current.py", err)
+				if string(raw) != "v2" {
+					t.Fatalf("current.py bytes = %q, want v2", string(raw))
+				}
+			}
+		}
+		// Reuse delivered pin: zero additional attempts or captures.
+		again, err := v.Files(ctx)
+		testutil.FailErr(t, "repeat Files", err)
+		if !slices.Equal(again, files) || len(tr.attempts) != 2 || len(docs.opened) != 4 {
+			t.Fatalf("delivered pin reuse performed extra work: attempts=%d editor=%v", len(tr.attempts), docs.opened)
+		}
+		v.Close()
+		if tr.attempts[1].openDisk != 0 {
+			t.Fatalf("committed capture not released on Close: openDisk=%d", tr.attempts[1].openDisk)
+		}
+	})
+
+	t.Run("continued_epoch_change_bounded_retry_revokes", func(t *testing.T) {
+		root, v, docs := setup(t)
+		tr := attachScanTracker(v, docs, func(_ int, path string) {
+			if filepath.Base(path) == "current.py" {
+				repochange.Advance(root)
+			}
+		})
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files under continued epoch change = %v, want ErrRevoked", err)
+		}
+		tr.finalizeUncommitted()
+		if len(tr.attempts) != 2 {
+			t.Fatalf("attempts=%d, want 2 (bounded retry)", len(tr.attempts))
+		}
+		for _, rec := range tr.attempts {
+			if rec.openDisk != 0 {
+				t.Fatalf("abandoned attempt %d leaked %d open disk captures", rec.attempt, rec.openDisk)
+			}
+			ed := slices.Clone(rec.editor)
+			slices.Sort(ed)
+			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
+			}
+		}
+	})
+}
+
+func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	write := func(rel, text string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o700))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(full, []byte(text), 0o600))
+	}
+	write(".gitignore", "ignored/\n")
+	write("base.go", "package p\n\nfunc Target() {}\n")
+	write("ignored/skip.go", "package p\nfunc Ignored() { Target() }\n")
+	testutil.FailErr(t, "symlink", os.Symlink(filepath.Join(root, "base.go"), filepath.Join(root, "link.go")))
+
+	// Start a real watcher so repochange.Coverage(root).Complete is true,
+	// then warm an isolated catalog generation BEFORE mutations occur and
+	// deterministically withhold watcher delivery with a 1-hour debounce.
+	repochangetest.Watch(t, root)
+	if !repochange.Coverage(root).Complete {
+		t.Fatal("expected complete watch coverage for fixture root")
+	}
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	warmCatalog := sourcecatalog.Process()
+	roots := []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}}
+	_, err := warmCatalog.Snapshot(ctx, "p", roots)
+	testutil.FailErr(t, "warm catalog snapshot", err)
+
+	// Block watcher delivery so the catalog remains at the pre-mutation
+	// StateReady (!Moving, !Refreshing) generation while coverage stays complete.
+	restoreDebounce := sync.OnceFunc(repochange.UseDebounce(ctx, time.Hour))
+	t.Cleanup(restoreDebounce)
+
+	// Pin an active reader before any external mutations; its pinned
+	// inventory and bytes must remain stable across later mutations.
+	pinned, _, _ := scopedSource(t, root, tc)
+	defer pinned.Close()
+	pinned.Catalog = warmCatalog
+	pinnedFiles, err := pinned.Files(ctx)
+	testutil.FailErr(t, "pin active reader", err)
+	if len(pinnedFiles) != 1 || pinnedFiles[0].Path != "base.go" {
+		t.Fatalf("initial pinned files = %+v, want [base.go]", pinnedFiles)
+	}
+
+	observeReady := func(step string) sourcecatalog.Snapshot {
+		t.Helper()
+		if !repochange.Coverage(root).Complete {
+			t.Fatalf("%s: expected complete watch coverage", step)
+		}
+		snap, err := warmCatalog.Observe(ctx, "p", roots)
+		testutil.FailErr(t, step+": observe catalog", err)
+		if snap.State != sourcecatalog.StateReady || snap.Moving || snap.Refreshing {
+			t.Fatalf("%s: warm catalog state=%v moving=%v refreshing=%v, want StateReady/false/false", step, snap.State, snap.Moving, snap.Refreshing)
+		}
+		return snap
+	}
+
+	readView := func(label string, cat *sourcecatalog.Catalog) map[string]string {
+		t.Helper()
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = cat
+		files, err := v.Files(ctx)
+		testutil.FailErr(t, label+": Files", err)
+		out := make(map[string]string, len(files))
+		for _, f := range files {
+			raw, err := v.Read(ctx, f)
+			testutil.FailErr(t, label+": Read "+f.Path, err)
+			out[f.Path] = string(raw)
+		}
+		return out
+	}
+
+	assertMatchesLive := func(step string, wantPaths []string, wantContent map[string]string) {
+		t.Helper()
+		warm := readView(step+"/warm", warmCatalog)
+		var gotPaths []string
+		for p := range warm {
+			gotPaths = append(gotPaths, p)
+		}
+		slices.Sort(gotPaths)
+		slices.Sort(wantPaths)
+		if !slices.Equal(gotPaths, wantPaths) {
+			t.Fatalf("%s: got=%v want=%v", step, gotPaths, wantPaths)
+		}
+		for p, want := range wantContent {
+			if warm[p] != want {
+				t.Fatalf("%s: %s got=%q want=%q", step, p, warm[p], want)
+			}
+		}
+	}
+
+	// 1. External file creation adding a second-file reference to Target.
+	initialRev := observeReady("initial").Revision
+	const usageV1 = "package p\n\nfunc Use() { Target() }\n"
+	write("usage.go", usageV1)
+	if stale := observeReady("create/before"); stale.Revision != initialRev {
+		t.Fatalf("create: warm catalog unexpectedly advanced revision %d -> %d while delivery was withheld", initialRev, stale.Revision)
+	}
+	assertMatchesLive("create", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV1})
+
+	// 2. External replacement of usage.go.
+	const usageV2 = "package p\n\nfunc UseAgain() { Target() }\n"
+	write("usage.go", usageV2)
+	assertMatchesLive("replace", []string{"base.go", "usage.go"}, map[string]string{"usage.go": usageV2})
+
+	// 3. External move (rename) usage.go -> moved.go.
+	testutil.FailErr(t, "rename", os.Rename(filepath.Join(root, "usage.go"), filepath.Join(root, "moved.go")))
+	assertMatchesLive("move", []string{"base.go", "moved.go"}, map[string]string{"moved.go": usageV2})
+
+	// 4. External unlink of moved.go must not fail or return partial results.
+	testutil.FailErr(t, "unlink", os.Remove(filepath.Join(root, "moved.go")))
+	assertMatchesLive("unlink", []string{"base.go"}, map[string]string{"base.go": "package p\n\nfunc Target() {}\n"})
+
+	// 5. Already active pinned reader retains its original pin intact.
+	stillPinned, err := pinned.Files(ctx)
+	testutil.FailErr(t, "pinned reader repeat Files", err)
+	if !slices.Equal(stillPinned, pinnedFiles) {
+		t.Fatalf("active pinned reader drifted: got %+v want %+v", stillPinned, pinnedFiles)
+	}
+	pinnedBytes, err := pinned.Read(ctx, stillPinned[0])
+	testutil.FailErr(t, "pinned reader Read", err)
+	if string(pinnedBytes) != "package p\n\nfunc Target() {}\n" {
+		t.Fatalf("active pinned reader bytes = %q", pinnedBytes)
+	}
+
+	// 6. Cancelled context fails closed before walking.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	canceledView, _, _ := scopedSource(t, root, tc)
+	defer canceledView.Close()
+	canceledView.Catalog = warmCatalog
+	if _, err := canceledView.Files(cancelCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Files err = %v, want context.Canceled", err)
+	}
+}
+
+func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const (
+		baseV1  = "package p\n\nfunc Target() {}\n"
+		baseV2  = "package p\n\nfunc TargetUpdated() {}\n"
+		usageV1 = "package p\n\nfunc Use() { Target() }\n"
+	)
+	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseV1), 0o600))
+	testutil.FailErr(t, "write usage", os.WriteFile(filepath.Join(root, "usage.go"), []byte(usageV1), 0o600))
+	repochangetest.Watch(t, root)
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+
+	// Warm a stale catalog (missing usage.go? No, with both files, then verify
+	// unproven delivery never reuses it even across narrow-to-wide access).
+	cat := sourcecatalog.New()
+	_, err := cat.Snapshot(ctx, "p", []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}})
+	testutil.FailErr(t, "warm snapshot", err)
+	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+
+	t.Run("stable_narrow_to_wide", func(t *testing.T) {
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = cat
+		v.settleWatch = unproven
+
+		gotA, err := v.FilesAt(ctx, "base.go")
+		testutil.FailErr(t, "FilesAt(base.go)", err)
+		if len(gotA) != 1 || gotA[0].Path != "base.go" {
+			t.Fatalf("FilesAt(base.go) = %+v", gotA)
+		}
+		gotMissing, err := v.FilesAt(ctx, "absent.go")
+		testutil.FailErr(t, "FilesAt(absent.go)", err)
+		if len(gotMissing) != 0 {
+			t.Fatalf("FilesAt(absent.go) = %+v, want empty", gotMissing)
+		}
+		gotB, err := v.FilesAt(ctx, "usage.go")
+		testutil.FailErr(t, "FilesAt(usage.go)", err)
+		if len(gotB) != 1 || gotB[0].Path != "usage.go" {
+			t.Fatalf("FilesAt(usage.go) = %+v", gotB)
+		}
+		all, err := v.Files(ctx)
+		testutil.FailErr(t, "Files() after FilesAt", err)
+		var paths []string
+		for _, f := range all {
+			paths = append(paths, f.Path)
+		}
+		slices.Sort(paths)
+		if !slices.Equal(paths, []string{"base.go", "usage.go"}) {
+			t.Fatalf("Files() = %v, want [base.go usage.go]", paths)
+		}
+		if v.catalogProven {
+			t.Fatal("unproven delivery must not mark catalog as proven")
+		}
+	})
+
+	t.Run("positive_pin_modified_revokes_expansion", func(t *testing.T) {
+		subRoot := t.TempDir()
+		testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(subRoot, "base.go"), []byte(baseV1), 0o600))
+		testutil.FailErr(t, "write usage", os.WriteFile(filepath.Join(subRoot, "usage.go"), []byte(usageV1), 0o600))
+		subTC := testfixture.Context(subRoot)
+		subTC.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, subRoot, subTC)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		v.settleWatch = unproven
+
+		gotA, err := v.FilesAt(ctx, "base.go")
+		testutil.FailErr(t, "pin base.go", err)
+		testutil.FailErr(t, "mutate base.go", os.WriteFile(filepath.Join(subRoot, "base.go"), []byte(baseV2), 0o600))
+
+		if _, err := v.FilesAt(ctx, "usage.go"); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("FilesAt(usage.go) after base.go mutation = %v, want ErrRevoked", err)
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() after base.go mutation = %v, want ErrRevoked", err)
+		}
+		// Already-pinned base.go bytes remain intact on the view.
+		raw, err := v.Read(ctx, gotA[0])
+		testutil.FailErr(t, "Read original pin", err)
+		if string(raw) != baseV1 {
+			t.Fatalf("pinned base.go = %q, want %q", raw, baseV1)
+		}
+	})
+
+	t.Run("negative_lookup_created_revokes_expansion", func(t *testing.T) {
+		subRoot := t.TempDir()
+		testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(subRoot, "base.go"), []byte(baseV1), 0o600))
+		subTC := testfixture.Context(subRoot)
+		subTC.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, subRoot, subTC)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		v.settleWatch = unproven
+
+		gotMissing, err := v.FilesAt(ctx, "added.go")
+		testutil.FailErr(t, "negative lookup added.go", err)
+		if len(gotMissing) != 0 {
+			t.Fatalf("expected absent added.go, got %+v", gotMissing)
+		}
+		testutil.FailErr(t, "create added.go", os.WriteFile(filepath.Join(subRoot, "added.go"), []byte(usageV1), 0o600))
+
+		if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("FilesAt(base.go) after prior negative appeared = %v, want ErrRevoked", err)
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() after prior negative appeared = %v, want ErrRevoked", err)
+		}
+	})
+}
+
+func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
+	ctx := t.Context()
+	const (
+		baseSrc  = "package p\n\nfunc Target() {}\n"
+		usageSrc = "package p\n\nfunc Use() { Target() }\n"
+	)
+	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+
+	// Compare stable negatives across missing components, non-directory
+	// ancestors, and excluded symlink directories/files both before and after
+	// populating the outside target — outcome must be identical and never probe
+	// or admit outside content.
+	for _, populatedTarget := range []bool{false, true} {
+		label := "empty_link_target"
+		if populatedTarget {
+			label = "populated_link_target"
+		}
+		t.Run(label, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+			testutil.FailErr(t, "write usage", os.WriteFile(filepath.Join(root, "usage.go"), []byte(usageSrc), 0o600))
+			if populatedTarget {
+				testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(outside, "secret.go"), []byte(usageSrc), 0o600))
+			}
+			testutil.FailErr(t, "symlink dir", os.Symlink(outside, filepath.Join(root, "linkdir")))
+			testutil.FailErr(t, "symlink file", os.Symlink(filepath.Join(outside, "secret.go"), filepath.Join(root, "linkfile.go")))
+
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			v.settleWatch = unproven
+
+			for _, neg := range []string{
+				"missing/dir/a.go",
+				"base.go/child.go",
+				"linkdir/secret.go",
+				"linkfile.go",
+			} {
+				got, err := v.FilesAt(ctx, neg)
+				testutil.FailErr(t, "FilesAt("+neg+")", err)
+				if len(got) != 0 {
+					t.Fatalf("FilesAt(%s) = %+v, want empty", neg, got)
+				}
+			}
+
+			gotBase, err := v.FilesAt(ctx, "base.go")
+			testutil.FailErr(t, "FilesAt(base.go) after confined negatives", err)
+			if len(gotBase) != 1 || gotBase[0].Path != "base.go" {
+				t.Fatalf("FilesAt(base.go) = %+v", gotBase)
+			}
+			all, err := v.Files(ctx)
+			testutil.FailErr(t, "Files() after confined negatives", err)
+			var paths []string
+			for _, f := range all {
+				paths = append(paths, f.Path)
+			}
+			slices.Sort(paths)
+			if !slices.Equal(paths, []string{"base.go", "usage.go"}) {
+				t.Fatalf("Files() = %v, want [base.go usage.go]", paths)
+			}
+		})
+	}
+
+	// Controlled ancestor replacement mid-walk: after step 0 opens "sub",
+	// replace root/sub with a symlink to an outside directory (empty, populated
+	// with inner/target.go, or mode 0000 unreadable). The held directory
+	// descriptor keeps verification inside the original directory with zero
+	// outside metadata probe and identical non-revoking outcomes.
+	for _, outsideMode := range []string{"empty", "populated", "unreadable"} {
+		t.Run("ancestor_replaced_mid_walk_"+outsideMode, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			backup := filepath.Join(t.TempDir(), "sub-orig")
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+			testutil.FailErr(t, "mkdir sub/inner", os.MkdirAll(filepath.Join(root, "sub", "inner"), 0o700))
+			switch outsideMode {
+			case "populated":
+				testutil.FailErr(t, "mkdir outside/inner", os.MkdirAll(filepath.Join(outside, "inner"), 0o700))
+				testutil.FailErr(t, "write outside target", os.WriteFile(filepath.Join(outside, "inner", "target.go"), []byte(usageSrc), 0o600))
+			case "unreadable":
+				testutil.FailErr(t, "mkdir outside/inner", os.MkdirAll(filepath.Join(outside, "inner"), 0o700))
+				testutil.FailErr(t, "chmod outside 0000", os.Chmod(outside, 0o000))
+				t.Cleanup(func() { _ = os.Chmod(outside, 0o700) })
+			}
+
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			v.settleWatch = unproven
+
+			got, err := v.FilesAt(ctx, "sub/inner/target.go")
+			testutil.FailErr(t, "FilesAt(sub/inner/target.go)", err)
+			if len(got) != 0 {
+				t.Fatalf("expected absent sub/inner/target.go, got %+v", got)
+			}
+
+			swapped := false
+			v.beforeNegativeStep = func(step int, part string) {
+				if step == 1 && part == "inner" && !swapped {
+					swapped = true
+					testutil.FailErr(t, "move sub aside", os.Rename(filepath.Join(root, "sub"), backup))
+					testutil.FailErr(t, "symlink sub to outside", os.Symlink(outside, filepath.Join(root, "sub")))
+				}
+			}
+
+			gotBase, err := v.FilesAt(ctx, "base.go")
+			testutil.FailErr(t, "FilesAt(base.go) during ancestor replacement", err)
+			if !swapped {
+				t.Fatal("expected controlled ancestor swap to run during verifyNegativePath")
+			}
+			if len(gotBase) != 1 || gotBase[0].Path != "base.go" {
+				t.Fatalf("FilesAt(base.go) = %+v", gotBase)
+			}
+		})
+	}
+
+	// Controlled root replacement between validation and continuation
+	// acquisition: swap the root path itself to a symlink pointing outside
+	// (empty, populated with sub/inner/target.go, or mode 0000 unreadable).
+	// Verification must fail closed with ErrRevoked in all three modes before
+	// probing any child inside the outside directory.
+	for _, outsideMode := range []string{"empty", "populated", "unreadable"} {
+		t.Run("root_replaced_before_acquire_"+outsideMode, func(t *testing.T) {
+			parent := t.TempDir()
+			root := filepath.Join(parent, "root")
+			backup := filepath.Join(parent, "root-orig")
+			outside := t.TempDir()
+			testutil.FailErr(t, "mkdir root", os.MkdirAll(filepath.Join(root, "sub", "inner"), 0o700))
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+			switch outsideMode {
+			case "populated":
+				testutil.FailErr(t, "mkdir outside/sub/inner", os.MkdirAll(filepath.Join(outside, "sub", "inner"), 0o700))
+				testutil.FailErr(t, "write outside target", os.WriteFile(filepath.Join(outside, "sub", "inner", "target.go"), []byte(usageSrc), 0o600))
+			case "unreadable":
+				testutil.FailErr(t, "chmod outside 0000", os.Chmod(outside, 0o000))
+				t.Cleanup(func() { _ = os.Chmod(outside, 0o700) })
+			}
+
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			v.settleWatch = unproven
+
+			got, err := v.FilesAt(ctx, "sub/inner/target.go")
+			testutil.FailErr(t, "FilesAt(sub/inner/target.go)", err)
+			if len(got) != 0 {
+				t.Fatalf("expected absent sub/inner/target.go, got %+v", got)
+			}
+
+			swapped := false
+			walkedChild := false
+			v.beforeRootAcquire = func() {
+				if !swapped {
+					swapped = true
+					testutil.FailErr(t, "move root aside", os.Rename(root, backup))
+					testutil.FailErr(t, "symlink root to outside", os.Symlink(outside, root))
+				}
+			}
+			v.beforeNegativeStep = func(int, string) {
+				walkedChild = true
+			}
+
+			if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+				t.Fatalf("FilesAt(base.go) after root replacement (%s) = %v, want ErrRevoked", outsideMode, err)
+			}
+			if !swapped {
+				t.Fatal("expected controlled root swap to run before root acquisition")
+			}
+			if walkedChild {
+				t.Fatalf("verifyNegativePath probed child under replaced outside root (%s)", outsideMode)
+			}
+		})
+	}
+
+	// Genuine visible creation underneath a previously missing component still
+	// revokes expansion.
+	t.Run("genuine_visible_creation_revokes", func(t *testing.T) {
+		root := t.TempDir()
+		testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		v.settleWatch = unproven
+
+		got, err := v.FilesAt(ctx, "sub/new.go")
+		testutil.FailErr(t, "FilesAt(sub/new.go)", err)
+		if len(got) != 0 {
+			t.Fatalf("expected absent sub/new.go, got %+v", got)
+		}
+		testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0o700))
+		testutil.FailErr(t, "write sub/new.go", os.WriteFile(filepath.Join(root, "sub", "new.go"), []byte(usageSrc), 0o600))
+		if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("FilesAt(base.go) after visible creation = %v, want ErrRevoked", err)
+		}
+	})
+}
+
+func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
+	root := t.TempDir()
+	ctx := t.Context()
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+	repochangetest.Watch(t, root)
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	cat := sourcecatalog.New()
+	_, err := cat.Snapshot(ctx, "p", []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}})
+	testutil.FailErr(t, "warm snapshot", err)
+	v, _, _ := scopedSource(t, root, tc)
+	defer v.Close()
+	v.Catalog = cat
+	v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleQuiet
+	}
+	v.ensureScope()
+	v.catalogProven = true
+	indexed := false
+	err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+		if e.Path == "a.go" {
+			indexed = e.RootID == v.Root.ID
+		}
+		return sourcecatalog.WalkContinue
+	})
+	testutil.FailErr(t, "walkSources quiet", err)
+	if !indexed {
+		t.Fatal("expected settled quiet barrier to use indexed catalog generation")
+	}
+}
+
+func TestDatabaseInventoryDelayedEpochAdvanceRetriesOnceThenRevokes(t *testing.T) {
+	root := t.TempDir()
+	ctx := t.Context()
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+
+	// A single delayed pre-scan watcher epoch advance during an unsettled live
+	// scan triggers one bounded confirming rescan and succeeds cleanly.
+	v, _, _ := scopedSource(t, root, tc)
+	defer v.Close()
+	v.Catalog = sourcecatalog.New()
+	v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+	baseCapture := v.Capture
+	var passes int
+	v.Capture = func(c context.Context, p string) (string, func(), error) {
+		passes++
+		if passes == 1 {
+			repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
+		}
+		return baseCapture(c, p)
+	}
+	files, err := v.Files(ctx)
+	testutil.FailErr(t, "single delayed epoch advance should confirm on retry", err)
+	if len(files) != 1 || files[0].Path != "a.go" || passes != 2 {
+		t.Fatalf("files=%+v passes=%d, want [a.go] and 2 passes", files, passes)
+	}
+
+	// Continuous epoch advances across both passes still fail closed.
+	v2, _, _ := scopedSource(t, root, tc)
+	defer v2.Close()
+	v2.Catalog = sourcecatalog.New()
+	v2.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+	baseCapture2 := v2.Capture
+	v2.Capture = func(c context.Context, p string) (string, func(), error) {
+		repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
+		return baseCapture2(c, p)
+	}
+	if _, err := v2.Files(ctx); err == nil {
+		t.Fatal("expected continuous epoch advances to fail closed with ErrRevoked")
 	}
 }
