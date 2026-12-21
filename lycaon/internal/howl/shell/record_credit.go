@@ -54,12 +54,12 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, recordsSchemas map[s
 	if p == nil || len(recordsSchemas) == 0 {
 		return rowCreditPlan{}
 	}
-	readEvidence := evidenceRelationsRead(p, recordsSchemas)
+	shape := admit.ClassifySelect(p)
+	readEvidence := evidenceRelationsRead(p, shape, recordsSchemas)
 	if len(readEvidence) == 0 {
 		return rowCreditPlan{}
 	}
 
-	shape := admit.ClassifySelect(p)
 	if !shape.PlainSelect {
 		reason := UncreditedTransformed
 		if shape.Aggregated {
@@ -156,22 +156,38 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, recordsSchemas map[s
 	}
 }
 
-func evidenceRelationsRead(p *admit.Plan, recordsSchemas map[string]bool) []recordrelations.Relation {
+func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, recordsSchemas map[string]bool) []recordrelations.Relation {
 	seen := map[recordrelations.Name]bool{}
 	var out []recordrelations.Relation
-	for obj := range p.Reads {
-		if !recordsSchemas[admit.Fold(obj.DB)] {
-			continue
-		}
-		rel, ok := recordrelations.Lookup(obj.Name)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
-			continue
-		}
-		if seen[rel.Name] {
-			continue
+	add := func(name string) {
+		rel, ok := recordrelations.Lookup(name)
+		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" || seen[rel.Name] {
+			return
 		}
 		seen[rel.Name] = true
 		out = append(out, rel)
+	}
+	nonRecordRead := map[string]bool{}
+	for obj := range p.Reads {
+		if recordsSchemas[admit.Fold(obj.DB)] {
+			add(obj.Name)
+		} else if obj.DB != "" {
+			nonRecordRead[admit.Fold(obj.Name)] = true
+		}
+	}
+	// Column-free virtual-table aggregates such as SELECT count(*) FROM messages
+	// do not fire SQLite AuthRead per column; fall back to FROM-clause table
+	// references bound to a records schema when not shadowed by a non-record read.
+	for name, ref := range shape.Tables {
+		if nonRecordRead[name] {
+			continue
+		}
+		for db := range recordsSchemas {
+			if count, _ := ref.CountForSchema(db, true); count > 0 {
+				add(name)
+				break
+			}
+		}
 	}
 	slices.SortFunc(out, func(a, b recordrelations.Relation) int {
 		return strings.Compare(string(a.Name), string(b.Name))
