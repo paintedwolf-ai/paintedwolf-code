@@ -22,7 +22,8 @@ var closeoutObservations = []invariants.Invariant{{
 		constructions := 0
 		summaryCalls := 0
 		for _, pkg := range r.TypedPackages("internal", "cmd", "pkg") {
-			inOwner := pkg.PkgPath == "github.com/lycaon/lycaon/internal/session/closeoutassembly"
+			pkgPath := pkg.Types.Path()
+			inOwner := pkgPath == "github.com/lycaon/lycaon/internal/session/closeoutassembly"
 			for _, file := range pkg.Syntax() {
 				ast.Inspect(file, func(n ast.Node) bool {
 					switch node := n.(type) {
@@ -41,7 +42,7 @@ var closeoutObservations = []invariants.Invariant{{
 						fn := pkg.Callee(node)
 						if fn != nil && fn.Name() == "AssemblyVerificationSummary" {
 							summaryCalls++
-							if !inOwner && !strings.HasPrefix(pkg.PkgPath, "github.com/lycaon/lycaon/internal/session/verification") {
+							if !inOwner && !strings.HasPrefix(pkgPath, "github.com/lycaon/lycaon/internal/session/verification") {
 								r.ReportAt(node.Pos(), "AssemblyVerificationSummary called outside internal/session/closeoutassembly; do not derive a second closeout observation snapshot")
 							}
 						}
