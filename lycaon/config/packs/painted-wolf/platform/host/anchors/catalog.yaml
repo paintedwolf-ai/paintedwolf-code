@@ -48,6 +48,13 @@ anchors:
         batch_phase: { type: string }
         pending_overlays: { type: int }
         partial_workers: { type: int }
+        leg_id: { type: string }
+        round: { type: int }
+        result_id: { type: string }
+        leg_finished: { type: bool }
+        leg_status: { type: string }
+        next_round: { type: int }
+        next_refused: { type: string }
     dedup:
       key: leg_finished
       omit_inform_when: [board_reinjected]
@@ -681,6 +688,11 @@ anchors:
         results_ahead: { type: int, required: true }
         unhandled_results: { type: int, required: true }
         next_result_reaches_limit: { type: bool, required: true }
+        delivered_result: { type: string }
+        prior_leg_status: { type: string }
+        has_carried_subscriptions: { type: bool, required: true }
+        carried_subscription_count: { type: int, required: true }
+        carried_subscriptions: { type: "string[]" }
 
   - id: inject.worker_continuation
     title: Worker continuation entry

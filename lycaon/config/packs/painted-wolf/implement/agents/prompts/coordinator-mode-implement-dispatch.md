@@ -20,7 +20,7 @@ Write workers run their own build/test/lint inside a private view with no remote
 
 - {% if profile_has_task %}`task()` with `scope.mode: write`; optional `scope.paths` guide the worker's focus{% else %}Dispatch write workers; optional focus paths guide each worker{% endif %} — may dispatch while read scouts still run.
 - One theme per write worker across concurrent workers.{% if profile_has_code_rewrite %} Before a repo-wide codemod, bound candidate paths with `command` search and inspect a `code_rewrite` preview with `dry_run` (or `code-rewrite --dry-run` in `command`); size the assignment from the preview, not one file.{% endif %}
-- After implementer batch: verifier or send **partial** workers back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}; synthesis after follow-up settles.
+- A worker that delivered a part carries on by itself; review or land the part when useful, instruct it when its direction should change{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}, and step in when it is blocked, stopped, or asking; synthesize after follow-up settles.
 {% if profile_has_verify %}- Run **`verify()`** (the project's tests) when useful.
 {% endif %}{% if profile_has_task %}- Use `task` to pipeline `code-reviewer` with the next worker when useful.
 {% endif %}- Paths unknown →{% if profile_has_task %} use **`task`** for a bounded read worker,{% else %} a bounded read worker finds them,{% endif %}{% if profile_has_wait %} or **`wait(resume=true)`** when an existing worker is already finding them{% else %} or the worker already finding them reports{% endif %}.

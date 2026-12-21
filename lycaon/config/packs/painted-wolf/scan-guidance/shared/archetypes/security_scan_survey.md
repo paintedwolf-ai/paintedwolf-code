@@ -25,7 +25,7 @@ The scan tools load on request: ask `request_tools` to read the assigned scan's 
 
 {% endif %}- `failed`, `stale`, or `SCAN_LIST_EMPTY`: report unavailable evidence, not a clean result. Stop asking for it.
 
-Without usable findings, answer any assigned concrete source questions. If unavailable scans prevent the assigned triage, finish `partial` with that limitation. A completed empty scan can complete a scan-only leg; it does not prove the absence of vulnerabilities or complete a threat-model survey.
+Without usable findings, answer any assigned concrete source questions. If unavailable scans prevent the assigned triage, finish `blocked` with that limitation. A completed empty scan can complete a scan-only leg; it does not prove the absence of vulnerabilities or complete a threat-model survey.
 
 ## Scanner-triage scope and ceiling
 

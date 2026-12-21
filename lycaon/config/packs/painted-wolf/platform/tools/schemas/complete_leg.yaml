@@ -1,4 +1,4 @@
-description: Finish this worker leg when the assignment is done or blocked. The host builds the parent report from these fields plus disk proof.
+description: Deliver a part or finish this worker leg. A part (partial) is for work useful to review on its own while you carry on; blocked stops when you need something before going on; complete finishes the brief. The host builds the parent report from these fields plus disk proof.
 schema:
   type: object
   properties:
@@ -89,7 +89,7 @@ schema:
     leg_status:
       type: string
       enum: [complete, partial, blocked]
-      description: complete=assigned work delivered; partial=work remains; blocked=work cannot proceed. Validation limits alone do not make delivered work incomplete.
+      description: complete=assigned work delivered; partial=this part is useful to review on its own and you carry on with the rest (not for every edit); blocked=you need something before you can go on. Validation limits alone do not make delivered work incomplete.
     brief:
       type: string
       minLength: 1

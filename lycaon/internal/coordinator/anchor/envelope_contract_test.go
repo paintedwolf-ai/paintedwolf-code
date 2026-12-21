@@ -225,8 +225,13 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		"message_count": true,
 		// The worker round frame names its round, what it carries and, on a
 		// later round, its starting point and earlier results.
-		"round": true, "has_brief": true, "instruction_count": true,
+		"round": true, "started_by": true, "has_brief": true, "instruction_count": true,
 		"workspace": true, "prior_change": true, "earlier_results": true,
+		"results_ahead": true, "unhandled_results": true, "next_result_reaches_limit": true,
+		"prior_leg_status": true,
+		// Leg finished and worker result continuation facts.
+		"result_id": true, "leg_finished": true, "leg_status": true,
+		"next_round": true, "next_refused": true,
 		// The worker continuation entry names its standing brief, delivered
 		// result, opening instructions, and carried subscriptions.
 		"brief": true, "delivered_result": true, "opening_instruction_count": true,

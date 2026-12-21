@@ -67,6 +67,12 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if resultID != "" {
 		notice["result_handle"] = resultID
 	}
+	if round.NextRound > 0 {
+		notice["next_round"] = round.NextRound
+	}
+	if ref := strings.TrimSpace(round.NextRefused); ref != "" {
+		notice["next_refused"] = ref
+	}
 	summary := s.resultChangedSummary(job)
 	notice["changed"], notice["changed_omitted"] = summary.Sample, summary.Omitted
 	return notice, true, nil
