@@ -84,30 +84,32 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) error {
 	m := e.module
 	s.releases = append(s.releases, func() { s.cache.unpin(e) })
-	v.visited += m.sites + len(m.defs)
+	v.visited += m.sites.sites + len(m.exports.decls)
 	v.docs = append(v.docs, m)
-	names := v.packages.moduleNames(m.file)
-	for _, name := range names {
-		if _, exists := v.modules[name]; exists || m.recovered {
-			v.modules[name] = nil
-		} else {
-			v.modules[name] = m
-		}
+	v.byPath[m.exports.file.Path] = m
+	for _, name := range m.exports.modules {
+		k := moduleKey(m.exports.file.Lang, name)
+		v.modules[k] = append(v.modules[k], m)
 	}
-	if err := s.charge(ctx, int64(128*(len(m.defs)+len(m.modified)))); err != nil {
+	if err := s.charge(ctx, int64(128*(len(m.exports.decls)+len(m.exports.modified)+len(m.exports.packages)+len(m.exports.goFunctions)+len(m.exports.reexports)))); err != nil {
 		return err
 	}
-	v.writes.include(m.modified)
-	for i, d := range m.defs {
-		if !d.top {
-			continue
+	v.writes.include(m.exports.modified)
+	if !m.exports.recovered {
+		slotByIdx := map[int]int{}
+		for slot, d := range m.exports.decls {
+			slotByIdx[d.index] = slot
 		}
-		for _, name := range names {
-			k := externalName{name, d.name}
-			if _, exists := v.exports[k]; exists {
-				v.exports[k] = nil
-			} else {
-				v.exports[k] = &m.defs[i]
+		for _, p := range m.exports.packages {
+			if slot, ok := slotByIdx[p.index]; ok {
+				k := namespace{m.exports.file.Lang, p.name}
+				v.pkgEntries[k] = append(v.pkgEntries[k], pkgDeclEntry{file: m.exports.file, decl: m.exports.decls[slot]})
+			}
+		}
+		for _, g := range m.exports.goFunctions {
+			if g.slot >= 0 && g.slot < len(m.exports.decls) {
+				k := goFunction{g.dir, g.pkg, g.name}
+				v.goFuncs[k] = append(v.goFuncs[k], pkgDeclEntry{file: m.exports.file, decl: m.exports.decls[g.slot]})
 			}
 		}
 	}

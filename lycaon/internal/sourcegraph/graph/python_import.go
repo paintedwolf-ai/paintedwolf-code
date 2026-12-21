@@ -45,25 +45,17 @@ func (u *unit) pythonModule() pythonModule {
 	return pythonInert
 }
 
-type pythonExternal struct {
-	target          externalName
-	child, relative bool
-}
-
 // A canonical dotted name never authorizes a filesystem lookup. Both
 // paths use the current admitted inventory, rejecting namespace packages,
 // missing ancestors and file/package collisions.
-func (p pythonExternal) eligible(caller string, find func(string) pythonModule) bool {
-	if !p.child {
-		return true
-	}
-	if find(p.target.module) == pythonUnknown {
+func childEligible(caller, targetModule string, relative bool, find func(string) pythonModule) bool {
+	if find(targetModule) == pythonUnknown {
 		return false
 	}
-	if p.relative && !packageChain(caller, false, find) {
+	if relative && !packageChain(caller, false, find) {
 		return false
 	}
-	return packageChain(p.target.module, true, find)
+	return packageChain(targetModule, true, find)
 }
 
 func packageChain(module string, requireInert bool, find func(string) pythonModule) bool {
@@ -82,13 +74,6 @@ func packageChain(module string, requireInert bool, find func(string) pythonModu
 	return false
 }
 
-func (v *moduleView) pythonModule(module string) pythonModule {
-	if m := v.modules[module]; m != nil && !v.writes[module] {
-		return m.py
-	}
-	return pythonUnknown
-}
-
 // Look up the exported declaration separately from the proof that the
 // imported receiver denotes a child module. Both projections require a
 // direct, unconditional function definition at the module root.
@@ -96,7 +81,7 @@ func childFunction(n Node, kind string) bool {
 	return n.Parent == 0 && n.Kind == "function_definition" && kind == "function"
 }
 
-func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pythonExternal) ([]decl, string) {
+func (d *document) lookupChild(imp imported, i int, suffix string, deferred *deferredRef) ([]decl, string) {
 	child, valid := d.fromChild(imp, i, suffix)
 	if !valid {
 		return nil, "dynamic_receiver"
@@ -115,14 +100,14 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pyt
 		}
 		return kind
 	}
-	if !child.eligible(d.module, find) {
+	if !childEligible(d.module, child.module, child.relative, find) {
 		if leftOut {
 			d.analysis.noteLeftOut("python", leftOutSet)
 			return nil, "origin_left_out"
 		}
 		return nil, "unproven_submodule"
 	}
-	mods, cert, set := d.analysis.origins.moduleOrigins("python", child.target.module)
+	mods, cert, set := d.analysis.origins.moduleOrigins("python", child.module)
 	if cert == uncertainLeftOut {
 		d.analysis.noteLeftOut("python", set)
 		return nil, "origin_left_out"
@@ -137,21 +122,26 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pyt
 	return opts, "import_binding"
 }
 
-func (d *document) fromChild(imp imported, i int, suffix string) (pythonExternal, bool) {
+func (d *document) fromChild(imp imported, i int, suffix string) (deferredRef, bool) {
 	u := d.unit
 	if u.file.Lang != "python" || d.py == pythonUnknown || imp.invalid || imp.node >= i || strings.Contains(imp.name, ".") || strings.Contains(suffix, ".") || suffix == "" {
-		return pythonExternal{}, false
+		return deferredRef{}, false
 	}
 	stmt := u.nodes[imp.node].Parent
 	if stmt <= 0 || u.nodes[stmt].Kind != "import_from_statement" || u.nodes[stmt].Parent != 0 {
-		return pythonExternal{}, false
+		return deferredRef{}, false
 	}
 	rel := strings.HasPrefix(u.name(u.field(stmt, "module_name")), ".")
 	if rel && path.Dir(u.file.Path) == "." {
-		return pythonExternal{}, false
+		return deferredRef{}, false
 	}
-	target := externalName{imp.module + "." + imp.name, suffix}
-	return pythonExternal{target: target, child: true, relative: rel}, true
+	return deferredRef{
+		kind:     deferPythonChild,
+		lang:     "python",
+		module:   imp.module + "." + imp.name,
+		name:     suffix,
+		relative: rel,
+	}, true
 }
 
 // Cover Python targets beyond plain assignments and parameters. A receiver

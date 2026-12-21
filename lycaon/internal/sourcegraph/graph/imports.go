@@ -219,18 +219,21 @@ func (d *document) mask(i int, name string) {
 // through a cycle, an unresolved module, an omitted file that could define
 // the same module, or a competing local declaration.
 func (a *analysis) webOrigin(lang string, imp imported, name string) ([]decl, string) {
-	matched, cert, leftOutSet := imp.origins, imp.certainty, imp.leftOutSet
+	return resolveWebOrigin(a.origins, a.noteLeftOut, lang, imp.origins, imp.certainty, imp.leftOutSet, name)
+}
+
+func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, string) {
 	for range MaxCandidates {
 		if cert == uncertainLeftOut {
-			a.noteLeftOut(lang, leftOutSet)
+			noteLeftOut(lang, leftOutSet)
 			return nil, "origin_left_out"
 		}
 		if cert != certain || len(matched) != 1 {
 			return nil, "ambiguous_module"
 		}
 		origin := matched[0]
-		direct := a.origins.originDecls(origin, name)
-		forwarding, ok := a.origins.originReexport(origin, name)
+		direct := o.originDecls(origin, name)
+		forwarding, ok := o.originReexport(origin, name)
 		if !ok {
 			var visible []decl
 			for _, dec := range direct {
@@ -249,7 +252,7 @@ func (a *analysis) webOrigin(lang string, imp imported, name string) ([]decl, st
 		if forwarding.invalid {
 			return nil, "ambiguous_module"
 		}
-		matched, cert, leftOutSet = a.origins.moduleOrigins(lang, forwarding.module)
+		matched, cert, leftOutSet = o.moduleOrigins(lang, forwarding.module)
 		name = forwarding.name
 	}
 	return nil, "reexport_limit"

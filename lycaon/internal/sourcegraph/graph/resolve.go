@@ -99,7 +99,7 @@ func (u *unit) callee(i int) int {
 	return j
 }
 
-func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]decl, string) {
+func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, string) {
 	if d.unit.file.Lang == "vue" {
 		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
 			if d.unit.nodes[p].Field == "scoped_event" {
@@ -138,6 +138,22 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]dec
 		}
 		local := d.symbols[k]
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
+			if deferred != nil {
+				if imp, ok := d.imports[k]; ok {
+					if len(local) > 0 {
+						return nil, "conflicting_binding"
+					}
+					return d.analysis.lookupImport(d, imp, i, "", false, deferred)
+				}
+				*deferred = deferredRef{
+					kind: deferGoPackage,
+					lang: "go",
+					dir:  path.Dir(d.unit.file.Path),
+					pkg:  d.packageName,
+					name: head,
+				}
+				return nil, "lexical_binding"
+			}
 			fns, cert, leftOutSet := d.analysis.origins.goPackageFunctions(path.Dir(d.unit.file.Path), d.packageName, head)
 			if cert == uncertainLeftOut {
 				d.analysis.noteLeftOut("go", leftOutSet)
@@ -192,7 +208,7 @@ func declsFor(d *document, list []binding) []decl {
 	return out
 }
 
-func (a *analysis) lookupImport(d *document, imp imported, i int, suffix string, qualified bool, deferred *pythonExternal) ([]decl, string) {
+func (a *analysis) lookupImport(d *document, imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, string) {
 	name := imp.name
 	if qualified {
 		if name != "" {
@@ -200,9 +216,17 @@ func (a *analysis) lookupImport(d *document, imp imported, i int, suffix string,
 		}
 		name = suffix
 	}
-	if deferred != nil && !imp.invalid && d.unit.file.Lang == "python" {
-		*deferred = pythonExternal{target: externalName{imp.module, name}}
-		return nil, "import_binding"
+	if deferred != nil && !imp.invalid {
+		// A Rust local `mod` item stays a local resolution.
+		if d.unit.file.Lang != "rust" || len(imp.origins) != 1 || imp.origins[0].file != d.unit.file.Path || imp.origins[0].index == 0 {
+			*deferred = deferredRef{
+				kind:   deferImport,
+				lang:   d.unit.file.Lang,
+				module: imp.module,
+				name:   name,
+			}
+			return nil, "import_binding"
+		}
 	}
 	if imp.certainty == uncertainLeftOut {
 		a.noteLeftOut(d.unit.file.Lang, imp.leftOutSet)
