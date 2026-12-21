@@ -7,6 +7,7 @@ import email.utils
 import errno
 import hashlib
 import http.client
+import math
 from pathlib import Path
 import random
 import socket
@@ -100,12 +101,18 @@ def _retry_after_seconds(headers, *, now=None) -> float | None:
         return None
     value = raw.strip()
     try:
-        return max(0.0, float(value))
+        seconds = float(value)
+    except OverflowError:
+        return math.inf
     except ValueError:
-        pass
+        seconds = None
+    if seconds is not None:
+        if math.isnan(seconds) or seconds < 0:
+            return None
+        return seconds
     try:
         when = email.utils.parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=dt.timezone.utc)
