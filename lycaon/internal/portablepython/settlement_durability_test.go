@@ -19,9 +19,6 @@ import (
 func newDurablePortablePythonService(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
-	}
 	testutil.FailErr(t, "discover image", err)
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{
 		ImageDir:             image,
