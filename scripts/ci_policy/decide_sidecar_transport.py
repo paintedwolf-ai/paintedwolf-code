@@ -16,6 +16,7 @@ import zipfile
 import zlib
 
 from ci_policy import decide_sidecar
+from ci_policy.download import download_file
 
 
 REPOSITORY = "paintedwolf-ai/paintedwolf-code"
@@ -117,6 +118,7 @@ class ActionsAPI:
         return json.loads(raw)
 
     def download(self, artifact_id, destination):
+        deadline = time.monotonic() + 45.0
         try:
             response = self.open(f"artifacts/{artifact_id}/zip")
         except request.HTTPError as redirect:
@@ -126,8 +128,15 @@ class ActionsAPI:
                 if redirect.code != 302 or target.scheme != "https" or not target.hostname or target.username is not None:
                     raise
             # The signed asset server needs no API token and must not receive it.
-            response = self.opener.open(signed_url, timeout=10)
-        deadline = time.monotonic() + 45
+            download_file(
+                signed_url,
+                destination,
+                max_bytes=ARCHIVE_LIMIT,
+                socket_timeout=10.0,
+                total_timeout=max(0.0, deadline - time.monotonic()),
+                opener=self.opener,
+            )
+            return
         remaining = ARCHIVE_LIMIT
         with response, destination.open("xb") as archive:
             while chunk := response.read1(CHUNK_SIZE):

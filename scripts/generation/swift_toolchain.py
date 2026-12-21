@@ -1,13 +1,19 @@
 """Prepare an isolated Swift compiler for the native MLX comparison."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.request
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 VERSION = "6.3.3"
 EXPECTED_SHA256 = "ee82e57774d6650f94aa06302435d6f44a055b9411698db8ecb85d9a3bcc91d0"
@@ -48,23 +54,22 @@ def prepare(cache):
     with tempfile.TemporaryDirectory(prefix=".swift-", dir=cache) as temporary:
         temporary = Path(temporary)
         package = temporary / "swift.pkg"
-        digest, size = hashlib.sha256(), 0
-        with urllib.request.urlopen(URL, timeout=60) as source, package.open("xb") as output:
-            for block in iter(lambda: source.read(1 << 20), b""):
-                size += len(block)
-                if size > 4 << 30:
-                    raise ValueError("Swift toolchain package exceeds its bound")
-                digest.update(block)
-                output.write(block)
-        if digest.hexdigest() != EXPECTED_SHA256:
-            raise ValueError("Swift toolchain package digest mismatch")
+        download_file(
+            URL,
+            package,
+            max_bytes=4 << 30,
+            sha256=EXPECTED_SHA256,
+            socket_timeout=60.0,
+            total_timeout=900.0,
+        )
+        size = package.stat().st_size
         subprocess.run(["pkgutil", "--check-signature", str(package)], check=True)
         expanded = temporary / "expanded"
         subprocess.run(["pkgutil", "--expand-full", str(package), str(expanded)], check=True)
         candidates = [p.parent.parent.parent for p in expanded.rglob("usr/bin/swift") if p.is_file()]
         if len(candidates) != 1:
             raise ValueError("Swift package has an unexpected toolchain layout")
-        (candidates[0] / "source.json").write_text(json.dumps({"url": URL, "sha256": digest.hexdigest(),
+        (candidates[0] / "source.json").write_text(json.dumps({"url": URL, "sha256": EXPECTED_SHA256,
                                                                "package_bytes": size}, indent=2) + "\n")
         candidates[0].rename(destination)
     return executable(cache)

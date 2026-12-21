@@ -1,0 +1,463 @@
+"""Deterministic HTTP download resilience and adopter contract tests."""
+
+from __future__ import annotations
+
+import datetime as dt
+import email.utils
+import hashlib
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import io
+import os
+from pathlib import Path
+import ssl
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import urllib.error
+
+from ci_policy import decide_sidecar_transport as sidecar_transport
+from ci_policy import download as dl
+from ci_policy import search_reference
+from linux_release import arch_substrate, nix_runner, r2_objects, repository_withdrawal
+from nix_cache import r2 as nix_r2
+import release_distribution
+from release_distribution_contract import remote_document
+from release_upgrade import feeds as upgrade_feeds
+from release_upgrade import prepare as upgrade_prepare
+import release_withdrawal
+
+SCRIPTS_ROOT = Path(__file__).resolve().parents[2]
+
+
+class _FixtureServer:
+    """Thread-backed local HTTP/1.1 server with scripted per-request behaviors."""
+
+    def __init__(self, handler_fn):
+        self._handler_fn = handler_fn
+        self.requests: list[tuple[str, dict[str, str]]] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                outer.requests.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
+                outer._handler_fn(self, len(outer.requests))
+
+            def log_message(self, format, *args):
+                return
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_port}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc):
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=5)
+
+
+class DownloadResilienceTests(unittest.TestCase):
+    def test_truncated_body_after_headers_retries_and_publishes_atomically(self):
+        payload = b"hello world " * 4096
+        expected = hashlib.sha256(payload).hexdigest()
+
+        def handle(req, attempt):
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(payload)))
+            req.end_headers()
+            if attempt == 1:
+                req.wfile.write(payload[:1024])
+                req.wfile.flush()
+                req.close_connection = True
+                return
+            req.wfile.write(payload)
+
+        sleeps: list[float] = []
+        with _FixtureServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "artifact.bin"
+            result = dl.download_file(
+                server.url + "/truncated",
+                dest,
+                max_bytes=len(payload),
+                sha256=expected,
+                chunk_size=512,
+                sleep=sleeps.append,
+                jitter=lambda d: d,
+            )
+            self.assertEqual(result, dest)
+            self.assertEqual(dest.read_bytes(), payload)
+            self.assertEqual(len(server.requests), 2)
+            self.assertEqual(sleeps, [1.0])
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["artifact.bin"])
+
+    def test_http_503_and_429_retry_after_recover_with_bounded_backoff(self):
+        payload = b"recovered-payload"
+        http_date = email.utils.format_datetime(
+            dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=2),
+            usegmt=True,
+        )
+
+        def handle(req, attempt):
+            if attempt == 1:
+                req.send_response(503)
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+            elif attempt == 2:
+                req.send_response(429)
+                req.send_header("Retry-After", "3")
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+            elif attempt == 3:
+                req.send_response(429)
+                req.send_header("Retry-After", http_date)
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+            else:
+                req.send_response(200)
+                req.send_header("Content-Length", str(len(payload)))
+                req.end_headers()
+                req.wfile.write(payload)
+
+        sleeps: list[float] = []
+        with _FixtureServer(handle) as server:
+            body = dl.fetch_bytes(
+                server.url + "/retry",
+                sha256=hashlib.sha256(payload).hexdigest(),
+                total_timeout=60.0,
+                sleep=sleeps.append,
+                jitter=lambda d: d,
+            )
+            self.assertEqual(body, payload)
+            self.assertEqual(len(server.requests), 4)
+            self.assertEqual(sleeps[0], 1.0)
+            self.assertEqual(sleeps[1], 3.0)
+            self.assertGreaterEqual(sleeps[2], 0.0)
+            self.assertLessEqual(sleeps[2], 3.0)
+
+    def test_retry_after_exceeding_remaining_budget_stops_immediately(self):
+        def handle(req, _attempt):
+            req.send_response(429)
+            req.send_header("Retry-After", "120")
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+
+        sleeps: list[float] = []
+        with _FixtureServer(handle) as server:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                dl.fetch_bytes(
+                    server.url + "/rate-limited",
+                    total_timeout=30.0,
+                    sleep=sleeps.append,
+                    jitter=lambda d: d,
+                )
+            self.assertEqual(ctx.exception.code, 429)
+            self.assertEqual(len(server.requests), 1)
+            self.assertEqual(sleeps, [])
+
+    def test_backoff_exceeding_remaining_budget_and_exhausted_attempts(self):
+        def handle(req, _attempt):
+            req.send_response(503)
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+
+        sleeps: list[float] = []
+        with _FixtureServer(handle) as server:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                dl.fetch_bytes(
+                    server.url + "/tight-budget",
+                    total_timeout=0.5,
+                    base_delay=5.0,
+                    sleep=sleeps.append,
+                    jitter=lambda d: d,
+                )
+            self.assertEqual(ctx.exception.code, 503)
+            self.assertEqual(len(server.requests), 1)
+            self.assertEqual(sleeps, [])
+
+        sleeps.clear()
+        with _FixtureServer(handle) as server:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                dl.fetch_bytes(
+                    server.url + "/always-503",
+                    total_timeout=60.0,
+                    sleep=sleeps.append,
+                    jitter=lambda d: d,
+                )
+            self.assertEqual(ctx.exception.code, 503)
+            self.assertEqual(len(server.requests), 4)
+            self.assertEqual(sleeps, [1.0, 2.0, 4.0])
+
+    def test_terminal_404_size_cap_sha256_redirect_and_https_fail_fast(self):
+        def handle(req, _attempt):
+            if req.path == "/missing":
+                req.send_response(404)
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+            elif req.path == "/redirect":
+                req.send_response(302)
+                req.send_header("Location", "/final")
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+            elif req.path == "/big":
+                data = b"x" * 100
+                req.send_response(200)
+                req.send_header("Content-Length", str(len(data)))
+                req.end_headers()
+                req.wfile.write(data)
+            else:
+                data = b"actual-bytes"
+                req.send_response(200)
+                req.send_header("Content-Length", str(len(data)))
+                req.end_headers()
+                req.wfile.write(data)
+
+        with _FixtureServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                dl.fetch_bytes(server.url + "/missing")
+            self.assertEqual(ctx.exception.code, 404)
+            self.assertEqual(len(server.requests), 1)
+
+            dest = Path(tmp) / "out.bin"
+            with self.assertRaisesRegex(ValueError, "size bound"):
+                dl.download_file(server.url + "/big", dest, max_bytes=16)
+            self.assertFalse(dest.exists())
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertEqual(len(server.requests), 2)
+
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                dl.download_file(server.url + "/ok", dest, sha256="0" * 64)
+            self.assertFalse(dest.exists())
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertEqual(len(server.requests), 3)
+
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                dl.fetch_bytes(server.url + "/ok", sha256="0" * 64)
+            self.assertEqual(len(server.requests), 4)
+
+            with self.assertRaisesRegex(ValueError, "must not follow redirects"):
+                dl.fetch_bytes(server.url + "/redirect", no_redirect=True)
+            self.assertEqual(len(server.requests), 5)
+
+            with self.assertRaisesRegex(ValueError, "requires an HTTPS URL"):
+                dl.fetch_bytes(server.url + "/ok", https_only=True)
+            self.assertEqual(len(server.requests), 5)
+
+            handler = dl._PolicyRedirectHandler(https_only=True)
+            with self.assertRaisesRegex(ValueError, "redirect requires HTTPS"):
+                handler.redirect_request(None, None, 302, "Found", {}, "http://example.invalid/x")
+
+    def test_certificate_and_deadline_errors_never_retry(self):
+        cert_error = urllib.error.URLError(ssl.SSLCertVerificationError(1, "cert failed"))
+        calls = 0
+
+        def fail_cert(*_args, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise cert_error
+
+        with patch("urllib.request.urlopen", side_effect=fail_cert):
+            with self.assertRaises(urllib.error.URLError):
+                dl.fetch_bytes("https://example.invalid/cert")
+        self.assertEqual(calls, 1)
+
+        with self.assertRaises(TimeoutError):
+            dl.fetch_bytes("https://example.invalid/expired", total_timeout=0.0)
+
+        with self.assertRaisesRegex(ValueError, "max_attempts"):
+            dl.fetch_bytes("https://example.invalid/bad", max_attempts=0)
+
+        self.assertFalse(dl._is_retryable(ssl.SSLError("tls failure")))
+        self.assertTrue(dl._is_retryable(urllib.error.URLError(ConnectionRefusedError("refused"))))
+        self.assertTrue(dl._is_retryable(http.client.RemoteDisconnected("closed")))
+        self.assertIsNone(dl._retry_after_seconds({"Retry-After": "not-a-date"}))
+
+    def test_stream_digest_and_zero_arg_response_read(self):
+        payload = b"streamed-nar-content"
+        expected = hashlib.sha256(payload).hexdigest()
+
+        def handle(req, attempt):
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(payload)))
+            req.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            req.end_headers()
+            if attempt == 1:
+                req.wfile.write(payload[:5])
+                req.wfile.flush()
+                req.close_connection = True
+                return
+            req.wfile.write(payload)
+
+        seen_headers: list[str] = []
+        with _FixtureServer(handle) as server:
+            size, digest = dl.stream_digest(
+                server.url + "/nar",
+                max_bytes=len(payload),
+                on_response=lambda resp: seen_headers.append(resp.headers.get("Cache-Control", "")),
+                sleep=lambda _: None,
+                jitter=lambda d: d,
+            )
+            self.assertEqual((size, digest), (len(payload), expected))
+            self.assertEqual(len(server.requests), 2)
+            self.assertEqual(len(seen_headers), 2)
+
+        class ZeroArgResponse:
+            def read(self):
+                return b"zero-arg-bytes"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        with patch("urllib.request.urlopen", return_value=ZeroArgResponse()):
+            self.assertEqual(dl.fetch_bytes("https://example.invalid/z"), b"zero-arg-bytes")
+        with patch("urllib.request.urlopen", return_value=ZeroArgResponse()):
+            with self.assertRaisesRegex(ValueError, "size bound"):
+                dl.fetch_bytes("https://example.invalid/z", max_bytes=4)
+
+
+class AdopterContractTests(unittest.TestCase):
+    def test_adopters_delegate_through_shared_download_helper(self):
+        payload = b"verified-bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+
+        def handle(req, _attempt):
+            if req.path == "/404":
+                req.send_response(404)
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+                return
+            if req.path == "/redir":
+                req.send_response(302)
+                req.send_header("Location", "/ok")
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+                return
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(payload)))
+            req.end_headers()
+            req.wfile.write(payload)
+
+        with _FixtureServer(handle) as server, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # release_upgrade/feeds.py
+            self.assertEqual(upgrade_feeds.read_bytes(server.url + "/ok", 1024), payload)
+            self.assertIsNone(upgrade_feeds.read_bytes(server.url + "/404", 1024))
+            with self.assertRaisesRegex(ValueError, "redirects"):
+                upgrade_feeds.read_bytes(server.url + "/redir", 1024)
+
+            # release_distribution_contract/remote_document.py
+            self.assertEqual(remote_document.read_public(server.url + "/ok", 1024), payload)
+            with self.assertRaisesRegex(ValueError, "redirects"):
+                remote_document.read_public(server.url + "/redir", 1024)
+
+            # linux_release/r2_objects.py warm_absence
+            r2_objects.warm_absence(server.url + "/404")
+            with self.assertRaisesRegex(ValueError, "unexpectedly exists"):
+                r2_objects.warm_absence(server.url + "/ok")
+
+            # linux_release/repository_withdrawal.py
+            row = {
+                "storage_prefix": "linux",
+                "replacement": "a" * 64,
+                "receipt": {"objects": [{"path": "ok", "size": len(payload), "sha256": digest}]},
+            }
+            with patch.object(repository_withdrawal, "download_file", side_effect=lambda _u, dst, **_k: Path(dst).write_bytes(payload)):
+                repository_withdrawal.download(server.url, row, root / "repo")
+            self.assertEqual((root / "repo/ok").read_bytes(), payload)
+            self.assertEqual(repository_withdrawal.public_object(server.url, row, "g", "ok"), payload)
+
+            # release_withdrawal.py download
+            with patch.dict(os.environ, {"DOWNLOAD_BASE_URL": server.url}):
+                self.assertEqual(release_withdrawal.download("ok"), payload)
+
+            # search_reference, arch_substrate, nix_runner, release_upgrade/prepare, release_distribution
+            with patch.object(search_reference, "download_file") as mock_dl:
+                search_reference.download("https://example.invalid/rg.tar.gz", root / "rg.tar.gz")
+                mock_dl.assert_called_once()
+            with patch.object(arch_substrate, "download_file") as mock_dl:
+                arch_substrate.download("https://example.invalid/arch.tar.gz", root / "arch.tar.gz", 1024)
+                mock_dl.assert_called_once()
+            with patch.object(nix_runner, "download_file") as mock_dl:
+                nix_runner._download_installer("https://example.invalid/nix.tar.xz", root / "nix.tar.xz")
+                mock_dl.assert_called_once()
+            manifest = {"platforms": {upgrade_prepare.PLATFORM: {"url": "https://downloads.paintedwolf.dev/a.tar.gz"}}}
+            with patch.object(upgrade_prepare, "download_file") as mock_dl:
+                upgrade_prepare.fetch_archive(manifest, root / "upgrade.tar.gz")
+                mock_dl.assert_called_once()
+            with patch.object(release_distribution, "fetch_bytes", return_value=payload) as mock_fb:
+                self.assertEqual(release_distribution.storage_bytes("https://api.cloudflare.com/x", "tok"), payload)
+                self.assertTrue(mock_fb.call_args.kwargs["no_redirect"])
+                self.assertTrue(mock_fb.call_args.kwargs["https_only"])
+
+    def test_stage_decide_heads_and_nix_cache_r2_adopters(self):
+        spec = importlib.util.spec_from_file_location("stage_decide_heads", SCRIPTS_ROOT / "stage-decide-heads.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        manifest = {
+            "source": {"heads": {"repo": "owner/heads", "revision": "a" * 40}},
+            "heads": {"turn-load": {"sha256": "b" * 64}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "heads"
+            with patch.object(module, "download_file", side_effect=lambda _u, dst, **_k: Path(dst).write_bytes(b"head")), \
+                    patch.object(module, "verify"):
+                module.download_heads(manifest, cache)
+            self.assertEqual((cache / "turn-load.safetensors").read_bytes(), b"head")
+
+        transport = object.__new__(nix_r2.R2Transport)
+        transport.public = "https://downloads.paintedwolf.dev/nix-cache"
+        nar_record = {"phase": "nar", "bytes": 4, "sha256": "a" * 64}
+        meta_record = {"phase": "narinfo", "bytes": 4, "sha256": "a" * 64}
+
+        class FakeResp:
+            status = 200
+
+            def __init__(self, headers):
+                self.headers = headers
+
+        def fake_stream(_url, *, on_response=None, **_kwargs):
+            on_response(FakeResp({"Cache-Control": "public, max-age=31536000, immutable"}))
+            return 4, "a" * 64
+
+        with patch.object(nix_r2, "stream_digest", side_effect=fake_stream):
+            transport.verify_public("nar/a.nar.xz", nar_record)
+
+        def fake_meta(_url, *, on_response=None, **_kwargs):
+            on_response(FakeResp({"Cache-Control": "no-store", "Age": "0", "CF-Cache-Status": "BYPASS"}))
+            return 4, "a" * 64
+
+        with patch.object(nix_r2, "stream_digest", side_effect=fake_meta):
+            transport.verify_public("a.narinfo", meta_record)
+
+        err = urllib.error.HTTPError("https://downloads.paintedwolf.dev/nix-cache/a.narinfo", 404, "missing", {}, None)
+        with patch.object(nix_r2, "stream_digest", side_effect=err):
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                transport.verify_public("a.narinfo", meta_record)
+
+    def test_decide_sidecar_transport_retries_signed_url_within_budget_without_token(self):
+        api = sidecar_transport.ActionsAPI("secret-token")
+        archive_url = "https://asset.example.test/signed.zip"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, "opener") as opener:
+            path = Path(tmp) / "archive.zip"
+            opener.open.side_effect = [
+                urllib.error.HTTPError("https://api.github.com", 302, "redirect", {"Location": archive_url}, None),
+                http.client.IncompleteRead(b"part", 10),
+                io.BytesIO(b"complete-archive"),
+            ]
+            with patch("time.sleep"):
+                api.download(99, path)
+            self.assertEqual(path.read_bytes(), b"complete-archive")
+            self.assertEqual(opener.open.call_count, 3)
+            self.assertEqual(opener.open.call_args_list[0].args[0].get_header("Authorization"), "Bearer secret-token")
+            self.assertEqual(opener.open.call_args_list[1].args, (archive_url,))
+            self.assertEqual(opener.open.call_args_list[2].args, (archive_url,))
