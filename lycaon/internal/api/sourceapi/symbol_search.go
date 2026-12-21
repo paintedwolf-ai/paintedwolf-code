@@ -182,7 +182,7 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	var indexedLookup symbolsearch.IndexedDeclarationLookup
 	var pendingWarm []sourcecatalog.Root
 	if !leg.IncludeDependencies {
-		indexedLookup = indexedDeclarationsForProject(p.ID, leg.ExcludeDirs, func(r sourcecatalog.Root) {
+		indexedLookup = indexedDeclarationsForProject(p.ID, filter.DeclarationScope(), leg.ExcludeDirs, func(r sourcecatalog.Root) {
 			if target.retainProgress {
 				pendingWarm = append(pendingWarm, r)
 			}
@@ -318,9 +318,13 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 	)
 }
 
-func indexedDeclarationsForProject(projectID string, excludeDirs []string, onColdRoot func(sourcecatalog.Root)) symbolsearch.IndexedDeclarationLookup {
+func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileScope, excludeDirs []string, onColdRoot func(sourcecatalog.Root)) symbolsearch.IndexedDeclarationLookup {
+	// A warm inventory proves completeness only within its own scope.
+	// Wider requests must keep the live discovery path, even on zero hits.
+	if scope != (sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience}) {
+		return nil
+	}
 	extractor := projectsource.DefaultDeclarationExtractor()
-	scope := sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience}
 	var admits func(string) bool
 	if len(excludeDirs) > 0 {
 		excluded := make([]string, 0, len(excludeDirs))

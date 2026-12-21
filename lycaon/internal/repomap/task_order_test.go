@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
-	"github.com/lycaon/lycaon/internal/filekind"
 )
 
 func pageOf(names ...string) []Tag {
@@ -66,10 +65,7 @@ func TestTagTextCarriesTheSignatureLine(t *testing.T) {
 		t.Fatalf("TagText = %q", got)
 	}
 	src := []byte("package p\n\nfunc Parse(b []byte) (Header, error) {\n\treturn Header{}, nil\n}\n")
-	outcome, tree := TagsFromBytesWithGrammar(context.Background(), "p.go", src, detectGrammar(context.Background(), "p.go", src, filekind.DepthDeep))
-	if tree != nil {
-		tree.Release()
-	}
+	outcome := navigationTags(context.Background(), "p.go", src)
 	if len(outcome.Tags) != 1 || outcome.Tags[0].Signature != "func Parse(b []byte) (Header, error) {" {
 		t.Fatalf("tags = %+v", outcome.Tags)
 	}

@@ -37,6 +37,13 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root, "beta.go"),
 		[]byte("package p\n\nfunc ColdToWarmTarget() {}\n"), 0o600))
 
+	// Give the cold and warm routes identical spellings in different cohorts.
+	for _, rel := range []string{"node_modules/pkg/lib.go", ".private/item.go", "visible.go"} {
+		file := filepath.Join(root, filepath.FromSlash(rel))
+		testutil.FailErr(t, "create cohort", os.MkdirAll(filepath.Dir(file), 0o755))
+		testutil.FailErr(t, "write cohort", os.WriteFile(file, []byte("package p\nfunc ScopedDeclaration() {}\n"), 0o600))
+	}
+
 	repochangetest.Watch(t, root)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root)
@@ -63,6 +70,7 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 		},
 	}
 
+	checkExpandedDeclarations(t, exec, leg, false)
 	// 1. Cold call: must succeed via live discovery fallback AND trigger background warming.
 	coldReport, err := exec.Run(t.Context(), leg)
 	testutil.FailErr(t, "cold symbol executor run", err)
@@ -89,6 +97,48 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 	for i := range coldReport.Hits {
 		if warmReport.Hits[i].ID != coldReport.Hits[i].ID {
 			t.Fatalf("hit[%d] mismatch: warm=%s cold=%s", i, warmReport.Hits[i].ID, coldReport.Hits[i].ID)
+		}
+	}
+	checkExpandedDeclarations(t, exec, leg, true)
+}
+
+func checkExpandedDeclarations(t *testing.T, exec *SymbolExecutor, base search.PlanLeg, warm bool) {
+	t.Helper()
+	for _, tc := range []struct {
+		path              string
+		include, negative bool
+		want              string
+	}{
+		{"node_modules/pkg/lib.go", false, false, "node_modules/pkg/lib.go"},
+		{".private/item.go", false, false, ".private/item.go"},
+		{"node_modules/pkg/lib.go", true, false, "node_modules/pkg/lib.go"},
+		{".private/item.go", true, false, ".private/item.go"},
+		{".private/item.go", false, true, "visible.go"},
+	} {
+		if tc.negative && !warm {
+			// Avoid warming the ordinary scope before its first request.
+			continue
+		}
+		symbol := *base.Symbol
+		symbol.Name = "ScopedDeclaration"
+		symbol.Query = search.TextExpr{Text: symbol.Name}
+		if tc.include {
+			symbol.Flags.Include = []string{tc.path}
+		} else {
+			var path search.Node = search.FilterExpr{Field: "path", Value: tc.path}
+			if tc.negative {
+				path = search.NotExpr{Expr: path}
+			}
+			symbol.Query = search.AndExpr{Exprs: []search.Node{symbol.Query, path}}
+		}
+		leg := base
+		leg.Symbol = &symbol
+		report, err := exec.Run(t.Context(), leg)
+		testutil.FailErr(t, "expanded declaration discovery", err)
+		// A future broader inventory can also prove a positive hit. Only
+		// the already-covered negative filter must take the warm path.
+		if len(report.Hits) != 1 || report.Hits[0].Path != tc.want || tc.negative && report.Symbol.FilesOutlined != 0 {
+			t.Fatalf("warm=%v request=%+v hits=%v files outlined=%d", warm, tc, report.Hits, report.Symbol.FilesOutlined)
 		}
 	}
 }
