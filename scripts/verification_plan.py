@@ -194,9 +194,11 @@ def catalog():
         # Catalog stages and invocations outside the catalog declare resources by Task name.
         if name in value["groups"] or name in value["go"]:
             raise ValueError(f"resources describe executed stages, not {name}")
-        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "floor"}
+        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "floor", "ceiling"}
                 or ("floor" in spec and (name not in {"go", "arch-lint:changes"} or spec.get("workers") != "shared"
                                          or type(spec["floor"]) is not int or spec["floor"] < 1))
+                or ("ceiling" in spec and (spec.get("workers") != "shared"
+                                           or type(spec["ceiling"]) is not int or spec["ceiling"] < 2))
                 or not {"locks", "workers"}.issubset(spec) or spec.get("browser_artifacts", True) is not True
                 or not isinstance(spec["locks"], list) or not isinstance(spec.get("shared_locks", []), list)
                 or not all(isinstance(lock, str) and lock for lock in spec["locks"])

@@ -282,6 +282,15 @@ Local verification shares one queue across checkouts and agents
   before stopping. Advisories describe the queue; they never kill work
   ([health and queue advisories](dev-tasks.md#health-and-queue-advisories)).
 
+A `"workers": "shared"` resource may also declare an integer `ceiling` of 2 or
+more to cap its worker reservation when half the host would exceed what the
+stage can use. On any capacity, `demand()` grants the smaller of the normal
+reservation and the ceiling, so hosts whose half is already below the ceiling
+are unaffected while larger hosts leave the surplus free for concurrent work.
+Each ceiling is measured per stage and set to the larger of peak cores rounded
+up and peak resident memory divided by 2 GiB rounded up, plus one worker
+(minimum 2).
+
 ## Hosted admission and qualification
 
 Each hosted tier proves something the others cannot. Lanes, change areas and
