@@ -924,7 +924,7 @@ func TestStagedIntentsSingleSourceOfTruthEveryDeclaredIntentAndOrdinaryTable(t *
 			case "rename_requests":
 				mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'RenamedSSOT',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 			case "retarget_requests":
-				mustRun(t, r, "INSERT INTO retarget_requests(snapshot_id,site_id,new_target,preview) SELECT s.snapshot_id,c.id,'Beta',1 FROM calls c CROSS JOIN snapshot s WHERE c.callee='Alpha'")
+				mustRun(t, r, "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id,preview) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id,1 FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='Beta'")
 			case "apply_requests":
 				mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'PreviewSSOT',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 				plans, err := h.reviews.List(t.Context())
@@ -959,7 +959,7 @@ func TestStagedIntentsSingleSourceOfTruthEveryDeclaredIntentAndOrdinaryTable(t *
 			case "rename_requests":
 				mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'MixedRename',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 			case "retarget_requests":
-				mustRun(t, r, "INSERT INTO retarget_requests(snapshot_id,site_id,new_target,preview) SELECT s.snapshot_id,c.id,'Beta',1 FROM calls c CROSS JOIN snapshot s WHERE c.callee='Alpha'")
+				mustRun(t, r, "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id,preview) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id,1 FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='Beta'")
 			case "apply_requests":
 				mustRun(t, r, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", previewPlan.Intent.PlanID, previewPlan.Digest))
 			}
