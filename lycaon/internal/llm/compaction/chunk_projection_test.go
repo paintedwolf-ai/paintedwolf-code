@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 type chunkMemoFixture map[string]messageview.ChunkProjection
@@ -162,5 +163,44 @@ func TestContextProjectionRequiresIdentityForRehydration(t *testing.T) {
 	out := ContextMessagesToAPI(projected, original)
 	if len(out) != 1 || out[0].ToolResult != nil || out[0].Content != projected[0].Content {
 		t.Fatalf("anonymous projection inherited unrelated fields: %+v", out)
+	}
+}
+
+func TestChunkProjectionPreservesRequestRoleWhileClearingProjectionState(t *testing.T) {
+	canonical := []api.Message{{
+		ID:      "trim-1",
+		Role:    api.MessageRoleSystem,
+		Content: "original trim notice",
+		RequestAssembly: requestframe.State{
+			Role:            requestframe.ContextTrim,
+			ModelProjected:  true,
+			NoticeMessageID: "notice-1",
+		},
+	}}
+	projected := applyChunkProjection(ContextMessageFromAPI(canonical[0]), messageview.ChunkProjection{
+		Content: "compacted trim notice",
+		Meta:    &api.CompactedChunkMeta{Strategy: string(ChunkStrategySummarize)},
+	}, projectroot.SessionAreas{})
+	if projected.RequestAssembly.Role != requestframe.ContextTrim {
+		t.Fatalf("RequestAssembly.Role = %q, want %q", projected.RequestAssembly.Role, requestframe.ContextTrim)
+	}
+	if projected.RequestAssembly.ModelProjected || projected.RequestAssembly.NoticeMessageID != "" {
+		t.Fatalf("projection state survived chunk projection: %+v", projected.RequestAssembly)
+	}
+	if !hasContextTrimNotice([]ContextMessage{projected}) {
+		t.Fatal("hasContextTrimNotice missed compacted ContextTrim row")
+	}
+	if kept := withoutContextTrimNotice([]ContextMessage{projected}); len(kept) != 0 {
+		t.Fatalf("withoutContextTrimNotice retained compacted ContextTrim row: %+v", kept)
+	}
+	rehydrated := ContextMessagesToAPI([]ContextMessage{projected}, canonical)
+	if len(rehydrated) != 1 {
+		t.Fatalf("len(rehydrated) = %d, want 1", len(rehydrated))
+	}
+	if rehydrated[0].RequestAssembly.Role != requestframe.ContextTrim {
+		t.Fatalf("rehydrated Role = %q, want %q", rehydrated[0].RequestAssembly.Role, requestframe.ContextTrim)
+	}
+	if rehydrated[0].RequestAssembly.ModelProjected || rehydrated[0].RequestAssembly.NoticeMessageID != "" {
+		t.Fatalf("rehydration resurrected cleared projection state: %+v", rehydrated[0].RequestAssembly)
 	}
 }

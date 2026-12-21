@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 func (c *SimpleCompactor) chunkRevision(ctx context.Context, info SessionInfo, msg ContextMessage, ch ContentChunk, minSavings int) string {
@@ -111,7 +110,8 @@ func applyChunkProjection(msg ContextMessage, projection messageview.ChunkProjec
 	msg.Authority = api.ContentAuthorityNone
 	msg.ContentParts = []api.MessageContentPart{{Content: msg.Content, Origin: msg.Origin,
 		Authority: msg.Authority, TrustTier: msg.TrustTier, Source: api.ContentSourceCompactedChunk}}
-	msg.RequestAssembly = requestframe.State{}
+	msg.RequestAssembly.ModelProjected = false
+	msg.RequestAssembly.NoticeMessageID = ""
 	msg.CompactedChunk = &CompactedChunkMeta{OriginalTokens: meta.OriginalTokens,
 		CompactedTokens: meta.CompactedTokens, Kind: ChunkKind(meta.Kind), Strategy: meta.Strategy, At: meta.CompactedAt}
 	if msg.ToolImageTokens > 0 {
