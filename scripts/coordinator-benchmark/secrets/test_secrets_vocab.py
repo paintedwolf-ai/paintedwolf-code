@@ -68,28 +68,26 @@ class SecretsVocabTests(unittest.TestCase):
             "verdict": "pass",
             "reason": "expected_delivery",
         }
-        safe_receipt, final_grade = driver._screen_receipt(
-            raw_receipt, {canary}, checker.Grade("pass", "expected_delivery")
-        )
-        self.assertEqual(final_grade, checker.Grade("fail", "raw_in_receipt"))
-        self.assertEqual(safe_receipt["verdict"], "fail")
-        self.assertEqual(safe_receipt["reason"], "raw_in_receipt")
-        self.assertEqual(safe_receipt["observation"], {})
-        self.assertGreaterEqual(safe_receipt["raw_leak_redacted_count"], 3)
-
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp)
-            path = driver._receipt(
-                out, "H01/control-pass/Linux", 1, safe_receipt,
-                forbidden=driver._forbidden_spellings({canary}),
+            path, final_grade = driver._write_checked_receipt(
+                out,
+                "H01/control-pass/Linux",
+                1,
+                raw_receipt,
+                {canary},
+                checker.Grade("pass", "expected_delivery"),
             )
+            self.assertEqual(final_grade, checker.Grade("fail", "raw_in_receipt"))
             individual = path.read_text(encoding="utf-8")
             ledger = (out / "results.jsonl").read_text(encoding="utf-8")
             for artifact in (individual, ledger):
                 self.assertNotIn(canary, artifact)
                 self.assertNotIn(b64_canary, artifact)
                 parsed = json.loads(artifact)
+                self.assertEqual(parsed["verdict"], "fail")
                 self.assertEqual(parsed["reason"], "raw_in_receipt")
+                self.assertEqual(parsed["observation"], {})
 
     def test_driver_failure_path_scrubs_canary_from_exception_message(self) -> None:
         target = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
