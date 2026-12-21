@@ -1126,7 +1126,7 @@
       "summary": "`{{ tool }}()` refused the fzf popup request because popup authority was not granted."
     },
     "FZF_TERMINAL_REQUIRED": {
-      "branch_instruction": "Use `fzf --filter` for non-interactive command execution",
+      "branch_instruction": "Run fzf with `--filter \u003cquery\u003e` for non-interactive command execution",
       "category": "recoverable",
       "emit": "guard:fzf_terminal_required",
       "summary": "`{{ tool }}()` refused interactive fzf because no terminal session is attached."
