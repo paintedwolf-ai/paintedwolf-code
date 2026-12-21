@@ -111,9 +111,6 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
-		if err := s.copyState.CommitRequests(); err != nil {
-			return classify(RecordsCopyRefused, err)
-		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
 		return nil
@@ -170,7 +167,13 @@ func (s *session) finish(ctx context.Context, sql string) error {
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx
 	if p.Control == "COMMIT" {
-		return s.finish(ctx, p.SQL)
+		if err := s.finish(ctx, p.SQL); err != nil {
+			return err
+		}
+		if err := s.copyState.CommitRequests(); err != nil {
+			return classify(RecordsCopyRefused, err)
+		}
+		return nil
 	}
 	if p.Control == "BEGIN" && !s.store.policy.ReadOnly && len(p.Tokens) > 1 && (strings.EqualFold(p.Tokens[1], "immediate") || strings.EqualFold(p.Tokens[1], "exclusive")) {
 		if err := s.store.acquireWriter(ctx); err != nil {
