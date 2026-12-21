@@ -425,25 +425,93 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 	}
 }
 
-func TestInstructClosedWorkerAbsentFromRosterRefusesClosed(t *testing.T) {
+func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 	ctx := t.Context()
 	f := newFixture(t)
-	_, err := f.records.Close(ctx, f.coord, op("close-surveyor"), f.workerID, "withdrawn")
-	testutil.FailErr(t, "close surveyor", err)
 
+	// Hold round 1 on a prerequisite so the worker is in Waiting (non-closed, does not admit OpInstruct).
+	f.job(t, "job-wait", api.WorkerStatusPending, "")
+	_, err := f.db.ExecContext(ctx, `UPDATE worker_jobs SET status = 'pending', hold_reason = 'prerequisite' WHERE id = 'job-wait'`)
+	testutil.FailErr(t, "hold job-wait", err)
+	_, err = f.records.AdmitRound(ctx, f.coord, op("admit-wait"), f.workerID, workerrecords.RoundSpec{
+		JobID: "job-wait", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit waiting round", err)
+
+	// Non-closed worker: stale and absent round checks precede state refusal; matching round refuses Waiting.
+	for _, tc := range []struct {
+		name       string
+		check      workerops.RoundCheck
+		expected   int64
+		wantStale  workerops.StaleRoundReason
+		wantState  workerstate.State
+	}{
+		{name: "waiting_matching_round_refuses_state", check: workerops.RoundCheckExact, expected: 1, wantState: workerstate.Waiting},
+		{name: "waiting_stale_round_precedes_state", check: workerops.RoundCheckExact, expected: 0, wantStale: workerops.StaleRoundChanged},
+		{name: "waiting_absent_precedes_state", check: workerops.RoundCheckAbsent, wantStale: workerops.StaleRoundUnobserved},
+		{name: "waiting_unreadable_precedes_state", check: workerops.RoundCheckUnreadable, wantStale: workerops.StaleRoundUnreadable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := f.svc.Instruct(ctx, f.coord, op("prec-"+tc.name), workerops.Instruction{
+				Worker:        "surveyor",
+				Instructions:  "check precedence",
+				RoundCheck:    tc.check,
+				ExpectedRound: tc.expected,
+			}, f.enqueue("job-never-"+tc.name))
+			if tc.wantStale != "" {
+				var stale *workerops.StaleRoundError
+				if !errors.As(err, &stale) || stale.Reason != tc.wantStale {
+					t.Fatalf("err = %v, want StaleRoundError(reason=%q)", err, tc.wantStale)
+				}
+				return
+			}
+			var ref *workerops.Refusal
+			if !errors.As(err, &ref) || ref.View.State != tc.wantState || ref.Op != workerstate.OpInstruct {
+				t.Fatalf("err = %v, want Refusal(state=%q, op=%q)", err, tc.wantState, workerstate.OpInstruct)
+			}
+		})
+	}
+
+	// Withdraw/close the worker: SessionAffordances omits closed workers from ObservedRounds.
+	_, err = f.records.Close(ctx, f.coord, op("close-surveyor"), f.workerID, "withdrawn")
+	testutil.FailErr(t, "close surveyor", err)
 	aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{})
 	testutil.FailErr(t, "affordances after close", err)
 	if _, observed := aff.ObservedRounds["surveyor"]; observed {
 		t.Fatalf("closed worker should be omitted from ObservedRounds: %+v", aff.ObservedRounds)
 	}
 
-	_, err = f.svc.Instruct(ctx, f.coord, op("instruct-after-close"), workerops.Instruction{
-		Worker:       "surveyor",
-		Instructions: "after withdraw",
-		RoundCheck:   workerops.RoundCheckAbsent,
-	}, f.enqueue("job-never"))
-	var ref *workerops.Refusal
-	if !errors.As(err, &ref) || ref.View.State != workerstate.Closed || ref.Op != workerstate.OpInstruct {
-		t.Fatalf("instruct closed worker err = %v, want Refusal(state=%q, op=%q)", err, workerstate.Closed, workerstate.OpInstruct)
+	// Closed worker: known roster checks (absent, matching, stale) refuse Closed; unreadable/unknown still fail closed.
+	for _, tc := range []struct {
+		name      string
+		check     workerops.RoundCheck
+		expected  int64
+		wantStale workerops.StaleRoundReason
+	}{
+		{name: "closed_absent_refuses_closed", check: workerops.RoundCheckAbsent},
+		{name: "closed_matching_round_refuses_closed", check: workerops.RoundCheckExact, expected: 1},
+		{name: "closed_stale_round_refuses_closed", check: workerops.RoundCheckExact, expected: 0},
+		{name: "closed_unreadable_fails_closed", check: workerops.RoundCheckUnreadable, wantStale: workerops.StaleRoundUnreadable},
+		{name: "closed_unknown_enum_fails_closed", check: workerops.RoundCheck(99), wantStale: workerops.StaleRoundUnreadable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := f.svc.Instruct(ctx, f.coord, op("prec-"+tc.name), workerops.Instruction{
+				Worker:        "surveyor",
+				Instructions:  "after withdraw",
+				RoundCheck:    tc.check,
+				ExpectedRound: tc.expected,
+			}, f.enqueue("job-never-"+tc.name))
+			if tc.wantStale != "" {
+				var stale *workerops.StaleRoundError
+				if !errors.As(err, &stale) || stale.Reason != tc.wantStale {
+					t.Fatalf("err = %v, want StaleRoundError(reason=%q)", err, tc.wantStale)
+				}
+				return
+			}
+			var ref *workerops.Refusal
+			if !errors.As(err, &ref) || ref.View.State != workerstate.Closed || ref.Op != workerstate.OpInstruct {
+				t.Fatalf("err = %v, want Refusal(state=%q, op=%q)", err, workerstate.Closed, workerstate.OpInstruct)
+			}
+		})
 	}
 }
