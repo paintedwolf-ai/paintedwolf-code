@@ -372,6 +372,13 @@ func lookupHistoryRound(ctx context.Context, records *workerrecords.Store, actor
 }
 
 func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, hasRound bool, coordReads, workerReads map[int64]workerrecords.MessageRead) wire.WorkerHistoryMessage {
+	var replyTo []int
+	if len(m.ReplyTo) > 0 {
+		replyTo = make([]int, len(m.ReplyTo))
+		for i, seq := range m.ReplyTo {
+			replyTo[i] = int(seq)
+		}
+	}
 	out := wire.WorkerHistoryMessage{
 		Seq:          int(m.Seq),
 		SenderRole:   wire.WorkerMessageSenderRole(m.SenderRole),
@@ -380,6 +387,8 @@ func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, h
 		ArtifactRef:  m.ArtifactRef,
 		NeedsReply:   m.NeedsReply,
 		ReplyToSeq:   int(m.ReplyToSeq),
+		ReplyTo:      replyTo,
+		ReplyState:   wire.WorkerReplyState(m.ReplyState),
 		CreatedAt:    m.CreatedAt,
 	}
 	if m.SenderRole == workerrecords.RoleCoordinator {

@@ -61,6 +61,7 @@ type boardToolWorker struct {
 	DispositionLabel   string                               `json:"disposition_label,omitempty"`
 	WorkspaceLabel     string                               `json:"workspace_label,omitempty"`
 	UnreadMessageCount int                                  `json:"unread_message_count,omitempty"`
+	RepliesWaiting     int                                  `json:"replies_waiting,omitempty"`
 	UpdatedAt          string                               `json:"updated_at,omitempty"`
 	ReadPaths          []string                             `json:"read_paths,omitempty"`
 	ReadOmitted        int                                  `json:"read_omitted,omitempty"`
@@ -143,6 +144,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 				DispositionLabel:   w.DispositionLabel,
 				WorkspaceLabel:     w.WorkspaceLabel,
 				UnreadMessageCount: w.UnreadMessageCount,
+				RepliesWaiting:     w.RepliesWaiting,
 				UpdatedAt:          w.UpdatedAt,
 				ReadPaths:          w.ReadPaths,
 				ReadOmitted:        w.ReadOmitted,

@@ -61,8 +61,12 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		if err != nil {
 			return "", fmt.Errorf("resolve worker: %w", err)
 		}
+		var firstReply int64
+		if len(replyTo) > 0 {
+			firstReply = replyTo[0]
+		}
 		receipt, err := deps.Records.AppendMessage(ctx, actor, workerrecords.Op{ID: "message_coordinator:" + child + ":" + callID}, worker.ID,
-			workerrecords.MessageSpec{Body: text, ReplyToSeq: replyTo, NeedsReply: needsReply})
+			workerrecords.MessageSpec{Body: text, ReplyToSeq: firstReply, ReplyTo: replyTo, NeedsReply: needsReply})
 		if errors.Is(err, workerrecords.ErrReplyUnknown) {
 			return "", &toolrejection.ToolReject{Code: "MESSAGE_COORDINATOR_REPLY_UNKNOWN", Data: map[string]any{"reply_to": replyTo}}
 		}
@@ -82,14 +86,61 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 	}
 }
 
-func replyToArg(args map[string]any) (int64, error) {
+func replyToArg(args map[string]any) ([]int64, error) {
 	raw, ok := args["reply_to"]
 	if !ok || raw == nil {
-		return 0, nil
+		return nil, nil
 	}
-	n, ok := raw.(float64)
-	if !ok || n < 1 || n != float64(int64(n)) {
-		return 0, fmt.Errorf("reply_to must be the positive number of a message you received")
+	if n, ok := positiveInt64(raw); ok {
+		return []int64{n}, nil
 	}
-	return int64(n), nil
+	switch v := raw.(type) {
+	case []any:
+		if len(v) == 0 {
+			return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
+		}
+		out := make([]int64, 0, len(v))
+		for _, item := range v {
+			n, ok := positiveInt64(item)
+			if !ok {
+				return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
+			}
+			out = append(out, n)
+		}
+		return out, nil
+	case []int64:
+		if len(v) == 0 {
+			return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
+		}
+		for _, n := range v {
+			if n < 1 {
+				return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
+			}
+		}
+		return append([]int64(nil), v...), nil
+	default:
+		return nil, fmt.Errorf("reply_to must be a positive message number or a non-empty list of positive message numbers")
+	}
+}
+
+func positiveInt64(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case float64:
+		if v < 1 || v != float64(int64(v)) {
+			return 0, false
+		}
+		return int64(v), true
+	case int:
+		if v < 1 {
+			return 0, false
+		}
+		return int64(v), true
+	case int64:
+		if v < 1 {
+			return 0, false
+		}
+		return v, true
+	default:
+		return 0, false
+	}
 }

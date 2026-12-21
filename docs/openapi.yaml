@@ -17315,6 +17315,10 @@ components:
           type: integer
           minimum: 0
           description: Worker messages not yet delivered to a coordinator turn.
+        replies_waiting:
+          type: integer
+          minimum: 0
+          description: Open worker reply requests waiting for a coordinator answer.
         updated_at:
           x-go-type: string
           type: string
@@ -29039,6 +29043,15 @@ components:
         reply_to_seq:
           type: integer
           minimum: 1
+        reply_to:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Earlier message numbers this message answers.
+        reply_state:
+          $ref: '#/components/schemas/WorkerReplyState'
+          description: Reply request state when needs_reply is true.
         delivered:
           type: boolean
         instruction_status:
@@ -42802,6 +42815,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerTask'
+    WorkerReplyState:
+      type: string
+      description: Lifecycle state of a message's reply request.
+      enum:
+        - waiting
+        - answered
+        - ended
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object

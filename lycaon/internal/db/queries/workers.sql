@@ -565,3 +565,65 @@ WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'coordinator'
   AND r.seq IS NULL
   AND b.seq IS NULL;
+
+-- name: GetWorkerMessageBySeq :one
+SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
+       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+FROM worker_messages
+WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
+
+-- name: InsertWorkerMessageReply :exec
+INSERT INTO worker_message_replies (worker_id, message_seq, reply_to_seq)
+VALUES (?, ?, ?);
+
+-- name: ListWorkerMessageRepliesRange :many
+SELECT message_seq, reply_to_seq
+FROM worker_message_replies
+WHERE worker_id = sqlc.arg(worker_id)
+  AND message_seq >= sqlc.arg(min_seq)
+  AND message_seq <= sqlc.arg(max_seq)
+ORDER BY message_seq, reply_to_seq;
+
+-- name: InsertWorkerReplyRequest :exec
+INSERT INTO worker_reply_requests (worker_id, seq, state)
+VALUES (?, ?, 'waiting');
+
+-- name: AnswerWorkerReplyRequest :execrows
+UPDATE worker_reply_requests
+SET state = 'answered',
+    closed_by = sqlc.arg(closed_by),
+    closed_at = sqlc.arg(closed_at),
+    answer_seq = sqlc.arg(answer_seq)
+WHERE worker_id = sqlc.arg(worker_id)
+  AND seq = sqlc.arg(seq)
+  AND state = 'waiting';
+
+-- name: EndWorkerReplyRequests :execrows
+UPDATE worker_reply_requests
+SET state = 'ended',
+    closed_by = sqlc.arg(closed_by),
+    closed_at = sqlc.arg(closed_at)
+WHERE worker_id = sqlc.arg(worker_id)
+  AND state = 'waiting';
+
+-- name: ListWorkerReplyRequests :many
+SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
+FROM worker_reply_requests
+WHERE worker_id = sqlc.arg(worker_id)
+ORDER BY seq;
+
+-- name: ListWorkerReplyRequestsRange :many
+SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
+FROM worker_reply_requests
+WHERE worker_id = sqlc.arg(worker_id)
+  AND seq >= sqlc.arg(min_seq)
+  AND seq <= sqlc.arg(max_seq)
+ORDER BY seq;
+
+-- name: CountWaitingCoordinatorReplyRequests :one
+SELECT COUNT(*)
+FROM worker_reply_requests r
+JOIN worker_messages m ON m.worker_id = r.worker_id AND m.seq = r.seq
+WHERE r.worker_id = sqlc.arg(worker_id)
+  AND r.state = 'waiting'
+  AND m.recipient_role = 'coordinator';

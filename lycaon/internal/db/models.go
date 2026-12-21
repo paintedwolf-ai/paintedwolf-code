@@ -2618,6 +2618,12 @@ type WorkerMessageReads struct {
 	Ref             string `json:"ref"`
 }
 
+type WorkerMessageReplies struct {
+	WorkerID   string `json:"worker_id"`
+	MessageSeq int64  `json:"message_seq"`
+	ReplyToSeq int64  `json:"reply_to_seq"`
+}
+
 type WorkerMessages struct {
 	ID            string        `json:"id"`
 	WorkerID      string        `json:"worker_id"`
@@ -2651,6 +2657,15 @@ type WorkerOutcomeDeliveries struct {
 type WorkerPrerequisites struct {
 	WorkerJobID    string `json:"worker_job_id"`
 	PrerequisiteID string `json:"prerequisite_id"`
+}
+
+type WorkerReplyRequests struct {
+	WorkerID  string         `json:"worker_id"`
+	Seq       int64          `json:"seq"`
+	State     string         `json:"state"`
+	ClosedBy  string         `json:"closed_by"`
+	ClosedAt  sql.NullString `json:"closed_at"`
+	AnswerSeq sql.NullInt64  `json:"answer_seq"`
 }
 
 type WorkerResultDispositions struct {

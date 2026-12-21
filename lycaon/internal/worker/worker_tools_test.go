@@ -864,3 +864,72 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 		}
 	})
 }
+
+func TestInstructWorkerReplyToClosesRequestsAndRefusesInvalid(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	startRunningRound(t, f, "job-1")
+	childActor := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleWorker, PrincipalID: "child"}
+
+	q1, err := f.records.AppendMessage(t.Context(), childActor, workerrecords.Op{ID: "q1"}, f.workerID, workerrecords.MessageSpec{
+		Body: "question one", NeedsReply: true,
+	})
+	testutil.FailErr(t, "q1", err)
+	q2, err := f.records.AppendMessage(t.Context(), childActor, workerrecords.Op{ID: "q2"}, f.workerID, workerrecords.MessageSpec{
+		Body: "question two", NeedsReply: true,
+	})
+	testutil.FailErr(t, "q2", err)
+	q3, err := f.records.AppendMessage(t.Context(), childActor, workerrecords.Op{ID: "q3"}, f.workerID, workerrecords.MessageSpec{
+		Body: "question three", NeedsReply: true,
+	})
+	testutil.FailErr(t, "q3", err)
+
+	// Invalid reply_to while running is refused with INSTRUCT_WORKER_REPLY_UNKNOWN.
+	_, err = f.run(t, InstructWorkerTool, "call-bad-running", map[string]any{
+		"worker": "surveyor", "instructions": "bad ref", "reply_to": []any{float64(q1.Seq), float64(99)},
+	})
+	wantReject(t, err, "INSTRUCT_WORKER_REPLY_UNKNOWN")
+
+	// Malformed reply_to values are rejected before calling the store.
+	for _, bad := range []any{float64(0), float64(1.5), "1", []any{}, []any{float64(1), "2"}} {
+		if _, err := f.run(t, InstructWorkerTool, "call-malformed", map[string]any{
+			"worker": "surveyor", "instructions": "bad", "reply_to": bad,
+		}); err == nil {
+			t.Fatalf("malformed reply_to %v accepted", bad)
+		}
+	}
+
+	// Answering q1 and q2 together while running closes both.
+	_, err = f.run(t, InstructWorkerTool, "call-ans-12", map[string]any{
+		"worker": "surveyor", "instructions": "answers for 1 and 2", "reply_to": []any{float64(q1.Seq), float64(q2.Seq)},
+	})
+	testutil.FailErr(t, "answer q1 q2", err)
+	waiting, err := f.records.RepliesWaitingCount(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "waiting after q1 q2", err)
+	if waiting != 1 {
+		t.Fatalf("waiting = %d, want 1", waiting)
+	}
+
+	// Settle round 1; q3 stays waiting.
+	f.settleRound(t, f.workerID, "job-1")
+	jobsBefore := countJobs(t, f.db)
+
+	// Invalid reply_to when starting a new round is refused without enqueuing a job.
+	_, err = f.run(t, InstructWorkerTool, "call-bad-start", map[string]any{
+		"worker": "surveyor", "instructions": "bad start", "reply_to": float64(99),
+	})
+	wantReject(t, err, "INSTRUCT_WORKER_REPLY_UNKNOWN")
+	if got := countJobs(t, f.db); got != jobsBefore {
+		t.Fatalf("refused instruct_worker enqueued a job: %d vs %d", got, jobsBefore)
+	}
+
+	// Valid single reply_to starts round 2 and closes q3.
+	_, err = f.run(t, InstructWorkerTool, "call-ans-3", map[string]any{
+		"worker": "surveyor", "instructions": "answer for 3", "reply_to": float64(q3.Seq),
+	})
+	testutil.FailErr(t, "answer q3 on start round", err)
+	waiting, err = f.records.RepliesWaitingCount(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "waiting after q3", err)
+	if waiting != 0 {
+		t.Fatalf("waiting = %d, want 0", waiting)
+	}
+}
