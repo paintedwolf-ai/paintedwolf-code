@@ -108,20 +108,21 @@ class PackageTailTests(TerminalFixture):
                     print(json.dumps(payload), file=stream)
                 Executor.early_failures(None, job)
 
-            reservation = Reservation(self.queue, self.queue.lock_file, "first", "go",
-                                      {"locks": ["build"], "workers": 8}, 8)
-            with patch("verification_resources.capacity", return_value=8), reservation as stage:
-                self.assertTrue(stage.try_acquire())
-                job = {"events": watcher, "reservation": stage, "failures": {}, "needs": [],
-                       "result": {"stage_id": "stage-001", "workers": 8}}
-                record("starts", package="slow", workers=3)
-                record("raw", **event)
-                self.assertIsNone(watcher.tail.bound())
-                self.assertEqual(stage.entry["workers"], 8)
-                self.assertNotIn("released", job["result"])
-                record("starts", package="waiting", workers=2)
-                self.assertEqual(watcher.tail.bound(), 5)
-                self.assertEqual(stage.entry["workers"], 5)
+            with patch("verification_resources.capacity", return_value=8):
+                reservation = Reservation(self.queue, self.queue.lock_file, "first", "go",
+                                          {"locks": ["build"], "workers": 8}, 8)
+                with reservation as stage:
+                    self.assertTrue(stage.try_acquire())
+                    job = {"events": watcher, "reservation": stage, "failures": {}, "needs": [],
+                           "result": {"stage_id": "stage-001", "workers": 8}}
+                    record("starts", package="slow", workers=3)
+                    record("raw", **event)
+                    self.assertIsNone(watcher.tail.bound())
+                    self.assertEqual(stage.entry["workers"], 8)
+                    self.assertNotIn("released", job["result"])
+                    record("starts", package="waiting", workers=2)
+                    self.assertEqual(watcher.tail.bound(), 5)
+                    self.assertEqual(stage.entry["workers"], 5)
 
 
 class TailCancellationTests(BatchFixture):
