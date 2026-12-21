@@ -249,7 +249,7 @@ func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string) (bool,
 				return rErr
 			}
 			_, err = queries.SetWorkerStopRequested(ctx, db.SetWorkerStopRequestedParams{
-				RequestedAt: db.NullString(now),
+				RequestedAt: now,
 				ID:          round.WorkerID,
 			})
 			return err
@@ -279,7 +279,7 @@ func (q *SQLQueue) RequestWorkerStopByJob(ctx context.Context, jobID string) (un
 			raced = true
 			now := timelayout.Format(time.Now().UTC())
 			if _, err := queries.SetWorkerStopRequested(ctx, db.SetWorkerStopRequestedParams{
-				RequestedAt: db.NullString(now),
+				RequestedAt: now,
 				ID:          round.WorkerID,
 			}); err != nil {
 				return err
