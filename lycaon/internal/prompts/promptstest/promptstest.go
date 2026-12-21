@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -64,8 +63,9 @@ func GuidanceRenderer(t testing.TB) *prompts.GuidanceRenderer {
 
 // BundledRenderer returns a bundled guidance renderer.
 func BundledRenderer() *prompts.GuidanceRenderer {
-	root := testpath.ModuleRoot()
-	return prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}))
+	// Re-executed test helpers can start outside the checkout. Bundled
+	// guidance reads the effective catalog without a filesystem overlay.
+	return prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 }
 
 // InjectRenderer returns a bundled inject renderer.
