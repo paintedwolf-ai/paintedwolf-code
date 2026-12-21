@@ -20,14 +20,20 @@ func TestCartesianReplyRejectionPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadStock: %v", err)
 	}
+	bundle, err := loadEffectiveOARNextStepsBundle(s)
+	if err != nil {
+		t.Fatalf("loadEffectiveOARNextStepsBundle: %v", err)
+	}
 	states := hoststate.ReplyStates()
 	arities := hoststate.ReplyToArities()
 	if len(states) == 0 || len(arities) == 0 {
 		t.Fatalf("reply axes must be non-empty: states=%v arities=%v", states, arities)
 	}
-	ruleByID := make(map[string]oar.Rule, len(s.Rules))
-	for _, r := range s.Rules {
-		ruleByID[r.ID] = r
+	ruleByID := make(map[string]*oar.Rule, len(bundle.rules.All()))
+	for _, r := range bundle.rules.All() {
+		if r != nil {
+			ruleByID[r.ID] = r
+		}
 	}
 	instructRule, ok := ruleByID["INSTRUCT_WORKER_REPLY_UNKNOWN"]
 	if !ok {
@@ -47,7 +53,7 @@ func TestCartesianReplyRejectionPolicies(t *testing.T) {
 		t.Fatalf("WorkerStates: %v", err)
 	}
 
-	checkRendered := func(t *testing.T, label string, rule oar.Rule, code, tool string) int {
+	checkRendered := func(t *testing.T, label string, rule *oar.Rule, code, tool string) int {
 		t.Helper()
 		n := 0
 		for _, st := range states {
@@ -59,18 +65,9 @@ func TestCartesianReplyRejectionPolicies(t *testing.T) {
 					"reply_state":                string(st),
 					"reply_to_arity":             string(arity),
 				}
-				rendered, rErr := oar.RenderRuleCopy(rule, facts)
-				if rErr != nil {
-					t.Fatalf("%s render %s (state=%s arity=%s): %v", label, code, st, arity, rErr)
-				}
-				for field, text := range map[string]string{
-					"message": rendered.Message,
-					"what":    rendered.What,
-					"cause":   rendered.Cause,
-					"why":     rendered.Why,
-					"fix":     rendered.Fix,
-					"instead": rendered.Instead,
-				} {
+				rendered := oar.RenderRuleCopy(rule, facts)
+				for _, field := range []string{"message", "what", "cause", "why", "fix", "instead"} {
+					text := rendered[field]
 					if strings.TrimSpace(text) == "" {
 						t.Errorf("%s %s (%s/%s) empty %s", label, code, st, arity, field)
 					}
@@ -78,8 +75,8 @@ func TestCartesianReplyRejectionPolicies(t *testing.T) {
 						t.Errorf("%s %s (%s/%s) unresolved template in %s: %q", label, code, st, arity, field, text)
 					}
 				}
-				if !strings.Contains(rendered.Instead, code) {
-					t.Errorf("%s %s (%s/%s) instead missing code: %q", label, code, st, arity, rendered.Instead)
+				if !strings.Contains(rendered["instead"], code) {
+					t.Errorf("%s %s (%s/%s) instead missing code: %q", label, code, st, arity, rendered["instead"])
 				}
 			}
 		}
@@ -91,9 +88,9 @@ func TestCartesianReplyRejectionPolicies(t *testing.T) {
 		if cs.Excluded {
 			continue
 		}
-		auth, fErr := hoststate.FreezeAuthority(ctx, cs)
+		auth, fErr := hoststate.FreezeTurnAuthority(ctx, cs)
 		if fErr != nil {
-			t.Fatalf("FreezeAuthority(%s): %v", cs.ID, fErr)
+			t.Fatalf("FreezeTurnAuthority(%s): %v", cs.ID, fErr)
 		}
 		if !slices.Contains(auth.Offered, "instruct_worker") {
 			continue
