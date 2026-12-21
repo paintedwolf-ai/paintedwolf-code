@@ -259,9 +259,8 @@ func TestRecordCreditHeaderOnlyAndPythonReaderEarnNothing(t *testing.T) {
 	}
 
 	// Python reader consumes rows without emitting StreamSourceMappings.
-	reader, err := OpenReader(t.Context(), ReaderInvocation{
-		Operand:     recordsPath,
-		ReadOnly:    true,
+	reader, err := OpenReader(t.Context(), Invocation{
+		Args:        []string{recordsPath},
 		Broker:      h,
 		Budget:      h,
 		OperationID: "python-reader",
@@ -269,13 +268,13 @@ func TestRecordCreditHeaderOnlyAndPythonReaderEarnNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open reader: %v", err)
 	}
-	defer func() { _ = reader.Close(t.Context()) }()
-	rows, err := reader.Query(t.Context(), "SELECT message_id, body FROM messages", nil)
+	defer func() { _ = reader.Close() }()
+	cursor, err := reader.Execute("SELECT message_id, body FROM messages", Parameters{})
 	if err != nil {
 		t.Fatalf("python query: %v", err)
 	}
 	// Leave cursor unread and close: earns nothing and does not panic.
-	if err := rows.Close(); err != nil {
+	if err := cursor.Close(); err != nil {
 		t.Fatalf("close unread cursor: %v", err)
 	}
 }
