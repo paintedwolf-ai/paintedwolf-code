@@ -9,7 +9,7 @@ on:
         type: string
         default: ''
   schedule:
-    - cron: '17 9 * * 1'
+    - cron: '17 7 * * 1'
   pull_request:
     types: [opened, ready_for_review]
     branches: [main]
