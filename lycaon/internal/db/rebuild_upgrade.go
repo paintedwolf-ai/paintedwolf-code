@@ -60,7 +60,7 @@ func upgradeRetained(ctx context.Context, path string, source *sql.DB, plan migr
 	}()
 	// Fold the existing WAL before copying so source reads do not resolve every
 	// page through it. SQLite's checkpoint preserves the original logical store.
-	if err := checkpointRebuildSourceWithHook(ctx, path, hooks.onCheckpointBusy); err != nil {
+	if err := checkpointRebuildSource(ctx, path, hooks.onCheckpointBusy); err != nil {
 		return err
 	}
 	if err := source.Close(); err != nil {
@@ -223,11 +223,7 @@ func prepareRebuildPublication(path, replacement string, record *rebuildJournal)
 
 // Keep the inspected reader open until checkpoint completes, retaining its WAL
 // index instead of recovering the large log again on a fresh connection.
-func checkpointRebuildSource(ctx context.Context, path string) error {
-	return checkpointRebuildSourceWithHook(ctx, path, nil)
-}
-
-func checkpointRebuildSourceWithHook(ctx context.Context, path string, onBusy func()) (err error) {
+func checkpointRebuildSource(ctx context.Context, path string, onBusy func()) (err error) {
 	writer, err := openCounted(fileDSN(path, rebuildCheckpointDSNQuery), nil)
 	if err != nil {
 		return err

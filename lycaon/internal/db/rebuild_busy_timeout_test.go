@@ -159,7 +159,7 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	}()
 	<-ready
 
-	if err := checkpointRebuildSource(t.Context(), source); err != nil {
+	if err := checkpointRebuildSource(t.Context(), source, nil); err != nil {
 		t.Fatalf("checkpointRebuildSource failed under transient writer lock: %v", err)
 	}
 	testutil.FailErr(t, "release transient writer", <-done)
@@ -396,7 +396,7 @@ func TestCheckpointRebuildSourcePersistentContentionTimeoutPreservesRecoverableS
 	ready, done := holdWriteLockUntil(t, source, release)
 	<-ready
 
-	err := checkpointRebuildSource(t.Context(), source)
+	err := checkpointRebuildSource(t.Context(), source, nil)
 	close(release)
 	if err == nil {
 		t.Fatal("checkpointRebuildSource under persistent write lock = nil, want error")
