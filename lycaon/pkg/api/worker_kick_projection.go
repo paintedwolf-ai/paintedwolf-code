@@ -63,22 +63,15 @@ func dedupKickDataCoveredByCompletionRecords(messages []Message) []Message {
 	return out
 }
 
-// IsTerminalCompletion reports whether v is a closed terminal worker
-// completion outcome. Resumable outcomes (held, needs_decision, open) and
-// unknown or empty values return false so pending notices are never suppressed.
-func (v WorkerSummaryStatus) IsTerminalCompletion() bool {
-	status, ok := ParseWorkerSummaryStatus(string(v))
-	return ok && !status.IsResumable()
-}
-
 // TerminalCompletionRecordJobID returns the worker job ID when msg is an
-// append-only terminal worker completion record (excluding resumable outcomes
-// such as held, needs_decision, and open, as well as unknown or empty values).
+// append-only job-final worker completion record (derived from the
+// WorkerSummaryStatus job_final group; excludes mid-job occurrence-keyed
+// outcomes such as held and needs_decision, as well as unknown or empty values).
 func TerminalCompletionRecordJobID(msg Message) string {
 	if !IsWorkerCompletionRecordMessage(msg) || msg.WorkerSummary == nil {
 		return ""
 	}
-	if !msg.WorkerSummary.Status.IsTerminalCompletion() {
+	if !msg.WorkerSummary.Status.IsJobFinal() {
 		return ""
 	}
 	if id := strings.TrimSpace(msg.WorkerID); id != "" {

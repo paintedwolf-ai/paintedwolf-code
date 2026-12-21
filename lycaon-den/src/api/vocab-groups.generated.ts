@@ -1928,16 +1928,16 @@ export function isWorkerStatusUnsuccessful(value: string | undefined): boolean {
   return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("unsuccessful");
 }
 
-export type WorkerSummaryStatusGroup = "finished" | "reactable" | "resumable" | "satisfies_dependents" | "succeeded" | "unfinished";
+export type WorkerSummaryStatusGroup = "finished" | "job_final" | "reactable" | "resumable" | "satisfies_dependents" | "succeeded" | "unfinished";
 
 /** The groups each WorkerSummaryStatus value belongs to. */
 export const WORKER_SUMMARY_STATUS_GROUPS = {
-  complete: ["satisfies_dependents", "succeeded", "finished", "reactable"],
-  partial: ["finished", "reactable", "unfinished"],
-  failed: ["reactable"],
-  canceled: [],
+  complete: ["satisfies_dependents", "succeeded", "finished", "reactable", "job_final"],
+  partial: ["finished", "reactable", "job_final", "unfinished"],
+  failed: ["reactable", "job_final"],
+  canceled: ["job_final"],
   held: ["resumable"],
-  open: ["satisfies_dependents", "succeeded", "reactable", "resumable"],
+  open: ["satisfies_dependents", "succeeded", "reactable", "resumable", "job_final"],
   needs_decision: ["reactable", "resumable", "unfinished"],
 } as const satisfies Record<WorkerSummaryStatus, readonly WorkerSummaryStatusGroup[]>;
 
@@ -1951,6 +1951,15 @@ export function isWorkerSummaryStatus(value: string | undefined): value is Worke
  */
 export function isWorkerSummaryStatusFinished(value: string | undefined): boolean {
   return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("finished");
+}
+
+/**
+ * job_final: The worker job finished its run and owns the single per-job
+ * completion record (occurrence-free terminal key); mid-job outcomes (held,
+ * needs_decision) require producer occurrence IDs.
+ */
+export function isWorkerSummaryStatusJobFinal(value: string | undefined): boolean {
+  return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("job_final");
 }
 
 /**

@@ -11,18 +11,20 @@ groups:
   finished: The worker ended its leg, with all or part of the work done.
   reactable: A result in this state wakes the coordinator.
   resumable: The worker can continue, so its envelope stays open.
+  job_final: The worker job finished its run and owns the single per-job completion record (occurrence-free terminal key); mid-job outcomes (held, needs_decision) require producer occurrence IDs.
   unfinished: The worker stopped with work left undone, so its write overlay is not ready to promote.
 values:
   - id: complete
-    groups: [satisfies_dependents, succeeded, finished, reactable]
+    groups: [satisfies_dependents, succeeded, finished, reactable, job_final]
   - id: partial
-    groups: [finished, reactable, unfinished]
+    groups: [finished, reactable, job_final, unfinished]
   - id: failed
-    groups: [reactable]
+    groups: [reactable, job_final]
   - id: canceled
+    groups: [job_final]
   - id: held
     groups: [resumable]
   - id: open
-    groups: [satisfies_dependents, succeeded, reactable, resumable]
+    groups: [satisfies_dependents, succeeded, reactable, resumable, job_final]
   - id: needs_decision
     groups: [reactable, resumable, unfinished]

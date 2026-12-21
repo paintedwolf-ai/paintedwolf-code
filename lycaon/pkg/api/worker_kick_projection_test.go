@@ -703,7 +703,7 @@ func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *te
 		}
 	})
 
-	t.Run("terminal vs open vs unknown worker summary status controls notice deduplication", func(t *testing.T) {
+	t.Run("job-final vs mid-job vs unknown worker summary status controls notice deduplication", func(t *testing.T) {
 		cases := []struct {
 			name           string
 			status         WorkerSummaryStatus
@@ -714,9 +714,9 @@ func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *te
 			{name: "partial", status: WorkerSummaryStatusPartial, wantTerminalID: "job-s", wantDedupKick: true},
 			{name: "failed", status: WorkerSummaryStatusFailed, wantTerminalID: "job-s", wantDedupKick: true},
 			{name: "canceled", status: WorkerSummaryStatusCanceled, wantTerminalID: "job-s", wantDedupKick: true},
-			{name: "open_resumable", status: WorkerSummaryStatusOpen, wantTerminalID: "", wantDedupKick: false},
-			{name: "held_resumable", status: WorkerSummaryStatusHeld, wantTerminalID: "", wantDedupKick: false},
-			{name: "needs_decision_resumable", status: WorkerSummaryStatusNeedsDecision, wantTerminalID: "", wantDedupKick: false},
+			{name: "open_job_final_and_resumable", status: WorkerSummaryStatusOpen, wantTerminalID: "job-s", wantDedupKick: true},
+			{name: "held_mid_job", status: WorkerSummaryStatusHeld, wantTerminalID: "", wantDedupKick: false},
+			{name: "needs_decision_mid_job", status: WorkerSummaryStatusNeedsDecision, wantTerminalID: "", wantDedupKick: false},
 			{name: "empty_unknown", status: "", wantTerminalID: "", wantDedupKick: false},
 			{name: "undeclared_unknown", status: WorkerSummaryStatus("undeclared_future_state"), wantTerminalID: "", wantDedupKick: false},
 		}
