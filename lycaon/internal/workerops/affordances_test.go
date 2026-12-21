@@ -429,11 +429,9 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 	ctx := t.Context()
 	f := newFixture(t)
 
-	// Hold round 1 on a prerequisite so the worker is in Waiting (non-closed, does not admit OpInstruct).
-	f.job(t, "job-wait", api.WorkerStatusPending, "")
-	_, err := f.db.ExecContext(ctx, `UPDATE worker_jobs SET status = 'pending', hold_reason = 'prerequisite' WHERE id = 'job-wait'`)
-	testutil.FailErr(t, "hold job-wait", err)
-	_, err = f.records.AdmitRound(ctx, f.coord, op("admit-wait"), f.workerID, workerrecords.RoundSpec{
+	// Hold round 1 so the worker is in Waiting (non-closed, does not admit OpInstruct).
+	f.job(t, "job-wait", api.WorkerStatusHeld, "")
+	_, err := f.records.AdmitRound(ctx, f.coord, op("admit-wait"), f.workerID, workerrecords.RoundSpec{
 		JobID: "job-wait", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit waiting round", err)
