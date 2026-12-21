@@ -3,6 +3,8 @@ package repotest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,6 +34,8 @@ func NewProvider(t testing.TB) repoinfo.Provider {
 	return provider
 }
 
+var errBriefStalled = errors.New("repository brief is unsettled and no background work can settle it")
+
 // AwaitBrief waits for a settled summary, accepting recorded omissions. It
 // joins the provider's scheduled work rather than polling, is bounded only by
 // the test deadline, and fails at once if an unsettled brief has no work that
@@ -46,21 +50,29 @@ func AwaitBrief(t testing.TB, p repoinfo.Provider, projectDir string) *repoinfo.
 			defer cancel()
 		}
 	}
+	brief, err := awaitBrief(ctx, p, projectDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return brief
+}
+
+func awaitBrief(ctx context.Context, p repoinfo.Provider, projectDir string) (*repoinfo.Brief, error) {
 	p.Warm(projectDir)
 	for {
 		idle, epoch := !p.Busy(), p.Epoch()
 		brief, err := p.Brief(ctx, projectDir)
 		if err != nil {
-			t.Fatalf("read the repository brief for %s: %v", projectDir, err)
+			return nil, fmt.Errorf("read the repository brief for %s: %w", projectDir, err)
 		}
 		if repoinfo.Settled(brief) {
-			return brief
+			return brief, nil
 		}
 		if idle && !p.Busy() && p.Epoch() == epoch {
-			t.Fatalf("the repository brief for %s is unsettled and no background work can settle it before measurement pacing allows: %+v", projectDir, *brief)
+			return nil, fmt.Errorf("%w for %s before measurement pacing allows: %+v", errBriefStalled, projectDir, *brief)
 		}
 		if err := p.Wait(ctx); err != nil {
-			t.Fatalf("the repository brief for %s did not settle: %v; last brief %+v", projectDir, err, *brief)
+			return nil, fmt.Errorf("the repository brief for %s did not settle: %w; last brief %+v", projectDir, err, *brief)
 		}
 	}
 }
