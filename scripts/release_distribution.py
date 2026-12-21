@@ -10,10 +10,10 @@ import sys
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
-import urllib.request
 import urllib.parse
 
 from release_semver import publication_channels, release_channels, compare, parse
@@ -51,12 +51,19 @@ def activation_manifest(manifest: dict, record: dict) -> dict:
 
 
 def storage_bytes(url: str, token: str) -> bytes:
-    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        raw = response.read(2 * 1024 * 1024 + 1)
-        if len(raw) > 2 * 1024 * 1024:
-            raise ValueError("release storage metadata exceeds its bound")
-        return raw
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from ci_policy.download import fetch_bytes
+    return fetch_bytes(
+        url,
+        max_bytes=2 * 1024 * 1024,
+        headers={"Authorization": "Bearer " + token, "Cache-Control": "no-cache"},
+        no_redirect=True,
+        https_only=True,
+        socket_timeout=30.0,
+        total_timeout=90.0,
+    )
 
 
 def storage_json(url: str, token: str) -> tuple[bytes, dict]:

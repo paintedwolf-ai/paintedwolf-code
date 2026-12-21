@@ -21,6 +21,8 @@ from artifact_paths import host_temp, run_root
 UNMOUNT_TIMEOUT_SECONDS = 15
 OWNER_RELEASE_SECONDS = 15
 HOLDERS_EXIT_SECONDS = 5
+# Short paths keep Unix sockets within platform limits; test-run-isolation.sh names the same root.
+MEMORY_ROOT = Path(f"/dev/shm/pw-tests-{os.getuid()}") if sys.platform == "linux" else None
 SIGKILL_PENDING = 1 << 8
 FUSE_CONNECTIONS = Path("/sys/fs/fuse/connections")
 
@@ -317,9 +319,21 @@ def temp_environment(environment: dict, directory: Path) -> dict:
     return {**environment, "TMPDIR": str(directory), "GOTMPDIR": str(directory), "PW_HOST_TMPDIR": str(host_temp(environment))}
 
 
+def memory_root(*, create=False):
+    """Only collect or create leases inside a private directory in the shared mount."""
+    if create:
+        MEMORY_ROOT.mkdir(mode=0o700, exist_ok=True)
+    meta = MEMORY_ROOT.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise PermissionError(errno.EACCES, "unsafe test memory directory")
+    return MEMORY_ROOT
+
+
 def collect_runs(killed: frozenset = frozenset(), root: Path | None = None) -> None:
     """Teardown's collection: settles what a killed run stranded, and never fails its caller."""
     try:
         prune(run_root(os.environ) if root is None else root, killed=killed)
+        if MEMORY_ROOT is not None and MEMORY_ROOT.exists():
+            prune(memory_root(), killed=killed)
     except (OSError, ValueError, subprocess.SubprocessError) as failure:
         print(f"test-run-lease: collecting runs: {failure}", file=sys.stderr)
