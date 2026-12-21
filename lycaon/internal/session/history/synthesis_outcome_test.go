@@ -184,3 +184,79 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 		return `{"facts":["Accepted observation"],"completed":[],"reacquire":[]}`, nil
 	}}
 }
+
+func TestSynthesisAcceptsAndPersistsEarlierReferenceGapBeforeLaterSummarizedPage(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	mem := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "append canonical observations", mem.Transcript.AppendMessages(t.Context(), sess.ID,
+		api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: strings.Repeat("First observation. ", 40)},
+		api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: strings.Repeat("Second observation. ", 40)}))
+	rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read canonical observations", err)
+
+	// Simulate an unprocessed/failed earlier page (one) before a later summarized page (two),
+	// where SummaryThroughOrd already equals ThroughOrd.
+	record := &messageview.Continuation{
+		Format:            messageview.ContinuationFormat,
+		Window:            8192,
+		ThroughOrd:        rows[1].Ord,
+		SummaryThroughOrd: rows[1].Ord,
+		Reason:            messageview.ContinuationReasonReferencesOnly,
+		NextSummaryPageID: 2,
+		Sources: []messageview.ContinuationSource{
+			{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceReference},
+			{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: messageview.ContinuationSourceSummarized, SummaryPages: []uint64{1}, SummaryComplete: true},
+		},
+		Summary: messageview.ContinuationSummary{
+			Facts: []messageview.ContinuationSummaryItem{{Text: "Second observation", PageID: 1, StartOrd: rows[1].Ord, EndOrd: rows[1].Ord}},
+		},
+	}
+	baseline := synthesisTestBaseline(rows[1], record, "published")
+	testutil.FailErr(t, "publish test baseline", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
+	baseline.Continuation = record
+
+	unit := &Service{sessionStore: mem.Sessions, transcriptStore: mem.Transcript, compactionStore: mem.Compaction, Gate: lifecycle.New(mem.Sessions), Runner: NewRunner()}
+	token, err := unit.Gate.Capture(t.Context(), sess.ID)
+	testutil.FailErr(t, "capture session admission", err)
+	model := &synthesisTestModel{callback: func() (string, error) {
+		return `{"facts":["First observation"],"completed":[],"reacquire":[]}`, nil
+	}}
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.SummaryInputTokens, cfg.SummaryMessageTokens = 900, 500
+	c := compaction.NewSimpleCompactor(cfg, model)
+	info := compaction.SessionInfo{
+		ID: sess.ID,
+		ReadSource: func(ctx context.Context, messageID string) (api.Message, bool, error) {
+			for _, r := range rows {
+				if r.ID == messageID {
+					return r, true, nil
+				}
+			}
+			return api.Message{}, false, nil
+		},
+	}
+
+	unit.continuationEnricher().run(t.Context(), token, c, info, nil, baseline)
+	logs := readSynthesisLog(t, output.String())
+	if len(logs) != 1 || logs[0].Outcome != "published" || logs[0].Reason != "" {
+		t.Fatalf("expected earlier reference gap enrichment to publish, got %+v", logs)
+	}
+	view, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "load persisted continuation", err)
+	if !ok || view.Continuation == nil {
+		t.Fatal("missing persisted continuation")
+	}
+	if view.Continuation.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("Reason = %q, want %q", view.Continuation.Reason, messageview.ContinuationReasonSummarized)
+	}
+	if view.Continuation.Sources[0].Disposition == messageview.ContinuationSourceReference {
+		t.Fatalf("earlier gap remained reference-only: %+v", view.Continuation.Sources)
+	}
+}
