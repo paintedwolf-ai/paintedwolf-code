@@ -28,6 +28,7 @@ func TestCanceledWorkerProjectionPreservesProofOnRetry(t *testing.T) {
 	testutil.FailErr(t, "create cancellation parent", err)
 	child, err := s.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create cancellation child", err)
+	testdbseed.InsertWorkerJob(t, sqlDB, "job-cancel", child.ID)
 	task := workeroutcomes.SummaryInput{JobID: "job-cancel", ChildSessionID: child.ID, ParentSessionID: parent.ID, AgentType: "implementer"}
 	result := api.WorkerResult{Status: "canceled", Response: "canceled", Summary: "Canceled after a bounded edit", ChangeReport: &api.WorkerChangeReport{
 		ChangedPaths: []string{"README.md"}, ReceiptCount: 1, MutationTools: []string{"edit"},
@@ -41,10 +42,11 @@ func TestCanceledWorkerProjectionPreservesProofOnRetry(t *testing.T) {
 	}
 	messages, err := s.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read cancellation projection", err)
-	if len(messages) != 2 || messages[1].WorkerSummary == nil {
-		t.Fatalf("expected one call/result pair after retry: %+v", messages)
+	if len(messages) != 3 || messages[1].Role != api.MessageRoleTool || messages[1].WorkerSummary != nil ||
+		messages[2].Role != api.MessageRoleUser || messages[2].Origin != api.MessageOriginHost || messages[2].WorkerSummary == nil {
+		t.Fatalf("expected one dispatch pair + single host cancellation summary after retry: %+v", messages)
 	}
-	meta := messages[1].WorkerSummary
+	meta := messages[2].WorkerSummary
 	if meta.Status != api.WorkerSummaryStatusCanceled || meta.ChildSessionID != child.ID {
 		t.Fatalf("cancellation identity=%+v", meta)
 	}
@@ -69,6 +71,7 @@ func TestAppendWorkerSummarySQLStoreToolEnvelope(t *testing.T) {
 	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
 
+	testdbseed.InsertWorkerJob(t, sqlDB, "job-1", child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "implemented feature X",
@@ -83,17 +86,29 @@ func TestAppendWorkerSummarySQLStoreToolEnvelope(t *testing.T) {
 
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
-	if len(msgs) != 2 || msgs[1].Role != api.MessageRoleTool {
-		t.Fatalf("msgs = %d want task call/result envelope: %+v", len(msgs), msgs)
+	if len(msgs) != 3 || msgs[1].Role != api.MessageRoleTool || msgs[1].WorkerSummary != nil ||
+		msgs[2].Role != api.MessageRoleUser || msgs[2].Origin != api.MessageOriginHost || msgs[2].WorkerSummary == nil {
+		t.Fatalf("msgs = %d want task call/tool dispatch + host summary envelope: %+v", len(msgs), msgs)
 	}
-	if msgs[1].WorkerSummary == nil || msgs[1].WorkerSummary.WorkerID != "job-1" {
-		t.Fatalf("worker_summary = %+v want job-1", msgs[1].WorkerSummary)
+	if msgs[2].WorkerSummary.WorkerID != "job-1" {
+		t.Fatalf("worker_summary = %+v want job-1", msgs[2].WorkerSummary)
 	}
-	if !strings.Contains(msgs[1].Content, `<task`) {
-		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[1].Content)
+	if !strings.Contains(msgs[2].Content, `<task`) {
+		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[2].Content)
 	}
-	if msgs[1].WorkerSummary == nil || !strings.Contains(msgs[1].WorkerSummary.Envelope, `<task`) {
-		t.Fatalf("tool envelope = %v", msgs[1].WorkerSummary)
+	if !strings.Contains(msgs[2].WorkerSummary.Envelope, `<task`) {
+		t.Fatalf("tool envelope = %v", msgs[2].WorkerSummary)
+	}
+	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	var projected *api.WorkerSummaryMeta
+	for _, msg := range page.Messages {
+		if msg.ID == msgs[1].ID {
+			projected = msg.WorkerSummary
+		}
+	}
+	if projected == nil || projected.WorkerID != "job-1" || !strings.Contains(projected.Envelope, `<task`) {
+		t.Fatalf("projected dispatch summary = %+v want job-1 envelope", projected)
 	}
 }
 

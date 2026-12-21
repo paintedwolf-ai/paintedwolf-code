@@ -115,21 +115,30 @@ func TestImplementModeWorkerSummaryUsesCompletionEnvelope(t *testing.T) {
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
-	if len(msgs) != 2 || msgs[1].Role != wire.MessageRoleTool || msgs[1].WorkerSummary == nil {
-		t.Fatalf("messages = %+v want task call/result with worker_summary", msgs)
+	if len(msgs) != 3 || msgs[1].Role != wire.MessageRoleTool || msgs[1].WorkerSummary != nil ||
+		msgs[2].Role != wire.MessageRoleUser || msgs[2].Origin != wire.MessageOriginHost || msgs[2].WorkerSummary == nil {
+		t.Fatalf("messages = %+v want task call/tool dispatch + host worker_summary", msgs)
 	}
-	if msgs[1].WorkerSummary.WorkerID != jobID {
-		t.Fatalf("worker_summary.job_id = %q want %s", msgs[1].WorkerSummary.WorkerID, jobID)
+	if msgs[2].WorkerSummary.WorkerID != jobID {
+		t.Fatalf("worker_summary.job_id = %q want %s", msgs[2].WorkerSummary.WorkerID, jobID)
 	}
-	if !strings.Contains(msgs[1].Content, `<task `) || strings.Contains(msgs[1].Content, jobID) {
-		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[1].Content)
+	if !strings.Contains(msgs[2].Content, `<task `) || strings.Contains(msgs[2].Content, jobID) {
+		t.Fatalf("content = %q want the completion envelope as the model-facing body", msgs[2].Content)
 	}
-	toolEnvelope := ""
-	if msgs[1].WorkerSummary != nil {
-		toolEnvelope = msgs[1].WorkerSummary.Envelope
-	}
+	toolEnvelope := msgs[2].WorkerSummary.Envelope
 	if strings.Contains(toolEnvelope, jobID) || !strings.Contains(toolEnvelope, `state="complete"`) {
 		t.Fatalf("tool envelope = %q", toolEnvelope)
+	}
+	page, err := mgr.Transcript.GetTranscriptPage(ctx, sess.ID, "", 10, false)
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	var projectedSummary *wire.WorkerSummaryMeta
+	for _, msg := range page.Messages {
+		if msg.ID == msgs[1].ID {
+			projectedSummary = msg.WorkerSummary
+		}
+	}
+	if projectedSummary == nil || projectedSummary.WorkerID != jobID || !strings.Contains(projectedSummary.Envelope, `state="complete"`) {
+		t.Fatalf("projected dispatch summary = %+v want complete envelope for %s", projectedSummary, jobID)
 	}
 }
 
@@ -155,6 +164,7 @@ func TestAppendWorkerSummaryFinalizesEnqueuedTaskTool(t *testing.T) {
 	); err != nil {
 		testutil.FailErr(t, "store.AppendMessages failed", err)
 	}
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-9", child.ID)
 	_, err = mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		Summary:        "done",
 		Report:         workercompletion.WorkerCompletionReport{Brief: "done", LegStatus: "complete"},
@@ -166,22 +176,34 @@ func TestAppendWorkerSummaryFinalizesEnqueuedTaskTool(t *testing.T) {
 	testutil.FailErr(t, "mgr.AppendWorkerSummary failed", err)
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
-	var toolContent string
-	for _, msg := range msgs {
-		if msg.ID == "t1" {
-			toolContent = msg.Content
+	var dispatchMsg, summaryMsg *wire.Message
+	for i := range msgs {
+		switch {
+		case msgs[i].ID == "t1":
+			dispatchMsg = &msgs[i]
+		case msgs[i].Role == wire.MessageRoleUser && msgs[i].Origin == wire.MessageOriginHost && msgs[i].WorkerSummary != nil:
+			summaryMsg = &msgs[i]
 		}
 	}
-	var envelope string
-	for _, msg := range msgs {
-		if msg.ID == "t1" && msg.WorkerSummary != nil {
-			envelope = msg.WorkerSummary.Envelope
-		}
+	if dispatchMsg == nil || dispatchMsg.Content != `{"job_id":"job-9","status":"enqueued"}` || dispatchMsg.WorkerSummary != nil {
+		t.Fatalf("dispatch tool row mutated: %+v", dispatchMsg)
 	}
-	if !strings.Contains(toolContent, `state="complete"`) {
-		t.Fatalf("prompt-visible tool content must carry the completion envelope, got %q", toolContent)
+	if summaryMsg == nil || !strings.Contains(summaryMsg.Content, `state="complete"`) {
+		t.Fatalf("host worker summary must carry the completion envelope, got %+v", summaryMsg)
 	}
+	envelope := summaryMsg.WorkerSummary.Envelope
 	if strings.Contains(envelope, "job-9") || !strings.Contains(envelope, `state="complete"`) {
 		t.Fatalf("worker_summary.envelope = %q want a complete envelope without the job", envelope)
+	}
+	page, err := mgr.Transcript.GetTranscriptPage(ctx, parent.ID, "", 10, false)
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	var projected *wire.WorkerSummaryMeta
+	for _, msg := range page.Messages {
+		if msg.ID == "t1" {
+			projected = msg.WorkerSummary
+		}
+	}
+	if projected == nil || !strings.Contains(projected.Envelope, `state="complete"`) {
+		t.Fatalf("projected t1 worker_summary = %+v want complete envelope", projected)
 	}
 }
