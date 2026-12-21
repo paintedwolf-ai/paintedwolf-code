@@ -24,12 +24,20 @@ type CopyBinding struct {
 	Interpolate bool
 }
 
-// EmittedBinding records one interpolated binding and its exact byte span
-// [Start, End) within the rendered copy string.
-type EmittedBinding struct {
-	Name  string
+// ByteSpan is a byte range [Start, End) within a rendered string.
+type ByteSpan struct {
 	Start int
 	End   int
+}
+
+// EmittedBinding records one interpolated binding and its exact byte span
+// [Start, End) within the rendered copy string. For slice values, Elements
+// records the exact byte span of each formatted element.
+type EmittedBinding struct {
+	Name     string
+	Start    int
+	End      int
+	Elements []ByteSpan
 }
 
 type copyNodeKind int
@@ -360,32 +368,51 @@ func copyIsZero(v value) bool {
 	}
 }
 
-func copyInterpolate(v value) string {
+func writeCopyInterpolated(b *strings.Builder, v value, track bool) []ByteSpan {
 	switch x := v.(type) {
 	case string:
-		return x
+		b.WriteString(x)
 	case bool:
 		if x {
-			return "true"
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
 		}
-		return "false"
 	case int64:
-		return strconv.FormatInt(x, 10)
+		b.WriteString(strconv.FormatInt(x, 10))
 	case int:
-		return strconv.Itoa(x)
+		b.WriteString(strconv.Itoa(x))
 	case float64:
-		return CanonicalDouble(x)
+		b.WriteString(CanonicalDouble(x))
 	case []string:
-		return strings.Join(x, ", ")
+		return writeCopyStringSlice(b, x, track)
 	case []any:
 		values, err := coerce(x, TypeListString, "copy")
 		if err != nil {
-			return ""
+			return nil
 		}
-		return strings.Join(values.([]string), ", ")
-	default:
-		return ""
+		return writeCopyStringSlice(b, values.([]string), track)
 	}
+	return nil
+}
+
+func writeCopyStringSlice(b *strings.Builder, items []string, track bool) []ByteSpan {
+	var spans []ByteSpan
+	if track && len(items) > 0 {
+		spans = make([]ByteSpan, 0, len(items))
+	}
+	for i, item := range items {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		start := b.Len()
+		b.WriteString(item)
+		end := b.Len()
+		if track {
+			spans = append(spans, ByteSpan{Start: start, End: end})
+		}
+	}
+	return spans
 }
 
 func renderCopyNodes(nodes []copyNode, lookup func(string) value, b *strings.Builder, onBind func(EmittedBinding)) {
@@ -395,10 +422,10 @@ func renderCopyNodes(nodes []copyNode, lookup func(string) value, b *strings.Bui
 			b.WriteString(n.value)
 		case copyBind:
 			start := b.Len()
-			b.WriteString(copyInterpolate(lookup(n.name)))
+			elems := writeCopyInterpolated(b, lookup(n.name), onBind != nil)
 			end := b.Len()
 			if onBind != nil && end > start {
-				onBind(EmittedBinding{Name: n.name, Start: start, End: end})
+				onBind(EmittedBinding{Name: n.name, Start: start, End: end, Elements: elems})
 			}
 		case copyIf:
 			take := !copyIsZero(lookup(n.name))

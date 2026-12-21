@@ -98,20 +98,18 @@ func resolveRuleEmittedValues(
 					Value: typed,
 				})
 			case []hostsyntax.Shell:
-				pos := binding.Start
+				if len(binding.Elements) != len(typed) {
+					continue
+				}
 				for i, item := range typed {
-					if i > 0 {
-						pos += 2 // ", " join separator in oarcore.copyInterpolate
-					}
-					itemLen := len(item.String())
-					if itemLen > 0 && pos+itemLen <= binding.End {
+					el := binding.Elements[i]
+					if el.End > el.Start {
 						vals = append(vals, pongoplain.EmittedValue{
-							Start: pos,
-							End:   pos + itemLen,
+							Start: el.Start,
+							End:   el.End,
 							Value: item,
 						})
 					}
-					pos += itemLen
 				}
 			}
 		}

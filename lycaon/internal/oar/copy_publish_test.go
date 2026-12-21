@@ -34,7 +34,7 @@ func TestDecisionFromRuleAndRenderTrackEmittedCopyValues(t *testing.T) {
 		},
 		Published: map[string]any{
 			"paintedwolf.command": toolCall.String(),
-			"extra_shells":        shellCmd.String() + ", " + otherShell.String(),
+			"extra_shells":        []string{shellCmd.String(), otherShell.String()},
 		},
 	}
 	data := map[string]any{
