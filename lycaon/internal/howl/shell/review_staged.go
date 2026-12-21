@@ -7,9 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
-	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
