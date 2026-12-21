@@ -593,6 +593,8 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	testutil.FailErr(t, "a1 outbox", err)
 	applyA1.PlanID = a1ID
 	testutil.FailErr(t, "apply A1", h3.reviews.Enqueue(t.Context(), applyA1))
+	closeReader(t, r3)
+	testutil.FailErr(t, "close stage", st3.Close())
 	// Identical replay of A1 after restart succeeds without re-applying.
 	h3.reopen(t, true)
 	testutil.FailErr(t, "replay A1", h3.reviews.Enqueue(t.Context(), applyA1))
@@ -608,8 +610,6 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	if err := h3.reviews.Enqueue(t.Context(), applyA2); err == nil || shell.Kind(err) != shell.Admission {
 		t.Fatalf("independent apply against settled plan err = %v, want admission refusal", err)
 	}
-	closeReader(t, r3)
-	testutil.FailErr(t, "close stage", st3.Close())
 }
 
 func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
