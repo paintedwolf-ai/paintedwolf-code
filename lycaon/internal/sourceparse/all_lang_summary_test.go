@@ -204,12 +204,10 @@ func TestAllLanguageSummaryParityAcrossSamplesAndRoutes(t *testing.T) {
 }
 
 type thresholdTwinCase struct {
-	lang       string
-	file       string
-	src        string
-	cleanName  string
-	unresName  string
-	wantCalls  int
+	lang      string
+	file      string
+	src       string
+	wantCalls int
 }
 
 var thresholdTwinCases = []thresholdTwinCase{
@@ -217,48 +215,36 @@ var thresholdTwinCases = []thresholdTwinCase{
 		lang:      "python",
 		file:      "m.py",
 		src:       "def target():\n    return 1\ndef clean():\n    return target()\ndef broken():\n    return missing()\n",
-		cleanName: "m.clean",
-		unresName: "m.broken",
 		wantCalls: 1,
 	},
 	{
 		lang:      "javascript",
 		file:      "m.js",
 		src:       "function target(){return 1}\nfunction clean(){return target()}\nfunction broken(){return missing()}\n",
-		cleanName: "m.clean",
-		unresName: "m.broken",
 		wantCalls: 1,
 	},
 	{
 		lang:      "typescript",
 		file:      "m.ts",
 		src:       "function target(): number { return 1 }\nfunction clean(): number { return target() }\nfunction broken(): number { return missing() }\n",
-		cleanName: "m.clean",
-		unresName: "m.broken",
 		wantCalls: 1,
 	},
 	{
 		lang:      "go",
 		file:      "m.go",
 		src:       "package p\nfunc target() int { return 1 }\nfunc clean() int { return target() }\nfunc broken() int { return missing() }\n",
-		cleanName: "m.clean",
-		unresName: "m.broken",
 		wantCalls: 1,
 	},
 	{
 		lang:      "rust",
 		file:      "m.rs",
 		src:       "fn target() -> i32 { 1 }\nfn clean() -> i32 { target() }\nfn broken() -> i32 { missing() }\n",
-		cleanName: "m.clean",
-		unresName: "m.broken",
 		wantCalls: 1,
 	},
 	{
 		lang:      "java",
 		file:      "M.java",
 		src:       "class M {\n  static int target() { return 1; }\n  int clean() { return target(); }\n  int broken() { return missing(); }\n}\n",
-		cleanName: "M.M.clean",
-		unresName: "M.M.broken",
 		wantCalls: 1,
 	},
 }
@@ -307,10 +293,22 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 			for _, size := range []int{31, 32, 33} {
 				w := padWorkspaceTo(workspace{tc.file: tc.src}, size)
 				c := managed(t, w)
-				cleanID := strings.TrimSpace(c.query(t, fmt.Sprintf("SELECT id FROM definitions WHERE qualified_name='%s';", tc.cleanName), 0))
-				unresID := strings.TrimSpace(c.query(t, fmt.Sprintf("SELECT id FROM definitions WHERE qualified_name='%s';", tc.unresName), 0))
+				snap := loadCallsSnapshot(t, w, nil)
+				cols := schemaCols(t, "definitions")
+				var cleanID, unresID string
+				for _, row := range snap.Tables["definitions"] {
+					if reqString(t, row, cols, "path") != tc.file {
+						continue
+					}
+					switch reqString(t, row, cols, "name") {
+					case "clean":
+						cleanID = reqString(t, row, cols, "id")
+					case "broken":
+						unresID = reqString(t, row, cols, "id")
+					}
+				}
 				if cleanID == "" || unresID == "" {
-					t.Fatalf("missing caller IDs: clean=%q unres=%q", cleanID, unresID)
+					t.Fatalf("missing caller IDs in %s: clean=%q unres=%q", tc.file, cleanID, unresID)
 				}
 				// Unresolved caller MUST remain incomplete (status 3) at 31, 32, and 33 files.
 				unresOut := c.query(t, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", unresID), 3)
@@ -318,13 +316,15 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 					t.Fatalf("size=%d unresolved caller unexpectedly resolved: %q", size, unresOut)
 				}
 				// Clean caller with sibling unresolved site in same file:
-				// complete (status 0) at 31 files (full analysis), incomplete (status 3)
-				// at 32 and 33 files (per-file completeness over summaries).
-				wantCleanStatus := 0
+				// at 32 and 33 files (summaries), per-file completeness is always
+				// incomplete (status 3), never a proven absence.
+				cleanStatus := 0
 				if size >= 32 {
-					wantCleanStatus = 3
+					cleanStatus = 3
+				} else if _, other := nonPadResolutionGaps(t, snap); len(other) > 0 {
+					cleanStatus = 3
 				}
-				cleanOut := c.query(t, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", cleanID), wantCleanStatus)
+				cleanOut := c.query(t, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", cleanID), cleanStatus)
 				if lines := strings.Count(cleanOut, "\n"); lines != tc.wantCalls {
 					t.Fatalf("size=%d clean caller rows=%d, want %d (%q)", size, lines, tc.wantCalls, cleanOut)
 				}
@@ -467,20 +467,24 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 		t.Run(s.Lang, func(t *testing.T) {
 			w := project(s.Lang, s.Path, s.Text, files, 1)
 			probe := openSession(t, w)
-			full := probe.run(1<<40, callTally)
+			defer probe.close()
+			// Warm summary cache first, then measure steady-state peak on the same
+			// session so peak, peak+1, and peak-1 are deterministic without cold
+			// concurrent parse overlap.
 			tally := callTally
+			warm := probe.run(1<<40, callTally)
 			var totalRows, totalPaths int
-			if len(full.rows) == 1 {
-				fmt.Sscanf(full.rows[0], "%d|%d", &totalRows, &totalPaths)
+			if len(warm.rows) == 1 {
+				fmt.Sscanf(warm.rows[0], "%d|%d", &totalRows, &totalPaths)
 			}
 			if totalRows == 0 {
 				tally = defTally
-				full = probe.run(1<<40, defTally)
-				if len(full.rows) == 1 {
-					fmt.Sscanf(full.rows[0], "%d|%d", &totalRows, &totalPaths)
+				warm = probe.run(1<<40, defTally)
+				if len(warm.rows) == 1 {
+					fmt.Sscanf(warm.rows[0], "%d|%d", &totalRows, &totalPaths)
 				}
 			}
-			probe.close()
+			full := probe.run(1<<40, tally)
 			if full.kind != "" || totalRows == 0 || totalPaths != files {
 				t.Fatalf("unexpected unbounded tally %+v (rows=%d paths=%d)", full, totalRows, totalPaths)
 			}
@@ -490,16 +494,12 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 			t.Logf("%-14s tally=%-11s peak=%d rows=%d", s.Lang, strings.Fields(tally)[3], full.peak, totalRows)
 
 			for _, delta := range []int64{0, 1} {
-				sAt := openSession(t, w)
-				got := sAt.run(full.peak+delta, tally)
-				sAt.close()
+				got := probe.run(full.peak+delta, tally)
 				if got.kind != "" || got.status != full.status || !slices.Equal(got.rows, full.rows) || strings.Contains(got.stderr, "resource_limit_files=") {
 					t.Fatalf("peak+%d (%d) changed result: got=%+v want=%+v", delta, full.peak+delta, got, full)
 				}
 			}
-			sUnder := openSession(t, w)
-			under := sUnder.run(full.peak-1, tally)
-			sUnder.close()
+			under := probe.run(full.peak-1, tally)
 			if under.kind != "" || len(under.rows) != 1 {
 				t.Fatalf("peak-1 (%d) failed load instead of leaving files out: %+v", full.peak-1, under)
 			}

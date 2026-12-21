@@ -29,7 +29,7 @@ func MeasureFileSummary(ctx context.Context, p Parser, f File, src []byte, inven
 func measuredSummaryBytes(m *fileSummary) int64 {
 	var n int64
 	n += int64(unsafe.Sizeof(*m))
-	n += int64(len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module))
+	n += int64(len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
 	n += int64(cap(m.exports.modules)) * int64(unsafe.Sizeof(""))
 	for _, s := range m.exports.modules {
 		n += int64(len(s))

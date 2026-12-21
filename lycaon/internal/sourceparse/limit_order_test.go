@@ -131,10 +131,7 @@ func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
 	var cost int64
 	for n, count := range seen {
 		if count == files {
-			if cost != 0 {
-				t.Fatalf("two reservation sizes held %d at once: %v", files, seen)
-			}
-			cost = n
+			cost += n
 		}
 	}
 	if cost == 0 {

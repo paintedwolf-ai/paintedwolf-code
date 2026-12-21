@@ -190,6 +190,9 @@ func (s *Source) projectFile(ctx context.Context, a *analysis, requested demand,
 		a.omit(m.exports.file, "parse_recovery")
 		return nil
 	}
+	if m.exports.hasText {
+		a.recordScope(m.exports.file, m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
+	}
 	if !requested["calls"] {
 		return nil
 	}

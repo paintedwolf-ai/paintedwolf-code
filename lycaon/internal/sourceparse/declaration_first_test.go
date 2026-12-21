@@ -52,9 +52,11 @@ func TestDeclarationReadersDoNotSatisfySQL(t *testing.T) {
 			}
 			factQueries(t, c, c.broker, "/db/sample.db", factQueryText[:1])
 		}
-		hits := c.cache.Stats().DeclarationHits
+		statsBefore := c.cache.Stats()
+		hits := statsBefore.DeclarationHits + statsBefore.ModuleHits
 		o.out = factQueries(t, c, c.broker, "/db/sample.db", factQueryText)
-		o.parses, o.decls = c.p.ParseCount(), c.cache.Stats().DeclarationHits-hits
+		statsAfter := c.cache.Stats()
+		o.parses, o.decls = c.p.ParseCount(), (statsAfter.DeclarationHits+statsAfter.ModuleHits)-hits
 		return o
 	}
 	cold := observe(false)

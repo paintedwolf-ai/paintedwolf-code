@@ -58,6 +58,9 @@ type fileExports struct {
 	module      string
 	modules     []string
 	recovered   bool
+	hasText     bool
+	directProof bool
+	root        Node
 	py          pythonModule
 	modified    []string
 	packages    []packageExport
@@ -83,7 +86,7 @@ type fileSummary struct {
 }
 
 func (m *fileSummary) bytes() int64 {
-	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module))
+	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
 	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288)
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
@@ -144,13 +147,22 @@ func summarize(ctx context.Context, u *unit, pk pythonPackages) (*fileSummary, e
 	for i, name := range names {
 		clonedNames[i] = strings.Clone(name)
 	}
+	var rootNode Node
+	if len(d.unit.nodes) > 0 {
+		rootNode = d.unit.nodes[0]
+		rootNode.Kind = strings.Clone(rootNode.Kind)
+		rootNode.Field = strings.Clone(rootNode.Field)
+	}
 	m := &fileSummary{
 		context: summaryContext(d.unit.file, pk),
 		exports: fileExports{
-			file:      d.unit.file,
-			module:    strings.Clone(d.module),
-			modules:   clonedNames,
-			recovered: d.unit.malformed,
+			file:        d.unit.file,
+			module:      strings.Clone(d.module),
+			modules:     clonedNames,
+			recovered:   d.unit.malformed,
+			hasText:     len(d.unit.text) > 0,
+			directProof: d.directProof,
+			root:        rootNode,
 		},
 		sites: fileSites{nodes: len(d.unit.nodes)},
 	}
