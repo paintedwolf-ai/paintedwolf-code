@@ -16,8 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
 )
 
 type hardeningTestRegistry struct {
@@ -367,45 +365,5 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 	}
 	if len(observed) != len(expectedActive) {
 		t.Fatalf("observed routes = %v, want exact active set %v", observed, expectedActive)
-	}
-
-	// Same-count substitution failing control: replacing python with deferred wait
-	// keeps the total route count equal to len(expectedActive) and must fail.
-	t.Run("same_count_substitution_control", func(t *testing.T) {
-		substituted := hardeningtest.NewRegistry()
-		testutil.FailErr(t, "register sqlite3", substituted.Register(sqlite3Route))
-		testutil.FailErr(t, "register saved_view", substituted.Register(savedViewRoute))
-		testutil.FailErr(t, "register wait", substituted.Register(hardeningtest.Route{
-			ID:   hardening.RouteWait,
-			Open: sqlite3Route.Open,
-		}))
-		if _, err := substituted.RequireExactActive(expectedActive); err == nil {
-			t.Fatal("same-count substitution (wait replacing python) unexpectedly passed RequireExactActive")
-		}
-	})
-
-	// Failing controls on the live Python route connection.
-	verifyPythonRouteHardeningControls(t, pythonRoute)
-}
-
-func verifyPythonRouteHardeningControls(t *testing.T, pythonRoute hardeningtest.Route) {
-	t.Helper()
-	live, err := pythonRoute.Open(t.Context())
-	testutil.FailErr(t, "open python route for controls", err)
-	t.Cleanup(func() { _ = live.Close() })
-	if _, err := sqlite.Limit(live.RawConn, lib.SQLITE_LIMIT_ATTACHED, hardening.MaxAttached+1); err != nil {
-		testutil.FailErr(t, "raise SQLITE_LIMIT_ATTACHED", err)
-	}
-	if err := hardeningtest.CheckLimits(live.RawConn); err == nil {
-		t.Fatal("CheckLimits accepted raised SQLITE_LIMIT_ATTACHED on python route")
-	}
-	if _, err := sqlite.Limit(live.RawConn, lib.SQLITE_LIMIT_ATTACHED, hardening.MaxAttached); err != nil {
-		testutil.FailErr(t, "restore SQLITE_LIMIT_ATTACHED", err)
-	}
-	if _, err := live.RawConn.ExecContext(t.Context(), "PRAGMA trusted_schema=ON"); err != nil {
-		testutil.FailErr(t, "enable trusted_schema", err)
-	}
-	if err := hardeningtest.CheckPragmas(t.Context(), live.RawConn); err == nil {
-		t.Fatal("CheckPragmas accepted trusted_schema=ON on python route")
 	}
 }

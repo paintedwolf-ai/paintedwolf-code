@@ -8,9 +8,18 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
+// OperationLedger persists per-operation publication results so retries after
+// a crash between document mutation and settlement receipt save recover the
+// exact committed revision without duplicating writes.
+type OperationLedger interface {
+	LoadOperation(opID string) (PublishResult, bool, error)
+	SaveOperation(opID string, res PublishResult) error
+}
+
 // StagedFileMutation is a durable, serializable representation of one
 // surviving file-overlay mutation for outbox persistence and restart replay.
 type StagedFileMutation struct {
+	OperationID        string                         `json:"operation_id,omitempty"`
 	Operation          string                         `json:"operation"`
 	Target             pythonruntime.CanonicalTarget  `json:"target"`
 	BaseRevision       DocumentRevision               `json:"base_revision"`
@@ -230,6 +239,7 @@ func publishMutation(ctx context.Context, store DocumentStore, m StagedFileMutat
 	switch m.Operation {
 	case "create", "write":
 		return store.PublishWrite(ctx, PublishWriteRequest{
+			OperationID:  m.OperationID,
 			Target:       m.Target,
 			BaseRevision: m.BaseRevision,
 			Bytes:        m.Data,
@@ -238,6 +248,7 @@ func publishMutation(ctx context.Context, store DocumentStore, m StagedFileMutat
 		})
 	case "delete":
 		return store.PublishDelete(ctx, PublishDeleteRequest{
+			OperationID:  m.OperationID,
 			Target:       m.Target,
 			BaseRevision: m.BaseRevision,
 			IsDir:        m.IsDir,
@@ -247,6 +258,7 @@ func publishMutation(ctx context.Context, store DocumentStore, m StagedFileMutat
 			return PublishResult{}, errors.New("missing move source in outbox mutation")
 		}
 		return store.PublishMove(ctx, PublishMoveRequest{
+			OperationID:        m.OperationID,
 			Source:             *m.Source,
 			SourceBaseRevision: *m.SourceBaseRevision,
 			Target:             m.Target,
@@ -257,6 +269,7 @@ func publishMutation(ctx context.Context, store DocumentStore, m StagedFileMutat
 		})
 	case "mkdir":
 		return store.PublishMkdir(ctx, PublishMkdirRequest{
+			OperationID:  m.OperationID,
 			Target:       m.Target,
 			BaseRevision: m.BaseRevision,
 			Mode:         m.Mode,

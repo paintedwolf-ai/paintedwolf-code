@@ -953,6 +953,110 @@ func TestDirectoryOpenSweepsOnlyUnheldStages(t *testing.T) {
 	testutil.FailErr(t, "discard", held.Close())
 }
 
+// A connection that commits while alone and stays open must still preserve
+// the original schema baseline and exact commit order when a later connection
+// opens and closes before it. Any capture failure after commit invalidates
+// the staged result.
+func TestStagedLateOpenPreservesBaselineAndCommitOrder(t *testing.T) {
+	t.Run("schema_change_then_late_open_closes_first", func(t *testing.T) {
+		const create = "CREATE TABLE late_tbl(id INTEGER PRIMARY KEY, val TEXT)"
+		fx := newStageFixture(t)
+		fx.command(stageSeed)
+		base, err := os.ReadFile(fx.committed)
+		testutil.FailErr(t, "read base", err)
+		st := fx.stage(t.Context())
+		a := fx.connect(t.Context(), st)
+		mustRun(t, a, create)
+		mustRun(t, a, "INSERT INTO late_tbl VALUES(1,'from_a')")
+		// B opens after A's committed schema change and closes before A.
+		b := fx.connect(t.Context(), st)
+		if rows := mustRun(t, b, "SELECT val FROM late_tbl WHERE id=1"); len(rows) != 1 || len(rows[0]) != 1 || rows[0][0] != "from_a" {
+			t.Fatalf("late open read = %v, want [[from_a]]", rows)
+		}
+		closeReader(t, b)
+		closeReader(t, a)
+		staged := dump(t, st.path, true)
+		changes, err := st.Changes()
+		testutil.FailErr(t, "changes", err)
+		testutil.FailErr(t, "discard", st.Close())
+		if !changes.SchemaChanged || len(changes.Changeset) == 0 {
+			t.Fatalf("schema change lost across late open: %+v", changes)
+		}
+		path := filepath.Join(t.TempDir(), "published.sqlite")
+		testutil.FailErr(t, "write base", os.WriteFile(path, base, 0o600))
+		db, err := sql.Open("sqlite", path)
+		testutil.FailErr(t, "open", err)
+		defer db.Close()
+		c, err := db.Conn(t.Context())
+		testutil.FailErr(t, "conn", err)
+		defer c.Close()
+		_, err = c.ExecContext(t.Context(), create)
+		testutil.FailErr(t, "apply ddl", err)
+		testutil.FailErr(t, "apply changeset", c.Raw(func(raw any) error {
+			return raw.(interface{ ApplyChangeset([]byte) error }).ApplyChangeset(changes.Changeset)
+		}))
+		if got := dump(t, path, true); got != staged {
+			t.Fatalf("published mismatch\npublished:\n%s\nstaged:\n%s", got, staged)
+		}
+	})
+
+	t.Run("insert_then_late_open_updates_and_closes_first", func(t *testing.T) {
+		fx := newStageFixture(t)
+		fx.command(stageSeed)
+		base, err := os.ReadFile(fx.committed)
+		testutil.FailErr(t, "read base", err)
+		st := fx.stage(t.Context())
+		a := fx.connect(t.Context(), st)
+		mustRun(t, a, "INSERT INTO notes(k,v) VALUES(9,'from_a')")
+		// B opens after A's insert, updates row 9, and closes before A.
+		b := fx.connect(t.Context(), st)
+		mustRun(t, b, "UPDATE notes SET v='from_b' WHERE k=9")
+		closeReader(t, b)
+		closeReader(t, a)
+		staged := dump(t, st.path, true)
+		changes, err := st.Changes()
+		testutil.FailErr(t, "changes", err)
+		testutil.FailErr(t, "discard", st.Close())
+		if changes.SchemaChanged || len(changes.Changeset) == 0 {
+			t.Fatalf("unexpected changes flags: %+v", changes)
+		}
+		path := filepath.Join(t.TempDir(), "published.sqlite")
+		testutil.FailErr(t, "write base", os.WriteFile(path, base, 0o600))
+		db, err := sql.Open("sqlite", path)
+		testutil.FailErr(t, "open", err)
+		defer db.Close()
+		c, err := db.Conn(t.Context())
+		testutil.FailErr(t, "conn", err)
+		defer c.Close()
+		testutil.FailErr(t, "apply changeset", c.Raw(func(raw any) error {
+			return raw.(interface{ ApplyChangeset([]byte) error }).ApplyChangeset(changes.Changeset)
+		}))
+		if got := dump(t, path, true); got != staged {
+			t.Fatalf("commit order mismatch\npublished:\n%s\nstaged:\n%s", got, staged)
+		}
+	})
+
+	t.Run("post_commit_capture_failure_invalidates_stage", func(t *testing.T) {
+		fx := newStageFixture(t)
+		fx.command(stageSeed)
+		st := fx.stage(t.Context())
+		a := fx.connect(t.Context(), st)
+		mustRun(t, a, "INSERT INTO notes(k,v) VALUES(10,'first')")
+		// Remove the staged file path before the next commit's capture records it.
+		testutil.FailErr(t, "unlink staged image", os.Remove(st.path))
+		c, err := a.Execute("INSERT INTO notes(k,v) VALUES(11,'second')", shell.Parameters{})
+		if err == nil {
+			_ = c.Close()
+			t.Fatal("commit capture after unlinked staged image unexpectedly succeeded")
+		}
+		_ = a.Close()
+		if _, err := st.Changes(); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("Changes() after post-commit capture failure = %v, want ErrUnavailable", err)
+		}
+		testutil.FailErr(t, "discard", st.Close())
+	})
+}
+
 func closeReader(t *testing.T, r *shell.Reader) {
 	t.Helper()
 	if err := r.Close(); err != nil {
