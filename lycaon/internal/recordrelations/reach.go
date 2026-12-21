@@ -161,6 +161,37 @@ func (r Reach) AllowedRootOwner(owner string) bool {
 	return slices.Contains(r.RootRelations, owner)
 }
 
+// RecordsCommandForm declares one command form admitted under command_scope: records.
+// Shared between records-scope dispatch/preparation and command form tables.
+type RecordsCommandForm struct {
+	Name                 string
+	ManagedDatabaseOnly  bool
+	RequireQuietFlag     bool
+	SkillReadOnlyTargets bool
+}
+
+var recordsCommandForms = []RecordsCommandForm{
+	{Name: "sqlite3", ManagedDatabaseOnly: true},
+	{Name: "cat", SkillReadOnlyTargets: true},
+	{Name: "head", SkillReadOnlyTargets: true},
+	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
+}
+
+// RecordsCommandForms returns the authoritative command forms admitted under command_scope: records.
+func RecordsCommandForms() []RecordsCommandForm {
+	return slices.Clone(recordsCommandForms)
+}
+
+// LookupRecordsCommandForm returns the typed records-scope form policy for name.
+func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
+	for _, f := range recordsCommandForms {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return RecordsCommandForm{}, false
+}
+
 // CanReadObject decides whether the actor may read object name on either a
 // root database (isRootDB=true) or the reserved records database (isRootDB=false).
 // The decision depends only on the catalog and this Reach — never on whether

@@ -583,10 +583,17 @@ func TestDatabaseBrokerTopologyBindingAndWorkerIsolation(t *testing.T) {
 
 func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
-	skillsDir := t.TempDir()
-	demoDir := filepath.Join(skillsDir, "demo")
-	testutil.FailErr(t, "mkdir demo skill", os.MkdirAll(demoDir, 0o700))
-	testutil.FailErr(t, "write skill", os.WriteFile(filepath.Join(demoDir, "SKILL.md"), []byte("line-one\nline-two\n"), 0o600))
+	// Genuine host-bound installed skill directory (not named "skills", bound in Files.ReadRoots).
+	installedSkillDir := filepath.Join(t.TempDir(), "host-installed-guide")
+	testutil.FailErr(t, "mkdir installed skill", os.MkdirAll(installedSkillDir, 0o700))
+	installedSkillFile := filepath.Join(installedSkillDir, "SKILL.md")
+	testutil.FailErr(t, "write installed skill", os.WriteFile(installedSkillFile, []byte("line-one\nline-two\n"), 0o600))
+
+	// Ordinary attached project root bearing the "skills" label/variable, NOT host-bound in Files.ReadRoots.
+	fakeSkillsDir := t.TempDir()
+	fakeDemoDir := filepath.Join(fakeSkillsDir, "demo")
+	testutil.FailErr(t, "mkdir fake skills root", os.MkdirAll(fakeDemoDir, 0o700))
+	testutil.FailErr(t, "write fake skill", os.WriteFile(filepath.Join(fakeDemoDir, "SKILL.md"), []byte("fake-skill-secret\n"), 0o600))
 	testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(f.Dir, "outside.txt"), []byte("secret-outside\n"), 0o600))
 
 	recordsProfile := sandbox.ToolProfile{
@@ -604,19 +611,21 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) {
 		origConfigure(tc)
 		tc.Host.Databases = frame
-		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "skills-root", Label: "skills", Variable: "skills", Path: skillsDir})
+		tc.Files.ReadRoots = []string{installedSkillDir}
+		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "fake-skills-root", Label: "skills", Variable: "skills", Path: fakeSkillsDir})
 	}
 
-	// Allowed forms under command_scope: records through the real dispatcher.
+	// Allowed forms under command_scope: records through the real dispatcher:
+	// genuine host-bound skill works regardless of display label/path spelling.
 	for _, tc := range []struct {
 		script string
 		want   string
 	}{
-		{`cat "$skills/demo/SKILL.md"`, "line-one\nline-two\n"},
-		{`cat < "$skills/demo/SKILL.md"`, "line-one\nline-two\n"},
-		{`head -n 1 "$skills/demo/SKILL.md"`, "line-one\n"},
-		{`sed -n '1p' "$skills/demo/SKILL.md"`, "line-one\n"},
-		{`sed -n -e '1p' "$skills/demo/SKILL.md"`, "line-one\n"},
+		{`cat "` + installedSkillFile + `"`, "line-one\nline-two\n"},
+		{`cat < "` + installedSkillFile + `"`, "line-one\nline-two\n"},
+		{`head -n 1 "` + installedSkillFile + `"`, "line-one\n"},
+		{`sed -n '1p' "` + installedSkillFile + `"`, "line-one\n"},
+		{`sed -n -e '1p' "` + installedSkillFile + `"`, "line-one\n"},
 		{`sqlite3 "$db/records.db" 'SELECT 1'`, "1\n"},
 	} {
 		got := callComposedProgram(t, f, tc.script)
@@ -628,23 +637,26 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		t.Fatalf("allowed root_relations scan_runs query withheld: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
 
-	// Refused forms: non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
-	// redirects, forbidden commands, root writes, and root source tables outside root_relations.
+	// Refused forms: ordinary attached root bearing the "skills" label (including input redirect),
+	// non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
+	// redirects, forbidden commands, and root source tables outside root_relations.
 	for _, script := range []string{
+		`cat "$skills/demo/SKILL.md"`,
+		`cat < "$skills/demo/SKILL.md"`,
 		`sed -n -e 1p outside.txt`,
-		`cat -n outside.txt "$skills/demo/SKILL.md"`,
-		`sed -n 'r outside.txt' "$skills/demo/SKILL.md"`,
-		`sed -n 'w out.txt' "$skills/demo/SKILL.md"`,
-		`sed -i 's/line/LINE/' "$skills/demo/SKILL.md"`,
-		`sed '1p' "$skills/demo/SKILL.md"`,
+		`cat -n outside.txt "` + installedSkillFile + `"`,
+		`sed -n 'r outside.txt' "` + installedSkillFile + `"`,
+		`sed -n 'w out.txt' "` + installedSkillFile + `"`,
+		`sed -i 's/line/LINE/' "` + installedSkillFile + `"`,
+		`sed '1p' "` + installedSkillFile + `"`,
 		`cat < outside.txt`,
-		`cat "$skills/demo/SKILL.md" > out.txt`,
+		`cat "` + installedSkillFile + `" > out.txt`,
 		`ls .`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
 	} {
 		got := callComposedProgram(t, f, script)
-		if got.Status == 0 || got.CompletedEffects != 0 || strings.Contains(got.Stdout, "secret-outside") {
+		if got.Status == 0 || got.CompletedEffects != 0 || strings.Contains(got.Stdout, "secret-outside") || strings.Contains(got.Stdout, "fake-skill-secret") {
 			t.Fatalf("forbidden records-scope %q succeeded or leaked: status=%d effects=%d stdout=%q refusal=%+v", script, got.Status, got.CompletedEffects, got.Stdout, got.Refusal)
 		}
 		if got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {

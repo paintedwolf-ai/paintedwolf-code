@@ -12,6 +12,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -282,12 +284,8 @@ func recordsScopeReach(ctx context.Context, d *ProgramDispatcher) (recordrelatio
 }
 
 func recordsScopeCommand(name string) bool {
-	switch name {
-	case "sqlite3", "cat", "head", "sed":
-		return true
-	default:
-		return false
-	}
+	_, ok := recordrelations.LookupRecordsCommandForm(name)
+	return ok
 }
 
 func recordsScopeReject(cmd, reader string) *toolrejection.ToolReject {
@@ -306,13 +304,20 @@ func isAdmittedSkillPath(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	if paths == nil || strings.TrimSpace(raw) == "" {
 		return false
 	}
-	bound, err := paths.Bind(ctx, raw, false)
-	if err != nil {
+	skillRoots := paths.ToolContext().Files.ReadRoots
+	if len(skillRoots) == 0 {
 		return false
 	}
-	resolved := bound.Resolved
-	if strings.EqualFold(resolved.Root.Label, "skills") || strings.HasPrefix(strings.ToLower(resolved.DisplayPath), "@skills/") {
-		return true
+	bound, err := paths.Bind(ctx, raw, false)
+	if err != nil || bound.Null || strings.TrimSpace(bound.Resolved.Abs) == "" {
+		return false
+	}
+	canonicalTarget := fspath.CanonicalPath(bound.Resolved.Abs)
+	for _, root := range skillRoots {
+		canonicalRoot := fspath.CanonicalPath(root)
+		if canonicalRoot != "" && confine.PathAtOrUnder(canonicalTarget, canonicalRoot) {
+			return true
+		}
 	}
 	return false
 }
@@ -327,32 +332,34 @@ func checkRecordsScopePrepared(
 	reach recordrelations.Reach,
 ) error {
 	reader := reach.ReaderRole()
-	switch spec.Name {
-	case "sqlite3":
+	form, ok := recordrelations.LookupRecordsCommandForm(spec.Name)
+	if !ok {
+		return recordsScopeReject(spec.Name, reader)
+	}
+	if form.ManagedDatabaseOnly {
 		if d.DeviceOperand(spec, request.Argv) || mode != "query" {
 			return recordsScopeReject(spec.Name, reader)
 		}
 		return nil
-	case "cat", "head", "sed":
-		if spec.Name == "sed" {
-			bound, err := d.binder.Bind(spec, request.Argv)
-			if err != nil {
-				return recordsScopeReject(spec.Name, reader)
-			}
-			if len(bound.Options("-n")) == 0 || len(bound.Options("-i")) > 0 || len(bound.Options("-I")) > 0 ||
-				mode == "-i" || mode == "w-files" || mode == "w-command" {
-				return recordsScopeReject(spec.Name, reader)
-			}
+	}
+	if form.RequireQuietFlag {
+		bound, err := d.binder.Bind(spec, request.Argv)
+		if err != nil {
+			return recordsScopeReject(spec.Name, reader)
 		}
+		if len(bound.Options("-n")) == 0 || len(bound.Options("-i")) > 0 || len(bound.Options("-I")) > 0 ||
+			mode == "-i" || mode == "w-files" || mode == "w-command" {
+			return recordsScopeReject(spec.Name, reader)
+		}
+	}
+	if form.SkillReadOnlyTargets {
 		for _, target := range prepared.Review.PathTargets {
 			if target.Write || !isAdmittedSkillPath(ctx, d.paths, target.Path) {
 				return recordsScopeReject(spec.Name, reader)
 			}
 		}
-		return nil
-	default:
-		return recordsScopeReject(spec.Name, reader)
 	}
+	return nil
 }
 
 type recordsScopedInput struct {
