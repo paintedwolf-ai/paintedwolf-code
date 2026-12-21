@@ -1075,6 +1075,8 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 
 	for _, pol := range policies {
 		t.Run(pol.name, func(t *testing.T) {
+			t.Parallel()
+
 			// 1. Real 25 ms evalCtx expires AFTER PublishReach succeeds while parentCtx is live:
 			// the already-published pointer MUST be preserved (not dropped).
 			synctest.Test(t, func(t *testing.T) {
