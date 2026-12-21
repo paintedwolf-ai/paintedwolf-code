@@ -86,10 +86,10 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	})
 	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
 
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	authCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(programs))
+	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string) bool { return true })))
 	narrowedCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(
-		programs.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
+		basePrograms.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
 	))
 
 	eval := guidance.VerdictGroundingEval{

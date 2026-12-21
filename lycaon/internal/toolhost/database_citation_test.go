@@ -16,13 +16,17 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -204,7 +208,7 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 						sink, pipe := tools.RecordSinkFromContext(ctx)
 						out := &databaseOutput{
 							sink:        streams.Output,
-							onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin, sink, pipe) },
+							onRecordPin: func(pin toolcontract.SourcePin) { recordEmittedPin(tc.Effects.Out, pin, sink, pipe, "$db/records.db") },
 						}
 						res, err := shell.Run(ctx, shell.Invocation{
 							Args:        args,
@@ -488,11 +492,25 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 	}
 	f := wireRecordsSQLiteFixture(t, readers)
 
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(programs)
-	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
-		programs.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
+	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	recBoundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{
+		{ID: "records_allowed", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
+		{ID: "records_withheld", Tools: map[string]bool{"command": true}, DenyTools: []string{"record:messages"}, CommandEffects: readOnly},
+	})
+	recExec := toolexecution.NewExecutor(
+		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(recBoundary), nil),
+		tools.NewDefaultRegistry(),
+		"records_allowed",
 	)
+	allowedTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_allowed"})
+	testutil.FailErr(t, "ProgramTable records_allowed", err)
+	withheldTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_withheld"})
+	testutil.FailErr(t, "ProgramTable records_withheld", err)
+
+	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(allowedTable)
+	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(withheldTable)
+	unboundTable := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	unboundReach := toolreach.Offered([]string{"command"}).WithProgramTable(unboundTable)
 	unauthorizedReach := toolreach.Offered([]string{"read_file"})
 
 	cases := []struct {
@@ -523,12 +541,20 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 				t.Fatalf("authorized resolution=%+v ok=%v want reason=%s with DirectQuery", auth, ok, tc.wantReason)
 			}
 
-			// Narrowed reader (sqlite3 still offered, messages denied) omits direct query.
+			// Narrowed reader (sqlite3 still offered, messages withheld by real boundary) omits direct query.
 			narrowed, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel string) bool {
 				return narrowedReach.RecordRelation(rel, true)
 			})
 			if !ok || narrowed.Reason != tc.wantReason || narrowed.DirectQuery != "" {
 				t.Fatalf("narrowed resolution=%+v ok=%v want empty DirectQuery", narrowed, ok)
+			}
+
+			// Unavailable record authority (sqlite3 still offered, no bound relation authorizer) fails closed.
+			unbound, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel string) bool {
+				return unboundReach.RecordRelation(rel, true)
+			})
+			if !ok || unbound.Reason != tc.wantReason || unbound.DirectQuery != "" {
+				t.Fatalf("unbound resolution=%+v ok=%v want empty DirectQuery", unbound, ok)
 			}
 
 			// Unauthorized recipient omits the direct query.
@@ -626,6 +652,30 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string) bool { return true })
 		if !ok || m1.Reason != "cut" {
 			t.Fatalf("non-matching grep m1 = %+v ok=%v, want cut", m1, ok)
+		}
+	})
+
+	t.Run("constant-emitting consumer omits unproven reason", func(t *testing.T) {
+		evidence.ClearUncreditedRecords(f.Session)
+		script := `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages WHERE message_id = 'm1'" | printf "constant\n"`
+		_, del := runRecordsCommand(t, f, script)
+		if len(del) != 0 {
+			t.Fatalf("constant-emitting command unexpectedly delivered %+v", del)
+		}
+		if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string) bool { return true }); ok {
+			t.Fatalf("constant-emitting consumer must omit unproven reason, got %+v", res)
+		}
+	})
+
+	t.Run("mixed pass-through and transform stage omits unproven reason for transformed row", func(t *testing.T) {
+		evidence.ClearUncreditedRecords(f.Session)
+		script := `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages" | sed 's/second/SECOND/'`
+		_, del := runRecordsCommand(t, f, script)
+		if len(del) != 1 || del[0].SourceDelivery == nil || del[0].SourceDelivery.Source.SourceID != "record:messages/m1" {
+			t.Fatalf("sed pass-through row deliveries = %+v, want only record:messages/m1", del)
+		}
+		if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/M2"}, func(string) bool { return true }); ok {
+			t.Fatalf("mixed pass-through/transform stage must not misclassify M2 as cut, got %+v", res)
 		}
 	})
 }

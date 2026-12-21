@@ -68,3 +68,21 @@ func (p *ProfilePolicyEngine) CommandOperationAllowed(ctx context.Context, profi
 	}
 	return boundary.CommandOperationAllowed(ctx, profileID, identity, command)
 }
+
+// RecordRelationAllowed checks runtime and profile boundary authority for
+// reading a declared record relation through sqlite3.
+func (p *ProfilePolicyEngine) RecordRelationAllowed(ctx context.Context, profileID, relation string) (bool, error) {
+	if p == nil {
+		return false, fmt.Errorf("command profile policy required")
+	}
+	if denied, _ := p.runtimeDenied("record:" + relation); denied {
+		return false, nil
+	}
+	boundary, ok := p.boundary.(interface {
+		RecordRelationAllowed(context.Context, string, string) (bool, error)
+	})
+	if !ok {
+		return false, fmt.Errorf("record relation profile boundary required")
+	}
+	return boundary.RecordRelationAllowed(ctx, profileID, relation)
+}

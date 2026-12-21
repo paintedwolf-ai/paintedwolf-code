@@ -24,3 +24,12 @@ func (p *ApprovalPolicyEngine) CommandOperationAllowed(ctx context.Context, prof
 	}
 	return p.profile.CommandOperationAllowed(ctx, profileID, identity, command)
 }
+
+// RecordRelationAllowed delegates record relation read authority to the same
+// profile boundary used for command operation admission.
+func (p *ApprovalPolicyEngine) RecordRelationAllowed(ctx context.Context, profileID, relation string) (bool, error) {
+	if p == nil || p.profile == nil {
+		return false, fmt.Errorf("command profile policy required")
+	}
+	return p.profile.RecordRelationAllowed(ctx, profileID, relation)
+}

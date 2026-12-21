@@ -214,15 +214,22 @@ func TestProgramInvocationReflectsReadOnlyPythonAdmission(t *testing.T) {
 }
 
 func TestRequestRecordRelationChecksAuthorityPrerequisitesAndRoot(t *testing.T) {
-	programs := NewProgramTable(
+	basePrograms := NewProgramTable(
 		map[string]bool{"sqlite3": true},
 		map[string]map[string]bool{"sqlite3": {"query": true}},
 	)
+	// Missing record-relation authority fails closed even when sqlite3 query is offered.
+	unbound := Offered([]string{"command"}).WithProgramTable(basePrograms)
+	if unbound.RecordRelation("messages", true) {
+		t.Fatal("unbound record-relation authority must fail closed even with sqlite3 offered")
+	}
+
+	programs := basePrograms.WithRecordRelations(func(string) bool { return true })
 	full := Offered([]string{"command"}).WithProgramTable(programs)
 
 	// Session relation allowed with or without a visible root.
 	if !full.RecordRelation("messages", false) || !full.RecordRelation("messages", true) {
-		t.Fatal("messages should be allowed when sqlite3 query is offered")
+		t.Fatal("messages should be allowed when sqlite3 query and relation authority are bound")
 	}
 	// Root-kind relation requires a visible project root.
 	if full.RecordRelation("scan_findings", false) {
@@ -239,7 +246,7 @@ func TestRequestRecordRelationChecksAuthorityPrerequisitesAndRoot(t *testing.T) 
 	// Narrowed reader with sqlite3 still offered denies restricted relations
 	// and relations whose prerequisites are denied.
 	noMessages := Offered([]string{"command"}).WithProgramTable(
-		programs.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
+		basePrograms.WithRecordRelations(func(rel string) bool { return rel != "messages" }),
 	)
 	if noMessages.RecordRelation("messages", true) {
 		t.Fatal("narrowed reader must deny messages even with sqlite3 offered")
@@ -249,7 +256,7 @@ func TestRequestRecordRelationChecksAuthorityPrerequisitesAndRoot(t *testing.T) 
 	}
 
 	noPrereq := Offered([]string{"command"}).WithProgramTable(
-		programs.WithRecordRelations(func(rel string) bool { return rel != "observations" }),
+		basePrograms.WithRecordRelations(func(rel string) bool { return rel != "observations" }),
 	)
 	if noPrereq.RecordRelation("observation_lines", true) {
 		t.Fatal("observation_lines must be denied when its prerequisite observations is denied")

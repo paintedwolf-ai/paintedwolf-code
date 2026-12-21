@@ -3,7 +3,9 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -59,4 +61,45 @@ func (b *Boundary) CommandOperationAllowed(ctx context.Context, profileID, ident
 		}
 	}
 	return true, nil
+}
+
+// RecordRelationAllowed reports whether profileID may read the declared record
+// relation and all of its required prerequisite relations through sqlite3.
+// Unknown profiles, unknown relations, and missing authority fail closed.
+func (b *Boundary) RecordRelationAllowed(ctx context.Context, profileID, relation string) (bool, error) {
+	if b == nil || profileID == "" {
+		return false, fmt.Errorf("explicit command profile required")
+	}
+	profile, ok := b.lookupProfile(ctx, profileID)
+	if !ok {
+		return false, fmt.Errorf("unknown tool profile %q", profileID)
+	}
+	allowed, err := b.CommandOperationAllowed(ctx, profileID, "sqlite3", "sqlite3")
+	if err != nil || !allowed {
+		return false, err
+	}
+	return profileRecordRelationAllowed(profile, strings.TrimSpace(relation), map[string]bool{}), nil
+}
+
+func profileRecordRelationAllowed(profile ToolProfile, relation string, visited map[string]bool) bool {
+	if relation == "" {
+		return false
+	}
+	if visited[relation] {
+		return true
+	}
+	visited[relation] = true
+	rel, ok := recordrelations.Lookup(relation)
+	if !ok {
+		return false
+	}
+	if profile.ToolDenied("record:"+string(rel.Name)) || profile.ToolDenied("record_kind:"+string(rel.Kind)) {
+		return false
+	}
+	for _, req := range rel.Requires {
+		if !profileRecordRelationAllowed(profile, string(req.From.Relation), visited) {
+			return false
+		}
+	}
+	return true
 }
