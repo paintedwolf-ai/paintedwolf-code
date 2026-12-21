@@ -364,6 +364,230 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 	}
 }
 
+// Unqualified coverage reads with an attached records entry resolve via
+// structured bindings (never assuming main), fail closed on unresolved
+// authority, and block revoked origin data and counts even after the
+// originating peer is detached.
+func TestRecordCompletenessUnqualifiedAttachedCoverageAndRevocation(t *testing.T) {
+	ctx := t.Context()
+	shallow := []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "HEAD", Count: 1}}
+
+	h := graphHost(t)
+	h.roots["/db/records.db"] = "rootR"
+	broker := &perRootBroker{
+		testHost: h,
+		byRoot: map[string]*recordrelations.Readers{
+			"rootA": testCompletenessReaders(nil, testCompletenessCommitRows),
+			"rootB": testCompletenessReaders(shallow, testCompletenessCommitRows),
+			"rootR": {},
+		},
+	}
+
+	var stdout bytes.Buffer
+	s, err := openWorkspace(ctx, Invocation{
+		Broker: broker, Budget: h, OperationID: "sd05-unqualified-coverage",
+		AdmitWrite: func(context.Context, Write) error { return nil },
+		Stdout:     &stdout, Stderr: io.Discard,
+	}, mainPath, false)
+	testutil.FailErr(t, "open session", err)
+	s.opts.format = format{mode: "list", sep: "|"}
+	t.Cleanup(func() { _ = s.close(ctx) })
+
+	testutil.FailErr(t, "attach peer and rec", s.script(ctx, strings.NewReader("ATTACH '/db/peer.db' AS peer; ATTACH '/db/records.db' AS rec;")))
+	_, err = s.store.c.ExecContext(ctx, "DROP TABLE main.coverage; DROP TABLE rec.coverage; CREATE VIRTUAL TABLE rec.coverage USING "+schema.RecordModule)
+	testutil.FailErr(t, "bind unqualified rec.coverage", err)
+	delete(s.store.policy.Objects, "coverage")
+
+	// Record a peer gap, then detach peer so SessionCoverage is the sole carrier of rootB.
+	testutil.FailErr(t, "peer read + detach", s.script(ctx, strings.NewReader("SELECT sha FROM peer.git_commits; DETACH peer;")))
+
+	// Unqualified coverage reads succeed while rootB is authorized.
+	stdout.Reset()
+	testutil.FailErr(t, "unqualified coverage read", s.script(ctx, strings.NewReader("SELECT relation, reason, subject, count FROM coverage;")))
+	if strings.TrimSpace(stdout.String()) != "git_commits|shallow_history|HEAD|1" {
+		t.Fatalf("unqualified coverage output = %q", stdout.String())
+	}
+	stdout.Reset()
+	testutil.FailErr(t, "unqualified coverage count", s.script(ctx, strings.NewReader("SELECT count(*) FROM coverage;")))
+	if strings.TrimSpace(stdout.String()) != "1" {
+		t.Fatalf("unqualified coverage count = %q, want 1", stdout.String())
+	}
+
+	// Revoking rootB blocks both unqualified data and count reads before delivery.
+	h.blocked["rootB"] = true
+	for _, q := range []string{
+		"SELECT relation, reason, subject, count FROM coverage;",
+		"SELECT count(*) FROM coverage;",
+	} {
+		stdout.Reset()
+		if qErr := s.script(ctx, strings.NewReader(q)); qErr == nil {
+			t.Fatalf("revoked rootB leaked through unqualified %q: stdout=%q", q, stdout.String())
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("revoked rootB wrote stdout on unqualified %q: %q", q, stdout.String())
+		}
+	}
+
+	// Fail closed when rec's lease authority is missing.
+	delete(h.blocked, "rootB")
+	delete(s.store.leases, "rec")
+	stdout.Reset()
+	if qErr := s.script(ctx, strings.NewReader("SELECT count(*) FROM coverage;")); qErr == nil {
+		t.Fatalf("missing rec lease did not fail closed: stdout=%q", stdout.String())
+	}
+}
+
+type ruleMatrixCase struct {
+	rule    recordrelations.Completeness
+	rel     recordrelations.Name
+	table   string
+	col     string
+	reason  recordrelations.IncompleteReason
+	readers func(inc []recordrelations.Incomplete) *recordrelations.Readers
+}
+
+func bindRecordsTablesOnMain(t *testing.T, ctx context.Context, s *session) {
+	t.Helper()
+	recs, err := schema.Records()
+	testutil.FailErr(t, "schema.Records", err)
+	for _, o := range recs {
+		if o.Kind != schema.Record || o.Name == "coverage" {
+			continue
+		}
+		_, err = s.store.c.ExecContext(ctx, "CREATE VIRTUAL TABLE main."+o.Name+" USING "+schema.RecordModule)
+		testutil.FailErr(t, "create main."+o.Name, err)
+		s.store.policy.Objects[o.Name] = o
+	}
+}
+
+func runRuleMatrixMode(t *testing.T, ctx context.Context, tc ruleMatrixCase, complete bool) {
+	t.Helper()
+	mode := "incomplete"
+	var inc []recordrelations.Incomplete
+	if complete {
+		mode = "complete"
+	} else {
+		inc = []recordrelations.Incomplete{{Reason: tc.reason, Subject: "sub", Count: 1}}
+	}
+	queries := []struct {
+		name string
+		sql  string
+	}{
+		{"count", fmt.Sprintf("SELECT count(*) FROM %s;", tc.table)},
+		{"grouped-aggregate", fmt.Sprintf("SELECT %s, count(*) FROM %s GROUP BY %s;", tc.col, tc.table, tc.col)},
+		{"not-exists", fmt.Sprintf("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM %s WHERE %s = 'missing');", tc.table, tc.col)},
+		{"left-join", fmt.Sprintf("WITH probe(k) AS (VALUES('x')) SELECT p.k, r.%s FROM probe p LEFT JOIN %s r ON r.%s = p.k;", tc.col, tc.table, tc.col)},
+		{"saved-view", fmt.Sprintf("CREATE VIEW v_%s_%s AS SELECT %s FROM %s; SELECT * FROM v_%s_%s;", tc.rule, mode, tc.col, tc.table, tc.rule, mode)},
+	}
+	for _, q := range queries {
+		h := graphHost(t)
+		h.records = tc.readers(inc)
+		s, err := openWorkspace(ctx, Invocation{
+			Broker: h, Budget: h, OperationID: "sd05-matrix-" + q.name,
+			AdmitWrite: func(context.Context, Write) error { return nil },
+			Stdout:     io.Discard, Stderr: io.Discard,
+		}, mainPath, false)
+		testutil.FailErr(t, "open "+q.name, err)
+		s.opts.format = format{mode: "list", sep: "|"}
+		bindRecordsTablesOnMain(t, ctx, s)
+		testutil.FailErr(t, q.name, s.script(ctx, strings.NewReader(q.sql)))
+		res := s.result
+		if res.IncompleteEvidence {
+			res.Status = 3
+		}
+		_ = s.close(ctx)
+		if complete {
+			if res.Status != 0 || res.IncompleteEvidence || res.OutputTruncated || len(res.Coverage) != 0 {
+				t.Fatalf("%s/%s complete: status=%d partial=%v cut=%v cov=%+v", tc.rule, q.name, res.Status, res.IncompleteEvidence, res.OutputTruncated, res.Coverage)
+			}
+		} else {
+			if res.OutputTruncated {
+				t.Fatalf("%s/%s stored incompleteness must not set OutputTruncated", tc.rule, q.name)
+			}
+			assertStructuredGap(t, string(tc.rule)+"/"+q.name, res, "rootA", tc.rel, tc.reason)
+		}
+	}
+
+	h := graphHost(t)
+	h.records = tc.readers(inc)
+	r, err := OpenReader(ctx, Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
+	testutil.FailErr(t, "OpenReader", err)
+	t.Cleanup(func() { _ = r.Close() })
+	bindRecordsTablesOnMain(t, ctx, r.s)
+	cur, err := r.Execute(fmt.Sprintf("SELECT %s FROM %s", tc.col, tc.table), Parameters{})
+	testutil.FailErr(t, "Execute cursor", err)
+	row, err := cur.Next()
+	testutil.FailErr(t, "Next cursor", err)
+	if len(row) != 1 {
+		t.Fatalf("%s/cursor row=%v", tc.rule, row)
+	}
+	if complete {
+		if cur.Status() != 0 || cur.Incomplete() || len(cur.Coverage()) != 0 {
+			t.Fatalf("%s/cursor complete: status=%d inc=%v cov=%+v", tc.rule, cur.Status(), cur.Incomplete(), cur.Coverage())
+		}
+	} else if cur.Status() != 3 || !cur.Incomplete() || len(cur.Coverage()) != 1 || cur.Coverage()[0].Entry.Reason != tc.reason {
+		t.Fatalf("%s/cursor incomplete: status=%d inc=%v cov=%+v", tc.rule, cur.Status(), cur.Incomplete(), cur.Coverage())
+	}
+	testutil.FailErr(t, "Close cursor", cur.Close())
+}
+
+// Complete A05 rule × composition matrix: exercises both complete and
+// incomplete inputs for every registered completeness rule through count,
+// grouped aggregation, NOT EXISTS, LEFT JOIN, saved view, and cursor, while
+// distinguishing stored incompleteness from genuine delivery cuts.
+func TestRecordCompletenessAllRulesMatrix(t *testing.T) {
+	ctx := t.Context()
+	cases := []ruleMatrixCase{
+		{
+			rule: recordrelations.GitHistory, rel: recordrelations.GitCommits, table: "git_commits", col: "sha", reason: recordrelations.ReasonShallowHistory,
+			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
+				return &recordrelations.Readers{GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
+					return testCompletenessCommitRows, inc, nil
+				}}
+			},
+		},
+		{
+			rule: recordrelations.DeliveryOnly, rel: recordrelations.Diagnostics, table: "diagnostics", col: "reason", reason: recordrelations.ReasonBudget,
+			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
+				return &recordrelations.Readers{Diagnostics: func(context.Context, recordrelations.Request) ([]recordrelations.DiagnosticsRow, []recordrelations.Incomplete, error) {
+					return []recordrelations.DiagnosticsRow{{Reason: "ok", Stage: "s", Relation: "git_commits"}}, inc, nil
+				}}
+			},
+		},
+		{
+			rule: recordrelations.RetainedBody, rel: recordrelations.Messages, table: "messages", col: "message_id", reason: recordrelations.ReasonUnrecordedHistory,
+			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
+				return &recordrelations.Readers{Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+					return []recordrelations.MessagesRow{{MessageId: "m1", Role: "user", CreatedAt: "2026-01-01T00:00:00Z", Body: "hi"}}, inc, nil
+				}}
+			},
+		},
+		{
+			rule: recordrelations.LedgerWindow, rel: recordrelations.SourceChanges, table: "source_changes", col: "path", reason: recordrelations.ReasonSettling,
+			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
+				return &recordrelations.Readers{SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
+					return []recordrelations.SourceChangesRow{{Ordinal: 1, Path: "a.go", Actor: "agent", EffectKind: "edit"}}, inc, nil
+				}}
+			},
+		},
+		{
+			rule: recordrelations.InventoryRevision, rel: recordrelations.ScanAccounting, table: "scan_accounting", col: "group_id", reason: recordrelations.ReasonInventoryDrift,
+			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
+				return &recordrelations.Readers{ScanAccounting: func(context.Context, recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
+					return []recordrelations.ScanAccountingRow{{GroupId: "g1", Status: "ok"}}, inc, nil
+				}}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(string(tc.rule), func(t *testing.T) {
+			t.Run("complete", func(t *testing.T) { runRuleMatrixMode(t, ctx, tc, true) })
+			t.Run("incomplete", func(t *testing.T) { runRuleMatrixMode(t, ctx, tc, false) })
+		})
+	}
+}
+
 // Cursor lifecycle isolation: zero delivery without prefetch, prefetch capture
 // without counting delivered rows, first row, early close, drain, next
 // statement isolation, and hidden-versus-missing rows.
