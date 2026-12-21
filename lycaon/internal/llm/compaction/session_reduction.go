@@ -155,9 +155,9 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 			record.RemovedRows++
 		}
 	}
-	evicted := reconcileSourceDispositions(record.Sources, summary)
+	reconcileSourceDispositions(record.Sources, summary)
 	record.SummaryThroughOrd = summarizedThrough(record.Sources)
-	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd || hasUnclosedReferenceGap(record.Sources, evicted, nil) {
+	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd || hasPendingReferenceSource(record.Sources) {
 		record.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	record.NextSummaryPageID = summary.NextSummaryPageID

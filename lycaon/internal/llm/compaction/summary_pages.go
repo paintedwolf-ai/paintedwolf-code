@@ -143,7 +143,7 @@ func synthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMes
 	}
 	var pending []messageview.ContinuationSource
 	for _, source := range info.PriorContinuation.Sources {
-		if source.Disposition == messageview.ContinuationSourceReference && !offered[source.MessageID] {
+		if source.Disposition == messageview.ContinuationSourceReference && !source.SummaryEvicted && !offered[source.MessageID] {
 			pending = append(pending, source)
 		}
 	}
@@ -164,11 +164,7 @@ func synthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMes
 	return append(ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows)), removed...), nil
 }
 
-// summarizedThrough returns the highest ordinal covered by a retained summary
-// source. Under newest-first retention an evicted oldest page becomes
-// reference-only without rolling back progress; earlier unprocessed or failed
-// reference gaps remain re-offerable via synthesisPrefix and are checked
-// separately so they can still advance and persist.
+// summarizedThrough returns the highest ordinal covered by a retained summary source.
 func summarizedThrough(sources []messageview.ContinuationSource) int64 {
 	var through int64
 	for _, source := range sources {
@@ -179,32 +175,12 @@ func summarizedThrough(sources []messageview.ContinuationSource) int64 {
 	return through
 }
 
-// hasUnclosedReferenceGap reports whether any reference-only source represents
-// an unprocessed or failed gap rather than an oldest page evicted under
-// newest-first retention.
-func hasUnclosedReferenceGap(sources []messageview.ContinuationSource, evicted []bool, offered map[string]messageview.ContinuationSource) bool {
-	var minRetained int64
+// hasPendingReferenceSource reports whether any reference-only source was never
+// summarized and evicted.
+func hasPendingReferenceSource(sources []messageview.ContinuationSource) bool {
 	for _, source := range sources {
-		if source.Disposition != messageview.ContinuationSourceReference {
-			if minRetained == 0 || source.Ord < minRetained {
-				minRetained = source.Ord
-			}
-		}
-	}
-	for i, source := range sources {
-		if source.Disposition != messageview.ContinuationSourceReference {
-			continue
-		}
-		if i < len(evicted) && evicted[i] {
-			continue
-		}
-		if minRetained == 0 || source.Ord >= minRetained {
+		if source.Disposition == messageview.ContinuationSourceReference && !source.SummaryEvicted {
 			return true
-		}
-		if offered != nil {
-			if _, wasOffered := offered[source.MessageID]; wasOffered {
-				return true
-			}
 		}
 	}
 	return false
