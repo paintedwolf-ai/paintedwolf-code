@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -585,7 +586,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) {
 		origConfigure(tc)
 		tc.Host.Databases = frame
-		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "skills-root", Label: "skills", Path: skillsDir})
+		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "skills-root", Label: "skills", Variable: "skills", Path: skillsDir})
 	}
 
 	// Allowed forms under command_scope: records through the real dispatcher.
@@ -593,10 +594,11 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		script string
 		want   string
 	}{
-		{`cat @skills/demo/SKILL.md`, "line-one\nline-two\n"},
-		{`head -n 1 @skills/demo/SKILL.md`, "line-one\n"},
-		{`sed -n '1p' @skills/demo/SKILL.md`, "line-one\n"},
-		{`sed -n -e '1p' @skills/demo/SKILL.md`, "line-one\n"},
+		{`cat "$skills/demo/SKILL.md"`, "line-one\nline-two\n"},
+		{`cat < "$skills/demo/SKILL.md"`, "line-one\nline-two\n"},
+		{`head -n 1 "$skills/demo/SKILL.md"`, "line-one\n"},
+		{`sed -n '1p' "$skills/demo/SKILL.md"`, "line-one\n"},
+		{`sed -n -e '1p' "$skills/demo/SKILL.md"`, "line-one\n"},
 		{`sqlite3 "$db/records.db" 'SELECT 1'`, "1\n"},
 	} {
 		got := callComposedProgram(t, f, tc.script)
@@ -604,18 +606,21 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 			t.Fatalf("allowed records-scope %q: status=%d stdout=%q stderr=%q refusal=%+v", tc.script, got.Status, got.Stdout, got.Stderr, got.Refusal)
 		}
 	}
+	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scans'`); got.Status != 0 {
+		t.Fatalf("allowed root_relations scans query failed: status=%d stderr=%q refusal=%+v", got.Status, got.Stderr, got.Refusal)
+	}
 
 	// Refused forms: non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
 	// redirects, forbidden commands, root writes, and root source tables outside root_relations.
 	for _, script := range []string{
 		`sed -n -e 1p outside.txt`,
-		`cat -n outside.txt @skills/demo/SKILL.md`,
-		`sed -n 'r outside.txt' @skills/demo/SKILL.md`,
-		`sed -n 'w out.txt' @skills/demo/SKILL.md`,
-		`sed -i 's/line/LINE/' @skills/demo/SKILL.md`,
-		`sed '1p' @skills/demo/SKILL.md`,
+		`cat -n outside.txt "$skills/demo/SKILL.md"`,
+		`sed -n 'r outside.txt' "$skills/demo/SKILL.md"`,
+		`sed -n 'w out.txt' "$skills/demo/SKILL.md"`,
+		`sed -i 's/line/LINE/' "$skills/demo/SKILL.md"`,
+		`sed '1p' "$skills/demo/SKILL.md"`,
 		`cat < outside.txt`,
-		`cat @skills/demo/SKILL.md > out.txt`,
+		`cat "$skills/demo/SKILL.md" > out.txt`,
 		`ls .`,
 		`sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
@@ -627,5 +632,91 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		if got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
 			t.Fatalf("forbidden records-scope %q refusal = %+v, want COMMAND_RECORDS_NOT_AVAILABLE", script, got.Refusal)
 		}
+	}
+}
+
+func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	profile := sandbox.ToolProfile{
+		ID:             "fixture",
+		Tools:          map[string]bool{"command": true, "python": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+		Records:        recordrelations.AllKinds(),
+	}
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
+	defer f.Boundary.SetProfileSource(nil)
+
+	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
+	rulesYAML := "rules:\n  - category: records\n    pattern: sandbox\n    effect: deny\n  - category: records\n    pattern: review\n    effect: ask\n"
+	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
+	store, err := settings.NewApprovalStoreAt(rulesPath)
+	testutil.FailErr(t, "approval store", err)
+	defer store.Close()
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+
+	var admitAsk func(context.Context, recordrelations.Kind, recordrelations.Name) error
+	origConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		origConfigure(tc)
+		tc.Host.Databases = frame
+		tc.Host.RecordsApprovalGate = gate
+		tc.Host.RecordsAdmitAsk = admitAsk
+	}
+
+	// Command route: sandbox denied by RuleApprovalGate.
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM processes'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("sandbox deny in command: status=%d refusal=%+v", got.Status, got.Refusal)
+	}
+	// Command route: review ask fails closed when RecordsAdmitAsk is nil or denies.
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("review ask with nil admit in command: status=%d refusal=%+v", got.Status, got.Refusal)
+	}
+	admitAsk = func(context.Context, recordrelations.Kind, recordrelations.Name) error { return errors.New("denied") }
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("review ask denied in command: status=%d refusal=%+v", got.Status, got.Refusal)
+	}
+	// Command route: review ask succeeds once approved.
+	var askCount atomic.Int32
+	admitAsk = func(_ context.Context, kind recordrelations.Kind, _ recordrelations.Name) error {
+		if kind == recordrelations.ReviewKind {
+			askCount.Add(1)
+			return nil
+		}
+		return errors.New("unexpected")
+	}
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status != 0 || askCount.Load() != 1 {
+		t.Fatalf("review ask approved in command: status=%d asks=%d stderr=%q", got.Status, askCount.Load(), got.Stderr)
+	}
+	// Revoking session kind in profile immediately withholds observations.
+	profile.Records = []recordrelations.Kind{recordrelations.RootKind}
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM observations'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("revoked session kind in command: status=%d refusal=%+v", got.Status, got.Refusal)
+	}
+	profile.Records = recordrelations.AllKinds()
+
+	// Guest Python route: RuleApprovalGate sandbox deny is enforced identically.
+	image, err := portablepython.DiscoverImageDir()
+	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
+		return
+	}
+	testutil.FailErr(t, "discover portable python", err)
+	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "portable python service", err)
+	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: gate}
+	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
+	commands.SetPortablePython(py)
+	commands.setProgramExecutor(f.Runtime.Executor)
+
+	guestCode := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
+    con.execute("SELECT COUNT(*) FROM processes").fetchone()
+`
+	raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": guestCode}, runner.Run)
+	testutil.FailErr(t, "invoke python guest", err)
+	var pyOut portablepython.ToolResponse
+	testutil.FailErr(t, "decode python guest", json.Unmarshal([]byte(raw), &pyOut))
+	if pyOut.ExitCode == 0 {
+		t.Fatalf("sandbox deny in python guest unexpectedly succeeded: %s", raw)
 	}
 }
