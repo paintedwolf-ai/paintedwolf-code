@@ -178,13 +178,13 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
         repo = self.root / "digest-repo"
         (repo / "scripts").mkdir(parents=True)
         (repo / "lycaon").mkdir()
+        for path in SCRIPT_DIR.glob("verification_*.py"):
+            shutil.copy2(path, repo / "scripts" / path.name)
         for script_name in (
             "go-test-digest.sh", "artifact-paths.sh", "checkout-cache-dir.sh", "sha256.sh",
             "digest-run-lock.sh", "test-run-isolation.sh", "document-core-env.sh",
             "process-group-watchdog.py", "test-run-manifest.py", "test-digest.py",
-            "test-execution.py", "verification_resources.py", "verification_health.py",
-            "verification_history.py", "verification_plan.py", "verification_advisories.py",
-            "artifact_paths.py",
+            "test-execution.py", "artifact_paths.py",
         ):
             src = SCRIPT_DIR / script_name
             if src.exists():
