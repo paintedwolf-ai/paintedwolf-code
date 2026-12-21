@@ -12,15 +12,19 @@ import (
 // Every declared kind follows its declared traits at each consumer: root-bound
 // kinds need a bound root grant, and only standing kinds may be drafted or kept.
 func TestConditionKindTraitsGovernEveryConsumer(t *testing.T) {
-	allKinds := watchkind.WatchKinds()
+	allKinds := watchkind.Matching(func(watchkind.Kind) bool { return true })
 	everyKind := map[string]map[string]bool{"coordinator": {}}
-	for kind := range allKinds {
+	for _, kind := range allKinds {
 		everyKind["coordinator"][kind] = true
 	}
 	rootless := allowedConditionsForCall(everyKind, "coordinator", true)
 	rooted := allowedConditionsForCall(everyKind, "coordinator", false)
 
-	for kind, traits := range allKinds {
+	for _, kind := range allKinds {
+		traits, ok := watchkind.Lookup(kind)
+		if !ok {
+			t.Fatalf("watchkind.Lookup(%q) = false", kind)
+		}
 		t.Run(kind, func(t *testing.T) {
 			cond := awaitstore.Condition{Kind: kind, Root: "unbound"}
 

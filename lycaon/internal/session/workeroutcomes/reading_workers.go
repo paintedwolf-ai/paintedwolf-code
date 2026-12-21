@@ -190,18 +190,16 @@ func deriveRoundFacts(
 		out.DecisionPending = ok && dec.WorkerID == latest.JobID
 	}
 	if job != nil {
-		switch job.Status {
-		case api.WorkerStatusHeld:
+		if job.Status == api.WorkerStatusHeld {
 			out.Held = !out.DecisionPending
-		case api.WorkerStatusPending:
+		} else if job.Status == api.WorkerStatusPending {
 			waiting, err := jobPrerequisitePending(ctx, req, *job)
 			if err != nil {
 				return nil, err
 			}
 			out.Held, out.Queued = waiting, !waiting
-		case api.WorkerStatusWaiting:
+		} else if job.Status == api.WorkerStatusWaiting {
 			out.Parked = true
-		case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 		}
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
@@ -261,18 +259,16 @@ func buildJobWorkerReading(
 		if task.ChildSessionID != "" && req.Facts.ApprovalWait != nil {
 			round.ApprovalWait = req.Facts.ApprovalWait(ctx, task.ChildSessionID)
 		}
-		switch task.Status {
-		case api.WorkerStatusHeld:
+		if task.Status == api.WorkerStatusHeld {
 			round.Held = !round.DecisionPending
-		case api.WorkerStatusPending:
+		} else if task.Status == api.WorkerStatusPending {
 			waiting, err := jobPrerequisitePending(ctx, req, task)
 			if err != nil {
 				return WorkerReading{}, err
 			}
 			round.Held, round.Queued = waiting, !waiting
-		case api.WorkerStatusWaiting:
+		} else if task.Status == api.WorkerStatusWaiting {
 			round.Parked = true
-		case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 		}
 	}
 

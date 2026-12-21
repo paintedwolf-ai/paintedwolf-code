@@ -128,32 +128,8 @@ func hasTrailingStructuredRemedy(history []api.Message, st *promptLoopTurnState)
 		if (msg.Role == api.MessageRoleAssistant && !api.IsAgentNoteMessage(msg)) || api.IsUserIntentMessage(msg) {
 			break
 		}
-		if msg.Origin == api.MessageOriginHost {
-			switch msg.Kind {
-			case api.MessageKindHostKick,
-				api.MessageKindHostNudge,
-				api.MessageKindCoordinatorGuidance,
-				api.MessageKindCloseoutBlocked:
-				return true
-			case api.MessageKindWorkflowBoundary,
-				api.MessageKindProgressComplete,
-				api.MessageKindProgressUpdate,
-				api.MessageKindWorkflowFeedback,
-				api.MessageKindWorkflowExplain,
-				api.MessageKindDraft,
-				api.MessageKindIndexWarming,
-				api.MessageKindSuperseded,
-				api.MessageKindBlueprint,
-				api.MessageKindAgentNote,
-				api.MessageKindCompletionReport,
-				api.MessageKindIterationCapCloseout,
-				api.MessageKindStandingWatchPrompt,
-				api.MessageKindHostLoopWake,
-				api.MessageKindHostSecretRedactionNotice,
-				api.MessageKindUserContinuation,
-				api.MessageKindWorkerAssignment,
-				api.MessageKindWorkerDecisionAnswer:
-			}
+		if msg.Origin == api.MessageOriginHost && msg.Kind.IsStructuredHostRemedy() {
+			return true
 		}
 		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil &&
 			msg.ToolResult.Outcome == api.ToolResultOutcomeRejected {
