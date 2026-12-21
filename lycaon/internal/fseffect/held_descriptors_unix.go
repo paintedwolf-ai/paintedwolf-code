@@ -316,6 +316,70 @@ func (t targetAt) Lstat() (os.FileInfo, error) {
 	return f.Stat()
 }
 
+// ReleaseCachedParents drops the cache's reference to a cached parent directory
+// when its root equals or lies beneath root. Concurrent callers holding their
+// own reference keep their descriptor valid until they release it.
+func ReleaseCachedParents(root string) {
+	roots := normalizedCachedRoots(root)
+	if len(roots) == 0 {
+		return
+	}
+	sharedParentCache.mu.Lock()
+	var evicted *sharedParentDir
+	if d := sharedParentCache.dir; d != nil &&
+		(matchesAnyCachedRoot(d.rawRoot, roots) || matchesAnyCachedRoot(d.rootPath, roots)) {
+		evicted = d
+		sharedParentCache.dir = nil
+	}
+	sharedParentCache.mu.Unlock()
+	if evicted != nil {
+		evicted.release()
+	}
+}
+
+func normalizedCachedRoots(root string) []string {
+	trimmed := strings.TrimSpace(root)
+	if trimmed == "" {
+		return nil
+	}
+	clean := filepath.Clean(trimmed)
+	if clean == "." {
+		return nil
+	}
+	roots := []string{clean}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		resolved = filepath.Clean(resolved)
+		if resolved != "" && resolved != "." && resolved != clean {
+			roots = append(roots, resolved)
+		}
+	}
+	return roots
+}
+
+func matchesAnyCachedRoot(candidate string, roots []string) bool {
+	candClean := filepath.Clean(strings.TrimSpace(candidate))
+	if candClean == "" || candClean == "." {
+		return false
+	}
+	for _, root := range roots {
+		if pathWithinCachedRoot(candClean, root) {
+			return true
+		}
+	}
+	return false
+}
+
+func pathWithinCachedRoot(candidate, root string) bool {
+	if candidate == root {
+		return true
+	}
+	sep := string(os.PathSeparator)
+	if strings.HasSuffix(root, sep) {
+		return strings.HasPrefix(candidate, root)
+	}
+	return strings.HasPrefix(candidate, root+sep)
+}
+
 // deviceID widens Stat_t.Dev, which is int32 on Darwin and uint64 on Linux.
 func deviceID(st *unix.Stat_t) uint64 {
 	return uint64(st.Dev)
