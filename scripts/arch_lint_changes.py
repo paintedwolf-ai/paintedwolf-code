@@ -217,7 +217,7 @@ def unparam(root, base, linter, packages):
     if not packages:
         return []
     result = subprocess.run(
-        [str(linter), "run", "--no-config", "--default=none", "--enable=unparam", "--tests=false",
+        [str(linter), "run", "--concurrency", os.environ.get("GOMAXPROCS", "0"), "--no-config", "--default=none", "--enable=unparam", "--tests=false",
          f"--new-from-rev={base}", "--output.json.path=stdout", "--output.text.path=stderr", *packages],
         cwd=root / "lycaon", capture_output=True, text=True)
     if result.returncode not in (0, 1):
