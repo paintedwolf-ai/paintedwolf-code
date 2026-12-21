@@ -156,7 +156,7 @@ func TestRenderCopyWithBindingsRecordsOnlyTakenBranches(t *testing.T) {
 	if got != "b" {
 		t.Fatalf("render = %q, want %q", got, "b")
 	}
-	if len(bindings) != 1 || bindings[0] != "call_b" {
-		t.Fatalf("bindings = %#v, want [call_b]", bindings)
+	if len(bindings) != 1 || bindings[0] != (EmittedBinding{Name: "call_b", Start: 0, End: 1}) {
+		t.Fatalf("bindings = %#v, want [{Name:call_b Start:0 End:1}]", bindings)
 	}
 }
