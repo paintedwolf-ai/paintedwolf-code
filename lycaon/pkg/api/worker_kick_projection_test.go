@@ -606,3 +606,100 @@ func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testin
 		t.Fatalf("live tail = %+v, want single live instruction for kick-worker-1", tail)
 	}
 }
+
+func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *testing.T) {
+	makeCompletion := func(id, jobID string, status WorkerSummaryStatus, text string) Message {
+		return Message{
+			ID:         id,
+			Role:       MessageRoleUser,
+			Origin:     MessageOriginHost,
+			Authority:  ContentAuthorityNone,
+			TrustTier:  ContentTrustTierTrusted,
+			Visibility: MessageVisibilityInternal,
+			WorkerID:   jobID,
+			Content:    text,
+			WorkerSummary: &WorkerSummaryMeta{
+				WorkerID:       jobID,
+				ChildSessionID: "child-" + jobID,
+				AgentType:      "implementer",
+				Status:         status,
+				Envelope:       text,
+			},
+		}
+	}
+	makeKick := func(id, jobID, text string) Message {
+		return Message{
+			ID:           id,
+			Role:         MessageRoleUser,
+			Origin:       MessageOriginHost,
+			Authority:    ContentAuthoritySystem,
+			TrustTier:    ContentTrustTierTrusted,
+			Kind:         MessageKindHostKick,
+			HostSignalID: "worker.task.finished",
+			Visibility:   MessageVisibilityInternal,
+			WorkerID:     jobID,
+			Content:      "Account.\n\n" + text,
+			ContentParts: []MessageContentPart{
+				{Content: "Account.", Origin: MessageOriginHost, Authority: ContentAuthoritySystem, TrustTier: ContentTrustTierTrusted, Source: ContentSourceKickInstruction},
+				{Content: text, Origin: MessageOriginHost, Authority: ContentAuthorityNone, TrustTier: ContentTrustTierTrusted, Source: ContentSourceWorkerResultData},
+			},
+		}
+	}
+
+	t.Run("hold then resume then terminal preserves hold and deduplicates terminal", func(t *testing.T) {
+		holdRec := makeCompletion("comp-hold-1", "job-1", WorkerSummaryStatusHeld, "held rev 1")
+		decisionRec := makeCompletion("comp-dec-1", "job-1", WorkerSummaryStatusNeedsDecision, "decision attempt 1")
+		termRec := makeCompletion("comp-term-1", "job-1", WorkerSummaryStatusComplete, "complete")
+		termKick := makeKick("kick-term-1", "job-1", "Worker finished (complete).")
+
+		durable := []Message{
+			{ID: "u-1", Role: MessageRoleUser, Content: "Run worker"},
+			holdRec,
+			{ID: "a-resume", Role: MessageRoleAssistant, Content: "Resuming workflow"},
+			decisionRec,
+			termRec,
+			termKick,
+		}
+		hist := FilterProviderPromptHistory(durable)
+		gotIDs := make([]string, 0, len(hist))
+		for _, m := range hist {
+			gotIDs = append(gotIDs, m.ID)
+		}
+		// holdRec (earlier segment) AND decisionRec (nonterminal, even in same segment) MUST survive;
+		// only termRec (terminal in same segment as termKick) is deduplicated.
+		wantIDs := []string{"u-1", "comp-hold-1", "a-resume", "comp-dec-1", "kick-term-1"}
+		if len(gotIDs) != len(wantIDs) {
+			t.Fatalf("got IDs = %v, want %v", gotIDs, wantIDs)
+		}
+		for i := range wantIDs {
+			if gotIDs[i] != wantIDs[i] {
+				t.Fatalf("got IDs = %v, want %v", gotIDs, wantIDs)
+			}
+		}
+	})
+
+	t.Run("delayed notice after earlier send never removes previously sent completion row", func(t *testing.T) {
+		termRec := makeCompletion("comp-term-2", "job-2", WorkerSummaryStatusComplete, "complete")
+		delayedKick := makeKick("kick-delayed-2", "job-2", "Delayed worker notice.")
+
+		beforeNotice := []Message{
+			{ID: "u-1", Role: MessageRoleUser, Content: "Run worker"},
+			termRec,
+			{ID: "a-1", Role: MessageRoleAssistant, Content: "Acknowledged"},
+		}
+		histBefore := FilterProviderPromptHistory(beforeNotice)
+
+		afterNotice := append(append([]Message(nil), beforeNotice...), delayedKick)
+		histAfter := FilterProviderPromptHistory(afterNotice)
+
+		if len(histBefore) != 3 || histBefore[1].ID != "comp-term-2" {
+			t.Fatalf("histBefore = %+v, want comp-term-2 at index 1", histBefore)
+		}
+		if len(histAfter) != 4 || histAfter[1].ID != "comp-term-2" || histAfter[3].ID != "kick-delayed-2" {
+			t.Fatalf("delayed notice retroactively altered prior history: histAfter=%+v", histAfter)
+		}
+		if histAfter[1].Content != histBefore[1].Content || histAfter[2].ID != histBefore[2].ID {
+			t.Fatalf("prefix before delayed notice mutated: before=%+v after=%+v", histBefore, histAfter[:3])
+		}
+	})
+}
