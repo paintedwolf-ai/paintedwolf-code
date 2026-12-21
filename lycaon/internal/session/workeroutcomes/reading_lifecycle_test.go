@@ -182,7 +182,7 @@ func (f *lifecycleFixture) settleJob(t *testing.T, w workerrecords.Worker, ordin
 		raw, err := json.Marshal(api.WorkerResult{
 			Status:           string(status),
 			Summary:          "synthetic outcome",
-			CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus, Brief: "synthetic"},
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus), Brief: "synthetic"},
 		})
 		testutil.FailErr(t, "marshal result", err)
 		s := string(raw)
