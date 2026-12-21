@@ -702,4 +702,47 @@ func TestWorkerCompletionDedupPreservesDistinctOutcomesAndPriorSentHistory(t *te
 			t.Fatalf("live tail = %+v, want live instruction for kick-delayed-2", tail)
 		}
 	})
+
+	t.Run("terminal vs open vs unknown worker summary status controls notice deduplication", func(t *testing.T) {
+		cases := []struct {
+			name           string
+			status         WorkerSummaryStatus
+			wantTerminalID string
+			wantDedupKick  bool
+		}{
+			{name: "complete", status: WorkerSummaryStatusComplete, wantTerminalID: "job-s", wantDedupKick: true},
+			{name: "partial", status: WorkerSummaryStatusPartial, wantTerminalID: "job-s", wantDedupKick: true},
+			{name: "failed", status: WorkerSummaryStatusFailed, wantTerminalID: "job-s", wantDedupKick: true},
+			{name: "canceled", status: WorkerSummaryStatusCanceled, wantTerminalID: "job-s", wantDedupKick: true},
+			{name: "open_resumable", status: WorkerSummaryStatusOpen, wantTerminalID: "", wantDedupKick: false},
+			{name: "held_resumable", status: WorkerSummaryStatusHeld, wantTerminalID: "", wantDedupKick: false},
+			{name: "needs_decision_resumable", status: WorkerSummaryStatusNeedsDecision, wantTerminalID: "", wantDedupKick: false},
+			{name: "empty_unknown", status: "", wantTerminalID: "", wantDedupKick: false},
+			{name: "undeclared_unknown", status: WorkerSummaryStatus("undeclared_future_state"), wantTerminalID: "", wantDedupKick: false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := makeCompletion("comp-"+tc.name, "job-s", tc.status, "summary "+tc.name)
+				if got := TerminalCompletionRecordJobID(rec); got != tc.wantTerminalID {
+					t.Fatalf("TerminalCompletionRecordJobID(%q) = %q, want %q", tc.status, got, tc.wantTerminalID)
+				}
+				kick := makeKick("kick-"+tc.name, "job-s", "Notice data for "+tc.name)
+				durable := []Message{
+					{ID: "u-1", Role: MessageRoleUser, Content: "Run worker"},
+					rec,
+					kick,
+				}
+				hist := FilterProviderPromptHistory(durable)
+				hasKick := false
+				for _, m := range hist {
+					if m.ID == kick.ID {
+						hasKick = true
+					}
+				}
+				if hasKick == tc.wantDedupKick {
+					t.Fatalf("status=%q: kick present in projected history = %v, want dedup=%v (hist=%+v)", tc.status, hasKick, tc.wantDedupKick, hist)
+				}
+			})
+		}
+	})
 }
