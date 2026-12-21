@@ -224,33 +224,35 @@ func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *test
 		t.Fatal("deferred command/python must not satisfy immediate reader capability")
 	}
 
-	// Callable command with no admitted file reader (or only mutating sed -i mode) fails closed.
-	restricted := Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "echo" || name == "pwd" })
-	if restricted.CommandReadsFiles() || restricted.CanReadOutputFile() || restricted.CanReadScratchFile() {
-		t.Fatal("callable command with only non-reader programs must not read files")
-	}
-	sedMutateOnly := Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
-		map[string]bool{"sed": true},
-		map[string]map[string]bool{"sed": {"-i": true}},
-	))
-	if sedMutateOnly.CommandReadsFiles() || sedMutateOnly.CanReadOutputFile() || sedMutateOnly.CanReadScratchFile() {
-		t.Fatal("sed with only mutating -i mode must not satisfy read-only file reader")
-	}
-
-	// Catalog-derived readers (e.g. nl, rg, yq query, sed stream-script) satisfy both output and scratch.
+	// Callable command with only metadata-only, non-reader, or mutating modes fails closed.
 	for _, tc := range []struct {
 		name string
 		req  Request
 	}{
+		{"pure-non-reader", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "echo" || name == "pwd" })},
+		{"metadata-only", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "ls" || name == "stat" || name == "wc" })},
+		{"directory-walk", Offered([]string{ProgramTool}).WithPrograms(func(name string) bool { return name == "find" || name == "tree" })},
+		{"yq-mutate-only", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
+			map[string]bool{"yq": true},
+			map[string]map[string]bool{"yq": {"-i": true}},
+		))},
+	} {
+		if tc.req.CommandReadsFiles() || tc.req.CanReadOutputFile() || tc.req.CanReadScratchFile() {
+			t.Fatalf("%s: must not satisfy file-content reader capability", tc.name)
+		}
+	}
+
+	// Catalog-derived filesystem inspect/query readers (e.g. cat, nl, jq, yq query) and python satisfy both output and scratch.
+	for _, tc := range []struct {
+		name string
+		req  Request
+	}{
+		{"cat", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "cat" })},
 		{"nl", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "nl" })},
-		{"rg", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "rg" })},
+		{"jq", Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "jq" })},
 		{"yq-query", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
 			map[string]bool{"yq": true},
 			map[string]map[string]bool{"yq": {"query": true}},
-		))},
-		{"sed-stream", Offered([]string{ProgramTool}).WithProgramTable(NewProgramTable(
-			map[string]bool{"sed": true},
-			map[string]map[string]bool{"sed": {"stream-script": true}},
 		))},
 		{"python", Offered([]string{"python"})},
 	} {

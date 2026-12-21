@@ -89,6 +89,21 @@ func HistoricalCommandFormTool(name string) bool {
 	return historicalCommandFormTools[name] && RetiredToCommand(name) && !IsCommandOperation(name)
 }
 
+// HistoricalCommandFormTools returns the sorted list of retired
+// tool-and-command-form tools whose persisted sessions may carry bound
+// CommandProgram receipts. Verified against dispositions.json history in
+// test/contract/invariants/specsync.
+func HistoricalCommandFormTools() []string {
+	out := make([]string, 0, len(historicalCommandFormTools))
+	for name := range historicalCommandFormTools {
+		if HistoricalCommandFormTool(name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // ProgramResultProvenanceTool reports whether persisted or live tool results
 // for name may carry bound CommandProgram provenance.
 func ProgramResultProvenanceTool(name string) bool {

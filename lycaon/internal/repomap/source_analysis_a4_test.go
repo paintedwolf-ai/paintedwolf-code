@@ -1173,6 +1173,25 @@ function plainJs(x) {
 	}
 }
 
+func TestSignificantCompilerDirectivesAreNotDiscardedAsInertComments(t *testing.T) {
+	// A regular comment inside a Go function body produces zero diff, whereas
+	// adding a significant //go: directive inside the callable is NOT discarded.
+	baseGo := "package p\n\nfunc Compute(x int) int {\n\treturn x + 1\n}\n"
+	inertCommentGo := "package p\n\nfunc Compute(x int) int {\n\t// ordinary note\n\treturn x + 1\n}\n"
+	directiveGo := "package p\n\nfunc Compute(x int) int {\n\t//go:directive\n\treturn x + 1\n}\n"
+
+	base := repomap.TagsFromBytes(t.Context(), "p.go", []byte(baseGo))
+	inert := repomap.TagsFromBytes(t.Context(), "p.go", []byte(inertCommentGo))
+	directive := repomap.TagsFromBytes(t.Context(), "p.go", []byte(directiveGo))
+
+	if ch := repomap.DiffCallables("go", base.Callables, inert.Callables); len(ch) != 0 {
+		t.Fatalf("inert comment edit produced changes: %+v", ch)
+	}
+	if ch := repomap.DiffCallables("go", base.Callables, directive.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged {
+		t.Fatalf("significant //go: directive edit was discarded as inert comment; got changes=%+v, want body_changed", ch)
+	}
+}
+
 func registeredFileForms(lang string) []string {
 	norm := strings.ToLower(strings.TrimSpace(lang))
 	if norm == "" {

@@ -167,22 +167,14 @@ var loadCatalogFileReaderModes = sync.OnceValue(func() []fileReaderCommandMode {
 	if err != nil {
 		return nil
 	}
-	// Derive file-content reader commands from the catalog's own file-reading
-	// operation dispositions (read, grep, jq) plus stream-reading commands that
-	// declare a pure read-only mode requiring file reads.
-	readerOps := map[string]bool{"read": true, "grep": true, "jq": true}
-	readerCommands := map[string]bool{"sed": true}
-	for _, disp := range catalog.Tools {
-		if !readerOps[disp.Tool] {
-			continue
-		}
-		for _, form := range disp.CommandForms {
-			readerCommands[form] = true
-		}
-	}
+	// Derive file-content reader commands strictly from declared catalog
+	// operation capabilities (filesystem inspect and structured query families
+	// with pure read-only modes requiring "read"). Metadata-only ("metadata"),
+	// directory-walk, pure/process, mutation, and unavailable operations stay
+	// excluded without any hand-seeded command list.
 	var out []fileReaderCommandMode
 	for _, spec := range catalog.Commands {
-		if !readerCommands[spec.Name] {
+		if spec.Owner != "filesystem" || (spec.Family != "inspect" && spec.Family != "query") {
 			continue
 		}
 		for _, eff := range spec.Effects {

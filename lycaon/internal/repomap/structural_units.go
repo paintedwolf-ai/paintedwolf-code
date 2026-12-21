@@ -138,7 +138,7 @@ func extractStructuralUnits(
 			}
 		}
 
-		if shouldEmitStructuralUnit(isRoot, lang, node, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
+		if shouldEmitStructuralUnit(isRoot, lang, node, src, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
 			unit := StructuralUnit{
 				Kind:      kind,
 				FirstLine: firstLine,
@@ -187,37 +187,54 @@ func extractStructuralUnits(
 	return normalizeStructuralUnits(units), embedded
 }
 
-// grammarCommentKinds enumerates exact CST node kinds that grammars emit for
-// comments when not already marked IsExtra by the grammar's extras table.
+// grammarCommentKinds is the single authoritative set of inert CST comment node
+// kinds across supported tree-sitter grammars. Shebangs and compiler/build
+// directives are intentionally excluded so significant directives are preserved.
 var grammarCommentKinds = map[string]bool{
 	"comment":               true,
 	"line_comment":          true,
 	"block_comment":         true,
 	"doc_comment":           true,
+	"documentation_comment": true,
 	"html_comment":          true,
+	"xml_comment":           true,
 	"multiline_comment":     true,
 	"single_line_comment":   true,
 	"delimited_comment":     true,
 	"block_comment_content": true,
 	"comment_content":       true,
-	"directive_comment":     true,
-	"shebang_line":          true,
-	"hash_bang_line":        true,
 }
 
-// isCommentNode classifies comment/extra syntax consistently for structural units
-// and callable header/body hashing using grammar facts rather than substring matching.
-func isCommentNode(lang *gotreesitter.Language, node *gotreesitter.Node) bool {
-	if node == nil {
+// isSignificantDirective reports whether a comment-shaped token carries an
+// interpreter shebang or compiler/build directive that must remain semantically
+// visible rather than being discarded as an inert comment.
+func isSignificantDirective(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return strings.HasPrefix(trimmed, "#!") ||
+		strings.HasPrefix(trimmed, "//go:") ||
+		strings.HasPrefix(trimmed, "// +build") ||
+		strings.HasPrefix(trimmed, "//+build") ||
+		strings.HasPrefix(trimmed, "#pragma")
+}
+
+// isCommentNode classifies inert comment syntax consistently for structural
+// units and callable header/body hashing using the grammar's exact comment node
+// kinds while protecting significant directives (shebangs, compiler/build pragmas).
+func isCommentNode(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) bool {
+	if node == nil || !grammarCommentKinds[node.Type(lang)] {
 		return false
 	}
-	if node.IsExtra() {
-		return true
+	if len(src) > 0 {
+		sb := int(node.StartByte())
+		eb := int(node.EndByte())
+		if sb >= 0 && eb <= len(src) && eb > sb && isSignificantDirective(string(src[sb:eb])) {
+			return false
+		}
 	}
-	return grammarCommentKinds[node.Type(lang)]
+	return true
 }
 
-func shouldEmitStructuralUnit(isRoot bool, lang *gotreesitter.Language, node *gotreesitter.Node, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
+func shouldEmitStructuralUnit(isRoot bool, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
 	if isRoot && genericFileRoots[kind] {
 		return false
 	}
@@ -231,7 +248,7 @@ func shouldEmitStructuralUnit(isRoot bool, lang *gotreesitter.Language, node *go
 	if namedChildren == 0 || lastLine <= firstLine {
 		return false
 	}
-	if isCommentNode(lang, node) {
+	if isCommentNode(lang, node, src) {
 		return false
 	}
 	return true

@@ -553,7 +553,7 @@ func hashTokensExcludingRange(
 		if n == nil {
 			return
 		}
-		if isCommentNode(lang, n) {
+		if isCommentNode(lang, n, src) {
 			return
 		}
 		kind := n.Type(lang)
@@ -576,7 +576,7 @@ func hashTokensExcludingRange(
 		if n == nil {
 			return
 		}
-		if isCommentNode(lang, n) {
+		if isCommentNode(lang, n, src) {
 			return
 		}
 		sb := int(n.StartByte())
@@ -610,7 +610,7 @@ func hashTokensInRange(lang *gotreesitter.Language, src []byte, declNode *gotree
 		if n == nil {
 			return
 		}
-		if isCommentNode(lang, n) {
+		if isCommentNode(lang, n, src) {
 			return
 		}
 		sb := int(n.StartByte())
