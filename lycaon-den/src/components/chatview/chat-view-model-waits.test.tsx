@@ -228,6 +228,9 @@ describe("chat-view model wait presentation", () => {
       session_id: "sess-1",
       kind: "indexing_credentials",
       status: "active",
+      role: "coordinator",
+      seq: 1,
+      epoch: "ep-1",
       started_at: "2026-12-13T06:01:06Z",
       indexing: { root_id: "home", root_label: "Home", directories_visited: 2, credential_files_read: 1 },
     });
@@ -252,6 +255,9 @@ describe("chat-view model wait presentation", () => {
       session_id: "sess-1",
       kind: "indexing_credentials",
       status: "active",
+      role: "coordinator",
+      seq: 2,
+      epoch: "ep-1",
       started_at: "2026-12-13T06:01:06Z",
       indexing: { root_id: "home", root_label: "Home", directories_visited: 5, credential_files_read: 3 },
     });
@@ -264,6 +270,9 @@ describe("chat-view model wait presentation", () => {
       session_id: "sess-1",
       kind: "indexing_credentials",
       status: "done",
+      role: "coordinator",
+      seq: 3,
+      epoch: "ep-1",
       started_at: "2026-12-13T06:01:06Z",
     });
     flush();
