@@ -764,6 +764,7 @@
       "locks": [
         "go"
       ],
+      "floor": 2,
       "workers": "shared",
       "shared_locks": [
         "go"
@@ -1217,6 +1218,7 @@
       "shared_locks": [
         "go"
       ],
+      "floor": 2,
       "workers": "shared"
     },
     "arch-lint:report": {
@@ -1512,7 +1514,7 @@
       ],
       "suite": "behavior",
       "setup": "verification",
-      "workers": 2,
+      "workers": 4,
       "shards": 6,
       "priority": "critical",
       "changes": [
@@ -2133,10 +2135,10 @@
       "macos": 5
     },
     "max_parallel": {
-      "fast": 6,
+      "fast": 4,
       "integration": 12,
       "check": 3,
-      "nightly": 6,
+      "nightly": 3,
       "release": 1
     }
   },
@@ -2231,6 +2233,12 @@
     "userlands": {
       "targets": {
         "test:userlands": []
+      }
+    },
+    "python_suites": {
+      "targets": {
+        "test:runner": [],
+        "scripts:coverage:changes": []
       }
     },
     "repository_tools": {
@@ -2426,6 +2434,127 @@
       "den:harness": [
         "--prepare"
       ]
+    }
+  },
+  "worktree_inputs": {
+    "gitengine": {
+      "go_recipes": true,
+      "targets": {
+        "coverage:changes": [],
+        "test:integration:changes": [],
+        "den:harness": [],
+        "den:harness:test": [],
+        "den:harness:canary": [],
+        "den:webkit:scroll": [],
+        "e2e:den": [],
+        "e2e:den:desktop": [],
+        "perf:sidecar": [],
+        "perf:soak": [],
+        "test:confine:linux": [],
+        "test:userlands": [],
+        "test:conformance:live": []
+      }
+    },
+    "node_modules": {
+      "consumers": {
+        "den:typecheck": {
+          "bins": [
+            "tsc"
+          ]
+        },
+        "den:lint": {
+          "bins": [
+            "eslint"
+          ]
+        },
+        "den:lint:full": {
+          "bins": [
+            "eslint"
+          ]
+        },
+        "den:test": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:test:digest": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:coverage:changes": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:knip:changes": {
+          "bins": [
+            "knip"
+          ]
+        },
+        "den:harness": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:harness:test": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:harness:canary": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:webkit:scroll": {
+          "bins": [
+            "vite"
+          ]
+        },
+        "den:bundle": {
+          "bins": [
+            "tsc",
+            "vite"
+          ]
+        },
+        "e2e:den": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "e2e:den:desktop": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "licenses:notices": {
+          "packages": [
+            "solid-js"
+          ]
+        },
+        "test:runner": {
+          "packages": [
+            "yjs"
+          ]
+        },
+        "scripts:coverage:changes": {
+          "packages": [
+            "yjs"
+          ]
+        }
+      }
+    },
+    "shell_resources": {
+      "targets": {
+        "den:test:rust": [],
+        "e2e:den:desktop": []
+      }
     }
   }
 }
