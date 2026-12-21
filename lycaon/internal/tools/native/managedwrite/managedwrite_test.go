@@ -391,8 +391,8 @@ func TestLegacyDeniedToolsAndUnsupportedVariantFailClosed(t *testing.T) {
 			t.Fatalf("unsupported request %+v: LegacyDeniedTools = (%v, %v), want (nil, false)", bad, got, ok)
 		}
 		if bad != nil {
-			if req := bad.FileSecretWriteRequest(); req != nil {
-				t.Fatalf("unsupported request %+v produced FileSecretWriteRequest %+v, want nil", bad, req)
+			if req := bad.ToToolRequest(); req != nil {
+				t.Fatalf("unsupported request %+v produced ToToolRequest %+v, want nil", bad, req)
 			}
 			if _, err := managedwrite.Execute(t.Context(), managedwrite.ExecuteDeps{}, tools.ToolContext{}, bad); err == nil {
 				t.Fatalf("unsupported request %+v succeeded Execute, want fail-closed error", bad)

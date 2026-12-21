@@ -25,8 +25,11 @@ func validateWorkerBranchMembership(catalog map[string]struct{}, facts map[strin
 	var errs []string
 	for name, f := range facts {
 		_, inCatalog := catalog[name]
-		if f.retiredNonCommandOp && inCatalog {
-			errs = append(errs, "retired non-command-operation "+name+" must not require worker branch")
+		if f.retiredNonCommandOp {
+			if inCatalog {
+				errs = append(errs, "retired non-command-operation "+name+" must not require worker branch")
+			}
+			continue
 		}
 		if !f.retiredNonCommandOp && !f.rootIndependent && f.mutatesOrExecs && !inCatalog {
 			errs = append(errs, "mutating/exec tool "+name+" missing from requires_worker_branch")

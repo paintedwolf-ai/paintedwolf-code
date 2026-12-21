@@ -31,12 +31,17 @@ func TestSecretUsageForTurnMatrix(t *testing.T) {
 	}
 
 	var full tools.ToolContext
-	full.Turn.TurnOfferedToolNames = []string{"command", "verify", "terminal_open", "edit"}
+	full.Turn.TurnOfferedToolNames = []string{"command", "verify", "terminal_open", "write"}
 	gotFull := native.SecretUsageForTurn(full, "API_KEY")
 	for _, want := range []string{`command and verify`, `"$API_KEY"`, `terminal_open`, `"API_KEY": "<reference>"`, `argument tools`} {
 		if !strings.Contains(gotFull, want) {
 			t.Fatalf("full reach missing %q in %q", want, gotFull)
 		}
+	}
+	var retiredOnly tools.ToolContext
+	retiredOnly.Turn.TurnOfferedToolNames = []string{"edit", "replace_lines", "jq_edit"}
+	if got := native.SecretUsageForTurn(retiredOnly, "API_KEY"); strings.Contains(got, "argument tools") {
+		t.Fatalf("retired tools without live contracts must not advertise argument tools: %q", got)
 	}
 	gotFullNoVar := native.SecretUsageForTurn(full, "")
 	if !strings.Contains(gotFullNoVar, `"ADMIN_PASSWORD": "<reference>"`) {
