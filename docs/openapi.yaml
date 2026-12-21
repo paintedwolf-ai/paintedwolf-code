@@ -28369,7 +28369,6 @@ components:
         - retry
         - human_request
         - closeout
-        - continuation
     WorkerStatus:
       type: string
       enum:
