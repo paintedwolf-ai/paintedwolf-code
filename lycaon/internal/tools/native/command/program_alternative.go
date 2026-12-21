@@ -207,7 +207,11 @@ func nativeReviewPathTargets(ctx context.Context, tc tools.ToolContext, command,
 	}
 	for i, target := range targets {
 		if !target.Write {
-			if path := tc.ExactControlPlaneReadPath(ctx, target.Path); path != "" {
+			probe := resolved[i].Path
+			if strings.HasPrefix(target.Path, "@") {
+				probe = target.Path
+			}
+			if path := tc.ExactControlPlaneReadPath(ctx, probe); path != "" {
 				resolved[i].Path = path
 			}
 		}
