@@ -1080,11 +1080,11 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
 			{
-				RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)), ContentDigest: "d-caller",
+				RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)),
 				OverlayBytes: callerSrc,
 			},
 			{
-				RootID: "r1", Path: "caller/use2.go", Size: int64(len(callerSrc2)), ContentDigest: "d-caller-2",
+				RootID: "r1", Path: "caller/use2.go", Size: int64(len(callerSrc2)),
 				OverlayBytes: callerSrc2,
 			},
 		},
