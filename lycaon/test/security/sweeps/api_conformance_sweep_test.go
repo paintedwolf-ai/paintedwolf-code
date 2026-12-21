@@ -113,6 +113,9 @@ func TestAPIConformance(t *testing.T) {
 	projectDir := h.ProjectDir(t, "conformance")
 	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("conformance\n"), 0o644))
 	project := security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	if len(project.Roots) > 0 && project.Roots[0].Path != "" {
+		projectDir = project.Roots[0].Path
+	}
 	// The sweep reads as an open window does; without a claim the host parks
 	// the project and stops watching its files.
 	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
