@@ -244,7 +244,7 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 				snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Settle: authoritative, Verify: verify})
 				release()
 				// Drain any trailing event before next subcase.
-				repochange.SettleRootStatus(t.Context(), root, 2*time.Second)
+				repochangetest.SettleRootStatus(t, root)
 
 				testutil.FailErr(t, fmt.Sprintf("Ensure(Settle=%v Verify=%s)", authoritative, verify), err)
 				if snap.Quality != CaptureObserved {

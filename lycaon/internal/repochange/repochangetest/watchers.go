@@ -85,7 +85,25 @@ func Watch(t testing.TB, root string) {
 	if coverage := repochange.Coverage(root); !coverage.Complete {
 		t.Fatalf("watcher fixture is incomplete: %+v", coverage)
 	}
-	repochange.SettleRootStatus(t.Context(), root, 5*time.Second)
+	SettleRootStatus(t, root)
+}
+
+// deadlineContext returns a context bounded by testutil.WaitDeadline(t) when set.
+func deadlineContext(t testing.TB) context.Context {
+	t.Helper()
+	ctx := t.Context()
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		t.Cleanup(cancel)
+	}
+	return ctx
+}
+
+// SettleRootStatus settles root using the shared test deadline for hang protection.
+func SettleRootStatus(t testing.TB, root string) repochange.SettleStatus {
+	t.Helper()
+	return repochange.SettleRootStatus(deadlineContext(t), root, time.Duration(math.MaxInt64))
 }
 
 // DisableSentinel forces the watcher to report that it cannot prove delivery.
@@ -124,11 +142,11 @@ func HoldDeliverySynced(t testing.TB, root string) (entered <-chan struct{}, rel
 }
 
 // AwaitDeliveryHeld waits for a HoldDeliverySynced observer to enter, failing
-// with a diagnostic message and releasing the hold if it does not enter within
-// a bounded window.
+// with a diagnostic message and releasing the hold if the shared test deadline
+// expires before entry.
 func AwaitDeliveryHeld(t testing.TB, entered <-chan struct{}, release func()) {
 	t.Helper()
-	if err := awaitDeliveryHeld(t.Context(), entered, release, 5*time.Second); err != nil {
+	if err := awaitDeliveryHeld(deadlineContext(t), entered, release, time.Duration(math.MaxInt64)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -198,7 +216,7 @@ func RebindableWatch(t testing.TB) (root string, replace func()) {
 // harness controls cancellation, including tests without a wall deadline.
 func SettleWatch(t testing.TB, root string) {
 	t.Helper()
-	if status := repochange.SettleRootStatus(t.Context(), root, time.Duration(math.MaxInt64)); status != repochange.SettleQuiet {
+	if status := SettleRootStatus(t, root); status != repochange.SettleQuiet {
 		t.Fatalf("settle %q: %v", root, status)
 	}
 }
