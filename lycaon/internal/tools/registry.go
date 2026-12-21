@@ -193,16 +193,13 @@ type InvocationIdentity struct {
 	ToolCallID string
 	Agent      string
 	// UserTurn attributes writes to a user-turn ordinal.
-	UserTurn          int
-	WorkerJobID       string
-	WorkerLegID       string
-	ParentSessionID   string
-	RootSessionID     string
-	HandoffSessionID  string
-	HandoffAgentID    string
-	ReviewAssignments map[string]bool `json:"-"`
-	ChildSessionIDs   map[string]bool `json:"-"`
-	ChildWorkerIDs    map[string]bool `json:"-"`
+	UserTurn         int
+	WorkerJobID      string
+	WorkerLegID      string
+	ParentSessionID  string
+	RootSessionID    string
+	HandoffSessionID string
+	HandoffAgentID   string
 }
 
 // SourceDeliveryTag is a delivery's handle and the coverage its tag states.
@@ -353,6 +350,10 @@ type InvocationHost struct {
 	RecordsApprovalGate hitl.ApprovalGate `json:"-"`
 	// RecordsAdmitAsk raises an interactive approval card for an asked record kind.
 	RecordsAdmitAsk func(context.Context, recordrelations.Kind, recordrelations.Name) error `json:"-"`
+	// ReviewAssignments, ChildSessionIDs, and ChildWorkerIDs pin records topology lineage.
+	ReviewAssignments map[string]bool `json:"-"`
+	ChildSessionIDs   map[string]bool `json:"-"`
+	ChildWorkerIDs    map[string]bool `json:"-"`
 }
 
 // InvocationSocket carries socket permits.
