@@ -276,8 +276,9 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 			}, nil
 		},
 		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, error) {
+			rootID := "root-1"
 			return []recordrelations.SourceChangesRow{
-				{Ordinal: 7, RootId: "root-1", Path: "src/a.go", Actor: "coordinator", EffectKind: "edit", Timestamp: "2026-12-20T00:00:00Z"},
+				{Ordinal: 7, RootId: &rootID, Path: "src/a.go", Actor: "coordinator", EffectKind: "edit", Timestamp: "2026-12-20T00:00:00Z"},
 			}, nil
 		},
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
