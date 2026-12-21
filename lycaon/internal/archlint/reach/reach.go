@@ -75,14 +75,14 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 	if len(cfg.GOOS) == 0 {
 		return nil, fmt.Errorf("reach: no GOOS")
 	}
-	abs, err := filepath.Abs(cfg.Dir)
+	root, err := archlint.OpenRoot(cfg.Dir)
 	if err != nil {
 		return nil, err
 	}
-	cfg.Dir = abs
+	cfg.Dir = root.Path()
 	var passes []*pass
 	for _, goos := range cfg.GOOS {
-		p, err := load(cfg, goos)
+		p, err := load(cfg, root, goos)
 		if err != nil {
 			return nil, fmt.Errorf("reach: GOOS=%s: %w", goos, err)
 		}
@@ -100,13 +100,17 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 		out = append(out, unreadConfigFields(passes)...)
 	}
 	if cfg.Schema != "" {
-		tables, err := ParseSchema(cfg.Schema)
+		schemaPath := cfg.Schema
+		if absSchema, err := filepath.Abs(schemaPath); err == nil {
+			schemaPath = absSchema
+		}
+		tables, err := ParseSchema(schemaPath)
 		if err != nil {
 			return nil, err
 		}
-		for i := range tables.Tables {
-			if rel, err := filepath.Rel(cfg.Dir, tables.Tables[i].Pos); err == nil && !strings.HasPrefix(rel, "..") {
-				tables.Tables[i].Pos = rel
+		if rel, ok := root.Rel(schemaPath); ok {
+			for i := range tables.Tables {
+				tables.Tables[i].Pos = rel + strings.TrimPrefix(tables.Tables[i].Pos, schemaPath)
 			}
 		}
 		out = append(out, writeOnlyTables(tables, passes)...)
@@ -127,7 +131,7 @@ func (cfg Config) reported(pkgPath string) bool {
 	return !slices.ContainsFunc(cfg.Skip, func(re *regexp.Regexp) bool { return re.MatchString(pkgPath) })
 }
 
-func load(cfg Config, goos string) (*pass, error) {
+func load(cfg Config, root archlint.Root, goos string) (*pass, error) {
 	env := append(os.Environ(), "GOOS="+goos)
 	lc := &packages.Config{
 		Dir:  cfg.Dir,
@@ -219,9 +223,9 @@ func load(cfg Config, goos string) (*pass, error) {
 			return nil, err
 		}
 		productRes := rta.Analyze(productRoots, false)
-		p.product = scanProduct(prog, productRes, cfg)
+		p.product = scanProduct(prog, productRes, cfg, root)
 		if cfg.ConfigFields {
-			p.config = scanConfig(prog, productRes, cfg)
+			p.config = scanConfig(prog, productRes, cfg, root)
 		}
 	}
 	reachablePos := map[token.Position]bool{}
@@ -229,7 +233,7 @@ func load(cfg Config, goos string) (*pass, error) {
 		if fn.Pos().IsValid() {
 			reachablePos[prog.Fset.Position(fn.Pos())] = true
 		}
-		scanFunction(prog.Fset, fn, cfg, p)
+		scanFunction(prog.Fset, fn, cfg, root, p)
 	}
 	liveIfaceMethods := reachableInterfaceMethods(prog.Fset, repoInterfaces, &res.RuntimeTypes, reachablePos)
 	for _, s := range sources {
@@ -239,14 +243,17 @@ func load(cfg Config, goos string) (*pass, error) {
 		pos := prog.Fset.Position(s.fn.Pos())
 		// cgo writes its generated sources to the build cache; only the
 		// module's own files can be edited.
-		if !strings.HasPrefix(pos.Filename, cfg.Dir+string(filepath.Separator)) {
+		rel, ok := root.Rel(pos.Filename)
+		if !ok {
 			continue
 		}
 		if !reachablePos[pos] && isUninstantiatedSiblingMethod(s.fn, pos, prog.Fset, pkgStructs[s.fn.Pkg.Pkg], repoInterfaces, liveIfaceMethods, &res.RuntimeTypes, reachablePos) {
 			continue
 		}
+		relPos := pos
+		relPos.Filename = rel
 		p.compiled[s.key] = archlint.Finding{
-			Kind: KindDeadFunc, Key: s.key, Pos: relPos(cfg.Dir, pos),
+			Kind: KindDeadFunc, Key: s.key, Pos: relPos.String(),
 			Message: "no shipped program reaches " + s.key,
 		}
 		if reachablePos[pos] {
