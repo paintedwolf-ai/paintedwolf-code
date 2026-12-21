@@ -86,9 +86,10 @@ type ProgramRuntime struct {
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
 
-	mu        sync.Mutex
-	outputs   map[string]*invocation.ProgramOutputRetention
-	resources map[string]*sessionOutputResources
+	mu             sync.Mutex
+	outputs        map[string]*invocation.ProgramOutputRetention
+	resources      map[string]*sessionOutputResources
+	outputRecovery commandOutputRecovery
 }
 
 func (r *ProgramRuntime) clock() commandprogram.Clock {
@@ -240,15 +241,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if preparedProgress != nil {
 		defer preparedProgress.Close()
 	}
-	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
+	ctx, err = prepareProgramOutputAndObservers(ctx, tc, run)
+	if err != nil {
+		return "", err
 	}
-	run.windows = &tools.ProgramWindows{}
-	ctx = tools.WithProgramWindows(ctx, run.windows)
-	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
-		run.observeProvenanceFileRead(ctx, root, path)
-		return nil
-	})
 	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
 	if err != nil {
 		return "", err
@@ -886,4 +882,22 @@ func (r *programRun) setSourceText(unitID, text string) {
 	}
 	r.sources[unitID] = text
 	r.sourcesMu.Unlock()
+}
+
+func prepareProgramOutputAndObservers(ctx context.Context, tc tools.ToolContext, run *programRun) (context.Context, error) {
+	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
+		return ctx, toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
+	}
+	if tc.Host.SessionOutputViews != nil {
+		if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
+			return ctx, err
+		}
+	}
+	run.windows = &tools.ProgramWindows{}
+	ctx = tools.WithProgramWindows(ctx, run.windows)
+	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
+		run.observeProvenanceFileRead(ctx, root, path)
+		return nil
+	})
+	return ctx, nil
 }

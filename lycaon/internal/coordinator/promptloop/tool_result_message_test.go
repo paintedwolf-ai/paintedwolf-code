@@ -75,7 +75,7 @@ func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	message := api.Message{ID: "result", Content: "observed bytes"}
 	enriched := message
 	err := loop.Batch.enrichToolRow(t.Context(), "session", &api.Session{ID: "session"},
-		"read", map[string]any{"path": "data.json"}, &enriched, true, &promptLoopTurnState{})
+		"read", map[string]any{"path": "data.json"}, &enriched, true, nil, &promptLoopTurnState{})
 	if !errors.Is(err, failure) {
 		t.Fatalf("evidence failure = %v, want store failure", err)
 	}
@@ -228,7 +228,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 	}}})
 	printed := "cat src/unseen.go\nsrc/unseen.go:42: claimed text"
 	portable := api.Message{Content: printed, ToolResult: &api.ToolResult{Content: printed, CommandProgram: &api.CommandProgramReceipt{ID: "program-receipt", ParentReceiptID: "actual-model-parent"}}}
-	err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "external -- fixture-program"}, &portable, true)
+	err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "external -- fixture-program"}, &portable, true, nil)
 	if err != nil {
 		t.Fatalf("commit portable result: %v", err)
 	}
@@ -236,7 +236,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 		t.Fatal("portable external stdout populated legacy source evidence")
 	}
 	legacy := api.Message{Content: printed, ToolResult: &api.ToolResult{Content: printed}}
-	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat src/unseen.go"}, &legacy, true)
+	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat src/unseen.go"}, &legacy, true, nil)
 	if err != nil {
 		t.Fatalf("preserve current restricted command: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 			CommandProgram: &api.CommandProgramReceipt{ID: "program-receipt", ParentReceiptID: "actual-model-parent"},
 		},
 	}
-	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat main.go"}, &delivered, true)
+	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat main.go"}, &delivered, true, nil)
 	if err != nil {
 		t.Fatalf("commit portable source delivery result: %v", err)
 	}

@@ -1,9 +1,11 @@
 package command
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -28,5 +30,50 @@ func TestStateGrepStopsSummarizesEverySearch(t *testing.T) {
 		details["grep_stopped_count"] != 2 || details["grep_searched_files"] != 5 || details["grep_matched_files"] != 3 ||
 		!slices.Equal(inputs, []string{"a:4", "b:1"}) {
 		t.Fatalf("details = %+v", details)
+	}
+}
+
+// Over stop totals around the producer list cap, split across one to three
+// searches, the stated count is exact, the list keeps the first stops in order
+// up to the cap, and the list is marked incomplete exactly when stops were left
+// out.
+func TestStateGrepStopsBoundsListAtCapWithExactTotal(t *testing.T) {
+	limit := guidance.MaxAdvisoryProducerListItems
+	for _, total := range []int{1, 2, limit - 1, limit, limit + 1, 2*limit + 3} {
+		for searchCount := 1; searchCount <= 3; searchCount++ {
+			if searchCount > total {
+				continue
+			}
+			e := &programEvaluation{run: &programRun{}}
+			e.callTC.Effects.Out = &tools.ToolInvocationOut{}
+			stops := &tools.GrepStops{}
+			e.run.tc.Effects.GrepStops = stops
+			var want []string
+			line := 0
+			for s := range searchCount {
+				n := total / searchCount
+				if s == searchCount-1 {
+					n = total - line
+				}
+				stopped := make([]tools.GrepStoppedFile, n)
+				for i := range stopped {
+					line++
+					stopped[i] = tools.GrepStoppedFile{Path: fmt.Sprintf("dir%d/file.txt", s), Line: line, Resource: "regex_work_steps"}
+					want = append(want, fmt.Sprintf("dir%d/file.txt:%d", s, line))
+				}
+				stops.Add(tools.GrepSearch{Stopped: stopped, SearchedFiles: n + 1, MatchedFiles: 1})
+			}
+			stateGrepStops(e)
+			details := e.callTC.Effects.Out.Facts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details
+			inputs, _ := details["grep_stopped_inputs"].([]string)
+			label := fmt.Sprintf("total %d over %d searches", total, searchCount)
+			if details["grep_stopped_count"] != total || !slices.Equal(inputs, want[:min(total, limit)]) {
+				t.Fatalf("%s: count %v, %d inputs", label, details["grep_stopped_count"], len(inputs))
+			}
+			complete, marked := details["grep_stopped_inputs_complete"]
+			if marked != (total > limit) || (marked && complete != false) {
+				t.Fatalf("%s: grep_stopped_inputs_complete = %v (present %t)", label, complete, marked)
+			}
+		}
 	}
 }

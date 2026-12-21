@@ -43,6 +43,14 @@ type ToolReject struct {
 	OwnerRef     string
 }
 
+// RejectionCode returns the structured rejection code when r is non-nil.
+func (r *ToolReject) RejectionCode() string {
+	if r == nil {
+		return ""
+	}
+	return r.Code
+}
+
 // ProtectedRedirect carries the already screened facts for a refused redirect.
 type ProtectedRedirect struct {
 	Hops       httpevidence.RedirectHops

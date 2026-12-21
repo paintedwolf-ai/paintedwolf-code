@@ -26,12 +26,14 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 		}
 	}
 	return Decision{
-		Effect: r.Effect,
-		Code:   r.ID,
-		Rule:   r.Qualified(),
-		Data:   data,
-		OnFire: append([]OnFireAction(nil), r.OnFire...),
-		Copy:   RenderRuleCopy(r, facts),
+		Effect:   r.Effect,
+		Code:     r.ID,
+		Category: r.Category,
+		Emit:     r.Emit,
+		Rule:     r.Qualified(),
+		Data:     data,
+		OnFire:   append([]OnFireAction(nil), r.OnFire...),
+		Copy:     RenderRuleCopy(r, facts),
 
 		NextStepsErr: nextStepsErr,
 	}

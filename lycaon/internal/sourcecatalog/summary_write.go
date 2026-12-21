@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textrank"
@@ -461,6 +462,9 @@ func (w *summaryWriter) entry(rel string, info os.FileInfo) Entry {
 	e := Entry{RootID: w.store.root.ID, Path: rel, Parent: normalizeDir(path.Dir(rel)), Name: path.Base(rel),
 		Depth: pathDepth(rel), IsDir: info.IsDir(), IsSymlink: info.Mode()&os.ModeSymlink != 0,
 		Size: info.Size(), Mode: uint32(info.Mode()), Modified: info.ModTime().UTC()}
+	if !e.IsDir && !e.IsSymlink {
+		e.Version = fspath.ObserveFile(info)
+	}
 	if e.IsDir {
 		marker, err := w.root.Lstat(filepath.FromSlash(path.Join(rel, ".git")))
 		e.IsVCSRoot = err == nil && (marker.IsDir() || marker.Mode().IsRegular())

@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -14,8 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
@@ -152,14 +155,15 @@ func isCoverProducerTool(toolName string) bool {
 
 var spillWireLog = observability.LazyComponent("tool_spill")
 
-// truncateToolResultForSession fits screened tool output to the session wire.
-func (l *toolInvocations) truncateToolResultForSession(
+// truncateToolResultForSessionWithMeta fits screened tool output to the session wire.
+func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 	ctx context.Context,
 	tool string,
 	projection toolResultStorageProjection,
 	rawContent string,
 	maxBytes, maxSpillBytes int,
 	sess *api.Session,
+	meta toolOutputFitMeta,
 ) toolResultProjection {
 	hostDataDir := ""
 	if sess != nil {
@@ -238,36 +242,190 @@ func (l *toolInvocations) truncateToolResultForSession(
 			"spill_bytes", out.SpillBytes,
 			"spill_path", out.SpillPath)
 	}
-	hintVars := spillHintVars(out)
+	view, viewUnavailableReason := l.publishOutputViewForSpill(ctx, tool, sess, meta, overlayPromote, maxBytes, &out)
+	return l.formatSpillProjection(ctx, out, view, viewUnavailableReason, durableContent, screened, overlayPromote, maxSpillBytes)
+}
+
+func (l *toolInvocations) publishOutputViewForSpill(
+	ctx context.Context,
+	tool string,
+	sess *api.Session,
+	meta toolOutputFitMeta,
+	overlayPromote bool,
+	maxBytes int,
+	out *tooloutput.WireSpillOutcome,
+) (*outputviews.View, string) {
+	if out.SpillPath == "" || l.Deps.OutputViews == nil || sess == nil || strings.TrimSpace(meta.sessionOutputDir) == "" {
+		return nil, ""
+	}
+	origin := "tool_result"
+	if overlayPromote {
+		origin = "overlay_promote"
+	}
+	published, viewErr := l.Deps.OutputViews.Publish(ctx, outputviews.PublishRequest{
+		SessionID:      sess.ID,
+		ProjectID:      sess.ProjectID,
+		OccurrenceKey:  meta.occurrenceKey,
+		ToolName:       tool,
+		ToolCallID:     meta.toolCallID,
+		BlobRelPath:    out.SpillPath,
+		BlobSHA256:     out.RetainedSHA256,
+		Representation: out.Representation,
+		Complete:       out.Complete,
+		RetainedBytes:  int64(out.SpillBytes),
+		OriginalBytes:  int64(out.OriginalBytes),
+		Origin:         origin,
+		OutputDir:      meta.sessionOutputDir,
+	})
+	if viewErr != nil {
+		reason := "unavailable"
+		if errors.Is(viewErr, outputviews.ErrQuotaExceeded) {
+			reason = "quota_exceeded"
+		}
+		spillWireLog.Warn("session output view unavailable",
+			"tool", tool,
+			"session_id", sess.ID,
+			"reason", reason,
+			"error", viewErr)
+		return nil, reason
+	}
+	if !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
+		injected := tooloutput.InjectOutputView(out.Preview, tooloutput.OutputViewMetadata{
+			OutputPath:     published.OutputPath,
+			Representation: published.Representation,
+			Complete:       published.Complete,
+			RetainedBytes:  published.RetainedBytes,
+			OriginalBytes:  published.OriginalBytes,
+		})
+		if maxBytes <= 0 || len(injected) <= maxBytes {
+			out.Preview = injected
+		} else if fitted, ok := tooloutput.FitWireJSON(injected, maxBytes); ok {
+			out.Preview = fitted
+		}
+	}
+	return &published, ""
+}
+
+func (l *toolInvocations) formatSpillProjection(
+	ctx context.Context,
+	out tooloutput.WireSpillOutcome,
+	view *outputviews.View,
+	viewUnavailableReason string,
+	durableContent string,
+	screened tooloutput.ScreenedOutput,
+	overlayPromote bool,
+	maxSpillBytes int,
+) toolResultProjection {
+	hintVars := spillHintVars(out, view, viewUnavailableReason)
+	hintCode := "TOOL_OUTPUT_TRUNCATED"
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
-		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
-		return toolResultProjection{
-			content: guidance.AppendOutputBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint),
-			limit:   agentpresence.OutputLimit{Spilled: true},
-		}.withCode(compaction.OverlayPromoteSpillCode)
-	}
-	hintCode := "TOOL_OUTPUT_TRUNCATED"
-	if out.SpillCapped {
+		hintCode = compaction.OverlayPromoteSpillCode
+	} else if out.SpillCapped {
 		hintCode = "TOOL_OUTPUT_SPILL_CAPPED"
 		hintVars["cap"] = tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes)
 	}
-
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode, hintVars)
+	full := guidance.AppendOutputBanner(out.Preview, hintCode, hint)
 	return toolResultProjection{
-		content: guidance.AppendOutputBanner(out.Preview, hintCode, hint),
+		content: full,
 		limit:   agentpresence.OutputLimit{Spilled: true},
+		spill: &spillHintBinding{
+			hintCode:        hintCode,
+			hintVars:        hintVars,
+			initialBanner:   guidance.AppendOutputBanner("", hintCode, hint),
+			screenedContent: screened.String(),
+			retainedSHA256:  out.RetainedSHA256,
+			retainedBytes:   int64(out.SpillBytes),
+			spillCapped:     out.SpillCapped,
+			reach:           toolreach.FromContext(ctx),
+		},
 	}.withCode(hintCode)
 }
 
-func spillHintVars(out tooloutput.WireSpillOutcome) map[string]any {
-	return map[string]any{
-		"spill_path":     out.SpillPath,
-		"spill_bytes":    out.SpillBytes,
-		"original_bytes": out.OriginalBytes,
-		"max_file_bytes": readcaps.MaxFileBytes,
-		"spill_readable": out.SpillPath != "" && out.SpillBytes <= readcaps.MaxFileBytes,
+// spillHintBinding carries the single-publication spill metadata from output
+// fitting to evidence commit so spill banners bind to the authoritative minted
+// handle once it exists.
+type spillHintBinding struct {
+	hintCode        string
+	hintVars        map[string]any
+	initialBanner   string
+	screenedContent string
+	retainedSHA256  string
+	retainedBytes   int64
+	spillCapped     bool
+	reach           toolreach.Request
+}
+
+func spillHintVars(
+	out tooloutput.WireSpillOutcome,
+	view *outputviews.View,
+	unavailableReason string,
+) map[string]any {
+	vars := map[string]any{
+		"spill_path":            out.SpillPath,
+		"spill_bytes":           out.SpillBytes,
+		"retained_bytes":        out.SpillBytes,
+		"original_bytes":        out.OriginalBytes,
+		"max_file_bytes":        readcaps.MaxFileBytes,
+		"spill_readable":        out.SpillPath != "" && out.SpillBytes <= readcaps.MaxFileBytes,
+		"output_representation": out.Representation,
+		"output_complete":       out.Complete,
 	}
+	if view != nil && view.OutputPath != "" {
+		vars["output_path"] = view.OutputPath
+		vars["shell_output_path"] = toolreach.QuotePath(view.OutputPath, nil)
+		vars["python_output_path"] = `os.path.join(os.environ["output"], "` + view.RelPath + `")`
+		vars["output_representation"] = view.Representation
+		vars["output_complete"] = view.Complete
+		vars["retained_bytes"] = view.RetainedBytes
+		vars["original_bytes"] = view.OriginalBytes
+	} else if unavailableReason != "" {
+		vars["output_unavailable_reason"] = unavailableReason
+	}
+	return vars
+}
+
+func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
+	ctx context.Context,
+	sessionID string,
+	handle string,
+	content string,
+	spill *spillHintBinding,
+) string {
+	if spill == nil || strings.TrimSpace(handle) == "" || spill.initialBanner == "" {
+		return content
+	}
+	// Verify the host-owned trailing boundary before computing or applying any
+	// replacement so untrusted payload bytes are never matched or mutated.
+	hasPlainSuffix := strings.HasSuffix(content, spill.initialBanner)
+	if !hasPlainSuffix {
+		if _, ok := datamark.ReplaceTrailingSuffix(content, spill.initialBanner, spill.initialBanner); !ok {
+			return content
+		}
+	}
+	vars := make(map[string]any, len(spill.hintVars)+2)
+	for k, v := range spill.hintVars {
+		vars[k] = v
+	}
+	vars["evidence_handle"] = handle
+	vars["evidence_handle_full"] = !spill.spillCapped &&
+		sessionID != "" &&
+		l.Deps.ResolveEvidenceHandleFull != nil &&
+		l.Deps.ResolveEvidenceHandleFull(ctx, sessionID, handle, spill.retainedSHA256, spill.retainedBytes)
+	hintCtx := ctx
+	if spill.reach.Known() {
+		hintCtx = toolreach.WithRequest(ctx, spill.reach)
+	}
+	hint := guidance.EnvelopeHintMessage(hintCtx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, spill.hintCode, vars)
+	refreshed := guidance.AppendOutputBanner("", spill.hintCode, hint)
+	if hasPlainSuffix {
+		return content[:len(content)-len(spill.initialBanner)] + refreshed
+	}
+	if updated, ok := datamark.ReplaceTrailingSuffix(content, spill.initialBanner, refreshed); ok {
+		return updated
+	}
+	return content
 }
 
 // toolOutputField reads a string member of the last JSON object in a tool's

@@ -36,10 +36,11 @@ type PinnedFile struct {
 	ReadBytes func(ctx context.Context) ([]byte, error)
 }
 
-// CaptureManifest is an immutable snapshot manifest binding scope, view,
+// CaptureManifest is an immutable snapshot manifest binding scope, root, view,
 // revision, enumeration completeness, and authorized files.
 type CaptureManifest struct {
 	ScopeID          string
+	RootID           string
 	ViewID           string
 	Revision         uint64
 	Enumerated       bool
@@ -202,14 +203,39 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			continue
 		}
 
-		if req.MaxParseFiles > 0 && parsedCount >= req.MaxParseFiles {
-			if req.Manifest.Enumerated {
-				res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
+		// Warm cache hits are folded without consuming the foreground parse budget,
+		// so warm catalogs complete even under tight MaxParseFiles caps and mixed
+		// warm/cold manifests still fold cached files after the miss budget is reached.
+		cacheKey := captureCacheKey{
+			scopeID:   req.Manifest.ScopeID,
+			rootPath:  cleanAbs(file.RootPath),
+			relPath:   rel,
+			contentID: contentID,
+		}
+		if cached, hit, hitErr := idx.lookupCached(startGen, cacheKey); hitErr != nil {
+			if errors.Is(hitErr, ErrScopeInvalidated) {
+				return invalidatedReachResult(res)
 			}
-			partialReason = firstNonEmpty(partialReason, "indexing")
-			break
+		} else if hit {
+			if cached.ParseIncomplete || cached.ParseFailed {
+				res.Coverage.SkippedFiles++
+				partialReason = firstNonEmpty(partialReason, "parse_failure")
+				continue
+			}
+			res.Coverage.AnalyzedFiles++
+			acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(cached.Language, lang), cached)
+			continue
 		}
 
+		if req.MaxParseFiles > 0 && parsedCount >= req.MaxParseFiles {
+			if req.Manifest.Enumerated {
+				res.Coverage.PendingFiles++
+			}
+			partialReason = firstNonEmpty(partialReason, "indexing")
+			continue
+		}
+
+		parsedCount++
 		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, file, rel, contentID, maxFileBytes)
 		if err != nil {
 			if errors.Is(err, ErrScopeInvalidated) {
@@ -232,7 +258,6 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			continue
 		}
 
-		parsedCount++
 		res.Coverage.AnalyzedFiles++
 		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
 	}

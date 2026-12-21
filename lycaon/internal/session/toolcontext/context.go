@@ -109,6 +109,7 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 			return tools.ToolContext{}, err
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
+		tctx.Host.SessionOutputViews = m.outputViews
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)
