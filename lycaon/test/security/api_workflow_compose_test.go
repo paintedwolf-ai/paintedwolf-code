@@ -1,89 +1,96 @@
-package native
+package security
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/browser"
-	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/page"
+	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func captureFixtureRoot(t *testing.T, name string) string {
-	t.Helper()
-	root := filepath.Join(testpath.ModuleRoot(), "test", "fixtures", "capture-page", name)
-	abs, err := filepath.Abs(root)
-	testutil.FailErr(t, "filepath.Abs failed", err)
-	return abs
+func TestStartPlanHTTPMatchesOpenAPI(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	srv := h.Server
+	sess := createSessionHTTP(t, srv, t.TempDir())
+
+	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+sess.ID+"/workflow-runs", strings.NewReader(planStartBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("start status = %d body = %s", w.Code, w.Body.String())
+	}
+	AssertResponseMatchesOpenAPI(t, w, http.MethodPost, "/v1/sessions/{id}/workflow-runs", map[string]string{"id": sess.ID})
 }
 
-func TestMeasurePageToolRejectsMissingTarget(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
-	defer pages.Close(t.Context())
-	if err := RegisterMeasurePageTool(reg, browser.NewPool(""), pages, nil); err != nil {
-		testutil.FailErr(t, "RegisterMeasurePageTool failed", err)
+func TestCoordinatorProposesRunBeforeHumanStart(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	srv := h.Server
+	sess := createSessionHTTP(t, srv, t.TempDir())
+	toolReg := h.ToolRegistry
+	ctx := context.Background()
+
+	_, err := toolReg.Run(ctx, "state_start", map[string]any{
+		"workflow_id": "plan", "workflow_version": "1.0.1",
+	}, SecurityToolContext(sess.ID, sess.WorkspacePath, "coordinator"))
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.WorkflowStartRequiresHumanApproval {
+		t.Fatalf("state_start without approval err = %v, want WORKFLOW_START_REQUIRES_HUMAN_APPROVAL reject", err)
 	}
-	_, err := reg.Run(context.Background(), page.MeasureToolName, map[string]any{
-		"selectors": []any{"#box-a"},
-	}, tools.ToolContext{
-		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1",
 	})
-	if err == nil {
-		t.Fatal("expected reject")
+	testutil.FailErr(t, "StartHuman", err)
+	if run.WorkflowID != "plan" {
+		t.Fatalf("workflow_id = %q", run.WorkflowID)
 	}
-	rej := &toolrejection.ToolReject{}
-	ok := errors.As(err, &rej)
-	if !ok || rej.Code != policycode.CaptureTargetInvalid {
-		t.Fatalf("got %#v want CAPTURE_TARGET_INVALID", err)
+
+	req := AuthedRequest(t, http.MethodGet, "/v1/sessions/"+sess.ID+"/coordinator-context", nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("context status = %d", w.Code)
+	}
+	var runCtx wire.CoordinatorRunContext
+	if err := json.Unmarshal(w.Body.Bytes(), &runCtx); err != nil {
+		testutil.FailErr(t, "unmarshal JSON document", err)
+	}
+	if runCtx.WorkflowID != "plan" {
+		t.Fatalf("workflow_id = %q", runCtx.WorkflowID)
 	}
 }
 
-func TestMeasurePageToolRejectsEmptySelectors(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
-	defer pages.Close(t.Context())
-	if err := RegisterMeasurePageTool(reg, browser.NewPool(""), pages, nil); err != nil {
-		testutil.FailErr(t, "RegisterMeasurePageTool failed", err)
-	}
-	_, err := reg.Run(context.Background(), page.MeasureToolName, map[string]any{
-		"project_dir": ".",
-	}, tools.ToolContext{
-		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Source:  tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: captureFixtureRoot(t, "geometry"), IsPrimary: true}}},
-	})
-	rej := &toolrejection.ToolReject{}
-	ok := errors.As(err, &rej)
-	if !ok || rej.Code != policycode.MeasureSelectorsRequired {
-		t.Fatalf("got %#v want MEASURE_SELECTORS_REQUIRED", err)
-	}
-}
+func TestWorkflowComposeE2E(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	srv := h.Server
+	sess := createSessionHTTP(t, srv, t.TempDir())
 
-func TestMeasurePageToolRejectsLiveIDWithNavigationTarget(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
-	defer pages.Close(t.Context())
-	testutil.FailErr(t, "RegisterMeasurePageTool", RegisterMeasurePageTool(reg, browser.NewPool(""), pages, nil))
-	_, err := reg.Run(context.Background(), page.MeasureToolName, map[string]any{
-		"id": "page-1", "url": "http://127.0.0.1:3000", "selectors": []any{"#target"},
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "s"},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-	})
-	rej := &toolrejection.ToolReject{}
-	if !errors.As(err, &rej) || rej.Code != policycode.CaptureTargetInvalid {
-		t.Fatalf("got %#v want CAPTURE_TARGET_INVALID", err)
+	file := testpath.CallerFile()
+	manifestPath := filepath.Join(filepath.Dir(file), "..", "contract", "testdata", "workflow", "compose_session_plan.yaml")
+	manifestYAML, err := os.ReadFile(manifestPath)
+	testutil.FailErr(t, "read file", err)
+
+	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+sess.ID+"/workflows/compose", strings.NewReader(string(manifestYAML)))
+	req.Header.Set("Content-Type", "application/yaml")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("compose status = %d body = %s", w.Code, w.Body.String())
 	}
-}
-eResp); err != nil {
+	var composeResp wire.ComposeWorkflowResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &composeResp); err != nil {
 		testutil.FailErr(t, "unmarshal JSON document", err)
 	}
 	if composeResp.Summary.Scope != wire.WorkflowScopeSession {
