@@ -176,7 +176,7 @@ func (s Settler) RecordToolReject(
 		return err
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		if refErr := s.RecordPreSpawnRefusal(ctx, *binding, source, tc, reject.Code); refErr != nil {
+		if refErr := s.RecordPreSpawnRefusal(ctx, *binding, source, tc, reject.Code.String()); refErr != nil {
 			return errors.Join(err, refErr)
 		}
 	}

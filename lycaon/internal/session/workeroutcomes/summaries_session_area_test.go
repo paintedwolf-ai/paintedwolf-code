@@ -20,6 +20,10 @@ func (stubSummaryLimits) Compaction(context.Context, *api.Session) compaction.Co
 	return compaction.DefaultCompactionConfig()
 }
 
+func (stubSummaryLimits) WorkerSummaryMaxChars(context.Context, *api.Session) int {
+	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars
+}
+
 type stubSummaryResources struct{}
 
 func (stubSummaryResources) DisposeRuntime(context.Context, string) error { return nil }
