@@ -215,7 +215,7 @@ func TestWH05StandingWatchTimerAfterLastFolderDetach(t *testing.T) {
 	testutil.FailErr(t, "switch to existing target", err)
 	_, err = h.engine.Resume(ctx, h.ownerID, h.projectID, sw.WatchID, repaired.Revision)
 	testutil.FailErr(t, "resume without folders", err)
-	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Earlier", Prompt: "Check"}, Repeat: true, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 1800000}}})
+	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{Kind: OwnerSession, ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Earlier", Prompt: "Check"}, Repeat: true, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 1800000}}})
 	testutil.FailErr(t, "timer proposal", err)
 	_, _, err = h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", source.Handle, StandingWatchInput{}, 0)
 	unavailable(err)
