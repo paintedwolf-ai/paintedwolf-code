@@ -2,13 +2,14 @@ package loopwake
 
 import (
 	"context"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"go/constant"
+	"go/types"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"golang.org/x/tools/go/packages"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -17,40 +18,37 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
+// declaredWaitTriggers discovers every constant of type WaitTrigger across the
+// entire loopwake package via go/types, independent of file layout or inherited
+// const specifications.
 func declaredWaitTriggers(t *testing.T) []WaitTrigger {
 	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "subscription.go", nil, 0)
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedTypes}, ".")
 	if err != nil {
-		t.Fatalf("parse subscription.go: %v", err)
+		t.Fatalf("load loopwake types: %v", err)
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Errors) > 0 {
+		t.Fatalf("load loopwake package: count=%d errs=%v", len(pkgs), pkgs[0].Errors)
+	}
+	scope := pkgs[0].Types.Scope()
+	named, ok := scope.Lookup("WaitTrigger").(*types.TypeName)
+	if !ok {
+		t.Fatal("WaitTrigger type not found in loopwake package scope")
 	}
 	var out []WaitTrigger
-	for _, decl := range file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.CONST {
+	for _, name := range scope.Names() {
+		c, ok := scope.Lookup(name).(*types.Const)
+		if !ok || !types.Identical(c.Type(), named.Type()) {
 			continue
 		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			ident, ok := vs.Type.(*ast.Ident)
-			if !ok || ident.Name != "WaitTrigger" {
-				continue
-			}
-			for i, val := range vs.Values {
-				lit, ok := val.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					t.Fatalf("non-string WaitTrigger %s", vs.Names[i].Name)
-				}
-				raw := lit.Value[1 : len(lit.Value)-1]
-				out = append(out, WaitTrigger(raw))
-			}
+		if c.Val().Kind() != constant.String {
+			t.Fatalf("WaitTrigger constant %s is not a string constant", name)
 		}
+		out = append(out, WaitTrigger(constant.StringVal(c.Val())))
 	}
+	slices.Sort(out)
 	if len(out) == 0 {
-		t.Fatal("expected non-empty WaitTrigger enum from subscription.go")
+		t.Fatal("expected non-empty WaitTrigger enum from loopwake package scope")
 	}
 	return out
 }

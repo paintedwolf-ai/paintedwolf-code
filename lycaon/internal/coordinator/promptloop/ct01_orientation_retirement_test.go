@@ -1,10 +1,14 @@
 package promptloop
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/releasecontract"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -46,12 +50,19 @@ func retiredCoordinatorContext(t *testing.T, sessionID string, loadableCommand b
 // matching the receiving request's compiled reach for command, independently
 // of live native program dispositions.
 func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
-	allRetired := toolcontract.RetiredNames()
+	retirementsPath := filepath.Join(filepath.Dir(configlayout.FindModuleRoot()), "schemas", "agent-public-retirements.json")
+	raw, err := os.ReadFile(retirementsPath)
+	testutil.FailErr(t, "read agent-public-retirements.json", err)
+	allRetired, err := releasecontract.RetiredToolNames(raw)
+	testutil.FailErr(t, "parse agent-public-retirements.json", err)
 	if len(allRetired) == 0 {
-		t.Fatal("expected non-empty compiled retired tool catalog")
+		t.Fatal("expected non-empty retired tool catalog")
 	}
 	var retiredTools []string
 	for _, name := range allRetired {
+		if _, ok := toolcontract.Retired(name); !ok {
+			t.Fatalf("%s from agent-public-retirements.json missing from compiled toolcontract.Retired", name)
+		}
 		if toolcontract.CommandFormTool(name) {
 			t.Fatalf("%s must not remain a live command-form tool", name)
 		}
@@ -61,7 +72,7 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		retiredTools = append(retiredTools, name)
 	}
 	if !slices.Contains(retiredTools, "summarize") || !slices.Contains(retiredTools, "survey_repo") {
-		t.Fatalf("compiled retired tools missing expected orientation retirements: %v", retiredTools)
+		t.Fatalf("retired tools missing expected orientation retirements: %v", retiredTools)
 	}
 
 	reg := tools.NewDefaultRegistry()

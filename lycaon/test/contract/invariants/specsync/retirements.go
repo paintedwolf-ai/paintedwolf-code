@@ -2,135 +2,91 @@ package specsync
 
 import (
 	"bytes"
-	"encoding/json"
+	"context"
 	"fmt"
-	"slices"
-	"sort"
+	"os/exec"
+	"path/filepath"
+	"strings"
 
-	"github.com/lycaon/lycaon/internal/nativemanifest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/releasecontract"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const (
-	retirementsSchemaPath  = "schemas/agent-public-retirements.json"
-	releasedBaselinesPath  = "lycaon/internal/db/released-baselines.json"
-	generatedContractsPath = "lycaon/internal/toolcontract/contracts.generated.go"
+	retirementsSchemaPath     = "schemas/agent-public-retirements.json"
+	generatedApprovalPath     = "lycaon/internal/settings/approval_tiers.generated.go"
+	generatedContractsPath    = "lycaon/internal/toolcontract/contracts.generated.go"
+	generatedHTTPArgsPath     = "lycaon/internal/secretmatch/http_arguments.generated.go"
 )
 
-type retirementEntry struct {
-	Successors      []string
-	ContentContract string
+type generatedContractPaths struct {
+	approvalGo  string
+	contractsGo string
+	httpArgsGo  string
+	retirements string
 }
 
-func (e *retirementEntry) UnmarshalJSON(raw []byte) error {
-	trimmed := bytes.TrimSpace(raw)
-	switch {
-	case bytes.HasPrefix(trimmed, []byte("[")):
-		return json.Unmarshal(trimmed, &e.Successors)
-	case bytes.HasPrefix(trimmed, []byte("{")):
-		var obj struct {
-			ContentContract string `json:"content_contract"`
-		}
-		if err := json.Unmarshal(trimmed, &obj); err != nil {
-			return err
-		}
-		e.ContentContract = obj.ContentContract
-		return nil
-	default:
-		return fmt.Errorf("retirement entry must be a successor list or content_contract object")
+func defaultGeneratedContractPaths(moduleRoot string) generatedContractPaths {
+	repoRoot := filepath.Dir(moduleRoot)
+	return generatedContractPaths{
+		approvalGo:  filepath.Join(moduleRoot, "internal", "settings", "approval_tiers.generated.go"),
+		contractsGo: filepath.Join(moduleRoot, "internal", "toolcontract", "contracts.generated.go"),
+		httpArgsGo:  filepath.Join(moduleRoot, "internal", "secretmatch", "http_arguments.generated.go"),
+		retirements: filepath.Join(repoRoot, "schemas", "agent-public-retirements.json"),
 	}
 }
 
-func checkRetirementsAndContractsDrift(retirementsJSON []byte, compiled map[string]toolcontract.Retirement, cfg nativemanifest.Config, releasedBaselinesJSON []byte) []string {
-	var violations []string
-	var doc struct {
-		Vocabularies struct {
-			Tools map[string]retirementEntry `json:"tools"`
-		} `json:"vocabularies"`
+// checkGeneratedNativeToolContracts runs the authoritative codegen-native-tool-contracts
+// generator in --check mode against the provided output and retirements paths.
+func checkGeneratedNativeToolContracts(ctx context.Context, moduleRoot string, paths generatedContractPaths) error {
+	cmd := exec.CommandContext(ctx, "go", "run", "./cmd/codegen-native-tool-contracts",
+		"--out-go", paths.approvalGo,
+		"--out-contract-go", paths.contractsGo,
+		"--out-http-arguments-go", paths.httpArgsGo,
+		"--retirements", paths.retirements,
+		"--check",
+	)
+	cmd.Dir = moduleRoot
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("codegen-native-tool-contracts --check failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
-	if err := json.Unmarshal(retirementsJSON, &doc); err != nil {
-		return []string{fmt.Sprintf("decode %s: %v", retirementsSchemaPath, err)}
-	}
-	if len(doc.Vocabularies.Tools) == 0 {
-		violations = append(violations, fmt.Sprintf("%s defines zero retired tools", retirementsSchemaPath))
-	}
-
-	schemaNames := make([]string, 0, len(doc.Vocabularies.Tools))
-	for name := range doc.Vocabularies.Tools {
-		schemaNames = append(schemaNames, name)
-	}
-	sort.Strings(schemaNames)
-
-	for _, name := range schemaNames {
-		want := doc.Vocabularies.Tools[name]
-		if len(want.Successors) == 0 && want.ContentContract == "" {
-			violations = append(violations, fmt.Sprintf("%s: retired tool %q has neither successors nor content_contract", retirementsSchemaPath, name))
-			continue
-		}
-		got, ok := compiled[name]
-		if !ok {
-			violations = append(violations, fmt.Sprintf("%s: retired tool %q missing from compiled %s", retirementsSchemaPath, name, generatedContractsPath))
-			continue
-		}
-		if !slices.Equal(got.Successors, want.Successors) || got.ContentContract != want.ContentContract {
-			violations = append(violations, fmt.Sprintf("%s: retired tool %q drifted (compiled=%+v, schema=%+v)", generatedContractsPath, name, got, want))
-		}
-	}
-
-	compiledNames := make([]string, 0, len(compiled))
-	for name := range compiled {
-		compiledNames = append(compiledNames, name)
-	}
-	sort.Strings(compiledNames)
-	for _, name := range compiledNames {
-		if _, ok := doc.Vocabularies.Tools[name]; !ok {
-			violations = append(violations, fmt.Sprintf("%s: compiled retired tool %q absent from %s", generatedContractsPath, name, retirementsSchemaPath))
-		}
-	}
-
-	if err := cfg.ValidateToolContracts(); err != nil {
-		violations = append(violations, fmt.Sprintf("nativemanifest.ValidateToolContracts: %v", err))
-	}
-	for name := range cfg.ToolContracts {
-		if _, ok := toolcontract.Lookup(name); !ok {
-			violations = append(violations, fmt.Sprintf("%s: live manifest tool %q missing from compiled toolcontract.Lookup", generatedContractsPath, name))
-		}
-	}
-
-	var baselines map[string]any
-	if err := json.Unmarshal(releasedBaselinesJSON, &baselines); err != nil {
-		violations = append(violations, fmt.Sprintf("decode %s: %v", releasedBaselinesPath, err))
-	}
-	return violations
+	return nil
 }
 
 var retirementRules = []invariants.Invariant{{
-	// W3/W5: schemas/agent-public-retirements.json, compiled toolcontract retirements,
-	// live nativemanifest tool contracts, and released-baselines metadata stay in step.
+	// W3/W5: generated native tool contracts match authoritative generation
+	// (including live contract fields and retirements) and released public
+	// vocabularies remain compatible with the newest merged release baseline.
 	Name: "retired-tools-and-generated-contracts-fresh",
 	Anchors: []invariants.Anchor{
 		invariants.File(retirementsSchemaPath),
-		invariants.File(releasedBaselinesPath),
+		invariants.File(generatedApprovalPath),
 		invariants.File(generatedContractsPath),
-		invariants.Func("internal/toolcontract", "RetiredNames"),
-		invariants.Func("internal/nativemanifest", "Load"),
+		invariants.File(generatedHTTPArgsPath),
+		invariants.Func("internal/releasecontract", "CheckCompatibility"),
+		invariants.Func("internal/releasecontract", "RetiredToolNames"),
 	},
 	Check: func(r *invariants.Run) {
-		retirementsJSON := r.Bytes(retirementsSchemaPath)
-		releasedBaselinesJSON := r.Bytes(releasedBaselinesPath)
-		cfg, err := nativemanifest.Load()
-		must(r, "load nativemanifest", err)
+		moduleRoot := configlayout.FindModuleRoot()
+		repoRoot := filepath.Dir(moduleRoot)
 
-		compiled := make(map[string]toolcontract.Retirement)
-		for _, name := range toolcontract.RetiredNames() {
-			if ret, ok := toolcontract.Retired(name); ok {
-				compiled[name] = ret
+		retiredNames, err := releasecontract.RetiredToolNames(r.Bytes(retirementsSchemaPath))
+		must(r, "parse retired tool names", err)
+		r.Expect("authoritative retirement catalog is non-empty", len(retiredNames) > 0)
+
+		if err := checkGeneratedNativeToolContracts(context.Background(), moduleRoot, defaultGeneratedContractPaths(moduleRoot)); err != nil {
+			r.Report("%v", err)
+		}
+
+		var compatOut bytes.Buffer
+		if err := releasecontract.CheckCompatibility(context.Background(), repoRoot, "", &compatOut); err != nil {
+			// Shallow test clones without release tags cannot run git-tag baseline diff;
+			// full clones and CI must pass release compatibility cleanly.
+			if !strings.Contains(err.Error(), "release history is shallow") && !strings.Contains(err.Error(), "no stable post-v1 release baseline") {
+				r.Report("releasecontract.CheckCompatibility: %v", err)
 			}
 		}
-		r.Expect("compiled retired tool set is non-empty", len(compiled) > 0)
-		r.Expect("live native manifest tool contracts are non-empty", len(cfg.ToolContracts) > 0)
-
-		reportAll(r, checkRetirementsAndContractsDrift(retirementsJSON, compiled, cfg, releasedBaselinesJSON))
 	},
 }}

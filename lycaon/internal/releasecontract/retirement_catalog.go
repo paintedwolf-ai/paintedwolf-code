@@ -7,6 +7,7 @@ import (
 	"io"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -134,6 +135,22 @@ func checkReleasedRetirements(previous, current vocabularyRetirements) error {
 		}
 	}
 	return nil
+}
+
+// RetiredToolNames parses schemas/agent-public-retirements.json using the
+// authoritative retirement decoder and returns sorted retired tool names.
+func RetiredToolNames(raw []byte) ([]string, error) {
+	retired, err := parseRetirements(raw)
+	if err != nil {
+		return nil, err
+	}
+	tools := retired.Vocabularies["tools"]
+	names := make([]string, 0, len(tools))
+	for name := range tools {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // checkContractIdentities refuses a contract named after a tool, which would make it look callable.

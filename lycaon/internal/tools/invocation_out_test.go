@@ -2,12 +2,12 @@ package tools_test
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"go/types"
 	"reflect"
 	"sync"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -330,35 +330,24 @@ func TestSourceWriteBoundsDiscardTheWholeChain(t *testing.T) {
 }
 
 func TestMergeScopeEnumClosureAndWriteChainInvariants(t *testing.T) {
-	// Enum closure: every MergeScope constant declared in invocation_out.go must be
+	// Enum closure: every MergeScope constant declared in the tools package must be
 	// explicitly covered so a future merge seam cannot bypass write ownership rules.
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "invocation_out.go", nil, 0)
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedTypes}, ".")
 	if err != nil {
-		t.Fatalf("parse invocation_out.go: %v", err)
+		t.Fatalf("load tools types: %v", err)
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Errors) > 0 {
+		t.Fatalf("load tools package: count=%d errs=%v", len(pkgs), pkgs[0].Errors)
+	}
+	scope := pkgs[0].Types.Scope()
+	named, ok := scope.Lookup("MergeScope").(*types.TypeName)
+	if !ok {
+		t.Fatal("MergeScope type not found in tools package scope")
 	}
 	declared := map[string]bool{}
-	for _, decl := range file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.CONST {
-			continue
-		}
-		isMergeScope := false
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			if ident, ok := vs.Type.(*ast.Ident); ok {
-				isMergeScope = ident.Name == "MergeScope"
-			} else if vs.Type != nil {
-				isMergeScope = false
-			}
-			if isMergeScope {
-				for _, name := range vs.Names {
-					declared[name.Name] = true
-				}
-			}
+	for _, name := range scope.Names() {
+		if c, ok := scope.Lookup(name).(*types.Const); ok && types.Identical(c.Type(), named.Type()) {
+			declared[name] = true
 		}
 	}
 	covered := map[string]tools.MergeScope{

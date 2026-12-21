@@ -23,16 +23,6 @@ func Retired(name string) (Retirement, bool) {
 	return retirement, ok
 }
 
-// RetiredNames returns all compiled retired tool names in deterministic sorted order.
-func RetiredNames() []string {
-	names := make([]string, 0, len(compiledRetirements))
-	for name := range compiledRetirements {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
-}
-
 // RetiredToolError is an authored reference to a retired tool. Site names where
 // the reference was authored; Retirement carries the recorded successor.
 type RetiredToolError struct {
