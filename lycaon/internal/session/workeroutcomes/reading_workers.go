@@ -201,7 +201,7 @@ func deriveRoundFacts(
 			out.Held, out.Queued = waiting, !waiting
 		case api.WorkerStatusWaiting:
 			out.Parked = true
-		default:
+		case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 		}
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
@@ -272,7 +272,7 @@ func buildJobWorkerReading(
 			round.Held, round.Queued = waiting, !waiting
 		case api.WorkerStatusWaiting:
 			round.Parked = true
-		default:
+		case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 		}
 	}
 
@@ -410,12 +410,7 @@ func resolvePrerequisiteState(ctx context.Context, req ReadParentRequest, job *a
 }
 
 func isJobActiveProducer(status api.WorkerStatus) bool {
-	switch status {
-	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
-		return true
-	default:
-		return false
-	}
+	return status.IsUnsettled()
 }
 
 func outcomeStatusFromJob(task api.WorkerTask) string {

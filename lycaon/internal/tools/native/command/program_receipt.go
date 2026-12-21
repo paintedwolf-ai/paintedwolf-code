@@ -160,8 +160,8 @@ func (f receiptFacts) reserveVerification(out *ProgramOutcome) {
 		return
 	}
 	var widest string
-	for _, verdict := range []string{api.SourceVerdictPassed, api.SourceVerdictFailed, api.SourceVerdictUnverifiable} {
-		if len(verdict) > len(widest) {
+	for _, v := range api.AllVerificationObservedVerdictValues() {
+		if verdict := string(v); len(verdict) > len(widest) {
 			widest = verdict
 		}
 	}

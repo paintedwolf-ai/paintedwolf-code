@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 )
 
 func TestReferencePublicationRespectsSessionPolicies(t *testing.T) {
@@ -30,14 +31,14 @@ func TestReferencePublicationRespectsSessionPolicies(t *testing.T) {
 			mgr := run.h.Sessions.Manager
 			pipeline := mgr.ToolPolicy.Pipeline
 			post := &oar.Rule{
-				SpecVersion: "1.0", ID: "OBSERVED_PLACES", Namespace: "project", Kind: oar.KindPolicy, Anchor: oar.AnchorToolPost,
+				SpecVersion: "1.0", ID: "OBSERVED_PLACES", Code: policycodetest.Declare(t, "OBSERVED_PLACES"), Namespace: "project", Kind: oar.KindPolicy, Anchor: oar.AnchorToolPost,
 				When:          "size(paintedwolf.secret_unresolved_places) > 0",
 				RequiresFacts: []string{"paintedwolf.secret_unresolved_places"},
 				Effect:        oarcore.EffectWarn, Enforcement: "enforce", OnError: "fail_closed",
 				OnFire: []oar.OnFireAction{oar.OnFireIncrementCounter}, Copy: oar.Copy{What: "Published references"},
 			}
 			publication := &oar.Rule{
-				SpecVersion: "1.0", ID: "REVIEW_PUBLICATION", Namespace: "project", Kind: oar.KindPolicy, Anchor: oar.AnchorReferencePublication,
+				SpecVersion: "1.0", ID: "REVIEW_PUBLICATION", Code: policycodetest.Declare(t, "REVIEW_PUBLICATION"), Namespace: "project", Kind: oar.KindPolicy, Anchor: oar.AnchorReferencePublication,
 				Effect: oarcore.EffectAllow, Enforcement: "enforce", OnError: "fail_closed",
 				OnFire: []oar.OnFireAction{oar.OnFireIncrementCounter}, Copy: oar.Copy{What: "Reference publication policy"},
 			}

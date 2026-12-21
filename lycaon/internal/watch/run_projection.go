@@ -70,6 +70,9 @@ func runPriority(status WatchRunStatus) int {
 		return 2
 	case RunPending:
 		return 1
+	case RunCompleted, RunFailed, RunFenced, RunCanceled,
+		RunSkippedOverlap, RunSkippedUnchanged, RunSkippedDailyCap, RunSkippedBusy, RunMissed:
+		return 0
 	default:
 		return 0
 	}

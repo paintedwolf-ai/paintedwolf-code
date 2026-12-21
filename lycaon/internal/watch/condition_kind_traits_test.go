@@ -6,45 +6,47 @@ import (
 	"testing"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 // Every declared kind follows its declared traits at each consumer: root-bound
 // kinds need a bound root grant, and only standing kinds may be drafted or kept.
 func TestConditionKindTraitsGovernEveryConsumer(t *testing.T) {
+	allKinds := watchkind.WatchKinds()
 	everyKind := map[string]map[string]bool{"coordinator": {}}
-	for kind := range allWatchConditionKinds {
+	for kind := range allKinds {
 		everyKind["coordinator"][kind] = true
 	}
 	rootless := allowedConditionsForCall(everyKind, "coordinator", true)
 	rooted := allowedConditionsForCall(everyKind, "coordinator", false)
 
-	for kind, traits := range allWatchConditionKinds {
+	for kind, traits := range allKinds {
 		t.Run(kind, func(t *testing.T) {
 			cond := awaitstore.Condition{Kind: kind, Root: "unbound"}
 
-			if rootless[kind] == traits.rootBound || !rooted[kind] {
-				t.Fatalf("rootless allow=%v rooted allow=%v for rootBound=%v", rootless[kind], rooted[kind], traits.rootBound)
+			if rootless[kind] == traits.SourceBacked || !rooted[kind] {
+				t.Fatalf("rootless allow=%v rooted allow=%v for rootBound=%v", rootless[kind], rooted[kind], traits.SourceBacked)
 			}
-			if covered := (Authority{}).Covers(Authority{}, []awaitstore.Condition{cond}, &cond); covered == traits.rootBound {
-				t.Fatalf("Covers without a root grant = %v for rootBound=%v", covered, traits.rootBound)
+			if covered := (Authority{}).Covers(Authority{}, []awaitstore.Condition{cond}, &cond); covered == traits.SourceBacked {
+				t.Fatalf("Covers without a root grant = %v for rootBound=%v", covered, traits.SourceBacked)
 			}
 			bindErr := bindAgentSources(&RegisterRequest{Conditions: []awaitstore.Condition{cond}})
-			if (bindErr != nil) != traits.rootBound {
-				t.Fatalf("bindAgentSources without a root grant err=%v for rootBound=%v", bindErr, traits.rootBound)
+			if (bindErr != nil) != traits.SourceBacked {
+				t.Fatalf("bindAgentSources without a root grant err=%v for rootBound=%v", bindErr, traits.SourceBacked)
 			}
-			if got := hasStandingSourceCondition([]awaitstore.Condition{cond}); got != traits.rootBound {
-				t.Fatalf("hasStandingSourceCondition = %v for rootBound=%v", got, traits.rootBound)
+			if got := hasStandingSourceCondition([]awaitstore.Condition{cond}); got != traits.SourceBacked {
+				t.Fatalf("hasStandingSourceCondition = %v for rootBound=%v", got, traits.SourceBacked)
 			}
 
 			reg := Registration{Owner: Owner{Kind: OwnerSession}, Lifecycle: Lifecycle{State: StateLive}, Conditions: []awaitstore.Condition{cond}}
-			if got := IsAgentWatchKeepable(reg); got != traits.standing {
-				t.Fatalf("IsAgentWatchKeepable = %v for standing=%v", got, traits.standing)
+			if got := IsAgentWatchKeepable(reg); got != traits.Standing {
+				t.Fatalf("IsAgentWatchKeepable = %v for standing=%v", got, traits.Standing)
 			}
 			_, draftErr := parseStandingDraftArg(map[string]any{"name": "Review", "prompt": "Check"}, []awaitstore.Condition{cond}, DeliveryCollect, false, false, true, "project", ToolDeps{})
 			var verr *ValidationError
 			kindRejected := errors.As(draftErr, &verr) && slices.Contains(verr.Fields, "conditions.0.kind")
-			if kindRejected == traits.standing || (traits.standing && draftErr != nil) {
-				t.Fatalf("standing draft kind rejection = %v (err %v) for standing=%v", kindRejected, draftErr, traits.standing)
+			if kindRejected == traits.Standing || (traits.Standing && draftErr != nil) {
+				t.Fatalf("standing draft kind rejection = %v (err %v) for standing=%v", kindRejected, draftErr, traits.Standing)
 			}
 		})
 	}

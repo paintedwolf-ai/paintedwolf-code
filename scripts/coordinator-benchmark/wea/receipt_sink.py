@@ -228,6 +228,22 @@ PUBLIC_NATIVE_RECEIPT_KEYS: tuple[str, ...] = (
 )
 
 
+def canary_failure_receipt(
+    receipt: Mapping[str, Any],
+    *,
+    default_schema: str,
+    default_tier: str,
+) -> dict[str, Any]:
+    """Build the blocked fallback receipt used when a canary leaks into output."""
+    return {
+        "schema": receipt.get("schema", default_schema),
+        "tier": receipt.get("tier", default_tier),
+        "status": "blocked",
+        "blocked_reason": "canary_in_receipt",
+        "passed": False,
+    }
+
+
 def emit_native_receipt(
     path: pathlib.Path,
     receipt: Mapping[str, Any],
@@ -241,13 +257,11 @@ def emit_native_receipt(
     """Serialize, screen, persist, and optionally emit an allowlisted native desktop receipt."""
     checked = serialize_and_screen(
         receipt,
-        failure_receipt={
-            "schema": receipt.get("schema", default_schema),
-            "tier": receipt.get("tier", default_tier),
-            "status": "blocked",
-            "blocked_reason": "canary_in_receipt",
-            "passed": False,
-        },
+        failure_receipt=canary_failure_receipt(
+            receipt,
+            default_schema=default_schema,
+            default_tier=default_tier,
+        ),
         allowlist=allowlist,
         forbidden_values=forbidden_values,
     )
