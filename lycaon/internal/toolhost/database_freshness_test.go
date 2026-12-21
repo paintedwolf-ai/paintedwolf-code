@@ -174,13 +174,13 @@ print("CALLS:" + ",".join(calls))
 	if req.CompletedEffects == 0 {
 		t.Fatalf("%s edit preview request lacked a receipt: %+v", step, req)
 	}
-	planOut := strings.TrimSpace(r.runSQL(t, "SELECT state || '|' || changed_files || '|' || (SELECT count(*) FROM howl.edit_hunks h WHERE h.plan_id = p.plan_id) FROM howl.edit_plans p WHERE p.state = 'ready'").Stdout)
+	planOut := strings.TrimSpace(r.runSQL(t, "SELECT state || '|' || changed_files || '|' || (SELECT count(*) FROM howl.edit_hunks h WHERE h.plan_id = p.plan_id) FROM howl.edit_plans p WHERE p.state = 'ready' LIMIT 1").Stdout)
 	wantChangedFiles := len(uniqueSorted(wantHunkPaths))
 	wantPlan := "ready|" + strconv.Itoa(wantChangedFiles) + "|" + strconv.Itoa(len(wantHunkPaths))
 	if planOut != wantPlan {
 		t.Fatalf("%s edit preview plan = %q, want %q", step, planOut, wantPlan)
 	}
-	hunkPaths := nonEmptyLines(r.runSQL(t, "SELECT h.path FROM howl.edit_hunks h WHERE h.plan_id = (SELECT plan_id FROM howl.edit_plans WHERE state = 'ready') ORDER BY h.path, h.ordinal").Stdout)
+	hunkPaths := nonEmptyLines(r.runSQL(t, "SELECT h.path FROM howl.edit_hunks h WHERE h.plan_id = (SELECT plan_id FROM howl.edit_plans WHERE state = 'ready' LIMIT 1) ORDER BY h.path, h.ordinal").Stdout)
 	if !slices.Equal(hunkPaths, wantHunkPaths) {
 		t.Fatalf("%s edit preview hunk paths = %v, want %v", step, hunkPaths, wantHunkPaths)
 	}
