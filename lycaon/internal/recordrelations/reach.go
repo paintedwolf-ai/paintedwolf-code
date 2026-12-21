@@ -189,11 +189,6 @@ var recordsCommandForms = []RecordsCommandForm{
 	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
 }
 
-// RecordsCommandForms returns the authoritative command forms admitted under command_scope: records.
-func RecordsCommandForms() []RecordsCommandForm {
-	return slices.Clone(recordsCommandForms)
-}
-
 // LookupRecordsCommandForm returns the typed records-scope form policy for name.
 func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
 	for _, f := range recordsCommandForms {
