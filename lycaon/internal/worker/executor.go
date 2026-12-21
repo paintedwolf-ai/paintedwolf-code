@@ -51,8 +51,9 @@ type LocalWorkerExecutor struct {
 	Workspace           WorkerProjectRoots
 	Injects             *prompts.InjectRenderer
 	TouchPaths          session.WorkerPhaseTouchPathsSource
-	Reports             ChangeReportDeps
-	Waits               *awaitstore.Store
+	Reports              ChangeReportDeps
+	Waits                *awaitstore.Store
+	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) []string
 }
 
 type WorkerExecutionSessions interface {
@@ -127,6 +128,9 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	var prompt string
 	if isContinuation {
 		facts := ParseContinuationEntryFacts(task.Prompt, task.Brief)
+		if e.CarriedSubscriptions != nil && strings.TrimSpace(task.ChildSessionID) != "" {
+			facts.CarriedSubscriptions = e.CarriedSubscriptions(ctx, task.ChildSessionID, task.ID)
+		}
 		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, parentID, facts)
 		if err != nil {
 			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)

@@ -22,9 +22,10 @@ type WorkerRoundFrame struct {
 	Workspace   string
 	PriorChange string
 	// EarlierResults are the worker's settled results, oldest first.
-	EarlierResults  []string
-	DeliveredResult string
-	PriorLegStatus  string
+	EarlierResults       []string
+	DeliveredResult      string
+	PriorLegStatus       string
+	CarriedSubscriptions []string
 }
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a

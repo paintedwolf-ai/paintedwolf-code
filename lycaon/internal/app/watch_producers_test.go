@@ -185,3 +185,85 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	repochange.Notify(t.Context(), repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: rootDir})
 	testutil.FailErr(t, "close resources", (&ServeApp{resources: res}).Close())
 }
+
+func TestBindWorkerOutcomeWatchesTransfersSubscriptionsAcrossRounds(t *testing.T) {
+	database := testdbfixture.Open(t, "watch_round_transfer.db")
+	rootDir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
+	repos := sessionstore.NewSQL(database)
+
+	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	childID := "child-transfer-1"
+	testdbseed.InsertChildSession(t, database, childID, parent.ID)
+
+	for _, job := range []struct {
+		id     string
+		status string
+	}{
+		{"job-round-1", "complete"},
+		{"job-round-2", "pending"},
+	} {
+		_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', '2026-12-21T12:00:00Z')`,
+			job.id, testdbseed.DefaultProjectID, parent.ID, childID, job.status)
+		testutil.FailErr(t, "insert "+job.id, err)
+	}
+	_, err = database.ExecContext(t.Context(), `INSERT INTO workers
+		(id, session_id, project_id, name, agent, scope_mode, brief, child_session_id, next_round_ordinal, next_message_seq, created_at, updated_at)
+		VALUES ('w-1', ?, ?, 'fixer', 'implementer', 'write', 'work', ?, 3, 1, '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
+		parent.ID, testdbseed.DefaultProjectID, childID)
+	testutil.FailErr(t, "insert worker", err)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, created_at, settled_at, started_by, next_round)
+		VALUES ('w-1', 1, 'job-round-1', 'local', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
+		       ('w-1', 2, 'job-round-2', 'local', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
+	testutil.FailErr(t, "insert worker rounds", err)
+
+	clock := testutil.NewFakeClock(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+	ws := watch.NewStore(database, clock)
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
+
+	exec := &worker.LocalWorkerExecutor{}
+	b := &serveBuilder{
+		startup: startupBootstrap{ctx: t.Context(), resources: newRuntimeResources()},
+		storage: persistence.Runtime{Database: database, Sessions: repos},
+		workerRuntime: &workerruntime.Runtime{
+			Cancel:   &worker.CancelService{},
+			Executor: exec,
+		},
+		server: server.Runtime{Coordinator: rt},
+	}
+	wireWatchProducers(b, ws)
+	bridge := &worker.SessionOutcomeBridge{}
+	bindWorkerOutcomeWatches(b, bridge)
+
+	sub, err := ws.Register(t.Context(), watch.RegisterRequest{
+		Owner:      watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: childID, WorkerJobID: "job-round-1"},
+		Delivery:   watch.DeliveryCollect,
+		Repeat:     true,
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Path: "src"}},
+	})
+	testutil.FailErr(t, "register worker subscription", err)
+
+	nextID := bridge.NextRoundJobID(t.Context(), "job-round-1")
+	if nextID != "job-round-2" {
+		t.Fatalf("expected next round job-round-2, got %q", nextID)
+	}
+	bridge.OnJobContinued(t.Context(), childID, "job-round-1", nextID)
+
+	carried := exec.CarriedSubscriptions(t.Context(), childID, "job-round-2")
+	if len(carried) != 1 || carried[0] != sub.Handle {
+		t.Fatalf("expected Executor.CarriedSubscriptions [%s], got %+v", sub.Handle, carried)
+	}
+
+	if none := bridge.NextRoundJobID(t.Context(), "job-round-2"); none != "" {
+		t.Fatalf("expected no next round for job-round-2, got %q", none)
+	}
+	bridge.OnJobRetired(t.Context(), childID, "job-round-2")
+	if after := exec.CarriedSubscriptions(t.Context(), childID, "job-round-2"); len(after) != 0 {
+		t.Fatalf("expected no carried subscriptions after retirement, got %+v", after)
+	}
+}

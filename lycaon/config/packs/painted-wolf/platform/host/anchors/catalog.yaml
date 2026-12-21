@@ -683,8 +683,8 @@ anchors:
     description: >-
       Host-authored opening entry for a worker round admitted at settlement
       as a continuation: the standing brief, the result just delivered,
-      opening instructions if any, and that background processes from the
-      previous round have ended.
+      opening instructions if any, carried live subscriptions if any, and
+      that background processes from the previous round have ended.
     trigger_class: assembly_inject
     surface: worker
     planes: [inform]
@@ -695,6 +695,9 @@ anchors:
         delivered_result: { type: string }
         opening_instruction_count: { type: int, required: true }
         opening_instructions: { type: "string[]" }
+        has_carried_subscriptions: { type: bool, required: true }
+        carried_subscription_count: { type: int, required: true }
+        carried_subscriptions: { type: "string[]" }
 
   - id: inject.source_changes
     title: Source change brief inject

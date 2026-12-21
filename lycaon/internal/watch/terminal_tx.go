@@ -182,12 +182,20 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 		return nil
 	}
 	now := s.clock.Now()
+	nowStr := now.UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var canceledLeases []string
+	if owner.Kind == OwnerJob && owner.WorkerJobID != "" {
+		canceledLeases, err = cancelJobWaitLeasesTx(ctx, tx, owner.SessionID, owner.WorkerJobID, nowStr)
+		if err != nil {
+			return err
+		}
+	}
 	regs, err := loadOwnerRegistrationsTx(ctx, tx, owner)
 	if err != nil {
 		return err
@@ -205,7 +213,7 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 		retiredIDs = append(retiredIDs, reg.WatchID)
 		wokeAll = append(wokeAll, woke...)
 	}
-	if len(retiredIDs) == 0 {
+	if len(retiredIDs) == 0 && len(canceledLeases) == 0 {
 		return nil
 	}
 	if err := tx.Commit(); err != nil {
@@ -213,6 +221,9 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 	}
 	for _, wID := range retiredIDs {
 		retireWatchRuntime(s, wID)
+	}
+	for _, leaseID := range canceledLeases {
+		s.heap.Remove(KindWaitDeadline, leaseID)
 	}
 	stopped, _ := s.IsSessionStopped(ctx, owner.SessionID)
 	for _, w := range wokeAll {

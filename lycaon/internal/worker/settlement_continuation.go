@@ -47,9 +47,10 @@ type SettlementAdmissionCheck func(ctx context.Context, req SettlementAdmissionR
 // ContinuationEntryFacts are the typed host facts stored once on a
 // continuation job and rendered through the worker-continuation pack template.
 type ContinuationEntryFacts struct {
-	Brief               string   `json:"brief,omitempty"`
-	DeliveredResult     string   `json:"delivered_result,omitempty"`
-	OpeningInstructions []string `json:"opening_instructions,omitempty"`
+	Brief                string   `json:"brief,omitempty"`
+	DeliveredResult      string   `json:"delivered_result,omitempty"`
+	OpeningInstructions  []string `json:"opening_instructions,omitempty"`
+	CarriedSubscriptions []string `json:"carried_subscriptions,omitempty"`
 }
 
 // ToMap projects ContinuationEntryFacts to the declared inject.worker_continuation
@@ -62,12 +63,21 @@ func (f ContinuationEntryFacts) ToMap() map[string]any {
 			cleaned = append(cleaned, s)
 		}
 	}
+	var carried []string
+	for _, handle := range f.CarriedSubscriptions {
+		if s := strings.TrimSpace(handle); s != "" {
+			carried = append(carried, s)
+		}
+	}
 	return map[string]any{
-		"has_brief":                 brief != "",
-		"brief":                     brief,
-		"delivered_result":          strings.TrimSpace(f.DeliveredResult),
-		"opening_instruction_count": len(cleaned),
-		"opening_instructions":      cleaned,
+		"has_brief":                  brief != "",
+		"brief":                      brief,
+		"delivered_result":           strings.TrimSpace(f.DeliveredResult),
+		"opening_instruction_count":  len(cleaned),
+		"opening_instructions":       cleaned,
+		"has_carried_subscriptions":  len(carried) > 0,
+		"carried_subscription_count": len(carried),
+		"carried_subscriptions":      carried,
 	}
 }
 

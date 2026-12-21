@@ -7,9 +7,11 @@ package workermessaging
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,7 +31,8 @@ const (
 
 // Delivery prepares and commits message pages through the worker records.
 type Delivery struct {
-	Records *workerrecords.Store
+	Records              *workerrecords.Store
+	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) []string
 }
 
 var _ assembly.MessageDeliveryRecorder = (*Delivery)(nil)
@@ -150,6 +153,9 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (inject.Wo
 		EarlierResults:  frame.EarlierResults,
 		DeliveredResult: frame.DeliveredResult,
 		PriorLegStatus:  frame.PriorLegStatus,
+	}
+	if d.CarriedSubscriptions != nil {
+		out.CarriedSubscriptions = d.CarriedSubscriptions(ctx, sess.ID, strings.TrimSpace(workercontext.Job(ctx)))
 	}
 	for _, m := range frame.Instructions {
 		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})
