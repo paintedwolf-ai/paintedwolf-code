@@ -164,6 +164,12 @@ def validate_task_selection(arguments):
     validate_selection(task_names(arguments), arguments[separator + 1:])
 
 
+def validate_worktree_inputs(root, arguments):
+    from verification_lifecycle.worktree_inputs import verify_worktree_inputs
+    separator = arguments.index("--") if "--" in arguments else len(arguments)
+    verify_worktree_inputs(root, task_names(arguments), arguments[separator + 1:])
+
+
 def refuse_below_shell_floor(arguments):
     from verification_plan import shell_floor_refusal
     refusal = shell_floor_refusal(task_names(arguments))
@@ -554,12 +560,14 @@ def main():
             if not scheduled_task(background_arguments):
                 raise ValueError("--background requires a queued verification command")
             validate_task_selection(background_arguments)
+            validate_worktree_inputs(root, background_arguments)
             probe_task_request(binary, root, background_arguments)
             return submit(root, binary, background_arguments, str(Path(__file__).resolve()), callback)
         refuse_below_shell_floor(arguments)
         if not scheduled_task(arguments):
             os.execv(binary, [binary, "-d", root, *arguments])
         validate_task_selection(arguments)
+        validate_worktree_inputs(root, arguments)
         # A nested request inside an admitted check runs at once, so there is no wait to protect.
         if not queue.inherited():
             probe_task_request(binary, root, arguments)

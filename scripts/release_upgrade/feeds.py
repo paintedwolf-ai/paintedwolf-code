@@ -6,8 +6,14 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import urllib.error
-import urllib.request
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import fetch_bytes
 
 import feed_signature
 import feed_signing
@@ -23,15 +29,15 @@ def digest(data: bytes) -> str:
 
 
 def read_bytes(url: str, limit: int) -> bytes | None:
-    request = urllib.request.Request(url, headers=PUBLIC_READ_HEADERS)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            if response.geturl() != url:
-                raise ValueError("upgrade evidence must not follow redirects")
-            raw = response.read(limit + 1)
-            if len(raw) > limit:
-                raise ValueError("upgrade evidence exceeds its size bound")
-            return raw
+        return fetch_bytes(
+            url,
+            max_bytes=limit,
+            headers=PUBLIC_READ_HEADERS,
+            no_redirect=True,
+            socket_timeout=30.0,
+            total_timeout=90.0,
+        )
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None
