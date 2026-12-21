@@ -6,13 +6,14 @@ description: Which stream a command program output carries.
 groups:
   awaits_publication: The stream's output is readable only once its program's publication commits.
   process: The stream carries a process's own output.
+  publication_files: The stream carries a scoped file copy published with the program's output.
 values:
   - id: stdout
-    groups: [process, awaits_publication]
+    groups: [process, awaits_publication, publication_files]
   - id: stderr
-    groups: [process, awaits_publication]
+    groups: [process, awaits_publication, publication_files]
   - id: effects
-    groups: [awaits_publication]
+    groups: [awaits_publication, publication_files]
   - id: detail
     groups: [awaits_publication]
   - id: source
