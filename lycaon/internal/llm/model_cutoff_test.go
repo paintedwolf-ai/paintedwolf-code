@@ -19,8 +19,9 @@ import (
 
 func setCutoffRules(t *testing.T, rules []modelinfo.CutoffRule) {
 	t.Helper()
+	prevCatalog := providerprofile.ActiveCatalogRules()
 	providerprofile.PublishCatalogRules(nil, nil, rules, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prevCatalog) })
 }
 
 func TestResolveModelCutoffExactAndLongestPrefixWins(t *testing.T) {
