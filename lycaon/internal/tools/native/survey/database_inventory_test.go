@@ -262,36 +262,35 @@ func TestDatabaseInventoryFreshnessUnderDelayedDelivery(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// Ordered quiet barrier uses the settled catalog generation directly.
-	t.Run("ordered_quiet_uses_catalog", func(t *testing.T) {
-		root := t.TempDir()
-		ctx := t.Context()
-		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
-		repochangetest.Watch(t, root)
-		tc := testfixture.Context(root)
-		tc.Identity.ProjectID = "p"
-		cat := sourcecatalog.New()
-		_, err := cat.Snapshot(ctx, "p", []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}})
-		testutil.FailErr(t, "warm snapshot", err)
-		v, _, _ := scopedSource(t, root, tc)
-		defer v.Close()
-		v.Catalog = cat
-		v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
-			return repochange.SettleQuiet
+func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
+	root := t.TempDir()
+	ctx := t.Context()
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+	repochangetest.Watch(t, root)
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	cat := sourcecatalog.New()
+	_, err := cat.Snapshot(ctx, "p", []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}})
+	testutil.FailErr(t, "warm snapshot", err)
+	v, _, _ := scopedSource(t, root, tc)
+	defer v.Close()
+	v.Catalog = cat
+	v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleQuiet
+	}
+	v.ensureScope()
+	v.watched = true
+	indexed := false
+	err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+		if e.Path == "a.go" {
+			indexed = e.RootID == v.Root.ID
 		}
-		v.ensureScope()
-		v.watched = true
-		indexed := false
-		err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
-			if e.Path == "a.go" {
-				indexed = e.RootID == v.Root.ID
-			}
-			return sourcecatalog.WalkContinue
-		})
-		testutil.FailErr(t, "walkSources quiet", err)
-		if !indexed {
-			t.Fatal("expected settled quiet barrier to use indexed catalog generation")
-		}
+		return sourcecatalog.WalkContinue
 	})
+	testutil.FailErr(t, "walkSources quiet", err)
+	if !indexed {
+		t.Fatal("expected settled quiet barrier to use indexed catalog generation")
+	}
 }
