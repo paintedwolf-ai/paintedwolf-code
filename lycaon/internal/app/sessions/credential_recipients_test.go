@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type coverageBodyRecorder struct {
@@ -527,8 +528,8 @@ func runCoverageCommandAndTerminalControls(
 	} {
 		_, err := exec.Invoke(t.Context(), call.name, call.args, tc)
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != toolrejection.OutboundSecretScreenFailedCode {
-			t.Fatalf("%s did not reject with %s: err=%v", call.name, toolrejection.OutboundSecretScreenFailedCode, err)
+		if !errors.As(err, &rej) || rej.Code != policycode.OutboundSecretScreenFailed {
+			t.Fatalf("%s did not reject with %s: err=%v", call.name, policycode.OutboundSecretScreenFailed, err)
 		}
 	}
 	if cmdRan.Load() != 2 || termRan.Load() != 2 {

@@ -53,6 +53,27 @@ func PublishCatalogRules(
 	return rules
 }
 
+// RestoreCatalogRules restores a previously captured CatalogRules snapshot
+// without discarding its model namespaces, thinking rules, or cutoffs.
+func RestoreCatalogRules(prev *CatalogRules) {
+	if prev == nil {
+		prev = &CatalogRules{}
+	}
+	catalogRulesWriteMu.Lock()
+	activeCatalogRules.Store(prev)
+	modelinfo.StoreCatalogSnapshot(prev.modelSnapshot())
+	catalogRulesWriteMu.Unlock()
+}
+
+// WithPromptCacheRules returns a derived immutable snapshot that replaces only
+// the prompt-cache rules while preserving this generation's model snapshot.
+func (r *CatalogRules) WithPromptCacheRules(promptCache []PromptCacheRule) *CatalogRules {
+	return &CatalogRules{
+		model:       r.modelSnapshot(),
+		promptCache: ClonePromptCacheRules(promptCache),
+	}
+}
+
 // ActiveCatalogRules returns the current immutable catalog-rules generation.
 func ActiveCatalogRules() *CatalogRules {
 	if cur := activeCatalogRules.Load(); cur != nil {

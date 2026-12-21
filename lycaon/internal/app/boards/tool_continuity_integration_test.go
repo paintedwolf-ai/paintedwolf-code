@@ -130,7 +130,7 @@ func seedWorkerRound(
 		JobID: jobID, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit "+jobID, err)
-	report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus}})
+	report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus)}})
 	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`,
 		string(report), ts, jobID)
 	testutil.FailErr(t, "complete "+jobID, err)

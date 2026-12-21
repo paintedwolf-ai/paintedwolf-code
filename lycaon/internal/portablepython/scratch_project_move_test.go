@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func assertCrossFolderPublishOrder(
@@ -172,7 +173,7 @@ except OSError as e:
 	var respMut portablepython.ToolResponse
 	testutil.FailErr(t, "decode output mutation response", json.Unmarshal([]byte(rawMut), &respMut))
 	deniedInGuest := respMut.CleanCompletion && respMut.ExitCode == 0 && strings.Contains(respMut.Stdout, "OUTPUT_WRITE_DENIED:")
-	stoppedByPolicy := !respMut.CleanCompletion && respMut.Stop != nil && respMut.Stop.Code == pythonruntime.StopEffectNotAllowed
+	stoppedByPolicy := !respMut.CleanCompletion && respMut.Stop != nil && respMut.Stop.Code == policycode.CommandEffectNotAllowed
 	if (!deniedInGuest && !stoppedByPolicy) || strings.Contains(respMut.Stdout, "UNEXPECTED_OUTPUT_WRITE") {
 		t.Fatalf("expected $output write refusal, got %+v", respMut)
 	}

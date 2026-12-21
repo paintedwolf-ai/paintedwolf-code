@@ -121,7 +121,7 @@ func TestToolAndStandingWatchesValidateRefsAndPathsAlike(t *testing.T) {
 	for _, prefix := range refPrefixes {
 		for _, name := range refNames {
 			ref := prefix + name
-			_, toolErr := parseGitRefCondition("c", map[string]any{"root": "main", "ref": ref}, nil)
+			_, toolErr := parseGitRefCondition("c", map[string]any{"root": "main", "ref": ref})
 			_, standingErr := validateStandingCondition("c", awaitstore.Condition{Kind: "git_ref", Root: "main", Ref: ref}, Authority{}, "UTC", nil, time.Time{})
 			if (toolErr == nil) != (standingErr == nil) {
 				t.Errorf("ref %q: tool accepts %v, standing accepts %v", ref, toolErr == nil, standingErr == nil)
@@ -136,7 +136,7 @@ func TestToolAndStandingWatchesValidateRefsAndPathsAlike(t *testing.T) {
 			if strings.TrimSpace(rel) == "" {
 				continue
 			}
-			_, toolErr := parseFileChangeCondition("c", map[string]any{"root": "main", "path": rel}, nil)
+			_, toolErr := parseFileChangeCondition("c", map[string]any{"root": "main", "path": rel})
 			_, standingErr := validateStandingCondition("c", awaitstore.Condition{Kind: "file_change", Root: "main", Path: rel}, Authority{}, "UTC", nil, time.Time{})
 			if (toolErr == nil) != (standingErr == nil) {
 				t.Errorf("path %q: tool accepts %v, standing accepts %v", rel, toolErr == nil, standingErr == nil)

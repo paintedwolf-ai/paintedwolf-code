@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
@@ -227,7 +228,7 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 	}
 	_, err = runner.Run(ctx, map[string]any{"code": "print(1)"}, tcVanished)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "CWD_OUT_OF_SCOPE" {
+	if reject == nil || reject.Code != policycode.CwdOutOfScope {
 		t.Fatalf("sole root removed after approval: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, reject)
 	}
 
@@ -243,7 +244,7 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 		{"detached_script", map[string]any{"script": "run.py"}},
 	} {
 		_, err = runner.Run(ctx, call.args, tcDetached)
-		if r := toolrejection.AsToolReject(err); r == nil || r.Code != "CWD_OUT_OF_SCOPE" {
+		if r := toolrejection.AsToolReject(err); r == nil || r.Code != policycode.CwdOutOfScope {
 			t.Fatalf("%s: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", call.name, err, r)
 		}
 	}
@@ -272,7 +273,7 @@ func TestPythonApprovalAndExecutionAgreeOnWorkingDirectory(t *testing.T) {
 	)
 	needsCWD := func(err error) bool {
 		r := toolrejection.AsToolReject(err)
-		return r != nil && r.Code == "CWD_OUT_OF_SCOPE"
+		return r != nil && r.Code == policycode.CwdOutOfScope
 	}
 	for _, c := range calls {
 		t.Run(c.name, func(t *testing.T) {

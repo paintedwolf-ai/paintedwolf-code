@@ -309,7 +309,7 @@ func TestDispatchRequiresOfferedBindingBeforePolicyAndAtOwner(t *testing.T) {
 			if tc.name == "mcp_lookup" {
 				publish("")
 				_, err := reg.Run(t.Context(), tc.name, nil, tools.ToolContext{Turn: tools.InvocationTurn{TurnOfferedToolNames: []string{tc.name}, TurnOfferedToolBindings: map[string]string{tc.name: ""}}})
-				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_NOT_OFFERED" {
+				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolNotOffered {
 					t.Fatalf("unknown provider dispatched: %v", err)
 				}
 				publish(tc.to)
@@ -320,12 +320,12 @@ func TestDispatchRequiresOfferedBindingBeforePolicyAndAtOwner(t *testing.T) {
 			offer.Effects.ArgsTruncated = true
 			exec := NewExecutor(nil, reg, "implement")
 			_, err = exec.Invoke(t.Context(), tc.name, nil, offer)
-			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_NOT_OFFERED" {
+			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolNotOffered {
 				t.Fatalf("binding was not checked before argument validation: %v", err)
 			}
 			offer.Effects.ArgsTruncated = false
 			_, err = reg.Run(t.Context(), tc.name, nil, offer)
-			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_NOT_OFFERED" || len(invoked) != 1 {
+			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolNotOffered || len(invoked) != 1 {
 				t.Fatalf("stale dispatch err=%v invoked=%v", err, invoked)
 			}
 			offer.Turn.TurnOfferedToolBindings[tc.name] = after

@@ -33,7 +33,7 @@ func makeObjectiveRow(id, label, turnID, identity, version, kind, selector, expe
 					Version:  version,
 				},
 				Predicate: progress.VerificationPredicate{
-					Kind:     kind,
+					Kind:     progress.VerificationPredicateKind(kind),
 					Selector: selector,
 					Expected: expected,
 				},

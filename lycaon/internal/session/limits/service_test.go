@@ -56,7 +56,7 @@ func TestFallbackBudgetDerivesLimitsFromPartialOverrides(t *testing.T) {
 		{LiveBudgetPct: 37},
 		{MaxLiveBudgetTokens: 20000},
 	} {
-		_, got, _ := fallbackBudget(fixedConfig{raw})
+		_, got := fallbackBudget(raw)
 		pct, capTokens := defaults.LiveBudgetPct, defaults.MaxLiveBudgetTokens
 		if raw.LiveBudgetPct > 0 {
 			pct = raw.LiveBudgetPct

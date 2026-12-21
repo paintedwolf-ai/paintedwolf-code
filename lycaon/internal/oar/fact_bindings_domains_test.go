@@ -303,7 +303,6 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 			gc.Workers.ScopeMode = tc.scopeMode
 			gc.Execution.NetworkMode = tc.networkMode
 			gc.Progress.ProgressOpenItems = tc.progressOpen
-			gc.Workflow.SynthesisDelayCount = tc.synthesisDelay
 			gc.Workers.ActiveWorkerCount = tc.activeWorkers
 			gc.Execution.SettledProcesses = tc.settledProcs
 			gc.Source.ReproducedSourceLines = tc.reproducedLines
@@ -361,7 +360,6 @@ func TestSiblingSameTypeFieldSwapBreaksCompiledRule(t *testing.T) {
 	gcSwapped.Workers.ScopeMode = string(api.TaskScopeModeWrite)
 	gcSwapped.Execution.NetworkMode = "isolated"
 	gcSwapped.Progress.ProgressOpenItems = 1   // swapped from 3
-	gcSwapped.Workflow.SynthesisDelayCount = 3 // swapped from 1
 	gcSwapped.Workers.ActiveWorkerCount = 2
 	gcSwapped.Execution.SettledProcesses = 4
 	gcSwapped.Source.ReproducedSourceLines = 19

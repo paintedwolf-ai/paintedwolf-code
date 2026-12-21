@@ -93,7 +93,7 @@ func TestValidatePromptCacheChecksEveryProfileARuleNames(t *testing.T) {
 	}{
 		{"no profiles", PromptCacheRule{Prefixes: []string{"x"}}, "profiles is required"},
 		{"no models or prefixes", PromptCacheRule{Profiles: []string{"automatic"}}, "models or prefixes is required"},
-		{"legacy match", PromptCacheRule{Profiles: []string{"automatic"}, LegacyMatch: []string{"x"}}, "match is not supported"},
+		{"legacy match", PromptCacheRule{Profiles: []string{"automatic"}, LegacyPrefixes: []string{"x"}}, "match is not supported"},
 		{"unknown profile", PromptCacheRule{Profiles: []string{"missing"}, Prefixes: []string{"x"}}, "unknown profile"},
 		{"marker on local", PromptCacheRule{Profiles: []string{"automatic", "local"}, Prefixes: []string{"x"}, Marker: &marker}, `on "local"`},
 	}
@@ -171,7 +171,7 @@ func TestPromptCacheRuleReplacesOnlyTheBridgeMinimum(t *testing.T) {
 		"automatic": {Profile: "automatic", Mode: PromptCacheAutomaticPrefix},
 	}
 	minimum := PrefixMinimum{Tokens: 4096}
-	rules := []PromptCacheRule{{Profiles: []string{"bridged"}, Match: []string{"m"}, MinPrefixTokens: &minimum}}
+	rules := []PromptCacheRule{{Profiles: []string{"bridged"}, Prefixes: []string{"m"}, MinPrefixTokens: &minimum}}
 	if err := ValidatePromptCache(profiles, rules); err != nil {
 		t.Fatalf("ValidatePromptCache() = %v", err)
 	}
@@ -180,7 +180,7 @@ func TestPromptCacheRuleReplacesOnlyTheBridgeMinimum(t *testing.T) {
 		t.Fatalf("bridge = %+v, want %+v", got, want)
 	}
 
-	automatic := []PromptCacheRule{{Profiles: []string{"automatic"}, Match: []string{"m"}, MinPrefixTokens: &minimum}}
+	automatic := []PromptCacheRule{{Profiles: []string{"automatic"}, Prefixes: []string{"m"}, MinPrefixTokens: &minimum}}
 	if err := ValidatePromptCache(profiles, automatic); err == nil || !strings.Contains(err.Error(), "needs mode explicit_breakpoints") {
 		t.Fatalf("ValidatePromptCache() = %v, want a minimum off explicit breakpoints refused", err)
 	}
@@ -193,10 +193,10 @@ func TestRequirePromptCacheBridgesCoversProfilesAndRules(t *testing.T) {
 		"bridged":   {Mode: PromptCacheExplicitBreakpoints, Bridge: bridge},
 		"automatic": {Mode: PromptCacheAutomaticPrefix},
 	}
-	if err := RequirePromptCacheBridges(profiles, []PromptCacheRule{{Profiles: []string{"automatic"}, Match: []string{"m"}, Mode: &explicit, Bridge: &bridge}}); err != nil {
+	if err := RequirePromptCacheBridges(profiles, []PromptCacheRule{{Profiles: []string{"automatic"}, Prefixes: []string{"m"}, Mode: &explicit, Bridge: &bridge}}); err != nil {
 		t.Fatalf("bridged resolutions refused: %v", err)
 	}
-	if err := RequirePromptCacheBridges(profiles, []PromptCacheRule{{Profiles: []string{"automatic"}, Match: []string{"m"}, Mode: &explicit}}); err == nil {
+	if err := RequirePromptCacheBridges(profiles, []PromptCacheRule{{Profiles: []string{"automatic"}, Prefixes: []string{"m"}, Mode: &explicit}}); err == nil {
 		t.Fatal("a rule resolving explicit breakpoints without a bridge was accepted")
 	}
 	if err := RequirePromptCacheBridges(map[string]PromptCachePolicy{"bare": {Mode: PromptCacheExplicitBreakpoints}}, nil); err == nil {

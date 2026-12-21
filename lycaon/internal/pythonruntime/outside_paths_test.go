@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestRefusingRootFSPreAndPostActivation(t *testing.T) {
@@ -321,7 +322,7 @@ func (o *denyPathObserver) Admit(_ context.Context, op ReachedOperation) (Operat
 			Kind:   DecisionStop,
 			Reason: "stopped by test policy",
 			Stop: &TerminalStop{
-				Code:   StopEffectNotAllowed,
+				Code:   policycode.CommandEffectNotAllowed,
 				Reason: "stopped by test policy",
 			},
 		}, nil

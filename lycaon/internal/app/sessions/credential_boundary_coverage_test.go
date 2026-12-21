@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func activeCredentialSecrets(files *credentialFiles, projectID string) map[string]bool {
@@ -365,7 +366,7 @@ func assertControlledToolRecipientControl(t *testing.T, root string, files *cred
 		"url": toolRecorder.URL, "method": "POST", "body_text": rotatedVal,
 	}, tc)
 	var refusal *toolrejection.ToolReject
-	if outboundCards != 1 || !errors.As(err, &refusal) || refusal.Code != toolrejection.OutboundSecretDeniedCode {
+	if outboundCards != 1 || !errors.As(err, &refusal) || refusal.Code != policycode.OutboundSecretDenied {
 		t.Fatalf("tool admission failed to block rotated boundary value: cards=%d err=%v", outboundCards, err)
 	}
 	toolMu.Lock()

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
@@ -47,7 +48,7 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 		if rej == nil {
 			t.Fatalf("%s error = %v, want *toolrejection.ToolReject", toolName, err)
 		}
-		if rej.Code != wantCode {
+		if rej.Code.String() != wantCode {
 			t.Fatalf("%s rejection code = %q, want %q (data=%+v)", toolName, rej.Code, wantCode, rej.Data)
 		}
 		rawCWD, present := rej.Data["cwd"]
@@ -63,14 +64,14 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 		gc.ObserveToolCall(toolName, args)
 		gc.DeriveToolClassFacts()
 		gc.ObservedRejectCode = rej.Code
-		gc.PutRejectData(rej.Code, rej.Data)
+		gc.PutRejectData(rej.Code.String(), rej.Data)
 
 		res, evalErr := pipeline.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)
 		contractcheck.FailErr(t, "evaluate OAR policy for "+toolName+" "+wantCode, evalErr)
 		if res.Decision == nil {
 			t.Fatalf("%s %s produced no OAR decision", toolName, wantCode)
 		}
-		if res.Decision.Code != wantCode {
+		if res.Decision.Code.String() != wantCode {
 			t.Errorf("%s OAR decision code = %q, want %q", toolName, res.Decision.Code, wantCode)
 		}
 		if gc.Invocation.Tool != toolName {
@@ -167,7 +168,7 @@ func TestCwdRefusalPoliciesMatchRealProducers(t *testing.T) {
 		gc := oar.NewGuardContext()
 		gc.ObserveToolCall("read", map[string]any{"path": "README.md"})
 		gc.DeriveToolClassFacts()
-		gc.ObservedRejectCode = code
+		gc.ObservedRejectCode = policycode.Code{Name: code}
 		gc.PutRejectData(code, map[string]any{"cwd": "/etc"})
 		res, evalErr := pipeline.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)
 		contractcheck.FailErr(t, "evaluate unlisted tool "+code, evalErr)

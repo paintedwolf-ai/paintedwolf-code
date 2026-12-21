@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp(t *testing.T) {
@@ -82,7 +83,7 @@ except OSError as e:
     print("DENIED:" + str(e.errno))`,
 		})
 		testutil.FailErr(t, "execute read-only shared temp check", err)
-		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("read-only write to .tmp via parent was not stopped by policy: %+v", resp)
 		}
 		if resp.AdmissionEvidence == nil {
@@ -92,7 +93,7 @@ except OSError as e:
 		for _, rec := range resp.AdmissionEvidence.Admissions() {
 			if rec.OperationID == resp.Stop.OperationID &&
 				rec.Family == pythonruntime.EffectFilesystemWrite &&
-				rec.StopCode == pythonruntime.StopEffectNotAllowed &&
+				rec.StopCode == policycode.CommandEffectNotAllowed &&
 				rec.Target.RelPath == ".tmp/leak.txt" {
 				matchedStop = true
 				t.Logf("backend=%s stop=%s op=%s target=%s/%s", resp.Backend, rec.StopCode, rec.Operation, rec.Target.RootID, rec.Target.RelPath)

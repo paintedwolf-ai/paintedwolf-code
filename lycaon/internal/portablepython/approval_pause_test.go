@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type pythonPauseApprovalGate struct {
@@ -180,7 +181,7 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 	// 1. Missing script fails with typed TOOL_ARGS_INVALID BEFORE approval pause is ever requested.
 	_, err = executor.Invoke(t.Context(), "python", map[string]any{"script": "tools/missing.py"}, tc)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("missing script err = %v, want *ToolReject(TOOL_ARGS_INVALID)", err)
 	}
 	if pauseMgr.calls.Load() != 0 {
@@ -204,7 +205,7 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 	_, err = executor.Invoke(t.Context(), "python", map[string]any{"script": "tools/run.py"}, tc)
 	testutil.FailErr(t, "pause script replacement setup", pauseSetupErr)
 	reject = nil
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("replaced script err = %v, want *ToolReject(TOOL_ARGS_INVALID)", err)
 	}
 	if pauseMgr.calls.Load() != 1 {
@@ -291,7 +292,7 @@ func verifyWorkerBranchApprovalPauseRevalidation(t *testing.T, base string, exec
 			beforeValidate, branchHook.validateCalls.Load(), beforeRejected, branchHook.validateRejected.Load())
 	}
 	var ownerReject *toolrejection.ToolReject
-	if !errors.As(err, &ownerReject) || ownerReject.Code != "TOOL_OWNER_FAILED" {
+	if !errors.As(err, &ownerReject) || ownerReject.Code != policycode.ToolOwnerFailed {
 		t.Fatalf("branch switch during approval err = %T (%v), want *toolrejection.ToolReject TOOL_OWNER_FAILED", err, err)
 	}
 	if _, statErr := os.Stat(workerMarker); !os.IsNotExist(statErr) {

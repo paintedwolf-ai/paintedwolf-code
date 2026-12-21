@@ -50,9 +50,9 @@ func TestWireProjectConditionArgumentSemantics(t *testing.T) {
 	cal := &wire.WatchCalendarSchedule{Days: []string{"weekdays"}, Times: []string{"09:00"}}
 	timerFrom := ConditionFromWire(wire.WatchCondition{
 		Kind:         " timer ",
-		DelayMs:      1500,
+		DelayMs:      int64Ptr(1500),
 		At:           " 2026-12-16T09:00:00Z ",
-		EveryMinutes: 30,
+		EveryMinutes: int64Ptr(30),
 		Calendar:     cal,
 	})
 	if timerFrom.Kind != "timer" || timerFrom.DelayMS != 1500 || timerFrom.At != "2026-12-16T09:00:00Z" ||
@@ -62,8 +62,8 @@ func TestWireProjectConditionArgumentSemantics(t *testing.T) {
 		t.Fatalf("timer ConditionFromWire = %+v", timerFrom)
 	}
 	timerTo := ConditionToWire(timerFrom)
-	if timerTo.Kind != "timer" || timerTo.DelayMs != 1500 || timerTo.At != "2026-12-16T09:00:00Z" ||
-		timerTo.EveryMinutes != 30 || timerTo.Calendar == nil ||
+	if timerTo.Kind != "timer" || timerTo.DelayMs == nil || *timerTo.DelayMs != 1500 || timerTo.At != "2026-12-16T09:00:00Z" ||
+		timerTo.EveryMinutes == nil || *timerTo.EveryMinutes != 30 || timerTo.Calendar == nil ||
 		!slices.Equal(timerTo.Calendar.Days, []string{"weekdays"}) {
 		t.Fatalf("timer ConditionToWire = %+v", timerTo)
 	}
@@ -189,3 +189,5 @@ func TestWatchAdmissionRejectsUnknownAndInappropriateKinds(t *testing.T) {
 		}
 	}
 }
+
+func int64Ptr(v int64) *int64 { return &v }

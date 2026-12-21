@@ -189,7 +189,7 @@ func TestAdaptiveCatalogRulesDisplaySummarizedAndFiveControls(t *testing.T) {
 		if rule.Style != string(modelinfo.ThinkStyleAdaptive) {
 			continue
 		}
-		for _, model := range rule.Match {
+		for _, model := range slices.Concat(rule.Models, rule.Prefixes) {
 			adaptiveCount++
 			p := anthropic.New("anthropic", "https://api.anthropic.com/v1", "k", []modelinfo.Entry{{ID: model}})
 			appReq := p.Prepare(modelcall.CompletionRequest{Model: model, Think: modelcall.ThinkMedium}, false)
@@ -261,7 +261,7 @@ func TestAlwaysOnCatalogRulesRejectDisabledOverrideOnRequestPath(t *testing.T) {
 		if !rule.AlwaysOn {
 			continue
 		}
-		for _, model := range rule.Match {
+		for _, model := range slices.Concat(rule.Models, rule.Prefixes) {
 			if seen[model] {
 				continue
 			}

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func instructWorkerTestMeta() tools.ToolMeta {
@@ -465,7 +466,7 @@ func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *te
 	if executed {
 		t.Fatal("revoked tool handler must never execute")
 	}
-	if !slices.Contains(inv.facts.Codes, "TOOL_NOT_OFFERED") {
+	if !slices.Contains(inv.facts.Codes, policycode.ToolNotOffered) {
 		t.Fatalf("revoked tool execution codes = %v, want TOOL_NOT_OFFERED", inv.facts.Codes)
 	}
 }
@@ -485,14 +486,14 @@ func TestDeferredOutsideRosterGetsLoadPathWhileIllegalNameDoesNot(t *testing.T) 
 	}
 
 	// Legal deferred call outside live roster -> tool_loadable == true.
-	deferredRefusal := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "instruct_worker"}, tctx, "TOOL_NOT_OFFERED", nil)
+	deferredRefusal := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "instruct_worker"}, tctx, policycode.ToolNotOffered, nil)
 	deferredTR := toolrejection.AsToolReject(deferredRefusal)
 	if deferredTR == nil || deferredTR.Data["tool_loadable"] != true {
 		t.Fatalf("legal deferred tool must get load-and-retry path: %+v", deferredRefusal)
 	}
 
 	// Illegal / unknown tool name -> tool_loadable == false.
-	illegalRefusal := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "totally_illegal_tool"}, tctx, "TOOL_NOT_OFFERED", nil)
+	illegalRefusal := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "totally_illegal_tool"}, tctx, policycode.ToolNotOffered, nil)
 	illegalTR := toolrejection.AsToolReject(illegalRefusal)
 	if illegalTR == nil || illegalTR.Data["tool_loadable"] != false {
 		t.Fatalf("illegal tool name must not get load-and-retry path: %+v", illegalRefusal)

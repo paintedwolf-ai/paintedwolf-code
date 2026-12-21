@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/surfacecatalog"
 )
 
 func TestOffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
@@ -43,7 +44,7 @@ func TestOffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 			}
 			call := api.ToolCall{ID: "call", Name: tc.tool}
 			got := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, call, ctx, nil, 0, "", api.CoordinatorRunContext{})
-			if got.invoked || got.receipt != nil || got.reject == nil || got.reject.Code() != tc.want {
+			if got.invoked || got.receipt != nil || got.reject == nil || got.reject.Code().String() != tc.want {
 				t.Fatalf("invoked=%t receipt=%v refusal=%+v want %s", got.invoked, got.receipt, got.reject, tc.want)
 			}
 			data := refusalDetails(got.reject)
@@ -190,7 +191,7 @@ func TestRefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 		},
 		{
 			name:    "declared_orchestrate_mode_never_promises_direct_work",
-			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyOrchestrate},
+			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate},
 			history: hostCycleHistory,
 			fullState: surface.ImplementSessionState{
 				WorkersInFlight: 1,

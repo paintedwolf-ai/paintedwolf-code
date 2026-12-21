@@ -232,7 +232,7 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 		if res.Status != workerDecisionNeededKind {
 			t.Fatalf("status=%q, want %q (never all_workers_idle or parked)", res.Status, workerDecisionNeededKind)
 		}
-		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != string(workeroutcomes.WaitInterruptDecision) {
+		if len(res.Conditions) != 1 || res.Conditions[0].Outcome != await.Outcome(workeroutcomes.WaitInterruptDecision) {
 			t.Fatalf("conditions=%+v, want outcome %q", res.Conditions, workeroutcomes.WaitInterruptDecision)
 		}
 		if _, armed, _ := h.awaitDB.ForSession(t.Context(), h.sessionID); armed {

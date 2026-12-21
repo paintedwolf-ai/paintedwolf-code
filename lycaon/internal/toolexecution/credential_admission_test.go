@@ -157,7 +157,7 @@ func TestCredentialFileAdmissionSanitizesRejectionAndPreservesRetryableCoverageI
 		}
 		_, err := executor.Invoke(t.Context(), "probe", map[string]any{}, tc)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Retryable {
+		if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || reject.Retryable {
 			t.Fatalf("reject = %+v (err=%v)", reject, err)
 		}
 		reason, _ := reject.Data["reason"].(string)
@@ -184,7 +184,7 @@ func TestCredentialFileAdmissionSanitizesRejectionAndPreservesRetryableCoverageI
 		}
 		_, err := executor.Invoke(t.Context(), "probe", map[string]any{}, tc)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || !reject.Retryable {
+		if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || !reject.Retryable {
 			t.Fatalf("reject = %+v (err=%v), want retryable CoverageIssue reject", reject, err)
 		}
 		if reject.Data["fault_stage"] != secretmatch.FaultStageManagedSecretStore || reject.Data["coverage_reason"] != projectroot.CoverageReasonCoverageLost {

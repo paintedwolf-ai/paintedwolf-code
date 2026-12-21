@@ -375,8 +375,8 @@ func TestOutsideLocationRenameAndProtectedControlPlanePaths(t *testing.T) {
 	}
 
 	// Protected key-material file under a folder location must be unavailable.
-	prevKeys := confine.SetKeyMaterialPathsSource(func() []string { return []string{"~/.ssh/"} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(prevKeys) })
+	prevKeys := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{"~/.ssh/"}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(prevKeys) })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	sshDir := filepath.Join(home, ".ssh")

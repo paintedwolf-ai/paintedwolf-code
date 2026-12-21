@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type mutableTestRegistry struct {
@@ -250,7 +251,7 @@ func (h *warmStandingHarness) toolContext(turn coordinatorTurnRequest) tools.Too
 func (h *warmStandingHarness) assertToolDenied(t *testing.T, turn coordinatorTurnRequest, callID, name, msgID string, wantInvoked int) {
 	t.Helper()
 	res := h.loop.Tools.executeToolCall(context.Background(), h.sess, h.sess.ID, "run", nil, api.ToolCall{ID: callID, Name: name, Args: map[string]any{}}, h.toolContext(turn), nil, 0, msgID, api.CoordinatorRunContext{})
-	if res.succeeded() || res.facts.PrimaryCode() != "TOOL_NOT_OFFERED" {
+	if res.succeeded() || res.facts.PrimaryCode() != policycode.ToolNotOffered {
 		t.Fatalf("revoked tool %q must be denied with TOOL_NOT_OFFERED, got outcome=%s code=%q", name, res.facts.Outcome, res.facts.PrimaryCode())
 	}
 	if h.invoked[name] != wantInvoked {
@@ -276,7 +277,7 @@ func TestStandingGrantCannotCrossProviderRebind(t *testing.T) {
 	testutil.FailErr(t, "refresh", err)
 	call := api.ToolCall{ID: "stale", Name: name, Args: map[string]any{}}
 	res := h.loop.Tools.executeToolCall(t.Context(), h.sess, h.sess.ID, "run", nil, call, refreshed, nil, 0, "assistant", api.CoordinatorRunContext{})
-	if res.facts.PrimaryCode() != "TOOL_NOT_OFFERED" || h.invoked[name] != 0 || res.receipt != nil {
+	if res.facts.PrimaryCode() != policycode.ToolNotOffered || h.invoked[name] != 0 || res.receipt != nil {
 		t.Fatalf("rebound tool inherited invocation: %+v", res)
 	}
 	next := h.buildTurn(t, 1, "reconcile replacement")
@@ -620,7 +621,7 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 		},
 	}
 	deniedRes := loop.Tools.executeToolCall(ctx, sess, sess.ID, "run", nil, api.ToolCall{ID: "tc-revoked-mcp", Name: "mcp_github_revoked", Args: map[string]any{}}, tctx, nil, 0, "a1", api.CoordinatorRunContext{})
-	if deniedRes.succeeded() || deniedRes.facts.PrimaryCode() != "TOOL_NOT_OFFERED" {
+	if deniedRes.succeeded() || deniedRes.facts.PrimaryCode() != policycode.ToolNotOffered {
 		t.Fatalf("revoked non-catalog tool must be denied with TOOL_NOT_OFFERED, got outcome=%s code=%q", deniedRes.facts.Outcome, deniedRes.facts.PrimaryCode())
 	}
 	if invoked["mcp_github_revoked"] != 0 {

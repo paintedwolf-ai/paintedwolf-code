@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
@@ -143,19 +144,19 @@ func TestBindPythonCWDAndScript(t *testing.T) {
 	// Regular file as cwd must fail with CWD_NOT_DIRECTORY.
 	_, err = BindPythonCWD(context.Background(), tc, layout, "$api/tests/check.py")
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "CWD_NOT_DIRECTORY" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CwdNotDirectory {
 		t.Fatalf("expected CWD_NOT_DIRECTORY for regular file, got %v", err)
 	}
 
 	// Missing directory as cwd must fail with CWD_NOT_DIRECTORY.
 	_, err = BindPythonCWD(context.Background(), tc, layout, "$api/missing")
-	if !errors.As(err, &rej) || rej.Code != "CWD_NOT_DIRECTORY" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CwdNotDirectory {
 		t.Fatalf("expected CWD_NOT_DIRECTORY for missing dir, got %v", err)
 	}
 
 	// Outside path as cwd must fail with CWD_OUT_OF_SCOPE.
 	_, err = BindPythonCWD(context.Background(), tc, layout, "/outside/nope")
-	if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CwdOutOfScope {
 		t.Fatalf("expected CWD_OUT_OF_SCOPE for outside path, got %v", err)
 	}
 
@@ -333,11 +334,11 @@ func TestPythonFieldVariableGrammarVirtualRootsAndLiteralPrefix(t *testing.T) {
 	var rej *toolrejection.ToolReject
 	for _, bad := range []string{"$1bad", "${1bad}", "${bad-name}", "$a-b/sub", "${}", "${api}tail", "$"} {
 		_, err := BindPythonCWD(ctx, tc, layout, bad)
-		if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
+		if !errors.As(err, &rej) || rej.Code != policycode.CwdOutOfScope {
 			t.Errorf("BindPythonCWD(%q) err = %v, want CWD_OUT_OF_SCOPE", bad, err)
 		}
 		_, err = BindPythonScript(ctx, tc, layout, defaultCWD, bad)
-		if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid {
 			t.Errorf("BindPythonScript(%q) err = %v, want TOOL_ARGS_INVALID", bad, err)
 		}
 	}
@@ -345,11 +346,11 @@ func TestPythonFieldVariableGrammarVirtualRootsAndLiteralPrefix(t *testing.T) {
 	// Unavailable (reserved and ambiguous) roots are refused for both bare and braced forms.
 	for _, unavail := range []string{"$dev", "${dev}", "$amb1", "${amb1}", "$amb2/sub", "${amb2}/sub"} {
 		_, err := BindPythonCWD(ctx, tc, layout, unavail)
-		if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
+		if !errors.As(err, &rej) || rej.Code != policycode.CwdOutOfScope {
 			t.Errorf("BindPythonCWD(%q) err = %v, want CWD_OUT_OF_SCOPE", unavail, err)
 		}
 		_, err = BindPythonScript(ctx, tc, layout, defaultCWD, unavail+"/run.py")
-		if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid {
 			t.Errorf("BindPythonScript(%q) err = %v, want TOOL_ARGS_INVALID", unavail, err)
 		}
 	}

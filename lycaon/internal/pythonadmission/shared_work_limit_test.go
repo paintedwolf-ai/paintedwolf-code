@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {
@@ -93,8 +94,8 @@ func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {
 	if !latch.Stopped() {
 		t.Fatal("expected shared StopLatch to be latched after crossing MaxHostWork")
 	}
-	if got := latch.Stop().Code; got != pythonruntime.StopWorkLimitExceeded {
-		t.Fatalf("latched stop code = %q, want %q", got, pythonruntime.StopWorkLimitExceeded)
+	if got := latch.Stop().Code; got != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("latched stop code = %q, want %q", got, policycode.PythonWorkLimitExceeded)
 	}
 
 	// Subsequent operation on mountA is also stopped by the shared latch.

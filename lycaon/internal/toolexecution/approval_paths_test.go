@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestApprovalResolutionPreservesUnresolvedTargets(t *testing.T) {
@@ -451,7 +452,7 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 			confine.Request{},
 		)
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
+		if !errors.As(err, &rej) || rej.Code != policycode.CwdOutOfScope {
 			t.Fatalf("outside cwd err = %v, want *toolrejection.ToolReject with Code=CWD_OUT_OF_SCOPE", err)
 		}
 		if len(capture.seen) != 0 {
@@ -478,7 +479,7 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 			confine.Request{},
 		)
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("missing script err = %v, want *toolrejection.ToolReject with Code=TOOL_ARGS_INVALID", err)
 		}
 		reason, _ := rej.Data["reason"].(string)
@@ -533,7 +534,7 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 			tc := richTC()
 			_, err := exec.Approvals.awaitApproval(t.Context(), "python", tcBad.args, &tc, nil, confine.Request{})
 			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != tcBad.wantCode {
+			if !errors.As(err, &rej) || rej.Code.String() != tcBad.wantCode {
 				t.Errorf("args=%v err=%v, want %s", tcBad.args, err, tcBad.wantCode)
 			}
 			if len(capture.seen) != 0 {

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestStandingWatchExecutionRefusesInvalidTargetBeforeModelSelection(t *testing.T) {
@@ -43,7 +44,7 @@ func TestStandingWatchExecutionRefusesInvalidTargetBeforeModelSelection(t *testi
 		t.Helper()
 		model, err := resolveWatchExecution(ctx, b, sw)
 		var invalid *watch.ValidationError
-		if model != "" || !errors.As(err, &invalid) || invalid.Field != field || invalid.Code != "WATCH_CONDITION_INVALID" {
+		if model != "" || !errors.As(err, &invalid) || invalid.Field != field || invalid.Code != policycode.WatchConditionInvalid {
 			t.Fatalf("target %+v: model=%q error=%v, want validation of %s", sw.Target, model, err, field)
 		}
 	}

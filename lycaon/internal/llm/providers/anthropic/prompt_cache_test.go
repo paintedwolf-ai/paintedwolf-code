@@ -303,7 +303,7 @@ func TestStablePrefixPlacementAcrossWindowChanges(t *testing.T) {
 				if compacted {
 					req.Messages = append(req.Messages,
 						api.Message{ID: "checkpoint", Role: api.MessageRoleUser, Content: "checkpoint", CompactionCheckpoint: true},
-						api.Message{ID: "summary", Role: api.MessageRoleAssistant, Content: "summary", ContentParts: []api.MessageContentPart{{Source: messageview.CompactionSummarySource}}},
+						api.Message{ID: "summary", Role: api.MessageRoleAssistant, Content: "summary", ContentParts: []api.MessageContentPart{{Source: api.ContentSourceCompactionSummary}}},
 						api.Message{ID: messageview.HistoryCoverageNoticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "gap"})
 				}
 				req.Messages = append(req.Messages,

@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func buildEightDirNestedCheckoutFixture(t *testing.T, root string) {
@@ -526,7 +527,7 @@ func TestCredentialOversizeIdentityReplacementAndSafeErrors(t *testing.T) {
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
 	})
 	reject := toolrejection.AsToolReject(toolErr)
-	if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Retryable {
+	if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || reject.Retryable {
 		t.Fatalf("tool reject = %+v (err=%v), want non-retryable OutboundSecretScreenFailedCode", reject, toolErr)
 	}
 	if reason, _ := reject.Data["reason"].(string); strings.Contains(reason, "nested-secret-dir") || strings.Contains(reason, ".env") {

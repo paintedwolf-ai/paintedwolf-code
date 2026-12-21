@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestHTTPWaitPortBoundsAndAuthority(t *testing.T) {
@@ -34,7 +35,7 @@ func TestHTTPWaitPortBoundsAndAuthority(t *testing.T) {
 			{Kind: "http_ready", URL: "http://127.0.0.1:65616/health", Method: "GET", StatusMin: 200, StatusMax: 299},
 		}, tctxPort80)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+		if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("validateConditionAuthority(65616) err = %v, want TOOL_ARGS_INVALID", err)
 		}
 	})
@@ -53,14 +54,14 @@ func TestHTTPWaitPortBoundsAndAuthority(t *testing.T) {
 			}
 			err := validateConditionAuthority([]awaitstore.Condition{{Kind: "http_ready", URL: rawURL}}, tctxPort80)
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+			if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 				t.Fatalf("validateConditionAuthority(%q) = %v, want TOOL_ARGS_INVALID", rawURL, err)
 			}
 		}
 
 		err := validateConditionAuthority([]awaitstore.Condition{{Kind: "port_ready", Host: "127.0.0.1", Port: 0}}, tctxPort80)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+		if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("validateConditionAuthority(port_ready:0) = %v, want TOOL_ARGS_INVALID", err)
 		}
 	})
@@ -87,8 +88,8 @@ func TestHTTPWaitPortBoundsAndAuthority(t *testing.T) {
 		}
 		err = validateConditionAuthority([]awaitstore.Condition{cond8080}, tctxPort80)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != isolation.CodeTryLoopbackConnect {
-			t.Fatalf("validateConditionAuthority(8080) = %v, want %s", err, isolation.CodeTryLoopbackConnect)
+		if reject == nil || reject.Code != policycode.SandboxTryLoopbackConnect {
+			t.Fatalf("validateConditionAuthority(8080) = %v, want %s", err, policycode.SandboxTryLoopbackConnect)
 		}
 		if reject.Data["port"] != uint16(8080) {
 			t.Fatalf("reject port = %#v, want uint16(8080)", reject.Data["port"])

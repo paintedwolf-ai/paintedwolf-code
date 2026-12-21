@@ -47,7 +47,7 @@ func TestSchemaBoundsProjectDeclaredBoundsOfMarkedSchemas(t *testing.T) {
 		}
 	}
 
-	goSource, err := renderGoDTOs(source)
+	goSource, err := renderGoDTOs(source, nil)
 	testutil.FailErr(t, "generate Go bounds", err)
 	file, err := parser.ParseFile(token.NewFileSet(), "types.go", goSource, 0)
 	testutil.FailErr(t, "parse Go bounds", err)

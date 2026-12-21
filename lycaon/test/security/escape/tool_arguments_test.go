@@ -184,7 +184,7 @@ func assertPathRefusal(t *testing.T, op, badName, output string, err error) {
 	switch want.kind {
 	case refusalRejectCode:
 		rej := toolrejection.AsToolReject(err)
-		if rej == nil || rej.Code != want.code {
+		if rej == nil || rej.Code.String() != want.code {
 			t.Fatalf("%s[%s] got err=%v (%T), want ToolReject code %q", op, badName, err, err, want.code)
 		}
 	case refusalNULByte:

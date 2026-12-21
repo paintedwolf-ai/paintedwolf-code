@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestGitGrepReadWorktreeBoundary(t *testing.T) {
@@ -56,7 +57,7 @@ func TestGitGrepReadWorktreeBoundary(t *testing.T) {
 	// Negative 3: oversized file is rejected with COMMAND_LIMIT_EXCEEDED.
 	_, _, err = g.readWorktree("large.txt")
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded {
 		t.Fatalf("readWorktree(large.txt) err = %v, want COMMAND_LIMIT_EXCEEDED", err)
 	}
 }

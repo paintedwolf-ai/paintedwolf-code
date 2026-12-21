@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestCredentialFIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
@@ -145,7 +146,7 @@ func TestCredentialNestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.
 			Effects:  tools.InvocationEffects{CredentialFiles: files},
 		})
 		reject := toolrejection.AsToolReject(tErr)
-		if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode {
+		if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed {
 			t.Fatalf("tool attempt %d reject = %+v (err=%v)", idx, reject, tErr)
 		}
 		if reason, _ := reject.Data["reason"].(string); strings.Contains(reason, "secret-nested-sub") || strings.Contains(reason, ".env") {

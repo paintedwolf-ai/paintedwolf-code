@@ -59,7 +59,7 @@ func (replayFeedback) RenderResult(_ context.Context, _ string, res *oar.Pipelin
 	if res == nil || res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		return nil, false, nil
 	}
-	return guidance.NewRefusal(res.Decision.Code, res.Decision.Code), true, nil
+	return guidance.NewRefusal(res.Decision.Code, res.Decision.Code.String()), true, nil
 }
 
 func (replayFeedback) DeliverPostToolResult(_ context.Context, _ string, output string, _ *oar.PipelineResult) (string, guidance.ToolResultFacts) {
@@ -320,7 +320,7 @@ func (f *replayFixture) settleRound(w workerrecords.Worker, ordinal int64, jobID
 	raw, err := json.Marshal(api.WorkerResult{
 		Status:           string(api.WorkerStatusComplete),
 		Summary:          "synthetic " + legStatus + " outcome",
-		CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus, Brief: "synthetic " + legStatus},
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus), Brief: "synthetic " + legStatus},
 	})
 	testutil.FailErr(f.t, "marshal worker result", err)
 	resStr := string(raw)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // objectiveSchemaEnums reads the artifact and predicate kinds update_progress
@@ -109,9 +110,9 @@ func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
 				observed.Observed = "0"
 			}
 			got := o.Evaluate(o.Artifact, observed).Status
-			want := VerificationUnverified
+			want := api.VerificationDecisionUnverified
 			if method == predicate.method {
-				want = VerificationVerified
+				want = api.VerificationDecisionVerified
 			}
 			if got != want {
 				t.Errorf("%s observed by %s: %s, want %s", kind, method, got, want)
@@ -119,7 +120,7 @@ func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
 			if method == predicate.method {
 				checkReceiptScopeAndContradictions(t, o, observed)
 				observed.Count, observed.Observed = 0, ""
-				if d := o.Evaluate(o.Artifact, observed); d.Status != VerificationUnverified || d.Reason != predicate.unmeasured {
+				if d := o.Evaluate(o.Artifact, observed); d.Status != api.VerificationDecisionUnverified || d.Reason != predicate.unmeasured {
 					t.Errorf("%s without a measurement: %+v", kind, d)
 				}
 			}

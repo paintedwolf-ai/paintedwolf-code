@@ -21,8 +21,6 @@ var bedrockRegionPrefixes = []string{"", "us.", "eu."}
 func TestCatalogBridgeFactsMatchDocumentedCacheBounds(t *testing.T) {
 	cfg, err := llm.LoadProviderConfig()
 	testutil.FailErr(t, "load provider catalog", err)
-	providerprofile.PublishCatalogRules(nil, nil, nil, cfg.ModelPromptCache)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 
 	checked := 0
 	for _, entry := range cfg.Providers {
@@ -38,20 +36,20 @@ func TestCatalogBridgeFactsMatchDocumentedCacheBounds(t *testing.T) {
 			if !slices.Contains(rule.Profiles, entry.PromptCacheProfile) {
 				continue
 			}
-			for _, named := range slices.Concat(rule.Match, rule.Exact) {
+			for _, named := range slices.Concat(rule.Models, rule.Prefixes, rule.Exact) {
 				for _, prefix := range prefixes {
 					models = append(models, prefix+named)
 				}
 			}
 		}
 		for _, model := range models {
-			policy := entry.PromptCache.ForModel(model)
+			policy := entry.PromptCache.ForModelIn(model, cfg.ModelPromptCache)
 			if policy.Mode != providerprofile.PromptCacheExplicitBreakpoints {
 				continue
 			}
 			checked++
 			got := policy.Bridge
-			want := sim.ResolveProfile(entry.PromptCache, grammar, model)
+			want := sim.ResolveProfileWithRules(entry.PromptCache, cfg.ModelPromptCache, grammar, model)
 			if got.MaxSlots != want.MaxSlots || got.Lookback != want.LookbackLimit || got.CollapseToolRuns != want.CollapseLikeToolRuns {
 				t.Errorf("%s/%s bridge slots=%d lookback=%d collapse=%v, documented slots=%d lookback=%d collapse=%v",
 					entry.ID, model, got.MaxSlots, got.Lookback, got.CollapseToolRuns,

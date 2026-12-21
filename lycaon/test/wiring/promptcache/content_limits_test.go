@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
 	"github.com/lycaon/lycaon/test/wiring"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type stubContextLookup map[llm.ModelRef]int
@@ -435,7 +436,9 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	root := testutil.CheckoutRoot(t)
 	testutil.FailErr(t, "install bundled anchor catalog", anchorcatalog.InstallBundled())
 	profile := filepath.Join(root, "lycaon", "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
-	declaration, err := oar.LoadEngineDeclaration(profile)
+	rawDecl, err := os.ReadFile(profile)
+	testutil.FailErr(t, "read oar engine declaration", err)
+	declaration, err := oar.ParseEngineDeclaration(rawDecl)
 	testutil.FailErr(t, "load oar engine declaration", err)
 	oar.InstallEngineDeclaration(declaration)
 	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
@@ -457,7 +460,7 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		Pipeline:       pipeline,
 	})
 	testutil.FailErr(t, "evaluate exact 16384 code points", err)
-	if resExact.HintCode == "WORKER_SUMMARY_TOO_LONG" {
+	if resExact.HintCode == policycode.WorkerSummaryTooLong {
 		t.Fatalf("16384 Unicode code points must not trigger WORKER_SUMMARY_TOO_LONG")
 	}
 
@@ -470,7 +473,7 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		Pipeline:       pipeline,
 	})
 	testutil.FailErr(t, "evaluate 16385 code points", err)
-	if resOver.HintCode != "WORKER_SUMMARY_TOO_LONG" {
+	if resOver.HintCode != policycode.WorkerSummaryTooLong {
 		t.Fatalf("16385 Unicode code points got HintCode=%q want WORKER_SUMMARY_TOO_LONG", resOver.HintCode)
 	}
 

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestParseMidTurnNoteRepairControl(t *testing.T) {
@@ -165,8 +166,8 @@ func TestValidateMidTurnNoteRepairBoundaryAndNarrative(t *testing.T) {
 		if val.Valid {
 			t.Fatalf("post-dispatch handle command#2 must NOT ground preceding draft")
 		}
-		if val.Reason != guidance.MidTurnNoteHandleUngroundCode {
-			t.Fatalf("reason = %q, want %q", val.Reason, guidance.MidTurnNoteHandleUngroundCode)
+		if val.Reason != policycode.MidTurnNoteHandleUnground {
+			t.Fatalf("reason = %q, want %q", val.Reason, policycode.MidTurnNoteHandleUnground)
 		}
 	})
 
@@ -240,8 +241,8 @@ func TestValidateMidTurnNoteRepairBoundaryAndNarrative(t *testing.T) {
 			LiveEvidence:  postDispatch,
 			Boundary:      boundary,
 		})
-		if val.Valid || val.Reason != guidance.MidTurnNoteUngroundedCode {
-			t.Fatalf("got valid=%v reason=%q, want %q", val.Valid, val.Reason, guidance.MidTurnNoteUngroundedCode)
+		if val.Valid || val.Reason != policycode.MidTurnNoteUngrounded {
+			t.Fatalf("got valid=%v reason=%q, want %q", val.Valid, val.Reason, policycode.MidTurnNoteUngrounded)
 		}
 	})
 

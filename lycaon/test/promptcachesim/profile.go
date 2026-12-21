@@ -67,7 +67,16 @@ func WithTokenBounds(b TokenBounds) ResolveOption {
 // ResolveProfile resolves effective cache semantics from a providerprofile
 // PromptCachePolicy, transport grammar, and target model ID.
 func ResolveProfile(policy providerprofile.PromptCachePolicy, grammar Grammar, model string, opts ...ResolveOption) ResolvedProfile {
-	effective := policy.ForModel(model)
+	return resolveProfileEffective(policy.ForModel(model), grammar, model, opts...)
+}
+
+// ResolveProfileWithRules resolves effective cache semantics against an explicit
+// prompt-cache rule slice without consulting process-wide catalog state.
+func ResolveProfileWithRules(policy providerprofile.PromptCachePolicy, rules []providerprofile.PromptCacheRule, grammar Grammar, model string, opts ...ResolveOption) ResolvedProfile {
+	return resolveProfileEffective(policy.ForModelIn(model, rules), grammar, model, opts...)
+}
+
+func resolveProfileEffective(effective providerprofile.PromptCachePolicy, grammar Grammar, model string, opts ...ResolveOption) ResolvedProfile {
 	p := ResolvedProfile{
 		RouteProfile:  effective.Profile,
 		Model:         model,
