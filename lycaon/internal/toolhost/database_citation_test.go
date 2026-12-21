@@ -403,6 +403,9 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 							tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: u.Relation, Reason: u.Reason})
 						}
 						if err != nil {
+							if witness := out.closure(err); witness != nil {
+								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, witness
+							}
 							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
 						}
 						return toolcontract.ProducerResult{Status: res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
@@ -413,7 +416,7 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 		return owners, nil
 	}
 
-	run := func(script string) (command.ProgramOutcome, []evidence.Record) {
+	run := func(t *testing.T, script string) (command.ProgramOutcome, []evidence.Record) {
 		t.Helper()
 		before := len(f.Delivered())
 		raw, err := f.Call(t, ctx, script)
@@ -430,7 +433,7 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 	const baseSQL = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
 
 	// Direct read: credits both rows with recall kind.
-	_, direct := run(baseSQL)
+	_, direct := run(t, baseSQL)
 	if len(direct) != 2 || direct[0].Kind != "recall" || direct[1].Kind != "recall" {
 		t.Fatalf("direct read deliveries=%+v want 2 recall records", direct)
 	}
@@ -451,8 +454,8 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 		{"redirect drops credit", ` > redirected.txt`, 0, 0},
 	} {
 		t.Run(stage.name, func(t *testing.T) {
-			_, recDel := run(baseSQL + stage.pipe)
-			_, fileDel := run(`cat rows.txt` + stage.pipe)
+			_, recDel := run(t, baseSQL+stage.pipe)
+			_, fileDel := run(t, `cat rows.txt`+stage.pipe)
 			if len(recDel) != stage.wantRecs {
 				t.Fatalf("record pipeline got %d deliveries, want %d", len(recDel), stage.wantRecs)
 			}
@@ -466,7 +469,7 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 	}
 
 	// Header line only through head -n 1 earns nothing.
-	_, headerOnly := run(`sqlite3 -readonly -header "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`)
+	_, headerOnly := run(t, `sqlite3 -readonly -header "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`)
 	if len(headerOnly) != 0 {
 		t.Fatalf("header-only pipeline earned %d deliveries", len(headerOnly))
 	}
