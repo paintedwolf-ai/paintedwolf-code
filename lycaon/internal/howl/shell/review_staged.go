@@ -780,7 +780,7 @@ func streamHashFiles(
 	if len(files) == 0 {
 		return nil, 0, nil
 	}
-	var workBytes int64 = 128 + int64(len(files))*128
+	workBytes := 128 + int64(len(files))*128
 	for _, f := range files {
 		entryBytes := int64(len(f.Op) + len(f.RootID) + len(f.Path) + len(f.OldPath) + len(f.ExpectedRevision) + len(f.Content))
 		workBytes += entryBytes
