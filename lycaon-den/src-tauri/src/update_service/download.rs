@@ -264,66 +264,164 @@ pub async fn transfer(
         // Preparation verifies the cached archive before using any of its bytes.
         return prepare_beside(target, candidate, trust).await;
     }
-    let partial = dir.join(format!("{}.partial", uuid::Uuid::new_v4()));
-    let cleanup = Partial(partial.clone());
     let url = tauri::Url::parse(&candidate.artifact_url)
         .map_err(|e| UpdateError::new(Failure::InvalidRelease, e))?;
     if url.origin().ascii_serialization() != trust.origin {
         return Err(Failure::InvalidRelease.into());
     }
+    download_artifact_with_policy(
+        progress,
+        &dir,
+        url.as_str(),
+        super::verification::limits().max_download_bytes,
+        tokio::time::Instant::now() + DOWNLOAD_REQUEST_TIMEOUT,
+        crate::http_transport::retry::RetryPolicy::default(),
+    )
+    .await?;
+    progress.phase(Installation::Preparing).await?;
+    prepare_beside(target, candidate, trust).await
+}
+
+async fn download_artifact_with_policy(
+    progress: &impl Progress,
+    dir: &Path,
+    url: &str,
+    max_bytes: u64,
+    deadline: tokio::time::Instant,
+    policy: crate::http_transport::retry::RetryPolicy,
+) -> Result<(), UpdateError> {
+    use crate::http_transport::retry::{
+        is_transient_reqwest_error, is_transient_status, parse_retry_after, run_with_retry,
+        AttemptError,
+    };
+
+    let request_timeout = deadline
+        .saturating_duration_since(tokio::time::Instant::now())
+        .max(Duration::from_millis(1))
+        .min(DOWNLOAD_REQUEST_TIMEOUT);
     let client = crate::http_transport::client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(DOWNLOAD_REQUEST_TIMEOUT)
+        .timeout(request_timeout)
         .connect_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| UpdateError::new(Failure::DownloadFailed, e))?;
-    let response = client
-        .get(url.as_str())
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| UpdateError::new(Failure::DownloadFailed, e))?;
-    let total = response.content_length();
-    if total.is_some_and(|n| n > super::verification::limits().max_download_bytes) {
-        return Err(Failure::InvalidRelease.into());
-    }
-    super::installer::check_space(
-        &dir,
-        total.unwrap_or(super::verification::limits().max_download_bytes),
-    )?;
-    let mut file = tokio::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&partial)
-        .await
-        .map_err(|e| UpdateError::new(Failure::DownloadFailed, e))?;
-    let mut stream = response.bytes_stream();
-    let mut downloaded = 0u64;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| UpdateError::new(Failure::DownloadFailed, e))?;
-        downloaded += chunk.len() as u64;
-        if downloaded > super::verification::limits().max_download_bytes {
-            return Err(Failure::InvalidRelease.into());
-        }
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| UpdateError::new(Failure::DownloadFailed, e))?;
-        if !progress.current() {
-            return Err(Failure::Cancelled.into());
-        }
-        progress.downloaded(downloaded, total).await;
-    }
-    file.sync_all()
-        .await
-        .map_err(|e| UpdateError::new(Failure::DownloadFailed, e))?;
-    drop(file);
-    progress.phase(Installation::Verifying).await?;
-    crate::atomic_file::replace(&partial, &dir.join("artifact"), true)
-        .map_err(|e| UpdateError::new(Failure::DownloadFailed, e))?;
-    drop(cleanup);
-    progress.phase(Installation::Preparing).await?;
-    prepare_beside(target, candidate, trust).await
+
+    tokio::time::timeout_at(
+        deadline,
+        run_with_retry(
+            policy,
+            deadline,
+            || !progress.current(),
+            || Failure::Cancelled.into(),
+            |_| async {
+                if !progress.current() {
+                    return Err(AttemptError::permanent(Failure::Cancelled.into()));
+                }
+                let partial = dir.join(format!("{}.partial", uuid::Uuid::new_v4()));
+                let cleanup = Partial(partial.clone());
+                let response = match client.get(url).send().await {
+                    Ok(response) => response,
+                    Err(error) => {
+                        if !progress.current() {
+                            return Err(AttemptError::permanent(Failure::Cancelled.into()));
+                        }
+                        let transient = is_transient_reqwest_error(&error);
+                        let mapped = UpdateError::new(Failure::DownloadFailed, error);
+                        return Err(if transient {
+                            AttemptError::transient(mapped)
+                        } else {
+                            AttemptError::permanent(mapped)
+                        });
+                    }
+                };
+                let status = response.status();
+                if !status.is_success() {
+                    let error = UpdateError::new(
+                        Failure::DownloadFailed,
+                        format!("Artifact server returned HTTP {status}"),
+                    );
+                    return Err(if is_transient_status(status) {
+                        let retry_after =
+                            parse_retry_after(response.headers(), std::time::SystemTime::now());
+                        AttemptError::transient_with_retry_after(error, retry_after)
+                    } else {
+                        AttemptError::permanent(error)
+                    });
+                }
+                let total = response.content_length();
+                if total.is_some_and(|n| n > max_bytes) {
+                    return Err(AttemptError::permanent(Failure::InvalidRelease.into()));
+                }
+                super::installer::check_space(dir, total.unwrap_or(max_bytes))
+                    .map_err(AttemptError::permanent)?;
+                let mut file = tokio::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&partial)
+                    .await
+                    .map_err(|e| {
+                        AttemptError::permanent(UpdateError::new(Failure::DownloadFailed, e))
+                    })?;
+                let mut stream = response.bytes_stream();
+                let mut downloaded = 0u64;
+                while let Some(chunk) = stream.next().await {
+                    let chunk = match chunk {
+                        Ok(chunk) => chunk,
+                        Err(error) => {
+                            if !progress.current() {
+                                return Err(AttemptError::permanent(Failure::Cancelled.into()));
+                            }
+                            let transient = is_transient_reqwest_error(&error);
+                            let mapped = UpdateError::new(Failure::DownloadFailed, error);
+                            return Err(if transient {
+                                AttemptError::transient(mapped)
+                            } else {
+                                AttemptError::permanent(mapped)
+                            });
+                        }
+                    };
+                    downloaded += chunk.len() as u64;
+                    if downloaded > max_bytes {
+                        return Err(AttemptError::permanent(Failure::InvalidRelease.into()));
+                    }
+                    file.write_all(&chunk).await.map_err(|e| {
+                        AttemptError::permanent(UpdateError::new(Failure::DownloadFailed, e))
+                    })?;
+                    if !progress.current() {
+                        return Err(AttemptError::permanent(Failure::Cancelled.into()));
+                    }
+                    progress.downloaded(downloaded, total).await;
+                }
+                if total.is_some_and(|expected| downloaded < expected) {
+                    return Err(AttemptError::transient(UpdateError::new(
+                        Failure::DownloadFailed,
+                        "Artifact download ended before its declared length",
+                    )));
+                }
+                file.sync_all().await.map_err(|e| {
+                    AttemptError::permanent(UpdateError::new(Failure::DownloadFailed, e))
+                })?;
+                drop(file);
+                progress
+                    .phase(Installation::Verifying)
+                    .await
+                    .map_err(AttemptError::permanent)?;
+                crate::atomic_file::replace(&partial, &dir.join("artifact"), true).map_err(
+                    |e| AttemptError::permanent(UpdateError::new(Failure::DownloadFailed, e)),
+                )?;
+                drop(cleanup);
+                Ok(())
+            },
+        ),
+    )
+    .await
+    .map_err(|_| {
+        UpdateError::new(
+            Failure::DownloadFailed,
+            "The update download did not finish in time",
+        )
+    })?
 }
 async fn prepare_beside(
     target: &Path,
@@ -341,5 +439,254 @@ struct Partial(std::path::PathBuf);
 impl Drop for Partial {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    struct TestProgress {
+        active: Arc<AtomicBool>,
+        cancel_after_first_chunk: bool,
+    }
+
+    impl TestProgress {
+        fn active() -> Self {
+            Self {
+                active: Arc::new(AtomicBool::new(true)),
+                cancel_after_first_chunk: false,
+            }
+        }
+    }
+
+    impl Progress for TestProgress {
+        fn current(&self) -> bool {
+            self.active.load(Ordering::SeqCst)
+        }
+        async fn phase(&self, _phase: Installation) -> Result<(), UpdateError> {
+            if !self.current() {
+                return Err(Failure::Cancelled.into());
+            }
+            Ok(())
+        }
+        async fn downloaded(&self, _bytes: u64, _total: Option<u64>) {
+            if self.cancel_after_first_chunk {
+                self.active.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn fast_policy() -> crate::http_transport::retry::RetryPolicy {
+        crate::http_transport::retry::RetryPolicy {
+            max_attempts: 4,
+            base_delay: Duration::from_millis(5),
+            max_delay: Duration::from_millis(20),
+            jitter: false,
+        }
+    }
+
+    fn partial_count(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".partial")
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn download_retries_mid_stream_truncation_and_writes_atomic_artifact() {
+        let dir = crate::test_support::TempDir::new("download-truncated-retry");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let payload = vec![0xab; 1024];
+        let payload_server = payload.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 1..=2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload_server.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                if attempt == 1 {
+                    let _ = socket.write_all(&payload_server[..128]).await;
+                } else {
+                    let _ = socket.write_all(&payload_server).await;
+                }
+            }
+        });
+        download_artifact_with_policy(
+            &TestProgress::active(),
+            &dir,
+            &format!("http://{addr}/release.tar.gz"),
+            64 * 1024,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            fast_policy(),
+        )
+        .await
+        .expect("recovers from mid-stream truncation");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(std::fs::read(dir.join("artifact")).unwrap(), payload);
+        assert_eq!(partial_count(&dir), 0);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn download_retries_503_and_429_and_recovers() {
+        let dir = crate::test_support::TempDir::new("download-status-retry");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 1..=3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let resp = match attempt {
+                    1 => "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                    2 => "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                    _ => "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\nartifact-ok".to_string(),
+                };
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+        download_artifact_with_policy(
+            &TestProgress::active(),
+            &dir,
+            &format!("http://{addr}/release.tar.gz"),
+            64 * 1024,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            fast_policy(),
+        )
+        .await
+        .expect("recovers after 503 and 429");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert_eq!(std::fs::read(dir.join("artifact")).unwrap(), b"artifact-ok");
+        assert_eq!(partial_count(&dir), 0);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn download_fails_fast_on_404_size_cap_and_cancellation() {
+        // HTTP 404 fails fast on attempt 1.
+        let dir = crate::test_support::TempDir::new("download-404");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let err = download_artifact_with_policy(
+            &TestProgress::active(),
+            &dir,
+            &format!("http://{addr}/release.tar.gz"),
+            64 * 1024,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            fast_policy(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, Failure::DownloadFailed);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(!dir.join("artifact").exists());
+        assert_eq!(partial_count(&dir), 0);
+        server.await.unwrap();
+
+        // Size cap exceeded fails fast on attempt 1 and cleans up .partial.
+        let dir = crate::test_support::TempDir::new("download-size-cap");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n20\r\n0123456789abcdef0123456789abcdef\r\n0\r\n\r\n")
+                    .await;
+            }
+        });
+        let err = download_artifact_with_policy(
+            &TestProgress::active(),
+            &dir,
+            &format!("http://{addr}/release.tar.gz"),
+            16,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            fast_policy(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, Failure::InvalidRelease);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(!dir.join("artifact").exists());
+        assert_eq!(partial_count(&dir), 0);
+        server.await.unwrap();
+
+        // Cancellation fails fast on attempt 1 and cleans up .partial.
+        let dir = crate::test_support::TempDir::new("download-cancelled");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n")
+                    .await;
+                let _ = socket.write_all(&[0u8; 64]).await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let _ = socket.write_all(&[0u8; 64]).await;
+            }
+        });
+        let progress = TestProgress {
+            active: Arc::new(AtomicBool::new(true)),
+            cancel_after_first_chunk: true,
+        };
+        let err = download_artifact_with_policy(
+            &progress,
+            &dir,
+            &format!("http://{addr}/release.tar.gz"),
+            64 * 1024,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            fast_policy(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, Failure::Cancelled);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(!dir.join("artifact").exists());
+        assert_eq!(partial_count(&dir), 0);
+        server.await.unwrap();
     }
 }
