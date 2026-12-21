@@ -1,6 +1,7 @@
 package workerruntime
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -13,6 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 )
+
+type unapprovedBlueprints struct{}
+
+func (unapprovedBlueprints) IsApproved(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 
 func TestCheckSettlementAdmission(t *testing.T) {
 	database := testdbfixture.Open(t, "settlement-admission.db")
@@ -29,6 +36,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	}
 
 	deps := plantest.Deps(rt.Records)
+	deps.Approvals = unapprovedBlueprints{}
 	rt.Plan = plantest.New(t, deps)
 
 	// Unbound worker passes admission.
