@@ -23,10 +23,10 @@ func verifyAdmissionError(err error) error {
 
 func verifyFileRefusalError(err error) error {
 	switch kind := Kind(err); kind {
-	case Admission, Unsupported, UnknownObject, Missing:
+	case Admission, Unsupported, UnknownObject, Missing, AttachRefused:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing/attach_refused", kind, err)
 	}
 }
 

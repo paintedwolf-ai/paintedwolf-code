@@ -196,10 +196,22 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		if err != nil {
 			return nil, err
 		}
-		if out.Len() > 0 {
-			if err := delivery.row(out.Bytes(), mappings...); err != nil {
+		var pos int64
+		mi := 0
+		for line := range bytes.Lines(out.Bytes()) {
+			lineEnd := pos + int64(len(line))
+			var lineMappings []toolcontract.StreamSourceMapping
+			for mi < len(mappings) && mappings[mi].OutputEndByte <= lineEnd {
+				m := mappings[mi]
+				m.OutputStartByte -= pos
+				m.OutputEndByte -= pos
+				lineMappings = append(lineMappings, m)
+				mi++
+			}
+			if err := delivery.row(line, lineMappings...); err != nil {
 				return nil, err
 			}
+			pos = lineEnd
 		}
 		return out, nil
 	}

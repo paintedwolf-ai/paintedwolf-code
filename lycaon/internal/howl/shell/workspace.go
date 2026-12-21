@@ -146,7 +146,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}}
+	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
@@ -265,6 +265,11 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err != nil {
 		return err
 	}
+	records, err := schema.Records()
+	if err != nil {
+		return err
+	}
+	objects = append(objects, records...)
 	for _, o := range objects {
 		s.policy.Objects[o.Qualified()] = o
 		if o.Kind == schema.Catalog {
@@ -341,7 +346,11 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {
 			continue
 		}
-		if s.leases[alias].Records && o.Kind != schema.Record {
+		if s.leases[alias].Records {
+			if o.Kind != schema.Record || !o.Records {
+				continue
+			}
+		} else if o.Records {
 			continue
 		}
 		if _, err := s.c.ExecContext(ctx, qualify(o.PhysicalSQL())); err != nil {
