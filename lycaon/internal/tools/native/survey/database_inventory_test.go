@@ -376,6 +376,99 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 	})
 }
 
+func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {
+	ctx := t.Context()
+	const (
+		baseSrc  = "package p\n\nfunc Target() {}\n"
+		usageSrc = "package p\n\nfunc Use() { Target() }\n"
+	)
+	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
+		return repochange.SettleUnproven
+	}
+
+	// Compare stable negatives across missing components, non-directory
+	// ancestors, and excluded symlink directories/files both before and after
+	// populating the outside target — outcome must be identical and never probe
+	// or admit outside content.
+	for _, populatedTarget := range []bool{false, true} {
+		label := "empty_link_target"
+		if populatedTarget {
+			label = "populated_link_target"
+		}
+		t.Run(label, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+			testutil.FailErr(t, "write usage", os.WriteFile(filepath.Join(root, "usage.go"), []byte(usageSrc), 0o600))
+			if populatedTarget {
+				testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(outside, "secret.go"), []byte(usageSrc), 0o600))
+			}
+			testutil.FailErr(t, "symlink dir", os.Symlink(outside, filepath.Join(root, "linkdir")))
+			testutil.FailErr(t, "symlink file", os.Symlink(filepath.Join(outside, "secret.go"), filepath.Join(root, "linkfile.go")))
+
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			v.settleWatch = unproven
+
+			for _, neg := range []string{
+				"missing/dir/a.go",
+				"base.go/child.go",
+				"linkdir/secret.go",
+				"linkfile.go",
+			} {
+				got, err := v.FilesAt(ctx, neg)
+				testutil.FailErr(t, "FilesAt("+neg+")", err)
+				if len(got) != 0 {
+					t.Fatalf("FilesAt(%s) = %+v, want empty", neg, got)
+				}
+			}
+
+			gotBase, err := v.FilesAt(ctx, "base.go")
+			testutil.FailErr(t, "FilesAt(base.go) after confined negatives", err)
+			if len(gotBase) != 1 || gotBase[0].Path != "base.go" {
+				t.Fatalf("FilesAt(base.go) = %+v", gotBase)
+			}
+			all, err := v.Files(ctx)
+			testutil.FailErr(t, "Files() after confined negatives", err)
+			var paths []string
+			for _, f := range all {
+				paths = append(paths, f.Path)
+			}
+			slices.Sort(paths)
+			if !slices.Equal(paths, []string{"base.go", "usage.go"}) {
+				t.Fatalf("Files() = %v, want [base.go usage.go]", paths)
+			}
+		})
+	}
+
+	// Genuine visible creation underneath a previously missing component still
+	// revokes expansion.
+	t.Run("genuine_visible_creation_revokes", func(t *testing.T) {
+		root := t.TempDir()
+		testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(root, "base.go"), []byte(baseSrc), 0o600))
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		v.settleWatch = unproven
+
+		got, err := v.FilesAt(ctx, "sub/new.go")
+		testutil.FailErr(t, "FilesAt(sub/new.go)", err)
+		if len(got) != 0 {
+			t.Fatalf("expected absent sub/new.go, got %+v", got)
+		}
+		testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0o700))
+		testutil.FailErr(t, "write sub/new.go", os.WriteFile(filepath.Join(root, "sub", "new.go"), []byte(usageSrc), 0o600))
+		if _, err := v.FilesAt(ctx, "base.go"); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("FilesAt(base.go) after visible creation = %v, want ErrRevoked", err)
+		}
+	})
+}
+
 func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
 	root := t.TempDir()
 	ctx := t.Context()

@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -184,16 +185,41 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 		if _, pinned := v.files[name]; pinned || !v.acceptsSource(name) {
 			continue
 		}
-		info, err := os.Lstat(filepath.Join(v.Root.Path, filepath.FromSlash(name)))
-		if err == nil {
-			if info.Mode().IsRegular() {
-				return graph.ErrRevoked
-			}
-			continue
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return graph.ErrRevoked
+		if err := v.verifyNegativePath(name); err != nil {
+			return err
 		}
 	}
 	return ctx.Err()
+}
+
+// verifyNegativePath checks a prior negative path component by component
+// without following any intermediate or leaf symlink, matching collectScan's
+// confined membership rules and avoiding ENOTDIR on non-directory ancestors.
+func (v *DatabaseView) verifyNegativePath(name string) error {
+	cur := v.Root.Path
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return graph.ErrRevoked
+		}
+		mode := info.Mode()
+		if mode&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if i < len(parts)-1 {
+			if !mode.IsDir() {
+				return nil
+			}
+			continue
+		}
+		if mode.IsRegular() {
+			return graph.ErrRevoked
+		}
+	}
+	return nil
 }
