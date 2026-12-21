@@ -815,162 +815,183 @@ func TestAllLanguageSummaryMeasuredNeed(t *testing.T) {
 	if measured != len(grammar.Samples) {
 		t.Fatalf("measured %d of %d grammars", measured, len(grammar.Samples))
 	}
+}
 
-	// Cold, warm, and partially warm constrained-capacity checks on a project
-	// with local calls AND a shared declaring-file cross-file route.
-	t.Run("cold_warm_partial_mixed_routes", func(t *testing.T) {
-		const routeCalls = "SELECT caller_id,callee_id,path,line,col FROM calls ORDER BY 3,4,5,1,2;"
-		for _, tc := range []struct {
-			name      string
-			files     workspace
-			localTmpl func(i int) (string, string)
-		}{
-			{
-				name: "javascript_shared_decl_and_local",
-				files: workspace{
-					"shared.js": "export function shared() { return 1 }\n",
-					"entry.js":  "import { shared } from './shared.js';\nexport function entry() { return shared() }\n",
-				},
-				localTmpl: func(i int) (string, string) {
-					return fmt.Sprintf("local_%02d.js", i), fmt.Sprintf("function helper_%d(){return %d}\nexport function run_%d(){return helper_%d()}\n", i, i, i, i)
-				},
+// A5 & A6: Cold, warm, and partially warm constrained-capacity checks on
+// projects with local calls and shared declaring-file cross-file routes.
+func TestSummaryColdWarmPartiallyWarmConstrainedCapacity(t *testing.T) {
+	const routeCalls = "SELECT caller_id,callee_id,path,line,col FROM calls ORDER BY 3,4,5,1,2;"
+	for _, tc := range []struct {
+		name      string
+		files     workspace
+		localTmpl func(i int) (string, string)
+	}{
+		{
+			name: "javascript_shared_decl_and_local",
+			files: workspace{
+				"shared.js": "export function shared() { return 1 }\n",
+				"entry.js":  "import { shared } from './shared.js';\nexport function entry() { return shared() }\n",
 			},
-			{
-				name: "go_shared_pkg_and_local",
-				files: workspace{
-					"pkg/shared.go": "package pkg\nfunc Shared() int { return 1 }\n",
-					"pkg/entry.go":  "package pkg\nfunc Entry() int { return Shared() }\n",
-				},
-				localTmpl: func(i int) (string, string) {
-					return fmt.Sprintf("m%02d/local.go", i), fmt.Sprintf("package m%02d\nfunc helper() int { return %d }\nfunc Run() int { return helper() }\n", i, i)
-				},
+			localTmpl: func(i int) (string, string) {
+				return fmt.Sprintf("local_%02d.js", i), fmt.Sprintf("function helper_%d(){return %d}\nexport function run_%d(){return helper_%d()}\n", i, i, i, i)
 			},
-			{
-				name: "python_shared_decl_and_local",
-				files: workspace{
-					"shared.py": "def shared():\n    return 1\n",
-					"entry.py":  "from shared import shared\ndef entry():\n    return shared()\n",
-				},
-				localTmpl: func(i int) (string, string) {
-					return fmt.Sprintf("local_%02d.py", i), fmt.Sprintf("def helper():\n    return %d\ndef run():\n    return helper()\n", i)
-				},
+		},
+		{
+			name: "go_shared_pkg_and_local",
+			files: workspace{
+				"pkg/shared.go": "package pkg\nfunc Shared() int { return 1 }\n",
+				"pkg/entry.go":  "package pkg\nfunc Entry() int { return Shared() }\n",
 			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				w := maps.Clone(tc.files)
-				for i := 0; len(w) < 34; i++ {
-					p, src := tc.localTmpl(i)
-					w[p] = src
-				}
-				// Measure independent baselines for cold, warm, and partially warm.
-				coldBase := openSession(t, w)
-				coldFull := coldBase.run(1<<40, routeCalls)
-				coldBase.close()
-				if coldFull.kind != "" || len(coldFull.rows) == 0 {
-					t.Fatalf("cold baseline failed: %+v", coldFull)
-				}
+			localTmpl: func(i int) (string, string) {
+				return fmt.Sprintf("m%02d/local.go", i), fmt.Sprintf("package m%02d\nfunc helper() int { return %d }\nfunc Run() int { return helper() }\n", i, i)
+			},
+		},
+		{
+			name: "python_shared_decl_and_local",
+			files: workspace{
+				"shared.py": "def shared():\n    return 1\n",
+				"entry.py":  "from shared import shared\ndef entry():\n    return shared()\n",
+			},
+			localTmpl: func(i int) (string, string) {
+				return fmt.Sprintf("local_%02d.py", i), fmt.Sprintf("def helper():\n    return %d\ndef run():\n    return helper()\n", i)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := maps.Clone(tc.files)
+			for i := 0; len(w) < 34; i++ {
+				p, src := tc.localTmpl(i)
+				w[p] = src
+			}
+			// Measure independent baselines for cold, warm, and partially warm.
+			coldBase := openSession(t, w)
+			coldFull := coldBase.run(1<<40, routeCalls)
+			coldBase.close()
+			if coldFull.kind != "" || len(coldFull.rows) == 0 {
+				t.Fatalf("cold baseline failed: %+v", coldFull)
+			}
 
-				warmSess := openSession(t, w)
-				defer warmSess.close()
-				_ = warmSess.run(1<<40, routeCalls)
-				warmFull := warmSess.run(1<<40, routeCalls)
-				if warmFull.kind != "" || !slices.Equal(warmFull.rows, coldFull.rows) {
-					t.Fatalf("warm baseline diverged from cold: %+v", warmFull)
-				}
+			warmSess := openSession(t, w)
+			defer warmSess.close()
+			_ = warmSess.run(1<<40, routeCalls)
+			warmFull := warmSess.run(1<<40, routeCalls)
+			if warmFull.kind != "" || !slices.Equal(warmFull.rows, coldFull.rows) {
+				t.Fatalf("warm baseline diverged from cold: %+v", warmFull)
+			}
 
-				// Partially warm: pre-warm half of the files in a shared cache, then
-				// run the full 34-file workspace against that same cache.
-				half := workspace{}
-				keys := slices.Sorted(maps.Keys(w))
-				for _, k := range keys[:len(keys)/2] {
-					half[k] = w[k]
-				}
-				runPartiallyWarm := func(limit int64) (relation.Snapshot, graph.Stats, int64, int64) {
-					retained := &capped{limit: 1 << 40}
-					cache := graph.NewCacheWithBudget(retained)
-					t.Cleanup(func() { testutil.FailErr(t, "close partial cache", cache.Close()) })
-					// Warm half the inventory by padding to 32 with unrelated files that
-					// won't appear in w, populating cache entries for keys[:len/2].
-					warmSeed := padWorkspaceTo(half, 32)
-					s0 := graph.NewSourceWithBudget(cache, snapshotView{workspace: warmSeed, rootID: "pw-root", snapID: "1"}, New(), nil)
-					_, err := s0.Load(t.Context(), []string{"calls"})
-					testutil.FailErr(t, "seed partial cache", err)
-					testutil.FailErr(t, "close seed source", s0.Close())
-					before := cache.Stats()
+			// Partially warm: pre-warm half of the files in a shared cache, then
+			// run the full 34-file workspace against that same cache.
+			half := workspace{}
+			keys := slices.Sorted(maps.Keys(w))
+			for _, k := range keys[:len(keys)/2] {
+				half[k] = w[k]
+			}
+			runPartiallyWarm := func(limit int64) (relation.Snapshot, graph.Stats, int64, int64) {
+				retained := &capped{limit: 1 << 40}
+				cache := graph.NewCacheWithBudget(retained)
+				t.Cleanup(func() { testutil.FailErr(t, "close partial cache", cache.Close()) })
+				// Warm half the inventory by padding to 32 with unrelated files that
+				// won't appear in w, populating cache entries for keys[:len/2].
+				warmSeed := padWorkspaceTo(half, 32)
+				s0 := graph.NewSourceWithBudget(cache, snapshotView{workspace: warmSeed, rootID: "pw-root", snapID: "1"}, New(), nil)
+				_, err := s0.Load(t.Context(), []string{"calls"})
+				testutil.FailErr(t, "seed partial cache", err)
+				testutil.FailErr(t, "close seed source", s0.Close())
+				before := cache.Stats()
 
-					budget := &capped{limit: limit}
-					s1 := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "pw-root", snapID: "1"}, New(), budget)
-					snap, err := s1.Load(t.Context(), []string{"calls", "definitions"})
-					testutil.FailErr(t, "load partial warm", err)
-					testutil.FailErr(t, "close partial source", s1.Close())
-					after := cache.Stats()
-					delta := graph.Stats{
-						ModuleHits:   after.ModuleHits - before.ModuleHits,
-						ModuleMisses: after.ModuleMisses - before.ModuleMisses,
-					}
-					return snap, delta, budget.peak, budget.held
+				budget := &capped{limit: limit}
+				s1 := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "pw-root", snapID: "1"}, New(), budget)
+				snap, err := s1.Load(t.Context(), []string{"calls", "definitions"})
+				testutil.FailErr(t, "load partial warm", err)
+				testutil.FailErr(t, "close partial source", s1.Close())
+				after := cache.Stats()
+				delta := graph.Stats{
+					ModuleHits:   after.ModuleHits - before.ModuleHits,
+					ModuleMisses: after.ModuleMisses - before.ModuleMisses,
 				}
-				pwFullSnap, pwDelta, pwPeak, pwHeld := runPartiallyWarm(1 << 40)
-				if pwHeld != 0 || pwDelta.ModuleHits == 0 || pwDelta.ModuleMisses == 0 {
-					t.Fatalf("expected mixed hits and misses for partially warm cache, got %+v held=%d", pwDelta, pwHeld)
-				}
-				if len(omissionReasonsByPath(t, pwFullSnap)) != 0 {
-					t.Fatalf("unbounded partially warm run omitted files: %v", omissionReasonsByPath(t, pwFullSnap))
-				}
+				return snap, delta, budget.peak, budget.held
+			}
+			pwFullSnap, pwDelta, pwPeak, pwHeld := runPartiallyWarm(1 << 40)
+			if pwHeld != 0 || pwDelta.ModuleHits == 0 || pwDelta.ModuleMisses == 0 {
+				t.Fatalf("expected mixed hits and misses for partially warm cache, got %+v held=%d", pwDelta, pwHeld)
+			}
+			if len(omissionReasonsByPath(t, pwFullSnap)) != 0 {
+				t.Fatalf("unbounded partially warm run omitted files: %v", omissionReasonsByPath(t, pwFullSnap))
+			}
 
-				// Check whole-file subset, monotonicity, and structured resource_limit
-				// omissions under constrained capacity for cold, warm, and partially warm.
-				// Warm stepped budgets:
-				prevPaths := len(w)
-				for _, limit := range []int64{warmFull.peak, warmFull.peak - 1, warmFull.peak - 4096, warmFull.peak - 16384} {
-					got := warmSess.run(limit, routeCalls)
-					if got.kind != "" {
-						t.Fatalf("warm limit %d ended %s", limit, got.kind)
-					}
-					kept := checkWholeFileSubset(t, got.rows, warmFull.rows)
-					if len(kept) > prevPaths {
-						t.Fatalf("warm monotonicity violated at limit %d: kept %d > prev %d", limit, len(kept), prevPaths)
-					}
-					if limit < warmFull.peak && (got.status != 3 || !got.incomplete) {
-						t.Fatalf("warm limit %d below peak claimed completeness: status=%d incomplete=%t", limit, got.status, got.incomplete)
-					}
-					prevPaths = len(kept)
+			// Check whole-file subset, monotonicity, and structured resource_limit
+			// omissions under constrained capacity for cold, warm, and partially warm.
+			// Warm stepped budgets:
+			prevPaths := len(w)
+			for _, limit := range []int64{warmFull.peak, warmFull.peak - 1, warmFull.peak - 4096, warmFull.peak - 16384} {
+				got := warmSess.run(limit, routeCalls)
+				if got.kind != "" {
+					t.Fatalf("warm limit %d ended %s", limit, got.kind)
 				}
-				// Cold constrained capacity:
-				coldSnap, coldPeak, coldHeld, _ := loadCallsSnapshotWithBudget(t, w, 1<<40)
-				coldFullCalls := callRowMultiset(t, coldSnap)
-				if coldHeld != 0 || len(omissionReasonsByPath(t, coldSnap)) != 0 {
-					t.Fatalf("cold unbounded snapshot leaked or omitted: held=%d om=%v", coldHeld, omissionReasonsByPath(t, coldSnap))
+				kept := checkWholeFileSubset(t, got.rows, warmFull.rows)
+				if len(kept) > prevPaths {
+					t.Fatalf("warm monotonicity violated at limit %d: kept %d > prev %d", limit, len(kept), prevPaths)
 				}
-				coldUnder, cPeak, cHeld, _ := loadCallsSnapshotWithBudget(t, w, coldPeak-1)
-				if cPeak > coldPeak-1 || cHeld != 0 {
-					t.Fatalf("cold peak-1 exceeded or leaked: peak=%d held=%d", cPeak, cHeld)
+				if limit < warmFull.peak && (got.status != 3 || !got.incomplete) {
+					t.Fatalf("warm limit %d below peak claimed completeness: status=%d incomplete=%t", limit, got.status, got.incomplete)
 				}
-				if om := omissionReasonsByPath(t, coldUnder); len(om) == 0 {
-					t.Fatalf("cold peak-1 produced no structured resource_limit omissions")
+				prevPaths = len(kept)
+			}
+			// Cold constrained capacity (step below concurrent cold peak so
+			// sequential drain is also exercised under a genuine limit):
+			coldSnap, coldPeak, coldHeld, _ := loadCallsSnapshotWithBudget(t, w, 1<<40)
+			coldFullCalls := callRowMultiset(t, coldSnap)
+			if coldHeld != 0 || len(omissionReasonsByPath(t, coldSnap)) != 0 {
+				t.Fatalf("cold unbounded snapshot leaked or omitted: held=%d om=%v", coldHeld, omissionReasonsByPath(t, coldSnap))
+			}
+			sawColdOmission := false
+			for _, limit := range []int64{coldPeak - 1, coldPeak * 3 / 4, coldPeak / 2, coldPeak / 4, coldPeak / 8} {
+				if limit <= 0 {
+					continue
+				}
+				coldUnder, cPeak, cHeld, _ := loadCallsSnapshotWithBudget(t, w, limit)
+				if cPeak > limit || cHeld != 0 {
+					t.Fatalf("cold limit %d exceeded or leaked: peak=%d held=%d", limit, cPeak, cHeld)
 				}
 				for row, count := range callRowMultiset(t, coldUnder) {
 					if coldFullCalls[row] < count {
-						t.Fatalf("cold peak-1 invented call row %+v", row)
+						t.Fatalf("cold limit %d invented call row %+v", limit, row)
 					}
 				}
-				// Partially warm constrained capacity:
-				pwFullCalls := callRowMultiset(t, pwFullSnap)
-				pwUnder, _, pPeak, pHeld := runPartiallyWarm(pwPeak - 1)
-				if pPeak > pwPeak-1 || pHeld != 0 {
-					t.Fatalf("partially warm peak-1 exceeded or leaked: peak=%d held=%d", pPeak, pHeld)
+				if om := omissionReasonsByPath(t, coldUnder); len(om) > 0 {
+					sawColdOmission = true
+					break
 				}
-				if om := omissionReasonsByPath(t, pwUnder); len(om) == 0 {
-					t.Fatalf("partially warm peak-1 produced no structured resource_limit omissions")
+			}
+			if !sawColdOmission {
+				t.Fatalf("cold constrained capacity produced no structured resource_limit omissions below peak %d", coldPeak)
+			}
+			// Partially warm constrained capacity:
+			pwFullCalls := callRowMultiset(t, pwFullSnap)
+			sawPWOmission := false
+			for _, limit := range []int64{pwPeak - 1, pwPeak * 3 / 4, pwPeak / 2, pwPeak / 4, pwPeak / 8} {
+				if limit <= 0 {
+					continue
+				}
+				pwUnder, _, pPeak, pHeld := runPartiallyWarm(limit)
+				if pPeak > limit || pHeld != 0 {
+					t.Fatalf("partially warm limit %d exceeded or leaked: peak=%d held=%d", limit, pPeak, pHeld)
 				}
 				for row, count := range callRowMultiset(t, pwUnder) {
 					if pwFullCalls[row] < count {
-						t.Fatalf("partially warm peak-1 invented call row %+v", row)
+						t.Fatalf("partially warm limit %d invented call row %+v", limit, row)
 					}
 				}
-			})
-		}
-	})
+				if om := omissionReasonsByPath(t, pwUnder); len(om) > 0 {
+					sawPWOmission = true
+					break
+				}
+			}
+			if !sawPWOmission {
+				t.Fatalf("partially warm constrained capacity produced no structured resource_limit omissions below peak %d", pwPeak)
+			}
+		})
+	}
 }
 
 // Item 4: Many unresolved call sites with few definitions must be bounded

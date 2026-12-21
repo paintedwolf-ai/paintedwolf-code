@@ -274,17 +274,22 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 				t.Fatalf("complete analysis reports %d files left out", full.limitedFiles)
 			}
 			cost := fileCost(t, full.analysis, files)
+			warm := probe.run(1<<40, tally)
 			all := probe.run(1<<40, callRows)
 			at := probe.run(full.peak, tally)
 			probe.close()
+			if warm.kind != "" || warm.status != full.status || !slices.Equal(warm.rows, full.rows) {
+				t.Fatalf("warm repeat changed the answer: %+v versus %+v", warm, full)
+			}
 			if at.status != full.status || !slices.Equal(at.rows, full.rows) {
 				t.Fatalf("measured need %d changed the answer: %+v versus %+v", full.peak, at, full)
 			}
+			steadyPeak := min(full.peak, warm.peak)
 			last := files
 			// Each omitted file still publishes omission rows, so room for
 			// a few files is not room for one beside every omission.
 			for _, keep := range []int64{files - 1, files / 2, files / 8} {
-				limit := full.peak - (files-keep)*cost
+				limit := steadyPeak - (files-keep)*cost
 				session := openSession(t, w)
 				got := session.run(limit, tally)
 				session.close()
