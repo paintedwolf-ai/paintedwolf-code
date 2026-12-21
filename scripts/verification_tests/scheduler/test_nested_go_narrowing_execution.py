@@ -139,7 +139,7 @@ class NestedGoNarrowingUnitTests(TerminalFixture):
         lease_path = self.queue.root / f"{batch_ticket}.lease"
         lease_path.write_text(json.dumps({"ticket": batch_ticket, "kind": "batch", "state": "running", "pid": os.getpid()}))
         plan = {
-            "batch": {"ticket": batch_ticket, "workers": 6, "source": str(self.root)},
+            "batch": {"ticket": batch_ticket, "workers": 6, "source": str(self.root), "members": ["req-1"]},
             "requests": [{"ticket": "req-1", "queued_at": 1.0, "compatibility": "c",
                           "source": str(self.root), "plan": {"names": [plan_tasks[0]], "stages": []}}],
         }
