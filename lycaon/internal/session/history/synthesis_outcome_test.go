@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -337,6 +338,7 @@ func TestSynthesisEqualCountPendingReplacementAvoidsChurnAndLostWork(t *testing.
 	// Pass 2: equal-count replacement pending={two} (still 1 pending source, same SummaryThroughOrd)
 	// must NOT be deduped against pending={one} and must publish.
 	viewTwo := makeView(1, 0)
+	viewTwo.Generation = viewOne.Generation + 1
 	testutil.FailErr(t, "publish viewTwo", mem.Compaction.PutCompactionView(t.Context(), sess.ID, viewTwo))
 	output.Reset()
 	succeeding := &synthesisTestModel{callback: func() (string, error) {
@@ -349,7 +351,57 @@ func TestSynthesisEqualCountPendingReplacementAvoidsChurnAndLostWork(t *testing.
 	persisted, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload persisted viewTwo", err)
 	if !ok || persisted.Continuation == nil || persisted.Continuation.Reason != messageview.ContinuationReasonSummarized ||
-		persisted.Continuation.Sources[1].Disposition == messageview.ContinuationSourceReference {
+		persisted.Continuation.Sources[1].IsPendingReference() {
 		t.Fatalf("persisted viewTwo did not close pending={two}: %+v", persisted.Continuation)
+	}
+}
+
+func TestCompactionViewRoundTripRetainsSummaryEvictedProvenance(t *testing.T) {
+	database := testdbfixture.Open(t, "evicted-provenance.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	sqlStore := store.NewSQL(database)
+	sess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "append rows", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID,
+		api.Message{ID: "m1", Role: api.MessageRoleAssistant, Content: "first"},
+		api.Message{ID: "m2", Role: api.MessageRoleAssistant, Content: "second"},
+	))
+	rows, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read rows", err)
+	last := rows[len(rows)-1]
+	view := store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: last.Ord,
+		CoveredThroughID:  last.ID,
+		SourceSeq:         last.Seq,
+		Continuation: &messageview.Continuation{
+			Format:            messageview.ContinuationFormat,
+			ThroughOrd:        last.Ord,
+			SummaryThroughOrd: last.Ord,
+			Reason:            messageview.ContinuationReasonReferencesOnly,
+			Sources: []messageview.ContinuationSource{
+				{MessageID: "m1", Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceReference, SummaryEvicted: true},
+				{MessageID: "m2", Ord: rows[1].Ord, Disposition: messageview.ContinuationSourceReference, SummaryEvicted: false},
+			},
+		},
+		Messages: []api.Message{{
+			ID:           "summary",
+			Role:         api.MessageRoleAssistant,
+			Content:      "summary",
+			ContentParts: []api.MessageContentPart{{Content: "summary", Source: api.ContentSourceCompactionSummary}},
+		}},
+	}
+	testutil.FailErr(t, "put view", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, view))
+	reloaded, ok, err := sqlStore.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "get view", err)
+	if !ok || reloaded.Continuation == nil || len(reloaded.Continuation.Sources) != 2 {
+		t.Fatalf("unexpected reloaded view: ok=%v view=%+v", ok, reloaded)
+	}
+	evicted, pending := reloaded.Continuation.Sources[0], reloaded.Continuation.Sources[1]
+	if !evicted.SummaryEvicted || evicted.IsPendingReference() {
+		t.Fatalf("evicted source lost provenance across SQLite round trip: %+v", evicted)
+	}
+	if pending.SummaryEvicted || !pending.IsPendingReference() {
+		t.Fatalf("pending source lost provenance across SQLite round trip: %+v", pending)
 	}
 }

@@ -230,14 +230,10 @@ func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, vi
 	return nil
 }
 
-func isPendingReferenceSource(src messageview.ContinuationSource) bool {
-	return src.Disposition == messageview.ContinuationSourceReference && !src.SummaryEvicted
-}
-
 func pendingSourcesDigest(sources []messageview.ContinuationSource) string {
 	var keys []string
 	for _, src := range sources {
-		if isPendingReferenceSource(src) {
+		if src.IsPendingReference() {
 			keys = append(keys, fmt.Sprintf("%d:%s", src.Ord, src.MessageID))
 		}
 	}
@@ -265,12 +261,12 @@ func continuationAdvanced(prior, enriched *messageview.Continuation) bool {
 	}
 	priorPending := make(map[string]bool)
 	for _, src := range prior.Sources {
-		if isPendingReferenceSource(src) {
+		if src.IsPendingReference() {
 			priorPending[src.MessageID] = true
 		}
 	}
 	for _, src := range enriched.Sources {
-		if priorPending[src.MessageID] && !isPendingReferenceSource(src) {
+		if priorPending[src.MessageID] && !src.IsPendingReference() {
 			return true
 		}
 	}

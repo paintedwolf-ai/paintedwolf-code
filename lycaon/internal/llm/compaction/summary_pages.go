@@ -143,7 +143,7 @@ func synthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMes
 	}
 	var pending []messageview.ContinuationSource
 	for _, source := range info.PriorContinuation.Sources {
-		if source.Disposition == messageview.ContinuationSourceReference && !source.SummaryEvicted && !offered[source.MessageID] {
+		if source.IsPendingReference() && !offered[source.MessageID] {
 			pending = append(pending, source)
 		}
 	}
@@ -179,7 +179,7 @@ func summarizedThrough(sources []messageview.ContinuationSource) int64 {
 // summarized and evicted.
 func hasPendingReferenceSource(sources []messageview.ContinuationSource) bool {
 	for _, source := range sources {
-		if source.Disposition == messageview.ContinuationSourceReference && !source.SummaryEvicted {
+		if source.IsPendingReference() {
 			return true
 		}
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -322,8 +323,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		f := newAttemptFixture(t, failWith(overloaded(0)))
 		f.seedRejectablePage(t)
 		f.schedule(t)
-		cfg := attemptConfig(t)
-		cfg.HardCeilingTokens, cfg.TargetTokens = 1_000_000, 100_000
+		cfg := limitstest.Budget(t, attemptConfig(t), limitstest.Window{Tokens: 1 << 21, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 5})
 		f.svc.SetCompactor(compaction.NewSimpleCompactor(cfg, f.provider))
 		f.clock.advance(transientRetryDelays[0])
 		f.settle(t)
