@@ -63,10 +63,10 @@ func (l *toolBatch) publishMidTurnText(
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
 		if audit.Code == guidance.MidTurnNoteHandleUngroundCode && st != nil && st.uncreditedRecordReason != "" {
-			if audit.HintData == nil {
-				audit.HintData = map[string]any{}
+			if audit.Data == nil {
+				audit.Data = map[string]any{}
 			}
-			audit.HintData["citation_uncredited_reason"] = st.uncreditedRecordReason
+			audit.Data["citation_uncredited_reason"] = st.uncreditedRecordReason
 		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
