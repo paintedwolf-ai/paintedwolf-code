@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -51,65 +52,86 @@ func (d *PythonMutationDoor) SetOperationLedger(ledger pythondocuments.Operation
 	d.ops = ledger
 }
 
-func stepOpID(opID, step string) string {
-	if opID == "" {
-		return ""
-	}
-	return opID + ":" + step
-}
-
-func (d *PythonMutationDoor) opCommitted(opID string) (bool, error) {
-	if opID == "" || d.ops == nil {
+func (d *PythonMutationDoor) opCommitted(want pythondocuments.OperationRecord) (bool, error) {
+	if want.OperationID == "" || d.ops == nil {
 		return false, nil
 	}
-	rec, ok, err := d.ops.LoadOperation(opID)
+	rec, ok, err := d.ops.LoadOperation(want.OperationID)
 	if err != nil {
 		return false, err
 	}
-	return ok && rec.Status == pythondocuments.OperationCommitted, nil
+	if !ok {
+		return false, nil
+	}
+	if err := rec.VerifyMatch(want); err != nil {
+		return false, err
+	}
+	return rec.Status == pythondocuments.OperationCommitted, nil
 }
 
 func (d *PythonMutationDoor) runDoorOp(
-	opID, op, target string,
-	fn func() (pythondocuments.PublishResult, error),
+	want pythondocuments.OperationRecord,
+	fn func(markEffectStarted func()) (pythondocuments.PublishResult, error),
 ) (pythondocuments.PublishResult, error) {
-	if opID == "" || d.ops == nil {
-		return fn()
+	if want.OperationID == "" || d.ops == nil {
+		return fn(func() {})
 	}
-	rec, ok, err := d.ops.LoadOperation(opID)
+	want.Owner = pythondocuments.OperationOwnerDisk
+	rec, ok, err := d.ops.LoadOperation(want.OperationID)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	if ok {
-		if rec.Status == pythondocuments.OperationCommitted {
-			return rec.Result, nil
+		if err := rec.VerifyMatch(want); err != nil {
+			return pythondocuments.PublishResult{}, err
 		}
-		return pythondocuments.PublishResult{}, &pythondocuments.OperationOutcomeUnresolvedError{OperationID: opID}
+		switch rec.Status {
+		case pythondocuments.OperationCommitted:
+			return rec.Result, nil
+		case pythondocuments.OperationRejected:
+			if rec.Result.Conflict != nil {
+				return rec.Result, &pythondocuments.RevisionConflictError{Conflict: *rec.Result.Conflict}
+			}
+			return pythondocuments.PublishResult{}, &pythondocuments.OperationOutcomeUnresolvedError{OperationID: want.OperationID}
+		case pythondocuments.OperationNotApplied:
+			// Proven pre-effect non-delivery; safe to retry below.
+		default:
+			return pythondocuments.PublishResult{}, &pythondocuments.OperationOutcomeUnresolvedError{OperationID: want.OperationID}
+		}
 	}
-	if saveErr := d.ops.SaveOperation(pythondocuments.OperationRecord{
-		OperationID: opID,
-		Operation:   op,
-		Target:      target,
-		Status:      pythondocuments.OperationPending,
-	}); saveErr != nil {
+	pending := want
+	pending.Status = pythondocuments.OperationPending
+	if saveErr := d.ops.SaveOperation(pending); saveErr != nil {
 		return pythondocuments.PublishResult{}, saveErr
 	}
-	res, err := fn()
+	effectStarted := false
+	res, err := fn(func() { effectStarted = true })
 	if err != nil {
+		var conflictErr *pythondocuments.RevisionConflictError
+		if errors.As(err, &conflictErr) {
+			rejected := want
+			rejected.Status = pythondocuments.OperationRejected
+			c := conflictErr.Conflict
+			rejected.Result = pythondocuments.PublishResult{Conflict: &c}
+			_ = d.ops.SaveOperation(rejected)
+			return res, err
+		}
+		if !effectStarted {
+			notApplied := want
+			notApplied.Status = pythondocuments.OperationNotApplied
+			_ = d.ops.SaveOperation(notApplied)
+		}
 		return res, err
 	}
 	if d.BeforePersistOp != nil {
-		if hookErr := d.BeforePersistOp(opID); hookErr != nil {
+		if hookErr := d.BeforePersistOp(want.OperationID); hookErr != nil {
 			return res, hookErr
 		}
 	}
-	if saveErr := d.ops.SaveOperation(pythondocuments.OperationRecord{
-		OperationID: opID,
-		Operation:   op,
-		Target:      target,
-		Status:      pythondocuments.OperationCommitted,
-		Result:      res,
-	}); saveErr != nil {
+	committed := want
+	committed.Status = pythondocuments.OperationCommitted
+	committed.Result = res
+	if saveErr := d.ops.SaveOperation(committed); saveErr != nil {
 		return res, saveErr
 	}
 	return res, nil
@@ -157,7 +179,13 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	return d.runDoorOp(req.OperationID, "write", req.Target.RelPath, func() (pythondocuments.PublishResult, error) {
+	want := pythondocuments.OperationRecord{
+		OperationID: req.OperationID,
+		Operation:   "write",
+		Target:      pythondocuments.CanonicalTargetKey(req.Target),
+		InputDigest: pythondocuments.WriteInputDigest(req),
+	}
+	return d.runDoorOp(want, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		target := d.mutationTargetFor(root, req.Target.RelPath)
 		var conflict *pythonruntime.RevisionConflict
 		stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
@@ -181,6 +209,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		// aside an oversized existing file and rewrite stage.mutation.Op.
 		created := stage.mutation.Op == api.SourceChangeOpCreate
 		beforeRaw := stage.mutation.Before
+		markEffectStarted()
 		res, err := stage.Commit(ctx, d.tctx)
 		if err != nil {
 			return pythondocuments.PublishResult{Conflict: conflict}, err
@@ -206,11 +235,18 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	return d.runDoorOp(req.OperationID, "delete", req.Target.RelPath, func() (pythondocuments.PublishResult, error) {
+	want := pythondocuments.OperationRecord{
+		OperationID: req.OperationID,
+		Operation:   "delete",
+		Target:      pythondocuments.CanonicalTargetKey(req.Target),
+		InputDigest: pythondocuments.DeleteInputDigest(req),
+	}
+	return d.runDoorOp(want, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
 		target := d.mutationTargetFor(root, req.Target.RelPath)
+		markEffectStarted()
 		if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
 			d.recordDeleteEdit(req.Target, target, before)
 		}); err != nil {
@@ -284,9 +320,23 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	}
 
 	if req.HasModifiedBytes {
-		writeOpID := stepOpID(req.OperationID, "move_write")
-		deleteOpID := stepOpID(req.OperationID, "move_delete")
-		writeDone, err := d.opCommitted(writeOpID)
+		writeOpID := pythondocuments.StepOperationID(req.OperationID, "move_write")
+		deleteOpID := pythondocuments.StepOperationID(req.OperationID, "move_delete")
+		writeReq := pythondocuments.PublishWriteRequest{
+			OperationID:  writeOpID,
+			Target:       req.Target,
+			BaseRevision: req.TargetBaseRevision,
+			Bytes:        req.Bytes,
+			Mode:         req.Mode,
+			Create:       req.TargetBaseRevision.Absent,
+		}
+		writeWant := pythondocuments.OperationRecord{
+			OperationID: writeOpID,
+			Operation:   "write",
+			Target:      pythondocuments.CanonicalTargetKey(req.Target),
+			InputDigest: pythondocuments.WriteInputDigest(writeReq),
+		}
+		writeDone, err := d.opCommitted(writeWant)
 		if err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
@@ -299,14 +349,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 			}
 		}
-		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
-			OperationID:  writeOpID,
-			Target:       req.Target,
-			BaseRevision: req.TargetBaseRevision,
-			Bytes:        req.Bytes,
-			Mode:         req.Mode,
-			Create:       req.TargetBaseRevision.Absent,
-		})
+		writeRes, err := d.ApplyFile(ctx, writeReq)
 		if err != nil {
 			return writeRes, err
 		}
@@ -335,7 +378,13 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
-	return d.runDoorOp(req.OperationID, "move", req.Target.RelPath, func() (pythondocuments.PublishResult, error) {
+	moveWant := pythondocuments.OperationRecord{
+		OperationID: req.OperationID,
+		Operation:   "move",
+		Target:      pythondocuments.CanonicalTargetKey(req.Target),
+		InputDigest: pythondocuments.MoveInputDigest(req),
+	}
+	return d.runDoorOp(moveWant, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		// Validate both source and target revision preconditions BEFORE touching disk.
 		if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
@@ -345,6 +394,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		}
 		from := d.mutationTargetFor(root, req.Source.RelPath)
 		to := d.mutationTargetFor(root, req.Target.RelPath)
+		markEffectStarted()
 		if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
@@ -376,12 +426,19 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	return d.runDoorOp(req.OperationID, "mkdir", req.Target.RelPath, func() (pythondocuments.PublishResult, error) {
+	want := pythondocuments.OperationRecord{
+		OperationID: req.OperationID,
+		Operation:   "mkdir",
+		Target:      pythondocuments.CanonicalTargetKey(req.Target),
+		InputDigest: pythondocuments.MkdirInputDigest(req),
+	}
+	return d.runDoorOp(want, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		mode := req.Mode
 		if mode == 0 {
 			mode = 0o755
 		}
 		target := d.mutationTargetFor(root, req.Target.RelPath)
+		markEffectStarted()
 		if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}

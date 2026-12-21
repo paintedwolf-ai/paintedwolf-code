@@ -2,28 +2,213 @@ package pythondocuments
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
-// OperationStatus records whether an operation is in-flight or durably committed.
+// OperationStatus records the durable lifecycle state of a single publication step.
 type OperationStatus string
 
 const (
-	OperationPending   OperationStatus = "pending"
-	OperationCommitted OperationStatus = "committed"
+	OperationPending    OperationStatus = "pending"
+	OperationNotApplied OperationStatus = "not_applied"
+	OperationRejected   OperationStatus = "rejected"
+	OperationCommitted  OperationStatus = "committed"
 )
 
-// OperationRecord binds a deterministic OperationID to a precise mutation step
-// and its durable outcome.
+// OperationOwner pins which host effect owner owns a publication operation.
+type OperationOwner string
+
+const (
+	OperationOwnerEditor OperationOwner = "editor"
+	OperationOwnerDisk   OperationOwner = "disk"
+)
+
+// OperationRecord binds a deterministic OperationID to its pinned effect owner,
+// precise mutation inputs, and durable outcome.
 type OperationRecord struct {
 	OperationID string          `json:"operation_id"`
+	Owner       OperationOwner  `json:"owner,omitempty"`
+	DocumentID  string          `json:"document_id,omitempty"`
 	Operation   string          `json:"operation,omitempty"`
 	Target      string          `json:"target,omitempty"`
+	InputDigest string          `json:"input_digest,omitempty"`
 	Status      OperationStatus `json:"status"`
 	Result      PublishResult   `json:"result,omitempty"`
+}
+
+// OperationMismatchError is returned when a replay presents an OperationID
+// whose operation, target, or normalized inputs do not match the durable record.
+type OperationMismatchError struct {
+	OperationID string
+	Detail      string
+}
+
+func (e *OperationMismatchError) Error() string {
+	return fmt.Sprintf("operation %q replay mismatch: %s", e.OperationID, e.Detail)
+}
+
+// VerifyMatch ensures r matches want's operation, target, and normalized input digest.
+func (r OperationRecord) VerifyMatch(want OperationRecord) error {
+	if r.Operation != "" && want.Operation != "" && r.Operation != want.Operation {
+		return &OperationMismatchError{OperationID: r.OperationID, Detail: fmt.Sprintf("operation %q != %q", r.Operation, want.Operation)}
+	}
+	if r.Target != "" && want.Target != "" && r.Target != want.Target {
+		return &OperationMismatchError{OperationID: r.OperationID, Detail: fmt.Sprintf("target %q != %q", r.Target, want.Target)}
+	}
+	if r.InputDigest != "" && want.InputDigest != "" && r.InputDigest != want.InputDigest {
+		return &OperationMismatchError{OperationID: r.OperationID, Detail: "normalized input digest mismatch"}
+	}
+	return nil
+}
+
+func marshalCanonicalJSON(v any) []byte {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("marshal canonical operation key: %v", err))
+	}
+	return raw
+}
+
+// CanonicalTargetKey returns an unambiguous JSON key including namespace, root,
+// branch, document ID, and relative path.
+func CanonicalTargetKey(t pythonruntime.CanonicalTarget) string {
+	raw := marshalCanonicalJSON(struct {
+		NS     string `json:"ns"`
+		Root   string `json:"root"`
+		Branch string `json:"branch,omitempty"`
+		Doc    string `json:"doc,omitempty"`
+		Path   string `json:"path"`
+	}{
+		NS:     string(t.Namespace),
+		Root:   t.RootID,
+		Branch: t.Branch,
+		Doc:    t.DocumentID,
+		Path:   cleanRelPath(t.RelPath),
+	})
+	return string(raw)
+}
+
+// OperationIdentity derives an unambiguous typed OperationID from the
+// invocation, operation kind, canonical target (including branch and document
+// ID), and optional move source.
+func OperationIdentity(execID, op string, target pythonruntime.CanonicalTarget, source *pythonruntime.CanonicalTarget) string {
+	if execID == "" {
+		return ""
+	}
+	var srcKey string
+	if source != nil {
+		srcKey = CanonicalTargetKey(*source)
+	}
+	raw := marshalCanonicalJSON(struct {
+		Exec   string `json:"exec"`
+		Op     string `json:"op"`
+		Target string `json:"target"`
+		Source string `json:"source,omitempty"`
+	}{
+		Exec:   execID,
+		Op:     op,
+		Target: CanonicalTargetKey(target),
+		Source: srcKey,
+	})
+	return "op:" + SHA256Hex(raw)
+}
+
+// StepOperationID derives an unambiguous typed child OperationID for one step
+// of a compound operation (such as "move_write" or "move_delete") so no legal
+// filename can collide with a compound step identity.
+func StepOperationID(parentOpID, step string) string {
+	if parentOpID == "" {
+		return ""
+	}
+	raw := marshalCanonicalJSON(struct {
+		Parent string `json:"parent"`
+		Step   string `json:"step"`
+	}{
+		Parent: parentOpID,
+		Step:   step,
+	})
+	return "step:" + SHA256Hex(raw)
+}
+
+// WriteInputDigest returns a canonical SHA-256 digest of a PublishWriteRequest.
+func WriteInputDigest(req PublishWriteRequest) string {
+	raw := marshalCanonicalJSON(struct {
+		Op     string      `json:"op"`
+		Target string      `json:"target"`
+		Base   string      `json:"base"`
+		SHA    string      `json:"sha"`
+		Mode   fs.FileMode `json:"mode"`
+		Create bool        `json:"create"`
+	}{
+		Op:     "write",
+		Target: CanonicalTargetKey(req.Target),
+		Base:   req.BaseRevision.Identity(),
+		SHA:    SHA256Hex(req.Bytes),
+		Mode:   req.Mode,
+		Create: req.Create,
+	})
+	return SHA256Hex(raw)
+}
+
+// DeleteInputDigest returns a canonical SHA-256 digest of a PublishDeleteRequest.
+func DeleteInputDigest(req PublishDeleteRequest) string {
+	raw := marshalCanonicalJSON(struct {
+		Op     string `json:"op"`
+		Target string `json:"target"`
+		Base   string `json:"base"`
+		IsDir  bool   `json:"is_dir"`
+	}{
+		Op:     "delete",
+		Target: CanonicalTargetKey(req.Target),
+		Base:   req.BaseRevision.Identity(),
+		IsDir:  req.IsDir,
+	})
+	return SHA256Hex(raw)
+}
+
+// MoveInputDigest returns a canonical SHA-256 digest of a PublishMoveRequest.
+func MoveInputDigest(req PublishMoveRequest) string {
+	raw := marshalCanonicalJSON(struct {
+		Op      string      `json:"op"`
+		Source  string      `json:"source"`
+		SrcBase string      `json:"src_base"`
+		Target  string      `json:"target"`
+		DstBase string      `json:"dst_base"`
+		Mod     bool        `json:"mod"`
+		SHA     string      `json:"sha,omitempty"`
+		Mode    fs.FileMode `json:"mode"`
+	}{
+		Op:      "move",
+		Source:  CanonicalTargetKey(req.Source),
+		SrcBase: req.SourceBaseRevision.Identity(),
+		Target:  CanonicalTargetKey(req.Target),
+		DstBase: req.TargetBaseRevision.Identity(),
+		Mod:     req.HasModifiedBytes,
+		SHA:     SHA256Hex(req.Bytes),
+		Mode:    req.Mode,
+	})
+	return SHA256Hex(raw)
+}
+
+// MkdirInputDigest returns a canonical SHA-256 digest of a PublishMkdirRequest.
+func MkdirInputDigest(req PublishMkdirRequest) string {
+	raw := marshalCanonicalJSON(struct {
+		Op     string      `json:"op"`
+		Target string      `json:"target"`
+		Base   string      `json:"base"`
+		Mode   fs.FileMode `json:"mode"`
+	}{
+		Op:     "mkdir",
+		Target: CanonicalTargetKey(req.Target),
+		Base:   req.BaseRevision.Identity(),
+		Mode:   req.Mode,
+	})
+	return SHA256Hex(raw)
 }
 
 // OperationOutcome classifies what an effect owner can establish from its own
