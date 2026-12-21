@@ -482,6 +482,12 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 		t.Fatalf("round 2 worker_summary = %+v", hist.Rounds[1].WorkerSummary)
 	}
 
+	assertAppendOnlySummarySupersedesRoundSummary(t, env, job2, base)
+}
+
+func assertAppendOnlySummarySupersedesRoundSummary(t *testing.T, env *workerHistoryTestEnv, job2 string, base time.Time) {
+	t.Helper()
+	ctx := t.Context()
 	// Append-only completion records (earlier held, then newer complete) supersede
 	// earlier summaries via the shared bounded store.LatestWorkerSummary owner.
 	testutil.FailErr(t, "append newer append-only summaries", env.store.Transcript.AppendMessages(ctx, env.sessionID,

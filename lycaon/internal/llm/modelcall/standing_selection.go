@@ -19,8 +19,8 @@ type StandingActivation struct {
 // are compared at dispatch time so discarded or retried plans neither consume
 // an activation nor advance the baseline surface.
 type StandingState struct {
-	SurfaceID      string
-	Activations    []StandingActivation
+	SurfaceID   string
+	Activations []StandingActivation
 	// ProcedureTools lists the sorted offered tools that participate in
 	// standing:host-tool-procedures for this request.
 	ProcedureTools []string

@@ -84,8 +84,8 @@ type ContextSurfaceDeps struct {
 	BatchSnapshot func(sessionID, leaseID string) (int, await.BatchClaims)
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
-	CommitTurnContext  func(context.Context, string, string) error
-	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
+	CommitTurnContext   func(context.Context, string, string) error
+	PrepareAgentPolicy  func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
 	ToolProcedures      func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
 	ToolProcedureInputs func(reader prompts.Reader) ([]string, error)
 	// PromptSurface reports the host facts that selected a request's tools and units.
