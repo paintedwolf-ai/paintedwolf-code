@@ -14,6 +14,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from verification_tests.support import GoFixture
+
 SCRIPT = Path(__file__).resolve().parents[2].joinpath("test-execution.py")
 spec = importlib.util.spec_from_file_location("test_execution", SCRIPT)
 execution = importlib.util.module_from_spec(spec)
@@ -27,8 +29,9 @@ def process(pid, parent=1, cpu="0:00.00", identity="Sun Sep 13 10:00:00 2026", s
     return {"pid": pid, "parent": parent, "identity": identity, "state": state, "cpu": cpu}
 
 
-class HealthTests(unittest.TestCase):
+class HealthTests(GoFixture):
     def setUp(self):
+        super().setUp()
         self.processes = {10: process(10), 20: process(20, 10), 30: process(30, 20)}
         self.entry = {"ticket": "fixture", "pid": 10, "owner_identity": self.processes[10]["identity"],
                       "child_pid": 20, "child_identity": self.processes[20]["identity"],
