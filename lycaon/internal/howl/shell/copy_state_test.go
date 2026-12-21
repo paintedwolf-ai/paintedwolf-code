@@ -380,6 +380,10 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
+	// Attach records before opening the transaction (SQLite forbids ATTACH inside a transaction).
+	if _, err := conn.Execute("ATTACH 'records.db' AS records", Parameters{}); err != nil {
+		t.Fatalf("ATTACH: %v", err)
+	}
 	// Begin a transaction, insert into root table, and stage an uncommitted plan edit.
 	if _, err := conn.Execute("BEGIN", Parameters{}); err != nil {
 		t.Fatalf("BEGIN: %v", err)
@@ -392,19 +396,17 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 	}
 
 	// Attempt a protected copy; refusal must discard both the first insert and the uncommitted plan edit.
-	if _, err := conn.Execute("ATTACH 'records.db' AS records", Parameters{}); err != nil {
-		t.Fatalf("ATTACH: %v", err)
-	}
 	_, err = conn.Execute("INSERT INTO notes SELECT body FROM records.messages", Parameters{})
 	if Kind(err) != RecordsCopyRefused {
 		t.Fatalf("protected copy: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
 	}
 
-	// Catching the exception and attempting another insert publishes nothing.
+	// Catching the exception and attempting another insert or commit publishes nothing.
 	_, err = conn.Execute("INSERT INTO notes VALUES ('after-catch')", Parameters{})
 	if Kind(err) != RecordsCopyRefused {
 		t.Fatalf("post-refusal insert should be refused: kind=%q err=%v", Kind(err), err)
 	}
+	_, _ = conn.Execute("COMMIT", Parameters{})
 	_ = conn.Close()
 
 	// Root table must be completely unchanged.
