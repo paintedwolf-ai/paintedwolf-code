@@ -21,10 +21,12 @@ from verification_resources import (Reservation, blocked_reason, bounded_environ
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
 from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle import go_scratch
 from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
+from verification_lifecycle.cache_lock import stage_cache
 from verification_state import read_json, read_state, write_json
 
 if os.name != "nt":
@@ -211,17 +213,18 @@ def direct_packages(stage):
 def direct(names, cli, custody):
     """Execute the catalog for nested or exclusive invocations, honouring the same selection."""
     for stage in expand(names, cli):
-        if stage["kind"] == "task":
-            command = task_command(stage)
-        else:
-            packages = direct_packages(stage)
-            if not packages:
-                continue
-            command = digest_command(stage, packages)
-            if stage["exclude"]:
-                index = command.index("--name")
-                command[index:index] = ["--exclude-pkg", stage["exclude"]]
-        code = run_direct(command, custody)
+        with stage_cache(os.environ, stage["name"]) as readers:
+            if stage["kind"] == "task":
+                command = task_command(stage)
+            else:
+                packages = direct_packages(stage)
+                if not packages:
+                    continue
+                command = digest_command(stage, packages)
+                if stage["exclude"]:
+                    index = command.index("--name")
+                    command[index:index] = ["--exclude-pkg", stage["exclude"]]
+            code = run_direct(command, (*custody, *readers))
         if code:
             return code
     return 0
@@ -273,7 +276,7 @@ class StageEvents:
         for event in self.lines("events"):
             if isinstance(event.get("package"), str) and type(event.get("exit_code")) is int and event["exit_code"] > 0:
                 self.known[event["package"]] = {
-                    key: event[key] for key in ("output", "tests", "resource_limit", "memory") if key in event
+                    key: event[key] for key in ("output", "tests", "resource_limit", "memory", "scratch") if key in event
                 }
                 fresh.add(event["package"])
         for event in self.lines("starts"):
@@ -361,7 +364,8 @@ class Executor:
             if "floor" in reservation.entry:
                 env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
-            descriptors = (*self.custody, reservation.file.fileno())
+            readers = files.enter_context(stage_cache(env, reservation.entry["name"], reservation.entry))
+            descriptors = (*self.custody, reservation.file.fileno(), *readers)
             if os.name != "nt":
                 temp, temp_lease = files.enter_context(operation_temp("stage"))
                 env = temp_environment(env, temp)
@@ -591,6 +595,7 @@ class Executor:
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
         if first["kind"] == "go":
+            env[go_scratch.POLICY] = go_scratch.stage_scratch(self.catalog["go"], peers)
             watcher = StageEvents(events, raw, packages)
             env.pop("PW_TEST_PACKAGE_STARTS", None)
             if not go_flags(env, flags).fixed_width:
@@ -683,6 +688,8 @@ class Executor:
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
             result["workers"] = job["reservation"].entry["admitted_workers"]
+            if "cache_lock_wait" in job["reservation"].entry:
+                result["cache_lock_wait"] = job["reservation"].entry["cache_lock_wait"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
@@ -715,8 +722,9 @@ class Executor:
                 entry = {"status": status, "exit_code": {"passed": 0, "failed": 1, "unverified": 2}[status],
                          "stage_id": stage_id, "log": str(log), "report": str(result_path),
                          **failures.get(package, {})}
-                if isinstance(outcomes.get(package, {}).get("memory"), dict):
-                    entry["memory"] = outcomes[package]["memory"]
+                for field in ("memory", "scratch"):
+                    if isinstance(outcomes.get(package, {}).get(field), dict):
+                        entry[field] = outcomes[package][field]
                 cache[package] = entry
             scans = [outcomes[p]["child_scan_seconds"] for p in packages if "child_scan_seconds" in outcomes.get(p, {})]
             if scans:

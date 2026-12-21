@@ -268,6 +268,7 @@ func TestEightEditBurstDoesNotSlideTheTailAC_KV_06(t *testing.T) {
 // Oversized bodies keep one projection across requests instead of rewriting a
 // row on each append, and the request stays under its ceiling.
 func TestOversizedBodiesHoldTheirProjectionAC_KV_06(t *testing.T) {
+	t.Parallel()
 	cfg := burstConfig()
 	cfg.HardCeilingTokens, cfg.TargetTokens = 40000, 20000
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
@@ -333,6 +334,7 @@ func commonRows(a, b []api.Message) int {
 }
 
 func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
+	t.Parallel()
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
@@ -393,6 +395,7 @@ func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
 var tightFitStarts = []int64{3, 65, 129, 193, 257, 321, 385, 449}
 
 func TestSecondCollapseSignatureHoldsBehindAViewAC_KV_07(t *testing.T) {
+	t.Parallel()
 	// Fixture shape only: a stable prefix of view rows, then a long active turn.
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 196608, 40000, 20000

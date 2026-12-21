@@ -8,13 +8,11 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -53,7 +51,6 @@ func TestRecordedRecallPageKeepsEnvelopeAndCursor(t *testing.T) {
 }
 
 func TestRecordedToolReferenceNamesRecoveryInvocation(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	body := strings.Repeat("Recorded observation. ", 1000)
 	row := api.Message{ID: "original", Ord: 7, Seq: 12, Role: api.MessageRoleTool,
 		Content: body, EvidenceHandles: []string{"read#1"},
@@ -80,7 +77,6 @@ func TestRecordedToolReferenceNamesRecoveryInvocation(t *testing.T) {
 }
 
 func TestStructuredToolProjectionKeepsItsRecoveryCue(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	raw, err := json.Marshal(map[string]any{"items": []any{strings.Repeat("observation ", 3000)}})
 	testutil.FailErr(t, "encode structured observation", err)
 	row := api.Message{ID: "original", Ord: 7, Role: api.MessageRoleTool, Content: string(raw),
@@ -92,7 +88,6 @@ func TestStructuredToolProjectionKeepsItsRecoveryCue(t *testing.T) {
 }
 
 func TestProjectedRecallKeepsOriginalRecoveryTarget(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	raw, err := json.Marshal(map[string]any{
 		"history": recall.HistoryPage{Format: "text", ThroughOrd: 4, Recorded: true,
 			Entries: []recall.HistoryEntry{{MessageID: "original-read", Ord: 4, Content: strings.Repeat("recorded bytes 😀 ", 1000), Runes: 17000}}},
@@ -197,7 +192,6 @@ func TestSmallObservationSurvivesModelFormattingOverhead(t *testing.T) {
 }
 
 func TestFitRequestRetainsActiveTurnToolExchangesAcrossPriorTurns(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: "fixture", Model: "small"}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
