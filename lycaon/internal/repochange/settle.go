@@ -48,9 +48,16 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	r.mu.Lock()
 	w := r.byDir[key]
 	r.mu.Unlock()
+	status := SettleQuiet
 	if w != nil {
-		if status := w.flushStatus(settleCtx); status != SettleQuiet {
-			return status
+		// Expedite a freshly bound watcher's opening resync before flushing so
+		// its event loop starts immediately instead of waiting on DefaultDebounce.
+		if w.isStarting() {
+			r.debounce.expedite(key)
+		}
+		status = w.flushStatus(settleCtx)
+		if status == SettleUnsettled {
+			return SettleUnsettled
 		}
 	}
 	for _, done := range r.debounce.expedite(key) {
@@ -60,24 +67,36 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 			return SettleUnsettled
 		}
 	}
+	if settleCtx.Err() != nil {
+		return SettleUnsettled
+	}
 	if w == nil {
 		return SettleUnwatched
 	}
-	return SettleQuiet
+	return status
 }
 
 // flushStatus drains events up to "now" from the platform watcher through the
-// worktree loop into the debouncer.
+// worktree loop into the debouncer. Even when the platform barrier reports
+// SettleUnproven, syncCh and stream-error checks still run within ctx so
+// blocked loops, shutdown, and cancellation fail closed, and stream errors or
+// faults report SettleInterrupted rather than healthy unordered delivery.
 func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 	if w == nil {
 		return SettleQuiet
 	}
 	w.mu.Lock()
 	errorsBefore := w.streamErrors
+	closed := w.closed
 	w.mu.Unlock()
+	if closed {
+		return SettleUnsettled
+	}
+	flushResult := SettleQuiet
 	if flusher, ok := w.watcher.(flushingPlatformWatcher); ok {
-		if status := flusher.Flush(ctx); status != SettleQuiet {
-			return status
+		flushResult = flusher.Flush(ctx)
+		if flushResult == SettleUnsettled {
+			return SettleUnsettled
 		}
 	}
 	ack := make(chan SettleStatus, 1)
@@ -90,16 +109,20 @@ func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 	}
 	select {
 	case status := <-ack:
-		if status != SettleQuiet {
-			return status
+		if status == SettleUnsettled {
+			return SettleUnsettled
 		}
 		w.mu.Lock()
-		interrupted := w.faulted || w.streamErrors != errorsBefore
+		closed := w.closed
+		interrupted := status == SettleInterrupted || w.faulted || w.streamErrors != errorsBefore
 		w.mu.Unlock()
-		if interrupted {
-			return SettleUnproven
+		if closed {
+			return SettleUnsettled
 		}
-		return SettleQuiet
+		if interrupted {
+			return SettleInterrupted
+		}
+		return flushResult
 	case <-w.done:
 		return SettleUnsettled
 	case <-ctx.Done():
@@ -123,7 +146,7 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 				return SettleUnsettled
 			}
 			w.handleWatcherError(ctx, err)
-			status = SettleUnproven
+			status = SettleInterrupted
 		case _, ok := <-w.watcher.ResyncChannel():
 			if !ok {
 				return SettleUnsettled

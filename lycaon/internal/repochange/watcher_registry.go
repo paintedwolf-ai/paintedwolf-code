@@ -98,6 +98,18 @@ type WatchCoverage struct {
 	// Opened is the generation of the watch's opening resync; every later
 	// change reaches observers as an event.
 	Opened Epoch
+	stream uint64
+}
+
+// Continuity identifies uninterrupted coverage in this process. Zero means
+// unknown. Replacing a watch or restoring truncated coverage starts a new
+// interval. Persist this token only with its corresponding boot epoch.
+func (c WatchCoverage) Continuity() uint64 { return c.stream }
+
+// SameContinuity reports whether snapshots share one coverage interval.
+// Check Complete separately. An alias can move between equal numeric epochs.
+func (c WatchCoverage) SameContinuity(other WatchCoverage) bool {
+	return c.stream != 0 && c.stream == other.stream
 }
 
 // Coverage reports one root's watch registration state.
@@ -174,7 +186,8 @@ func watchTarget(root, dir string) string {
 	return target
 }
 
-// Ensure starts watching projectDir if not already.
+// Ensure starts watching projectDir if not already. Work whose context is
+// done opens nothing.
 func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	if r == nil {
 		return
@@ -190,7 +203,9 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		return
 	}
 	r.mu.Lock()
-	if r.closed {
+	// Under the lock, so work its owner cancels before CloseRoot cannot
+	// reopen the root afterwards.
+	if r.closed || ctx.Err() != nil {
 		r.mu.Unlock()
 		return
 	}

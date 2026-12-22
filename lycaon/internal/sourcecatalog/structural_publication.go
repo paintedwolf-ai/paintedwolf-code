@@ -182,6 +182,9 @@ func (s *indexStore) installPreparedStructure(ctx context.Context, next *structu
 		next.close()
 		return false, err
 	}
+	// Recheck after collection so an in-flight directory listing cannot
+	// become fresh across a registration gap.
+	s.pollWatchLocked()
 	// Newer invalidations remain queued; this generation records what was read.
 	releases := s.installStructureLocked(next)
 	s.mu.Unlock()
