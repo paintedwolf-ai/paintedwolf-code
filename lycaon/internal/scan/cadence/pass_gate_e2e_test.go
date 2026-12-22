@@ -176,8 +176,8 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	// Failing control 5: historical row without frozen required roots stays
 	// incomplete and is distinguished from frozen passes.
 	_, err = reopened.ExecContext(ctx,
-		`INSERT INTO security_full_passes (id, canonical_path, trigger, requested_at, started_at, required_roots_json, start_order)
-		 VALUES ('hist-1', ?, 'manual', ?, ?, '[]', 0)`,
+		`INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order)
+		 VALUES ('hist-1', ?, '["lycaon-sast"]', 'manual', ?, ?, '[]', 0)`,
 		canonical, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano),
 	)
 	testutil.FailErr(t, "insert historical row", err)
