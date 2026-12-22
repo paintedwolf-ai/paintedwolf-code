@@ -159,6 +159,38 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 	return report, nil
 }
 
+func (n *overlayNode) timeMutationLocked(key CanonicalKey) (survivingMutation, bool) {
+	if n.kind == nodeTombstone || !n.metadataModified || (!n.atimeExplicit && !n.mtimeExplicit) {
+		return survivingMutation{}, false
+	}
+	m := survivingMutation{
+		key:              key,
+		seq:              n.metadataSeq,
+		op:               "set_times",
+		target:           n.target,
+		isDir:            n.kind == nodeDir,
+		parentOpID:       n.metadataParentOpID,
+		writeOriginFrame: n.writeOriginFrame,
+		flushCloseFrame:  n.flushCloseFrame,
+	}
+	if m.parentOpID == "" {
+		m.parentOpID = n.parentOpID
+	}
+	// Publish file times after content. Directory times follow all children.
+	if !m.isDir && m.seq <= n.mutationSeq {
+		m.seq = n.mutationSeq + 1
+	}
+	if n.atimeExplicit {
+		t := n.accessTime
+		m.accessTime = &t
+	}
+	if n.mtimeExplicit {
+		t := n.modTime
+		m.modifyTime = &t
+	}
+	return m, true
+}
+
 func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 	// Identify host source paths subsumed by a surviving move so we do not
 	// emit a redundant delete alongside PublishMove.
@@ -182,22 +214,9 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		origin := n.originTarget
 		modified := n.contentModified
 		seq := n.mutationSeq
-		metaMod := n.metadataModified
-		metaSeq := n.metadataSeq
-		var explicitAt, explicitMt *time.Time
-		if n.atimeExplicit {
-			t := n.accessTime
-			explicitAt = &t
-		}
-		if n.mtimeExplicit {
-			t := n.modTime
-			explicitMt = &t
-		}
+		times, setTimes := n.timeMutationLocked(k)
 		parentOpID := n.parentOpID
-		metaParentOpID := n.metadataParentOpID
-		if metaParentOpID == "" {
-			metaParentOpID = parentOpID
-		}
+		created := n.createdInOverlay
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
 		n.mu.Unlock()
@@ -232,7 +251,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
-			} else if n.createdInOverlay {
+			} else if created {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
@@ -241,20 +260,6 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					mode:             mode,
 					isDir:            true,
 					parentOpID:       parentOpID,
-					writeOriginFrame: wFrame,
-					flushCloseFrame:  fcFrame,
-				})
-			}
-			if metaMod && (explicitAt != nil || explicitMt != nil) {
-				out = append(out, survivingMutation{
-					key:              k,
-					seq:              metaSeq,
-					op:               "set_times",
-					target:           target,
-					isDir:            true,
-					accessTime:       explicitAt,
-					modifyTime:       explicitMt,
-					parentOpID:       metaParentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
@@ -275,7 +280,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
-			} else if modified || n.createdInOverlay {
+			} else if modified || created {
 				op := pythonruntime.WorkspaceWrite
 				if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
 					op = pythonruntime.WorkspaceCreate
@@ -293,23 +298,9 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					flushCloseFrame:  fcFrame,
 				})
 			}
-			if metaMod && (explicitAt != nil || explicitMt != nil) {
-				tSeq := metaSeq
-				if tSeq <= seq {
-					tSeq = seq + 1
-				}
-				out = append(out, survivingMutation{
-					key:              k,
-					seq:              tSeq,
-					op:               "set_times",
-					target:           target,
-					accessTime:       explicitAt,
-					modifyTime:       explicitMt,
-					parentOpID:       metaParentOpID,
-					writeOriginFrame: wFrame,
-					flushCloseFrame:  fcFrame,
-				})
-			}
+		}
+		if setTimes {
+			out = append(out, times)
 		}
 	}
 
