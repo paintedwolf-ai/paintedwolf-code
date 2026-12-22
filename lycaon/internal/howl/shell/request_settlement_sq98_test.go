@@ -846,13 +846,25 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 	}
 	// Clean up the unwitnessed reservation via recovery.
 	_, _ = RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-1", Fence: "f-0"})
+}
 
-	// 2. Post-commit CommitReservation failure on dirty root:
+// TestCommitBoundaryDirtyRootPostCommitPromotionAndWitnessRestore proves that
+// post-commit CommitReservation failure does not release the reservation,
+// non-ErrReservationNotFound errors and mismatched principals retain the
+// outbox witness without restoring, and typed ErrReservationNotFound with
+// matching scope/principal restores and settles once.
+func TestCommitBoundaryDirtyRootPostCommitPromotionAndWitnessRestore(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
 	// SQLite commits main.t_committed + complete outbox witness, then CommitReservation fails.
 	releaseBefore := settler.releaseCalls
 	settler.commitResErr = errors.New("promotion store temporarily unavailable")
 	settler.commitResErrOnce = true
-	_, err = Run(t.Context(), Invocation{
+	_, err := Run(t.Context(), Invocation{
 		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_committed(x INT); INSERT INTO records.shared_findings(summary, body) VALUES ('dirty-post-fail', 'b'); COMMIT"},
 		Broker:             broker,
 		Budget:             h,
