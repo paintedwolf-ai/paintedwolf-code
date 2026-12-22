@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -38,7 +37,7 @@ func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.Settl
 	if err != nil {
 		return "", err
 	}
-	err = r.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
+	outcome, err := r.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 		Actor:      actor,
 		Tool:       "settlement",
 		ProjectID:  req.ProjectID,
@@ -46,26 +45,8 @@ func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.Settl
 		ScopeMode:  req.ScopeMode,
 		WritePaths: req.WritePaths,
 	})
-	if err == nil {
-		return "", nil
-	}
-	return classifyAdmissionRefusal(err)
-}
-
-func classifyAdmissionRefusal(err error) (wire.WorkerRoundNextRefused, error) {
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil {
+	if err != nil {
 		return "", err
 	}
-	reason, _ := reject.Data["reason"].(string)
-	switch reason {
-	case "blueprint_not_found", "plan_not_approved", "implement_workflow_not_ready":
-		return wire.WorkerRoundNextRefusedApprovalWithdrawn, nil
-	case "workflow_run_not_runnable":
-		return wire.WorkerRoundNextRefusedWorkflowStopped, nil
-	case "blueprint_write_path_overlap":
-		return wire.WorkerRoundNextRefusedWriteOverlap, nil
-	default:
-		return "", err
-	}
+	return outcome.Refused, nil
 }

@@ -468,6 +468,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 3 completion lost claim")
 	}
+	testutil.FailErr(t, "mark job 3 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job3.ID))
 	names3, _, err := e.records.NamesByJob(t.Context(), job3.ID)
 	testutil.FailErr(t, "names job 3", err)
 

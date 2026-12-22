@@ -827,3 +827,68 @@ func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
 		}
 	})
 }
+
+// Invariant I39 (D5): a continuation job whose admission check errors at claim
+// backs off using retry_not_before_ms so a healthy job behind it is claimed
+// instead of being starved.
+func TestClaimNextBacksOffOnAdmissionCheckErrorAndRunsHealthyJobBehindIt(t *testing.T) {
+	partialResult := api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusPartial),
+		Provenance:       api.WorkerResultProvenanceCompleteLeg,
+		Summary:          "part 1",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "part 1"},
+	}
+
+	f := newSettlementFixture(t, 4)
+	claimed1 := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+	comp, err := f.q.store.CompleteJob(t.Context(), claimed1.ID, partialResult, claimed1.ClaimToken, "", false, "", "", "")
+	testutil.FailErr(t, "complete round 1", err)
+	testutil.FailErr(t, "deliver round 1", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
+
+	// Enqueue a healthy job behind the continuation job.
+	healthyID, err := f.q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ID: "healthy-job", ParentSessionID: "coord", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "researcher", ExecutionTarget: api.ExecutionTargetLocal,
+		Prompt: "healthy work", Brief: "healthy work",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "enqueue healthy job", err)
+
+	checkErr := errors.New("admission read failed")
+	failCheck := true
+	f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+		if failCheck {
+			return "", checkErr
+		}
+		return "", nil
+	}
+
+	req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
+	got, err := f.q.ClaimNext(t.Context(), req)
+	if err != nil {
+		// If ClaimNext surfaces the transient error after backing off the failing job,
+		// the next claim must pick the healthy job behind it.
+		got, err = f.q.ClaimNext(t.Context(), req)
+	}
+	testutil.FailErr(t, "claim healthy job behind failing continuation", err)
+	if got.ID != healthyID {
+		t.Fatalf("claimed %q, want healthy job %q", got.ID, healthyID)
+	}
+	failingTask, ok := f.q.Get(comp.NextJobID)
+	if !ok || failingTask.Status != api.WorkerStatusPending {
+		t.Fatalf("failing continuation task = %+v, want pending", failingTask)
+	}
+	if failingTask.Failure == nil || failingTask.Failure.RetryNotBeforeMs <= 0 {
+		t.Fatalf("failing continuation failure = %+v, want retry_not_before_ms > 0", failingTask.Failure)
+	}
+
+	// Once the backoff passes and the check succeeds, the continuation job runs.
+	failCheck = false
+	retryAt := time.UnixMilli(failingTask.Failure.RetryNotBeforeMs).Add(time.Second)
+	f.q.store.clock = func() time.Time { return retryAt }
+	resumed, err := f.q.ClaimNext(t.Context(), req)
+	testutil.FailErr(t, "claim continuation after backoff and recovery", err)
+	if resumed.ID != comp.NextJobID {
+		t.Fatalf("resumed job = %q, want %q", resumed.ID, comp.NextJobID)
+	}
+}

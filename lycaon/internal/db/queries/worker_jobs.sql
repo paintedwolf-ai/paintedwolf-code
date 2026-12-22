@@ -423,6 +423,12 @@ WHERE (
 ORDER BY completed_at, created_at, id
 LIMIT 256;
 
+-- name: HasWorkerOutcomeDelivery :one
+SELECT EXISTS(
+    SELECT 1 FROM worker_outcome_deliveries
+    WHERE worker_job_id = ?
+);
+
 -- name: MarkWorkerOutcomeDelivered :exec
 INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)
 VALUES (?, ?)

@@ -17,12 +17,16 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+type stubWorkflowRuns struct{ err error }
+
+func (s stubWorkflowRuns) AssertRunnable(context.Context, string) error { return s.err }
 
 type fixedSpendLimits struct{ ceilingUSD float64 }
 
@@ -105,64 +109,22 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	if err == nil || ref != "" {
 		t.Fatalf("missing worker = (%q, %v), want error", ref, err)
 	}
-}
-
-func TestClassifyAdmissionRefusal(t *testing.T) {
-	cases := []struct {
-		name    string
-		err     error
-		wantRef wire.WorkerRoundNextRefused
-		wantErr bool
-	}{
-		{
-			name:    "blueprint_not_found",
-			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "blueprint_not_found"}},
-			wantRef: wire.WorkerRoundNextRefusedApprovalWithdrawn,
-		},
-		{
-			name:    "plan_not_approved",
-			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "plan_not_approved"}},
-			wantRef: wire.WorkerRoundNextRefusedApprovalWithdrawn,
-		},
-		{
-			name:    "implement_workflow_not_ready",
-			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "implement_workflow_not_ready"}},
-			wantRef: wire.WorkerRoundNextRefusedApprovalWithdrawn,
-		},
-		{
-			name:    "workflow_run_not_runnable",
-			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "workflow_run_not_runnable"}},
-			wantRef: wire.WorkerRoundNextRefusedWorkflowStopped,
-		},
-		{
-			name:    "blueprint_write_path_overlap",
-			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "blueprint_write_path_overlap"}},
-			wantRef: wire.WorkerRoundNextRefusedWriteOverlap,
-		},
-		{
-			name:    "unknown_reject_reason_returns_error",
-			err:     &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": "other"}},
-			wantErr: true,
-		},
-		{
-			name:    "storage_error_propagates",
-			err:     errors.New("database locked"),
-			wantErr: true,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := classifyAdmissionRefusal(tc.err)
-			if tc.wantErr {
-				if err == nil || got != "" {
-					t.Fatalf("classifyAdmissionRefusal = (%q, %v), want error", got, err)
-				}
-				return
-			}
-			if err != nil || got != tc.wantRef {
-				t.Fatalf("classifyAdmissionRefusal = (%q, %v), want (%q, nil)", got, err, tc.wantRef)
-			}
-		})
+	// Infrastructure error from workflow run check propagates instead of recording a refusal.
+	deps2 := plantest.Deps(rt.Records)
+	dbErr := errors.New("database locked")
+	deps2.Runs = stubWorkflowRuns{err: dbErr}
+	rt.Plan = plantest.New(t, deps2)
+	testdbseed.InsertWorkflowRun(t, database, "run-err", "parent", testdbseed.DefaultProjectID)
+	wfW, err := rt.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-wf-err"}, workerrecords.WorkerSpec{
+		Name: "wf-err", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, WorkflowRunID: "run-err",
+	})
+	testutil.FailErr(t, "create workflow worker", err)
+	ref, err = rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
+		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: wfW.WorkerID,
+		ScopeMode: workerrecords.ScopeWrite, WorkflowRunID: "run-err",
+	})
+	if !errors.Is(err, dbErr) || ref != "" {
+		t.Fatalf("storage error = (%q, %v), want (%q, %v)", ref, err, "", dbErr)
 	}
 }
 
@@ -281,6 +243,45 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 				if len(rounds) != 1 || rounds[0].NextRound != 0 || rounds[0].NextRefused != tc.wantRefused {
 					t.Fatalf("rounds = %+v, want refused=%q", rounds, tc.wantRefused)
 				}
+			}
+		})
+	}
+}
+
+// Invariant I39 (D5): a workflow run that no longer resolves is refused with
+// workflow_stopped rather than returning a retryable error that rolls back
+// settlement forever.
+func TestCheckSettlementAdmissionUnresolvableRunRefusedWorkflowStopped(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{name: "version_unavailable", err: &runstate.WorkflowVersionUnavailableError{WorkflowID: "wf-1", Version: "1.0.0"}},
+		{name: "run_not_found", err: runstate.ErrNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			database := testdbfixture.Open(t, "unresolvable-run-"+tc.name+".db")
+			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+			testdbseed.InsertWorkflowRun(t, database, "run-gone", "parent", testdbseed.DefaultProjectID)
+			rt := New(database, nil, worker.WorkersConfig{})
+			deps := plantest.Deps(rt.Records)
+			deps.Runs = stubWorkflowRuns{err: tc.err}
+			rt.Plan = plantest.New(t, deps)
+			actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
+
+			w, err := rt.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-wf"}, workerrecords.WorkerSpec{
+				Name: "wf-worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+				WorkflowRunID: "run-gone",
+			})
+			testutil.FailErr(t, "create workflow worker", err)
+
+			ref, err := rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{
+				ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID,
+				ScopeMode: workerrecords.ScopeWrite, WorkflowRunID: "run-gone",
+			})
+			if err != nil || ref != wire.WorkerRoundNextRefusedWorkflowStopped {
+				t.Fatalf("unresolvable run = (%q, %v), want (%q, nil)", ref, err, wire.WorkerRoundNextRefusedWorkflowStopped)
 			}
 		})
 	}
