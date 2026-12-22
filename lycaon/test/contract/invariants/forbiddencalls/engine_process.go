@@ -128,7 +128,7 @@ const gotreesitterPkg = "github.com/odvcencio/gotreesitter"
 
 // parsingTaggerMethods parse internally and bypass the budget like a raw
 // parser. TagTree tags a tree the caller already parsed, so it is absent.
-var parsingTaggerMethods = []string{"Tag", "TagUTF16", "TagUTF16Bytes", "TagIncremental", "TagIncrementalUTF16", "TagIncrementalUTF16Bytes"}
+var parsingTaggerMethods = []string{"Tag", "TagStrict", "TagUTF16", "TagUTF16Bytes", "TagIncremental", "TagIncrementalStrict", "TagIncrementalUTF16", "TagIncrementalUTF16Bytes"}
 
 // timeoutClaims are functions whose callers rely on their own internal
 // deadline, as their contextcheck exemptions say.
@@ -142,19 +142,19 @@ var hostBounds = []invariants.Invariant{{
 	// Tree-sitter parses go through internal/tsparse, which applies the budget.
 	Name:    "parses-go-through-the-bounded-seam",
 	Anchors: []invariants.Anchor{invariants.Func("internal/tsparse", "Parse")},
+	Exempt:  []invariants.Exemption{{Key: "internal/tsparse/tsparse.go:ParseWithin", Reason: "sets the parser budget and cancellation handler before parsing"}},
 	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{{Pkg: gotreesitterPkg, Name: "NewParser"}}
+		for _, name := range parsingTaggerMethods {
+			targets = append(targets, invariants.Identity{Pkg: gotreesitterPkg, Recv: "Tagger", Name: name})
+		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/tsparse") || !f.Imports(gotreesitterPkg) {
+			if !f.Imports(gotreesitterPkg) {
 				continue
 			}
-			r.Calls(f, f.Syntax(), func(call *ast.CallExpr, id invariants.Identity) {
-				switch {
-				case id.Is(gotreesitterPkg, "NewParser"):
-					r.ReportAt(call.Pos(), "gotreesitter.NewParser is unbounded; use tsparse.Parse")
-				case id.Pkg == gotreesitterPkg && contains(parsingTaggerMethods, id.Name):
-					r.ReportAt(call.Pos(), "Tagger.%s parses unbounded; parse with tsparse.Parse and use TagTree", id.Name)
-				}
-			})
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("unbounded parser used as a value"), func(call *ast.CallExpr, id invariants.Identity) {
+				r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s parses unbounded, use tsparse.Parse and tag the resulting tree", id)
+			}, targets...)
 		}
 	},
 }, {

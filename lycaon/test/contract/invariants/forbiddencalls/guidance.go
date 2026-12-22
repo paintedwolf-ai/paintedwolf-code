@@ -190,11 +190,7 @@ var userText = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages(coordinatorScanRoots...) {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, syntax[i], invariants.AcceptUse("a matcher alone reads no error text"), func(call *ast.CallExpr, target invariants.Identity) {
 					for _, arg := range call.Args {
 						inner, ok := ast.Unparen(arg).(*ast.CallExpr)
 						if !ok || invariants.CalleeName(inner) != "Error" || len(inner.Args) != 0 {
@@ -205,7 +201,7 @@ var userText = []invariants.Invariant{{
 							continue
 						}
 						if t := pkg.Info.TypeOf(sel.X); t != nil && types.Implements(t, errType) {
-							r.ReportAt(call.Pos(), "%s over an error's text; use typed sentinels and errors.Is", ref.Object.Name)
+							r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s over an error's text; use typed sentinels and errors.Is", target.Name)
 						}
 					}
 				}, probeTargets...)

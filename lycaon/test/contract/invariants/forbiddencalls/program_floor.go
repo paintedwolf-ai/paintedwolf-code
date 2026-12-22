@@ -239,14 +239,9 @@ var templates = []invariants.Invariant{{
 				r.Report("%s dot-imports pongoplain", f.Rel)
 			}
 			if !inside {
-				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						r.ReportAt(ref.Pos, "pongoplain.Compile used as a value; its arguments cannot be checked")
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, f.Syntax(), invariants.ReportUse("pongoplain.Compile used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, _ invariants.Identity) {
 					if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
-						r.ReportAt(call.Pos(), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
+						r.ReportKey(f.Site(call.Pos()), call.Pos(), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
 					}
 				}, compileTarget)
 			}
@@ -260,22 +255,14 @@ var templates = []invariants.Invariant{{
 				if _, isType := pongo.Scope().Lookup(ref.Object.Name).(*types.TypeName); isType {
 					return
 				}
-				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "pongo2.%s used as a value outside internal/pongoplain; its arguments cannot be checked", ref.Object.Name)
-					return
-				}
-				r.ReportAt(ref.Pos, "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
+				r.ReportKey(f.Site(ref.Pos), ref.Pos, "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
 			})
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, ".%s used as a value; its arguments cannot be checked", ref.Object.Name)
-					return
-				}
-				switch ref.Object.Recv {
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("template method used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, id invariants.Identity) {
+				switch id.Recv {
 				case "Template":
-					r.ReportAt(ref.Pos, ".%s renders outside pongoplain.Execute", ref.Object.Name)
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), ".%s renders outside pongoplain.Execute", id.Name)
 				case "TemplateSet":
-					r.ReportAt(ref.Pos, ".%s re-opens a template set after pongoplain built its ceiling", ref.Object.Name)
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), ".%s re-opens a template set after pongoplain built its ceiling", id.Name)
 				}
 			}, pongoMethodTargets...)
 		}

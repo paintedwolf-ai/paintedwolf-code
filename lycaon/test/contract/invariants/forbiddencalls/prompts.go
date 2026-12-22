@@ -80,7 +80,12 @@ var prompts = []invariants.Invariant{{
 	Anchors: stablePrefixAnchors(),
 	Check: func(r *invariants.Run) {
 		scan := func(f *invariants.GoFile, fn *ast.FuncDecl) {
-			r.Calls(f, fn.Body, func(call *ast.CallExpr, id invariants.Identity) {
+			invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
+				res := r.ResolveCall(f, call)
+				if !res.IsResolved() {
+					return
+				}
+				id := res.Object
 				if id.Recv != "" {
 					return
 				}
@@ -88,7 +93,7 @@ var prompts = []invariants.Invariant{{
 				case id.Pkg == "math/rand" || id.Pkg == "math/rand/v2" || id.Pkg == "crypto/rand",
 					id.Pkg == "time" && (id.Name == "Now" || id.Name == "Since"),
 					id.Pkg == "github.com/google/uuid" && strings.HasPrefix(id.Name, "New"):
-					r.ReportAt(call.Pos(), "%s calls %s.%s on the stable prefix", fn.Name.Name, id.Pkg, id.Name)
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s calls %s.%s on the stable prefix", fn.Name.Name, id.Pkg, id.Name)
 				}
 			})
 			ast.Inspect(fn.Body, func(n ast.Node) bool {

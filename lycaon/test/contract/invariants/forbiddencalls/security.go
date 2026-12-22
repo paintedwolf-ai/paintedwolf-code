@@ -104,13 +104,9 @@ var security = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/settings") {
 			f.Funcs(func(fn *ast.FuncDecl) {
-				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, fn.Body, invariants.AcceptUse("a matcher alone receives no command"), func(call *ast.CallExpr, target invariants.Identity) {
 					if len(call.Args) > 0 && argLooksLikeCommandOrArgv(call.Args[0]) {
-						r.ReportAt(call.Pos(), "%s matches %s.%s on a command or argv", fn.Name.Name, ref.Object.Pkg, ref.Object.Name)
+						r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s matches %s.%s on a command or argv", fn.Name.Name, target.Pkg, target.Name)
 					}
 				}, matcherTargets...)
 			})
@@ -270,20 +266,15 @@ var trustChain = []invariants.Invariant{{
 		for _, name := range []string{"CommandWithLaunchMark", "runHelper"} {
 			fn := r.FuncDecl("internal/confine", name)
 			f := r.Declaration("internal/confine", name).File
-			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "%s uses os.%s as a value; its arguments cannot be checked", name, ref.Object.Name)
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
-				switch ref.Object.Name {
+			r.CallsTo(f, fn.Body, invariants.ReportUse("environment or file reader used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, target invariants.Identity) {
+				switch target.Name {
 				case "Getenv", "LookupEnv":
 					if literalArgMatches(call, mentionsProfile) {
-						r.ReportAt(call.Pos(), "%s reads a profile from the environment", name)
+						r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s reads a profile from the environment", name)
 					}
 				case "Open", "OpenFile", "ReadFile", "Readlink":
 					if literalArgMatches(call, mentionsProfile) || literalArgMatches(call, isStagingPath) {
-						r.ReportAt(call.Pos(), "%s reads a profile from a file; pass it over the pipe", name)
+						r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s reads a profile from a file; pass it over the pipe", name)
 					}
 				}
 			}, osTargets...)
