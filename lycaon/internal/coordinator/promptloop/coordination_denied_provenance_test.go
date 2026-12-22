@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -193,5 +194,109 @@ func TestPromptLoopDispatchBindingAndResponseCommitProvenance(t *testing.T) {
 	loopDeliver.commitDispatchedCoordinationDenied(ctx, sess.ID, assistantMsg.ID, stDeliver)
 	if stDeliver.dispatchedCoordinationDenied != (dispatchedCoordinationDenied{}) {
 		t.Fatalf("dispatchedCoordinationDenied not cleared after commit: %+v", stDeliver.dispatchedCoordinationDenied)
+	}
+}
+
+func TestPromptLoopSettleModelOutputOwnsResponseProvenance(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "promptloop-coord-settled.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	testdbseed.InsertSession(t, sqlDB, "coord-settled", testdbseed.DefaultProjectID)
+	records := workerrecords.New(sqlDB)
+	spoolDir := t.TempDir()
+	newTracker := func() *workerops.CoordinationDeniedTracker {
+		return &workerops.CoordinationDeniedTracker{
+			DB:       sqlDB,
+			SpoolDir: spoolDir,
+			Reader:   workerops.Reader{Records: records},
+			CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+				return nil, nil
+			},
+		}
+	}
+	sess := &api.Session{ID: "coord-settled", ProjectID: testdbseed.DefaultProjectID, AgentType: "coordinator"}
+	stStore := store.NewSQL(sqlDB)
+	turn, err := stStore.Turns.BeginTurn(ctx, store.TurnStart{
+		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+	})
+	testutil.FailErr(t, "begin turn", err)
+
+	tracker := newTracker()
+	tracker.RecordObservedDenial(sess.ID, workeradmission.CoordinationRuleDenial{
+		Category: "records", Pattern: "coordination", UnitID: "approvals/rules/deny-settled", Scope: "project",
+	})
+	snap0, err := tracker.Snapshot(ctx, sess.ID)
+	testutil.FailErr(t, "snapshot before settled turn", err)
+	if len(snap0.Pending) != 1 {
+		t.Fatalf("pending before settled turn = %+v, want 1", snap0.Pending)
+	}
+	occID := snap0.Pending[0].ID
+
+	var ordSeq int64
+	persistMsg := func(ctx context.Context, sessionID string, msgs ...api.Message) error {
+		for _, m := range msgs {
+			ordSeq++
+			entryID := "entry-" + m.ID
+			testdbseed.InsertSessionEntry(t, sqlDB, entryID, sessionID, ordSeq)
+			_, err := sqlDB.ExecContext(ctx, `
+				INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, ts)
+				VALUES (?, ?, ?, 'assistant', ?, 'model', 'none', 'trusted', '2026-12-22T00:00:00Z')`,
+				m.ID, entryID, sessionID, m.Content)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	updateMsg := func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
+		_, err := sqlDB.ExecContext(ctx, `UPDATE messages SET content = ? WHERE id = ? AND session_id = ?`, msg.Content, messageID, sessionID)
+		return err
+	}
+
+	var fallbackProvenanceCalls int
+	llm := &scriptedStreamLLM{reply: "settled reply with notice"}
+	loopSettled := NewPromptLoopForTest(PromptLoopDeps{
+		Context: ContextDeps{
+			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return append(append([]api.Message(nil), history...), api.Message{
+					ID: inject.CoordinationDeniedMessageID(occID), Role: api.MessageRoleSystem,
+					Content: "coordination denied", Origin: api.MessageOriginHost,
+					Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+				}), nil
+			},
+			ContextSurfaceDeps: ContextSurfaceDeps{
+				BindDispatchedCoordinationDenied: tracker.BindCoordinationDeniedRequest,
+				RecordCommittedCoordinationDeniedResponse: func(context.Context, string, string, string) error {
+					fallbackProvenanceCalls++
+					return nil
+				},
+			},
+		},
+		Model: ModelDeps{LLM: llm},
+		Projection: ProjectionDeps{
+			AppendMessages:    persistMsg,
+			UpdateMessage:     updateMsg,
+			SettleModelOutput: stStore.Turns.SettleModelOutput,
+		},
+	})
+	stSettled := &promptLoopTurnState{turnID: turn.Turn.ID, attemptID: turn.Attempt.ID}
+	assistantMsg, _, err := loopSettled.Model.runAssistantStreamTurn(ctx, sess.ID, sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, stSettled, "coordinator", 0, 2, false)
+	testutil.FailErr(t, "runAssistantStreamTurn settled", err)
+	if fallbackProvenanceCalls != 0 {
+		t.Fatalf("RecordCommittedCoordinationDeniedResponse called %d times despite SettleModelOutput owning settlement", fallbackProvenanceCalls)
+	}
+	callID := llm.dispatched[0].Debug.CallID
+
+	afterRestart := newTracker()
+	if _, _, dup, err := afterRestart.PrepareCoordinationDenied(ctx, sess); err != nil || dup {
+		t.Fatalf("prepare after SettleModelOutput + restart = (%t, %v), want (false, nil)", dup, err)
+	}
+	snapFinal, err := afterRestart.Snapshot(ctx, sess.ID)
+	testutil.FailErr(t, "snapshot after settled restart", err)
+	if len(snapFinal.Pending) != 0 || len(snapFinal.Delivered) != 1 ||
+		snapFinal.Delivered[0].OccurrenceID != occID ||
+		snapFinal.Delivered[0].RequestID != callID ||
+		snapFinal.Delivered[0].ResponseID != assistantMsg.ID {
+		t.Fatalf("final settled snapshot = %+v, want delivered (%q, %q, %q)", snapFinal, occID, callID, assistantMsg.ID)
 	}
 }

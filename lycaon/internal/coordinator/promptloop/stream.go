@@ -160,7 +160,8 @@ func (l *modelTurn) runAssistantStreamTurn(
 	if err != nil {
 		return api.Message{}, completion, withdrawFailedDraft(err)
 	}
-	if dispatchedNotice.requestID != "" && l.Context.Deps.RecordCommittedCoordinationDeniedResponse != nil {
+	settledByTurnStore := st != nil && st.attemptID != "" && l.Projection.Deps.SettleModelOutput != nil
+	if !settledByTurnStore && dispatchedNotice.requestID != "" && l.Context.Deps.RecordCommittedCoordinationDeniedResponse != nil {
 		if recErr := l.Context.Deps.RecordCommittedCoordinationDeniedResponse(ctx, sessionID, dispatchedNotice.requestID, promptAssistant.ID); recErr != nil {
 			slog.WarnContext(ctx, "record coordination denied response provenance", "session_id", sessionID, "request_id", dispatchedNotice.requestID, "response_id", promptAssistant.ID, "error", recErr)
 		}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -79,7 +80,8 @@ type CoordinationDeniedTracker struct {
 
 	mu             sync.Mutex
 	bySess         map[string]*coordinationDeniedRecord
-	inMemResponses map[string]string
+	inMemReqToResp map[string]string
+	inMemRespToReq map[string]string
 	dirtyEvents    []coordinationDeniedEvent
 }
 
@@ -243,10 +245,15 @@ func (t *CoordinationDeniedTracker) ForgetSession(ctx context.Context, sessionID
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.bySess, sessionID)
-	respPrefix := coordinationDeniedResponsePrefix + sessionID + ":"
-	for k := range t.inMemResponses {
-		if strings.HasPrefix(k, respPrefix) {
-			delete(t.inMemResponses, k)
+	memPrefix := sessionID + ":"
+	for k := range t.inMemReqToResp {
+		if strings.HasPrefix(k, memPrefix) {
+			delete(t.inMemReqToResp, k)
+		}
+	}
+	for k := range t.inMemRespToReq {
+		if strings.HasPrefix(k, memPrefix) {
+			delete(t.inMemRespToReq, k)
 		}
 	}
 	var errs []error
@@ -267,7 +274,7 @@ func (t *CoordinationDeniedTracker) ForgetSession(ctx context.Context, sessionID
 		if _, err := t.DB.ExecContext(ctx, `DELETE FROM store_meta WHERE key = ?`, coordinationDeniedMetaPrefix+sessionID); err != nil {
 			errs = append(errs, err)
 		}
-		if _, err := t.DB.ExecContext(ctx, `DELETE FROM store_meta WHERE key LIKE ?`, respPrefix+"%"); err != nil {
+		if err := store.ForgetSessionResponseProvenance(ctx, t.DB, sessionID); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -392,7 +399,7 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 	if err != nil {
 		return inject.CoordinationDeniedNotice{}, "", false, err
 	}
-	reconciled, consumed, err := t.reconcileCommittedLocked(ctx, sessionID, st)
+	reconciled, err := t.reconcileCommittedLocked(ctx, sessionID, st)
 	if err != nil {
 		return inject.CoordinationDeniedNotice{}, "", false, err
 	}
@@ -433,7 +440,6 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 			}
 			return inject.CoordinationDeniedNotice{}, "", false, err
 		}
-		t.deleteResponseProvenanceKeysLocked(ctx, consumed)
 	}
 
 	if len(st.Pending) == 0 {
@@ -532,7 +538,6 @@ func (t *CoordinationDeniedTracker) CommitCoordinationDenied(ctx context.Context
 	if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
 		return errors.Join(err, t.appendEventLocked(ev))
 	}
-	t.deleteResponseProvenanceKeysLocked(ctx, []string{coordinationDeniedResponseKey(sessionID, requestID)})
 	return nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -305,7 +306,20 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 		t.Fatal("notice repeated after close commit")
 	}
 
-	// 6. In-memory tracker (DB == nil) tracks observed denial transitions cleanly.
+	// 6. Session cleanup removes persisted store_meta row and in-memory state.
+	testutil.FailErr(t, "forget session", afterRestart.ForgetSession(ctx, sess.ID))
+	var remaining int
+	testutil.FailErr(t, "check store_meta after forget", f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM store_meta WHERE key = ?`, "coordination_denied_notice:"+sess.ID).Scan(&remaining))
+	if remaining != 0 {
+		t.Fatalf("store_meta rows after ForgetSession = %d, want 0", remaining)
+	}
+}
+
+func TestCoordinationDeniedInMemoryProvenanceImmutability(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	sess := &api.Session{ID: f.coord.SessionID, ProjectID: testdbseed.DefaultProjectID}
+
 	memTracker := &workerops.CoordinationDeniedTracker{
 		Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
 		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
@@ -322,17 +336,16 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 	}
 	testutil.FailErr(t, "bind mem", memTracker.BindCoordinationDeniedRequest(ctx, sess.ID, memOcc, "req-mem"))
 	testutil.FailErr(t, "record mem provenance", memTracker.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-mem", "resp-mem"))
+	testutil.FailErr(t, "replay mem provenance", memTracker.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-mem", "resp-mem"))
+	if err := memTracker.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-mem", "resp-other"); !errors.Is(err, store.ErrResponseProvenanceConflict) {
+		t.Fatalf("in-memory conflicting req->resp = %v, want ErrResponseProvenanceConflict", err)
+	}
+	if err := memTracker.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-other", "resp-mem"); !errors.Is(err, store.ErrResponseProvenanceConflict) {
+		t.Fatalf("in-memory conflicting resp->req = %v, want ErrResponseProvenanceConflict", err)
+	}
 	testutil.FailErr(t, "commit lifted observed denial", memTracker.CommitCoordinationDenied(ctx, sess.ID, memOcc, "req-mem", "resp-mem"))
 	if _, _, again, err := memTracker.PrepareCoordinationDenied(ctx, sess); err != nil || again {
 		t.Fatalf("repeat after lifted commit = (%t, %v), want (false, nil)", again, err)
-	}
-
-	// 7. Session cleanup removes persisted store_meta row and in-memory state.
-	testutil.FailErr(t, "forget session", afterRestart.ForgetSession(ctx, sess.ID))
-	var remaining int
-	testutil.FailErr(t, "check store_meta after forget", f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM store_meta WHERE key = ?`, "coordination_denied_notice:"+sess.ID).Scan(&remaining))
-	if remaining != 0 {
-		t.Fatalf("store_meta rows after ForgetSession = %d, want 0", remaining)
 	}
 }
 

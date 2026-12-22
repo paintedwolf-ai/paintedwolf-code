@@ -289,10 +289,7 @@ func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (Mod
 		return ModelOutput{}, err
 	}
 	if reqID := strings.TrimSpace(out.RequestID); reqID != "" {
-		if err := q.UpsertStoreMeta(ctx, db.UpsertStoreMetaParams{
-			Key:   "coordination_denied_response:" + out.SessionID + ":" + reqID,
-			Value: out.MessageID,
-		}); err != nil {
+		if err := RecordResponseProvenanceTx(ctx, q, out.SessionID, reqID, out.MessageID); err != nil {
 			return ModelOutput{}, err
 		}
 	}

@@ -149,7 +149,6 @@ func (t *CoordinationDeniedTracker) replayEventsLocked(ctx context.Context) erro
 			errs = append(errs, lErr)
 			continue
 		}
-		var consumed []string
 		var sessErr error
 		for _, ev := range sessEvents {
 			if ev.Kind == transitionAck {
@@ -162,9 +161,7 @@ func (t *CoordinationDeniedTracker) replayEventsLocked(ctx context.Context) erro
 					break
 				}
 				if committedRespID != "" && committedRespID == ev.ResponseID {
-					if applyCommittedAck(st, ev.OccurrenceID, ev.RequestID, ev.ResponseID) {
-						consumed = append(consumed, coordinationDeniedResponseKey(sid, ev.RequestID))
-					}
+					applyCommittedAck(st, ev.OccurrenceID, ev.RequestID, ev.ResponseID)
 				}
 				continue
 			}
@@ -180,7 +177,6 @@ func (t *CoordinationDeniedTracker) replayEventsLocked(ctx context.Context) erro
 			errs = append(errs, sErr)
 			continue
 		}
-		t.deleteResponseProvenanceKeysLocked(ctx, consumed)
 	}
 	if rErr := t.rewriteSpoolLocked(remaining); rErr != nil {
 		errs = append(errs, rErr)
