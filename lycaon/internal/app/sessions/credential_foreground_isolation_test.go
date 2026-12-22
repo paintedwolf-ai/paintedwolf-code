@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -785,8 +786,8 @@ func runForegroundRequiredChildCase(t *testing.T, name, wantPhase string) {
 
 	fakeClock.Advance(60 * time.Second)
 	firstErr := testutil.Receive(t, "required child "+name+" canceled at 90s", turnDone)
-	stalledErr, ok := observability.AsLocalPreparationStalled(firstErr)
-	if !ok || stalledErr.Phase.String() != wantPhase || strings.Contains(strings.ToLower(firstErr.Error()), "anthropic") {
+	stalledErr, ok := errors.AsType[*observability.LocalPreparationStalledError](firstErr)
+	if !ok || stalledErr == nil || stalledErr.Phase.String() != wantPhase || strings.Contains(strings.ToLower(firstErr.Error()), "anthropic") {
 		t.Fatalf("required child %s err = %v, want LocalPreparationStalledError in %s without provider label", name, firstErr, wantPhase)
 	}
 	if got := coordCount.Load(); got != 0 {
@@ -991,7 +992,7 @@ func TestCredentialStallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 	testutil.AwaitClosed(t, "preparation canceled at the deadline", canceled)
 	hold.releaseOnce()
 	err := testutil.Receive(t, "turn returned after the stall deadline", turnDone)
-	if _, ok := observability.AsLocalPreparationStalled(err); !ok {
+	if stalled, ok := errors.AsType[*observability.LocalPreparationStalledError](err); !ok || stalled == nil {
 		t.Fatalf("delayed success after the stall deadline = %v, want LocalPreparationStalledError", err)
 	}
 	if got := coordCount.Load(); got != 0 {
@@ -1261,7 +1262,7 @@ func assertForegroundDuplicateStallCancelAndRetry(
 	// and nothing is dispatched.
 	deadline.clock.Advance(60 * time.Second)
 	cancelErr := testutil.Receive(t, "turn returned at the joined credential_wait deadline", turnDone)
-	if _, ok := observability.AsLocalPreparationStalled(cancelErr); !ok {
+	if stalled, ok := errors.AsType[*observability.LocalPreparationStalledError](cancelErr); !ok || stalled == nil {
 		t.Fatalf("joined credential_wait deadline err = %v, want LocalPreparationStalledError", cancelErr)
 	}
 	if got := coordCount.Load(); got != 0 {

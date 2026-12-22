@@ -33,14 +33,12 @@ const (
 	ModulePackageHelp = "portablepython.help"
 )
 
-var manifestModules = []string{ModulePip, ModulePackageHelp}
-
 // ManifestModules lists the modules that RunsFromManifest accepts.
-func ManifestModules() []string { return slices.Clone(manifestModules) }
+func ManifestModules() []string { return []string{ModulePip, ModulePackageHelp} }
 
 // RunsFromManifest reports whether r is answered from the package manifest.
 func (r DirectToolRequest) RunsFromManifest() bool {
-	return r.Mode == ModeModule && slices.Contains(manifestModules, strings.TrimSpace(r.Module))
+	return r.Mode == ModeModule && slices.Contains(ManifestModules(), strings.TrimSpace(r.Module))
 }
 
 var allowedDirectToolKeys = map[string]bool{

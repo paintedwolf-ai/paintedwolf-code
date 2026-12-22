@@ -117,8 +117,8 @@ func TestPrepProgressMonitorStallsAt30sAndCancelsAt90s(t *testing.T) {
 	clock.Advance(PrepNoProgressCancelTimeout - PrepStallThreshold)
 	awaitDone(t, monCtx, "monitor did not cancel at 90s")
 	cause := context.Cause(monCtx)
-	stalledErr, ok := AsLocalPreparationStalled(cause)
-	if !ok || stalledErr.Phase != PhaseCredentialWait || stalledErr.Owner != owner {
+	stalledErr, ok := errors.AsType[*LocalPreparationStalledError](cause)
+	if !ok || stalledErr == nil || stalledErr.Phase != PhaseCredentialWait || stalledErr.Owner != owner {
 		t.Fatalf("cancellation cause = %v", cause)
 	}
 	mon.Stop()
@@ -257,8 +257,8 @@ func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testin
 	clock.AwaitTimers(t, PrepNoProgressCancelTimeout-PrepStallThreshold, 1)
 	clock.Advance(PrepNoProgressCancelTimeout - PrepStallThreshold)
 	awaitDone(t, monCtx, "slow state observer blocked the 90s cancellation")
-	stalledErr, ok := AsLocalPreparationStalled(context.Cause(monCtx))
-	if !ok || stalledErr.Phase != PhasePolicyIndexWait || stalledErr.Owner.JobSeq != 42 {
+	stalledErr, ok := errors.AsType[*LocalPreparationStalledError](context.Cause(monCtx))
+	if !ok || stalledErr == nil || stalledErr.Phase != PhasePolicyIndexWait || stalledErr.Owner.JobSeq != 42 {
 		t.Fatalf("unexpected 90s cause: %v", context.Cause(monCtx))
 	}
 }

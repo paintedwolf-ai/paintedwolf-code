@@ -394,7 +394,7 @@ func TestNoProgressCancelClosesLeaseWithoutDispatch(t *testing.T) {
 	clock.AwaitTimers(t, observability.PrepNoProgressCancelTimeout-observability.PrepStallThreshold, 1)
 	clock.Advance(observability.PrepNoProgressCancelTimeout - observability.PrepStallThreshold)
 	err := <-errCh
-	if _, ok := observability.AsLocalPreparationStalled(err); !ok {
+	if stalled, ok := errors.AsType[*observability.LocalPreparationStalledError](err); !ok || stalled == nil {
 		t.Fatalf("expected LocalPreparationStalledError, got %v", err)
 	}
 	rec.waitFor(t, "closed lease after 90s cancel", func(ev api.ActivityEvent) bool {

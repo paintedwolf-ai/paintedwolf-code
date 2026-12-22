@@ -9,9 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/skills"
 )
 
-// skillAdmission is every skill input that reader admission reads. Admission reads the skill
-// only through this projection, and the memo key hashes all of it.
-type skillAdmission struct {
+// SkillAdmission contains the skill fields used by reader admission.
+type SkillAdmission struct {
 	Description        string
 	Body               string
 	HostResources      bool
@@ -19,8 +18,9 @@ type skillAdmission struct {
 	AuthoringReference bool
 }
 
-func skillAdmissionOf(sk skills.Skill) skillAdmission {
-	return skillAdmission{
+// SkillAdmissionOf projects the inputs used for reader admission.
+func SkillAdmissionOf(sk skills.Skill) SkillAdmission {
+	return SkillAdmission{
 		Description:        sk.Description,
 		Body:               sk.Body,
 		HostResources:      strings.TrimSpace(sk.Metadata["host_resources"]) != "",
@@ -29,13 +29,9 @@ func skillAdmissionOf(sk skills.Skill) skillAdmission {
 	}
 }
 
-func (in skillAdmission) key() string {
+// Key hashes the complete admission input for memoization.
+func (in SkillAdmission) Key() string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%#v", in) // Go syntax quotes every field, so distinct projections never collide.
 	return hex.EncodeToString(h.Sum(nil))
-}
-
-// SkillAdmissionKey identifies the inputs reader admission reads from sk, for memo keys.
-func SkillAdmissionKey(sk skills.Skill) string {
-	return skillAdmissionOf(sk).key()
 }

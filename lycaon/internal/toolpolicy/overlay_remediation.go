@@ -89,6 +89,7 @@ func overlayRemediationToolContext(ctx context.Context, deps EngineDeps, sess *a
 		Identity: tools.InvocationIdentity{
 			SessionID:       sess.ID,
 			ParentSessionID: sess.ParentSessionID,
+			RootSessionID:   sess.RootSessionID,
 			ProjectID:       sess.ProjectID,
 		},
 		Source: tools.InvocationSource{

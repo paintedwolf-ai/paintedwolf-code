@@ -133,19 +133,19 @@ func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
 	wantWatcherEventCtx(t, ctx, w, target2)
 }
 
-func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
+func wantWatcherEvent(t *testing.T, w PlatformWatcher, target string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	wantWatcherEventCtx(t, ctx, w, target)
 }
 
-func wantWatcherEventCtx(t *testing.T, ctx context.Context, w platformWatcher, target string) {
+func wantWatcherEventCtx(t *testing.T, ctx context.Context, w PlatformWatcher, target string) {
 	t.Helper()
 	testutil.FailErr(t, "await watcher event", awaitWatcherEvent(ctx, w, target))
 }
 
-func awaitWatcherEvent(ctx context.Context, w platformWatcher, target string) error {
+func awaitWatcherEvent(ctx context.Context, w PlatformWatcher, target string) error {
 	var seen []fsnotify.Event
 	resyncs := 0
 	for {

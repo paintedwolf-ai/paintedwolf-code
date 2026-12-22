@@ -2,6 +2,7 @@ package policyindex
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -267,7 +268,7 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected prepCtx cancellation at original 90s deadline")
 	}
-	if _, ok := observability.AsLocalPreparationStalled(context.Cause(prepCtx)); !ok {
+	if stalled, ok := errors.AsType[*observability.LocalPreparationStalledError](context.Cause(prepCtx)); !ok || stalled == nil {
 		t.Fatalf("expected LocalPreparationStalled cause, got %v", context.Cause(prepCtx))
 	}
 }
