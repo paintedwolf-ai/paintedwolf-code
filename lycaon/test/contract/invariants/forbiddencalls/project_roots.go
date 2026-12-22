@@ -143,8 +143,8 @@ var projectWalk = []invariants.Invariant{{
 	},
 }, {
 	// Session code reaches workflow capabilities through their typed port.
-	Name: "session-has-no-workflow-type-assertions",
-	Claim:   "Session code reaches workflow capabilities through their typed port.",
+	Name:  "session-has-no-workflow-type-assertions",
+	Claim: "Session code reaches workflow capabilities through their typed port.",
 	Anchors: []invariants.Anchor{invariants.AnchorFunc("a workflows field in internal/session", func(c *invariants.Corpus) error {
 		return anyProductionSelector(c, "internal/session", "workflows")
 	})},

@@ -71,8 +71,8 @@ var approvals = []invariants.Invariant{{
 var concurrency = []invariants.Invariant{{
 	// Admission.deps is written by setDeps during a prompt turn while host
 	// wake paths read it, so reads go through loopDeps under depsMu.
-	Name: "loop-admission-deps-read-through-accessor",
-	Claim:   "Admission.deps is written by setDeps during a prompt turn while host wake paths read it, so reads go through loopDeps under depsMu.",
+	Name:  "loop-admission-deps-read-through-accessor",
+	Claim: "Admission.deps is written by setDeps during a prompt turn while host wake paths read it, so reads go through loopDeps under depsMu.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/coordinator/loopwake", "Admission.deps"),
 		invariants.Func("internal/coordinator/loopwake", "Admission.loopDeps"),
@@ -256,8 +256,8 @@ var person = []invariants.Invariant{{
 }, {
 	// State-changing routes register through registerV1Operation, which
 	// records the person action.
-	Name: "state-changing-routes-record-the-person-action",
-	Claim:   "State-changing routes register through registerV1Operation, which records the person action.",
+	Name:  "state-changing-routes-record-the-person-action",
+	Claim: "State-changing routes register through registerV1Operation, which records the person action.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/api", "Server.registerV1Operation"),
 		invariants.Func("internal/api", "registerRootOperation"),

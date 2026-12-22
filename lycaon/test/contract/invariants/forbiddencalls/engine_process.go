@@ -233,8 +233,8 @@ func timeoutClaimAnchors() []invariants.Anchor {
 var confineHelper = []invariants.Invariant{{
 	// The confinement helper dispatches from init in every build but the
 	// helper's own coverage main, is not exported, and refuses nesting.
-	Name: "helper-dispatch-is-confine-init",
-	Claim:   "The confinement helper dispatches from init in every build but the helper's own coverage main, is not exported, and refuses nesting.",
+	Name:  "helper-dispatch-is-confine-init",
+	Claim: "The confinement helper dispatches from init in every build but the helper's own coverage main, is not exported, and refuses nesting.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "runHelperIfInvoked"), invariants.Func("internal/confine/confinetest", "Command"),
 		invariants.Func("internal/confine", "CommandWithLaunchMark")},
 	Check: func(r *invariants.Run) {

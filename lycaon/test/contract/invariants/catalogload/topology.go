@@ -43,8 +43,8 @@ var topology = []invariants.Invariant{{
 }, {
 	// The fan-out and pack patterns each ship a working topology, and the
 	// bugbash workflow's topology exists.
-	Name: "bundled-fan-out-and-pack-topologies-load",
-	Claim:   "The shipped recon, probe and bugbash topology declarations must match their respective manifests.",
+	Name:  "bundled-fan-out-and-pack-topologies-load",
+	Claim: "The shipped recon, probe and bugbash topology declarations must match their respective manifests.",
 	Anchors: []invariants.Anchor{
 		invariants.File(topologyDir + "/fan-out-recon.yaml"), invariants.File(topologyDir + "/pack-probe.yaml"),
 		invariants.File(topologyDir + "/default-pipeline.yaml"),

@@ -113,8 +113,8 @@ var testInfrastructure = []invariants.Invariant{{
 	},
 }, {
 	// Module roots, checkout roots and repository setup have one helper each.
-	Name: "repository-fixtures-stay-centralized",
-	Claim:   "Module roots, checkout roots and repository setup have one helper each.",
+	Name:  "repository-fixtures-stay-centralized",
+	Claim: "Module roots, checkout roots and repository setup have one helper each.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/configlayout", "FindModuleRoot"),
 		invariants.Func("internal/testutil", "CheckoutRoot"),
@@ -162,8 +162,8 @@ var testInfrastructure = []invariants.Invariant{{
 	// (t.Cleanup/defer in tests or helpers, or explicit release after m.Run in
 	// TestMain) covering the accessor statement, so an ambient hold from
 	// another parallel test cannot mask a missing hold at the call site.
-	Name: "hoststate-authority-tests-hold-memos",
-	Claim:   "Every test entry point accessing host state must release its authority memos during cleanup.",
+	Name:  "hoststate-authority-tests-hold-memos",
+	Claim: "Every test entry point accessing host state must release its authority memos during cleanup.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("test/contract/internal/hoststate", "HoldAuthorityMemos"),
 		invariants.Func("test/contract/internal/hoststate", "FreezeTurnAuthority"),
@@ -506,8 +506,8 @@ func isEnvelopeOnlyTool(f *invariants.GoFile) bool {
 var capNameParts = []string{"Max", "Timeout", "Bytes", "Depth", "Scan", "Zoom", "Entries", "Paths", "Files", "Matches", "Results", "Pattern", "Context", "Recursive"}
 
 var surveyTools = []invariants.Invariant{{
-	Name: "envelope-only-tools-use-safecmd",
-	Claim:   "Envelope-only tools use safecmd so they operate within the command envelope.",
+	Name:  "envelope-only-tools-use-safecmd",
+	Claim: "Envelope-only tools use safecmd so they operate within the command envelope.",
 	Anchors: append(goPaths([]string{
 		"internal/tools/native/survey/find.go",
 		"internal/tools/native/survey/find_walk.go",

@@ -20,8 +20,8 @@ var designatedSharedDirPruners = map[string]bool{
 var persistenceSharedDirs = []invariants.Invariant{{
 	// No code under the data root removes a shared directory outside the
 	// designated pruners (GB10 I7, first case GB03-F1 / #2924).
-	Name: "persistence-no-shared-dir-removal-outside-pruners",
-	Claim:   "No code under the data root removes a shared directory outside the designated pruners.",
+	Name:  "persistence-no-shared-dir-removal-outside-pruners",
+	Claim: "No code under the data root removes a shared directory outside the designated pruners.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/blobstore", "Store.Put"),
 		invariants.Func("internal/blobstore", "Store.Maintain"),

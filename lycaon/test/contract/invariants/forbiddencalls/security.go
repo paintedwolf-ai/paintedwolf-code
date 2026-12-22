@@ -73,8 +73,8 @@ var security = []invariants.Invariant{{
 }, {
 	// Equivalence classes document a pack; the matcher, selection and rule
 	// code never read them, so they cannot widen a match.
-	Name: "detection-pack-matcher-ignores-equivalents",
-	Claim:   "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
+	Name:  "detection-pack-matcher-ignores-equivalents",
+	Claim: "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/detectionpack", "Pack.Equivalents"),
 		invariants.GoPath("internal/detectionpack/matcher.go"),

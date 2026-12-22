@@ -16,8 +16,8 @@ const (
 )
 
 var utilityLane = []invariants.Invariant{{
-	Name: "curation-stays-on-the-admitted-turn",
-	Claim:   "Curation uses the admitted turn so it cannot bypass utility model admission.",
+	Name:  "curation-stays-on-the-admitted-turn",
+	Claim: "Curation uses the admitted turn so it cannot bypass utility model admission.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(reviewDir, "StampFanoutExecuteOutput"),
 		invariants.Func(reviewDir, "ReviewEvidence.StampEvidence"),

@@ -14,8 +14,8 @@ const (
 )
 
 var commandSettlement = []invariants.Invariant{{
-	Name: "command-redirects-publish-through-settlement",
-	Claim:   "Redirects publish during settlement so unfinished commands cannot publish effects.",
+	Name:  "command-redirects-publish-through-settlement",
+	Claim: "Redirects publish during settlement so unfinished commands cannot publish effects.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl(commandEvaluatorDir, "StagedOutput.Publish"),
 		invariants.Func(commandEvaluatorDir, "stagedRedirect.finish"),
@@ -24,8 +24,8 @@ var commandSettlement = []invariants.Invariant{{
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "StagedOutput", "Publish", commandEvaluatorDir, "stagedRedirect.finish")
 	},
 }, {
-	Name: "command-child-receipts-settle-through-dispatcher",
-	Claim:   "The dispatcher settles child receipts so every child result follows the same lifecycle.",
+	Name:  "command-child-receipts-settle-through-dispatcher",
+	Claim: "The dispatcher settles child receipts so every child result follows the same lifecycle.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(invocationDir, "SQLRecorder.SettleChild"),
 		invariants.Func(commandDispatchDir, "ProgramDispatcher.settleWith"),
