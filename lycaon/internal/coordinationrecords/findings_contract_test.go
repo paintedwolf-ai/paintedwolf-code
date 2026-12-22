@@ -18,7 +18,7 @@ import (
 
 func openRealFindingsDB(t *testing.T, dbPath, sessionID string) (*db.Store, *findings.SQLStore) {
 	t.Helper()
-	sqlDB, err := db.Open(t.Context(), dbPath)
+	sqlDB, err := db.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open db %s: %v", dbPath, err)
 	}
@@ -245,7 +245,7 @@ func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 	_ = sqlDB.Close()
 
 	// Reopen database after simulated crash/restart.
-	sqlDB2, err := db.Open(t.Context(), dbPath)
+	sqlDB2, err := db.Open(dbPath)
 	if err != nil {
 		t.Fatalf("reopen db: %v", err)
 	}

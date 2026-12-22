@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
-	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -16,10 +15,6 @@ import (
 func (b *serveBuilder) wireRecordReaders() {
 	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.ToolContext == nil {
 		return
-	}
-	var costTracker coordinationrecords.CostSource
-	if b.storage.Database != nil {
-		costTracker = cost.NewSQLTracker(b.storage.Database)
 	}
 	b.sessions.Manager.ToolContext.SetRecordReaders(func(ctx context.Context, tctx tools.ToolContext) *recordrelations.Readers {
 		readers := &recordrelations.Readers{}
@@ -38,7 +33,7 @@ func (b *serveBuilder) wireRecordReaders() {
 			IsWorker:       tctx.Identity.WorkerJobID != "" || tctx.Source.WorkerBranchRoot != "",
 			WorkerJobID:    tctx.Identity.WorkerJobID,
 			VisibleRoots:   visibleRoots,
-			Costs:          costTracker,
+			Costs:          b.providers.Costs,
 		}
 		if b.boards != nil && b.boards.Findings != nil {
 			deps.Findings = b.boards.Findings
@@ -52,8 +47,8 @@ func (b *serveBuilder) wireRecordReaders() {
 			if b.workflows.Drafts != nil {
 				deps.WorkflowDrafts = b.workflows.Drafts
 			}
-			if b.workflows.Store != nil {
-				deps.WorkflowRuns = appWorkflowRunSource{store: b.workflows.Store}
+			if b.workflows.Store != nil && b.workflows.Store.Runs != nil {
+				deps.WorkflowRuns = appWorkflowRunSource{store: b.workflows.Store.Runs}
 			}
 		}
 		coordinationrecords.Bind(readers, deps)
