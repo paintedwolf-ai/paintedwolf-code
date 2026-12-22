@@ -354,7 +354,7 @@ class QueueDispatchTests(unittest.TestCase):
         dispatches = [(path, body) for path, method, body in calls if method == 'POST']
         self.assertEqual(dispatches, [
             ('repos/o/r/actions/workflows/dco.yml/dispatches',
-             {'ref': 'main', 'inputs': {'queue_ref': ref['ref'], 'queue_sha': SHA, 'automatic_recovery': True}}),
+             {'ref': 'main', 'inputs': {'queue_ref': ref['ref'], 'queue_sha': SHA}}),
             ('repos/o/r/actions/workflows/ci.yml/dispatches',
              {'ref': 'gh-readonly-queue/main/pr-3-base', 'inputs': {'profile': 'integration'}}),
         ])

@@ -75,7 +75,7 @@ def recover(repository):
             context(repository, ref['ref'], sha)
             if not certification_started(repository, sha):
                 api(f'repos/{repository}/actions/workflows/dco.yml/dispatches', 'POST',
-                    {'ref': 'main', 'inputs': {'queue_ref': ref['ref'], 'queue_sha': sha, 'automatic_recovery': True}})
+                    {'ref': 'main', 'inputs': {'queue_ref': ref['ref'], 'queue_sha': sha}})
         if not integration:
             continue
         branch = ref['ref'].removeprefix('refs/heads/')

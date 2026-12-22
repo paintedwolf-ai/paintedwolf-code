@@ -68,19 +68,23 @@ class CertificationRoutes(unittest.TestCase):
 
     def test_only_an_automatic_first_attempt_yields_to_native_queue_certification(self):
         step = next(step for step in self.job.steps if step.invokes('ci_policy.queue_certification'))
-        for automatic, attempt, started in product((False, True), ('1', '2'), (False, True)):
-            with self.subTest(automatic=automatic, attempt=attempt, started=started):
-                ctx = context('workflow_dispatch', None, inputs={'queue_ref': REF, 'queue_sha': HEAD,
-                                                                 'automatic_recovery': automatic})
+        for actor, attempt, state in product(('contributor', 'github-actions[bot]'), ('1', '2'),
+                                              (None, 'pending', 'failure', 'success')):
+            with self.subTest(actor=actor, attempt=attempt, state=state):
+                ctx = context('workflow_dispatch', None, actor=actor, inputs={'queue_ref': REF, 'queue_sha': HEAD})
                 ctx['github']['run_attempt'] = attempt
                 guard = truthy(render(step.env['AUTOMATIC_RECOVERY'], ctx))
+                statuses = [{'context': 'DCO-owned', 'state': state}] if state else []
                 with patch.object(queue_certification, 'context', return_value=OLD), \
-                        patch.object(queue_certification, 'certification_started', return_value=started), \
+                        patch.object(queue_dispatch, 'api', return_value={'statuses': statuses}) as api, \
+                        patch('ci_policy.dispatch_identity.runs', return_value=[]), \
                         patch.object(queue_certification.subprocess, 'call', return_value=1) as checker:
                     status = queue_certification.run('o/r', REF, HEAD, 'checker', automatic=guard)
-                suppressed = automatic and attempt == '1' and started
+                suppressed = actor == 'github-actions[bot]' and attempt == '1' and state is not None
                 self.assertEqual(checker.called, not suppressed)
                 self.assertEqual(status, 0 if suppressed else 1)
+                for call in api.call_args_list:
+                    self.assertEqual(call.args, (f'repos/o/r/commits/{HEAD}/status',))
 
     def test_every_ready_delivery_starts_ci_before_certification(self):
         ci = workflow('ci')
