@@ -139,16 +139,15 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	}
 	mgr.SetScratchFolders(folders)
 	scratchQuota := scratchexport.NewSessionQuota(256 << 20)
-	scratchQuota.SetDiskUsageFunc(func(ctx context.Context, sessionID string) (int64, bool) {
+	scratchQuota.SetDiskUsageFunc(func(ctx context.Context, sessionID string) (int64, error) {
 		scratchDir, _, exists, err := folders.ExistingScratchExportDirs(ctx, sessionID)
-		if err != nil || !exists || scratchDir == "" {
-			return 0, false
-		}
-		used, err := scratchexport.MeasureScratchDirBytes(scratchDir)
 		if err != nil {
-			return 0, false
+			return 0, err
 		}
-		return used, true
+		if !exists || scratchDir == "" {
+			return 0, nil
+		}
+		return scratchexport.MeasureScratchDirBytesContext(ctx, scratchDir)
 	})
 	mgr.ToolContext.SetScratchExport(scratchexport.NewService(
 		scratchQuota,

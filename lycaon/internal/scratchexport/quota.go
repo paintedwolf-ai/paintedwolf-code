@@ -62,12 +62,25 @@ type Quota interface {
 // InternalDirName staging area so in-flight staged files are not double-counted
 // against active reservations or holds.
 func MeasureScratchDirBytes(scratchRoot string) (int64, error) {
+	return MeasureScratchDirBytesContext(context.Background(), scratchRoot)
+}
+
+// MeasureScratchDirBytesContext sums regular file sizes inside scratchRoot
+// while respecting ctx cancellation. A missing scratchRoot is a proven empty
+// root (0, nil); any other walk or stat failure is returned as an error.
+func MeasureScratchDirBytesContext(ctx context.Context, scratchRoot string) (int64, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	if scratchRoot == "" {
 		return 0, nil
 	}
 	var total int64
 	err := filepath.WalkDir(scratchRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if walkErr != nil {
 			if errors.Is(walkErr, fs.ErrNotExist) {
 				return nil
@@ -101,16 +114,25 @@ func MeasureScratchDirBytes(scratchRoot string) (int64, error) {
 	return total, err
 }
 
+type quotaScan struct {
+	done chan struct{}
+	err  error
+}
+
 // SessionQuota is a thread-safe per-session byte quota tracker with idempotent
 // per-occurrence settlement and optional live disk-usage reconciliation.
 type SessionQuota struct {
 	maxBytes int64
-	diskUsed func(ctx context.Context, sessionID string) (int64, bool)
+	diskUsed func(ctx context.Context, sessionID string) (int64, error)
 
-	mu       sync.Mutex
-	used     map[string]int64
-	reserved map[string]map[string]int64
-	settled  map[string]map[string]int64
+	mu         sync.Mutex
+	used       map[string]int64
+	reserved   map[string]map[string]int64
+	settled    map[string]map[string]int64
+	epoch      map[string]uint64
+	diskKnown  map[string]bool
+	sessionGen map[string]uint64
+	activeScan map[string]*quotaScan
 }
 
 // NewSessionQuota creates a per-session scratch quota capped at maxBytes.
@@ -119,17 +141,23 @@ func NewSessionQuota(maxBytes int64) *SessionQuota {
 		maxBytes = 0
 	}
 	return &SessionQuota{
-		maxBytes: maxBytes,
-		used:     make(map[string]int64),
-		reserved: make(map[string]map[string]int64),
-		settled:  make(map[string]map[string]int64),
+		maxBytes:   maxBytes,
+		used:       make(map[string]int64),
+		reserved:   make(map[string]map[string]int64),
+		settled:    make(map[string]map[string]int64),
+		epoch:      make(map[string]uint64),
+		diskKnown:  make(map[string]bool),
+		sessionGen: make(map[string]uint64),
+		activeScan: make(map[string]*quotaScan),
 	}
 }
 
 // SetDiskUsageFunc installs a live occupied-bytes reader for session scratch
 // directories so existing files, deletions, clears, and restarts are reflected
 // accurately without resetting live charges or leaking deleted bytes.
-func (q *SessionQuota) SetDiskUsageFunc(fn func(ctx context.Context, sessionID string) (int64, bool)) {
+// A proven empty root must return (0, nil); measurement failures must return a
+// non-nil error so unknown usage never becomes free space.
+func (q *SessionQuota) SetDiskUsageFunc(fn func(ctx context.Context, sessionID string) (int64, error)) {
 	if q == nil {
 		return
 	}
@@ -138,21 +166,77 @@ func (q *SessionQuota) SetDiskUsageFunc(fn func(ctx context.Context, sessionID s
 	q.mu.Unlock()
 }
 
-func (q *SessionQuota) refreshDiskUsed(ctx context.Context, sessionID string) {
-	q.mu.Lock()
-	fn := q.diskUsed
-	q.mu.Unlock()
-	if fn == nil {
-		return
-	}
-	if bytes, ok := fn(ctx, sessionID); ok {
-		if bytes < 0 {
-			bytes = 0
+func (q *SessionQuota) refreshDiskUsed(ctx context.Context, sessionID string) error {
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
 		}
 		q.mu.Lock()
-		q.used[sessionID] = bytes
+		fn := q.diskUsed
+		if fn == nil {
+			q.mu.Unlock()
+			return nil
+		}
+		if existing := q.activeScan[sessionID]; existing != nil {
+			q.mu.Unlock()
+			if ctx == nil {
+				<-existing.done
+			} else {
+				select {
+				case <-existing.done:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			// If the leader failed only because its own context was cancelled
+			// while our context is still live, retry once as leader.
+			if existing.err != nil && (errors.Is(existing.err, context.Canceled) || errors.Is(existing.err, context.DeadlineExceeded)) && (ctx == nil || ctx.Err() == nil) {
+				continue
+			}
+			return existing.err
+		}
+		scan := &quotaScan{done: make(chan struct{})}
+		q.activeScan[sessionID] = scan
+		startEpoch := q.epoch[sessionID]
+		startGen := q.sessionGen[sessionID]
+		wasKnown := q.diskKnown[sessionID]
 		q.mu.Unlock()
+
+		bytes, err := fn(ctx, sessionID)
+
+		q.mu.Lock()
+		delete(q.activeScan, sessionID)
+		disposed := q.sessionGen[sessionID] != startGen
+		retryCold := false
+		if err == nil && !disposed {
+			if bytes < 0 {
+				bytes = 0
+			}
+			if q.epoch[sessionID] == startEpoch {
+				// No local mutation occurred during the scan: snapshot is fresh.
+				q.used[sessionID] = bytes
+				q.diskKnown[sessionID] = true
+				q.epoch[sessionID]++
+			} else if !wasKnown && attempt == 0 {
+				// Cold-start scan raced with a concurrent Settle/SetUsed: retry once
+				// for a coherent post-mutation snapshot without overwriting newer usage.
+				retryCold = true
+			} else if bytes > q.used[sessionID] {
+				// Stale snapshot after a concurrent Settle: never lower newer usage.
+				q.used[sessionID] = bytes
+				q.diskKnown[sessionID] = true
+			}
+		}
+		scan.err = err
+		close(scan.done)
+		q.mu.Unlock()
+
+		if retryCold {
+			continue
+		}
+		return err
 	}
+	return nil
 }
 
 // SetUsed initializes or refreshes committed usage for sessionID.
@@ -165,6 +249,7 @@ func (q *SessionQuota) SetUsed(sessionID string, bytes int64) {
 	}
 	q.mu.Lock()
 	q.used[sessionID] = bytes
+	q.epoch[sessionID]++
 	q.mu.Unlock()
 }
 
@@ -204,7 +289,9 @@ func (q *SessionQuota) Available(ctx context.Context, sessionID string) (int64, 
 	if ctx != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	q.refreshDiskUsed(ctx, sessionID)
+	if err := q.refreshDiskUsed(ctx, sessionID); err != nil {
+		return 0, err
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	avail := q.maxBytes - q.used[sessionID] - q.reservedSumLocked(sessionID)
@@ -225,7 +312,9 @@ func (q *SessionQuota) Reserve(ctx context.Context, sessionID, occurrenceID stri
 	if bytes < 0 {
 		return nil, fmt.Errorf("%w: negative reservation %d", ErrQuotaExceeded, bytes)
 	}
-	q.refreshDiskUsed(ctx, sessionID)
+	if err := q.refreshDiskUsed(ctx, sessionID); err != nil {
+		return nil, err
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if _, done := q.settled[sessionID][occurrenceID]; done {
@@ -307,14 +396,9 @@ func (q *SessionQuota) Settle(ctx context.Context, sessionID, occurrenceID strin
 		q.settled[sessionID] = make(map[string]int64)
 	}
 	q.settled[sessionID][occurrenceID] = finalBytes
-	hasDisk := q.diskUsed != nil
-	if !hasDisk {
-		q.used[sessionID] += finalBytes
-	}
+	q.used[sessionID] += finalBytes
+	q.epoch[sessionID]++
 	q.mu.Unlock()
-	if hasDisk {
-		q.refreshDiskUsed(ctx, sessionID)
-	}
 	return nil
 }
 
@@ -327,5 +411,8 @@ func (q *SessionQuota) ForgetSession(sessionID string) {
 	delete(q.used, sessionID)
 	delete(q.reserved, sessionID)
 	delete(q.settled, sessionID)
+	delete(q.epoch, sessionID)
+	delete(q.diskKnown, sessionID)
+	q.sessionGen[sessionID]++
 	q.mu.Unlock()
 }
