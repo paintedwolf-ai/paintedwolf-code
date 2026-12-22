@@ -49,7 +49,7 @@ func BuildInjectLines(snapshot api.BoardSnapshot, scope InjectScope, opts Orient
 		}
 	}
 	lines = append(lines, workerStateLinesWithDetail(snapshot, now, opts.IncludeDetail)...)
-	if scanLines := FormatScansLines(snapshot.Scans, gitHeadShort(snapshot.Git), now, false); len(scanLines) > 0 {
+	if scanLines := FormatScansLinesWithOptions(snapshot.Scans, gitHeadShort(snapshot.Git), now, false, opts.ScanBoard); len(scanLines) > 0 {
 		lines = append(lines, scanLines...)
 	}
 	if flags := FormatFlagsLine(StandingFlagsFromSnapshot(snapshot)); flags != "" {
@@ -68,10 +68,16 @@ func BuildInjectLines(snapshot api.BoardSnapshot, scope InjectScope, opts Orient
 
 // FormatInjectBodyScoped returns orientation lines truncated to max for host inject scope.
 func FormatInjectBodyScoped(snapshot api.BoardSnapshot, scope InjectScope, omitDelegation bool, now time.Time, max int) (lines []string, didTruncate bool) {
+	return FormatInjectBodyScopedWithOptions(snapshot, scope, OrientOpts{OmitDelegation: omitDelegation, Now: now}, max)
+}
+
+// FormatInjectBodyScopedWithOptions returns orientation lines truncated to max
+// for host inject scope, carrying typed scan-board reach and database options.
+func FormatInjectBodyScopedWithOptions(snapshot api.BoardSnapshot, scope InjectScope, opts OrientOpts, max int) (lines []string, didTruncate bool) {
 	if max <= 0 {
 		max = api.MaxBoardInjectChars
 	}
-	lines = BuildInjectLines(snapshot, scope, OrientOpts{OmitDelegation: omitDelegation, Now: now})
+	lines = BuildInjectLines(snapshot, scope, opts)
 	var truncated []string
 	lines, didTruncate = FitOrientationBudget(lines, max, &truncated)
 	return lines, didTruncate || len(truncated) > 0

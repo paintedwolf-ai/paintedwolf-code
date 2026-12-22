@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -123,6 +124,24 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
+		if len(m.recordBinders) > 0 {
+			readers := &recordrelations.Readers{}
+			for _, bind := range m.recordBinders {
+				bind(ctx, sess, tctx, readers)
+			}
+			tctx.Host.RecordReaders = readers
+		}
+		if len(m.rootRecordBinders) > 0 {
+			binders := append([]RootRecordReaderBinder(nil), m.rootRecordBinders...)
+			snapshotTC := tctx
+			tctx.Host.RootRecordReaders = func(rootID string) *recordrelations.Readers {
+				readers := &recordrelations.Readers{}
+				for _, bind := range binders {
+					bind(ctx, sess, snapshotTC, rootID, readers)
+				}
+				return readers
+			}
+		}
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)

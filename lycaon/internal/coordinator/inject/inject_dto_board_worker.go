@@ -79,17 +79,19 @@ type BoardOrientationRootView struct {
 
 // BoardInjectData is the pongo data model for inject/board-orientation.md.
 type BoardInjectData struct {
-	Reader            prompts.Reader
-	PackSentinel      string
-	NowLine           string
-	OmitDelegation    bool
-	IncludeScanLegend bool
-	RootCount         int
-	MultiRoot         bool
-	OrientationRoots  []BoardOrientationRootView
-	RootOmittedCount  int
-	WorkersOmitted    int
-	Lines             []BoardLineView
+	Reader             prompts.Reader
+	PackSentinel       string
+	NowLine            string
+	OmitDelegation     bool
+	IncludeScanLegend  bool
+	RootCount          int
+	MultiRoot          bool
+	OrientationRoots   []BoardOrientationRootView
+	RootOmittedCount   int
+	WorkersOmitted     int
+	Lines              []BoardLineView
+	CanReadRootRecords bool
+	ScanCoverageQuery  string
 }
 
 const (
@@ -107,7 +109,16 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 	if multiRoot && scope == packboard.InjectScopeFull {
 		lineBudget = boardMultiRootDataBudget
 	}
-	orientLines, _ := packboard.FormatInjectBodyScoped(snap, scope, omitDelegation, now, lineBudget)
+	scanBoard := boardScanOptionsFromReader(reader)
+	orientLines, _ := packboard.FormatInjectBodyScopedWithOptions(snap, scope, packboard.OrientOpts{
+		OmitDelegation: omitDelegation,
+		Now:            now,
+		ScanBoard:      scanBoard,
+	}, lineBudget)
+	var scanCoverageQuery string
+	if scanBoard.CanReadRootRecords && snap.Scans != nil && snap.Scans.CurrentAssessment != nil && packboard.ScanLimitationCount(snap.Scans.CurrentAssessment.WarningSummary) > 0 {
+		scanCoverageQuery = packboard.ScanCoverageQuery(scanBoard.RootDBOperand, snap.Scans.CurrentAssessment.AssessmentID)
+	}
 	nowLine := packboard.FormatNowLine(now)
 	lines := make([]BoardLineView, 0, len(orientLines))
 	for i, text := range orientLines {
@@ -138,18 +149,39 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		workersOmitted = len(named) - packboard.MaxOrientationWorkers
 	}
 	return BoardInjectData{
-		Reader:            reader,
-		PackSentinel:      packboard.InjectSentinel(scope),
-		NowLine:           nowLine,
-		OmitDelegation:    omitDelegation,
-		IncludeScanLegend: includeScanLegend,
-		RootCount:         rootCount,
-		MultiRoot:         multiRoot,
-		OrientationRoots:  orientationRoots,
-		RootOmittedCount:  rootOmittedCount,
-		WorkersOmitted:    workersOmitted,
-		Lines:             lines,
+		Reader:             reader,
+		PackSentinel:       packboard.InjectSentinel(scope),
+		NowLine:            nowLine,
+		OmitDelegation:     omitDelegation,
+		IncludeScanLegend:  includeScanLegend,
+		RootCount:          rootCount,
+		MultiRoot:          multiRoot,
+		OrientationRoots:   orientationRoots,
+		RootOmittedCount:   rootOmittedCount,
+		WorkersOmitted:     workersOmitted,
+		Lines:              lines,
+		CanReadRootRecords: scanBoard.CanReadRootRecords,
+		ScanCoverageQuery:  scanCoverageQuery,
 	}
+}
+
+func boardScanOptionsFromReader(reader prompts.Reader) packboard.ScanBoardOptions {
+	if !reader.Valid() || !reader.CanReachProgram("sqlite3") {
+		return packboard.ScanBoardOptions{}
+	}
+	facts := reader.Facts()
+	roots, _ := facts["workspace_roots"].([]map[string]any)
+	for _, row := range roots {
+		claim, ok := row["database"].(prompts.DatabaseClaim)
+		if !ok || strings.TrimSpace(claim.Operand) == "" {
+			continue
+		}
+		return packboard.ScanBoardOptions{
+			CanReadRootRecords: true,
+			RootDBOperand:      claim.Operand,
+		}
+	}
+	return packboard.ScanBoardOptions{}
 }
 
 func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootView, int) {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -29,29 +30,37 @@ type Projects interface {
 	Get(context.Context, string) (*project.Project, error)
 }
 
+// SessionRecordReaderBinder binds session-level relations (records.db) onto readers.
+type SessionRecordReaderBinder func(ctx context.Context, sess *api.Session, tctx tools.ToolContext, readers *recordrelations.Readers)
+
+// RootRecordReaderBinder binds root-scoped relations (<root>.db) for rootID onto readers.
+type RootRecordReaderBinder func(ctx context.Context, sess *api.Session, tctx tools.ToolContext, rootID string, readers *recordrelations.Readers)
+
 // Service binds invocation context to structured session and source facts.
 type Service struct {
-	sessionStore    Sessions
-	transcriptStore Transcript
-	workspace       *sessionscope.Service
-	limits          *limits.Service
-	profiles        *profiles.Service
-	captures        *checkpointcontrol.Capture
-	execution       *execution.Lifetime
-	projects        Projects
-	loopbackProv    tools.LoopbackEndpointObserver
-	SourceLedger    sourceledger.Recorder
-	outsideReads    sourceledger.ChatFileRecorder
-	history         tools.SourceHistory
-	commands        sourceledger.CommandWindowOpener
-	gitMutations    tools.SourceGitMutations
-	observations    *sourceledger.Inventory
-	sourceMutations sourceeffect.Journal
-	checkoutUsage   tools.CheckoutUsageRecorder
-	editorDocuments tools.EditorDocuments
-	CredentialFiles tools.CredentialFiles
-	repoProvider    repoinfo.Provider
-	dataDir         string
+	sessionStore      Sessions
+	transcriptStore   Transcript
+	workspace         *sessionscope.Service
+	limits            *limits.Service
+	profiles          *profiles.Service
+	captures          *checkpointcontrol.Capture
+	execution         *execution.Lifetime
+	projects          Projects
+	loopbackProv      tools.LoopbackEndpointObserver
+	SourceLedger      sourceledger.Recorder
+	outsideReads      sourceledger.ChatFileRecorder
+	history           tools.SourceHistory
+	commands          sourceledger.CommandWindowOpener
+	gitMutations      tools.SourceGitMutations
+	observations      *sourceledger.Inventory
+	sourceMutations   sourceeffect.Journal
+	checkoutUsage     tools.CheckoutUsageRecorder
+	editorDocuments   tools.EditorDocuments
+	CredentialFiles   tools.CredentialFiles
+	repoProvider      repoinfo.Provider
+	recordBinders     []SessionRecordReaderBinder
+	rootRecordBinders []RootRecordReaderBinder
+	dataDir           string
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, limits *limits.Service, profiles *profiles.Service, captures *checkpointcontrol.Capture, execution *execution.Lifetime) *Service {
@@ -87,4 +96,23 @@ func (m *Service) SetSourceLedger(source sourceledger.Recorder, outsideReads sou
 func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.sourceMutations = source }
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
-func (m *Service) SetRepoProvider(provider repoinfo.Provider)         { m.repoProvider = provider }
+func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }
+
+// AddRecordReaderBinder registers a session-level record relation provider
+// (serving relations in records.db, separate from per-root databases).
+func (m *Service) AddRecordReaderBinder(fn SessionRecordReaderBinder) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.recordBinders = append(m.recordBinders, fn)
+}
+
+// AddRootRecordReaderBinder registers a root-scoped record relation provider
+// (one shared composition point for scan, git, source-ledger, and other
+// per-root providers).
+func (m *Service) AddRootRecordReaderBinder(fn RootRecordReaderBinder) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.rootRecordBinders = append(m.rootRecordBinders, fn)
+}

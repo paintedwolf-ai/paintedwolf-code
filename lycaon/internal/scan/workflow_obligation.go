@@ -22,6 +22,12 @@ type WorkflowRunPassLister interface {
 	FullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]FullPass, error)
 }
 
+// PassRecordLister supplies durable frozen pass records for project-wide gate
+// proof verification.
+type PassRecordLister interface {
+	ListAllPasses(ctx context.Context) ([]PassRecord, error)
+}
+
 type WorkflowRunLookup func(ctx context.Context, workflowRunID string) (*api.WorkflowRun, error)
 
 // ProjectDirLookup resolves a project id to its primary root.
@@ -128,6 +134,28 @@ func (o *WorkflowObligation) ExplainFullPass(ctx context.Context, run *api.Workf
 		return nil, err
 	}
 	return &api.WorkflowExplainFullPass{AssessmentID: passes[0].ID, ProjectID: projectID}, nil
+}
+
+// VerifyPassProofs evaluates whether a set of per-root host proofs satisfies
+// the project-wide scan gate for passID against the durable frozen pass record.
+func (o *WorkflowObligation) VerifyPassProofs(ctx context.Context, passID string, proofs []PassProof, expected GateExpectation) error {
+	if o == nil || o.Passes == nil {
+		return &GateProofError{Reason: "pass_store_unavailable"}
+	}
+	lister, ok := o.Passes.(PassRecordLister)
+	if !ok {
+		return &GateProofError{Reason: "pass_records_unavailable"}
+	}
+	passes, err := lister.ListAllPasses(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range passes {
+		if p.PassID == strings.TrimSpace(passID) {
+			return VerifyProjectWideGate(p, proofs, expected)
+		}
+	}
+	return &GateProofError{Reason: "pass_not_found"}
 }
 
 // Status reports bound scan coverage or evaluates deltas since the run began.

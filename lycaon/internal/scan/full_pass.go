@@ -171,6 +171,8 @@ type FullPassDraft struct {
 	Scanners      []string
 	Trigger       api.ScanTrigger
 	RequestedAt   time.Time
+	RequiredRoots []RequiredRoot
+	StartOrder    int64
 }
 
 func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft) error {
@@ -178,9 +180,22 @@ func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft)
 	if err != nil {
 		return err
 	}
-	return s.tx.queries.InsertFullPass(ctx, db.InsertFullPassParams{
-		ID: draft.ID, CanonicalPath: draft.CanonicalPath, ScannersJson: string(scannersJSON),
-		Trigger: string(draft.Trigger), RequestedAt: timelayout.Format(draft.RequestedAt.UTC()),
+	roots := normalizeRequiredRoots(draft.RequiredRoots, draft.CanonicalPath)
+	rootsJSON, err := literaljson.Marshal(roots)
+	if err != nil {
+		return err
+	}
+	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
+		if err := qtx.InsertFullPass(ctx, db.InsertFullPassParams{
+			ID: draft.ID, CanonicalPath: draft.CanonicalPath, ScannersJson: string(scannersJSON),
+			Trigger: string(draft.Trigger), RequestedAt: timelayout.Format(draft.RequestedAt.UTC()),
+		}); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`UPDATE security_full_passes SET required_roots_json = ?, start_order = ? WHERE id = ?`,
+			string(rootsJSON), draft.StartOrder, draft.ID)
+		return err
 	})
 }
 
