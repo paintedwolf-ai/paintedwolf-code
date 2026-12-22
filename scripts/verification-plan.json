@@ -1346,6 +1346,7 @@
       "CC",
       "CXX",
       "SDKROOT",
+      "JAVA_HOME",
       "DEVELOPER_DIR",
       "MACOSX_DEPLOYMENT_TARGET",
       "CI",
