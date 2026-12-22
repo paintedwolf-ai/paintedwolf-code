@@ -176,7 +176,7 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		t.Parallel()
 		files := map[string]string{
 			"lycaon/internal/repochange/notify.go": watchAPI,
-			"lycaon/" + file: strings.Replace(source, "$", "missing == observed", 1),
+			"lycaon/" + file:                       strings.Replace(source, "$", "missing == observed", 1),
 		}
 		rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Fails, 0)
