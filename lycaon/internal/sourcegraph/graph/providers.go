@@ -1,10 +1,27 @@
 package graph
 
 import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 )
+
+//go:embed provider_reserved.json
+var providerReservedContractJSON []byte
+
+type providerReservedContract struct {
+	ContractVersion int                                 `json:"contract_version"`
+	Providers       map[string]providerReservedWordSpec `json:"providers"`
+}
+
+type providerReservedWordSpec struct {
+	Authority string   `json:"authority"`
+	Reason    string   `json:"reason"`
+	Reserved  []string `json:"reserved"`
+}
 
 // Vocabulary is expressed in named CST kinds. Punctuation and implicit exits
 // are interpreted against original byte ranges, never via SQL rewriting.
@@ -14,6 +31,31 @@ type descriptor struct {
 	construct                    string
 	scope                        profile
 	names                        namePolicy
+}
+
+var providerReserved = map[string]map[string]bool{}
+
+func init() {
+	var contract providerReservedContract
+	if err := json.Unmarshal(providerReservedContractJSON, &contract); err != nil {
+		panic(fmt.Sprintf("decode provider_reserved.json: %v", err))
+	}
+	if contract.ContractVersion != 1 {
+		panic(fmt.Sprintf("unsupported provider_reserved.json contract_version %d", contract.ContractVersion))
+	}
+	for lang, spec := range contract.Providers {
+		if _, ok := providers[lang]; !ok {
+			panic(fmt.Sprintf("provider_reserved.json references unknown provider %q", lang))
+		}
+		if spec.Authority == "" || len(spec.Reserved) == 0 {
+			panic(fmt.Sprintf("provider_reserved.json entry %q missing authority or reserved words", lang))
+		}
+		set := make(map[string]bool, len(spec.Reserved))
+		for _, w := range spec.Reserved {
+			set[w] = true
+		}
+		providerReserved[lang] = set
+	}
 }
 
 func (d descriptor) function(kind string) bool  { return has(d.functions, kind) }
@@ -54,7 +96,7 @@ var providers = map[string]descriptor{
 	"hack":       {"function_declaration method_declaration anonymous_function", "call_expression", "class_declaration namespace_declaration", false, "namespace_static", specialized, nameSyntaxOnly},
 	"hcl":        {construct: "local_traversal", scope: structural, names: nameSyntaxOnly},
 	"html":       {construct: "label_control", scope: structural, names: nameSyntaxOnly},
-	"java":       {"method_declaration constructor_declaration lambda_expression", "method_invocation", "class_declaration interface_declaration", false, "static_import", specialized, nameJava},
+	"java":       {functions: "method_declaration constructor_declaration lambda_expression", calls: "method_invocation", containers: "class_declaration interface_declaration", construct: "static_import", scope: specialized, names: nameSyntaxOnly},
 	"javascript": web,
 	"json":       {construct: "json_pointer", scope: structural, names: nameSyntaxOnly},
 	"jsonnet":    {"bind", "functioncall", "", true, "local_function", specialized, nameSyntaxOnly},
@@ -68,7 +110,7 @@ var providers = map[string]descriptor{
 	"powershell": {"function_statement", "command invokation_expression", "", false, "literal_function", specialized, nameCaseInsensitive},
 	"promql":     {"", "function_call call", "", false, "range_selector", specialized, nameUnsupported},
 	"proto":      {construct: "imported_message", scope: structural, names: nameSyntaxOnly},
-	"python":     {"function_definition lambda", "call", "class_definition", false, "from_import", lexical, namePython},
+	"python":     {functions: "function_definition lambda", calls: "call", containers: "class_definition", construct: "from_import", scope: lexical, names: nameLeadingUnderscore},
 	"ql":         {"classlessPredicate predicateDefinition", "call_or_unqual_agg_expr qualified_expr", "class", false, "predicate_arity", specialized, nameSyntaxOnly},
 	"r":          {"function_definition", "call", "", true, "closure", specialized, nameSyntaxOnly},
 	"ruby":       {"method singleton_method lambda", "call", "class module", true, "singleton", specialized, nameFirstCase},
@@ -78,11 +120,11 @@ var providers = map[string]descriptor{
 	"solidity":   {"function_definition constructor_definition", "call_expression", "contract_declaration library_declaration", false, "library_call", specialized, nameSyntaxOnly},
 	"swift":      {"function_declaration lambda_literal", "call_expression", "class_declaration", true, "argument_label", specialized, nameSyntaxOnly},
 	"typescript": web,
-	"vue":        {web.functions, web.calls, web.containers, false, "script_setup", specialized, web.names},
+	"vue":        {functions: web.functions, calls: web.calls, containers: web.containers, construct: "script_setup", scope: specialized, names: web.names},
 	"xml":        {construct: "namespace", scope: structural, names: nameXML},
 	"yaml":       {construct: "anchor", scope: structural, names: nameSyntaxOnly},
 }
-var web = descriptor{"function_declaration method_definition arrow_function function_expression generator_function_declaration", "call_expression new_expression", "class_declaration", false, "named_import", lexical, nameSyntaxOnly}
+var web = descriptor{functions: "function_declaration method_definition arrow_function function_expression generator_function_declaration", calls: "call_expression new_expression", containers: "class_declaration", construct: "named_import", scope: lexical, names: nameJS}
 
 // unboundImports names, per grammar, the import forms of its language that
 // bind no names in the graph, so calls through them stay in unresolved_calls.

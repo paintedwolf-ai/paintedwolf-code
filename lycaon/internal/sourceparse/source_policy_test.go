@@ -483,13 +483,38 @@ func TestContextualIdentifiersVersusReservedKeywords(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 		{
-			name:          "javascript accepts await in non-async function",
+			name:          "javascript accepts await in non-module script",
 			path:          "a.js",
 			source:        "function helper(x) { return x; }\nfunction other(x) { return x; }\nfunction run() { return helper(1) + other(2); }\n",
 			oldName:       "helper",
 			newName:       "await",
 			competingName: "other",
 			wantHunks:     2,
+		},
+		{
+			name:       "javascript refuses await in explicit mjs module",
+			path:       "a.mjs",
+			source:     "function helper(x) { return x; }\nfunction run() { return helper(1); }\n",
+			oldName:    "helper",
+			newName:    "await",
+			wantReason: "unsafe_rename",
+		},
+		{
+			name:       "javascript refuses await in explicit export module",
+			path:       "a.js",
+			source:     "function helper(x) { return x; }\nexport function run() { return helper(1); }\n",
+			oldName:    "helper",
+			newName:    "await",
+			wantReason: "unsafe_rename",
+		},
+		{
+			name:          "javascript accepts await as class method in explicit mjs module",
+			path:          "a.mjs",
+			source:        "class C {\n    helper() { return 1; }\n    other() { return 2; }\n}\n",
+			oldName:       "helper",
+			newName:       "await",
+			competingName: "other",
+			wantHunks:     1,
 		},
 		{
 			name:          "javascript accepts class as class method name",
@@ -634,4 +659,57 @@ func TestProviderSemanticIdentifierContrasts(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 	})
+}
+
+func assertReservedContractThroughRenamePreview(t *testing.T, path, source string, reserved, allowed []string) {
+	t.Helper()
+	w := workspace{path: source}
+	for _, kw := range reserved {
+		plan := previewRename(t, w, "helper", kw)
+		if plan.Reason != "unsafe_rename" || len(plan.Hunks) != 0 {
+			t.Fatalf("%s: reserved word %q must be refused via rename preview, got reason=%q hunks=%d", path, kw, plan.Reason, len(plan.Hunks))
+		}
+	}
+	for _, name := range allowed {
+		plan := previewRename(t, w, "helper", name)
+		if plan.Reason != "" || len(plan.Hunks) != 2 || plan.Digest == "" {
+			t.Fatalf("%s: legal contextual identifier %q must succeed via rename preview, got %+v", path, name, plan)
+		}
+		updated := applyHunks(t, source, plan.Hunks)
+		verifyReloadedTargetIdentity(t, path, updated, name, "other", false, 1)
+	}
+}
+
+// Independent exhaustive conformance check for Python 3.13 Language Reference
+// §2.3.1 (keyword.kwlist) through the live rename preview route.
+func TestPythonReservedKeywordContractConformance(t *testing.T) {
+	const src = "def helper(): return 1\ndef other(): return 2\ndef run(): return helper() + other()\n"
+	python313KWList := []string{
+		"False", "None", "True", "and", "as", "assert", "async", "await",
+		"break", "class", "continue", "def", "del", "elif", "else", "except",
+		"finally", "for", "from", "global", "if", "import", "in", "is",
+		"lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try",
+		"while", "with", "yield",
+	}
+	contextualSoftKeywords := []string{"match", "case", "type"}
+	assertReservedContractThroughRenamePreview(t, "a.py", src, python313KWList, contextualSoftKeywords)
+}
+
+// Independent exhaustive conformance check for Java SE 21 JLS §3.9 (reserved
+// keywords, boolean/null literals, and standalone underscore) through the live
+// rename preview route.
+func TestJavaReservedKeywordContractConformance(t *testing.T) {
+	const src = "class Calc {\n    static int helper() { return 1; }\n    static int other() { return 2; }\n    static int run() { return helper() + other(); }\n}\n"
+	java21Reserved := []string{
+		"_", "abstract", "assert", "boolean", "break", "byte", "case", "catch",
+		"char", "class", "const", "continue", "default", "do", "double", "else",
+		"enum", "extends", "false", "final", "finally", "float", "for", "goto",
+		"if", "implements", "import", "instanceof", "int", "interface", "long",
+		"native", "new", "null", "package", "private", "protected", "public",
+		"return", "short", "static", "strictfp", "super", "switch",
+		"synchronized", "this", "throw", "throws", "transient", "true", "try",
+		"void", "volatile", "while",
+	}
+	contextualIdentifiers := []string{"record", "var", "_helper"}
+	assertReservedContractThroughRenamePreview(t, "Calc.java", src, java21Reserved, contextualIdentifiers)
 }

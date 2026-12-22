@@ -34,7 +34,11 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 		return false
 	}
 	kind, _, _ := b.doc.provider.edit("rename")
-	if !b.doc.preserveName(b.name, req.NewName) {
+	declKind := ""
+	if b.index >= 0 && b.index < len(b.doc.unit.nodes) {
+		declKind = b.doc.unit.nodes[b.index].Kind
+	}
+	if !b.doc.preserveName(declKind, b.name, req.NewName) {
 		return false
 	}
 	if kind == label {
