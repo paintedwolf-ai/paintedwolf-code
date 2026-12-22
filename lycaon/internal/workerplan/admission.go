@@ -127,7 +127,7 @@ func (s *Service) checkRunnable(ctx context.Context, runID, tool string) (RoundA
 		return RoundAdmissionOutcome{}, nil
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		return RoundAdmissionOutcome{
+		return RoundAdmissionOutcome{ //nolint:nilerr // Typed tool rejections map to a workflow_stopped admission refusal.
 			Refused: api.WorkerRoundNextRefusedWorkflowStopped,
 			Reject:  reject,
 		}, nil

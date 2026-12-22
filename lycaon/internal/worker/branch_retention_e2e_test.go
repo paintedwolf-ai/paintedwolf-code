@@ -582,7 +582,7 @@ func TestCommitOnlyRoundCountsAsChangedForSealedResult(t *testing.T) {
 
 	id, err := queue.Enqueue(ctx, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
-		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "commit only", Brief: "commit only",
 	})
 	testutil.FailErr(t, "enqueue", err)
