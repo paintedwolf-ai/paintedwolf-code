@@ -31,6 +31,7 @@ import {
   treeIndent,
   useRowEngagement,
 } from "./FilesTreeRowItem.tsx";
+import { APPROVAL_GRANT_SCOPE } from "../../api/vocab.generated.ts";
 
 export function SwitchDisplayRow(props: { row: DisplayRow }) {
   const ctx = useTree();
@@ -426,7 +427,7 @@ function DirEntryRow(props: {
   const accessDetails = () => {
     const grant = access();
     if (!grant) return "No saved agent access";
-    const scope = grant.scope === "chat" ? "This chat" : grant.scope === "project" ? "Project" : "Device";
+    const scope = grant.scope === APPROVAL_GRANT_SCOPE.CHAT ? "This chat" : grant.scope === APPROVAL_GRANT_SCOPE.PROJECT ? "Project" : "Device";
     const expiry = grant.expires_at ? ` · Expires ${new Date(grant.expires_at).toLocaleString()}` : "";
     return `${scope} · ${grant.tree ? "Folder" : "Exact file"} · ${grant.path}${expiry}`;
   };

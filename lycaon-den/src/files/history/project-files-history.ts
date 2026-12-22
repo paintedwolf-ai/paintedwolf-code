@@ -8,6 +8,7 @@ import type {
   SourceHistoryMutationResponse,
   SourceHistoryState,
 } from "../../api/types.ts";
+import { API_ERROR_CODE, SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import type { DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
@@ -53,14 +54,14 @@ async function applyHistoryResponse(
   response: SourceHistoryMutationResponse,
   hooks: Pick<HistoryHooks, "confirmChange">,
 ): Promise<void> {
-  if (response.op === "rename" && response.from_path) {
+  if (response.op === SOURCE_CHANGE_OP.RENAME && response.from_path) {
     retargetOpenFilesUnderPath(
       projectId,
       response.root_id,
       response.from_path,
       response.path,
     );
-  } else if (response.op === "delete") {
+  } else if (response.op === SOURCE_CHANGE_OP.DELETE) {
     closeFilesBuffersUnderPath(projectId, response.root_id, response.path);
   }
   hooks.confirmChange({
@@ -99,7 +100,7 @@ export async function retryProjectSourceHistory(
 
 export function sourceHistoryErrorMessage(error: unknown): string {
   if (error instanceof LycaonApiError) {
-    if (error.code === "source_history_changed" || error.code === "source_mutation_diverged") {
+    if (error.code === API_ERROR_CODE.SOURCE_HISTORY_CHANGED || error.code === API_ERROR_CODE.SOURCE_MUTATION_DIVERGED) {
       return "Files changed on disk. Review the current tree before trying again.";
     }
     if (error.message.trim()) return error.message.trim();

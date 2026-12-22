@@ -5,6 +5,7 @@ import type {
   SourceEncoding,
   SourceTip,
 } from "../../api/types.ts";
+import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import {
   applyFileUndo,
   fileMutationError,
@@ -37,7 +38,7 @@ export function isTombstoneDiff(
   endpoints: ComparisonEndpoints,
   tip?: SourceTip | null,
 ): boolean {
-  if (tip?.state === "absent") return true;
+  if (tip?.state === SOURCE_TIP_STATE.ABSENT) return true;
   return endpoints.after.state === "absent";
 }
 
@@ -199,7 +200,7 @@ export async function rejectHunkInFile(
   target: HunkRejectTarget,
 ): Promise<FileMutationOutcome> {
   const name = fileBasename(target.path);
-  if (target.tip?.state === "absent") {
+  if (target.tip?.state === SOURCE_TIP_STATE.ABSENT) {
     return applyFileUndo(
       client,
       projectId,

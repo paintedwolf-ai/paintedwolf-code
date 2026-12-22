@@ -6,6 +6,7 @@ import type {
   SourceTip,
   SourceVersionRestoreResponse,
 } from "../../api/types.ts";
+import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import { fileBasename } from "../review/review-model.ts";
 
 /** Refusals that mean the file changed or left since the caller read it. */
@@ -424,7 +425,7 @@ export async function applyFileUndo(
             fileId: response.file_id,
             rootId: response.root_id,
             path: response.path,
-            base: response.state === "content"
+            base: response.state === SOURCE_TIP_STATE.CONTENT
               ? { state: "content", sha256: response.sha256 }
               : { state: "absent" },
           }

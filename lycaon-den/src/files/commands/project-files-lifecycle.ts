@@ -3,6 +3,7 @@ import { recoverPickRefusal } from "../../components/git/git-worktree-inspection
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { ProjectSourceLifecycleResponse } from "../../api/types.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
@@ -179,7 +180,7 @@ export function trashConfirmBody(name: string, isDir: boolean): string {
 
 export function sourceLifecycleErrorMessage(err: unknown): string {
   if (err instanceof LycaonApiError) {
-    if (err.code === "source_already_exists") {
+    if (err.code === API_ERROR_CODE.SOURCE_ALREADY_EXISTS) {
       return "A file or folder with that name already exists.";
     }
     if (err.message.trim()) return err.message.trim();

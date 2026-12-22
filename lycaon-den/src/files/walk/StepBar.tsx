@@ -44,6 +44,7 @@ import { STEP_RAIL_EDGE } from "./step-rail-layout.ts";
 import { ShowLatest } from "../../components/primitives/ShowLatest.tsx";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { surfaceRevealDom, type SurfaceReveal } from "../../ui/surface-reveal.ts";
+import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -71,8 +72,8 @@ type HoveredStep = {
 
 function stepOperationTone(step: WalkStep): "accent" | "positive" | "danger" {
   if (step.kind !== "effect") return "accent";
-  if (step.effect.op === "create") return "positive";
-  if (step.effect.op === "delete") return "danger";
+  if (step.effect.op === SOURCE_CHANGE_OP.CREATE) return "positive";
+  if (step.effect.op === SOURCE_CHANGE_OP.DELETE) return "danger";
   return "accent";
 }
 
