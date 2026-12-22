@@ -50,8 +50,12 @@ func TestWorkerSummaryFeedbackPreservesFrozenCopy(t *testing.T) {
 		if !strings.Contains(text, "Measured 3 changes") || !strings.Contains(text, "{{ count }}") {
 			t.Fatalf("copy was replaced or evaluated again: %s", text)
 		}
-		if strings.HasPrefix(text, "Rejected:") != (effect == oarcore.EffectBlock) {
-			t.Fatalf("effect=%s mislabeled: %s", effect, text)
+		frozen := result.PolicyFeedback()
+		result.HintCopy["what"] = "changed"
+		result.HintData["count"] = 0
+		if frozen == nil || frozen.Code != result.HintCode.String() || frozen.Effect != string(effect) ||
+			frozen.Copy["what"] != "Measured 3 changes" || frozen.Details["count"] != 99 {
+			t.Fatalf("feedback lost its evaluated decision or data: %+v", frozen)
 		}
 	}
 }
