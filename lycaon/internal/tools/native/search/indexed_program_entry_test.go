@@ -26,8 +26,9 @@ import (
 )
 
 type autoDiscoveryCapture struct {
-	mu           sync.Mutex
-	indexedPlans int64
+	mu             sync.Mutex
+	indexedPlans   int64
+	logicalEntries int64
 }
 
 func (c *autoDiscoveryCapture) Enabled(context.Context, slog.Level) bool { return true }
@@ -38,11 +39,17 @@ func (c *autoDiscoveryCapture) Handle(_ context.Context, record slog.Record) err
 		return nil
 	}
 	record.Attrs(func(attr slog.Attr) bool {
-		if attr.Key == "indexed_plans" && attr.Value.Kind() == slog.KindInt64 {
-			c.mu.Lock()
-			c.indexedPlans += attr.Value.Int64()
-			c.mu.Unlock()
+		if attr.Value.Kind() != slog.KindInt64 {
+			return true
 		}
+		c.mu.Lock()
+		switch attr.Key {
+		case "indexed_plans":
+			c.indexedPlans += attr.Value.Int64()
+		case "logical_entries":
+			c.logicalEntries += attr.Value.Int64()
+		}
+		c.mu.Unlock()
 		return true
 	})
 	return nil
@@ -53,7 +60,14 @@ func (c *autoDiscoveryCapture) reset() int64 {
 	defer c.mu.Unlock()
 	n := c.indexedPlans
 	c.indexedPlans = 0
+	c.logicalEntries = 0
 	return n
+}
+
+func (c *autoDiscoveryCapture) snapshotLogical() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.logicalEntries
 }
 
 func TestProgramEntryPlanModeAutoAndEarlyPipeClose(t *testing.T) {
@@ -147,5 +161,29 @@ func TestProgramEntryPlanModeAutoAndEarlyPipeClose(t *testing.T) {
 	stdout, status, _ = runCmd("find . -type f | rg -m 1 .")
 	if status != 0 || strings.TrimSpace(stdout) != "./a/one.go" {
 		t.Fatalf("find . -type f | rg -m 1 .: status=%d stdout=%q", status, stdout)
+	}
+
+	// Typed rg --files | fzf pipeline must report indexed_plans and logical_entries on success.
+	var lastPlan commandprogram.TypedPipePlan
+	searches.OnPipelinePlan = func(p commandprogram.TypedPipePlan) { lastPlan = p }
+	t.Cleanup(func() { searches.OnPipelinePlan = nil })
+	capture.reset()
+	out, err := f.Call(t, t.Context(), "rg --files | fzf -f two")
+	testutil.FailErr(t, "run typed rg | fzf", err)
+	var typedRes struct {
+		Stdout string `json:"stdout"`
+		Status int    `json:"status"`
+	}
+	testutil.FailErr(t, "decode typed rg | fzf", json.Unmarshal([]byte(out), &typedRes))
+	logical := capture.snapshotLogical()
+	plans = capture.reset()
+	if typedRes.Status != 0 || strings.TrimSpace(typedRes.Stdout) != "b/two.go" {
+		t.Fatalf("rg --files | fzf -f two: status=%d stdout=%q", typedRes.Status, typedRes.Stdout)
+	}
+	if lastPlan.Mode != "indexed_rg_fzf" {
+		t.Fatalf("expected typed plan indexed_rg_fzf, got %+v", lastPlan)
+	}
+	if plans < 1 || logical < 5 {
+		t.Fatalf("typed rg --files | fzf succeeded with indexed_plans=%d logical_entries=%d, want plans>=1 and logical>=5", plans, logical)
 	}
 }

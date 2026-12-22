@@ -36,6 +36,7 @@ type TypedPipeConsumerSpec struct {
 	SubstrCaseInsensitive bool
 	Tail                  int
 	Ansi                  bool
+	RequiresOriginalIndex bool
 	RecordMaxBytes        int64
 	PlanSink              func(TypedPipePlan)
 }

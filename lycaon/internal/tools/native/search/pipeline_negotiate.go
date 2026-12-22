@@ -1,6 +1,7 @@
 package search
 
 import (
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,7 @@ func extractFzfPushdownSpec(opts *fzf.HostOptions, matcher *fzf.HostMatcher, rec
 	if opts == nil || opts.Options == nil || matcher == nil || opts.Tail > 0 || opts.Ansi || opts.HeaderLines > 0 || opts.Options.WithNth != nil {
 		return spec
 	}
+	spec.RequiresOriginalIndex = opts.Options.AcceptNth != nil
 
 	terms := matcher.NecessaryTerms()
 	if len(terms) == 0 {
@@ -234,7 +236,7 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 		sender.Decline("subtree_count_unmeasured")
 		return false, nil
 	}
-	if r.walker.maximum > 0 && r.walker.logicalVisited+logicalCount > r.walker.maximum {
+	if r.walker.wouldExceedLogical(logicalCount) {
 		sender.Decline("traversal_limit_crossing")
 		return false, nil
 	}
@@ -284,6 +286,16 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 	if sendErr != nil {
 		return true, sendErr
 	}
+	if logicalCount > 0 {
+		if err := r.walker.chargeLogical(logicalCount); err != nil {
+			return true, err
+		}
+	}
+	r.walker.work.indexedPlans++
+	stats := it.Stats()
+	r.walker.work.indexedRows += stats.QueryRowsExamined
+	r.walker.work.indexedCandidates += stats.QueryRowsReturned
+	r.walker.work.indexedFrontiers += stats.FrontierScopes
 	if plan.TotalLogicalRecords == 0 {
 		r.inv.status = 1
 	}
@@ -342,7 +354,8 @@ func (r *grepRun) collectRgTypedCandidates(
 	streamLimit := r.inv.owners.streamBytes()
 	hasPruning := !r.selection.hidden || (r.selection.unrestricted == 0 && !r.selection.noIgnore) ||
 		len(r.selection.excludeDirs) > 0 || len(r.selection.includeDirs) > 0 ||
-		len(r.selection.globs) > 0 || filter != nil
+		len(r.selection.globs) > 0 || len(r.selection.types) > 0 ||
+		len(r.selection.notTypes) > 0 || len(r.selection.rules) > 0 || filter != nil
 
 	for {
 		if r.inv.ctx.Err() != nil {
@@ -375,10 +388,18 @@ func (r *grepRun) collectRgTypedCandidates(
 				if admErr != nil {
 					return nil, commandprogram.TypedPipePlan{}, "ancestor_admit_error"
 				}
-				if !ancOK || (filter != nil && !filter(cand.Path, false)) {
+				if !ancOK {
 					continue
 				}
-				fileEntry := syntheticEntry(dirEntry, cand.Path, disp, filepath.Base(cand.Path), 0o644, false)
+			}
+			fileEntry, ok, declineWhy := r.resolveRgTypedCandidateEntry(dirEntry, catRel, cand, disp, filter)
+			if declineWhy != "" {
+				return nil, commandprogram.TypedPipePlan{}, declineWhy
+			}
+			if !ok {
+				continue
+			}
+			if hasPruning {
 				admitted, admErr := r.selection.admit(fileEntry)
 				if admErr != nil {
 					return nil, commandprogram.TypedPipePlan{}, "entry_admit_error"
@@ -420,6 +441,45 @@ func (r *grepRun) collectRgTypedCandidates(
 	}, ""
 }
 
+func (r *grepRun) resolveRgTypedCandidateEntry(
+	dirEntry entry,
+	catRel string,
+	cand sourcecatalog.PathCandidate,
+	disp string,
+	filter func(string, bool) bool,
+) (entry, bool, string) {
+	if cand.Kind == sourcecatalog.EntryKindRegular {
+		if filter != nil && !filter(cand.Path, false) {
+			return entry{}, false, ""
+		}
+		return syntheticEntry(dirEntry, cand.Path, disp, filepath.Base(cand.Path), 0o644, false), true, ""
+	}
+	if !entryMayBeRead(filter, cand.Path) {
+		return entry{}, false, ""
+	}
+	bound, st, bindErr := r.inv.paths.BindEntry(r.inv.ctx, disp)
+	if bindErr != nil {
+		if errors.Is(bindErr, fs.ErrNotExist) {
+			return entry{}, false, ""
+		}
+		return entry{}, false, "entry_bind_error"
+	}
+	if !st.Mode.IsRegular() || st.Mode&fs.ModeSymlink != 0 {
+		return entry{}, false, ""
+	}
+	if filter != nil && !filter(bound.Resolved.ScopeRel, false) {
+		return entry{}, false, ""
+	}
+	return entry{
+		display: disp,
+		name:    filepath.Base(cand.Path),
+		bound:   bound,
+		stat:    st,
+		depth:   relDepth(catRel, cand.Path),
+		start:   dirEntry.start,
+	}, true, ""
+}
+
 // tryReadtagsPreloadTypedPipeline negotiates with a private downstream fzf
 // BEFORE loading all project declarations, using a warm SQLite aggregate
 // summary + B-tree prefix index lookup when fzf supplies an ASCII field-1
@@ -450,7 +510,7 @@ func tryReadtagsPreloadTypedPipeline(
 		sender.Decline("consumer_options_incompatible")
 		return nil, false, nil
 	}
-	if cons.ExactField1Prefix == "" {
+	if cons.ExactField1Prefix == "" || cons.RequiresOriginalIndex {
 		return sender, false, nil
 	}
 
@@ -532,7 +592,7 @@ func tryReadtagsPreloadTypedPipeline(
 			sender.Decline("memory_limit_crossing")
 			return nil, false, nil
 		}
-		line := formatTagLine(entry, opts.extFields, opts.lineNumber, opts.escape)
+		line := formatTagLine(entry, opts.extFields, opts.lineNumber, opts.escape, false)
 		raw := strings.TrimSuffix(line, "\n")
 		candidates = append(candidates, commandprogram.TypedPipeRecord{
 			Raw:   []byte(raw),
@@ -641,7 +701,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 				sender.Decline("memory_limit_crossing")
 				return false, nil
 			}
-			line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
+			line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, false)
 			raw := strings.TrimSuffix(line, "\n")
 			candidates = append(candidates, commandprogram.TypedPipeRecord{
 				Raw:   []byte(raw),
@@ -656,7 +716,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 			sender.Decline("memory_limit_crossing")
 			return false, nil
 		}
-		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
+		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, false)
 		relLine()
 
 		recLen := int64(len(line))
@@ -788,7 +848,7 @@ func exactTagLineLen(e tagEntry, extFields, lineNumber, escape bool) int64 {
 	var n int64
 	if escape {
 		n += int64(escapedTagValueLen(e.Name))
-		n += int64(escapedTagFilePathLen(e.File))
+		n += int64(len(e.File))
 	} else {
 		n += int64(len(e.Name)) + int64(len(e.File))
 	}
@@ -831,15 +891,6 @@ func escapedTagValueLen(s string) int {
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; c == '\\' || c < 0x20 || c == 0x7f {
 			return len(escapeTagValue(s))
-		}
-	}
-	return len(s)
-}
-
-func escapedTagFilePathLen(s string) int {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c == '\\' || c < 0x20 || c == 0x7f {
-			return len(escapeTagFilePath(s))
 		}
 	}
 	return len(s)

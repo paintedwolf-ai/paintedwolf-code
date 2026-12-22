@@ -143,3 +143,54 @@ func TestExtractFzfPushdownSpecFollowsCanonicalPatternAndResolvedOptions(t *test
 		}
 	})
 }
+
+func TestExtractFzfPushdownSpecAcceptNthRequiresOriginalIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		argv      []string
+		env       map[string]string
+		optsFile  []byte
+		wantOrig  bool
+		wantPrefx string
+	}{
+		{
+			name:      "no accept-nth allows warm preload",
+			argv:      []string{"--nth=1", "-f", "^Foo"},
+			wantOrig:  false,
+			wantPrefx: "Foo",
+		},
+		{
+			name:      "argv accept-nth requires original index",
+			argv:      []string{"--nth=1", "--accept-nth={n}", "-f", "^Foo"},
+			wantOrig:  true,
+			wantPrefx: "Foo",
+		},
+		{
+			name:      "env accept-nth requires original index",
+			argv:      []string{"-f", "^Foo"},
+			env:       map[string]string{"FZF_DEFAULT_OPTS": "--nth=1 --accept-nth={n}"},
+			wantOrig:  true,
+			wantPrefx: "Foo",
+		},
+		{
+			name:      "option file accept-nth requires original index",
+			argv:      []string{"-f", "^Foo"},
+			env:       map[string]string{"FZF_DEFAULT_OPTS_FILE": "opts.txt"},
+			optsFile:  []byte("--nth=1 --accept-nth='{n}'\n"),
+			wantOrig:  true,
+			wantPrefx: "Foo",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, err := fzf.ParseHostOptions(tc.argv, tc.env, tc.optsFile, false)
+			testutil.FailErr(t, "parse fzf host options", err)
+			matcher, err := fzf.NewHostMatcher(opts, *opts.Filter)
+			testutil.FailErr(t, "compile fzf host matcher", err)
+			spec := extractFzfPushdownSpec(opts, matcher, 1<<20, nil)
+			if spec.RequiresOriginalIndex != tc.wantOrig || spec.ExactField1Prefix != tc.wantPrefx {
+				t.Fatalf("got RequiresOriginalIndex=%v ExactField1Prefix=%q, want %v / %q",
+					spec.RequiresOriginalIndex, spec.ExactField1Prefix, tc.wantOrig, tc.wantPrefx)
+			}
+		})
+	}
+}
