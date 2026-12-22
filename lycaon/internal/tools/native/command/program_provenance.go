@@ -47,7 +47,6 @@ type programProvenanceState struct {
 
 type opProvenanceTracker struct {
 	mu        sync.Mutex
-	stageKind pipeStageKind
 	exchanges []evidence.ExchangeProvenance
 	readPaths []string
 	// networkURLs are destinations an external process of the op reached;
@@ -214,38 +213,25 @@ func (r *programRun) beginOpTracker() *opProvenanceTracker {
 
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
 	inPipe := pipeIdentityOf(streams.Input)
-	inStream := streams.Input
 	outPipe := pipeIdentityOf(locatedRoot(streams.Output))
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output)
 	streams.Error, errCounter = countProducerStream(streams.Error)
 	return streams, func() {
-		var stageKind pipeStageKind
-		if tracker != nil {
-			stageKind = tracker.stageKind
-		}
-		r.recordPipeStage(inPipe, outPipe, stageKind, pipeBytesReadOf(inStream), outClass, outCounter)
+		r.recordPipeStage(inPipe, outPipe, outClass, outCounter)
 		r.finishOpTracker(ctx, tracker, outClass, outCounter.bytes.Load() > 0, errClass, errCounter.bytes.Load() > 0)
 	}
 }
 
-func (r *programRun) recordPipeStage(inPipe, outPipe any, stageKind pipeStageKind, inBytesRead int64, outClass outputStreamClass, outCounter *countingStreamWriter) {
+func (r *programRun) recordPipeStage(inPipe, outPipe any, outClass outputStreamClass, outCounter *countingStreamWriter) {
 	if r == nil || inPipe == nil || outCounter == nil {
 		return
 	}
-	projected := outCounter.snapshotRecordMappings()
-	outBytes := outCounter.bytes.Load()
-	mappedBytes := outCounter.mappedBytes.Load()
 	edge := pipeStageDisposition{
-		stageKind:       stageKind,
-		nextPipe:        outPipe,
-		projected:       projected,
-		projectedAny:    len(projected) > 0,
-		allOutputMapped: outBytes > 0 && mappedBytes >= outBytes,
-		inBytesRead:     inBytesRead,
-		outWrote:        outBytes > 0,
-		redirected:      outClass.redirectPath != "",
-		topLevel:        outClass.topLevel,
+		nextPipe:   outPipe,
+		projected:  outCounter.snapshotRecordMappings(),
+		redirected: outClass.redirectPath != "",
+		topLevel:   outClass.topLevel,
 	}
 	r.provenance.mu.Lock()
 	if r.provenance.pipeEdges == nil {

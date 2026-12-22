@@ -408,17 +408,18 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 		wantFileBytes      int64
 		wantUncredited     string
 		wantUncreditedPins []string
+		wantOmittedPins    []string
 		wantCommandAmbig   bool
 	}{
-		{"head -n 10 preserves all rows", ` | head -n 10`, []string{"record:messages/m1", "record:messages/M2"}, int64(len(row1) + len(row2)), "", nil, false},
-		{"cat stdin drops credit in parity with file", ` | cat`, nil, 0, "transformed", []string{"record:messages/m1", "record:messages/M2"}, true},
-		{"head keeps surviving row", ` | head -n 1`, []string{"record:messages/m1"}, int64(len(row1)), "cut", []string{"record:messages/M2"}, false},
-		{"tail keeps surviving row", ` | tail -n 1`, []string{"record:messages/M2"}, int64(len(row2)), "cut", []string{"record:messages/m1"}, false},
-		{"grep keeps matching row", ` | grep second`, []string{"record:messages/M2"}, int64(len(row2)), "cut", []string{"record:messages/m1"}, false},
-		{"sed duplicate credits once per row", ` | sed 'p'`, []string{"record:messages/m1", "record:messages/M2"}, int64(len(row1) + len(row2)), "", nil, false},
-		{"wc -l drops credit", ` | wc -l`, nil, 0, "transformed", []string{"record:messages/m1", "record:messages/M2"}, true},
-		{"sort uniq -c drops credit", ` | sort | uniq -c`, nil, 0, "transformed", []string{"record:messages/m1", "record:messages/M2"}, true},
-		{"redirect drops credit", ` > redirected.txt`, nil, 0, "cut", []string{"record:messages/m1", "record:messages/M2"}, true},
+		{"head -n 10 preserves all rows", ` | head -n 10`, []string{"record:messages/m1", "record:messages/M2"}, int64(len(row1) + len(row2)), "", nil, nil, false},
+		{"cat stdin drops credit in parity with file", ` | cat`, nil, 0, "", nil, []string{"record:messages/m1", "record:messages/M2"}, false},
+		{"head keeps surviving row", ` | head -n 1`, []string{"record:messages/m1"}, int64(len(row1)), "", nil, []string{"record:messages/M2"}, false},
+		{"tail keeps surviving row", ` | tail -n 1`, []string{"record:messages/M2"}, int64(len(row2)), "", nil, []string{"record:messages/m1"}, false},
+		{"grep keeps matching row", ` | grep second`, []string{"record:messages/M2"}, int64(len(row2)), "", nil, []string{"record:messages/m1"}, false},
+		{"sed duplicate credits once per row", ` | sed 'p'`, []string{"record:messages/m1", "record:messages/M2"}, int64(len(row1) + len(row2)), "", nil, nil, false},
+		{"wc -l drops credit", ` | wc -l`, nil, 0, "", nil, []string{"record:messages/m1", "record:messages/M2"}, false},
+		{"sort uniq -c drops credit", ` | sort | uniq -c`, nil, 0, "", nil, []string{"record:messages/m1", "record:messages/M2"}, false},
+		{"redirect drops credit", ` > redirected.txt`, nil, 0, "cut", []string{"record:messages/m1", "record:messages/M2"}, nil, true},
 	} {
 		t.Run(stage.name, func(t *testing.T) {
 			evidence.ClearUncreditedRecords(f.Session)
@@ -448,6 +449,11 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 			}
 			if stage.wantFileBytes > 0 && (fileBytes == 0 || recBytes != stage.wantFileBytes) {
 				t.Fatalf("span parity mismatch: recordBytes=%d fileBytes=%d want=%d", recBytes, fileBytes, stage.wantFileBytes)
+			}
+			for _, pin := range stage.wantOmittedPins {
+				if res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{pin}, func(string, string) bool { return true }); ok {
+					t.Fatalf("unproven piped pin %s unexpectedly attributed %+v", pin, res)
+				}
 			}
 			if stage.wantUncredited != "" {
 				// Kind-only recall#99 and unrelated command#999999 must never match.
@@ -650,7 +656,7 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 	}
 	f := wireRecordsSQLiteFixture(t, readers)
 
-	t.Run("redirected pipeline stays cut when sibling pipeline produces stdout", func(t *testing.T) {
+	t.Run("redirected pipeline stays cut while sibling non-projecting pipe omits unproven reason", func(t *testing.T) {
 		evidence.ClearUncreditedRecords(f.Session)
 		script := `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages WHERE message_id = 'm1'" > saved.txt; ` +
 			`sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages WHERE message_id = 'M2'" | wc -l`
@@ -664,13 +670,21 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		if !ok || m1.Reason != "cut" {
 			t.Fatalf("redirected m1 = %+v ok=%v, want cut", m1, ok)
 		}
-		m2, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/M2"}, func(string, string) bool { return true })
-		if !ok || m2.Reason != "transformed" {
-			t.Fatalf("reshaped M2 = %+v ok=%v, want transformed", m2, ok)
+		if m2, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/M2"}, func(string, string) bool { return true }); ok {
+			t.Fatalf("unproven piped M2 must omit reason, got %+v", m2)
 		}
-		// Mixed outcomes on command#1 must omit attribution as ambiguous.
-		if ambig, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true }); ok {
-			t.Fatalf("command#1 with mixed outcomes should omit attribution, got %+v", ambig)
+	})
+
+	t.Run("projected multi-stage redirected pipe records cut", func(t *testing.T) {
+		evidence.ClearUncreditedRecords(f.Session)
+		script := `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages WHERE message_id = 'm1'" | head -n 10 > piped.txt`
+		_, del := runRecordsCommand(t, f, script)
+		if len(del) != 0 {
+			t.Fatalf("redirected pipe unexpectedly delivered %+v", del)
+		}
+		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true })
+		if !ok || m1.Reason != "cut" {
+			t.Fatalf("projected redirected m1 = %+v ok=%v, want cut", m1, ok)
 		}
 	})
 
@@ -687,16 +701,15 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 		}
 	})
 
-	t.Run("non-matching grep filter is cut not transformed", func(t *testing.T) {
+	t.Run("non-matching grep filter omits unproven reason", func(t *testing.T) {
 		evidence.ClearUncreditedRecords(f.Session)
 		script := `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages WHERE message_id = 'm1'" | grep no_such_token || true`
 		_, del := runRecordsCommand(t, f, script)
 		if len(del) != 0 {
 			t.Fatalf("filtered-empty command unexpectedly delivered %+v", del)
 		}
-		m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true })
-		if !ok || m1.Reason != "cut" {
-			t.Fatalf("non-matching grep m1 = %+v ok=%v, want cut", m1, ok)
+		if m1, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true }); ok {
+			t.Fatalf("non-projecting grep m1 must omit unproven reason, got %+v", m1)
 		}
 	})
 

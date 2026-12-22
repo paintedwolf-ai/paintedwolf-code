@@ -210,34 +210,45 @@ func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
 		t.Fatalf("stdout pin = %q want cut", got)
 	}
 	pipeA := new(byte)
+	pipeB := new(byte)
 	pinPiped := pin
 	pinPiped.Sink = tools.RecordSinkPiped
 	pinPiped.Pipe = pipeA
+	// Direct redirection on the pipe stage proves the record was cut.
 	edges := map[any]pipeStageDisposition{
-		pipeA: {stageKind: pipeStageTransform, inBytesRead: 24, outWrote: true, topLevel: true},
+		pipeA: {redirected: true},
 	}
-	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "transformed" {
-		t.Fatalf("piped deterministic transform pin = %q want transformed", got)
-	}
-	// Arbitrary scriptable stage consuming input and emitting an unrelated constant omits unproven reason.
-	edges[pipeA] = pipeStageDisposition{stageKind: pipeStageUnknown, inBytesRead: 24, outWrote: true, topLevel: true}
-	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "" {
-		t.Fatalf("arbitrary stage consuming input and writing constant = %q want empty", got)
-	}
-	// Constant-emitting consumer (wrote stdout without reading stdin) omits unproven reason.
-	edges[pipeA] = pipeStageDisposition{stageKind: pipeStageTransform, inBytesRead: 0, outWrote: true, topLevel: true}
-	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "" {
-		t.Fatalf("constant-emitting consumer = %q want empty", got)
-	}
-	// Pure line-selection stage (head/tail/grep, all emitted bytes mapped) classifies dropped row as cut.
-	edges[pipeA] = pipeStageDisposition{stageKind: pipeStageSelect, projected: map[string]bool{"record:messages/m0": true}, projectedAny: true, allOutputMapped: true, inBytesRead: 24, outWrote: true, topLevel: true}
 	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "cut" {
-		t.Fatalf("pure selection dropped pin = %q want cut", got)
+		t.Fatalf("piped redirected pin = %q want cut", got)
 	}
-	// Mixed pass-through + unmapped output stage omits unproven reason for unprojected row.
-	edges[pipeA] = pipeStageDisposition{stageKind: pipeStageUnknown, projected: map[string]bool{"record:messages/m0": true}, projectedAny: true, allOutputMapped: false, inBytesRead: 24, outWrote: true, topLevel: true}
+	// Multi-stage projection ending in redirection proves the record was cut.
+	edges = map[any]pipeStageDisposition{
+		pipeA: {nextPipe: pipeB, projected: map[string]bool{pin.SourceID: true}},
+		pipeB: {projected: map[string]bool{pin.SourceID: true}, redirected: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "cut" {
+		t.Fatalf("multi-stage projected redirected pin = %q want cut", got)
+	}
+	// Multi-stage projection reaching top-level stdout without surviving delivery proves cut.
+	edges = map[any]pipeStageDisposition{
+		pipeA: {projected: map[string]bool{pin.SourceID: true}, topLevel: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "cut" {
+		t.Fatalf("projected top-level pin = %q want cut", got)
+	}
+	// Stage that did not project this specific sourceID and did not redirect omits unproven reason,
+	// even if another record was projected on the same stage.
+	edges = map[any]pipeStageDisposition{
+		pipeA: {projected: map[string]bool{"record:messages/m0": true}, topLevel: true},
+	}
 	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "" {
-		t.Fatalf("mixed pass-through/transform stage = %q want empty", got)
+		t.Fatalf("unprojected piped pin with sibling projection = %q want empty", got)
+	}
+	edges = map[any]pipeStageDisposition{
+		pipeA: {topLevel: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "" {
+		t.Fatalf("unprojected piped pin without redirection = %q want empty", got)
 	}
 	// When cause cannot be established (unknown sink or piped with no settled stage), omit reason.
 	if got := reasonForEmittedRecordPin(pin, nil, nil); got != "" {

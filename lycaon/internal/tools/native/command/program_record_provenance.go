@@ -3,58 +3,20 @@ package command
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// pipeStageKind classifies a closed-catalog pipeline consumer's known input-to-
-// output provenance relationship on piped stdin. Arbitrary scriptable stages
-// (such as awk, jq, sed with unmapped output, or constant emitters) remain
-// pipeStageUnknown so unproven causes are omitted.
-type pipeStageKind uint8
-
-const (
-	pipeStageUnknown pipeStageKind = iota
-	// pipeStageSelect is a pure selection stage (head, tail, grep) that never
-	// rewrites input bytes; every unprojected row from a consumed pipe was cut.
-	pipeStageSelect
-	// pipeStageTransform is a deterministic input-transforming stage whose
-	// output is strictly derived from every consumed stdin row (wc, sort, uniq,
-	// cat, tr, cut, nl, base64, sha256sum, md5sum, rev, fold, expand, unexpand).
-	pipeStageTransform
-)
-
+// pipeStageDisposition records per-source projection and sink facts observed on
+// a single pipe edge. Unproven causes are omitted rather than inferred from
+// command names or stage-wide byte counters.
 type pipeStageDisposition struct {
-	stageKind       pipeStageKind
-	nextPipe        any
-	projected       map[string]bool
-	projectedAny    bool
-	allOutputMapped bool
-	inBytesRead     int64
-	outWrote        bool
-	redirected      bool
-	topLevel        bool
-}
-
-func stageOperationName(request commandprogram.OperationRequest) string {
-	if vals := request.Argv.Values(); len(vals) > 0 && strings.TrimSpace(vals[0]) != "" {
-		return strings.TrimSpace(vals[0])
-	}
-	return strings.TrimSpace(request.OperationID)
-}
-
-func classifyPipeStageOperation(opName string) pipeStageKind {
-	switch strings.ToLower(strings.TrimSpace(opName)) {
-	case "head", "tail", "grep":
-		return pipeStageSelect
-	case "wc", "sort", "uniq", "cat", "tr", "cut", "nl", "base64", "sha256sum", "md5sum", "rev", "fold", "expand", "unexpand":
-		return pipeStageTransform
-	default:
-		return pipeStageUnknown
-	}
+	nextPipe   any
+	projected  map[string]bool
+	redirected bool
+	topLevel   bool
 }
 
 func recordSinkForClass(cls outputStreamClass) tools.RecordSink {
@@ -104,18 +66,10 @@ func reasonForPipedRecordPin(sourceID string, startPipe any, edges map[any]pipeS
 			pipe = edge.nextPipe
 		case edge.redirected:
 			return "cut"
-		case edge.stageKind == pipeStageSelect && edge.inBytesRead > 0 && (!edge.outWrote || edge.allOutputMapped):
-			// Pure line-selection stage consumed from this pipe and emitted only
-			// exact mapped slices (or zero bytes); sourceID was positively cut.
-			return "cut"
-		case edge.stageKind == pipeStageTransform && edge.inBytesRead > 0 && edge.outWrote:
-			// Deterministic input-transforming stage consumed from this pipe and
-			// emitted transformed output derived from its input.
-			return "transformed"
 		default:
-			// Arbitrary scriptable stages (e.g. awk discarding stdin to print a
-			// constant, sed mixing pass-through and rewrite) or stages that did
-			// not consume this pipe lack positive per-source proof, so omit.
+			// Without per-source projection or redirection facts from the
+			// consumer, the cause cannot be proven for this specific record,
+			// so omit it.
 			return ""
 		}
 	}
