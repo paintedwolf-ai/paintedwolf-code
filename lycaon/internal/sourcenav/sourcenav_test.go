@@ -76,6 +76,7 @@ func functionalService(captures *navcapture.CaptureIndex, manifests sourcenav.Ma
 
 func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.Note, bool) {
 	t.Helper()
+	svc.BeginTurn(in.SessionID, in.TurnID)
 	p, ok := svc.Prepare(t.Context(), in)
 	if !ok {
 		return sourcenav.Note{}, false
@@ -216,6 +217,7 @@ func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) 
 			}},
 		},
 	}
+	svc.BeginTurn(in.SessionID, in.TurnID)
 	p1, ok1 := svc.Prepare(t.Context(), in)
 	if !ok1 || !p1.HasNote() {
 		t.Fatal("expected first candidate")
@@ -536,6 +538,7 @@ func checkForegroundExpiry(t *testing.T) {
 	pub := &stubPublisher{pointer: "@output/reach/slow.txt", ok: true}
 	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
 	svc := sourcenav.NewService(captures, slowManifests, pub)
+	svc.BeginTurn("s-cap", "t1")
 
 	pWrite, okWrite := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 		SessionID:        "s-cap",
@@ -592,6 +595,7 @@ func checkForegroundExpiry(t *testing.T) {
 
 	// Verify expired area left no stale claim by issuing a fast area call for the same dir.
 	fastSvc := sourcenav.NewService(nil, nil, nil)
+	fastSvc.BeginTurn(areaIn.SessionID, areaIn.TurnID)
 	if pFast, okFast := fastSvc.Prepare(t.Context(), areaIn); !okFast || !pFast.HasNote() {
 		t.Fatalf("expected fast area note, got ok=%v note=%+v", okFast, pFast.Note)
 	}
@@ -669,6 +673,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 		},
 	}
 
+	svc.BeginTurn(in.SessionID, in.TurnID)
 	var wg sync.WaitGroup
 	var winners atomic.Int32
 	wg.Add(2)
@@ -719,6 +724,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 			}},
 		},
 	}
+	svc.BeginTurn("s-late", "turn-A")
 	pendA, okA := svc.Prepare(t.Context(), readA)
 	if !okA || !pendA.HasNote() {
 		t.Fatalf("expected pending note for turn A, got ok=%v note=%+v", okA, pendA.Note)
@@ -745,6 +751,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	readB := readA
 	readB.TurnID = "turn-B"
 	readB.Observation.InvocationID = "inv-B1"
+	svc.BeginTurn("s-late", "turn-B")
 	pendB, okB := svc.Prepare(t.Context(), readB)
 	if !okB || !pendB.HasNote() {
 		t.Fatalf("expected pending note for turn B, got ok=%v", okB)
@@ -774,6 +781,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	readC := readB
 	readC.TurnID = "turn-C"
 	readC.Observation.InvocationID = "inv-C"
+	svc.BeginTurn("s-late", "turn-C")
 	pendC, okC := svc.Prepare(t.Context(), readC)
 	if !okC || !pendC.HasNote() {
 		t.Fatalf("expected pending note for turn C, got ok=%v", okC)
@@ -793,12 +801,14 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	// new reservation settles. Stale settlement MUST NOT clear the live reservation!
 	areaReopen := areaA
 	areaReopen.SessionID = "s-reopen"
+	svc.BeginTurn("s-reopen", areaReopen.TurnID)
 	oldPend, okOld := svc.Prepare(t.Context(), areaReopen)
 	if !okOld || !oldPend.HasNote() {
 		t.Fatal("expected initial area reservation before ClearSession")
 	}
 	svc.ClearSession("s-reopen")
 
+	svc.BeginTurn("s-reopen", areaReopen.TurnID)
 	newPend, okNew := svc.Prepare(t.Context(), areaReopen)
 	if !okNew || !newPend.HasNote() {
 		t.Fatal("expected fresh area reservation after ClearSession reopen")
@@ -841,6 +851,7 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	}}
 
 	// Case 1: Output was replaced (linesDelivered=false, noteDelivered=false).
+	svc.BeginTurn(firstHalf.SessionID, firstHalf.TurnID)
 	p1, ok1 := svc.Prepare(t.Context(), firstHalf)
 	if !ok1 || !p1.HasNote() {
 		t.Fatal("expected firstHalf candidate")
@@ -926,6 +937,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 		},
 	}
 
+	svc.BeginTurn("s-bg", writeIn.TurnID)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -945,6 +957,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	// Clear the session while the first lookup is in flight, AND recreate the same
 	// session ID with a read observation so a newer sessionGen is active.
 	svc.ClearSession("s-bg")
+	svc.BeginTurn("s-bg", "t-reopen")
 	reopenIn := sourcenav.EvaluateInput{
 		SessionID: "s-bg",
 		TurnID:    "t-reopen",
@@ -977,6 +990,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	// and verify background preparation is admitted and completes.
 	captures.InvalidateScope("scope-bg")
 	writeIn.TurnID = "t-active"
+	svc.BeginTurn("s-bg", "t-active")
 	if ap, aok := svc.Prepare(t.Context(), writeIn); !aok || !ap.HasNote() {
 		t.Fatalf("positive control write failed on active session: ok=%v note=%+v", aok, ap.Note)
 	} else {
@@ -995,6 +1009,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 
 func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(t *testing.T) {
 	svc := functionalService(nil, nil, nil)
+	svc.BeginTurn("s-agg", "t1")
 
 	// pkgA has two overlapping reads (1..20 and 10..25 => 25 distinct lines, NOT 36).
 	// pkgB has one read (1..30 => 30 distinct lines) with CountsTruncated=true.
@@ -1136,6 +1151,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					}
 				}}
 				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
+				svc.BeginTurn("s-late", "t1")
 				start := time.Now()
 				p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 					SessionID: "s-late", ProjectID: "proj-exp", SessionOutputDir: "/out",
@@ -1167,6 +1183,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					}
 				}}
 				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
+				svc.BeginTurn("s-ok", "t1")
 				p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 					SessionID: "s-ok", ProjectID: "proj-exp", SessionOutputDir: "/out",
 					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
@@ -1198,6 +1215,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					return sourcenav.PublishedReach{}
 				}}
 				svcDecline := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, declinePub)
+				svcDecline.BeginTurn("s2", "t1")
 				pDec, okDec := svcDecline.Prepare(t.Context(), sourcenav.EvaluateInput{
 					SessionID: "s2", ProjectID: "proj-exp", SessionOutputDir: "/out",
 					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
@@ -1230,6 +1248,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					return sourcenav.PublishedReach{Path: "@output/reach/should-not-publish.txt"}
 				}}
 				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), stubManifests{manifest: slowManifest, ok: true}, pub)
+				svc.BeginTurn("s-preexp", "t1")
 				defer func() {
 					svc.ClearSession("s-preexp")
 					synctest.Wait()
@@ -1259,6 +1278,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					}
 				}}
 				svcCanceled := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, cancelParentPub)
+				svcCanceled.BeginTurn("s3", "t1")
 				pCan, okCan := svcCanceled.Prepare(parentCtx, sourcenav.EvaluateInput{
 					SessionID: "s3", ProjectID: "proj-exp", SessionOutputDir: "/out",
 					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
@@ -1285,6 +1305,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					}
 				}}
 				svcInv := sourcenav.NewService(captures, manifests, invPub)
+				svcInv.BeginTurn("s4", "t1")
 				pInv, okInv := svcInv.Prepare(t.Context(), sourcenav.EvaluateInput{
 					SessionID: "s4", ProjectID: "proj-exp", SessionOutputDir: "/out",
 					TurnID: "t1", CallerID: "c1", Observation: pol.obs,

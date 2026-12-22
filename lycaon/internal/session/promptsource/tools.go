@@ -80,6 +80,16 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		BeforeToolRun:    m.Guards.BeforeTool,
 		AfterToolRun:     m.Results.AfterTool,
 		EnrichToolOutput: m.Results.EnrichTool,
+		BeginTurn: func(sessionID, turnID string) {
+			if m.Results != nil && m.Results.Policy != nil {
+				m.Results.Policy.BeginSourceNavTurn(sessionID, turnID)
+			}
+		},
+		EndTurn: func(sessionID, turnID string) {
+			if m.Results != nil && m.Results.Policy != nil {
+				m.Results.Policy.EndSourceNavTurn(sessionID, turnID)
+			}
+		},
 	}
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation

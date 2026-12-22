@@ -32,6 +32,7 @@ func TestPrepareReusesAuthorizedParseAcrossInterveningSettlementDelay(t *testing
 	// tool/settlement time elapsed past CaptureDeadline. Because CaptureWorkElapsed
 	// is still under the 25ms foreground budget and the authorized parse succeeded,
 	// Prepare must reuse ParsedUnits and still deliver SOURCE_READ_CONTEXT.
+	svc.BeginTurn("s-reuse", "t1")
 	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 		SessionID: "s-reuse",
 		TurnID:    "t1",
@@ -104,6 +105,7 @@ func TestPrepareExhaustedBudgetAndExpiredDeadlineDoNotRetryAndPreserveSettlement
 			t.Parallel()
 
 			svc := functionalService(nil, nil, nil)
+			svc.BeginTurn("s-exp", "t1")
 			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 				SessionID:   "s-exp",
 				TurnID:      "t1",
@@ -174,6 +176,7 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 			t.Parallel()
 
 			svc := functionalService(nil, nil, nil)
+			svc.BeginTurn("s-mismatch", "t1")
 			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 				SessionID: "s-mismatch",
 				TurnID:    "t1",
@@ -203,6 +206,7 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	t.Parallel()
 
 	svc := functionalService(nil, nil, nil)
+	svc.BeginTurn("s-empty-units", "t1")
 	// SourceBytes contains a function that would emit a note if reparsed, but
 	// matching ParsedUnits explicitly records a completed parse with zero units.
 	src := []byte("package sample\n\nfunc WouldEmitIfReparsed() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
@@ -244,6 +248,7 @@ func TestPrepareRejectsPostDeadlineEvaluationEvenWithParsedUnits(t *testing.T) {
 	t.Parallel()
 
 	svc := functionalService(nil, nil, nil)
+	svc.BeginTurn("s-no-post-deadline", "t1")
 	src := []byte("package sample\n\nfunc Target() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
 	parsed := &guidance.SourceNavParsedUnits{
 		RootID:   "r1",
@@ -325,6 +330,7 @@ func checkSettlementLifetime(t *testing.T, mode string) {
 		}}}
 	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
 	svc := sourcenav.NewService(captures, provider, publisher)
+	svc.BeginTurn("session", "turn")
 	defer svc.ClearSession("session")
 	input := sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", ForegroundBudget: time.Second, Observation: guidance.SourceNavObservation{
 		AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
