@@ -138,7 +138,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	return r.wireWorkerContext(deps)
 }
 
-func (r *Runtime) wireWorkerBriefs(deps Deps) {
+func (r *Runtime) wireWorkerBriefs(deps Dependencies) {
 	if deps.Sessions == nil || deps.Sessions.Manager == nil || deps.Sessions.Manager.Coordinator.Loading == nil {
 		return
 	}
