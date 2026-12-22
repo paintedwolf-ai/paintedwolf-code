@@ -30,6 +30,7 @@ import { ensureContributionFrame, invalidateContributionFrame } from "../../cont
 import { reconcileActiveScope } from "../../chat/session/session-reconcile.ts";
 import { getBackendConnection } from "./backend.ts";
 import { watchDocumentVisibilityResume } from "../visibility-resume.ts";
+import { isSidecarDisconnected } from "./sidecar-status.ts";
 import type { ConnectionHost } from "./connection-host.ts";
 import type { ConnectionInvalidation } from "./connection-invalidation.ts";
 import type { createConnectionReconcile } from "./connection-reconcile.ts";
@@ -295,9 +296,7 @@ export function createConnectionEvents(ports: EventPorts) {
     });
     stopVisibilityResume = watchDocumentVisibilityResume({
       // Visibility retries disconnected streams immediately.
-      isReconnecting: () =>
-        appStore.state.sidecarStatus === "reconnecting" ||
-        appStore.state.sidecarStatus === "disconnected",
+      isReconnecting: () => isSidecarDisconnected(appStore.state.sidecarStatus),
       wakeReconnect: () => eventSubscription?.wakeReconnect(),
       onVisible: () => {
         const sessionId = appStore.state.currentSession?.id;

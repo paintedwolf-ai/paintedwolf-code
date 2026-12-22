@@ -1,4 +1,4 @@
-import { assertFilesChat01 } from "./files-workspace-invariant.tsx";
+import { assertFilesChat01 } from "../test/files-workspace-invariant.tsx";
 import * as ts from "typescript";
 import { readSourceText } from "../../test/stylesheet-source.ts";
 import { join } from "node:path";
