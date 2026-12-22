@@ -55,7 +55,7 @@ func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 				}
 			}
 			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
-			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1)), reflect.Zero(field.Type().Out(2))}
 		}))
 	}
 	return readers
@@ -276,15 +276,15 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	ctx := t.Context()
 	var seen []recordrelations.Request
 	readers := &recordrelations.Readers{
-		GitCommits: func(_ context.Context, req recordrelations.Request) ([]recordrelations.GitCommitsRow, error) {
+		GitCommits: func(_ context.Context, req recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
 			seen = append(seen, req)
 			if req.Equal["sha"] == "a" && req.Equal["subject"] == "b" {
-				return []recordrelations.GitCommitsRow{{Sha: "a", Subject: "b", ParentCount: 1}}, nil
+				return []recordrelations.GitCommitsRow{{Sha: "a", Subject: "b", ParentCount: 1}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "pair", Count: 1}}, nil
 			}
 			if pc, ok := req.Equal["parent_count"].(int64); ok && pc == 1 {
-				return []recordrelations.GitCommitsRow{{Sha: "int-row", Subject: "typed", ParentCount: 1}}, nil
+				return []recordrelations.GitCommitsRow{{Sha: "int-row", Subject: "typed", ParentCount: 1}}, nil, nil
 			}
-			return nil, nil
+			return nil, nil, nil
 		},
 	}
 

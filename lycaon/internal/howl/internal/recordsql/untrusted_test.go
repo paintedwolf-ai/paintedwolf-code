@@ -50,7 +50,7 @@ func fakeUntrustedReaders(t *testing.T, untrusted bool) *recordrelations.Readers
 				}
 			}
 			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
-			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1)), reflect.Zero(field.Type().Out(2))}
 		}))
 	}
 	return readers
@@ -180,13 +180,13 @@ func TestUntrustedMarkingRequiresUntrustedRowAndReadColumn(t *testing.T) {
 	snipWeb := "untrusted web snippet"
 	snipLocal := "trusted local snippet"
 	readers := &recordrelations.Readers{
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &snipLocal, CreatedAt: "2026-01-01T00:00:00Z"},
 				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &snipWeb, CreatedAt: "2026-01-01T00:00:01Z"},
 			}, nil
 		},
-		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
 			if req.Equal["handle_id"] == "web#1" {
 				return []recordrelations.ObservationLinesRow{
 					{HandleId: "web#1", SessionId: "s1", LineNo: 1, Text: "<html>untrusted</html>", RowUntrusted: true},

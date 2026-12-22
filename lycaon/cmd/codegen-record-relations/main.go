@@ -229,15 +229,15 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 			fmt.Fprintf(&b, "func (r %sRow) isUntrusted() bool { return false }\n", id)
 		}
 	}
-	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see.\ntype Readers struct {\n")
+	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see alongside any typed\n// incompleteness gaps.\ntype Readers struct {\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
-		fmt.Fprintf(&b, "\t%s func(context.Context, Request) ([]%sRow, error)\n", id, id)
+		fmt.Fprintf(&b, "\t%s func(context.Context, Request) ([]%sRow, []Incomplete, error)\n", id, id)
 	}
 	b.WriteString("}\n\nfunc (r *Readers) reader(name Name) reader {\n\tswitch name {\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
-		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn adapt(r.%s)\n", id, id)
+		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn adapt(%s, r.%s)\n", id, id, id)
 	}
 	b.WriteString("\t}\n\treturn nil\n}\n")
 	return format.Source(b.Bytes())

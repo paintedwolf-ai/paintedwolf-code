@@ -10,10 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-const commitLogFormat = "%H%x00%aI%x00%cI%x00%P%x00%s%x1e"
+// NUL-delimited 5-field commit format used with `git log -z`.
+// Git commit headers and subjects cannot contain NUL bytes, so every commit
+// produces exactly 5 NUL-terminated tokens even when subject holds 0x1e,
+// newlines, or arbitrary UTF-8.
+const commitLogFormat = "%H%x00%aI%x00%cI%x00%P%x00%s"
 
-// Commits reads git_commits for the root's current HEAD view.
-func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitCommitsRow, []Gap, error) {
+// Commits reads git_commits for the actor's branch view.
+func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}
@@ -21,79 +25,144 @@ func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]re
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps := r.shallowGaps(ctx, state, repo)
+	gaps, err := r.shallowGaps(ctx, state, repo)
+	if err != nil {
+		return nil, nil, err
+	}
 	if state == gitstate.RepoUnreadable {
+		return nil, gaps, nil
+	}
+
+	view, err := r.resolveView(ctx, state, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	if view.unreadable {
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
+		return nil, gaps, nil
+	}
+	if view.unborn || view.tipSHA == "" {
 		return nil, gaps, nil
 	}
 
 	if shaVal, hasSHA := req.Equal["sha"]; hasSHA {
 		sha, ok := shaVal.(string)
-		if !ok || !isSafeObjectID(sha) {
+		if !ok || len(sha) != len(view.tipSHA) || !isCanonicalHex(sha) {
 			return nil, gaps, nil
 		}
-		out, code, err := r.cfg.RunGit(ctx, repo.Root, []string{
-			"log", "-n", "1", "--no-walk=unsorted", "--format=" + commitLogFormat, sha, "--",
+		reachable, unreadable, err := r.isReachableFrom(ctx, repo.Root, sha, view.tipSHA)
+		if err != nil {
+			return nil, nil, err
+		}
+		if unreadable {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
+			return nil, gaps, nil
+		}
+		if !reachable {
+			return nil, gaps, nil
+		}
+		out, code, err := r.runBounded(ctx, repo.Root, []string{
+			"log", "-z", "-n", "1", "--no-walk=unsorted", "--format=" + commitLogFormat, sha, "--",
 		})
 		if err != nil {
-			if isContextError(err) {
-				return nil, gaps, err
+			if isFatalError(ctx, err) {
+				return nil, nil, err
 			}
-			gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: sha, Count: 1})
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
 			return nil, gaps, nil
 		}
 		if code != 0 {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
 			return nil, gaps, nil
 		}
-		rows := parseCommitLog(r.cfg.RootID, out)
+		rows, malformed := parseCommitLogZ(r.cfg.RootID, out)
+		if malformed {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
+		}
 		return rows, gaps, nil
 	}
 
-	head := r.observeState(ctx, state, repo)
-	if head.HeadCommit == "" {
-		return nil, gaps, nil
-	}
 	limitArg := fmt.Sprintf("%d", r.cfg.MaxCommits+1)
-	out, code, err := r.cfg.RunGit(ctx, repo.Root, []string{
-		"log", "-n", limitArg, "--format=" + commitLogFormat, head.HeadCommit, "--",
+	out, code, err := r.runBounded(ctx, repo.Root, []string{
+		"log", "-z", "-n", limitArg, "--format=" + commitLogFormat, view.tipSHA, "--",
 	})
 	if err != nil {
-		if isContextError(err) {
-			return nil, gaps, err
+		if isFatalError(ctx, err) {
+			return nil, nil, err
 		}
-		gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: 1})
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
 		return nil, gaps, nil
 	}
 	if code != 0 {
-		gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: 1})
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
 		return nil, gaps, nil
 	}
-	rows := parseCommitLog(r.cfg.RootID, out)
+	rows, malformed := parseCommitLogZ(r.cfg.RootID, out)
 	if len(rows) > r.cfg.MaxCommits {
-		return nil, gaps, ErrWorkBudget
+		return nil, nil, ErrWorkBudget
+	}
+	if malformed {
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
 	}
 	return rows, gaps, nil
 }
 
-func parseCommitLog(rootID string, raw []byte) []recordrelations.GitCommitsRow {
+// parseCommitLogZ parses `git log -z --format=%H%x00%aI%x00%cI%x00%P%x00%s`.
+// With -z, Git terminates every commit record with NUL, so N commits produce a
+// trailing NUL and 5*N NUL-separated tokens before it.
+func parseCommitLogZ(rootID string, raw []byte) ([]recordrelations.GitCommitsRow, bool) {
 	if len(raw) == 0 {
-		return nil
+		return nil, false
 	}
-	records := bytes.Split(raw, []byte{0x1e})
-	rows := make([]recordrelations.GitCommitsRow, 0, len(records))
-	for _, rec := range records {
-		rec = bytes.TrimLeft(rec, "\r\n")
-		if len(rec) == 0 {
-			continue
+	if raw[len(raw)-1] != 0 {
+		return nil, true
+	}
+	tokens := bytes.Split(raw[:len(raw)-1], []byte{0})
+	if len(tokens)%5 != 0 {
+		return nil, true
+	}
+	rows := make([]recordrelations.GitCommitsRow, 0, len(tokens)/5)
+	for i := 0; i < len(tokens); i += 5 {
+		sha := string(tokens[i])
+		if !isCanonicalHex(sha) {
+			return rows, true
 		}
-		fields := bytes.SplitN(rec, []byte{0}, 5)
-		if len(fields) < 5 {
-			continue
-		}
-		sha := string(fields[0])
-		authorTime := string(fields[1])
-		commitTime := string(fields[2])
-		parents := strings.Fields(string(fields[3]))
-		subject := string(fields[4])
+		authorTime := string(tokens[i+1])
+		commitTime := string(tokens[i+2])
+		parents := strings.Fields(string(tokens[i+3]))
+		subject := string(tokens[i+4])
 		var firstParent *string
 		if len(parents) > 0 {
 			p := parents[0]
@@ -110,5 +179,5 @@ func parseCommitLog(rootID string, raw []byte) []recordrelations.GitCommitsRow {
 			RowUntrusted: true,
 		})
 	}
-	return rows
+	return rows, false
 }

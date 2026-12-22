@@ -11,7 +11,7 @@ import (
 
 // Status reads git_status for the root's working tree, combining Git index and
 // worktree status with unsaved editor drafts for visible root paths.
-func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitStatusRow, []Gap, error) {
+func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitStatusRow, []recordrelations.Incomplete, error) {
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}
@@ -19,23 +19,54 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps := r.shallowGaps(ctx, state, repo)
+	gaps, err := r.shallowGaps(ctx, state, repo)
+	if err != nil {
+		return nil, nil, err
+	}
 	if state == gitstate.RepoUnreadable {
 		return nil, gaps, nil
 	}
 
-	out, code, err := r.cfg.RunGit(ctx, repo.Root, []string{
-		"status", "--porcelain=v1", "-z", "--untracked-files=all",
-	})
-	if err != nil {
-		if isContextError(err) {
-			return nil, gaps, err
+	var pathFilter, repoPathFilter string
+	hasPathFilter := false
+	if pv, ok := req.Equal["path"]; ok {
+		s, isStr := pv.(string)
+		if !isStr {
+			return nil, gaps, nil
 		}
-		gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: 1})
+		mapped, ok := r.toRepoPath(s, subPrefix)
+		if !ok {
+			return nil, gaps, nil
+		}
+		pathFilter = s
+		repoPathFilter = mapped
+		hasPathFilter = true
+	}
+
+	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
+	if hasPathFilter {
+		args = append(args, "--", repoPathFilter)
+	} else if subPrefix != "" {
+		args = append(args, "--", subPrefix)
+	}
+	out, code, err := r.runBounded(ctx, repo.Root, args)
+	if err != nil {
+		if isFatalError(ctx, err) {
+			return nil, nil, err
+		}
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
 		return nil, gaps, nil
 	}
 	if code != 0 {
-		gaps = append(gaps, Gap{Reason: ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: 1})
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
 		return nil, gaps, nil
 	}
 
@@ -43,16 +74,31 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	if r.cfg.DraftPaths != nil {
 		d, err := r.cfg.DraftPaths(ctx)
 		if err != nil {
-			return nil, gaps, err
+			return nil, nil, err
 		}
 		drafts = d
 	}
 
+	entries, malformed := parsePorcelainStatusZ(out)
+	if malformed {
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
+	}
+
 	byPath := make(map[string]recordrelations.GitStatusRow)
-	for _, entry := range parsePorcelainStatusZ(out) {
+	for _, entry := range entries {
 		mapped, ok := r.mapRepoPath(entry.path, subPrefix)
 		if !ok {
 			continue
+		}
+		if hasPathFilter && mapped != pathFilter {
+			continue
+		}
+		if _, exists := byPath[mapped]; !exists && len(byPath) >= r.cfg.MaxStatusEntries {
+			return nil, nil, ErrWorkBudget
 		}
 		var hasDraft int64
 		if drafts[mapped] {
@@ -68,6 +114,9 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	}
 
 	for draftPath := range drafts {
+		if hasPathFilter && draftPath != pathFilter {
+			continue
+		}
 		if r.cfg.PathVisible != nil && !r.cfg.PathVisible(draftPath) {
 			continue
 		}
@@ -75,6 +124,9 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 			existing.HasEditorDraft = 1
 			byPath[draftPath] = existing
 			continue
+		}
+		if len(byPath) >= r.cfg.MaxStatusEntries {
+			return nil, nil, ErrWorkBudget
 		}
 		byPath[draftPath] = recordrelations.GitStatusRow{
 			RootId:         r.cfg.RootID,
@@ -103,16 +155,19 @@ type porcelainStatusEntry struct {
 	path           string
 }
 
-func parsePorcelainStatusZ(raw []byte) []porcelainStatusEntry {
+func parsePorcelainStatusZ(raw []byte) ([]porcelainStatusEntry, bool) {
 	if len(raw) == 0 {
-		return nil
+		return nil, false
 	}
-	tokens := bytes.Split(raw, []byte{0})
+	if raw[len(raw)-1] != 0 {
+		return nil, true
+	}
+	tokens := bytes.Split(raw[:len(raw)-1], []byte{0})
 	var out []porcelainStatusEntry
 	for i := 0; i < len(tokens); i++ {
 		tok := tokens[i]
 		if len(tok) < 4 || tok[2] != ' ' {
-			continue
+			return out, true
 		}
 		x, y := tok[0], tok[1]
 		path := string(tok[3:])
@@ -121,12 +176,14 @@ func parsePorcelainStatusZ(raw []byte) []porcelainStatusEntry {
 			worktreeStatus: statusChar(y),
 			path:           path,
 		})
-		// Porcelain v1 -z appends the original path as the next NUL token for R/C.
 		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+			if i+1 >= len(tokens) {
+				return out, true
+			}
 			i++
 		}
 	}
-	return out
+	return out, false
 }
 
 func statusChar(b byte) string {

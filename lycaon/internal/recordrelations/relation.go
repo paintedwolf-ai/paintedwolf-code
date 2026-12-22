@@ -137,33 +137,34 @@ type ReadRow struct {
 }
 
 // read dispatches one statement read to a bound reader.
-type reader func(context.Context, Request) ([]ReadRow, error)
+type reader func(context.Context, Request) ([]ReadRow, []CoverageEntry, error)
 
 // ReadRows calls the reader bound for a relation once and returns its rows
-// with per-row untrusted flags in visible column order.
-func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadRow, error) {
+// with per-row untrusted flags in visible column order alongside any typed
+// coverage gaps.
+func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadRow, []CoverageEntry, error) {
 	if r == nil {
-		return nil, ErrNoReader
+		return nil, nil, ErrNoReader
 	}
 	read := r.reader(name)
 	if read == nil {
-		return nil, ErrNoReader
+		return nil, nil, ErrNoReader
 	}
 	return read(ctx, req)
 }
 
 // Read calls the reader bound for a relation once and returns its rows as
-// SQLite values in visible column order.
-func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, error) {
-	rows, err := r.ReadRows(ctx, name, req)
+// SQLite values in visible column order alongside any typed coverage gaps.
+func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, []CoverageEntry, error) {
+	rows, cov, err := r.ReadRows(ctx, name, req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make([][]any, len(rows))
 	for i, row := range rows {
 		out[i] = row.Values
 	}
-	return out, nil
+	return out, cov, nil
 }
 
 func text(v *string) any {
@@ -188,14 +189,22 @@ type untrustedRow interface {
 	isUntrusted() bool
 }
 
-func adapt[T row](read func(context.Context, Request) ([]T, error)) reader {
+func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incomplete, error)) reader {
 	if read == nil {
 		return nil
 	}
-	return func(ctx context.Context, req Request) ([]ReadRow, error) {
-		rows, err := read(ctx, req)
+	return func(ctx context.Context, req Request) ([]ReadRow, []CoverageEntry, error) {
+		rel, ok := Lookup(string(name))
+		if !ok {
+			return nil, nil, fmt.Errorf("unknown record relation %s", name)
+		}
+		rows, incomplete, err := read(ctx, req)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		coverage, err := validateIncomplete(rel, incomplete)
+		if err != nil {
+			return nil, nil, err
 		}
 		out := make([]ReadRow, len(rows))
 		for i, r := range rows {
@@ -205,6 +214,6 @@ func adapt[T row](read func(context.Context, Request) ([]T, error)) reader {
 			}
 			out[i] = ReadRow{Values: r.values(), Untrusted: untrusted}
 		}
-		return out, nil
+		return out, coverage, nil
 	}
 }

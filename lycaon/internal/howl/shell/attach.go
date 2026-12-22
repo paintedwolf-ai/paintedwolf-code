@@ -161,5 +161,6 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	if err := s.store.identity(ctx, alias); err != nil {
 		return err
 	}
+	s.records.SetOrigin(alias, l.RootID, "")
 	return s.store.validateSchema(ctx, alias)
 }

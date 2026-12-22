@@ -1,41 +1,33 @@
-package graph_test
+package graph
 
 import (
 	"context"
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
-	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type gitCapTestView struct {
-	id      graph.Identity
+	id      Identity
 	hasRepo bool
 	calls   atomic.Int32
 }
 
-func (v *gitCapTestView) Identity() graph.Identity                          { return v.id }
-func (v *gitCapTestView) Validate(context.Context) error                    { return nil }
-func (v *gitCapTestView) Files(context.Context) ([]graph.File, error)       { return nil, nil }
-func (v *gitCapTestView) ValidateCapture(context.Context, graph.File) error { return nil }
-func (v *gitCapTestView) Read(context.Context, graph.File) ([]byte, error)  { return nil, nil }
+func (v *gitCapTestView) Identity() Identity                   { return v.id }
+func (v *gitCapTestView) Validate(context.Context) error       { return nil }
+func (v *gitCapTestView) Files(context.Context) ([]File, error) { return nil, nil }
+func (v *gitCapTestView) ValidateCapture(context.Context, File) error {
+	return nil
+}
+func (v *gitCapTestView) Read(context.Context, File) ([]byte, error) { return nil, nil }
 func (v *gitCapTestView) HasGitRepository(context.Context) bool {
 	v.calls.Add(1)
 	return v.hasRepo
 }
 
-type noopBudget struct{}
-
-func (noopBudget) Reserve(context.Context, string, int64) (func(), error) {
-	return func() {}, nil
-}
-
 func TestCapabilitiesRecordsGitInapplicableForNonRepoRoot(t *testing.T) {
-	parser := sourceparse.NewParser()
-	cache := graph.NewCache(noopBudget{}, 1<<20)
-	defer func() { _ = cache.Close() }()
+	c, p := NewCacheWithBudget(nil), &countedParser{}
 
 	for _, tc := range []struct {
 		name       string
@@ -47,10 +39,10 @@ func TestCapabilitiesRecordsGitInapplicableForNonRepoRoot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			view := &gitCapTestView{
-				id:      graph.Identity{RootID: "r-" + tc.name, Label: tc.name, SnapshotID: "s1", Visibility: "v1"},
+				id:      Identity{RootID: "r-" + tc.name, Label: tc.name, SnapshotID: "s1", Visibility: "v1"},
 				hasRepo: tc.hasRepo,
 			}
-			src := graph.NewSourceWithBudget(cache, view, parser, noopBudget{})
+			src := NewSourceWithBudget(c, view, p, c.memory.external)
 			defer func() { _ = src.Close() }()
 
 			// Querying snapshot without capabilities does zero Git repository checks.
@@ -63,7 +55,7 @@ func TestCapabilitiesRecordsGitInapplicableForNonRepoRoot(t *testing.T) {
 			snap, err := src.Load(t.Context(), []string{"capabilities"})
 			testutil.FailErr(t, "load capabilities", err)
 			seen := map[string]string{}
-			for _, row := range snap.Rows["capabilities"] {
+			for _, row := range snap.Tables["capabilities"] {
 				if len(row) >= 4 && row[0] == "git" {
 					rel, _ := row[1].(string)
 					status, _ := row[3].(string)
