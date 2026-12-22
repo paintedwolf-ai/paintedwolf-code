@@ -46,11 +46,32 @@ type CaptureFile struct {
 type Walk func(context.Context, func(CaptureFile) error) error
 
 // Capture seals a manifest before its reference may be attached to a worker.
+// When a database and worker job are present, it captures one consistent
+// indexed trunk snapshot before walking the branch and propagates any
+// unexpected job or ledger lookup errors.
 func (s *Store) Capture(ctx context.Context, jobID string, walk Walk) (path string, err error) {
-	var projectID string
+	var snap *SourceSnapshot
 	if s.db != nil && strings.TrimSpace(jobID) != "" {
-		_ = s.db.QueryRowContext(ctx, `SELECT project_id FROM worker_jobs WHERE id = ?`, jobID).Scan(&projectID)
+		var projectID string
+		err := s.db.QueryRowContext(ctx, `SELECT project_id FROM worker_jobs WHERE id = ?`, jobID).Scan(&projectID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("lookup worker job %s project: %w", jobID, err)
+		}
+		if err == nil && projectID != "" {
+			snap, err = s.CaptureTrunkSnapshot(ctx, projectID)
+			if err != nil {
+				return "", err
+			}
+		}
 	}
+	return s.CaptureWithSnapshot(ctx, jobID, walk, snap)
+}
+
+// CaptureWithSnapshot seals a manifest binding file anchors strictly from the
+// provided indexed SourceSnapshot (captured at branch creation or authorized
+// refresh). A nil snapshot seals no trunk version anchors so unverifiable
+// shared history remains withheld.
+func (s *Store) CaptureWithSnapshot(ctx context.Context, jobID string, walk Walk, snap *SourceSnapshot) (path string, err error) {
 	return s.seal(ctx, jobID, func(ctx context.Context, w *manifestWriter) error {
 		return walk(ctx, func(file CaptureFile) error {
 			rootID, scopeRel, display, err := captureIdentity(file)
@@ -64,12 +85,8 @@ func (s *Store) Capture(ctx context.Context, jobID string, walk Walk) (path stri
 			if err := w.insert(ctx, rootID, scopeRel, display, f); err != nil {
 				return err
 			}
-			if s.db != nil && projectID != "" && !f.Deleted && !f.Opaque && f.SHA256 != "" {
-				anchor, ok, anchorErr := s.lookupTrunkVersionAnchor(ctx, projectID, rootID, scopeRel, f.SHA256)
-				if anchorErr != nil {
-					return anchorErr
-				}
-				if ok {
+			if snap != nil && !f.Deleted && !f.Opaque && f.SHA256 != "" {
+				if anchor, ok := snap.Lookup(rootID, scopeRel); ok && strings.EqualFold(anchor.SHA256, f.SHA256) {
 					if err := w.insertSourceVersion(ctx, rootID, scopeRel, anchor); err != nil {
 						return err
 					}
@@ -78,35 +95,6 @@ func (s *Store) Capture(ctx context.Context, jobID string, walk Walk) (path stri
 			return nil
 		})
 	})
-}
-
-// lookupTrunkVersionAnchor validates and returns the exact current trunk
-// ledger identity for (projectID, rootID, scopeRel) matching wantSHA at
-// baseline capture time.
-func (s *Store) lookupTrunkVersionAnchor(ctx context.Context, projectID, rootID, scopeRel, wantSHA string) (SourceVersionAnchor, bool, error) {
-	var anchor SourceVersionAnchor
-	var state string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT h.file_id, h.version_id, v.state, v.content_sha256
-		FROM source_head_entries h
-		JOIN source_versions v ON v.id = h.version_id
-		WHERE h.project_id = ?
-		  AND h.branch_id = ''
-		  AND h.root_id = ?
-		  AND v.path = ?
-		  AND h.state = 'content'
-		LIMIT 1
-	`, projectID, rootID, scopeRel).Scan(&anchor.FileID, &anchor.VersionID, &state, &anchor.SHA256)
-	if errors.Is(err, sql.ErrNoRows) {
-		return SourceVersionAnchor{}, false, nil
-	}
-	if err != nil {
-		return SourceVersionAnchor{}, false, err
-	}
-	if state != "content" || anchor.FileID == "" || anchor.VersionID == "" || !strings.EqualFold(anchor.SHA256, wantSHA) {
-		return SourceVersionAnchor{}, false, nil
-	}
-	return anchor, true, nil
 }
 
 // DefaultMaxOverlayFiles caps the number of changed files in an overlay.
