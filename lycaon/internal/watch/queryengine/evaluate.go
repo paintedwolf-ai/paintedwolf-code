@@ -22,7 +22,7 @@ func (e *Engine) watchKeyFor(watchID string) ([]byte, error) {
 	return DeriveWatchHMACKey(rootKey, watchID)
 }
 
-func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*DeliveryEnvelope, *sqlshape.Refusal, error) {
+func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*DeliveryEnvelope, *RetrievalEntry, *sqlshape.Refusal, error) {
 	// Every candidate snapshot MUST validate before publication (never accept an unvalidated retry).
 	const maxRegValidationAttempts = 2
 	var snap EvalSnapshot
@@ -33,9 +33,9 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		if err != nil {
 			var ee *EvalError
 			if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-				return nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalBudget}, nil
+				return nil, nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalBudget}, nil
 			}
-			return nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalInvalidSQL}, nil
+			return nil, nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalInvalidSQL}, nil
 		}
 		e.mu.Lock()
 		sub.EvaluationCount++
@@ -43,7 +43,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 
 		valid, vErr := e.evaluator.ValidateBasis(ctx, sub.Route, snap)
 		if vErr != nil {
-			return nil, nil, vErr
+			return nil, nil, nil, vErr
 		}
 		if valid {
 			validated = true
@@ -51,13 +51,12 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		}
 	}
 	if !validated {
-		// Neither candidate validated: keep StateReconciling and schedule contention retry; publish nothing.
 		e.mu.Lock()
 		sub.State = StateReconciling
 		sub.Contended = true
 		sub.PendingEval = true
 		e.mu.Unlock()
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	e.mu.Lock()
@@ -66,7 +65,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		sub.State = StateWaitingForCompleteness
 		sub.Position = snap.Position.Clone()
 		sub.Complete = false
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	sub.Position = snap.Position.Clone()
@@ -79,28 +78,29 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 	switch sub.Analysis.Mode {
 	case sqlshape.ModeChange:
 		if err := e.commitChangeBaseline(sub, snap); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		return nil, nil, nil
+		return nil, nil, nil, nil
 
 	case sqlshape.ModeSatisfied:
 		rows, holds := satisfiedRows(snap)
 		if !holds {
 			sub.Armed = true
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
 		sub.Armed = false
-		env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, nil)
+		env, retEntry := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, nil)
 		if !sub.Repeat {
 			sub.State = StateTerminal
 			sub.Terminal = TerminalCompleted
 		}
-		return &env, nil, nil
+		return &env, retEntry, nil, nil
 
 	case sqlshape.ModeOccurrence:
-		return e.applyOccurrenceEval(sub, snap, true), nil, nil
+		env, retEntry := e.applyOccurrenceEval(sub, snap, true)
+		return env, retEntry, nil, nil
 	}
-	return nil, nil, nil
+	return nil, nil, nil, nil
 }
 
 func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64) {
@@ -135,8 +135,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		e.terminateLocked(sub, TerminalFeedsOwnDelivery)
 		env := e.buildTerminalEnvelopeLocked(sub, TerminalFeedsOwnDelivery)
 		e.mu.Unlock()
+		if e.store != nil {
+			_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalFeedsOwnDelivery)
+		}
 		if e.onDelivery != nil {
-			e.onDelivery(env)
+			_ = e.onDelivery(env)
 		}
 		return
 	}
@@ -157,7 +160,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		readmitReq.ReAdmission = true
 		auth, err := e.evaluator.Authorize(ctx, sub.Route, readmitReq)
 		if err != nil {
-			e.handleSQLError(sub, curStep)
+			e.handleSQLError(ctx, sub, curStep)
 			return
 		}
 		analysis, refusal := sqlshape.Analyze(readmitReq, e.catalog, auth)
@@ -170,8 +173,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 			e.terminateLocked(sub, term)
 			env := e.buildTerminalEnvelopeLocked(sub, term)
 			e.mu.Unlock()
+			if e.store != nil {
+				_ = e.store.CancelAtomic(ctx, sub.WatchID, term)
+			}
 			if e.onDelivery != nil {
-				e.onDelivery(env)
+				_ = e.onDelivery(env)
 			}
 			return
 		}
@@ -192,12 +198,15 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 			e.terminateLocked(sub, TerminalBudget)
 			env := e.buildTerminalEnvelopeLocked(sub, TerminalBudget)
 			e.mu.Unlock()
+			if e.store != nil {
+				_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalBudget)
+			}
 			if e.onDelivery != nil {
-				e.onDelivery(env)
+				_ = e.onDelivery(env)
 			}
 			return
 		}
-		e.handleSQLError(sub, curStep)
+		e.handleSQLError(ctx, sub, curStep)
 		return
 	}
 
@@ -207,8 +216,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		e.terminateLocked(sub, TerminalBudget)
 		env := e.buildTerminalEnvelopeLocked(sub, TerminalBudget)
 		e.mu.Unlock()
+		if e.store != nil {
+			_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalBudget)
+		}
 		if e.onDelivery != nil {
-			e.onDelivery(env)
+			_ = e.onDelivery(env)
 		}
 		return
 	}
@@ -216,7 +228,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	// Validate basis before committing (SD21 §8).
 	valid, vErr := e.evaluator.ValidateBasis(ctx, sub.Route, snap)
 	if vErr != nil || !valid {
-		e.handleContention(sub, curStep)
+		e.handleContention(ctx, sub, curStep)
 		return
 	}
 
@@ -274,25 +286,34 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		if sub.Analysis.Mode == sqlshape.ModeSatisfied && sub.Armed {
 			if rows, holds := satisfiedRows(snap); holds {
 				sub.Armed = false
-				env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+				env, retEntry := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
 				if !sub.Repeat {
 					e.terminateLocked(sub, TerminalCompleted)
 				}
 				e.mu.Unlock()
 				if e.store != nil {
-					_ = e.store.SaveSubscription(ctx, sub)
+					if err := e.store.CommitEvaluationAtomic(ctx, sub, retEntry); err != nil {
+						return
+					}
 				}
-				e.emitOrPark(ctx, sub, env)
+				if retEntry != nil {
+					e.mu.Lock()
+					e.retrievals[retEntry.Handle] = retEntry
+					e.mu.Unlock()
+				}
+				_ = e.emitOrPark(ctx, sub, env)
 				return
 			}
 		}
-		env := e.buildEnvelope(sub, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
+		env, retEntry := e.buildEnvelope(sub, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
 		env.VisibilityReason = visReason
 		e.mu.Unlock()
 		if e.store != nil {
-			_ = e.store.SaveSubscription(ctx, sub)
+			if err := e.store.CommitEvaluationAtomic(ctx, sub, retEntry); err != nil {
+				return
+			}
 		}
-		e.emitOrPark(ctx, sub, env)
+		_ = e.emitOrPark(ctx, sub, env)
 		return
 	}
 
@@ -302,7 +323,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		sub.Complete = false
 		e.mu.Unlock()
 		if e.store != nil {
-			_ = e.store.SaveSubscription(ctx, sub)
+			_ = e.store.CommitEvaluationAtomic(ctx, sub, nil)
 		}
 		return
 	}
@@ -314,7 +335,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 			_ = e.commitChangeBaseline(sub, snap)
 			e.mu.Unlock()
 			if e.store != nil {
-				_ = e.store.SaveSubscription(ctx, sub)
+				_ = e.store.CommitEvaluationAtomic(ctx, sub, nil)
 			}
 			return
 		}
@@ -322,38 +343,46 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 
 	// Mode-specific evaluation & commit.
 	var envelopes []DeliveryEnvelope
+	var retEntries []*RetrievalEntry
 	switch sub.Analysis.Mode {
 	case sqlshape.ModeSatisfied:
 		rows, holds := satisfiedRows(snap)
 		if holds && sub.Armed {
 			sub.Armed = false
-			env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+			env, retEntry := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
 			envelopes = append(envelopes, env)
+			if retEntry != nil {
+				retEntries = append(retEntries, retEntry)
+			}
 			if !sub.Repeat {
 				e.terminateLocked(sub, TerminalCompleted)
 			} else if sub.Analysis.HasClockInput {
-				// SD21 §8: elapsed fire resets anchor and schedules immediate re-arm eval.
 				sub.AnchorTime = snap.WallClock
 				sub.PendingEval = true
 			}
 		} else if !holds && !sub.Armed && sub.Repeat {
-			// Re-arm on empty committed result (SD21 §5).
 			sub.Armed = true
 		}
 
 	case sqlshape.ModeChange:
-		env, err := e.evalChangeCommitLocked(sub, snap, causalSet)
+		env, retEntry, err := e.evalChangeCommitLocked(sub, snap, causalSet)
 		if err == nil && env != nil {
 			envelopes = append(envelopes, *env)
+			if retEntry != nil {
+				retEntries = append(retEntries, retEntry)
+			}
 			if !sub.Repeat {
 				e.terminateLocked(sub, TerminalCompleted)
 			}
 		}
 
 	case sqlshape.ModeOccurrence:
-		if env := e.applyOccurrenceEval(sub, snap, false); env != nil {
+		if env, retEntry := e.applyOccurrenceEval(sub, snap, false); env != nil {
 			env.CausalWatchIDs = appendSelfCausal(causalSet, sub.WatchID)
 			envelopes = append(envelopes, *env)
+			if retEntry != nil {
+				retEntries = append(retEntries, retEntry)
+			}
 		}
 		if snap.HasMorePages && sub.State != StateTerminal {
 			sub.PendingEval = true
@@ -361,11 +390,25 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	}
 	e.mu.Unlock()
 
+	var firstRet *RetrievalEntry
+	if len(retEntries) > 0 {
+		firstRet = retEntries[0]
+	}
 	if e.store != nil {
-		_ = e.store.SaveSubscription(ctx, sub)
+		if err := e.store.CommitEvaluationAtomic(ctx, sub, firstRet); err != nil {
+			// Persistence failed: never emit delivery ahead of durable commit!
+			return
+		}
+	}
+	if len(retEntries) > 0 {
+		e.mu.Lock()
+		for _, r := range retEntries {
+			e.retrievals[r.Handle] = r
+		}
+		e.mu.Unlock()
 	}
 	for _, env := range envelopes {
-		e.emitOrPark(ctx, sub, env)
+		_ = e.emitOrPark(ctx, sub, env)
 	}
 }
 
@@ -386,10 +429,10 @@ func (e *Engine) commitChangeBaseline(sub *Subscription, snap EvalSnapshot) erro
 	return nil
 }
 
-func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, causalSet []string) (*DeliveryEnvelope, error) {
+func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, causalSet []string) (*DeliveryEnvelope, *RetrievalEntry, error) {
 	key, err := e.watchKeyFor(sub.WatchID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	want := map[sqlshape.Transition]bool{}
 	for _, t := range sub.Analysis.Transitions {
@@ -403,12 +446,10 @@ func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, ca
 		indices := resolveKeyIndices(snap.Columns, sub.Analysis.KeyColumns)
 		curr, currRows := BuildKeyedMap(key, snap.Rows, indices, sub.Analysis.KeyDisclosure)
 		desc, deliveredRows = DiffKeyed(sub.Keyed, curr, currRows, sub.Analysis.KeyDisclosure, sub.Analysis.KeyStability, sub.Analysis.Transitions)
-		// SD21 §5: Every complete committed evaluation becomes the new baseline, whether or not it fired.
 		sub.Keyed = curr
 	} else {
 		curr := BuildRowMultiset(key, snap.Rows)
 		desc = DiffMultiset(sub.Multiset, curr)
-		// Always advance baseline on complete evaluation.
 		sub.Multiset = curr
 		sub.ResultDigest = ResultDigest(snap.Columns, curr)
 		deliveredRows = snap.Rows
@@ -421,26 +462,24 @@ func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, ca
 		(want[sqlshape.TransitionBecameNonEmpty] && desc.BecameNonEmpty)
 
 	if !fired {
-		return nil, nil
+		return nil, nil, nil
 	}
-	env := e.buildEnvelope(sub, snap, DeliveryChanged, deliveredRows, &desc, nil, causalSet)
-	return &env, nil
+	env, retEntry := e.buildEnvelope(sub, snap, DeliveryChanged, deliveredRows, &desc, nil, causalSet)
+	return &env, retEntry, nil
 }
 
-func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isRegistration bool) *DeliveryEnvelope {
-	// Epoch reset detection by equality, NEVER by ordering (SD21 §3).
+func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isRegistration bool) (*DeliveryEnvelope, *RetrievalEntry) {
 	if snap.OccurrenceEpoch != "" && sub.OccurrenceEpoch != "" && snap.OccurrenceEpoch != sub.OccurrenceEpoch {
 		sub.OccurrenceEpoch = snap.OccurrenceEpoch
 		sub.ExaminedThrough = 0
 		sub.DeliveredThrough = 0
-		env := e.buildEnvelope(sub, snap, DeliveryEpochReset, nil, nil, nil, nil)
-		return &env
+		env, retEntry := e.buildEnvelope(sub, snap, DeliveryEpochReset, nil, nil, nil, nil)
+		return &env, retEntry
 	}
 	if sub.OccurrenceEpoch == "" && snap.OccurrenceEpoch != "" {
 		sub.OccurrenceEpoch = snap.OccurrenceEpoch
 	}
 
-	// Overflow detection: unexamined rows evicted before examination (SD21 §13).
 	if snap.OldestRetainedSeq > 0 && snap.OldestRetainedSeq > sub.ExaminedThrough+1 {
 		gapFirst := sub.ExaminedThrough + 1
 		gapLast := snap.OldestRetainedSeq - 1
@@ -452,11 +491,10 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 			GapLastSeq:   gapLast,
 			EligibleLost: "unknown",
 		}
-		env := e.buildEnvelope(sub, snap, DeliveryOverflow, nil, nil, overflow, nil)
-		return &env
+		env, retEntry := e.buildEnvelope(sub, snap, DeliveryOverflow, nil, nil, overflow, nil)
+		return &env, retEntry
 	}
 
-	// Collect eligible rows above ExaminedThrough (up to OccurrencePageSize).
 	var newRows []Row
 	maxExamined := sub.ExaminedThrough
 	for _, r := range snap.Rows {
@@ -468,7 +506,6 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 		}
 	}
 	if snap.LatestOccurrenceSeq > maxExamined && !snap.HasMorePages {
-		// Advance examined_through even when selective predicate matched 0 rows (A21).
 		maxExamined = snap.LatestOccurrenceSeq
 	}
 	sub.ExaminedThrough = maxExamined
@@ -479,16 +516,15 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 
 	if len(sub.PendingOccRows) == 0 {
 		if snap.EndOfOutput {
-			env := e.buildEnvelope(sub, snap, DeliveryEndOfOutput, nil, nil, nil, nil)
+			env, retEntry := e.buildEnvelope(sub, snap, DeliveryEndOfOutput, nil, nil, nil, nil)
 			if !sub.Repeat {
 				e.terminateLocked(sub, TerminalCompleted)
 			}
-			return &env
+			return &env, retEntry
 		}
-		return nil
+		return nil, nil
 	}
 
-	// Coalesce newest for clock occurrence relations like calendar (SD21 §8).
 	var missed *MissedInstants
 	toDeliver := sub.PendingOccRows
 	if e.isCoalesceNewest(sub) && len(toDeliver) > 1 {
@@ -527,7 +563,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 		sub.DeliveredThrough = last.OccurrenceSeq
 	}
 
-	env := e.buildEnvelope(sub, snap, DeliveryOccurrences, toDeliver, nil, nil, nil)
+	env, retEntry := e.buildEnvelope(sub, snap, DeliveryOccurrences, toDeliver, nil, nil, nil)
 	env.Missed = missed
 	if !sub.Repeat && !snap.HasMorePages && !isRegistration {
 		e.terminateLocked(sub, TerminalCompleted)
@@ -535,7 +571,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 	if !sub.Repeat && !snap.HasMorePages && isRegistration {
 		e.terminateLocked(sub, TerminalCompleted)
 	}
-	return &env
+	return &env, retEntry
 }
 
 func (e *Engine) isCoalesceNewest(sub *Subscription) bool {
@@ -550,15 +586,18 @@ func (e *Engine) isCoalesceNewest(sub *Subscription) bool {
 	return false
 }
 
-func (e *Engine) handleContention(sub *Subscription, curStep int64) {
+func (e *Engine) handleContention(ctx context.Context, sub *Subscription, curStep int64) {
 	e.mu.Lock()
 	sub.Contended = true
 	if sub.ContentionRetryIdx >= len(RetryScheduleSteps) {
 		e.terminateLocked(sub, TerminalUnsettledInputs)
 		env := e.buildTerminalEnvelopeLocked(sub, TerminalUnsettledInputs)
 		e.mu.Unlock()
+		if e.store != nil {
+			_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalUnsettledInputs)
+		}
 		if e.onDelivery != nil {
-			e.onDelivery(env)
+			_ = e.onDelivery(env)
 		}
 		return
 	}
@@ -569,15 +608,18 @@ func (e *Engine) handleContention(sub *Subscription, curStep int64) {
 	e.mu.Unlock()
 }
 
-func (e *Engine) handleSQLError(sub *Subscription, curStep int64) {
+func (e *Engine) handleSQLError(ctx context.Context, sub *Subscription, curStep int64) {
 	e.mu.Lock()
 	sub.ConsecutiveSQLFailures++
 	if sub.ConsecutiveSQLFailures >= MaxConsecutiveSQLFail {
 		e.terminateLocked(sub, TerminalSQLError)
 		env := e.buildTerminalEnvelopeLocked(sub, TerminalSQLError)
 		e.mu.Unlock()
+		if e.store != nil {
+			_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalSQLError)
+		}
 		if e.onDelivery != nil {
-			e.onDelivery(env)
+			_ = e.onDelivery(env)
 		}
 		return
 	}

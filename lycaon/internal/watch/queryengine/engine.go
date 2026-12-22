@@ -3,6 +3,7 @@ package queryengine
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -160,7 +161,7 @@ type Engine struct {
 	evaluator    SourceEvaluator
 	keyProvider  HostKeyProvider
 	store        DurableStore
-	onDelivery   func(DeliveryEnvelope)
+	onDelivery   func(DeliveryEnvelope) error
 
 	subsByID     map[string]*Subscription
 	subsByHandle map[string]*Subscription
@@ -189,7 +190,7 @@ type Config struct {
 	Evaluator   SourceEvaluator
 	KeyProvider HostKeyProvider
 	Store       DurableStore
-	OnDelivery  func(DeliveryEnvelope)
+	OnDelivery  func(DeliveryEnvelope) error
 	PinQuota    int // defaults to PerProjectPinQuota (50,000)
 }
 
@@ -409,20 +410,6 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		}
 	}
 
-	// Read watermark atomically with pin reservation.
-	wmPos, occWM, err := e.evaluator.ReadWatermark(ctx, in.Route, analysis)
-	if err != nil {
-		if analysis.HasObservedInput {
-			_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
-		}
-		return RegisterResult{}, nil, err
-	}
-	for k, rev := range observedWM {
-		if rev > wmPos.Entries[k] {
-			wmPos.Entries[k] = rev
-		}
-	}
-
 	now := e.clock.Now()
 	sub := &Subscription{
 		WatchID:        in.WatchID,
@@ -437,7 +424,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		ExpiresAt:      in.ExpiresAt,
 		Standing:       in.Standing,
 		State:          StateReconciling,
-		Position:       wmPos,
+		Position:       NewPositionVector(),
 		CatalogVersion: in.Route.CatalogVersion,
 		LastBootID:     e.bootID,
 		AnchorTime:     now,
@@ -446,40 +433,61 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		Keyed:          KeyedMap{},
 	}
 
-	// Initialize occurrence cursor from --since (SD21 §5).
-	if analysis.Mode == sqlshape.ModeOccurrence {
-		sub.OccurrenceEpoch = occWM.Epoch
-		switch req.Since {
-		case sqlshape.SinceRetained:
-			if occWM.OldestRetainedSeq > 0 {
-				sub.ExaminedThrough = occWM.OldestRetainedSeq - 1
-				sub.DeliveredThrough = occWM.OldestRetainedSeq - 1
-			}
-		case sqlshape.SinceOpen:
-			sub.ExaminedThrough = occWM.LatestSeq
-			sub.DeliveredThrough = occWM.LatestSeq
-			for _, seq := range occWM.OpenKeys {
-				sub.PendingOccRows = append(sub.PendingOccRows, Row{
-					OccurrenceEpoch: occWM.Epoch,
-					OccurrenceSeq:   seq,
-				})
-			}
-		default: // SinceStart
-			sub.ExaminedThrough = occWM.LatestSeq
-			sub.DeliveredThrough = occWM.LatestSeq
+	applyWatermark := func(_ *sql.Tx) error {
+		wmPos, occWM, wErr := e.evaluator.ReadWatermark(ctx, in.Route, analysis)
+		if wErr != nil {
+			return wErr
 		}
+		for k, rev := range observedWM {
+			if rev > wmPos.Entries[k] {
+				wmPos.Entries[k] = rev
+			}
+		}
+		sub.Position = wmPos
+		if analysis.Mode == sqlshape.ModeOccurrence {
+			sub.OccurrenceEpoch = occWM.Epoch
+			switch req.Since {
+			case sqlshape.SinceRetained:
+				if occWM.OldestRetainedSeq > 0 {
+					sub.ExaminedThrough = occWM.OldestRetainedSeq - 1
+					sub.DeliveredThrough = occWM.OldestRetainedSeq - 1
+				}
+			case sqlshape.SinceOpen:
+				sub.ExaminedThrough = occWM.LatestSeq
+				sub.DeliveredThrough = occWM.LatestSeq
+				for _, seq := range occWM.OpenKeys {
+					sub.PendingOccRows = append(sub.PendingOccRows, Row{
+						OccurrenceEpoch: occWM.Epoch,
+						OccurrenceSeq:   seq,
+					})
+				}
+			default: // SinceStart
+				sub.ExaminedThrough = occWM.LatestSeq
+				sub.DeliveredThrough = occWM.LatestSeq
+			}
+		}
+		return nil
 	}
 
-	// Step 1b: Persist registration, watermark, and initial pin BEFORE reconciliation
-	// so any advance arriving during reconciliation is preserved and never lost.
+	// Step 1b: ONE atomic store transaction reads watermark, acquires pin, and
+	// persists registration in StateReconciling BEFORE reconciliation so
+	// retention cannot interleave and advances during reconciliation are preserved.
 	if e.store != nil {
-		if err := e.store.SaveSubscription(ctx, sub); err != nil {
+		if err := e.store.RegisterAtomic(ctx, sub, applyWatermark); err != nil {
+			if analysis.HasObservedInput {
+				_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
+			}
+			return RegisterResult{}, nil, err
+		}
+	} else {
+		if err := applyWatermark(nil); err != nil {
 			if analysis.HasObservedInput {
 				_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
 			}
 			return RegisterResult{}, nil, err
 		}
 	}
+
 	e.mu.Lock()
 	e.subsByID[sub.WatchID] = sub
 	e.subsByHandle[sub.Handle] = sub
@@ -494,7 +502,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	e.mu.Unlock()
 
 	// Step 2: initial reconciling evaluation (every candidate validates before publication).
-	fire, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
+	fire, retEntry, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
 	if evalRefusal != nil || evalErr != nil {
 		// Transactionally remove registration, release pins, and release observed interest.
 		e.mu.Lock()
@@ -514,10 +522,29 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		return RegisterResult{}, evalRefusal, evalErr
 	}
 
+	// Commit evaluation cursor, pins, retrieval, and presentation reservation atomically.
 	if e.store != nil {
-		_ = e.store.SaveSubscription(ctx, sub)
+		if err := e.store.CommitEvaluationAtomic(ctx, sub, retEntry); err != nil {
+			// Do not expose success ahead of durable persistence; roll back registration.
+			e.mu.Lock()
+			delete(e.subsByID, sub.WatchID)
+			delete(e.subsByHandle, sub.Handle)
+			if in.InvocationID != "" {
+				delete(e.byInvocation, invKey)
+			}
+			e.releaseSubscriptionPinsLocked(sub)
+			e.mu.Unlock()
+			_ = e.store.DeleteSubscription(ctx, sub.WatchID)
+			if analysis.HasObservedInput {
+				_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
+			}
+			return RegisterResult{}, nil, err
+		}
 	}
 	e.mu.Lock()
+	if retEntry != nil {
+		e.retrievals[retEntry.Handle] = retEntry
+	}
 	if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
@@ -527,7 +554,9 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	e.mu.Unlock()
 
 	if fire != nil {
-		e.emitOrPark(ctx, sub, *fire)
+		if err := e.emitOrPark(ctx, sub, *fire); err != nil {
+			return RegisterResult{}, nil, err
+		}
 	}
 
 	return RegisterResult{
@@ -540,7 +569,9 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}, nil, nil
 }
 
-// Cancel terminates a subscription and releases all pins and observed interests.
+// Cancel persists terminal state atomically BEFORE mutating in-memory state
+// so a restart can never reactivate a canceled watch, and releases all pins
+// and observed interests.
 func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Lock()
 	sub, ok := e.subsByID[watchID]
@@ -548,21 +579,30 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 		e.mu.Unlock()
 		return nil
 	}
+	hasObs := sub.Analysis != nil && sub.Analysis.HasObservedInput
+	projectID := sub.Route.ProjectID
+	e.mu.Unlock()
+
+	if e.store != nil {
+		if err := e.store.CancelAtomic(ctx, watchID, TerminalCanceled); err != nil {
+			return err
+		}
+	}
+
+	e.mu.Lock()
 	sub.State = StateTerminal
 	sub.Terminal = TerminalCanceled
 	sub.PendingEval = false
 	released := e.releaseSubscriptionPinsLocked(sub)
 	e.deadlines.Remove(watch.KindWatchExpiry, sub.WatchID)
 	e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
-	hasObs := sub.Analysis != nil && sub.Analysis.HasObservedInput
-	projectID := sub.Route.ProjectID
 	e.mu.Unlock()
 
 	if hasObs && e.evaluator != nil {
 		_ = e.evaluator.ReleaseObservedInterest(ctx, watchID)
 	}
 	if released > 0 {
-		e.drainParkedDeliveries(projectID)
+		e.drainParkedDeliveries(ctx, projectID)
 	}
 	return nil
 }
@@ -641,19 +681,26 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			e.mu.Lock()
 			sub, ok := e.subsByID[entry.Key.ID]
 			if ok && sub.State != StateTerminal {
+				projectID := sub.Route.ProjectID
+				hasObs := sub.Analysis != nil && sub.Analysis.HasObservedInput
+				e.mu.Unlock()
+				if e.store != nil {
+					if err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired); err != nil {
+						continue
+					}
+				}
+				e.mu.Lock()
 				sub.State = StateTerminal
 				sub.Terminal = TerminalExpired
 				sub.PendingEval = false
 				released := e.releaseSubscriptionPinsLocked(sub)
 				e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
-				projectID := sub.Route.ProjectID
-				hasObs := sub.Analysis != nil && sub.Analysis.HasObservedInput
 				e.mu.Unlock()
 				if hasObs && e.evaluator != nil {
 					_ = e.evaluator.ReleaseObservedInterest(ctx, sub.WatchID)
 				}
 				if released > 0 {
-					e.drainParkedDeliveries(projectID)
+					e.drainParkedDeliveries(ctx, projectID)
 				}
 				triggered++
 				continue
@@ -747,14 +794,17 @@ func (e *Engine) pickPendingAgentsLocked(curStep int64) []string {
 	return picked
 }
 
-// RestoreFromStore restores all active subscriptions, durable retrievals,
-// pin counts, and uncommitted presentation reservations into a fresh Engine,
-// drains durable watch_wake_work rows (recovering lost wake hints), and
-// schedules every live subscription for boot reconciliation without replaying
-// already-delivered occurrences.
+// RestoreFromStore restores active subscriptions, durable retrievals, pin
+// counts, and uncommitted presentation reservations into a fresh Engine.
+// It FAILS CLOSED when evaluator or catalog bindings are missing, when durable
+// state is malformed, or when re-authorization fails — revoked or invalid
+// subscriptions are terminated in the store and never inserted or presented.
 func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	if e.store == nil {
 		return 0, nil
+	}
+	if e.evaluator == nil || e.catalog == nil {
+		return 0, ErrAuthorityUnavailable
 	}
 	subs, retrievals, err := e.store.LoadActive(ctx)
 	if err != nil {
@@ -765,17 +815,35 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		sub *Subscription
 		env DeliveryEnvelope
 	}
+	authorizedIDs := map[string]bool{}
+	restoredCount := 0
 
-	e.mu.Lock()
 	for _, sub := range subs {
-		if e.evaluator != nil {
-			if auth, aErr := e.evaluator.Authorize(ctx, sub.Route, sub.Request); aErr == nil {
-				if ana, ref := sqlshape.Analyze(sub.Request, e.catalog, auth); ref == nil {
-					sub.Analysis = ana
-					sub.StatementHash = StatementHash(ana.NormalizedSQL, ana.Mode, sub.Request.Params, sub.Request.Attached)
-				}
+		// Fail closed: every restored subscription MUST re-authorize under current bindings.
+		auth, aErr := e.evaluator.Authorize(ctx, sub.Route, sub.Request)
+		if aErr != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+			term := TerminalAuthorityLost
+			if len(auth.Removed) > 0 {
+				term = TerminalRelationRemoved
 			}
+			_ = e.store.CancelAtomic(ctx, sub.WatchID, term)
+			continue
 		}
+		ana, ref := sqlshape.Analyze(sub.Request, e.catalog, auth)
+		if ref != nil {
+			term := TerminalAuthorityLost
+			if ref.Reason == sqlshape.RefusalRelationRemoved {
+				term = TerminalRelationRemoved
+			}
+			_ = e.store.CancelAtomic(ctx, sub.WatchID, term)
+			continue
+		}
+		sub.Analysis = ana
+		sub.StatementHash = StatementHash(ana.NormalizedSQL, ana.Mode, sub.Request.Params, sub.Request.Attached)
+		authorizedIDs[sub.WatchID] = true
+		restoredCount++
+
+		e.mu.Lock()
 		e.subsByID[sub.WatchID] = sub
 		e.subsByHandle[sub.Handle] = sub
 		if sub.InvocationID != "" {
@@ -792,15 +860,10 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
 			e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 		}
-		// Uncommitted presentation reservation: present once on recovery (SD21 §10).
 		if sub.PresentationReservedID != "" && sub.PresentationReservedID != sub.PresentationCommittedID {
 			pres := PresentationReference
 			if sub.Class == ClassHost {
 				pres = PresentationPrimary
-			}
-			mode := sub.Request.Mode
-			if sub.Analysis != nil {
-				mode = sub.Analysis.Mode
 			}
 			uncommitted = append(uncommitted, struct {
 				sub *Subscription
@@ -811,7 +874,7 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 					Handle:            sub.Handle,
 					WatchID:           sub.WatchID,
 					StatementHash:     sub.StatementHash,
-					Mode:              mode,
+					Mode:              ana.Mode,
 					Reason:            DeliverySatisfied,
 					PositionToken:     opaquePositionToken(sub.Position, sub.LastEvalID),
 					Complete:          sub.Complete,
@@ -821,33 +884,40 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 				},
 			})
 		}
-		// New boot identity schedules reconciling evaluation once without replaying occurrences.
 		if sub.State != StateTerminal && sub.State != StatePaused {
 			sub.PendingEval = true
 			sub.HasExternalAdvance = true
 		}
+		e.mu.Unlock()
 	}
+
+	e.mu.Lock()
 	for _, ret := range retrievals {
-		e.retrievals[ret.Handle] = ret
+		// Only attach retrievals whose owning subscription was restored and authorized.
+		if authorizedIDs[ret.WatchID] {
+			e.retrievals[ret.Handle] = ret
+		}
 	}
 	e.mu.Unlock()
 
 	// Drain durable wake work written before crash/restart (lost-hint recovery).
-	if wakeRows, wErr := e.store.DrainWakeWork(ctx, 512); wErr == nil {
-		for _, wr := range wakeRows {
-			e.SignalAdvance(AdvanceEvent{
-				Kind:           AdvanceKind(wr.AdvanceKind),
-				Store:          StoreKey{Store: wr.Store, Table: wr.Table},
-				Revision:       wr.Revision,
-				CausalWatchIDs: wr.CausalWatchIDs,
-			})
-		}
+	wakeRows, wErr := e.store.DrainWakeWork(ctx, 512)
+	if wErr != nil {
+		return restoredCount, wErr
+	}
+	for _, wr := range wakeRows {
+		e.SignalAdvance(AdvanceEvent{
+			Kind:           AdvanceKind(wr.AdvanceKind),
+			Store:          StoreKey{Store: wr.Store, Table: wr.Table},
+			Revision:       wr.Revision,
+			CausalWatchIDs: wr.CausalWatchIDs,
+		})
 	}
 
 	for _, u := range uncommitted {
-		e.emitOrPark(ctx, u.sub, u.env)
+		_ = e.emitOrPark(ctx, u.sub, u.env)
 	}
-	return len(subs), nil
+	return restoredCount, nil
 }
 
 // RecoverOnBoot assigns a new boot identity and schedules every live

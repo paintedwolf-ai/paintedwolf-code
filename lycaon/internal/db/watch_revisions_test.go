@@ -121,7 +121,28 @@ CREATE TABLE unwatched_table (id TEXT PRIMARY KEY);`)
 		t.Fatalf("prepared WITH RETURNING: id=%q hints=%+v", ret2, hints)
 	}
 
-	// 8. Independent recovery without hints: open a fresh connection and drain durable wake work.
+	// 8. Mixed batch starting with PRAGMA + watched write MUST NOT commit unobserved.
+	if _, err := database.ExecContext(ctx, `PRAGMA journal_mode=WAL; INSERT INTO worker_jobs (id, status) VALUES ('j-mixed-bypass', 'done')`); err == nil {
+		t.Fatal("expected mixed PRAGMA + watched write batch to be aborted by CommitHook")
+	}
+	var bypassCount int
+	testutil.FailErr(t, "check no mixed bypass row", database.QueryRowContext(ctx, `SELECT count(*) FROM worker_jobs WHERE id = 'j-mixed-bypass'`).Scan(&bypassCount))
+	if bypassCount != 0 {
+		t.Fatalf("mixed batch committed watched row without revision: count=%d", bypassCount)
+	}
+
+	// 9. Raw Exec("BEGIN ... COMMIT") writing watched table MUST be aborted by CommitHook.
+	if _, err := database.ExecContext(ctx, `BEGIN IMMEDIATE; INSERT INTO worker_jobs (id, status) VALUES ('j-raw-begin', 'done'); COMMIT`); err == nil {
+		t.Fatal("expected raw BEGIN..COMMIT watched write to be aborted by CommitHook")
+	}
+	// Clean up any rolled-back transaction state on connection if needed.
+	_, _ = database.ExecContext(ctx, `ROLLBACK`)
+	testutil.FailErr(t, "check no raw begin row", database.QueryRowContext(ctx, `SELECT count(*) FROM worker_jobs WHERE id = 'j-raw-begin'`).Scan(&bypassCount))
+	if bypassCount != 0 {
+		t.Fatalf("raw BEGIN..COMMIT committed watched row without revision: count=%d", bypassCount)
+	}
+
+	// 10. Independent recovery without hints: open a fresh connection and drain durable wake work.
 	readerDB, err := openCountedWithRevisions("file:"+dbPath, nil, nil)
 	testutil.FailErr(t, "open independent reader", err)
 	defer func() { _ = readerDB.Close() }()

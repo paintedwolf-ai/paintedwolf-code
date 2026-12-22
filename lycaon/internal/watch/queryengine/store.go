@@ -13,14 +13,30 @@ import (
 )
 
 // DurableStore persists query subscription state, persistable retrieval
-// handles, and presentation reservations in SQLite so a fresh Engine recovers
-// across host restarts without relying on live memory or wake hints.
+// handles, and presentation reservations in SQLite using single-transaction
+// owner operations so a fresh Engine recovers cleanly across restarts.
 type DurableStore interface {
-	SaveSubscription(ctx context.Context, sub *Subscription) error
+	// RegisterAtomic reads the watermark (inside tx so retention cannot interleave),
+	// applies it to sub via applyWM, and inserts the subscription + initial pin
+	// in ONE atomic transaction.
+	RegisterAtomic(ctx context.Context, sub *Subscription, applyWM func(tx *sql.Tx) error) error
+	// CommitEvaluationAtomic persists updated cursor, baseline, pin count,
+	// presentation reservation, and optional retrieval handle in ONE transaction.
+	CommitEvaluationAtomic(ctx context.Context, sub *Subscription, retrieval *RetrievalEntry) error
+	// CommitPresentation records that presentationID was acknowledged by delivery.
+	CommitPresentation(ctx context.Context, watchID, presentationID string) error
+	// CancelAtomic marks watchID terminal, zeroes pins, and consumes its retrievals
+	// in ONE transaction so restart cannot reactivate a canceled or revoked watch.
+	CancelAtomic(ctx context.Context, watchID string, reason TerminalReason) error
+	// DeleteSubscription removes a registration on failed registration rollback.
 	DeleteSubscription(ctx context.Context, watchID string) error
-	SaveRetrieval(ctx context.Context, entry *RetrievalEntry) error
-	MarkRetrievalConsumed(ctx context.Context, handle string) error
+	// ConsumeRetrievalAtomic marks handle consumed and updates watchID's pinned_count
+	// in ONE transaction before disclosing retained rows.
+	ConsumeRetrievalAtomic(ctx context.Context, handle, watchID string, newPinnedCount int) error
+	// LoadActive loads all non-terminal subscriptions and unconsumed retrievals,
+	// failing closed on any malformed durable JSON.
 	LoadActive(ctx context.Context) ([]*Subscription, []*RetrievalEntry, error)
+	// DrainWakeWork reads and deletes durable wake-work rows atomically.
 	DrainWakeWork(ctx context.Context, limit int) ([]db.WakeWorkRow, error)
 }
 
@@ -46,10 +62,121 @@ type persistedKeyedEntry struct {
 	KeyValues []sqlshape.ParamValue `json:"key_values,omitempty"`
 }
 
-func (s *SQLStore) SaveSubscription(ctx context.Context, sub *Subscription) error {
+func (s *SQLStore) RegisterAtomic(ctx context.Context, sub *Subscription, applyWM func(tx *sql.Tx) error) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if applyWM != nil {
+		if err := applyWM(tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := upsertSubscriptionTx(ctx, tx, sub); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, retrieval *RetrievalEntry) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := upsertSubscriptionTx(ctx, tx, sub); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if retrieval != nil {
+		if err := upsertRetrievalTx(ctx, tx, retrieval); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *SQLStore) CommitPresentation(ctx context.Context, watchID, presentationID string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := s.db.ExecContext(ctx, `
+UPDATE watch_query_subscriptions
+SET presentation_committed_id = ?1, updated_at = ?2
+WHERE watch_id = ?3`, presentationID, now, watchID)
+	return err
+}
+
+func (s *SQLStore) CancelAtomic(ctx context.Context, watchID string, reason TerminalReason) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `
+UPDATE watch_query_subscriptions
+SET state = 'terminal', terminal_reason = ?1, pinned_count = 0, updated_at = ?2
+WHERE watch_id = ?3`, string(reason), now, watchID); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE watch_query_retrievals
+SET consumed = 1, pinned_count = 0
+WHERE watch_id = ?1 AND consumed = 0`, watchID); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLStore) DeleteSubscription(ctx context.Context, watchID string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM watch_query_subscriptions WHERE watch_id = ?`, watchID)
+	return err
+}
+
+func (s *SQLStore) ConsumeRetrievalAtomic(ctx context.Context, handle, watchID string, newPinnedCount int) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE watch_query_retrievals
+SET consumed = 1, pinned_count = 0
+WHERE handle = ?1`, handle); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `
+UPDATE watch_query_subscriptions
+SET pinned_count = ?1, updated_at = ?2
+WHERE watch_id = ?3`, newPinnedCount, now, watchID); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func upsertSubscriptionTx(ctx context.Context, tx *sql.Tx, sub *Subscription) error {
 	paramsJSON, err := json.Marshal(sub.Request.Params)
 	if err != nil {
 		return err
@@ -74,7 +201,6 @@ func (s *SQLStore) SaveSubscription(ctx context.Context, sub *Subscription) erro
 	if err != nil {
 		return err
 	}
-	// Never persist HMAC keys or non-persistable row content; only row hashes and retained keys.
 	msMap := make(map[string]int, len(sub.Multiset))
 	for h, c := range sub.Multiset {
 		msMap[hex.EncodeToString(h[:])] = c
@@ -94,7 +220,6 @@ func (s *SQLStore) SaveSubscription(ctx context.Context, sub *Subscription) erro
 	if err != nil {
 		return err
 	}
-	// Strip non-persistable row bodies from pending occurrences (preserve seq/epoch).
 	pending := make([]Row, len(sub.PendingOccRows))
 	for i, r := range sub.PendingOccRows {
 		if r.Persistable {
@@ -126,7 +251,7 @@ func (s *SQLStore) SaveSubscription(ctx context.Context, sub *Subscription) erro
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
-	_, err = s.db.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 INSERT INTO watch_query_subscriptions (
     watch_id, handle, invocation_id, schedule_class,
     project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, catalog_version,
@@ -183,19 +308,7 @@ ON CONFLICT(watch_id) DO UPDATE SET
 	return err
 }
 
-func (s *SQLStore) DeleteSubscription(ctx context.Context, watchID string) error {
-	if s == nil || s.db == nil {
-		return nil
-	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM watch_query_subscriptions WHERE watch_id = ?`, watchID)
-	return err
-}
-
-func (s *SQLStore) SaveRetrieval(ctx context.Context, entry *RetrievalEntry) error {
-	if s == nil || s.db == nil {
-		return nil
-	}
-	// Never persist non-persistable row content to SQLite (SD21 §13).
+func upsertRetrievalTx(ctx context.Context, tx *sql.Tx, entry *RetrievalEntry) error {
 	rowsJSON := "[]"
 	if entry.Persistable && len(entry.Rows) > 0 {
 		b, err := json.Marshal(entry.Rows)
@@ -204,7 +317,7 @@ func (s *SQLStore) SaveRetrieval(ctx context.Context, entry *RetrievalEntry) err
 		}
 		rowsJSON = string(b)
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := tx.ExecContext(ctx, `
 INSERT INTO watch_query_retrievals (
     handle, watch_id, project_id, session_id, owner_id, role, visibility_fingerprint,
     persistable, boot_id, rows_json, pinned_count, expires_at, consumed
@@ -215,14 +328,6 @@ ON CONFLICT(handle) DO UPDATE SET
 		entry.Handle, entry.WatchID, entry.ProjectID, entry.SessionID, entry.OwnerID, entry.Role, entry.VisibilityFingerprint,
 		boolToInt(entry.Persistable), entry.BootID, rowsJSON, entry.PinnedCount, entry.ExpiresAt.UTC().Format(time.RFC3339Nano), boolToInt(entry.Consumed),
 	)
-	return err
-}
-
-func (s *SQLStore) MarkRetrievalConsumed(ctx context.Context, handle string) error {
-	if s == nil || s.db == nil {
-		return nil
-	}
-	_, err := s.db.ExecContext(ctx, `UPDATE watch_query_retrievals SET consumed = 1, pinned_count = 0 WHERE handle = ?`, handle)
 	return err
 }
 
@@ -281,11 +386,15 @@ WHERE consumed = 0`)
 		}
 		e.Persistable = persistInt != 0
 		e.Consumed = consumedInt != 0
-		if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil {
-			e.ExpiresAt = exp.UTC()
+		exp, err := time.Parse(time.RFC3339Nano, expRaw)
+		if err != nil {
+			return nil, nil, fmt.Errorf("malformed retrieval expires_at for %s: %w", e.Handle, err)
 		}
+		e.ExpiresAt = exp.UTC()
 		if e.Persistable && rowsRaw != "" && rowsRaw != "[]" {
-			_ = json.Unmarshal([]byte(rowsRaw), &e.Rows)
+			if err := json.Unmarshal([]byte(rowsRaw), &e.Rows); err != nil {
+				return nil, nil, fmt.Errorf("malformed retrieval rows_json for %s: %w", e.Handle, err)
+			}
 		}
 		retrievals = append(retrievals, &e)
 	}
@@ -311,6 +420,7 @@ func (s *SQLStore) DrainWakeWork(ctx context.Context, limit int) ([]db.WakeWorkR
 	return rows, nil
 }
 
+// scanSubscriptionRow fails closed on any malformed durable JSON or timestamp.
 func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 	sub := &Subscription{Position: NewPositionVector(), Multiset: RowMultiset{}, Keyed: KeyedMap{}}
 	var classStr, modeStr, sinceStr, stateStr, termStr string
@@ -340,52 +450,79 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 	sub.Armed = armedInt != 0
 	sub.Route.CatalogVersion = sub.CatalogVersion
 
-	_ = json.Unmarshal([]byte(paramsRaw), &sub.Request.Params)
-	_ = json.Unmarshal([]byte(attachedRaw), &sub.Request.Attached)
-	_ = json.Unmarshal([]byte(onRaw), &sub.Request.On)
-	_ = json.Unmarshal([]byte(keysRaw), &sub.Request.Keys)
+	if err := json.Unmarshal([]byte(paramsRaw), &sub.Request.Params); err != nil {
+		return nil, fmt.Errorf("malformed params_json for %s: %w", sub.WatchID, err)
+	}
+	if err := json.Unmarshal([]byte(attachedRaw), &sub.Request.Attached); err != nil {
+		return nil, fmt.Errorf("malformed attached_json for %s: %w", sub.WatchID, err)
+	}
+	if err := json.Unmarshal([]byte(onRaw), &sub.Request.On); err != nil {
+		return nil, fmt.Errorf("malformed on_json for %s: %w", sub.WatchID, err)
+	}
+	if err := json.Unmarshal([]byte(keysRaw), &sub.Request.Keys); err != nil {
+		return nil, fmt.Errorf("malformed keys_json for %s: %w", sub.WatchID, err)
+	}
 	if expiresRaw != "" {
-		if t, err := time.Parse(time.RFC3339Nano, expiresRaw); err == nil {
-			sub.ExpiresAt = t.UTC()
+		t, err := time.Parse(time.RFC3339Nano, expiresRaw)
+		if err != nil {
+			return nil, fmt.Errorf("malformed expires_at for %s: %w", sub.WatchID, err)
 		}
+		sub.ExpiresAt = t.UTC()
 	}
-	if t, err := time.Parse(time.RFC3339Nano, anchorRaw); err == nil {
-		sub.AnchorTime = t.UTC()
+	anchor, err := time.Parse(time.RFC3339Nano, anchorRaw)
+	if err != nil {
+		return nil, fmt.Errorf("malformed anchor_time for %s: %w", sub.WatchID, err)
 	}
+	sub.AnchorTime = anchor.UTC()
+
 	var posList []persistedPositionEntry
-	if json.Unmarshal([]byte(posRaw), &posList) == nil {
-		for _, pe := range posList {
-			sub.Position.Entries[StoreKey{Store: pe.Store, Table: pe.Table}] = pe.Revision
-		}
+	if err := json.Unmarshal([]byte(posRaw), &posList); err != nil {
+		return nil, fmt.Errorf("malformed position_json for %s: %w", sub.WatchID, err)
+	}
+	for _, pe := range posList {
+		sub.Position.Entries[StoreKey{Store: pe.Store, Table: pe.Table}] = pe.Revision
 	}
 	var msMap map[string]int
-	if json.Unmarshal([]byte(msRaw), &msMap) == nil {
-		for kHex, c := range msMap {
-			if b, err := hex.DecodeString(kHex); err == nil && len(b) == 32 {
-				var h [32]byte
-				copy(h[:], b)
-				sub.Multiset[h] = c
-			}
+	if err := json.Unmarshal([]byte(msRaw), &msMap); err != nil {
+		return nil, fmt.Errorf("malformed multiset_json for %s: %w", sub.WatchID, err)
+	}
+	for kHex, c := range msMap {
+		b, err := hex.DecodeString(kHex)
+		if err != nil || len(b) != 32 {
+			return nil, fmt.Errorf("malformed multiset hash for %s", sub.WatchID)
 		}
+		var h [32]byte
+		copy(h[:], b)
+		sub.Multiset[h] = c
 	}
 	var keyedMap map[string]persistedKeyedEntry
-	if json.Unmarshal([]byte(keyedRaw), &keyedMap) == nil {
-		for kHex, ke := range keyedMap {
-			kb, err1 := hex.DecodeString(kHex)
-			rb, err2 := hex.DecodeString(ke.RowHash)
-			if err1 == nil && err2 == nil && len(kb) == 32 && len(rb) == 32 {
-				var kh, rh [32]byte
-				copy(kh[:], kb)
-				copy(rh[:], rb)
-				sub.Keyed[kh] = KeyedEntry{RowHash: rh, KeyValues: ke.KeyValues}
-			}
-		}
+	if err := json.Unmarshal([]byte(keyedRaw), &keyedMap); err != nil {
+		return nil, fmt.Errorf("malformed keyed_json for %s: %w", sub.WatchID, err)
 	}
-	if b, err := hex.DecodeString(digestHex); err == nil && len(b) == 32 {
+	for kHex, ke := range keyedMap {
+		kb, err1 := hex.DecodeString(kHex)
+		rb, err2 := hex.DecodeString(ke.RowHash)
+		if err1 != nil || err2 != nil || len(kb) != 32 || len(rb) != 32 {
+			return nil, fmt.Errorf("malformed keyed hash for %s", sub.WatchID)
+		}
+		var kh, rh [32]byte
+		copy(kh[:], kb)
+		copy(rh[:], rb)
+		sub.Keyed[kh] = KeyedEntry{RowHash: rh, KeyValues: ke.KeyValues}
+	}
+	if digestHex != "" {
+		b, err := hex.DecodeString(digestHex)
+		if err != nil || len(b) != 32 {
+			return nil, fmt.Errorf("malformed result_digest for %s", sub.WatchID)
+		}
 		copy(sub.ResultDigest[:], b)
 	}
-	_ = json.Unmarshal([]byte(pendingRaw), &sub.PendingOccRows)
-	_ = json.Unmarshal([]byte(countsRaw), &sub.Counts)
+	if err := json.Unmarshal([]byte(pendingRaw), &sub.PendingOccRows); err != nil {
+		return nil, fmt.Errorf("malformed pending_occ_json for %s: %w", sub.WatchID, err)
+	}
+	if err := json.Unmarshal([]byte(countsRaw), &sub.Counts); err != nil {
+		return nil, fmt.Errorf("malformed retention_counts_json for %s: %w", sub.WatchID, err)
+	}
 	return sub, nil
 }
 

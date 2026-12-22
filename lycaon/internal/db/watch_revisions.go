@@ -5,12 +5,17 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 )
+
+// ErrUnobservedWatchedWrite is returned when a raw SQL batch or manual BEGIN/COMMIT
+// attempts to commit writes to a watched table outside the transactional revision owner.
+var ErrUnobservedWatchedWrite = errors.New("watched table write rejected outside transactional revision owner")
 
 // WatchRevisionConfig configures transactional revision-row and wake-work
 // recording on a database writer connection.
@@ -128,54 +133,35 @@ func (rt *revisionTracker) watchedFromWrites(writes []TableWrite) []string {
 	return out
 }
 
-// isConnectionControlSQL reports statements that SQLite forbids inside an
-// explicit transaction (PRAGMA, VACUUM, ATTACH, DETACH, or explicit tx control).
-// Every other statement (including WITH writes, prepared writes, and RETURNING
-// queries) runs under the common transaction owner driven by the PreUpdateHook
-// write set.
-func isConnectionControlSQL(query string) bool {
-	s := strings.TrimSpace(query)
-	for {
-		if strings.HasPrefix(s, "--") {
-			if idx := strings.IndexByte(s, '\n'); idx >= 0 {
-				s = strings.TrimSpace(s[idx+1:])
-				continue
-			}
-			return false
-		}
-		if strings.HasPrefix(s, "/*") {
-			if idx := strings.Index(s, "*/"); idx >= 0 {
-				s = strings.TrimSpace(s[idx+2:])
-				continue
-			}
-			return false
-		}
-		break
+// isSQLiteTxForbiddenErr reports SQLite's own error when a statement (such as
+// PRAGMA journal_mode, VACUUM, ATTACH, DETACH, or raw BEGIN) cannot execute
+// inside an active transaction.
+func isSQLiteTxForbiddenErr(err error) bool {
+	if err == nil {
+		return false
 	}
-	upper := strings.ToUpper(s)
-	for _, kw := range []string{"PRAGMA", "VACUUM", "ATTACH", "DETACH", "BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"} {
-		if strings.HasPrefix(upper, kw) {
-			if len(upper) == len(kw) || upper[len(kw)] == ' ' || upper[len(kw)] == '\t' || upper[len(kw)] == '\n' || upper[len(kw)] == ';' || upper[len(kw)] == '(' {
-				return true
-			}
-		}
-	}
-	return false
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "within a transaction") ||
+		strings.Contains(msg, "within transaction") ||
+		strings.Contains(msg, "inside a transaction")
 }
 
 // commitObservedTx is the single common transaction commit owner used by
 // explicit BeginTx commits and implicit autocommit Exec/Query/Prepared paths.
 // It flushes revision bumps and durable wake-work rows from the actual
-// PreUpdateHook write set BEFORE committing, rolls back atomically on any
-// failure (including deferred constraint failures), and emits wake hints ONLY
-// after Commit returns nil.
+// PreUpdateHook write set BEFORE committing, marks revisionsFlushed for the
+// CommitHook invariant guard, rolls back atomically on any failure (including
+// deferred constraint failures), and emits wake hints ONLY after Commit returns nil.
 func (c *workConn) commitObservedTx(ctx context.Context, tx driver.Tx, causalIDs []string) error {
 	hints, err := c.flushWatchedRevisions(ctx, causalIDs)
 	if err != nil {
 		_ = tx.Rollback()
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	c.revisionsFlushed = true
+	err = tx.Commit()
+	c.revisionsFlushed = false
+	if err != nil {
 		return err
 	}
 	if len(hints) > 0 && c.revTracker != nil && c.revTracker.onWakeHint != nil {

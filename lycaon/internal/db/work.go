@@ -178,7 +178,19 @@ func (c workConnector) Connect(ctx context.Context) (driver.Conn, error) {
 			conn.writes = append(conn.writes, TableWrite{Table: d.TableName, Op: preUpdateOps[d.Op]})
 		}
 	})
-	inner.RegisterCommitHook(func() int32 { conn.settle(true); return 0 })
+	inner.RegisterCommitHook(func() int32 {
+		// Fail-closed invariant: no write to a watched table may ever commit
+		// unless commitObservedTx already flushed its revision and wake-work
+		// rows in the same transaction. Returning 1 aborts the commit in SQLite.
+		if conn.revTracker != nil && !conn.flushing && !conn.revisionsFlushed {
+			if len(conn.revTracker.watchedFromWrites(conn.writes)) > 0 {
+				conn.unobservedWriteAborted = true
+				return 1
+			}
+		}
+		conn.settle(true)
+		return 0
+	})
 	inner.RegisterRollbackHook(func() { conn.settle(false) })
 	return conn, nil
 }
@@ -193,11 +205,13 @@ type workConn struct {
 	// txTally is the open explicit transaction's tally; stmtTally is the
 	// running statement's, which an autocommit transaction settles to.
 	txTally, stmtTally *WorkTally
-	inTx        bool
-	observe     CommitObserver
-	revTracker  *revisionTracker
-	flushing    bool
-	txCausalIDs []string
+	inTx                   bool
+	observe                CommitObserver
+	revTracker             *revisionTracker
+	flushing               bool
+	revisionsFlushed       bool
+	unobservedWriteAborted bool
+	txCausalIDs            []string
 	// writes are the open transaction's table writes, kept only when observed.
 	writes []TableWrite
 }
@@ -271,7 +285,7 @@ func (c *workConn) QueryContext(ctx context.Context, query string, args []driver
 	})
 }
 
-func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (driver.Result, error)) (driver.Result, error) {
+func (c *workConn) execWithOwner(ctx context.Context, _ string, run func() (driver.Result, error)) (driver.Result, error) {
 	if c.inTx {
 		if c.revTracker != nil {
 			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
@@ -280,17 +294,37 @@ func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (
 		}
 		return c.exec(ctx, run)
 	}
-	if c.revTracker == nil || isConnectionControlSQL(query) {
+	if c.revTracker == nil {
 		return c.exec(ctx, run)
 	}
 	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
 	if err != nil {
-		return nil, err
+		// Connection already inside a raw SQL transaction (e.g. Exec("BEGIN"));
+		// run directly and let CommitHook abort any unobserved watched commit.
+		c.unobservedWriteAborted = false
+		res, rErr := c.exec(ctx, run)
+		if c.unobservedWriteAborted {
+			c.unobservedWriteAborted = false
+			return nil, ErrUnobservedWatchedWrite
+		}
+		return res, rErr
 	}
 	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
 	res, err := c.exec(ctx, run)
 	if err != nil {
 		_ = tx.Rollback()
+		if isSQLiteTxForbiddenErr(err) {
+			// Statement cannot run inside a transaction (e.g. PRAGMA journal_mode,
+			// VACUUM, ATTACH, raw BEGIN). Run outside our wrapper; CommitHook
+			// still aborts if any mixed batch writes a watched table.
+			c.unobservedWriteAborted = false
+			res2, err2 := c.exec(ctx, run)
+			if c.unobservedWriteAborted {
+				c.unobservedWriteAborted = false
+				return nil, ErrUnobservedWatchedWrite
+			}
+			return res2, err2
+		}
 		return nil, err
 	}
 	if err := c.commitObservedTx(ctx, tx, causalWatchIDsFromContext(ctx)); err != nil {
@@ -299,7 +333,7 @@ func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (
 	return res, nil
 }
 
-func (c *workConn) queryWithOwner(ctx context.Context, query string, run func() (driver.Rows, error)) (driver.Rows, error) {
+func (c *workConn) queryWithOwner(ctx context.Context, _ string, run func() (driver.Rows, error)) (driver.Rows, error) {
 	if c.inTx {
 		if c.revTracker != nil {
 			if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
@@ -308,17 +342,20 @@ func (c *workConn) queryWithOwner(ctx context.Context, query string, run func() 
 		}
 		return c.query(ctx, run)
 	}
-	if c.revTracker == nil || isConnectionControlSQL(query) {
+	if c.revTracker == nil {
 		return c.query(ctx, run)
 	}
 	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
 	if err != nil {
-		return nil, err
+		return c.query(ctx, run)
 	}
 	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
 	rows, err := c.query(ctx, run)
 	if err != nil {
 		_ = tx.Rollback()
+		if isSQLiteTxForbiddenErr(err) {
+			return c.query(ctx, run)
+		}
 		return nil, err
 	}
 	wr := rows.(*workRows)

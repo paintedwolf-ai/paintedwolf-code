@@ -194,7 +194,7 @@ func TestChangeModeBaselineAdvancesEvenWithoutFiring(t *testing.T) {
 		Catalog:     baseCatalog(),
 		Evaluator:   eval,
 		KeyProvider: staticKeyProvider{key: []byte("root-key")},
-		OnDelivery:  func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
+		OnDelivery:  func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 	})
 
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
@@ -262,7 +262,7 @@ func TestVisibilityNarrowingDeliversBasisChangedNoFalseRemovals(t *testing.T) {
 		Catalog:     baseCatalog(),
 		Evaluator:   eval,
 		KeyProvider: staticKeyProvider{key: []byte("root-key")},
-		OnDelivery:  func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
+		OnDelivery:  func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 	})
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 	_, ref, err := eng.Register(t.Context(), RegisterInput{
@@ -301,7 +301,7 @@ func TestContentionBackoffEndsUnsettledInputsInSilence(t *testing.T) {
 	}
 	eng := NewEngine(Config{
 		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
+		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 	})
 	_, _, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-cont", Handle: "watch#cont", Repeat: true,
@@ -345,7 +345,7 @@ func TestCausalCycleDetectionThreeWatches(t *testing.T) {
 	}
 	eng := NewEngine(Config{
 		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
+		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 	})
 	_, _, _ = eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-A", Handle: "watch#A", Repeat: true,
@@ -490,7 +490,7 @@ func TestCapacityParkingAndEvidenceExpiredAfterBoot(t *testing.T) {
 		Catalog:     baseCatalog(),
 		Evaluator:   eval,
 		KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery:  func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
+		OnDelivery:  func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 		PinQuota:    2,
 	})
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}

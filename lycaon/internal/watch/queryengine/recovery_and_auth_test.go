@@ -123,7 +123,7 @@ func TestRegistrationRejectsTwoConsecutiveInvalidBasesWithoutPublishing(t *testi
 	}
 	eng := NewEngine(Config{
 		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
+		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 	})
 	res, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-inv", Handle: "watch#inv", Repeat: true,
@@ -187,7 +187,7 @@ func TestAdvanceDuringRegistrationIsPreservedWithoutSleeps(t *testing.T) {
 	}
 	eng = NewEngine(Config{
 		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
+		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 	})
 	_, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-race", Handle: "watch#race", Repeat: false,
@@ -253,7 +253,7 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 	eng1 := NewEngine(Config{
 		BootID: "boot-1", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(env DeliveryEnvelope) { del1 = append(del1, env) },
+		OnDelivery: func(env DeliveryEnvelope) error { del1 = append(del1, env); return nil },
 	})
 	_, ref, err := eng1.Register(t.Context(), RegisterInput{
 		WatchID: "w-dur", Handle: "watch#dur", Repeat: true, Route: route,
@@ -294,7 +294,7 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 	eng2 := NewEngine(Config{
 		BootID: "boot-2", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(env DeliveryEnvelope) { del2 = append(del2, env) },
+		OnDelivery: func(env DeliveryEnvelope) error { del2 = append(del2, env); return nil },
 	})
 	restored, err := eng2.RestoreFromStore(t.Context())
 	if err != nil || restored != 1 {
@@ -319,7 +319,7 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 	eng3 := NewEngine(Config{
 		BootID: "boot-3", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(env DeliveryEnvelope) { del3 = append(del3, env) },
+		OnDelivery: func(env DeliveryEnvelope) error { del3 = append(del3, env); return nil },
 	})
 	if _, err := eng3.RestoreFromStore(t.Context()); err != nil {
 		t.Fatalf("RestoreFromStore boot-3: %v", err)
@@ -368,7 +368,7 @@ func TestReadRetrievalHandleRequiresPositiveIdentityAndRechecksAuthority(t *test
 	var deliveries []DeliveryEnvelope
 	eng := NewEngine(Config{
 		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) { deliveries = append(deliveries, env) },
+		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 	})
 	_, _, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-auth", Handle: "watch#auth", Repeat: true, Route: rightful,
@@ -399,5 +399,122 @@ func TestReadRetrievalHandleRequiresPositiveIdentityAndRechecksAuthority(t *test
 	// 5. Subsequent read after consumption returns ErrEvidenceExpired.
 	if _, err := eng.ReadRetrievalHandle(t.Context(), rh, rightful); !errors.Is(err, ErrEvidenceExpired) {
 		t.Fatalf("second read got %v, want ErrEvidenceExpired", err)
+	}
+}
+
+// Proves Decision 273: Cancel persists terminal state so a fresh engine cannot
+// reactivate a canceled watch, failed delivery ack leaves presentation uncommitted,
+// and RestoreFromStore fails closed on missing bindings, revoked authority, or malformed JSON.
+func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
+	database := openQueryEngineTestDB(t)
+	store := NewSQLStore(database)
+	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
+
+	makeEval := func(revoked bool) *mockEvaluator {
+		return &mockEvaluator{
+			validateOK: true,
+			authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+				if revoked {
+					return sqlshape.AuthorizerFacts{Compiled: true, Withheld: []string{"scan_findings"}}
+				}
+				return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
+			},
+			evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
+				pos := NewPositionVector()
+				pos.Entries[StoreKey{Store: "main", Table: "scan_findings"}] = 1
+				return EvalSnapshot{
+					Columns:   []string{"id"},
+					Rows:      []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1")}}},
+					Complete:  true,
+					Position:  pos,
+					WallClock: clk.Now(),
+				}, nil
+			},
+		}
+	}
+
+	// 1. Register with typed integer param and delivery failure -> presentation NOT committed.
+	deliveryErr := errors.New("delivery transport unavailable")
+	eng1 := NewEngine(Config{
+		BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
+		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
+		OnDelivery: func(_ DeliveryEnvelope) error { return deliveryErr },
+	})
+	_, ref, err := eng1.Register(t.Context(), RegisterInput{
+		WatchID: "w-ack", Handle: "watch#ack", Repeat: true, Route: route,
+		Request: sqlshape.AnalyzeRequest{
+			SQL:    "SELECT id FROM scan_findings WHERE id = ?",
+			Mode:   sqlshape.ModeSatisfied,
+			Params: []sqlshape.ParamValue{sqlshape.IntParam(1)},
+		},
+	})
+	if ref != nil || !errors.Is(err, deliveryErr) {
+		t.Fatalf("Register with failing delivery got ref=%+v err=%v, want deliveryErr", ref, err)
+	}
+
+	// 2. RestoreFromStore without evaluator/catalog fails closed with ErrAuthorityUnavailable.
+	engNoAuth := NewEngine(Config{BootID: "b-noauth", Clock: clk, Store: store})
+	if n, rErr := engNoAuth.RestoreFromStore(t.Context()); !errors.Is(rErr, ErrAuthorityUnavailable) || n != 0 {
+		t.Fatalf("RestoreFromStore without bindings = %d, %v; want 0, ErrAuthorityUnavailable", n, rErr)
+	}
+
+	// 3. RestoreFromStore when authority is revoked emits ZERO presentations and marks terminal.
+	var revokedDel []DeliveryEnvelope
+	engRevoked := NewEngine(Config{
+		BootID: "b-rev", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(true),
+		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
+		OnDelivery: func(env DeliveryEnvelope) error { revokedDel = append(revokedDel, env); return nil },
+	})
+	if n, rErr := engRevoked.RestoreFromStore(t.Context()); rErr != nil || n != 0 {
+		t.Fatalf("RestoreFromStore revoked = %d, %v; want 0, nil", n, rErr)
+	}
+	if len(revokedDel) != 0 {
+		t.Fatalf("revoked watch emitted presentations on restore: %+v", revokedDel)
+	}
+
+	// 4. Register a second watch, verify typed param preserved across restore, then Cancel and verify fresh engine does NOT reactivate.
+	eng2 := NewEngine(Config{
+		BootID: "b2", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
+		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
+		OnDelivery: func(_ DeliveryEnvelope) error { return nil },
+	})
+	_, ref, err = eng2.Register(t.Context(), RegisterInput{
+		WatchID: "w-cancel", Handle: "watch#cancel", Repeat: true, Route: route,
+		Request: sqlshape.AnalyzeRequest{
+			SQL:    "SELECT id FROM scan_findings WHERE id = ?",
+			Mode:   sqlshape.ModeSatisfied,
+			Params: []sqlshape.ParamValue{sqlshape.IntParam(42)},
+		},
+	})
+	if err != nil || ref != nil {
+		t.Fatalf("Register w-cancel: ref=%+v err=%v", ref, err)
+	}
+
+	// Fresh engine before cancel restores w-cancel with exact typed ParamInteger(42).
+	eng3 := NewEngine(Config{
+		BootID: "b3", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
+		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
+		OnDelivery: func(_ DeliveryEnvelope) error { return nil },
+	})
+	if n, rErr := eng3.RestoreFromStore(t.Context()); rErr != nil || n != 1 {
+		t.Fatalf("RestoreFromStore before cancel = %d, %v; want 1, nil", n, rErr)
+	}
+	sub, ok := eng3.Subscription("w-cancel")
+	if !ok || len(sub.Request.Params) != 1 || sub.Request.Params[0].Type != sqlshape.ParamInteger || sub.Request.Params[0].Int64 != 42 {
+		t.Fatalf("typed param not preserved on restore: %+v", sub)
+	}
+
+	// Cancel persists terminal state -> fresh engine b4 must NOT reactivate w-cancel!
+	if err := eng3.Cancel(t.Context(), "w-cancel"); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	eng4 := NewEngine(Config{
+		BootID: "b4", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
+		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
+		OnDelivery: func(_ DeliveryEnvelope) error { return nil },
+	})
+	if n, rErr := eng4.RestoreFromStore(t.Context()); rErr != nil || n != 0 {
+		t.Fatalf("fresh engine after Cancel restored %d watches (err=%v), want 0", n, rErr)
 	}
 }

@@ -3,19 +3,31 @@ package queryengine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
-// ReadRetrievalHandle retrieves omitted rows for handle after requiring
-// positive caller identity, verifying ownership, and rechecking effective
-// authority via SourceEvaluator.Authorize. Missing, foreign, or revoked
-// callers receive ErrEvidenceExpired without consuming the entry, preserving
-// the rightful reader's claim where still authorized.
+// ErrAuthorityUnavailable is returned when durable restore or retrieval lacks
+// an authoritative evaluator or catalog binding (fail closed).
+var ErrAuthorityUnavailable = errors.New("authoritative evaluator or catalog binding unavailable")
+
+// ReadRetrievalHandle retrieves omitted rows for handle after requiring:
+//   - authoritative evaluator and catalog bindings (fail closed if missing),
+//   - positive caller identity (non-empty SessionID and OwnerID),
+//   - live owning subscription (orphan handles fail closed),
+//   - matching ownership and visibility fingerprint (stale route fails closed),
+//   - rechecked effective authority via Authorize + Analyze, and
+//   - atomic durable consumption BEFORE disclosing rows.
+//
+// Missing, foreign, stale, orphan, or revoked callers receive ErrEvidenceExpired
+// without consuming the entry, preserving the rightful reader's claim.
 func (e *Engine) ReadRetrievalHandle(ctx context.Context, handle string, caller RouteContext) ([]Row, error) {
-	// Positive caller identity is mandatory (never accept empty session or owner).
+	if e.evaluator == nil || e.catalog == nil {
+		return nil, ErrEvidenceExpired
+	}
 	if caller.SessionID == "" || caller.OwnerID == "" {
 		return nil, ErrEvidenceExpired
 	}
@@ -28,81 +40,106 @@ func (e *Engine) ReadRetrievalHandle(ctx context.Context, handle string, caller 
 	}
 	if !e.clock.Now().Before(entry.ExpiresAt) {
 		e.expireRetrievalLocked(entry)
+		watchID := entry.WatchID
+		var newPins int
+		if s, exists := e.subsByID[watchID]; exists {
+			newPins = s.PinnedCount
+		}
 		projectID := entry.ProjectID
 		e.mu.Unlock()
 		if e.store != nil {
-			_ = e.store.MarkRetrievalConsumed(ctx, handle)
+			_ = e.store.ConsumeRetrievalAtomic(ctx, handle, watchID, newPins)
 		}
-		e.drainParkedDeliveries(projectID)
+		e.drainParkedDeliveries(ctx, projectID)
 		return nil, ErrEvidenceExpired
 	}
 	if !entry.Persistable && entry.BootID != e.bootID {
 		e.expireRetrievalLocked(entry)
+		watchID := entry.WatchID
+		var newPins int
+		if s, exists := e.subsByID[watchID]; exists {
+			newPins = s.PinnedCount
+		}
 		projectID := entry.ProjectID
 		e.mu.Unlock()
 		if e.store != nil {
-			_ = e.store.MarkRetrievalConsumed(ctx, handle)
+			_ = e.store.ConsumeRetrievalAtomic(ctx, handle, watchID, newPins)
 		}
-		e.drainParkedDeliveries(projectID)
+		e.drainParkedDeliveries(ctx, projectID)
 		return nil, ErrEvidenceExpired
 	}
-	// Ownership check: foreign session or foreign owner discloses nothing and does NOT consume.
-	if entry.SessionID != caller.SessionID || entry.OwnerID != caller.OwnerID {
+	// Ownership and route freshness check: foreign or stale caller discloses nothing and does NOT consume.
+	if entry.SessionID != caller.SessionID || entry.OwnerID != caller.OwnerID || entry.VisibilityFingerprint != caller.VisibilityFingerprint {
 		e.mu.Unlock()
 		return nil, ErrEvidenceExpired
 	}
-	sub := e.subsByID[entry.WatchID]
+	// Fail closed on orphan handles (owning subscription missing or terminal/revoked).
+	sub, hasSub := e.subsByID[entry.WatchID]
+	if !hasSub || sub == nil {
+		e.mu.Unlock()
+		return nil, ErrEvidenceExpired
+	}
+	subReq := sub.Request
 	e.mu.Unlock()
 
 	// Recheck effective authority against the caller's current route before disclosing rows.
-	if sub != nil && e.evaluator != nil {
-		auth, err := e.evaluator.Authorize(ctx, caller, sub.Request)
-		if err != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
-			return nil, ErrEvidenceExpired
-		}
-		if _, ref := sqlshape.Analyze(sub.Request, e.catalog, auth); ref != nil {
-			return nil, ErrEvidenceExpired
-		}
+	auth, err := e.evaluator.Authorize(ctx, caller, subReq)
+	if err != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+		return nil, ErrEvidenceExpired
+	}
+	if _, ref := sqlshape.Analyze(subReq, e.catalog, auth); ref != nil {
+		return nil, ErrEvidenceExpired
 	}
 
-	// Authorized: consume atomically and release pins.
+	// Compute post-consumption pin count and persist consumption atomically BEFORE disclosing rows.
 	e.mu.Lock()
 	entry, ok = e.retrievals[handle]
 	if !ok || entry.Consumed {
 		e.mu.Unlock()
 		return nil, ErrEvidenceExpired
 	}
-	rows := slices.Clone(entry.Rows)
-	entry.Consumed = true
 	released := entry.PinnedCount
-	entry.PinnedCount = 0
-	if released > 0 {
-		e.projectPins[entry.ProjectID] -= released
-		if e.projectPins[entry.ProjectID] < 0 {
-			e.projectPins[entry.ProjectID] = 0
-		}
-		if s, exists := e.subsByID[entry.WatchID]; exists {
-			s.PinnedCount -= released
-			if s.PinnedCount < 0 {
-				s.PinnedCount = 0
-			}
+	newSubPins := 0
+	if s, exists := e.subsByID[entry.WatchID]; exists {
+		newSubPins = s.PinnedCount - released
+		if newSubPins < 0 {
+			newSubPins = 0
 		}
 	}
+	watchID := entry.WatchID
 	projectID := entry.ProjectID
+	rows := slices.Clone(entry.Rows)
 	e.mu.Unlock()
 
 	if e.store != nil {
-		_ = e.store.MarkRetrievalConsumed(ctx, handle)
-		if sub != nil {
-			_ = e.store.SaveSubscription(ctx, sub)
+		if err := e.store.ConsumeRetrievalAtomic(ctx, handle, watchID, newSubPins); err != nil {
+			return nil, err
 		}
 	}
+
+	e.mu.Lock()
+	entry.Consumed = true
+	entry.PinnedCount = 0
 	if released > 0 {
-		e.drainParkedDeliveries(projectID)
+		e.projectPins[projectID] -= released
+		if e.projectPins[projectID] < 0 {
+			e.projectPins[projectID] = 0
+		}
+		if s, exists := e.subsByID[watchID]; exists {
+			s.PinnedCount = newSubPins
+		}
+	}
+	e.mu.Unlock()
+
+	if released > 0 {
+		e.drainParkedDeliveries(ctx, projectID)
 	}
 	return rows, nil
 }
 
+// buildEnvelope prepares the DeliveryEnvelope and optional RetrievalEntry
+// without mutating durable storage; the caller commits both atomically via
+// DurableStore.CommitEvaluationAtomic.
 func (e *Engine) buildEnvelope(
 	sub *Subscription,
 	snap EvalSnapshot,
@@ -111,7 +148,7 @@ func (e *Engine) buildEnvelope(
 	change *ChangeDescription,
 	overflow *OverflowNotice,
 	causalSet []string,
-) DeliveryEnvelope {
+) (DeliveryEnvelope, *RetrievalEntry) {
 	pres := PresentationReference
 	if sub.Class == ClassHost {
 		pres = PresentationPrimary
@@ -151,6 +188,7 @@ func (e *Engine) buildEnvelope(
 		DeliveredAt:       e.clock.Now(),
 	}
 
+	var retEntry *RetrievalEntry
 	if len(omittedRows) > 0 {
 		e.handleSeq++
 		rh := fmt.Sprintf("ret_%s_%d", sub.WatchID, e.handleSeq)
@@ -159,7 +197,7 @@ func (e *Engine) buildEnvelope(
 		if sub.Analysis.Mode == sqlshape.ModeOccurrence {
 			pinned = len(omittedRows)
 		}
-		entry := &RetrievalEntry{
+		retEntry = &RetrievalEntry{
 			Handle:                rh,
 			WatchID:               sub.WatchID,
 			ProjectID:             sub.Route.ProjectID,
@@ -173,17 +211,28 @@ func (e *Engine) buildEnvelope(
 			PinnedCount:           pinned,
 			ExpiresAt:             e.clock.Now().Add(DefaultHandleLifetime),
 		}
-		e.retrievals[rh] = entry
-		if e.store != nil {
-			_ = e.store.SaveRetrieval(context.Background(), entry)
-		}
 	}
-	return env
+	return env, retEntry
 }
 
-// emitOrPark delivers env immediately unless the project's occurrence pin quota
-// is exceeded, in which case it parks the delivery without blocking evaluation.
-func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env DeliveryEnvelope) {
+// emitOrPark rechecks current authorization before publication, parks if pin
+// quota is full, requires a nil error from OnDelivery to confirm presentation,
+// and persists presentation_committed_id atomically.
+func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env DeliveryEnvelope) error {
+	// Recheck authority right before publication (blocks revoked publication).
+	if env.Reason != DeliveryTerminal {
+		if e.evaluator == nil || e.catalog == nil {
+			return ErrAuthorityUnavailable
+		}
+		auth, err := e.evaluator.Authorize(ctx, sub.Route, sub.Request)
+		if err != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+			return ErrAuthorityUnavailable
+		}
+		if _, ref := sqlshape.Analyze(sub.Request, e.catalog, auth); ref != nil {
+			return ErrAuthorityUnavailable
+		}
+	}
+
 	e.mu.Lock()
 	if env.RetrievalHandle != "" {
 		if entry, ok := e.retrievals[env.RetrievalHandle]; ok && entry.PinnedCount > 0 {
@@ -195,7 +244,7 @@ func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env Delivery
 					e.parkedQueue[proj] = append(e.parkedQueue[proj], sub.WatchID)
 				}
 				e.mu.Unlock()
-				return
+				return nil
 			}
 			e.projectPins[proj] += entry.PinnedCount
 			sub.PinnedCount += entry.PinnedCount
@@ -203,23 +252,30 @@ func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env Delivery
 	}
 	e.mu.Unlock()
 
-	if e.onDelivery != nil {
-		e.onDelivery(env)
+	if e.onDelivery == nil {
+		return nil
 	}
-	// Mark presentation committed after delivery callback succeeds.
+	if err := e.onDelivery(env); err != nil {
+		// Delivery was NOT confirmed; leave presentation_committed_id unset so
+		// restart recovery retries presentation once.
+		return err
+	}
 	if env.PresentationID != "" {
+		if e.store != nil {
+			if err := e.store.CommitPresentation(ctx, sub.WatchID, env.PresentationID); err != nil {
+				return err
+			}
+		}
 		e.mu.Lock()
 		sub.PresentationCommittedID = env.PresentationID
 		e.mu.Unlock()
-		if e.store != nil {
-			_ = e.store.SaveSubscription(ctx, sub)
-		}
 	}
+	return nil
 }
 
 // drainParkedDeliveries releases parked deliveries in FIFO order when pins are
 // freed without raising a source advance or running any extra evaluation.
-func (e *Engine) drainParkedDeliveries(projectID string) {
+func (e *Engine) drainParkedDeliveries(ctx context.Context, projectID string) {
 	type item struct {
 		sub *Subscription
 		env DeliveryEnvelope
@@ -263,15 +319,19 @@ func (e *Engine) drainParkedDeliveries(projectID string) {
 
 	for _, it := range ready {
 		if e.onDelivery != nil {
-			e.onDelivery(it.env)
+			if err := e.onDelivery(it.env); err != nil {
+				continue
+			}
 		}
 		if it.env.PresentationID != "" {
+			if e.store != nil {
+				if err := e.store.CommitPresentation(ctx, it.sub.WatchID, it.env.PresentationID); err != nil {
+					continue
+				}
+			}
 			e.mu.Lock()
 			it.sub.PresentationCommittedID = it.env.PresentationID
 			e.mu.Unlock()
-			if e.store != nil {
-				_ = e.store.SaveSubscription(context.Background(), it.sub)
-			}
 		}
 	}
 }
