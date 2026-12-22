@@ -2,6 +2,7 @@ package gitrelations_test
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -151,4 +153,122 @@ func TestPathFilterParityAndPushdownControl(t *testing.T) {
 		t.Fatalf("control status pushdown did not misclassify staged rename as A: code=%d out=%q", code, statusCtrl.String())
 	}
 	t.Logf("observed failing control confirmed: diff-tree pushdown=%q, status pushdown=%q", diffCtrl.String(), statusCtrl.String())
+}
+
+// TestCommitFilesMergeDiscardingSideBranchParityAndControl proves that when a
+// side branch edits a file and a merge commit retains the first parent's tree
+// for that file, path-limited, pinned-SHA, and unfiltered git_commit_files
+// queries all agree (including for a subdirectory root), bounded work still
+// yields a typed budget stop, and omitting --full-history reproduces the
+// history-simplification omission as an observed failing control.
+func TestCommitFilesMergeDiscardingSideBranchParityAndControl(t *testing.T) {
+	repoDir := t.TempDir()
+	runGitFixture(t, repoDir, "init")
+
+	subDir := filepath.Join(repoDir, "sub")
+	writeFixtureFile(t, filepath.Join(subDir, "target.txt"), []byte("base line\n"))
+	writeFixtureFile(t, filepath.Join(repoDir, "other.txt"), []byte("other base\n"))
+	runGitFixture(t, repoDir, "add", ".")
+	runGitFixture(t, repoDir, "commit", "-m", "base")
+
+	// Side branch edits sub/target.txt.
+	runGitFixture(t, repoDir, "checkout", "-b", "side")
+	writeFixtureFile(t, filepath.Join(subDir, "target.txt"), []byte("base line\nside edit\n"))
+	runGitFixture(t, repoDir, "add", "sub/target.txt")
+	runGitFixture(t, repoDir, "commit", "-m", "side edit to target")
+	sideSHA := runGitFixture(t, repoDir, "rev-parse", "HEAD")
+
+	// Main advances independently on other.txt, then merges side with -s ours
+	// so the merge commit retains main's (first-parent's) sub/target.txt.
+	runGitFixture(t, repoDir, "checkout", "main")
+	writeFixtureFile(t, filepath.Join(repoDir, "other.txt"), []byte("other main\n"))
+	runGitFixture(t, repoDir, "add", "other.txt")
+	runGitFixture(t, repoDir, "commit", "-m", "main edit to other")
+	runGitFixture(t, repoDir, "merge", "-s", "ours", "--no-ff", "side", "-m", "merge side keeping ours")
+	mergeSHA := runGitFixture(t, repoDir, "rev-parse", "HEAD")
+
+	checkParity := func(t *testing.T, label, rootDir, queryPath string) {
+		t.Helper()
+		reader := gitrelations.NewReader(gitrelations.Config{
+			RootID:  "root-" + label,
+			RootDir: rootDir,
+		})
+
+		fullRows, _, err := reader.CommitFiles(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, label+" full", err)
+		var wantForPath, wantAtSide, wantAtMerge []recordrelations.GitCommitFilesRow
+		for _, row := range fullRows {
+			if row.Path != queryPath {
+				continue
+			}
+			wantForPath = append(wantForPath, row)
+			if row.Sha == sideSHA {
+				wantAtSide = append(wantAtSide, row)
+			}
+			if row.Sha == mergeSHA {
+				wantAtMerge = append(wantAtMerge, row)
+			}
+		}
+		if len(wantAtSide) != 1 {
+			t.Fatalf("%s: expected side commit %s in full scan for %q, got %+v", label, sideSHA, queryPath, wantForPath)
+		}
+		if len(wantAtMerge) != 0 {
+			t.Fatalf("%s: expected 0 rows on discarding merge %s vs first-parent, got %+v", label, mergeSHA, wantAtMerge)
+		}
+
+		gotPathOnly, _, err := reader.CommitFiles(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"path": queryPath},
+		})
+		testutil.FailErr(t, label+" path-only", err)
+		if !reflect.DeepEqual(gotPathOnly, wantForPath) {
+			t.Fatalf("%s: path-only vs full scan mismatch:\n got: %+v\nwant: %+v", label, gotPathOnly, wantForPath)
+		}
+
+		gotSide, _, err := reader.CommitFiles(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"sha": sideSHA, "path": queryPath},
+		})
+		testutil.FailErr(t, label+" pinned sideSHA", err)
+		if !reflect.DeepEqual(gotSide, wantAtSide) {
+			t.Fatalf("%s: pinned sideSHA mismatch:\n got: %+v\nwant: %+v", label, gotSide, wantAtSide)
+		}
+
+		gotMerge, _, err := reader.CommitFiles(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"sha": mergeSHA, "path": queryPath},
+		})
+		testutil.FailErr(t, label+" pinned mergeSHA", err)
+		if len(gotMerge) != 0 {
+			t.Fatalf("%s: pinned mergeSHA expected 0 rows, got %+v", label, gotMerge)
+		}
+
+		// Bounded work check under --full-history must still stop with typed budget error.
+		tight := gitrelations.NewReader(gitrelations.Config{
+			RootID:             "root-" + label + "-tight",
+			RootDir:            rootDir,
+			MaxCommitFilesWork: 1,
+		})
+		_, _, err = tight.CommitFiles(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"path": queryPath},
+		})
+		if !errors.Is(err, gitrelations.ErrWorkBudget) || !errors.Is(err, graph.ErrLimit) {
+			t.Fatalf("%s: tight --full-history budget err = %v, want ErrWorkBudget/graph.ErrLimit", label, err)
+		}
+	}
+
+	checkParity(t, "repo-root", repoDir, "sub/target.txt")
+	checkParity(t, "subdir-root", subDir, "target.txt")
+
+	// Observed failing control: without --full-history, git rev-list applies
+	// history simplification and omits the reachable side-branch commit.
+	var simplifiedCtrl bytes.Buffer
+	_, code, err := gitexec.RunTo(t.Context(), repoDir, []string{
+		"rev-list", mergeSHA, "--", ":(literal)sub/target.txt",
+	}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true}, &simplifiedCtrl)
+	testutil.FailErr(t, "control simplified rev-list", err)
+	if code != 0 {
+		t.Fatalf("control simplified rev-list exited %d", code)
+	}
+	if strings.Contains(simplifiedCtrl.String(), sideSHA) {
+		t.Fatalf("control simplified rev-list unexpectedly included sideSHA %s: %q", sideSHA, simplifiedCtrl.String())
+	}
+	t.Logf("observed failing control confirmed: simplified rev-list omitted sideSHA %s (got %q)", sideSHA, strings.TrimSpace(simplifiedCtrl.String()))
 }
