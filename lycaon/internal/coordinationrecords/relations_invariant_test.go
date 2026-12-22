@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type stubOverlaySource struct {

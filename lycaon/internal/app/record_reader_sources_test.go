@@ -561,14 +561,24 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 		}
 	}
 	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1"}, w1.WorkerID, workerrecords.RoundSpec{
-		JobID: "job-1", ExecutionTarget: "local", Instruction: "round one for w1",
+		JobID: "job-1", ExecutionTarget: "local",
 	}); err != nil {
 		t.Fatalf("AdmitRound w1: %v", err)
 	}
+	if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "op-m1"}, w1.WorkerID, workerrecords.MessageSpec{
+		Body: "round one for w1",
+	}); err != nil {
+		t.Fatalf("AppendMessage w1: %v", err)
+	}
 	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2"}, w2.WorkerID, workerrecords.RoundSpec{
-		JobID: "job-2", ExecutionTarget: "local", Instruction: "round one for w2",
+		JobID: "job-2", ExecutionTarget: "local",
 	}); err != nil {
 		t.Fatalf("AdmitRound w2: %v", err)
+	}
+	if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "op-m2"}, w2.WorkerID, workerrecords.MessageSpec{
+		Body: "round one for w2",
+	}); err != nil {
+		t.Fatalf("AppendMessage w2: %v", err)
 	}
 
 	findingsStore := findings.NewSQLStore(sqlDB)
@@ -666,7 +676,7 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 			ProjectID:       testdbseed.DefaultProjectID,
 			WorkerJobID:     "job-unlinked",
 		},
-		Source: tools.SourceContext{Roots: roots},
+		Source: tools.InvocationSource{Roots: roots},
 	})
 	for _, table := range []string{"workers", "worker_rounds", "worker_reports", "worker_paths"} {
 		if n := queryCount(anonConn, "SELECT COUNT(*) FROM "+table); n != 0 {
@@ -687,7 +697,7 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 			ProjectID:       testdbseed.DefaultProjectID,
 			WorkerJobID:     "job-1",
 		},
-		Source: tools.SourceContext{Roots: roots},
+		Source: tools.InvocationSource{Roots: roots},
 	})
 	cur, err := w1Conn.Execute(`SELECT task_id, root_id, path, kind FROM worker_paths ORDER BY root_id, path, kind`, shell.Parameters{})
 	if err != nil {
