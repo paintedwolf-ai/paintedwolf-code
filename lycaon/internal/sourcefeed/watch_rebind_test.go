@@ -93,7 +93,7 @@ func TestProjectRootReplacementFlushesPendingResyncOnce(t *testing.T) {
 	// replacement drain can flush it.
 	var scheduled atomic.Int32
 	previous.changes.mu.Lock()
-	previous.changes.afterFunc = func(_ time.Duration, _ func()) *time.Timer {
+	previous.changes.afterFunc = func(_ time.Duration, _ func()) convergerTimer {
 		scheduled.Add(1)
 		return nil
 	}
