@@ -1410,10 +1410,11 @@ LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?2
 WHERE m.worker_id = ?3
   AND m.recipient_role = ?4
-  AND (CAST(?5 AS INTEGER) = 0 OR o.seq IS NULL)
+  AND m.seq > ?5
+  AND (CAST(?6 AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
   AND b.seq IS NULL
-ORDER BY m.seq LIMIT ?6
+ORDER BY m.seq LIMIT ?7
 `
 
 type ListOutstandingWorkerMessagesParams struct {
@@ -1421,6 +1422,7 @@ type ListOutstandingWorkerMessagesParams struct {
 	ReaderSessionID string        `json:"reader_session_id"`
 	WorkerID        string        `json:"worker_id"`
 	RecipientRole   string        `json:"recipient_role"`
+	AfterSeq        int64         `json:"after_seq"`
 	ExcludeOpenings int64         `json:"exclude_openings"`
 	PageLimit       int64         `json:"page_limit"`
 }
@@ -1431,6 +1433,7 @@ func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOut
 		arg.ReaderSessionID,
 		arg.WorkerID,
 		arg.RecipientRole,
+		arg.AfterSeq,
 		arg.ExcludeOpenings,
 		arg.PageLimit,
 	)
