@@ -203,7 +203,7 @@ def catalog():
                 or ("ceiling" in spec and (spec.get("workers") != "shared"
                                            or type(spec["ceiling"]) is not int or spec["ceiling"] < 2))
                 or not {"locks", "workers"}.issubset(spec) or spec.get("browser_artifacts", True) is not True
-                or spec.get("continuable", True) is not True
+                or ("continuable" in spec and (spec["continuable"] is not True or name not in value["tasks"]))
                 or not isinstance(spec["locks"], list) or not isinstance(spec.get("shared_locks", []), list)
                 or not all(isinstance(lock, str) and lock for lock in spec["locks"])
                 or not all(isinstance(lock, str) for lock in spec.get("shared_locks", []))

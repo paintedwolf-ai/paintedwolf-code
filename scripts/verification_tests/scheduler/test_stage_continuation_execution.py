@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import change_report
 import coverage_changes
+import verification_plan
 from verification_execute import Executor
 from verification_tests.scheduler.test_terminal_settlement_execution import TerminalFixture
 from verification_tests.support import BatchFixture, execution
@@ -164,6 +165,65 @@ class StageContinuationUnitTests(TerminalFixture):
                     self.assertNotIn("PW_TEST_STAGE_CONTINUATION", env)
                 self.assertNotIn("PW_TEST_STAGE_CONTINUE_STATE", env)
 
+    def test_plan_task_stages_only_grant_continuation_to_declared_continuable_resources(self):
+        catalog = verification_plan.catalog()
+        plan_tasks = sorted(catalog["tasks"])
+        expected_continuable = {name for name in plan_tasks if catalog["resources"].get(name, {}).get("continuable")}
+        self.assertEqual(expected_continuable, {"coverage:changes"})
+        batch_dir, lease_path, plan = self._executor()
+        captured = {}
+        pool = Mock()
+
+        def capture_submit(_fn, _command, _log, _consumers, *, env=None, reservation=None, go_stage=None):
+            captured[reservation.entry["name"]] = dict(env)
+            future = Mock()
+            future.result.return_value = 0
+            return future
+
+        pool.submit.side_effect = capture_submit
+        with lease_path.open("r+") as lease, \
+                patch.dict(os.environ, {"PW_SOURCE_SNAPSHOT_COMMIT": "0" * 40, "GOFLAGS": ""}):
+            execution.lock_file(lease)
+            executor = Executor(self.queue, batch_dir, (lease.fileno(),))
+            for index, name in enumerate(plan_tasks, start=1):
+                stage = {"kind": "task", "name": name, "arguments": [name]}
+                job = executor.start_stage([(plan["requests"][0], stage, [], 0)], f"stage-{index:03d}", pool)
+                if name in expected_continuable:
+                    self.assertIn("continuation_path", job, name)
+                else:
+                    self.assertNotIn("continuation_path", job, name)
+                job["reservation"].__exit__(None, None, None)
+
+        for name in plan_tasks:
+            if name in expected_continuable:
+                self.assertIn("PW_TEST_STAGE_CONTINUATION", captured[name], name)
+            else:
+                self.assertNotIn("PW_TEST_STAGE_CONTINUATION", captured[name], name)
+
+        # Even if a stray continue file exists on disk, a non-continuable stage never continues.
+        with lease_path.open("r+") as lease, \
+                patch.dict(os.environ, {"PW_SOURCE_SNAPSHOT_COMMIT": "0" * 40}):
+            execution.lock_file(lease)
+            executor = Executor(self.queue, batch_dir, (lease.fileno(),))
+            stage = {"kind": "task", "name": "test:runner", "arguments": ["test:runner"]}
+            (batch_dir / "stage-runner-continue.json").write_text(json.dumps({"own": ["m/a"], "blocks": {}}))
+            log = batch_dir / "stage-runner.log"
+            log.write_text("runner\n")
+            future, res = Mock(), Mock()
+            future.result.return_value = 0
+            res.entry = {"started_at": 100.0, "admitted_workers": 1}
+            job = {
+                "future": future, "first": stage, "key": "runner", "packages": ["task"],
+                "reservation": res, "result_path": batch_dir / "stage-runner.json",
+                "result": {"stage_id": "stage-runner", "names": ["test:runner"], "consumers": ["req-1"],
+                           "log": str(log), "workers": 1},
+                "events_path": batch_dir / "stage-runner-events.jsonl",
+                "needs": [(plan["requests"][0], 0, stage, ["task"])],
+            }
+            executor.publish_stage(job)
+            self.assertEqual(executor.cache["runner"]["task"]["status"], "passed")
+            self.assertEqual(executor.continuations, {})
+
     def test_unreadable_or_corrupt_continuation_file_fails_stage_without_passing(self):
         batch_dir, lease_path, plan = self._executor()
         stage = {"kind": "task", "name": "coverage:changes", "arguments": ["coverage:changes"]}
@@ -287,9 +347,7 @@ if name == "cov" and phase == 1:
     starts = pathlib.Path(os.environ["PW_TEST_NESTED_PACKAGE_STARTS"])
     raw = pathlib.Path(os.environ["PW_TEST_NESTED_STAGE_RAW"])
     with starts.open("a") as f:
-        f.write(json.dumps({{"packages": ["fixture/a", "fixture/b"],
-                             "bounds": {{"GO_TEST_P": int(os.environ["GO_TEST_P"]),
-                                         "GOMAXPROCS": int(os.environ["GOMAXPROCS"])}}}}) + "\\n")
+        f.write(json.dumps({{"packages": ["fixture/a", "fixture/b"]}}) + "\\n")
         f.write(json.dumps({{"package": "fixture/a", "workers": 1}}) + "\\n")
         f.write(json.dumps({{"package": "fixture/b", "workers": 1}}) + "\\n")
     while not pathlib.Path({str(self.p1_release)!r}).exists():
@@ -306,9 +364,7 @@ if name == "cov" and phase == 2:
     starts = pathlib.Path(os.environ["PW_TEST_NESTED_PACKAGE_STARTS"])
     raw = pathlib.Path(os.environ["PW_TEST_NESTED_STAGE_RAW"])
     with starts.open("a") as f:
-        f.write(json.dumps({{"packages": ["fixture/c", "fixture/d"],
-                             "bounds": {{"GO_TEST_P": int(os.environ["GO_TEST_P"]),
-                                         "GOMAXPROCS": int(os.environ["GOMAXPROCS"])}}}}) + "\\n")
+        f.write(json.dumps({{"packages": ["fixture/c", "fixture/d"]}}) + "\\n")
         f.write(json.dumps({{"package": "fixture/c", "workers": 1}}) + "\\n")
         f.write(json.dumps({{"package": "fixture/d", "workers": 1}}) + "\\n")
     pathlib.Path({str(self.p2_started)!r}).touch()

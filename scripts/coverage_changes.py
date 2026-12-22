@@ -404,6 +404,9 @@ def run_go(scope):
     wider_tested = importers(short) - own if short else set()
     if not continue_state and own and continuation_out and (wider_tested or has_portable_python_runs(packages, short, module)):
         write_continuation(continuation_out, blocks, own)
+        follow_up = "importing packages" if wider_tested else "Portable Python witness tests"
+        print(f"Changed coverage (Go): own package tests did not cover all changed statements; running {follow_up} next",
+              flush=True)
         return None, False, None
     if wider_tested:
         wider = measure_go("changes-go-importers", short & go_linked(packages, wider_tested), wider_tested, module,
