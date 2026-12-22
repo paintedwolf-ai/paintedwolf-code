@@ -110,11 +110,11 @@ func TestWorkflowPredicateInputs(t *testing.T) {
 func TestStockWorkflowAndHintInputs(t *testing.T) {
 	c, err := invariants.Shared()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load workflow corpus: %v", err)
 	}
 	all, err := workflowfixture.AllResolvedManifests()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("resolve workflow manifests: %v", err)
 	}
 	for key, m := range all {
 		for _, path := range m.Rules {
@@ -128,7 +128,7 @@ func TestStockWorkflowAndHintInputs(t *testing.T) {
 	}
 	stock, err := guidance.LoadHintConfigStock()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load stock guidance: %v", err)
 	}
 	if !reflect.DeepEqual(stock.HintCodes, invariants.HintConfig(c).HintCodes) {
 		t.Error("stock hint registry differs from checked-in declarations")

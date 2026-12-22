@@ -86,7 +86,7 @@ func TestStockPromptRenders(t *testing.T) {
 func requireRender(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("render stock prompts: %v", err)
 	}
 }
 
