@@ -77,6 +77,18 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 		return runstate.ReviewOutcome{}, err
 	}
 	out, questionVars := checked.Outcome, checked.Vars
+	if len(out.AcceptedWorkerJobs) > 0 {
+		if m.WorkerJobsSettled == nil {
+			return runstate.ReviewOutcome{}, fmt.Errorf("verdict worker result reader unavailable")
+		}
+		ready, err := m.WorkerJobsSettled(ctx, active.SessionID, out.AcceptedWorkerJobs)
+		if err != nil {
+			return runstate.ReviewOutcome{}, err
+		}
+		if !ready {
+			return runstate.ReviewOutcome{}, &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewContextChanged, Data: map[string]any{"action": "refresh_context"}}
+		}
+	}
 	var committedVars map[string]any
 	attemptSoFar := runstate.ReviewLoopAttempt(vars, active.CurrentPhase)
 	out.EvidenceAttempt = attemptSoFar

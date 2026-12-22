@@ -34,6 +34,13 @@ func TestVerdictRecoveryAccountsOnlyAcceptedResults(t *testing.T) {
 	_, err := f.records.AdmitRound(ctx, f.coord, op("admit-next"), f.workerID, workerrecords.RoundSpec{JobID: "next", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit next round", err)
 	accepted := []string{"first", "next"}
+	for _, jobs := range [][]string{accepted, {"missing"}} {
+		ok, err := f.records.SettledJobs(ctx, session, jobs)
+		testutil.FailErr(t, "check incomplete verdict", err)
+		if ok {
+			t.Fatalf("premature verdict for %v", jobs)
+		}
+	}
 	if err := f.svc.AccountVerdictJobs(ctx, "unrelated", "foreign", accepted[:1]); err == nil {
 		t.Fatal("another session accounted for this worker")
 	}
@@ -53,6 +60,13 @@ func TestVerdictRecoveryAccountsOnlyAcceptedResults(t *testing.T) {
 	latch.Arm(ctx, session, "next")
 	f.round(t, "late", "complete", "")
 	latch.Arm(ctx, session, "late")
+	for _, owner := range []string{session, "unrelated"} {
+		ok, err := f.records.SettledJobs(ctx, owner, accepted)
+		testutil.FailErr(t, "check settled jobs", err)
+		if ok != (owner == session) {
+			t.Fatalf("settled jobs visible to %s = %v", owner, ok)
+		}
+	}
 	for range 2 {
 		testutil.FailErr(t, "recover verdict", f.svc.AccountVerdictJobs(ctx, session, "review", accepted))
 		got, err := f.records.Dispositions(ctx, f.coord, f.workerID)
