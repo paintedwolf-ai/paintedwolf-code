@@ -20,11 +20,16 @@ type CatalogAdapterOptions struct {
 	// and time relations, SD24 root relations) keyed by lowercase relation name.
 	ExtraRelations map[string]sqlshape.RelationSpec
 	// DeliveryEffects maps destination key ("session_wake", "standing_chat", etc.)
-	// to the relations written when a delivery runs, for static feedback refusal.
-	DeliveryEffects map[string][]string
+	// to the relations/kinds written when a delivery runs, for static feedback refusal.
+	DeliveryEffects map[string][]sqlshape.DeliveryEffect
 	// KnownIDResolver resolves an id = ? bound parameter on a question relation
 	// to its kind (returns "", false if the ID does not exist -> target_unbound).
 	KnownIDResolver func(relation string, id sqlshape.ParamValue) (kind string, exists bool)
+	// TargetChecker validates a bound target for relations requiring named targets.
+	TargetChecker func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
+	// CalendarDueChecker validates whether a calendar query has a due instant
+	// within the watch horizon.
+	CalendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
 	// Reachable filters whether a relation is reachable in the recipient's view.
 	// Nil means all catalog relations are reachable.
 	Reachable func(rel recordrelations.Relation) bool
@@ -33,9 +38,11 @@ type CatalogAdapterOptions struct {
 // RecordRelationsCatalog adapts recordrelations into sqlshape.CatalogView
 // without duplicating SD22's relation readers.
 type RecordRelationsCatalog struct {
-	byName          map[string]sqlshape.RelationSpec
-	deliveryEffects map[string][]string
-	knownIDResolver func(relation string, id sqlshape.ParamValue) (string, bool)
+	byName             map[string]sqlshape.RelationSpec
+	deliveryEffects    map[string][]sqlshape.DeliveryEffect
+	knownIDResolver    func(relation string, id sqlshape.ParamValue) (string, bool)
+	targetChecker      func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
+	calendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
 }
 
 var _ sqlshape.CatalogView = (*RecordRelationsCatalog)(nil)
@@ -57,14 +64,16 @@ func NewRecordRelationsCatalog(opts CatalogAdapterOptions) *RecordRelationsCatal
 	for name, spec := range opts.ExtraRelations {
 		byName[strings.ToLower(name)] = spec
 	}
-	effects := map[string][]string{}
+	effects := map[string][]sqlshape.DeliveryEffect{}
 	for dest, list := range opts.DeliveryEffects {
 		effects[dest] = slices.Clone(list)
 	}
 	return &RecordRelationsCatalog{
-		byName:          byName,
-		deliveryEffects: effects,
-		knownIDResolver: opts.KnownIDResolver,
+		byName:             byName,
+		deliveryEffects:    effects,
+		knownIDResolver:    opts.KnownIDResolver,
+		targetChecker:      opts.TargetChecker,
+		calendarDueChecker: opts.CalendarDueChecker,
 	}
 }
 
@@ -73,35 +82,50 @@ func (c *RecordRelationsCatalog) LookupRelation(_, name string) (sqlshape.Relati
 	return spec, ok
 }
 
-func (c *RecordRelationsCatalog) LookupDeliveryEffects(destination string, _ string) []string {
-	return c.deliveryEffects[destination]
-}
-
-func (c *RecordRelationsCatalog) ResolveBoundID(relation string, id sqlshape.ParamValue) (string, bool) {
+func (c *RecordRelationsCatalog) ResolveIDKind(relation string, id sqlshape.ParamValue) (string, bool) {
 	if c.knownIDResolver == nil {
 		return "", false
 	}
 	return c.knownIDResolver(relation, id)
 }
 
+func (c *RecordRelationsCatalog) CheckTarget(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult {
+	if c.targetChecker == nil {
+		return sqlshape.TargetCheckResult{Permitted: true}
+	}
+	return c.targetChecker(relation, target)
+}
+
+func (c *RecordRelationsCatalog) DeliveryEffects(destination string) []sqlshape.DeliveryEffect {
+	return c.deliveryEffects[destination]
+}
+
+func (c *RecordRelationsCatalog) HasCalendarDueInstant(predicates []sqlshape.CalendarPredicate, horizonDays int) bool {
+	if c.calendarDueChecker == nil {
+		return true
+	}
+	return c.calendarDueChecker(predicates, horizonDays)
+}
+
 func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 	name := string(r.Name)
 	spec := sqlshape.RelationSpec{
-		Name:        name,
-		Columns:     slices.Clone(r.Columns),
-		Persistable: r.Persistable,
+		Name:          name,
+		DatabaseClass: string(r.Database),
+		Columns:       slices.Clone(r.Columns),
 	}
 	if r.Watch == nil {
-		// Unmarked catalog relations are not watchable; classify known never-watchable
-		// families with their SD21 §2 catalog reasons.
 		spec.Watchable = false
-		spec.UnwatchableReason = defaultUnwatchableReason(r)
+		spec.NonWatchableReason = defaultNonWatchableReason(r)
 		return spec
 	}
 	w := r.Watch
 	if w.UnwatchableReason != "" {
 		spec.Watchable = false
-		spec.UnwatchableReason = string(w.UnwatchableReason)
+		spec.NonWatchableReason = sqlshape.NonWatchableReason(w.UnwatchableReason)
+		if w.UnwatchableReason == recordrelations.UnwatchablePreviewSource {
+			spec.PreviewSource = true
+		}
 		return spec
 	}
 
@@ -113,38 +137,42 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 	spec.SupportsSinceOpen = w.SinceOpen != nil
 	spec.CoalesceNewest = w.Coalesce == "newest"
 	spec.SubscriptionScoped = w.SubscriptionScoped
-	spec.SnapshotScopedCols = slices.Clone(w.SnapshotScoped)
+	spec.SnapshotScoped = slices.Clone(w.SnapshotScoped)
 
 	for _, inp := range w.RevisionInputs {
 		spec.RevisionInputs = append(spec.RevisionInputs, sqlshape.RevisionInput{
-			Store:       inp.Store,
-			Table:       inp.Table,
-			Contract:    sqlshape.InputContract(inp.Contract),
-			ClockColumn: inp.ClockColumn,
-			ClockKind:   sqlshape.ClockKind(inp.ClockKind),
-			Generated:   inp.Generated,
+			Store:    inp.Store,
+			Table:    inp.Table,
+			Contract: sqlshape.SourceContract(inp.Contract),
 		})
+		if inp.Generated {
+			spec.Generated = true
+		}
+		if inp.Contract == recordrelations.WatchContractClock && inp.ClockColumn != "" {
+			spec.ClockColumns = append(spec.ClockColumns, sqlshape.ClockColumnSpec{
+				Column:              inp.ClockColumn,
+				Clock:               sqlshape.ClockKind(inp.ClockKind),
+				StoredInstantColumn: inp.StoredInstant,
+			})
+		}
 	}
 	for _, k := range w.Keys {
-		spec.UniqueKeys = append(spec.UniqueKeys, sqlshape.UniqueKeySpec{
+		spec.Keys = append(spec.Keys, sqlshape.KeySpec{
 			Columns:    slices.Clone(k.Columns),
 			Stability:  sqlshape.KeyStability(k.Stability),
 			Disclosure: sqlshape.KeyDisclosure(k.Disclosure),
 		})
 	}
 	if len(w.Kinds) > 0 {
-		spec.RequiresKindFilter = true
+		spec.QuestionRelation = true
 		spec.Kinds = make(map[string]sqlshape.KindSpec, len(w.Kinds))
 		for _, ke := range w.Kinds {
 			var inputs []sqlshape.RevisionInput
 			for _, inp := range ke.RevisionInputs {
 				inputs = append(inputs, sqlshape.RevisionInput{
-					Store:       inp.Store,
-					Table:       inp.Table,
-					Contract:    sqlshape.InputContract(inp.Contract),
-					ClockColumn: inp.ClockColumn,
-					ClockKind:   sqlshape.ClockKind(inp.ClockKind),
-					Generated:   inp.Generated,
+					Store:    inp.Store,
+					Table:    inp.Table,
+					Contract: sqlshape.SourceContract(inp.Contract),
 				})
 			}
 			spec.Kinds[ke.Kind] = sqlshape.KindSpec{
@@ -158,20 +186,20 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 	return spec
 }
 
-func defaultUnwatchableReason(r recordrelations.Relation) string {
+func defaultNonWatchableReason(r recordrelations.Relation) sqlshape.NonWatchableReason {
 	switch string(r.Name) {
 	case "messages", "message_parts", "held_calls", "observations", "diagnostics",
 		"watches", "watch_alternatives", "watch_history", "watch_condition_text":
-		return string(recordrelations.UnwatchableFeedsDelivery)
+		return sqlshape.NonWatchableFeedsDelivery
 	case "scan_accounting":
-		return string(recordrelations.UnwatchableHostOperation)
+		return sqlshape.NonWatchableHostOperation
 	case "git_commits", "git_commit_files", "verification_inputs", "method_choices":
-		return string(recordrelations.UnwatchableHistory)
+		return sqlshape.NonWatchableHistory
 	}
 	if r.Completeness == recordrelations.GitHistory {
-		return string(recordrelations.UnwatchableHistory)
+		return sqlshape.NonWatchableHistory
 	}
-	return "not_watchable"
+	return sqlshape.NonWatchableUndeclared
 }
 
 // WatchRelationRow is one row of the watch_relations discovery view (SD21 §5b).
@@ -211,11 +239,13 @@ func (c *RecordRelationsCatalog) DiscoverySnapshot() ([]WatchRelationRow, []Watc
 	var keyRows []WatchKeyRow
 	for _, name := range names {
 		spec := c.byName[name]
-		hasClock := false
-		for _, inp := range spec.RevisionInputs {
-			if inp.Contract == sqlshape.ContractClock {
-				hasClock = true
-				break
+		hasClock := len(spec.ClockColumns) > 0
+		if !hasClock {
+			for _, inp := range spec.RevisionInputs {
+				if inp.Contract == sqlshape.ContractClock {
+					hasClock = true
+					break
+				}
 			}
 		}
 		relRows = append(relRows, WatchRelationRow{
@@ -223,11 +253,11 @@ func (c *RecordRelationsCatalog) DiscoverySnapshot() ([]WatchRelationRow, []Watc
 			Watchable:         spec.Watchable,
 			Kind:              string(spec.Kind),
 			RevisionScope:     string(spec.RevisionScope),
-			UnwatchableReason: spec.UnwatchableReason,
+			UnwatchableReason: string(spec.NonWatchableReason),
 			SupportsSinceOpen: spec.SupportsSinceOpen,
 			HasClockInput:     hasClock,
 		})
-		for _, k := range spec.UniqueKeys {
+		for _, k := range spec.Keys {
 			keyRows = append(keyRows, WatchKeyRow{
 				Relation:   spec.Name,
 				Columns:    slices.Clone(k.Columns),
@@ -236,25 +266,9 @@ func (c *RecordRelationsCatalog) DiscoverySnapshot() ([]WatchRelationRow, []Watc
 			})
 		}
 	}
-	refusals := []WatchRefusalRow{
-		{Reason: string(sqlshape.RefusalInvalidSQL)},
-		{Reason: string(sqlshape.RefusalParameters)},
-		{Reason: string(sqlshape.RefusalRelationNotWatchable)},
-		{Reason: string(sqlshape.RefusalRelationRemoved)},
-		{Reason: string(sqlshape.RefusalFeedsOwnDelivery)},
-		{Reason: string(sqlshape.RefusalClockDependent)},
-		{Reason: string(sqlshape.RefusalNonDeterministic)},
-		{Reason: string(sqlshape.RefusalTargetUnbound)},
-		{Reason: string(sqlshape.RefusalKindRequired)},
-		{Reason: string(sqlshape.RefusalColumnNotApplicable)},
-		{Reason: string(sqlshape.RefusalOccurrenceShape)},
-		{Reason: string(sqlshape.RefusalKeyRequired)},
-		{Reason: string(sqlshape.RefusalKeyNotUnique)},
-		{Reason: string(sqlshape.RefusalKeyNotProjected)},
-		{Reason: string(sqlshape.RefusalSnapshotScopedID)},
-		{Reason: string(sqlshape.RefusalScopeNotStanding)},
-		{Reason: string(sqlshape.RefusalCrossDatabase)},
-		{Reason: string(sqlshape.RefusalBudget)},
+	refusals := make([]WatchRefusalRow, len(sqlshape.RefusalPrecedence))
+	for i, reason := range sqlshape.RefusalPrecedence {
+		refusals[i] = WatchRefusalRow{Reason: string(reason)}
 	}
 	return relRows, keyRows, refusals
 }

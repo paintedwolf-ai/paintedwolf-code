@@ -37,17 +37,17 @@ func TestRecordRelationsCatalogAdapterAndDiscovery(t *testing.T) {
 
 	cat := NewRecordRelationsCatalog(CatalogAdapterOptions{
 		Relations: customRels,
-		DeliveryEffects: map[string][]string{
-			"session_wake": {"messages"},
+		DeliveryEffects: map[string][]sqlshape.DeliveryEffect{
+			"session_wake": {{Relation: "messages"}},
 		},
 	})
 
 	// 1. Watchable relation admitted cleanly via sqlshape.Analyze.
 	authOK := sqlshape.AuthorizerFacts{
 		Compiled: true,
-		Reads: []sqlshape.ColumnRead{
-			{Database: "main", Relation: "scan_findings", Column: "finding_id"},
-			{Database: "main", Relation: "scan_findings", Column: "state"},
+		Reads: []sqlshape.AuthorizerRead{
+			{Schema: "main", Relation: "scan_findings", Column: "finding_id"},
+			{Schema: "main", Relation: "scan_findings", Column: "state"},
 		},
 	}
 	ana, ref := sqlshape.Analyze(sqlshape.AnalyzeRequest{
@@ -58,14 +58,14 @@ func TestRecordRelationsCatalogAdapterAndDiscovery(t *testing.T) {
 	if ref != nil {
 		t.Fatalf("expected scan_findings admitted, got refusal %+v", ref)
 	}
-	if ana.KeyStability != sqlshape.KeyStabilityStable || ana.KeyDisclosure != sqlshape.KeyDisclosureRetained {
+	if ana.KeyStability != sqlshape.KeyStable || ana.KeyDisclosure != sqlshape.KeyDisclosureRetained {
 		t.Fatalf("expected stable/retained key metadata, got stability=%s disclosure=%s", ana.KeyStability, ana.KeyDisclosure)
 	}
 
 	// 2. Never-watchable relation (messages) refused with feeds_delivery.
 	authMsg := sqlshape.AuthorizerFacts{
 		Compiled: true,
-		Reads:    []sqlshape.ColumnRead{{Database: "main", Relation: "messages", Column: "message_id"}},
+		Reads:    []sqlshape.AuthorizerRead{{Schema: "main", Relation: "messages", Column: "message_id"}},
 	}
 	_, ref = sqlshape.Analyze(sqlshape.AnalyzeRequest{
 		SQL:         "SELECT message_id FROM messages",
@@ -84,7 +84,7 @@ func TestRecordRelationsCatalogAdapterAndDiscovery(t *testing.T) {
 	if len(keys) != 1 || keys[0].Relation != "scan_findings" {
 		t.Fatalf("expected 1 discovery key for scan_findings, got %+v", keys)
 	}
-	if len(refusals) < 10 {
-		t.Fatalf("expected full closed refusal vocabulary, got %d", len(refusals))
+	if len(refusals) != len(sqlshape.RefusalPrecedence) {
+		t.Fatalf("expected full closed refusal vocabulary (%d), got %d", len(sqlshape.RefusalPrecedence), len(refusals))
 	}
 }

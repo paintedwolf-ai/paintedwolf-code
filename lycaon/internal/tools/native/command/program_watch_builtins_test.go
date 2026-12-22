@@ -23,9 +23,9 @@ type stubWatchEval struct {
 }
 
 func (s *stubWatchEval) Authorize(_ context.Context, _ queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
-	reads := []sqlshape.ColumnRead{
-		{Database: "main", Relation: "scan_findings", Column: "finding_id"},
-		{Database: "main", Relation: "scan_findings", Column: "state"},
+	reads := []sqlshape.AuthorizerRead{
+		{Schema: "main", Relation: "scan_findings", Column: "finding_id"},
+		{Schema: "main", Relation: "scan_findings", Column: "state"},
 	}
 	var funcs []string
 	if strings.Contains(strings.ToLower(req.SQL), "datetime(") {
