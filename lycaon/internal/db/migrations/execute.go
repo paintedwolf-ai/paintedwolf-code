@@ -30,6 +30,10 @@ const (
 // Inspect reads the revision and exact physical schema from the provided connection.
 type Inspect func(context.Context, DBTX) (Baseline, error)
 
+// ErrLedgerMismatch reports that recorded migration rows disagree with
+// registered migration history.
+var ErrLedgerMismatch = errors.New("migration ledger mismatch")
+
 // CheckLedger verifies recorded migration identities and checksums.
 func (r *Registry) CheckLedger(ctx context.Context, database DBTX, revision int) error {
 	rows, err := database.QueryContext(ctx, `SELECT id, checksum, from_revision, to_revision FROM schema_migrations ORDER BY to_revision`)
@@ -45,7 +49,7 @@ func (r *Registry) CheckLedger(ctx context.Context, database DBTX, revision int)
 		}
 		step, ok := r.byID[id]
 		if !ok || step.From.Revision != from || step.To.Revision != to || to > revision || (r.sealed(step) && checksum != step.Checksum) {
-			return fmt.Errorf("migration ledger entry %q differs from registered history", id)
+			return fmt.Errorf("%w: migration ledger entry %q differs from registered history", ErrLedgerMismatch, id)
 		}
 	}
 	return rows.Err()
