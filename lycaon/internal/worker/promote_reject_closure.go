@@ -76,7 +76,7 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 				continue
 			}
 			laterTask := lookupTask(id)
-			dep, err := s.sameLaneDependent(parentTask, laterTask)
+			dep, err := sameLaneDependent(parentTask, laterTask)
 			if err != nil {
 				return err
 			}
@@ -153,7 +153,7 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 // the same lane (or through checkpoint ancestry). A result rebuilt from the
 // project after a lane refresh has a different workspace root and no checkpoint
 // ancestry edge back to earlierTask, so it is not dependent.
-func (s *MergeService) sameLaneDependent(earlierTask, laterTask *api.WorkerTask) (bool, error) {
+func sameLaneDependent(earlierTask, laterTask *api.WorkerTask) (bool, error) {
 	if earlierTask == nil || laterTask == nil {
 		return true, nil
 	}
