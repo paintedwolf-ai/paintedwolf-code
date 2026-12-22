@@ -143,9 +143,11 @@ fi
         env = {"PATH": str(self.tmp) + os.pathsep + os.environ["PATH"], "MODULE": str((self.repo / "lycaon").resolve()),
                "TOOLCHAIN": str(toolchain), "PROBES": str(probes), "GOROOT": str(self.tmp / "old")}
 
-        def check(*args):
+        def check(*args, env=None):
             probe = 'GO111MODULE=off go version && echo "$GOROOT"'
             self.assertEqual(subprocess.check_output(["sh", "-c", probe], text=True).splitlines(),
+                             ["module", str(toolchain)])
+            self.assertEqual(subprocess.check_output(["sh", "-c", probe], env=env, text=True).splitlines(),
                              ["module", str(toolchain)])
             return "checked", [], False
 
