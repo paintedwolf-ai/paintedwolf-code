@@ -56,7 +56,15 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, 0)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
+			invariantstest.Expect(t, result, tc.want, 0)
+			if tc.want == invariantstest.Violates {
+				file := "internal/app/app_test.go"
+				if name == "shared helper outside the guard" {
+					file = "internal/testutil/helper.go"
+				}
+				invariantstest.ExpectSite(t, result.Violations, file, 5, file)
+			}
 		})
 	}
 }
@@ -113,18 +121,23 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	}
 }
 
-// A direct read of the guarded field invariantstest.Fails; reads through the accessor pass.
+// A direct field read fails. The same method may use the accessor.
 func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 	t.Parallel()
-	files := map[string]string{
-		"lycaon/internal/coordinator/loopwake/admission.go": "package loopwake\n\nimport \"sync\"\n\n" +
-			"type Admission struct {\n\tdepsMu sync.RWMutex\n\tdeps   int\n}\n\n" +
-			"func (l *Admission) setDeps(d int) { l.depsMu.Lock(); l.deps = d; l.depsMu.Unlock() }\n" +
-			"func (l *Admission) loopDeps() int { l.depsMu.RLock(); defer l.depsMu.RUnlock(); return l.deps }\n" +
-			"func (l *Admission) Good() int     { return l.loopDeps() }\n" +
-			"func (l *Admission) Bad() int      { return l.deps }\n",
+	tc := argumentCase{
+		"loop-admission-deps-read-through-accessor", "internal/coordinator/loopwake/admission.go",
+		`package loopwake
+import "sync"
+type Admission struct {
+ depsMu sync.RWMutex
+ deps int
+}
+func (l *Admission) setDeps(d int) { l.depsMu.Lock(); l.deps = d; l.depsMu.Unlock() }
+func (l *Admission) loopDeps() int { l.depsMu.RLock(); defer l.depsMu.RUnlock(); return l.deps }
+func (l *Admission) probe() int { return l.$ }
+`, "deps", "loopDeps()", 9, nil,
 	}
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "loop-admission-deps-read-through-accessor")), invariantstest.Violates, 1)
+	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
 }
 
 // Comparing an epoch with nil asks whether one exists; comparing two
