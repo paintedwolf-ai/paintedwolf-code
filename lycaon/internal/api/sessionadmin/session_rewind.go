@@ -57,6 +57,9 @@ func (s *Rewind) HandleRewindSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Rewind) writeRewindError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.responses.ConfinementError(w, r, err) {
+		return
+	}
 	var blocked *sourceledger.RewindBlockedError
 	switch {
 	case errors.As(err, &blocked):

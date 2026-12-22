@@ -1,0 +1,45 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+context_schema:
+  optional:
+    - reason
+    - remedy
+    - profile
+title: Sandbox unavailable
+message: >-
+  This operation requires process confinement, which is not available on this host right now.
+suggested_action: >-
+  {% if remedy == "install_package" -%}
+  Install the Painted Wolf Code Linux package so its AppArmor profile ({% if profile %}{{ profile }}{% else %}painted-wolf-code{% endif %}) permits confined execution, then try again.
+  {%- elif remedy == "load_engine_profile" -%}
+  Load the engine AppArmor profile{% if profile %} ({{ profile }}){% endif %} for this build, then try again.
+  {%- elif remedy == "enable_user_namespaces" -%}
+  Enable unprivileged user namespaces on this host, then try again.
+  {%- elif remedy == "review_namespace_limits" -%}
+  Increase or free user namespace quota on this host, then try again.
+  {%- elif remedy == "review_host_policy" -%}
+  Check the host security policy blocking user namespaces, then try again.
+  {%- elif remedy == "upgrade_kernel" -%}
+  Update to a supported Linux kernel with Landlock, seccomp, and user namespaces enabled, then try again.
+  {%- elif remedy == "allow_descendant_inspection" -%}
+  Allow process descendant inspection required by the sandbox supervisor, then try again.
+  {%- else -%}
+  Check the host sandbox configuration and try again.
+  {%- endif %}
+scenarios:
+  - id: default
+    vars: {}
+  - id: apparmor_package
+    vars:
+      reason: user_namespaces_denied_apparmor
+      remedy: install_package
+      profile: painted-wolf-code
+  - id: apparmor_nix
+    vars:
+      reason: user_namespaces_denied_apparmor
+      remedy: load_engine_profile
+      profile: /nix/store/example/etc/apparmor.d/painted-wolf-code
+  - id: kernel_floor
+    vars:
+      reason: landlock_unavailable
+      remedy: upgrade_kernel
