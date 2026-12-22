@@ -15,7 +15,7 @@ func TestReleasedV102ToolInventoryMatchesProvenanceArtifact(t *testing.T) {
 	t.Parallel()
 
 	root := configlayout.FindModuleRoot()
-	raw, err := os.ReadFile(filepath.Join(root, "schemas", "released-v1.0.2-tool-inventory.json"))
+	raw, err := os.ReadFile(filepath.Join(configlayout.SchemasDir(root), "released-v1.0.2-tool-inventory.json"))
 	if err != nil {
 		t.Fatalf("read released-v1.0.2-tool-inventory.json: %v", err)
 	}

@@ -61,7 +61,7 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 			Kind: recordrelations.CoordinationKind,
 			Write: &recordrelations.WriteSpec{
 				Operations: []recordrelations.WriteOperation{
-					{ID: "workers.start", ReleasedTools: []string{"task"}},
+					{ID: "workers.start", ReleasedTools: []string{"delegate_dispatch"}},
 				},
 			},
 		},
