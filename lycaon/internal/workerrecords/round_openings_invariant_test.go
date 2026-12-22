@@ -123,7 +123,6 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	var (
 		allSent             []int64
 		blockedSeqs         = map[int64]bool{}
-		oversizedSeqs       = map[int64]bool{}
 		answeredOpeningSeen = map[int64]int{}
 		nextJobNum          = 2
 		roundActive         = true
@@ -151,7 +150,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	}
 
 	// Send an initial burst that overflows MaxFrameInstructionBytes (> 16 KiB)
-	// plus one blocked and one oversized instruction.
+	// plus one blocked instruction.
 	for i := range 6 {
 		body := strings.Repeat(fmt.Sprintf("%d", i), 4000) // 4000 bytes each -> 4 fit in 16 KiB
 		m, err := f.store.AppendMessage(t.Context(), f.coord, nextOp("burst"), w.WorkerID, workerrecords.MessageSpec{Body: body})
@@ -183,7 +182,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			t.Fatalf("step %d: missing active frame", step)
 		}
 		for _, inst := range frame.Instructions {
-			if blockedSeqs[inst.Seq] || oversizedSeqs[inst.Seq] {
+			if blockedSeqs[inst.Seq] {
 				t.Fatalf("step %d: unshowable seq %d appeared in round %d opening", step, inst.Seq, frame.Ordinal)
 			}
 		}

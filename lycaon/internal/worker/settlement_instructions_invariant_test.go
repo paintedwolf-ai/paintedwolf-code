@@ -89,14 +89,17 @@ func deliveredResult(legStatus string) api.WorkerResult {
 }
 
 // Invariants I1 (full table at CompleteJob), I5 (stop/cancel wins over
-// outstanding instructions), and I7 (settled round with an outstanding
-// instruction either admits a next round holding it or leaves the worker
-// stopped with it still outstanding).
+// outstanding instructions), I7 (settled round with an outstanding instruction
+// either admits a next round holding it or leaves the worker stopped with it
+// still outstanding), and I15 (unshowable instructions start nothing).
 func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 	cases := []struct {
 		name            string
+		resultStatus    string
+		provenance      string
 		legStatus       string
 		sendInstruction bool
+		instructionBody string
 		blockIt         bool
 		cancelRequested bool
 		refusal         workerstate.NextRefusal
@@ -104,6 +107,7 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 		wantStartedBy   workerrecords.RoundStartedBy
 		wantNextRefused workerstate.NextRefusal
 		wantPriorLeg    string
+		wantOutstanding bool
 	}{
 		{
 			name:            "complete with outstanding admits instruction round",
@@ -140,12 +144,29 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			wantStartedBy:   workerrecords.StartedByContinuation,
 		},
 		{
+			name:            "failed round with outstanding starts nothing and keeps it outstanding",
+			resultStatus:    string(api.WorkerSummaryStatusFailed),
+			legStatus:       "complete",
+			sendInstruction: true,
+			wantNextRound:   0,
+			wantOutstanding: true,
+		},
+		{
+			name:            "non-report provenance with outstanding starts nothing and keeps it outstanding",
+			provenance:      "spend_limit",
+			legStatus:       "complete",
+			sendInstruction: true,
+			wantNextRound:   0,
+			wantOutstanding: true,
+		},
+		{
 			name:            "host refusal comes before outstanding instruction",
 			legStatus:       "complete",
 			sendInstruction: true,
 			refusal:         workerstate.RefusalSpendLimit,
 			wantNextRound:   0,
 			wantNextRefused: workerstate.RefusalSpendLimit,
+			wantOutstanding: true,
 		},
 		{
 			name:            "cancel requested wins over outstanding instruction (I5)",
@@ -153,12 +174,20 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			sendInstruction: true,
 			cancelRequested: true,
 			wantNextRound:   0,
+			wantOutstanding: true,
 		},
 		{
 			name:            "blocked message is not outstanding and starts nothing (I15)",
 			legStatus:       "complete",
 			sendInstruction: true,
 			blockIt:         true,
+			wantNextRound:   0,
+		},
+		{
+			name:            "oversized instruction cannot be shown and starts nothing (I15)",
+			legStatus:       "complete",
+			sendInstruction: true,
+			instructionBody: strings.Repeat("x", workerrecords.MaxFrameInstructionBytes+64),
 			wantNextRound:   0,
 		},
 	}
@@ -176,8 +205,12 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 
 			var sentSeq int64
 			if tc.sendInstruction {
+				body := tc.instructionBody
+				if body == "" {
+					body = "follow-up check"
+				}
 				m, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-1"}, f.worker.WorkerID, workerrecords.MessageSpec{
-					Body: "follow-up check",
+					Body: body,
 				})
 				testutil.FailErr(t, "append instruction", err)
 				sentSeq = m.Seq
@@ -191,7 +224,14 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 				testutil.FailErr(t, "mark cancel requested", err)
 			}
 
-			comp, err := f.store.CompleteJob(t.Context(), "job-1", deliveredResult(tc.legStatus), token, api.WorkerMergeStatusNone, false, "", "", "")
+			res := deliveredResult(tc.legStatus)
+			if tc.resultStatus != "" {
+				res.Status = tc.resultStatus
+			}
+			if tc.provenance != "" {
+				res.Provenance = tc.provenance
+			}
+			comp, err := f.store.CompleteJob(t.Context(), "job-1", res, token, api.WorkerMergeStatusNone, false, "", "", "")
 			testutil.FailErr(t, "complete job-1", err)
 			if !comp.Committed {
 				t.Fatal("completion did not commit")
@@ -214,7 +254,7 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 				if tc.sendInstruction && (len(frame.Instructions) != 1 || frame.Instructions[0].Seq != sentSeq) {
 					t.Fatalf("round 2 opening instructions = %+v, want seq %d", frame.Instructions, sentSeq)
 				}
-			} else if tc.sendInstruction && !tc.blockIt {
+			} else if tc.wantOutstanding {
 				// I7: worker stopped with instruction still outstanding.
 				out, err := f.records.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
 					Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
