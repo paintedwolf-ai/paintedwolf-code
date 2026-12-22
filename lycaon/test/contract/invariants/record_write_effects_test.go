@@ -55,7 +55,12 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			want:   invariantstest.Violates,
 		},
 		"host_state_reaches_process_launch": {
-			body:   "package fx\n\nimport \"os/exec\"\n\nfunc Apply() error { return exec.Command(\"true\").Run() }\n",
+			body:   "package fx\n\nimport \"os/exec\"\n\nfunc Apply() error { _ = exec.Command(\"true\"); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_reaches_process_cmd_run": {
+			body:   "package fx\n\nimport \"os/exec\"\n\nfunc Apply(c *exec.Cmd) error { return c.Run() }\n",
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
