@@ -68,18 +68,27 @@ func (m *approvingCheckpointManager) count() int {
 type approvingWriteRootGate struct {
 	mu       sync.Mutex
 	requests int
+	grants   []pathgrant.Path
 }
 
 func (*approvingWriteRootGate) ReviewPathRefusals(context.Context, command.PathRefusalReview) {}
 
 func (g *approvingWriteRootGate) Authorize(_ context.Context, in command.SandboxWriteRootAsk) (command.SandboxWriteRootResult, error) {
+	grant := pathgrant.Path{Path: pathgrant.Canonical(in.ProposedWriteRoot), Access: pathgrant.AccessWrite}
 	g.mu.Lock()
 	g.requests++
+	g.grants = append(g.grants, grant)
 	g.mu.Unlock()
 	return command.SandboxWriteRootResult{
 		Authorized: true,
-		Access:     &pathgrant.Path{Path: in.ProposedWriteRoot, Access: pathgrant.AccessWrite},
+		Access:     &grant,
 	}, nil
+}
+
+func (g *approvingWriteRootGate) PathGrants(string, string) []pathgrant.Path {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]pathgrant.Path(nil), g.grants...)
 }
 
 func (*approvingWriteRootGate) AuthorizeRead(_ context.Context, _ command.SandboxReadPathAsk) (command.SandboxReadPathResult, error) {
@@ -124,6 +133,7 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 	writeGate := new(approvingWriteRootGate)
 	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
 	f.Host.Executor.Approvals.SetCheckpointManager(ctx, approver, gate)
+	f.Host.Executor.Boundary.SetPathGrantsSource(writeGate.PathGrants)
 	f.Host.Commands.SetSandboxWriteRootGate(writeGate)
 	// Ordinary writable control outside the project root proves the approval
 	// path is live and can grant ordinary writes, so protected refusals below
