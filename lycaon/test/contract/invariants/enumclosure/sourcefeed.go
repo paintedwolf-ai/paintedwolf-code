@@ -86,7 +86,7 @@ func checkEmitDoors(r *invariants.Run) {
 	for value, name := range declared {
 		family, operation, ok := strings.Cut(value, ".")
 		if !ok || family == "" || operation == "" {
-			r.Report("%s = %q must contain a door family and operation", name.Name(), value)
+			r.ReportAt(name.Pos(), name.Name(), "%s = %q must contain a door family and operation", name.Name(), value)
 		}
 	}
 	r.Agree(snib.Side{Name: "declared doors", Items: enumItems(declared)}, snib.Side{Name: "registered emit sites", Items: registered})
