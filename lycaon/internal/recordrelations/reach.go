@@ -69,8 +69,8 @@ type Reach struct {
 	DeniedWriteOperations map[string]bool
 	// DeniedKinds records record kinds explicitly denied by resolved approval
 	// rules (for example a project deny rule on coordination).
-	DeniedKinds map[Kind]bool
-	AskKinds    map[Kind]bool
+	DeniedKinds      map[Kind]bool
+	AskKinds         map[Kind]bool
 	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
 	CommandScope     CommandScope
 	RootRelations    []string

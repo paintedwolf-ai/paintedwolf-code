@@ -486,4 +486,3 @@ func discriminatorsDisjoint(a, b *WriteDiscriminator) bool {
 	}
 	return true
 }
-

@@ -61,19 +61,19 @@ func ValidWriteMode(m WriteMode) bool {
 type WriteRefusalReason string
 
 const (
-	ReasonReadOnlyRelation        WriteRefusalReason = "read_only_relation"
-	ReasonWithheldKind            WriteRefusalReason = "withheld_kind"
-	ReasonRoleDenied              WriteRefusalReason = "role_denied"
-	ReasonOperationDenied         WriteRefusalReason = "operation_denied"
-	ReasonUnknownOperation        WriteRefusalReason = "unknown_operation"
-	ReasonOperationAmbiguous      WriteRefusalReason = "operation_ambiguous"
+	ReasonReadOnlyRelation         WriteRefusalReason = "read_only_relation"
+	ReasonWithheldKind             WriteRefusalReason = "withheld_kind"
+	ReasonRoleDenied               WriteRefusalReason = "role_denied"
+	ReasonOperationDenied          WriteRefusalReason = "operation_denied"
+	ReasonUnknownOperation         WriteRefusalReason = "unknown_operation"
+	ReasonOperationAmbiguous       WriteRefusalReason = "operation_ambiguous"
 	ReasonConflictClauseNotAllowed WriteRefusalReason = "conflict_clause_not_allowed"
-	ReasonContextNotAllowed       WriteRefusalReason = "write_context_not_allowed"
-	ReasonReadOnlyMode            WriteRefusalReason = "read_only"
-	ReasonFormNotAllowed          WriteRefusalReason = "form_not_allowed"
-	ReasonHostOwnedColumn         WriteRefusalReason = "host_owned_column"
-	ReasonNotOwnWorker            WriteRefusalReason = "not_own_worker"
-	ReasonColumnNotAllowed        WriteRefusalReason = "column_not_allowed"
+	ReasonContextNotAllowed        WriteRefusalReason = "write_context_not_allowed"
+	ReasonReadOnlyMode             WriteRefusalReason = "read_only"
+	ReasonFormNotAllowed           WriteRefusalReason = "form_not_allowed"
+	ReasonHostOwnedColumn          WriteRefusalReason = "host_owned_column"
+	ReasonNotOwnWorker             WriteRefusalReason = "not_own_worker"
+	ReasonColumnNotAllowed         WriteRefusalReason = "column_not_allowed"
 )
 
 // WriteError is a typed refusal from write authorization.

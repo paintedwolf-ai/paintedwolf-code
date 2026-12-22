@@ -124,18 +124,18 @@ func (m *ToolMode) UnmarshalYAML(node *yaml.Node) error {
 }
 
 type toolProfileFile struct {
-	ID              string                            `yaml:"id"`
-	Description     string                            `yaml:"description"`
-	Tools           map[string]ToolMode               `yaml:"tools"`
-	DenyTools       []string                          `yaml:"deny_tools"`
-	MCPDeny         []string                          `yaml:"mcp_deny"`
-	ReadScope       string                            `yaml:"read_scope"`
-	WriteScope      string                            `yaml:"write_scope"`
-	ReadScopes      []string                          `yaml:"read_scopes"`
-	WriteScopes     []string                          `yaml:"write_scopes"`
-	WaitConditions  []string                          `yaml:"wait_conditions"`
-	WatchConditions []string                          `yaml:"watch_conditions"`
-	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	ID                        string                            `yaml:"id"`
+	Description               string                            `yaml:"description"`
+	Tools                     map[string]ToolMode               `yaml:"tools"`
+	DenyTools                 []string                          `yaml:"deny_tools"`
+	MCPDeny                   []string                          `yaml:"mcp_deny"`
+	ReadScope                 string                            `yaml:"read_scope"`
+	WriteScope                string                            `yaml:"write_scope"`
+	ReadScopes                []string                          `yaml:"read_scopes"`
+	WriteScopes               []string                          `yaml:"write_scopes"`
+	WaitConditions            []string                          `yaml:"wait_conditions"`
+	WatchConditions           []string                          `yaml:"watch_conditions"`
+	CommandEffects            []toolcontract.CommandEffectClass `yaml:"command_effects"`
 	Records                   []recordrelations.Kind            `yaml:"records"`
 	RecordWrites              []recordrelations.Kind            `yaml:"record_writes"`
 	RecordWriteOperations     []string                          `yaml:"record_write_operations"`
