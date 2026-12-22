@@ -24,7 +24,7 @@ var writeDoor = []invariants.Invariant{{
 			{Pkg: "os", Name: "OpenFile"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			if isDoorTestSupport(f) || invariants.Under(f, "internal/fseffect") {
+			if isDoorTestSupport(f) {
 				continue
 			}
 			var found []token.Pos

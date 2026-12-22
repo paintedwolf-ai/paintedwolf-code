@@ -28,8 +28,8 @@ var watchCoverage = []invariants.Invariant{{
 		}
 		consults := coverageConsultingFuncs(funcs)
 		for _, fn := range funcs {
-			if fn.comparesEpochs && !r.Exempt(fn.key) && !consults[fn] {
-				r.Report("%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key)
+			if fn.comparesEpochs.IsValid() && !consults[fn] {
+				r.ReportAt(fn.comparesEpochs, fn.key, "%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key)
 			}
 		}
 	},
@@ -39,7 +39,7 @@ type epochFunc struct {
 	key            string // repo-relative file:FuncName
 	name           string // function name alone, for call resolution
 	pkg            string // repo-relative package directory
-	comparesEpochs bool
+	comparesEpochs token.Pos
 	consults       bool
 	calls          []string
 }
@@ -53,13 +53,13 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 			if (node.Op == token.EQL || node.Op == token.NEQ) &&
 				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
 				(namesEpoch(node.X) || namesEpoch(node.Y)) {
-				info.comparesEpochs = true
+				info.comparesEpochs = node.Pos()
 			}
 		case *ast.CallExpr:
 			name, pkg := epochCallName(node)
 			switch {
 			case pkg == "repochange" && name == "EpochCurrent":
-				info.comparesEpochs = true
+				info.comparesEpochs = node.Pos()
 			case pkg == "repochange" && (name == "Coverage" || name == "DirWatched"):
 				info.consults = true
 			case name != "":

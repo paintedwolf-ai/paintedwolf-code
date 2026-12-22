@@ -60,9 +60,6 @@ var citationSurfaces = []invariants.Invariant{{
 		}
 		calls := 0
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/evidence", "internal/citationmd") {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				calls++
 				if citationSurfaceFiles[f.Rel] {
