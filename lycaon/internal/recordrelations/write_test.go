@@ -38,6 +38,7 @@ func TestClassifyWriteSQLCTEsConflictsAndScalarReplace(t *testing.T) {
 	t.Parallel()
 
 	t.Run("cte_insert_select_classified_as_insert_select", func(t *testing.T) {
+		t.Parallel()
 		got, err := ClassifyWriteSQL("WITH pending AS (SELECT 'w1' AS name, 'brief' AS brief) INSERT INTO workers(name, brief) SELECT name, brief FROM pending")
 		if err != nil {
 			t.Fatalf("ClassifyWriteSQL error: %v", err)
@@ -51,6 +52,7 @@ func TestClassifyWriteSQLCTEsConflictsAndScalarReplace(t *testing.T) {
 	})
 
 	t.Run("scalar_replace_is_not_conflict_clause", func(t *testing.T) {
+		t.Parallel()
 		stmts := []string{
 			"INSERT INTO shared_findings(summary, body, ref) VALUES (replace('a-b', '-', '_'), 'body', 'ref')",
 			"UPDATE workers SET results_ahead = 2 WHERE replace(name, 'x', 'y') = 'w1'",
@@ -68,6 +70,7 @@ func TestClassifyWriteSQLCTEsConflictsAndScalarReplace(t *testing.T) {
 	})
 
 	t.Run("conflict_clauses_detected", func(t *testing.T) {
+		t.Parallel()
 		stmts := []string{
 			"REPLACE INTO shared_findings(summary, body, ref) VALUES ('s', 'b', 'r')",
 			"INSERT OR REPLACE INTO shared_findings(summary, body, ref) VALUES ('s', 'b', 'r')",
@@ -87,6 +90,7 @@ func TestClassifyWriteSQLCTEsConflictsAndScalarReplace(t *testing.T) {
 	})
 
 	t.Run("discriminator_literal_extracted", func(t *testing.T) {
+		t.Parallel()
 		got, err := ClassifyWriteSQL("INSERT INTO user_questions(kind, prompt) VALUES ('secret', 'API key?')")
 		if err != nil {
 			t.Fatalf("ClassifyWriteSQL error: %v", err)
@@ -311,6 +315,10 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	}); !dec.Allowed {
 		t.Fatalf("in-flight worker non-new-round write under coordination deny = %+v, want allowed", dec)
 	}
+}
+
+func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T) {
+	t.Parallel()
 
 	workersRel := Relation{
 		Name:    "workers",

@@ -19,8 +19,8 @@ const (
 	WriteContextTrigger          WriteContext = "trigger"
 )
 
-// AllWriteContexts lists every execution context in the authority matrix.
-var AllWriteContexts = []WriteContext{
+// allWriteContexts lists every execution context in the authority matrix.
+var allWriteContexts = []WriteContext{
 	WriteContextForegroundSQLite,
 	WriteContextForegroundPython,
 	WriteContextBackgroundJob,
@@ -28,6 +28,11 @@ var AllWriteContexts = []WriteContext{
 	WriteContextWait,
 	WriteContextSubscribe,
 	WriteContextTrigger,
+}
+
+// WriteContexts returns a copy of every execution context in the matrix.
+func WriteContexts() []WriteContext {
+	return slices.Clone(allWriteContexts)
 }
 
 // AdmitsWrite reports whether ctx is an interactive foreground context that may
@@ -45,16 +50,21 @@ const (
 	WriteModeReadOnly WriteMode = "read_only"
 )
 
-// AllWriteModes lists every session mode in the authority matrix.
-var AllWriteModes = []WriteMode{
+// allWriteModes lists every session mode in the authority matrix.
+var allWriteModes = []WriteMode{
 	WriteModeNormal,
 	WriteModeAsk,
 	WriteModeReadOnly,
 }
 
+// WriteModes returns a copy of every session mode in the authority matrix.
+func WriteModes() []WriteMode {
+	return slices.Clone(allWriteModes)
+}
+
 // ValidWriteMode reports whether m is one of the closed session write modes.
 func ValidWriteMode(m WriteMode) bool {
-	return slices.Contains(AllWriteModes, m)
+	return slices.Contains(allWriteModes, m)
 }
 
 // WriteRefusalReason is the closed typed reason why a write statement was refused.

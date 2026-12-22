@@ -98,7 +98,8 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 				"lycaon/internal/fx/fx.go": tc.body,
 			}
 			rule := invariants.Invariant{
-				Name: "fixture-record-write-effect",
+				Name:    "fixture-record-write-effect",
+				Anchors: []invariants.Anchor{invariants.Package("internal/fx")},
 				Check: func(r *invariants.Run) {
 					forbiddencalls.CheckServiceEffectClass(r, r.Types(), "fixture_rel", svcPath, tc.effect)
 				},

@@ -125,7 +125,7 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				continue
 			}
 			if spec.Authority == recordrelations.ColumnAgent {
-				if recordrelations.AlwaysHostColumns[col] {
+				if recordrelations.IsAlwaysHostColumn(col) {
 					t.Errorf("relation %s declares authority column %s as agent", rel.Name, col)
 				}
 				if requiresCols[col] {
@@ -179,6 +179,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 	}
 
 	t.Run("authority_column_as_agent", func(t *testing.T) {
+		t.Parallel()
 		raw := []byte(`relations:
   bad_rel:
     database: records
@@ -207,6 +208,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 	})
 
 	t.Run("owner_past_ownership", func(t *testing.T) {
+		t.Parallel()
 		for _, badOwner := range []string{"peer_leg", "other_coordinator_workers", "parent_session"} {
 			raw := []byte(`relations:
   bad_rel:
@@ -236,6 +238,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 	})
 
 	t.Run("overlapping_operations_rejected", func(t *testing.T) {
+		t.Parallel()
 		raw := []byte(`relations:
   bad_rel:
     database: records
@@ -269,6 +272,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 	})
 
 	t.Run("conflicting_column_shapes_across_relations", func(t *testing.T) {
+		t.Parallel()
 		cat := recordrelations.Catalog{
 			Relations: map[recordrelations.Name]recordrelations.Entry{
 				"rel_a": baseEntry(&recordrelations.WriteSpec{
@@ -309,6 +313,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 	})
 
 	t.Run("unknown_field_in_write_block_rejected", func(t *testing.T) {
+		t.Parallel()
 		raw := []byte(`relations:
   bad_rel:
     database: records

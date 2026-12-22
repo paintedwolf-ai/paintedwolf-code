@@ -321,7 +321,7 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 	contractcheck.FailErr(t, "NarrowProfileRecords", err)
 	narrowedProfile.ID = bundled[0].ID + "_v102_overlay"
 
-	profiles := append(bundled, narrowedProfile)
+	profiles := append(slices.Clone(bundled), narrowedProfile)
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	catalogRelations := recordrelations.All()
 	topologies := matrixTopologyCases()
@@ -386,7 +386,7 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 							colSets = append(colSets, []string{hc})
 						}
 					}
-					for _, form := range recordrelations.AllWriteForms {
+					for _, form := range recordrelations.WriteForms() {
 						for _, cols := range colSets {
 							if form == recordrelations.WriteFormDelete && len(cols) > 0 {
 								continue
@@ -394,8 +394,8 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 							if form != recordrelations.WriteFormDelete && len(cols) == 0 && rel.Write != nil {
 								continue
 							}
-							for _, wctx := range recordrelations.AllWriteContexts {
-								for _, mode := range recordrelations.AllWriteModes {
+							for _, wctx := range recordrelations.WriteContexts() {
+								for _, mode := range recordrelations.WriteModes() {
 									if denyCoord && (mode != recordrelations.WriteModeNormal || !wctx.AdmitsWrite()) {
 										continue
 									}

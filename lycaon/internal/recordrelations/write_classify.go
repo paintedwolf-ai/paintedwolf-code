@@ -214,7 +214,6 @@ func classifyUpdate(toks []sqlTok, start int) (ClassifiedWrite, error) {
 	vals := map[string]any{}
 	depth := 0
 	expectCol := true
-	currentCol := ""
 	for i < len(toks) {
 		t := toks[i]
 		if t.kind == tokPunct {
@@ -232,7 +231,6 @@ func classifyUpdate(toks []sqlTok, start int) (ClassifiedWrite, error) {
 			case ",":
 				if depth == 0 {
 					expectCol = true
-					currentCol = ""
 				}
 				i++
 				continue
@@ -255,7 +253,6 @@ func classifyUpdate(toks []sqlTok, start int) (ClassifiedWrite, error) {
 			if t.kind == tokWord || t.kind == tokIdent {
 				col := strings.ToLower(unquoteIdent(t.raw))
 				out.Columns = append(out.Columns, col)
-				currentCol = col
 				expectCol = false
 				// Capture simple literal assignment: col = 'lit' or col = 123
 				if i+2 < len(toks) && toks[i+1].kind == tokPunct && toks[i+1].raw == "=" {
@@ -266,7 +263,7 @@ func classifyUpdate(toks []sqlTok, start int) (ClassifiedWrite, error) {
 						(toks[nextAfter].kind == tokWord && (toks[nextAfter].upper == "WHERE" || toks[nextAfter].upper == "FROM" || toks[nextAfter].upper == "RETURNING"))
 					if isSimpleEnd {
 						if v, ok := tokenLiteralValue(rhs); ok {
-							vals[currentCol] = v
+							vals[col] = v
 						}
 					}
 				}
@@ -384,6 +381,8 @@ func tokenLiteralValue(t sqlTok) (any, bool) {
 		if t.upper == "NULL" {
 			return nil, true
 		}
+	case tokIdent, tokPunct:
+		return nil, false
 	}
 	return nil, false
 }
@@ -416,9 +415,10 @@ func matchParen(toks []sqlTok, openIdx int) (int, error) {
 	depth := 0
 	for i := openIdx; i < len(toks); i++ {
 		if toks[i].kind == tokPunct {
-			if toks[i].raw == "(" {
+			switch toks[i].raw {
+			case "(":
 				depth++
-			} else if toks[i].raw == ")" {
+			case ")":
 				depth--
 				if depth == 0 {
 					return i, nil

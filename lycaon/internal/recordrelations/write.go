@@ -56,12 +56,17 @@ const (
 	WriteFormDelete       WriteFormKind = "delete"
 )
 
-// AllWriteForms lists every form in the write-form catalog.
-var AllWriteForms = []WriteFormKind{
+// allWriteForms lists every form in the write-form catalog.
+var allWriteForms = []WriteFormKind{
 	WriteFormInsert,
 	WriteFormInsertSelect,
 	WriteFormUpdate,
 	WriteFormDelete,
+}
+
+// WriteForms returns a copy of every form in the write-form catalog.
+func WriteForms() []WriteFormKind {
+	return slices.Clone(allWriteForms)
 }
 
 // WriteFormSpec is one admitted write form on a relation. For WriteFormUpdate,
@@ -288,9 +293,9 @@ func (w *WriteSpec) OperationByID(id string) (WriteOperation, bool) {
 	return WriteOperation{}, false
 }
 
-// AlwaysHostColumns are authority, identity, state, provenance and reach
+// alwaysHostColumns are authority, identity, state, provenance and reach
 // columns that may never be declared agent-writable.
-var AlwaysHostColumns = map[string]bool{
+var alwaysHostColumns = map[string]bool{
 	"session_id":        true,
 	"root_session_id":   true,
 	"parent_session_id": true,
@@ -318,6 +323,12 @@ var AlwaysHostColumns = map[string]bool{
 	"replies_waiting":   true,
 }
 
+// IsAlwaysHostColumn reports whether col is a host-authority column that may
+// never be declared agent-writable.
+func IsAlwaysHostColumn(col string) bool {
+	return alwaysHostColumns[col]
+}
+
 func (w *WriteSpec) validate() error {
 	if w == nil {
 		return nil
@@ -332,7 +343,7 @@ func (w *WriteSpec) validate() error {
 		if spec.Shape != "" && !slices.Contains(validColumnShapes, spec.Shape) {
 			return fmt.Errorf("write column %q has unknown shape %q", col, spec.Shape)
 		}
-		if spec.Authority == ColumnAgent && AlwaysHostColumns[col] {
+		if spec.Authority == ColumnAgent && alwaysHostColumns[col] {
 			return fmt.Errorf("authority column %q cannot be agent-writable", col)
 		}
 	}

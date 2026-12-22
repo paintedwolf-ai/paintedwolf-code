@@ -189,6 +189,10 @@ func isSafeStdlibInterface(iface *types.Interface, methodName string) bool {
 	if iface.NumMethods() == 1 && methodName == "String" && iface.Method(0).Name() == "String" {
 		return true
 	}
+	// database/sql.Result (LastInsertId, RowsAffected)
+	if iface.NumMethods() == 2 && (methodName == "LastInsertId" || methodName == "RowsAffected") {
+		return true
+	}
 	return false
 }
 
