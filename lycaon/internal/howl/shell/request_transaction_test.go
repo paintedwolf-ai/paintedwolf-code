@@ -16,15 +16,19 @@ import (
 
 type writableRecordsHost struct {
 	*testHost
-	readers     *recordrelations.Readers
-	failPublish error
+	readers           *recordrelations.Readers
+	failPublish       error
+	forceReadOnlyMain bool
 }
 
 func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
 	if op != recordsPath {
-		l, err := h.testHost.Open(ctx, op, ro)
+		l, err := h.testHost.Open(ctx, op, ro || h.forceReadOnlyMain)
 		if err != nil || l == nil {
 			return l, err
+		}
+		if h.forceReadOnlyMain {
+			l.ReadOnly = true
 		}
 		origPub := l.Publish
 		l.Publish = func(ctx context.Context, gen int64, commit func() error) error {
@@ -530,9 +534,10 @@ func TestRecordsTransactionShellRunAutocommitAndAttachedRecords(t *testing.T) {
 
 	out.Reset()
 	stderr.Reset()
+	roRootBroker := &writableRecordsHost{testHost: h, readers: settler.readers(), forceReadOnlyMain: true}
 	res, err = Run(t.Context(), Invocation{
 		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; INSERT INTO records.shared_findings(summary, body, ref) VALUES ('attached1', 'b2', 'r2')"},
-		Broker:             forceReadOnly{broker},
+		Broker:             roRootBroker,
 		Budget:             h,
 		OperationID:        "run-op-2",
 		SessionID:          "sess-1",
@@ -553,7 +558,7 @@ func TestRecordsTransactionShellRunAutocommitAndAttachedRecords(t *testing.T) {
 
 	_, err = Run(t.Context(), Invocation{
 		Args:               []string{mainPath, "CREATE TABLE main.should_fail(x INT)"},
-		Broker:             forceReadOnly{broker},
+		Broker:             roRootBroker,
 		Budget:             h,
 		OperationID:        "run-op-3",
 		SessionID:          "sess-1",
