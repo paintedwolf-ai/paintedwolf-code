@@ -11,6 +11,7 @@ import (
 	"github.com/paintedwolf-ai/snib"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -43,6 +44,10 @@ var surfaces = []invariants.Invariant{{
 	Name:    "coordinator-surfaces-declare-activity-labels",
 	Claim:   "Each coordinator surface needs a unique display label within the composition limits.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "LoadCoordinatorSurfaceActivityLabel")},
+	Exempt: []invariants.Exemption{{
+		Key:    surfacecatalog.NoFolderAllowlistID,
+		Reason: "The rootless tool allowlist intersects a selected surface. It is never a selectable surface itself.",
+	}},
 	Check: func(r *invariants.Run) {
 		seen := map[string]string{}
 		for id, label := range surfaceLabels(r) {

@@ -9,6 +9,8 @@ import (
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
+	"github.com/lycaon/lycaon/test/contract/invariants/densource"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
@@ -29,7 +31,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	extpacks.SetActive(stock.Catalog)
-	code := snibtest.Run(m, enumclosure.Family, specsync.Family, sqlschema.Family, vendorpin.Family, outbox.Family, surfacematrix.Family)
+	code := snibtest.Run(m, catalogload.Family, densource.Family, enumclosure.Family, specsync.Family, sqlschema.Family, vendorpin.Family, outbox.Family, surfacematrix.Family)
 	if corpus, err := invariants.Shared(); err == nil {
 		if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
 			println("invariants: the Go corpus loaded more than once:", stats.GoParses, "parses,", stats.TypeChecks, "type-checks")

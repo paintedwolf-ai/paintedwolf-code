@@ -45,8 +45,8 @@ var topology = []invariants.Invariant{{
 }, {
 	// The fan-out and pack patterns each ship a working topology, and the
 	// bugbash workflow's topology exists.
-	Name: "bundled-fan-out-and-pack-topologies-load",
-	Claim:   "The shipped recon, probe and bugbash topology declarations must match their respective manifests.",
+	Name:  "bundled-fan-out-and-pack-topologies-load",
+	Claim: "The shipped recon, probe and bugbash topology declarations must match their respective manifests.",
 	Anchors: []invariants.Anchor{
 		invariants.File(topologyDir + "/fan-out-recon.yaml"), invariants.File(topologyDir + "/pack-probe.yaml"),
 		invariants.File(topologyDir + "/default-pipeline.yaml"),
@@ -61,7 +61,7 @@ var topology = []invariants.Invariant{{
 		pack, err := orchestration.LoadTopologyFromFile(extpacks.OnDisk(r.Path(topologyDir + "/pack-probe.yaml")))
 		r.Must(err)
 		if pack.Pattern != orchestration.TopologyPack || pack.Pack == nil || pack.Pack.Count != 3 {
-			r.ReportInput(snib.InputSite{File: topologyDir + "/pack-probe.yaml", Line: invariants.YAML(r, topologyDir + "/pack-probe.yaml").Child(r, "pack").Node.Line, Key: "pack-probe"}, "pack-probe is not a pack of three: %+v", pack)
+			r.ReportInput(snib.InputSite{File: topologyDir + "/pack-probe.yaml", Line: invariants.YAML(r, topologyDir+"/pack-probe.yaml").Child(r, "pack").Node.Line, Key: "pack-probe"}, "pack-probe is not a pack of three: %+v", pack)
 		}
 		bugbash, err := workflowdef.LoadManifestFromFile(r.Path("lycaon/config/packs/painted-wolf/bugbash/workflows/bugbash/workflow.yaml"))
 		r.Must(err)

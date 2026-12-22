@@ -92,7 +92,7 @@ func (s *Server) setupRoutes() { s.registerV1Operation(save, handle) }
 func send(wire.ErrorResponse) {}
 func handle() { send(wire.ErrorResponse{Code: wire.Invalid}) }
 `,
-			notices + "defaults.yaml": "title: Failed\nmessage: Failed\nsuggested_action: Retry\n",
+			notices + "defaults.yaml":        "title: Failed\nmessage: Failed\nsuggested_action: Retry\n",
 			notices + "invalid_request.yaml": "user_visible: false\n",
 		},
 		input:   "docs/openapi.yaml",

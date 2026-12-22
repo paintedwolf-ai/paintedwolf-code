@@ -7,12 +7,15 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/test/contract/internal/catalogfixture"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
+const anchorCatalog = "lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml"
 const guidanceDir = "lycaon/config/packs/painted-wolf/platform/guidance"
 
 // bindings returns the anchor registry with every stock workflow's injects
@@ -94,11 +97,14 @@ var bindingClosure = []invariants.Invariant{{
 		}
 		r.Must(yaml.Unmarshal(r.Bytes("lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml"), &doc))
 		catalogued := map[string]bool{}
-		for _, a := range doc.Anchors {
+		sites := map[string]snib.InputSite{}
+		rows := invariants.YAML(r, anchorCatalog).Child(r, "anchors")
+		for i, a := range doc.Anchors {
 			if id := strings.TrimSpace(a.ID); id != "" {
 				catalogued[id] = true
+				sites[id] = snib.InputSite{File: anchorCatalog, Line: rows.Node.Content[i].Line, Key: id}
 				if a.Envelope.Kind == 0 {
-					r.Report("anchor %s declares no envelope", id)
+					r.ReportInput(sites[id], "anchor %s declares no envelope", id)
 				}
 			}
 		}
@@ -108,23 +114,25 @@ var bindingClosure = []invariants.Invariant{{
 			if b == nil || !b.IsInform() {
 				return
 			}
+			site := sites[string(b.On)]
 			if !catalogued[string(b.On)] {
-				r.Report("%s binding on %s fires on an uncatalogued anchor", kind, b.On)
+				site = snib.InputSite{File: anchorCatalog, Line: rows.Node.Line, Key: string(b.On)}
+				r.ReportInput(site, "%s binding on %s fires on an uncatalogued anchor", kind, b.On)
 			}
 			if b.Render == "" {
 				if kind == "inform" {
-					r.Report("inform binding on %s renders nothing", b.On)
+					r.ReportInput(site, "inform binding on %s renders nothing", b.On)
 				}
 				return
 			}
 			if b.HintCode != "" {
 				if _, ok := reg.HintMessage(b.HintCode); !ok {
-					r.Report("%s binding on %s references missing or empty hint %s", kind, b.On, b.HintCode)
+					r.ReportInput(site, "%s binding on %s references missing or empty hint %s", kind, b.On, b.HintCode)
 				}
 				return
 			}
 			if _, err := catalogfixture.StockGuidancePath(b.Render); err != nil {
-				r.Report("%s binding on %s renders the missing template %s", kind, b.On, b.Render)
+				r.ReportInput(site, "%s binding on %s renders the missing template %s", kind, b.On, b.Render)
 			}
 		}
 		for _, b := range reg.AllInform() {
@@ -150,7 +158,7 @@ var bindingClosure = []invariants.Invariant{{
 		for _, rel := range r.Glob(guidanceDir + "/*.md") {
 			stem := strings.TrimSuffix(rel[strings.LastIndex(rel, "/")+1:], ".md")
 			if !renders[stem] {
-				r.Report("%s has no inform binding that renders it", rel)
+				r.ReportInput(snib.InputSite{File: rel, Key: stem}, "%s has no inform binding that renders it", rel)
 			}
 		}
 	},
