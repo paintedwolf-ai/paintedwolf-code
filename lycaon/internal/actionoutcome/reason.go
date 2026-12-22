@@ -23,6 +23,8 @@ func WakeResult(reason api.WakeReason) Result {
 		r.Reason = api.ContinuationReasonActionInterrupted
 	case api.WakeReasonLookupFailed:
 		return Result{State: api.ContinuationStateFailed, FailureCode: string(api.HostContinuationFailureHostLookupFailed)}
+	case api.WakeReasonWorkerCycle, api.WakeReasonPromptActive, api.WakeReasonTurnBlocked, api.WakeReasonDefect:
+		return Result{State: api.ContinuationStateFailed, FailureCode: string(api.HostContinuationFailureHostInvariantFailed)}
 	default:
 		return Result{State: api.ContinuationStateFailed, FailureCode: string(api.HostContinuationFailureHostInvariantFailed)}
 	}

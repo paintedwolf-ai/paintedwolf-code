@@ -125,6 +125,12 @@ func ExactActionQuiet(g api.ApprovalGate) bool {
 	switch g {
 	case api.GateConsentDrift, api.GateIncompleteFacts, api.GateExplicitApprovalRequest:
 		return true
+	case api.GateSecretOutbound, api.GateRemotePackageExecution, api.GateRemotePackageExecutionKnown,
+		api.GateAuthorityMisuse, api.GateAgentPolicyChange, api.GateSensitiveLocation,
+		api.GateAgentChosenOutbound, api.GateSecretExposedOutbound, api.GateUserRule,
+		api.GateOutsideRootsWrite, api.GateOutsideRootsRead, api.GateUnobservedChannel,
+		api.GateCapabilityWidening, api.GateFirstHost, api.GateMCPUnleased:
+		return false
 	default:
 		return false
 	}

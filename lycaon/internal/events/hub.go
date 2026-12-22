@@ -49,7 +49,13 @@ func DebounceForTopic(topic api.EventTopic) time.Duration {
 	// and hold delivery while calls keep arriving.
 	case api.EventTopicMessage, api.EventTopicContinuation, api.EventTopicContinuationNotice, api.EventTopicActivity, api.EventTopicWorkflow, api.EventTopicGrounding,
 		api.EventTopicFindings, api.EventTopicProgress, api.EventTopicTurnClock, api.EventTopicAgentPresence,
-		api.EventTopicWatchUpdated, api.EventTopicWatchRunUpdated:
+		api.EventTopicWatchUpdated, api.EventTopicWatchRunUpdated,
+		api.EventTopicWorker, api.EventTopicCheckpoint, api.EventTopicOAR, api.EventTopicScan,
+		api.EventTopicQueue, api.EventTopicProject, api.EventTopicProjectBackground, api.EventTopicProcess,
+		api.EventTopicPreview, api.EventTopicAttention, api.EventTopicCLIOpen, api.EventTopicSourceOperation,
+		api.EventTopicSourceIndex, api.EventTopicFileBriefing, api.EventTopicBriefing, api.EventTopicArtifact,
+		api.EventTopicEditorDocument, api.EventTopicPreflight, api.EventTopicTurnLoad, api.EventTopicChatVault,
+		api.EventTopicSourceView:
 		return DebounceImmediate
 	case api.EventTopicSourceChanged:
 		return DebounceSourceChanged
@@ -108,9 +114,10 @@ func ValidatePublishScope(topic api.EventTopic, key PublishKey) error {
 		if key.Session == "" {
 			return nil
 		}
+		return fmt.Errorf("event topic %q requires project scope", topic)
 	default:
+		return fmt.Errorf("event topic %q requires project scope", topic)
 	}
-	return fmt.Errorf("event topic %q requires project scope", topic)
 }
 
 // ErrSubscriptionViewer rejects a subscription with no authenticated person.

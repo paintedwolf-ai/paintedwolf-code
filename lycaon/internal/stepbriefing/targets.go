@@ -147,7 +147,7 @@ func collapseOutside(steps []railStep) []railStep {
 
 func outsideOnly(effect wire.SourceWalkEffect) bool {
 	for _, author := range effect.Contributors {
-		if author.Origin != "external" || author.SessionID != "" {
+		if author.Origin != wire.SourceChangeOriginExternal || author.SessionID != "" {
 			return false
 		}
 	}

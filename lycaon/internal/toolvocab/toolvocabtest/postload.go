@@ -126,9 +126,9 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 			return ActorAuthority{}, err
 		}
 	}
-	mode := spec.SessionMode
-	if mode == "" {
-		mode = api.SessionModeAgent
+	mode := api.SessionModeAgent
+	if spec.SessionMode != "" {
+		mode = spec.SessionMode
 	}
 	posture := spec.Posture
 	if posture == "" {

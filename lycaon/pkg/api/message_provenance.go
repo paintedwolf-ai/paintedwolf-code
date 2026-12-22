@@ -56,6 +56,8 @@ func defaultContentTrustTier(origin MessageOrigin) ContentTrustTier {
 		return ContentTrustTierTrusted
 	case MessageOriginTool, MessageOriginPeerAgent, MessageOriginAttachment, MessageOriginRetrieval:
 		return ContentTrustTierUntrusted
+	case MessageOriginUnknown:
+		return ContentTrustTierUnknown
 	default:
 		return ContentTrustTierUnknown
 	}
@@ -118,6 +120,8 @@ func ExternallyAuthored(origin MessageOrigin) bool {
 	switch origin {
 	case MessageOriginRetrieval, MessageOriginPeerAgent, MessageOriginAttachment:
 		return true
+	case MessageOriginHost, MessageOriginUser, MessageOriginModel, MessageOriginTool, MessageOriginProject, MessageOriginUnknown:
+		return false
 	default:
 		return false
 	}

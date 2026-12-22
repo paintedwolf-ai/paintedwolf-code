@@ -504,6 +504,9 @@ func consequenceCodeRank(code api.ConsequenceCode) int {
 		return 2
 	case api.ConsequenceCodeWriteRoot:
 		return 1
+	case api.ConsequenceCodeLocalSocket, api.ConsequenceCodeLocalListen,
+		api.ConsequenceCodeLoopbackConnect, api.ConsequenceCodeDirectIp:
+		return 0
 	default:
 		return 0
 	}

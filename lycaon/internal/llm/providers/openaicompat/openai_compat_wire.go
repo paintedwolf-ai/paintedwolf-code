@@ -371,6 +371,11 @@ func ProjectMessages(msgs []api.Message, proj MessageProjection) []Message {
 				Role:    string(openai.ChatMessageRoleSystem),
 				Content: m.Content,
 			})
+		case api.MessageRoleUser:
+			out = append(out, Message{
+				Role:    string(openai.ChatMessageRoleUser),
+				Content: userMessageWireContent(m.Content, m.ArtifactIDs, vision, sessionID),
+			})
 		default:
 			out = append(out, Message{
 				Role:    string(openai.ChatMessageRoleUser),

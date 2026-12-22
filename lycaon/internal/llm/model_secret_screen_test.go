@@ -959,3 +959,63 @@ func TestSecretScreenedProviderKeepsProtectedValuesFromRecipient(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectModelRequestRoleProvenanceAndSpecificFieldOverride(t *testing.T) {
+	matcher := modelScreenMatcher(t)
+	cases := []struct {
+		name string
+		role api.MessageRole
+		want secretmatch.SourceKind
+	}{
+		{name: "system", role: api.MessageRoleSystem, want: secretmatch.SourceSystemMessage},
+		{name: "user", role: api.MessageRoleUser, want: secretmatch.SourceUserMessage},
+		{name: "assistant", role: api.MessageRoleAssistant, want: secretmatch.SourceAssistantMessage},
+		{name: "tool", role: api.MessageRoleTool, want: secretmatch.SourceToolResult},
+		{name: "empty", role: "", want: ""},
+		{name: "unknown", role: api.MessageRole("unrecognized"), want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := modelcall.CompletionRequest{
+				Messages: []api.Message{{Role: tc.role, Content: modelScreenGitHubToken}},
+			}
+			hits := inspectModelRequest(t.Context(), matcher, req)
+			if len(hits) != 1 {
+				t.Fatalf("hits len = %d, want 1", len(hits))
+			}
+			if hits[0].sourceKind != tc.want {
+				t.Fatalf("sourceKind = %q, want %q", hits[0].sourceKind, tc.want)
+			}
+		})
+	}
+
+	t.Run("preserves_specific_field_provenance_on_unknown_role", func(t *testing.T) {
+		req := modelcall.CompletionRequest{
+			Messages: []api.Message{{
+				Role:    api.MessageRole("unrecognized"),
+				Content: modelScreenGitHubToken,
+				ToolCalls: []api.ToolCall{{
+					Name: "request",
+					Args: map[string]any{"token": modelScreenGitHubToken},
+				}},
+			}},
+			Tools: []tools.ToolMeta{{
+				Name:        "helper",
+				Description: modelScreenGitHubToken,
+			}},
+		}
+		hits := inspectModelRequest(t.Context(), matcher, req)
+		if len(hits) != 3 {
+			t.Fatalf("hits len = %d, want 3", len(hits))
+		}
+		if hits[0].sourceKind != "" {
+			t.Fatalf("message body sourceKind = %q, want unclassified empty", hits[0].sourceKind)
+		}
+		if hits[1].sourceKind != secretmatch.SourceToolCall || hits[1].sourceTool != "request" {
+			t.Fatalf("tool call hit = (%q, %q), want (%q, %q)", hits[1].sourceKind, hits[1].sourceTool, secretmatch.SourceToolCall, "request")
+		}
+		if hits[2].sourceKind != secretmatch.SourceToolDefinition || hits[2].sourceTool != "helper" {
+			t.Fatalf("tool definition hit = (%q, %q), want (%q, %q)", hits[2].sourceKind, hits[2].sourceTool, secretmatch.SourceToolDefinition, "helper")
+		}
+	})
+}

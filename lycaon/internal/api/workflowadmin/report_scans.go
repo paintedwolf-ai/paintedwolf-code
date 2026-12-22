@@ -55,7 +55,7 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 	var rows []report.ReportScanRow
 	var rules []report.ReportScanRule
 	for _, g := range groups {
-		if string(g.Level) != "unknown" && report.SeverityRank(string(g.Level)) > report.SeverityRank(scanListingFloor) {
+		if g.Level != wire.FindingLevelUnknown && report.SeverityRank(string(g.Level)) > report.SeverityRank(scanListingFloor) {
 			continue
 		}
 		if len(rules) >= maxListedScanGroups {

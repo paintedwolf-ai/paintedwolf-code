@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,8 +49,14 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 	if task.CreatedAt.IsZero() {
 		task.CreatedAt = time.Now().UTC()
 	}
-	if task.Status == "" {
+	switch task.Status {
+	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting,
+		api.WorkerStatusHeld, api.WorkerStatusComplete, api.WorkerStatusFailed,
+		api.WorkerStatusCanceled:
+	case "":
 		task.Status = api.WorkerStatusPending
+	default:
+		return fmt.Errorf("worker task: unknown status %q", task.Status)
 	}
 	filesJSON, err := db.MarshalJSON(task.Files)
 	if err != nil {

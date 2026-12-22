@@ -89,11 +89,15 @@ func unobservedFolders(tctx tools.ToolContext, outside []sourceledger.OutsideRoo
 		out = append(out, api.CommandFolderCoverage{Folder: root.Path, Coverage: api.SourceWindowCoverageNotObserved, Reason: api.SourceWindowGapBaselineIncomplete})
 	}
 	for _, root := range outside {
-		reason := root.Gap
-		if reason == "" {
-			reason = api.SourceWindowGapBaselineIncomplete
+		row := api.CommandFolderCoverage{
+			Folder:   root.Path,
+			Coverage: api.SourceWindowCoverageNotObserved,
+			Reason:   api.SourceWindowGapBaselineIncomplete,
 		}
-		out = append(out, api.CommandFolderCoverage{Folder: root.Path, Coverage: api.SourceWindowCoverageNotObserved, Reason: reason})
+		if root.Gap != "" {
+			row.Reason = root.Gap
+		}
+		out = append(out, row)
 	}
 	return out
 }

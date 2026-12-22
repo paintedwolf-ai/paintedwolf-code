@@ -229,6 +229,8 @@ func IsTerminal(status api.WorkflowRunStatus) bool {
 	switch status {
 	case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 		return true
+	case api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild:
+		return false
 	default:
 		return false
 	}

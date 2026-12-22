@@ -96,7 +96,7 @@ func ProjectMessages(msgs []api.Message, checkpoints []providerwire.PromptCacheB
 			add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberToolResult{
 				Value: brtypes.ToolResultBlock{ToolUseId: aws.String(toolUseID), Content: result},
 			})
-		default:
+		case api.MessageRoleUser:
 			if m.Content != "" {
 				add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberText{Value: m.Content})
 			}
@@ -118,6 +118,10 @@ func ProjectMessages(msgs []api.Message, checkpoints []providerwire.PromptCacheB
 						Format: format, Source: &brtypes.ImageSourceMemberBytes{Value: data},
 					}})
 				}
+			}
+		default:
+			if m.Content != "" {
+				add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberText{Value: m.Content})
 			}
 		}
 	}

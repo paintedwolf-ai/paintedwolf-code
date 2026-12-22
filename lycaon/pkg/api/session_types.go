@@ -617,6 +617,9 @@ func WorkerSummaryLegSucceeded(status WorkerSummaryStatus) bool {
 	switch status {
 	case WorkerSummaryStatusComplete, WorkerSummaryStatusOpen:
 		return true
+	case WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusCanceled,
+		WorkerSummaryStatusHeld, WorkerSummaryStatusNeedsDecision:
+		return false
 	default:
 		return false
 	}

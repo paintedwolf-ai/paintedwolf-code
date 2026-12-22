@@ -249,9 +249,9 @@ func evaluateNamedAgentBlock(evalCtx ClaimEvaluationContext, g func(ActorAuthori
 		if posture == "" {
 			posture = api.SessionPostureBuild
 		}
-		mode := evalCtx.SessionMode
-		if mode == "" {
-			mode = api.SessionModeAgent
+		mode := api.SessionModeAgent
+		if evalCtx.SessionMode != "" {
+			mode = evalCtx.SessionMode
 		}
 		targetAuth, err = ResolveWorkerAuthorityForSession(context.Background(), nil, mode, posture, 1, true, false, true, false, agentID)
 	}

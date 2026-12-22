@@ -2,6 +2,7 @@ package conditions
 
 import (
 	"context"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"strings"
 
@@ -92,12 +93,14 @@ func registerCoreWorkflowRun(reg *ConditionRegistry) error {
 	}
 	if err := reg.Register("workflow_not_runnable", func(ec EvalContext) (bool, error) {
 		switch ec.RunStatus {
-		case api.WorkflowRunStatusRunning:
+		case api.WorkflowRunStatusRunning, "":
 			return false, nil
-		case "":
-			return false, nil
-		default:
+		case api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild,
+			api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed,
+			api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 			return true, nil
+		default:
+			return false, fmt.Errorf("unknown workflow run status %q", ec.RunStatus)
 		}
 	}); err != nil {
 		return err

@@ -222,6 +222,8 @@ func ProjectMessages(msgs []api.Message, vision bool, sessionID string) (system 
 			if image, ok := providerwire.ToolResultImage(m); ok {
 				toolImages = append(toolImages, vertexExpressPart{InlineData: &vertexExpressInlineData{MimeType: image.Mime, Data: image.Base64}})
 			}
+		case api.MessageRoleUser:
+			add("user", vertexExpressUserParts(m.Content, m.ArtifactIDs, vision, sessionID)...)
 		default:
 			add("user", vertexExpressUserParts(m.Content, m.ArtifactIDs, vision, sessionID)...)
 		}

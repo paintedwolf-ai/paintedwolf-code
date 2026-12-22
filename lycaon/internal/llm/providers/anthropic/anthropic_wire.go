@@ -243,6 +243,10 @@ func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheB
 				}
 			}
 			add("user", result)
+		case api.MessageRoleUser:
+			for _, block := range anthropicUserContentBlocks(m.Content, m.ArtifactIDs, vision, sessionID) {
+				add("user", block)
+			}
 		default:
 			for _, block := range anthropicUserContentBlocks(m.Content, m.ArtifactIDs, vision, sessionID) {
 				add("user", block)

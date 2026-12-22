@@ -28,7 +28,10 @@ func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, r
 	if err != nil {
 		return nil, err
 	}
-	order := ledgerSortOrder(req.Sort, req.Order)
+	order, err := ledgerSortOrder(req.Sort, req.Order)
+	if err != nil {
+		return nil, err
+	}
 	descending := "0"
 	if order.descending {
 		descending = "1"
@@ -219,13 +222,15 @@ type ledgerOrder struct {
 	descending bool
 }
 
-func ledgerSortOrder(key api.FindingLedgerSort, order string) ledgerOrder {
+func ledgerSortOrder(key api.FindingLedgerSort, order string) (ledgerOrder, error) {
 	switch key {
 	case api.FindingLedgerSortSeverity, api.FindingLedgerSortFinding,
 		api.FindingLedgerSortLocation, api.FindingLedgerSortState,
 		api.FindingLedgerSortFirstSeen, api.FindingLedgerSortLastSeen:
-	default:
+	case "":
 		key = api.FindingLedgerSortSeverity
+	default:
+		return ledgerOrder{}, fmt.Errorf("unknown finding ledger sort %q", key)
 	}
 	order = strings.TrimSpace(order)
 	if order == "" {
@@ -239,5 +244,5 @@ func ledgerSortOrder(key api.FindingLedgerSort, order string) ledgerOrder {
 	if key == api.FindingLedgerSortSeverity || key == api.FindingLedgerSortState {
 		descending = !descending
 	}
-	return ledgerOrder{key: key, descending: descending}
+	return ledgerOrder{key: key, descending: descending}, nil
 }
