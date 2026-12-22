@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"reflect"
 	"strings"
 	"sync"
 
@@ -234,7 +235,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			capture, closeReads := revisions.InventorySources(tc, rootID)
 			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
-			boundReaders := bindRootGitReaders(tc, r, scope)
+			boundReaders := composeRootRecordReaders(tc, r, scope)
 			rootReadersMu.Lock()
 			rootReaders[key] = boundReaders
 			rootReadersMu.Unlock()
@@ -309,14 +310,38 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 	return lease, nil
 }
 
-func bindRootGitReaders(tc tools.ToolContext, root projectroot.RootRef, scope sandbox.CompiledReadScope) *recordrelations.Readers {
+// composeRootRecordReaders is the shared per-root reader composition point
+// across session-level readers, root-scoped providers (tc.Host.RootRecordReaders),
+// and the root's lazy Git relation reader.
+func composeRootRecordReaders(tc tools.ToolContext, root projectroot.RootRef, scope sandbox.CompiledReadScope) *recordrelations.Readers {
 	var out recordrelations.Readers
 	if tc.Host.RecordReaders != nil {
 		out = *tc.Host.RecordReaders
 	}
+	if tc.Host.RootRecordReaders != nil {
+		if perRoot := tc.Host.RootRecordReaders(root.ID); perRoot != nil {
+			mergeRecordReaders(&out, perRoot)
+		}
+	}
+	// Resolve the actor's authoritative branch view: when the caller is a worker
+	// session whose isolated worktree root is unavailable, refuse to silently
+	// read the coordinator's physical HEAD by marking the view unavailable.
+	rootDir := root.Path
+	viewUnavailable := false
+	if branch, err := tc.SourceBranch(root.ID); err != nil {
+		viewUnavailable = true
+	} else if branch.IsWorker() {
+		workerRoot := strings.TrimSpace(tc.Source.WorkerBranchRoot)
+		if workerRoot == "" {
+			viewUnavailable = true
+		} else if root.Label == "" {
+			rootDir = workerRoot
+		}
+	}
 	reader := gitrelations.NewReader(gitrelations.Config{
-		RootID:  root.ID,
-		RootDir: root.Path,
+		RootID:          root.ID,
+		RootDir:         rootDir,
+		ViewUnavailable: viewUnavailable,
 		PathVisible: func(rel string) bool {
 			if !fs.ValidPath(rel) || rel == "." || strings.Contains(rel, "\\") {
 				return false
@@ -351,8 +376,28 @@ func bindRootGitReaders(tc tools.ToolContext, root projectroot.RootRef, scope sa
 			return drafts, err
 		},
 	})
-	reader.Bind(&out)
+	var gitOnly recordrelations.Readers
+	reader.Bind(&gitOnly)
+	fillNilRecordReaders(&out, &gitOnly)
 	return &out
+}
+
+func mergeRecordReaders(dst, src *recordrelations.Readers) {
+	dv, sv := reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem()
+	for i := range dv.NumField() {
+		if !sv.Field(i).IsNil() {
+			dv.Field(i).Set(sv.Field(i))
+		}
+	}
+}
+
+func fillNilRecordReaders(dst, fallback *recordrelations.Readers) {
+	dv, fv := reflect.ValueOf(dst).Elem(), reflect.ValueOf(fallback).Elem()
+	for i := range dv.NumField() {
+		if dv.Field(i).IsNil() && !fv.Field(i).IsNil() {
+			dv.Field(i).Set(fv.Field(i))
+		}
+	}
 }
 
 // One invocation can acquire the same verified root more than once. Each
