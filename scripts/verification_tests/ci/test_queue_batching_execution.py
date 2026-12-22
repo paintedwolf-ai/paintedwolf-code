@@ -447,9 +447,14 @@ class QueueDispatchTests(unittest.TestCase):
         ref = {'ref': q.PREFIX + 'pr-3-base', 'object': {'sha': SHA}}
         active = [{'state': 'AWAITING_CHECKS', 'headCommit': {'oid': SHA}}]
         for failure in ('removed', 'inventory'):
+            def runs(repo, workflow, **filters):
+                if workflow == 'ci.yml' and failure == 'inventory':
+                    raise ValueError('unreadable inventory')
+                return []
+
             with patch.object(q, 'entries', side_effect=[active, []]), \
                     patch.object(q, 'api', side_effect=[[ref], {'statuses': []}, {'object': {'sha': SHA}}]) as api, \
-                    patch.object(identity, 'runs', side_effect=[[], [], ValueError() if failure == 'inventory' else []]):
+                    patch.object(identity, 'runs', runs):
                 with self.assertRaises(ValueError):
                     q.recover('o/r')
                 self.assertTrue(all(len(call.args) == 1 for call in api.call_args_list))
