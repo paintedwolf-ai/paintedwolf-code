@@ -162,7 +162,11 @@ func sameDecisionRequest(existing, incoming api.WorkerDecisionRequest) bool {
 	if incoming.DecisionID != "" && existing.DecisionID != incoming.DecisionID {
 		return false
 	}
-	a, b := existing, incoming
+	a, errA := normalizeDecision(existing)
+	b, errB := normalizeDecision(incoming)
+	if errA != nil || errB != nil {
+		return false
+	}
 	a.DecisionID, b.DecisionID = "", ""
 	return reflect.DeepEqual(a, b)
 }

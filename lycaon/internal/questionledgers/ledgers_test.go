@@ -22,13 +22,21 @@ func openLedgerTestDB(t *testing.T) *db.Store {
 
 func seedSession(t *testing.T, store *db.Store, sessionID, parentID string) {
 	t.Helper()
-	testdbseed.InsertSession(t, store, sessionID, testdbseed.DefaultProjectID)
-	if parentID != "" {
-		_, err := store.ExecContext(context.Background(),
-			`UPDATE sessions SET parent_session_id = ? WHERE id = ?`, parentID, sessionID)
-		if err != nil {
-			testutil.FailErr(t, "set parent session", err)
-		}
+	if parentID == "" {
+		testdbseed.InsertSession(t, store, sessionID, testdbseed.DefaultProjectID)
+		return
+	}
+	testdbseed.InsertProject(t, store, testdbseed.DefaultProjectID)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := store.ExecContext(context.Background(), `
+		INSERT INTO sessions (
+			id, project_id, owner_person_id, parent_session_id, root_session_id,
+			posture, status, created_at, activity_at, updated_at, mode
+		) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), ?, ?, 'build', 'idle', ?, ?, ?, 'agent')`,
+		sessionID, testdbseed.DefaultProjectID, parentID, parentID, now, now, now,
+	)
+	if err != nil {
+		testutil.FailErr(t, "seed child session", err)
 	}
 }
 
