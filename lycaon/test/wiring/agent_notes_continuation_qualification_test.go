@@ -1019,6 +1019,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 
 	// --- Phase 3: Turn 2 (two further exchanges + final answer after compaction) ---
+	// Restore normal tail retention without expanding the window and reloading the canonical transcript.
+	replayCfg := limitstest.Budget(t, compaction.DefaultCompactionConfig(), limitstest.Window{Tokens: qualCompactCfg.ModelContextWindow})
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(replayCfg, acceptedSummarizer))
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Run the two follow-up checks and summarize.")
 	testutil.FailErr(t, "turn 2 prompt", err)
 

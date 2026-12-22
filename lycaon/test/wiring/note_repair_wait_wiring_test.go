@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -247,7 +248,7 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 		})
 
 		// Boot 2: reopen SQLite, reconstruct coordinator, and deliver the pending
-		// same-intent repair via LoopWake.
+		// same-intent repair via a grounding retry.
 		t.Run("boot2_reopen_and_publish_pending_retry_same_intent", func(t *testing.T) {
 			script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 				{
@@ -269,10 +270,10 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 				t.Fatalf("pending repair did not survive SQLite close+reopen: got %+v want token %q", pending, token)
 			}
 
-			result, err := h2.Sessions.Manager.Submissions.LoopWake(t.Context(), sessionID)
-			testutil.FailErr(t, "wake same intent after reopen", err)
+			result, err := h2.Sessions.Manager.Submissions.PromptHostTurn(t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry, "Retry the pending note repair.")
+			testutil.FailErr(t, "retry same intent after reopen", err)
 			if result == nil {
-				t.Fatal("repair wake was not admitted")
+				t.Fatal("repair retry was not admitted")
 			}
 
 			rec, err := h2.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
@@ -305,7 +306,7 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 		})
 
 		// Boot 3: reopen SQLite after evidence eviction, reconstruct coordinator, and
-		// replay the accepted same-intent repair via LoopWake.
+		// replay the accepted same-intent repair via a grounding retry.
 		t.Run("boot3_reopen_after_eviction_and_replay_accepted_retry_same_intent", func(t *testing.T) {
 			script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 				{
@@ -322,10 +323,10 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 			h3 := BuildForTestAt(t, stateDir, WithLLMClient(script))
 			AttachDefaultAmbient(t, h3, t.Context(), sessionID)
 
-			result, err := h3.Sessions.Manager.Submissions.LoopWake(t.Context(), sessionID)
-			testutil.FailErr(t, "wake same intent after reopen", err)
+			result, err := h3.Sessions.Manager.Submissions.PromptHostTurn(t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry, "Retry the pending note repair.")
+			testutil.FailErr(t, "retry same intent after reopen", err)
 			if result == nil {
-				t.Fatal("repair wake was not admitted")
+				t.Fatal("repair retry was not admitted")
 			}
 
 			rec, err := h3.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
