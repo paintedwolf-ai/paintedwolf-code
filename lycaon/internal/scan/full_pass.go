@@ -366,13 +366,19 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	if s == nil || s.tx.queries == nil || strings.TrimSpace(passID) == "" {
 		return nil, nil
 	}
-	rows, err := s.tx.queries.ListFullPassScans(ctx, strings.TrimSpace(passID))
+	passID = strings.TrimSpace(passID)
+	rows, err := s.tx.queries.ListFullPassScans(ctx, passID)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]api.CodeScan, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, *codeScanFromRow(row))
+		scan := codeScanFromRow(row)
+		if err := hydrateScanFacts(ctx, s.tx.db, scan); err != nil {
+			return nil, err
+		}
+		scan.AssessmentID = passID
+		out = append(out, *scan)
 	}
 	return out, nil
 }
