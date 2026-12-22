@@ -43,7 +43,11 @@ func ShellOutputPath(ctx context.Context, tc ToolContext, directory, leaf string
 func TurnReach(tc ToolContext) toolreach.Request {
 	return toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
 		WithProgramTable(tc.Turn.TurnPrograms).
-		WithSchemas(tc.Turn.TurnOfferedToolSchemas)
+		WithSchemas(tc.Turn.TurnOfferedToolSchemas).
+		WithSessionAreas(
+			strings.TrimSpace(tc.Host.SessionOutputDir) != "",
+			strings.TrimSpace(tc.Host.SessionScratchDir) != "",
+		)
 }
 
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.

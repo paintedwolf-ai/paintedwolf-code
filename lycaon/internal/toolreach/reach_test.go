@@ -281,22 +281,24 @@ func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *test
 			legacyRead.CanReadOutputFile(), legacyRead.CanReadScratchFile())
 	}
 
-	// Callable python with explicit area restrictions must NOT claim read access
-	// for restricted areas; only an admitted fallback reader can restore access.
-	restrictedBoth := Offered([]string{"python"}).WithPythonAreaAccess(false, false)
+	// Callable python or command with unavailable/restricted session roots MUST NOT
+	// claim read access; restrictions survive value copy and context round-trip.
+	restrictedBoth := Offered([]string{"python", ProgramTool}).
+		WithPrograms(func(n string) bool { return n == "cat" }).
+		WithSessionAreas(false, false)
 	if restrictedBoth.CanReadOutputFile() || restrictedBoth.CanReadScratchFile() {
-		t.Fatalf("restricted python: CanReadOutputFile=%t CanReadScratchFile=%t, want false/false",
+		t.Fatalf("restricted areas: CanReadOutputFile=%t CanReadScratchFile=%t, want false/false",
 			restrictedBoth.CanReadOutputFile(), restrictedBoth.CanReadScratchFile())
 	}
-	outputOnlyPython := Offered([]string{"python"}).WithPythonAreaAccess(true, false)
-	if !outputOnlyPython.CanReadOutputFile() || outputOnlyPython.CanReadScratchFile() {
-		t.Fatalf("output-only python: CanReadOutputFile=%t CanReadScratchFile=%t, want true/false",
-			outputOnlyPython.CanReadOutputFile(), outputOnlyPython.CanReadScratchFile())
+	outputOnly := Offered([]string{"python"}).WithSessionAreas(true, false)
+	restored := FromContext(WithRequest(t.Context(), outputOnly))
+	if !restored.CanReadOutputFile() || restored.CanReadScratchFile() {
+		t.Fatalf("restored output-only areas: CanReadOutputFile=%t CanReadScratchFile=%t, want true/false",
+			restored.CanReadOutputFile(), restored.CanReadScratchFile())
 	}
-	restrictedWithCmdFallback := Offered([]string{"python", ProgramTool}).
-		WithPythonAreaAccess(false, false).
-		WithPrograms(func(n string) bool { return n == "cat" })
-	if !restrictedWithCmdFallback.CanReadOutputFile() || !restrictedWithCmdFallback.CanReadScratchFile() {
-		t.Fatalf("restricted python + cat fallback: expected true/true")
+	scratchOnly := Offered([]string{"python"}).WithSessionAreas(false, true)
+	if scratchOnly.CanReadOutputFile() || !scratchOnly.CanReadScratchFile() {
+		t.Fatalf("scratch-only areas: CanReadOutputFile=%t CanReadScratchFile=%t, want false/true",
+			scratchOnly.CanReadOutputFile(), scratchOnly.CanReadScratchFile())
 	}
 }

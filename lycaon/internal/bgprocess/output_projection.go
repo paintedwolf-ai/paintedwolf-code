@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,10 +26,13 @@ type safeProjection struct {
 	Screened bool
 	// Empty is true when the buffer holds nothing to project.
 	Empty bool
-	// UncertainSuffixBytes is the trailing byte count that still matches a
-	// proper prefix of a registered secret needle on a live stream.
+	// UncertainSuffixBytes is the trailing byte count that cannot yet be
+	// certified safe on a live stream.
 	UncertainSuffixBytes int
-	Limit                *captureprojection.LimitError
+	// Mappings preserves the exact raw-input to rendered-output span mapping
+	// produced by screening so visible coverage maps accurately into raw cursors.
+	Mappings []secretmatch.StreamSpan
+	Limit    *captureprojection.LimitError
 }
 
 // projectWindow screens retained bytes together and drops masked tails.
@@ -89,6 +93,7 @@ func (r *Output) projectWindowOpts(ctx context.Context, proc *Process, cursor in
 	out.Text = text
 	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
 	out.UncertainSuffixBytes = uncertainSuffix
+	out.Mappings = mappings
 	out.Screened = true
 	return out
 }

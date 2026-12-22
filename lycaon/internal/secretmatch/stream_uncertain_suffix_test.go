@@ -43,14 +43,33 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 		t.Fatalf("UncertainSuffixBytes = %d, want 16383", res.UncertainSuffixBytes)
 	}
 
-	// Nonmatching suffix resolves safely with UncertainSuffixBytes == 0.
+	// Nonmatching suffix resolves safely with UncertainSuffixBytes == 0:
+	// - with ManagedEchoes=false, trailing 'X' is not a needle prefix.
+	// - with ManagedEchoes=true, a non-base64 terminator (' ') resolves to 0
+	//   while a trailing base64 character ('X') is held without an arbitrary floor.
 	out.Reset()
-	resNonMatch, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input+"X"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	resNonMatchNoEcho, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input+"X"), &out, "capture.process", StreamPolicy{TrackUncertainSuffix: true}, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes nonmatch (no echo) failed: %v", err)
+	}
+	if resNonMatchNoEcho.UncertainSuffixBytes != 0 {
+		t.Fatalf("nonmatching suffix (no echo) UncertainSuffixBytes = %d, want 0", resNonMatchNoEcho.UncertainSuffixBytes)
+	}
+	out.Reset()
+	resNonMatch, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input+" "), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("ScreenBytes nonmatch failed: %v", err)
 	}
 	if resNonMatch.UncertainSuffixBytes != 0 {
 		t.Fatalf("nonmatching suffix UncertainSuffixBytes = %d, want 0", resNonMatch.UncertainSuffixBytes)
+	}
+	out.Reset()
+	resB64Single, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input+"X"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes single b64 byte failed: %v", err)
+	}
+	if resB64Single.UncertainSuffixBytes != 1 {
+		t.Fatalf("single trailing b64 byte with ManagedEchoes=true UncertainSuffixBytes = %d, want 1", resB64Single.UncertainSuffixBytes)
 	}
 
 	// Tight DetectorWork limit (above base screening ~16.4K but below KMP suffix
@@ -97,21 +116,38 @@ func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
 	}
 	trackPolicy := StreamPolicy{ManagedEchoes: true, TrackUncertainSuffix: true}
 
-	// 1. Catalog-detector-only synthetic secret (zero harvested needles) split mid-line:
-	// the incomplete trailing line MUST be held back (UncertainSuffixBytes > 0) so
-	// no partial secret is published before the rest of the line arrives.
-	partialCatalog := "safe-line\ntoken=AKIAIOSFODNN"
+	// 1. Non-secret interactive prompt with NO newline: MUST NOT be held back!
 	var out bytes.Buffer
+	resPrompt, err := m.ScreenBytes(t.Context(), strings.NewReader("Continue? [y/N]: "), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes interactive prompt: %v", err)
+	}
+	if resPrompt.UncertainSuffixBytes != 0 {
+		t.Fatalf("non-secret interactive prompt with no newline held %d bytes, want 0", resPrompt.UncertainSuffixBytes)
+	}
+
+	// 2. Catalog-detector-only synthetic secret split INSIDE keyword ("AK" of "akia")
+	// and AFTER keyword ("AKIAQYJK5TXV"): both MUST be held back.
+	out.Reset()
+	resKWPrefix, err := m.ScreenBytes(t.Context(), strings.NewReader("ready\nAK"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes keyword prefix: %v", err)
+	}
+	if resKWPrefix.UncertainSuffixBytes < 2 {
+		t.Fatalf("catalog keyword prefix UncertainSuffixBytes = %d, want >= 2", resKWPrefix.UncertainSuffixBytes)
+	}
+	partialCatalog := "safe-line\nAKIAQYJK5TXV"
+	out.Reset()
 	res, err := m.ScreenBytes(t.Context(), strings.NewReader(partialCatalog), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("ScreenBytes partial catalog: %v", err)
 	}
-	wantHold := len("token=AKIAIOSFODNN")
+	wantHold := len("AKIAQYJK5TXV")
 	if res.UncertainSuffixBytes < wantHold {
 		t.Fatalf("catalog partial UncertainSuffixBytes = %d, want >= %d", res.UncertainSuffixBytes, wantHold)
 	}
 
-	// 2. Complete benign newline-terminated line with catalog detector active:
+	// 3. Complete benign newline-terminated line with catalog detector active:
 	// UncertainSuffixBytes MUST be 0 so benign live output is visible immediately.
 	out.Reset()
 	resBenign, err := m.ScreenBytes(t.Context(), strings.NewReader("server listening on :8080\n"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
@@ -122,7 +158,7 @@ func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
 		t.Fatalf("benign newline-terminated line UncertainSuffixBytes = %d, want 0", resBenign.UncertainSuffixBytes)
 	}
 
-	// 3. Unclosed multi-line PEM block MUST be held from -----BEGIN even across newlines.
+	// 4. Unclosed multi-line PEM block MUST be held via detector keywords across newlines.
 	partialPEM := "header\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n"
 	out.Reset()
 	resPEM, err := m.ScreenBytes(t.Context(), strings.NewReader(partialPEM), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)

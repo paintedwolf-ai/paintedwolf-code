@@ -85,6 +85,11 @@ type Matcher struct {
 	placeholders placeholderCatalog
 	// ocr holds the OCR confusion catalog and lazily compiled OCR detector.
 	ocr *ocrState
+	// detectorKeywords is the sorted folded keyword prefilter set derived
+	// directly from the compiled detector's rules. hasKeywordlessRules is true
+	// when any active rule has no keyword gate.
+	detectorKeywords    []string
+	hasKeywordlessRules bool
 }
 
 // CatalogVersion is empty when no vendor catalog is loaded.
