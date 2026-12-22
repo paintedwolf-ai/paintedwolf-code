@@ -293,8 +293,8 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		if page.Rounds[0].ResultDisposition != wire.WorkerResultShelved || page.Rounds[0].ShelveReason != "defer until API freeze" {
 			t.Fatalf("round 1 disposition = %+v", page.Rounds[0])
 		}
-		// Round 1 has shelved changes and round 3 is still running, so preview/promote/review are admitted (not reject/shelve); already accounted by shelve.
-		wantR1Ops := []wire.WorkerResultOperation{wire.WorkerResultOpPreview, wire.WorkerResultOpPromote, wire.WorkerResultOpReview}
+		// Round 1 has shelved changes (not yet accounted) and round 3 is still running, so preview/promote/review/account are admitted (not reject/shelve).
+		wantR1Ops := []wire.WorkerResultOperation{wire.WorkerResultOpPreview, wire.WorkerResultOpPromote, wire.WorkerResultOpReview, wire.WorkerResultOpAccount}
 		if fmt.Sprint(page.Rounds[0].Operations) != fmt.Sprint(wantR1Ops) {
 			t.Fatalf("round 1 operations = %v, want %v", page.Rounds[0].Operations, wantR1Ops)
 		}
