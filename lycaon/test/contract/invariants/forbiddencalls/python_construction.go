@@ -9,8 +9,8 @@ import (
 )
 
 var pythonConstruction = []invariants.Invariant{{
-	Name:    "portable-python-runtime-construction-verifies-the-image",
-	Claim:   "Portable Python runtime construction verifies its image before use.",
+	Name:  "portable-python-runtime-construction-verifies-the-image",
+	Claim: "Portable Python runtime construction verifies its image before use.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/pythonruntime", "NewVerifiedRuntime"),
 		invariants.Func("internal/portablepython", "NewService"),

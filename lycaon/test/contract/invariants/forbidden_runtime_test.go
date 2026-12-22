@@ -48,8 +48,8 @@ func probe(cmd *exec.Cmd, opts *runner.ExecOpts) { $.Dir = "/view" }
 func TestFixtureBoundarySites(t *testing.T) {
 	t.Parallel()
 	tests := map[string]string{
-		"lycaon/cmd/sample/sample_test.go": "package sample\n",
-		"lycaon/pkg/sample/sample_test.go": "package sample\n",
+		"lycaon/cmd/sample/sample_test.go":  "package sample\n",
+		"lycaon/pkg/sample/sample_test.go":  "package sample\n",
 		"lycaon/test/sample/sample_test.go": "package sample\n",
 	}
 	t.Run("setup", func(t *testing.T) {
@@ -72,7 +72,7 @@ import ("testing"; "github.com/lycaon/lycaon/internal/testutil/gittest"; "github
 func probe() { gittest.Init() }
 func TestMain(m *testing.M) { git.$() }
 `, "Inspect", "Enable", 3, invariantstest.With(tests, map[string]string{
-				"lycaon/internal/testsetup/git/setup.go": "package git\nfunc Enable() {}\nfunc Inspect() {}\n",
+				"lycaon/internal/testsetup/git/setup.go":   "package git\nfunc Enable() {}\nfunc Inspect() {}\n",
 				"lycaon/internal/testutil/gittest/repo.go": "package gittest\nfunc Init() {}\n",
 			}),
 		}
@@ -85,7 +85,7 @@ func TestMain(m *testing.M) { git.$() }
 import db "github.com/lycaon/lycaon/internal/$"
 func probe() { db.Open("memory") }
 `, "db", "testdbfixture", 3, invariantstest.With(tests, map[string]string{
-				"lycaon/internal/db/store.go": "package db\nfunc Open(string) {}\n",
+				"lycaon/internal/db/store.go":            "package db\nfunc Open(string) {}\n",
 				"lycaon/internal/testdbfixture/store.go": "package testdbfixture\nfunc Open(string) {}\n",
 			}),
 		}
@@ -107,7 +107,7 @@ func TestOutputBoundarySites(t *testing.T) {
 	})
 	t.Run("stamp", func(t *testing.T) {
 		files := map[string]string{
-			"lycaon/internal/visual/sidecar.go": "package visual\nfunc AttachToolResult(id string) VisualArtifact { return VisualArtifact{ToolCallID: id} }\n",
+			"lycaon/internal/visual/sidecar.go":       "package visual\nfunc AttachToolResult(id string) VisualArtifact { return VisualArtifact{ToolCallID: id} }\n",
 			"lycaon/internal/visual/storage_state.go": "package visual\nfunc metaFromRecord(rec VisualArtifact) VisualArtifact { return VisualArtifact{ToolCallID: rec.ToolCallID} }\n",
 			"lycaon/internal/coordinator/promptloop/tool_result_message.go": `package promptloop
 import "github.com/lycaon/lycaon/internal/visual"
@@ -118,11 +118,11 @@ func attach() visual.VisualArtifact {
 `,
 		}
 		for rel, pkg := range map[string]string{
-			"tools/native/page/measure.go": "page",
-			"tools/native/page/session.go": "page",
-			"tools/native/page/render_view.go": "page",
+			"tools/native/page/measure.go":              "page",
+			"tools/native/page/session.go":              "page",
+			"tools/native/page/render_view.go":          "page",
 			"tools/native/terminal/session_snapshot.go": "terminal",
-			"visual/test_producer.go": "visual",
+			"visual/test_producer.go":                   "visual",
 		} {
 			files["lycaon/internal/"+rel] = "package " + pkg + `
 func init() {

@@ -12,9 +12,9 @@ func TestSecurityAndSessionSites(t *testing.T) {
 		{
 			"detection-pack-matcher-ignores-equivalents", "internal/detectionpack/matcher.go",
 			"package detectionpack\nfunc probe(p Pack) { _ = p.$ }\n", "Equivalents", "Rules", 2, map[string]string{
-				"lycaon/internal/detectionpack/pack.go": "package detectionpack\ntype Pack struct{ Equivalents, Rules []string }\n",
+				"lycaon/internal/detectionpack/pack.go":      "package detectionpack\ntype Pack struct{ Equivalents, Rules []string }\n",
 				"lycaon/internal/detectionpack/selection.go": "package detectionpack\n",
-				"lycaon/internal/detectionpack/rule.go": "package detectionpack\n",
+				"lycaon/internal/detectionpack/rule.go":      "package detectionpack\n",
 			},
 		}, {
 			"settings-adds-no-command-matchers", "internal/settings/check.go",
@@ -67,7 +67,7 @@ import ("github.com/lycaon/lycaon/internal/hitl"; "github.com/lycaon/lycaon/pkg/
 func probe() { _ = hitl.CheckpointRequest{Kind: api.$} }
 `, "CheckpointKindToolApproval", "CheckpointKindReview", 3, map[string]string{
 				"lycaon/internal/hitl/kind.go": "package hitl\ntype CheckpointRequest struct{ Kind int }\n",
-				"lycaon/pkg/api/kind.go": "package api\nconst (CheckpointKindToolApproval = iota; CheckpointKindReview)\n",
+				"lycaon/pkg/api/kind.go":       "package api\nconst (CheckpointKindToolApproval = iota; CheckpointKindReview)\n",
 			},
 		}, {
 			"exec-command-runner-has-no-package-manager-special-cases", "internal/exec/env.go",
@@ -101,7 +101,7 @@ func (KickEngine) QueuePendingText() {}
 func (KickEngine) QueueHint() {}
 func probe(k KickEngine) { k.$() }
 `, "QueuePendingText", "QueueHint", 5, map[string]string{
-				"lycaon/internal/guidance/nudge.go": "package guidance\nfunc FormatCoordinatorNudge() {}\n",
+				"lycaon/internal/guidance/nudge.go":                           "package guidance\nfunc FormatCoordinatorNudge() {}\n",
 				"lycaon/config/packs/painted-wolf/platform/policy/PROBE.yaml": "message: Probe\n",
 			},
 		}
@@ -111,7 +111,7 @@ func probe(k KickEngine) { k.$() }
 		tc := argumentCase{
 			"tool-envelope-no-inline-hint-consts", "internal/scan/hints.go",
 			"package scan\nconst result$ = \"No matches\"\n", "Hint", "Label", 2, map[string]string{
-				"lycaon/internal/guidance/hint.go": "package guidance\nfunc EnvelopeHintMessage() {}\n",
+				"lycaon/internal/guidance/hint.go":   "package guidance\nfunc EnvelopeHintMessage() {}\n",
 				"lycaon/internal/repomap/repomap.go": "package repomap\n",
 			},
 		}

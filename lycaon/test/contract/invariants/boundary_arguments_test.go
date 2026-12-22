@@ -10,7 +10,7 @@ func TestBoundaryArguments(t *testing.T) {
 	t.Parallel()
 	toolInputs := map[string]string{
 		"lycaon/internal/toolcontract/contract.go": "package toolcontract\n",
-		"lycaon/internal/tools/context.go":          "package tools\ntype ToolContext struct{}\ntype Invocation struct{ ToolName string }\n",
+		"lycaon/internal/tools/context.go":         "package tools\ntype ToolContext struct{}\ntype Invocation struct{ ToolName string }\n",
 	}
 	for name, tc := range map[string]argumentCase{
 		"ingest": {

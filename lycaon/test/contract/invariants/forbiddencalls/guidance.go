@@ -15,8 +15,8 @@ import (
 var guidanceEmission = []invariants.Invariant{{
 	// Agent feedback is emitted through registered hint codes and templates,
 	// never as inline prose.
-	Name: "guidance-no-inline-emission",
-	Claim:   "Agent feedback is emitted through registered hint codes and templates, never as inline prose.",
+	Name:  "guidance-no-inline-emission",
+	Claim: "Agent feedback is emitted through registered hint codes and templates, never as inline prose.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/coordinator/kick", "KickEngine.QueuePendingText"),
 		invariants.Func("internal/guidance", "FormatCoordinatorNudge"),
