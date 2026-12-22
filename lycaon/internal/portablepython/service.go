@@ -398,7 +398,9 @@ func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
 	out := make([]pythonadmission.PreviewListenerRecord, 0, len(s.activePreviews))
 	for id, pl := range s.activePreviews {
 		if !pl.Active() {
-			delete(s.activePreviews, id)
+			if !pl.Record().StoppedAt.IsZero() {
+				delete(s.activePreviews, id)
+			}
 			continue
 		}
 		out = append(out, pl.Record())
@@ -423,7 +425,7 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 	if !ok || pl == nil {
 		return fmt.Errorf("preview job %q not found", jobID)
 	}
-	return pl.Stop(context.WithoutCancel(ctx))
+	return pl.Stop(ctx)
 }
 
 // AdmissionOptions configures optional per-invocation admission and evidence
