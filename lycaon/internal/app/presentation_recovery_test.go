@@ -64,10 +64,10 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	testdbseed.InsertChildSession(t, database, "child-app", "coord-app")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := database.ExecContext(ctx, `
-		INSERT INTO worker_jobs (id, session_id, parent_session_id, child_session_id, agent, prompt, status, created_at, updated_at)
+		INSERT INTO worker_jobs (id, parent_session_id, child_session_id, agent, prompt, status, created_at, updated_at)
 		VALUES
-			('job-admitted', 'coord-app', 'coord-app', 'child-app', 'worker', 'p', 'complete', ?, ?),
-			('job-unadmitted', 'coord-app', 'coord-app', 'child-app', 'worker', 'p', 'complete', ?, ?)`,
+			('job-admitted', 'coord-app', 'child-app', 'worker', 'p', 'complete', ?, ?),
+			('job-unadmitted', 'coord-app', 'child-app', 'worker', 'p', 'complete', ?, ?)`,
 		now, now, now, now)
 	testutil.FailErr(t, "seed worker_jobs", err)
 
