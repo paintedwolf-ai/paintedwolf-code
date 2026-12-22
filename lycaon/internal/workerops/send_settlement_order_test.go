@@ -179,15 +179,22 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 	}
 }
 
-type settlingOnFirstGetReader struct {
+type settlingOnSecondGetReader struct {
 	jobs   workerops.Jobs
-	once   sync.Once
+	mu     sync.Mutex
+	calls  int
 	settle func()
 }
 
-func (r *settlingOnFirstGetReader) Get(jobID string) (*api.WorkerTask, bool) {
+func (r *settlingOnSecondGetReader) Get(jobID string) (*api.WorkerTask, bool) {
 	t, ok := r.jobs.Get(jobID)
-	r.once.Do(r.settle)
+	r.mu.Lock()
+	r.calls++
+	fire := r.calls == 2
+	r.mu.Unlock()
+	if fire {
+		r.settle()
+	}
 	return t, ok
 }
 
@@ -213,7 +220,7 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 	testutil.FailErr(t, "claim job-1", err)
 
 	var completeErr error
-	svc.Reader.Jobs = &settlingOnFirstGetReader{
+	svc.Reader.Jobs = &settlingOnSecondGetReader{
 		jobs: q,
 		settle: func() {
 			_, completeErr = q.Complete(t.Context(), claimed, api.WorkerResult{
