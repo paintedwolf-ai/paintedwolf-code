@@ -87,6 +87,7 @@ export function WorkerHistorySection(props: {
 
   let appliedTarget = "";
   let appliedRevision: number | undefined;
+  let appliedRounds = false;
   let historyGeneration = 0;
   let earlierRequestSeq = 0;
   // Fetch when the request's facts change, not when the roster delivers a new row object.
@@ -106,6 +107,7 @@ export function WorkerHistorySection(props: {
     if (switchedWorker) {
       appliedTarget = targetKey;
       appliedRevision = undefined;
+      appliedRounds = false;
       historyGeneration += 1;
       earlierRequestSeq += 1;
       setLoadingEarlier(false);
@@ -128,15 +130,17 @@ export function WorkerHistorySection(props: {
       .then((page) => {
         if (controller.signal.aborted || targetKey !== appliedTarget) return;
         const resetMessages = appliedRevision === undefined || revision !== appliedRevision;
+        const resetRounds = !appliedRounds;
         if (resetMessages) {
           historyGeneration += 1;
           earlierRequestSeq += 1;
           setLoadingEarlier(false);
         }
         appliedRevision = revision;
+        appliedRounds = true;
         props.onBriefChange?.(page.brief);
         setRounds((prev) => {
-          const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
+          const next = mergeWorkerHistoryRounds(resetRounds ? [] : prev, page.rounds ?? []);
           props.onRoundsChange?.(next);
           return next;
         });
@@ -146,10 +150,8 @@ export function WorkerHistorySection(props: {
         if (resetMessages) {
           setBefore(page.before);
         }
-        if (switchedWorker) {
+        if (resetRounds) {
           setBeforeRound(page.before_round);
-        } else {
-          setBeforeRound((prev) => prev ?? page.before_round);
         }
       })
       .catch(() => {
@@ -176,24 +178,30 @@ export function WorkerHistorySection(props: {
     const reqTarget = `${pid}|${sid}|${target}`;
     const reqGeneration = historyGeneration;
     const reqSeq = ++earlierRequestSeq;
+    const reqBefore = (before() ?? 0) > 0 ? before() : undefined;
+    const reqBeforeRound = (beforeRound() ?? 0) > 0 ? beforeRound() : undefined;
     setLoadingEarlier(true);
     try {
       const page = await client.getWorkerHistory(pid, {
         sessionId: sid,
         worker: target,
-        before: (before() ?? 0) > 0 ? before() : undefined,
-        beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
+        before: reqBefore,
+        beforeRound: reqBeforeRound,
         limit: WORKER_HISTORY_PAGE_LIMIT,
       });
       if (reqGeneration !== historyGeneration || reqTarget !== appliedTarget) return;
-      setRounds((prev) => {
-        const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
-        props.onRoundsChange?.(next);
-        return next;
-      });
-      setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
-      setBefore(page.before);
-      setBeforeRound(page.before_round);
+      if (reqBeforeRound !== undefined) {
+        setRounds((prev) => {
+          const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
+          props.onRoundsChange?.(next);
+          return next;
+        });
+        setBeforeRound(page.before_round);
+      }
+      if (reqBefore !== undefined) {
+        setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
+        setBefore(page.before);
+      }
     } catch {
       // Keep previously loaded rows visible when loading an earlier page fails.
     } finally {

@@ -467,6 +467,7 @@ describe("WorkerHistorySection", () => {
       kind: "refresh" | "earlier";
       worker: string;
       before?: number;
+      beforeRound?: number;
       signal?: AbortSignal;
       snapshot: WorkerHistoryResponse;
       resolve: (page: WorkerHistoryResponse) => void;
@@ -478,22 +479,33 @@ describe("WorkerHistorySection", () => {
       name: string;
       revision: number;
       latestSeq: number;
+      latestRound: number;
       readThrough: number;
     };
 
     const pageSize = 2;
-    const makeStore = (id: string, name: string): WorkerStore => ({
+    const makeStore = (
+      id: string,
+      name: string,
+      latestSeq: number,
+      latestRound: number,
+    ): WorkerStore => ({
       id,
       name,
       revision: 1,
-      latestSeq: 6,
+      latestSeq,
+      latestRound,
       readThrough: 2,
     });
-    const buildPage = (st: WorkerStore, before?: number): WorkerHistoryResponse => {
-      const upper = before && before > 0 ? Math.min(before - 1, st.latestSeq) : st.latestSeq;
-      const lower = Math.max(1, upper - pageSize + 1);
+    const buildPage = (
+      st: WorkerStore,
+      before?: number,
+      beforeRound?: number,
+    ): WorkerHistoryResponse => {
+      const msgUpper = before && before > 0 ? Math.min(before - 1, st.latestSeq) : st.latestSeq;
+      const msgLower = Math.max(1, msgUpper - pageSize + 1);
       const messages = [];
-      for (let seq = lower; seq <= upper; seq += 1) {
+      for (let seq = msgLower; seq <= msgUpper; seq += 1) {
         const isRead = seq <= st.readThrough;
         messages.push({
           seq,
@@ -503,7 +515,19 @@ describe("WorkerHistorySection", () => {
           read: isRead,
           read_state: isRead ? ("read" as const) : ("unread" as const),
           ...(isRead ? { read_at: `2026-11-15T01:0${seq}:00Z` } : {}),
-          created_at: `2026-11-15T01:00:0${seq}Z`,
+          created_at: `2026-11-15T01:00:${String(seq).padStart(2, "0")}Z`,
+        });
+      }
+      const roundUpper =
+        beforeRound && beforeRound > 0 ? Math.min(beforeRound - 1, st.latestRound) : st.latestRound;
+      const roundLower = Math.max(1, roundUpper - pageSize + 1);
+      const rounds = [];
+      for (let ordinal = roundLower; ordinal <= roundUpper; ordinal += 1) {
+        rounds.push({
+          ordinal,
+          worker_id: `${st.id}-job-${ordinal}`,
+          status: "complete" as const,
+          created_at: `2026-11-15T01:00:${String(ordinal).padStart(2, "0")}Z`,
         });
       }
       return {
@@ -511,9 +535,10 @@ describe("WorkerHistorySection", () => {
         name: st.name,
         agent_type: "reviewer",
         state: "working",
-        before: lower > 1 ? lower : undefined,
+        before: msgLower > 1 ? msgLower : undefined,
+        before_round: roundLower > 1 ? roundLower : undefined,
         messages,
-        rounds: [],
+        rounds,
       };
     };
 
@@ -533,7 +558,7 @@ describe("WorkerHistorySection", () => {
         name: st.name,
         agent_type: "reviewer",
         state: "working",
-        round: 1,
+        round: st.latestRound,
         unread_message_count: 0,
         replies_waiting: 0,
         message_history_revision: st.revision,
@@ -544,20 +569,36 @@ describe("WorkerHistorySection", () => {
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
     };
 
-    const assertSettledInvariant = (view: HTMLElement, st: WorkerStore) => {
-      const items = [...view.querySelectorAll<HTMLElement>('[data-testid="worker-history-message"]')];
-      expect(items.length).toBeGreaterThan(0);
-      const seqs = items.map((el) => Number(el.getAttribute("data-message-seq")));
+    const readLoadedBounds = (view: HTMLElement, st: WorkerStore) => {
+      const msgItems = [...view.querySelectorAll<HTMLElement>('[data-testid="worker-history-message"]')];
+      expect(msgItems.length).toBeGreaterThan(0);
+      const seqs = msgItems.map((el) => Number(el.getAttribute("data-message-seq")));
       expect(seqs[seqs.length - 1]).toBe(st.latestSeq);
       for (let i = 1; i < seqs.length; i += 1) {
         expect(seqs[i]).toBe(seqs[i - 1]! + 1);
       }
-      for (const el of items) {
+      for (const el of msgItems) {
         const seq = Number(el.getAttribute("data-message-seq"));
         expect(el.textContent).toContain(`${st.name} msg ${seq}`);
         const wantState = seq <= st.readThrough ? "read" : "unread";
         expect(el.getAttribute("data-read-state")).toBe(wantState);
       }
+
+      const roundItems = [...view.querySelectorAll<HTMLElement>('[data-testid="worker-history-round"]')];
+      expect(roundItems.length).toBeGreaterThan(0);
+      const roundPrefix = `${st.id}-job-`;
+      const ordinals = roundItems.map((el) => {
+        const jobId = el.getAttribute("data-round-job-id") ?? "";
+        expect(jobId.startsWith(roundPrefix)).toBe(true);
+        const ordinal = Number(jobId.slice(roundPrefix.length));
+        expect(el.querySelector(".den-worker-history-sender")?.textContent).toBe(`Round ${ordinal}`);
+        return ordinal;
+      });
+      expect(ordinals[ordinals.length - 1]).toBe(st.latestRound);
+      for (let i = 1; i < ordinals.length; i += 1) {
+        expect(ordinals[i]).toBe(ordinals[i - 1]! + 1);
+      }
+      return { seqs, ordinals };
     };
 
     const scenarios: Array<{
@@ -570,6 +611,7 @@ describe("WorkerHistorySection", () => {
         bumpStatus: () => void;
         switchWorker: (id: string) => void;
         clickEarlier: () => void;
+        hasLoadMore: () => boolean;
         resolveNext: (kind: "refresh" | "earlier") => Promise<void>;
         rejectNext: (kind: "refresh" | "earlier") => Promise<void>;
       }) => Promise<void>;
@@ -613,8 +655,26 @@ describe("WorkerHistorySection", () => {
           await c.resolveNext("refresh"); // rec-1 5..6
           c.clickEarlier(); // rec-1 3..4 in flight
           c.switchWorker("rec-2");
-          await c.resolveNext("refresh"); // rec-2 5..6
+          await c.resolveNext("refresh"); // rec-2 newest page
           await c.resolveNext("earlier"); // late rec-1 3..4 must be discarded
+        },
+      },
+      {
+        name: "refresh after rounds reach start keeps cursor cleared until worker switch",
+        run: async (c) => {
+          await c.resolveNext("refresh"); // rec-1: msgs 5..6, rounds 3..4
+          c.clickEarlier();
+          await c.resolveNext("earlier"); // rec-1: msgs 3..4, rounds 1..2 (rounds done)
+          c.bumpStatus();
+          await c.resolveNext("refresh"); // must not restore beforeRound
+          c.clickEarlier();
+          await c.resolveNext("earlier"); // rec-1: msgs 1..2 (all done)
+          c.bumpStatus();
+          await c.resolveNext("refresh"); // button stays gone
+          expect(c.hasLoadMore()).toBe(false);
+          c.switchWorker("rec-2"); // worker switch starts rounds cursor again
+          await c.resolveNext("refresh");
+          expect(c.hasLoadMore()).toBe(true);
         },
       },
       {
@@ -663,8 +723,10 @@ describe("WorkerHistorySection", () => {
 
     for (const scenario of scenarios) {
       const stores: Record<string, WorkerStore> = {
-        "rec-1": makeStore("rec-1", "worker-one"),
-        "rec-2": makeStore("rec-2", "worker-two"),
+        // rec-1 needs more message pages than round pages (3 vs 2);
+        // rec-2 needs more round pages than message pages (4 vs 2).
+        "rec-1": makeStore("rec-1", "worker-one", 6, 4),
+        "rec-2": makeStore("rec-2", "worker-two", 4, 8),
       };
       const storeOf = (id: string): WorkerStore => {
         const found = stores[id];
@@ -675,16 +737,17 @@ describe("WorkerHistorySection", () => {
       const getWorkerHistory = vi.fn(
         (
           _pid: string,
-          query: { sessionId: string; worker: string; before?: number },
+          query: { sessionId: string; worker: string; before?: number; beforeRound?: number },
           opts?: { signal?: AbortSignal },
         ) => {
           const st = storeOf(query.worker);
-          const snapshot = buildPage(st, query.before);
+          const snapshot = buildPage(st, query.before, query.beforeRound);
           return new Promise<WorkerHistoryResponse>((resolve, reject) => {
             const entry: Deferred = {
-              kind: query.before ? "earlier" : "refresh",
+              kind: query.before || query.beforeRound ? "earlier" : "refresh",
               worker: query.worker,
               before: query.before,
+              beforeRound: query.beforeRound,
               signal: opts?.signal,
               snapshot,
               resolve,
@@ -713,6 +776,21 @@ describe("WorkerHistorySection", () => {
       ));
       await flushMicrotasks();
 
+      const clickEarlier = () => {
+        const btn = view.container.querySelector<HTMLButtonElement>('[data-testid="worker-history-load-more"]');
+        if (btn && !btn.disabled) flush(() => fireEvent.click(btn));
+      };
+      const resolveNext = async (kind: "refresh" | "earlier") => {
+        const idx = inflight.findIndex((d) => d.kind === kind && !d.signal?.aborted);
+        if (idx >= 0) {
+          const [item] = inflight.splice(idx, 1);
+          if (item) {
+            item.resolve(item.snapshot);
+            await flushMicrotasks();
+          }
+        }
+      };
+
       await scenario.run({
         stores,
         inflight,
@@ -731,20 +809,10 @@ describe("WorkerHistorySection", () => {
         switchWorker: (id) => {
           flush(() => setTask(makeTask(storeOf(id))));
         },
-        clickEarlier: () => {
-          const btn = view.container.querySelector<HTMLButtonElement>('[data-testid="worker-history-load-more"]');
-          if (btn && !btn.disabled) flush(() => fireEvent.click(btn));
-        },
-        resolveNext: async (kind) => {
-          const idx = inflight.findIndex((d) => d.kind === kind && !d.signal?.aborted);
-          if (idx >= 0) {
-            const [item] = inflight.splice(idx, 1);
-            if (item) {
-              item.resolve(item.snapshot);
-              await flushMicrotasks();
-            }
-          }
-        },
+        clickEarlier,
+        hasLoadMore: () =>
+          Boolean(view.container.querySelector('[data-testid="worker-history-load-more"]')),
+        resolveNext,
         rejectNext: async (kind) => {
           const idx = inflight.findIndex((d) => d.kind === kind && !d.signal?.aborted);
           if (idx >= 0) {
@@ -757,7 +825,31 @@ describe("WorkerHistorySection", () => {
         },
       });
 
-      assertSettledInvariant(view.container, storeOf(task().worker_record_id!));
+      const settledWorker = storeOf(task().worker_record_id!);
+      const { seqs: settledSeqs, ordinals: settledOrdinals } = readLoadedBounds(
+        view.container,
+        settledWorker,
+      );
+      const pagesLeft = Math.max(
+        Math.ceil((settledSeqs[0]! - 1) / pageSize),
+        Math.ceil((settledOrdinals[0]! - 1) / pageSize),
+      );
+      let clicks = 0;
+      while (view.container.querySelector('[data-testid="worker-history-load-more"]')) {
+        clicks += 1;
+        expect(clicks).toBeLessThanOrEqual(pagesLeft);
+        clickEarlier();
+        await resolveNext("earlier");
+      }
+      expect(clicks).toBe(pagesLeft);
+      const { seqs: finalSeqs, ordinals: finalOrdinals } = readLoadedBounds(
+        view.container,
+        settledWorker,
+      );
+      expect(finalSeqs).toEqual(Array.from({ length: settledWorker.latestSeq }, (_, i) => i + 1));
+      expect(finalOrdinals).toEqual(
+        Array.from({ length: settledWorker.latestRound }, (_, i) => i + 1),
+      );
       view.unmount();
     }
   });
