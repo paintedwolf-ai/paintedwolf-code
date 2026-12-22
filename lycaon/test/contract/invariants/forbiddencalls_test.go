@@ -516,7 +516,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
-			rule.Exemptions = nil
+			rule.Exempt = nil
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
 			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, "")
