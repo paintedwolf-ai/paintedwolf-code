@@ -305,13 +305,16 @@ func TestPublisherConcurrentDistinctExportsEnforceSharedQuotaCap(t *testing.T) {
 		})
 		return &Publisher{
 			Quota:      q,
-			Provenance: NewProvenanceStore(),
+			Provenance: ProvenanceStore{},
 			Outcomes:   FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return metaRoot, nil }},
 		}, q
 	}
 
 	pub, _ := makePublisher()
 	payload := strings.Repeat("x", 60)
+	frame60 := func(int64) (FramedPayload, error) {
+		return FramedPayload{Format: FormatText, Bytes: []byte(payload), Complete: true}, nil
+	}
 
 	// Launch two concurrent distinct occurrences (60 bytes each) under a 100-byte cap.
 	start := make(chan struct{})
@@ -333,18 +336,14 @@ func TestPublisherConcurrentDistinctExportsEnforceSharedQuotaCap(t *testing.T) {
 			defer wg.Done()
 			<-start
 			_, err := pub.Publish(ctx, PublishRequest{
-				SessionID:    "sess-conc",
-				InvocationID: invID,
-				ScratchRoot:  scratchRoot,
-				HostMetaRoot: metaRoot,
-				DestRel:      dest,
-				Format:       FormatText,
-				SourceBytes:  []byte(payload),
-				SpillCeiling: 100,
-				Origin:       OriginInput{Custody: CustodyHost, SourceTool: "test"},
-				AuthorizeWrite: func(context.Context, Destination) error {
-					return nil
-				},
+				SessionID:              "sess-conc",
+				InvocationID:           invID,
+				ScratchRoot:            scratchRoot,
+				HostMetaRoot:           metaRoot,
+				Destination:            dest,
+				ConfiguredSpillCeiling: 100,
+				Origin:                 OriginInput{Custody: CustodyMixed, SourceTool: "test"},
+				Frame:                  frame60,
 			})
 			resCh <- result{dest: dest, err: err}
 		}(tc.invID, tc.dest)
@@ -373,18 +372,14 @@ func TestPublisherConcurrentDistinctExportsEnforceSharedQuotaCap(t *testing.T) {
 	// Simulate restart: fresh publisher still sees the 60-byte published file and rejects another 60-byte export.
 	restartedPub, _ := makePublisher()
 	if _, err := restartedPub.Publish(ctx, PublishRequest{
-		SessionID:    "sess-conc",
-		InvocationID: "inv-after-restart-over",
-		ScratchRoot:  scratchRoot,
-		HostMetaRoot: metaRoot,
-		DestRel:      "c.txt",
-		Format:       FormatText,
-		SourceBytes:  []byte(payload),
-		SpillCeiling: 100,
-		Origin:       OriginInput{Custody: CustodyHost, SourceTool: "test"},
-		AuthorizeWrite: func(context.Context, Destination) error {
-			return nil
-		},
+		SessionID:              "sess-conc",
+		InvocationID:           "inv-after-restart-over",
+		ScratchRoot:            scratchRoot,
+		HostMetaRoot:           metaRoot,
+		Destination:            "c.txt",
+		ConfiguredSpillCeiling: 100,
+		Origin:                 OriginInput{Custody: CustodyMixed, SourceTool: "test"},
+		Frame:                  frame60,
 	}); !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatalf("post-restart over-cap publish err = %v, want ErrQuotaExceeded", err)
 	}
@@ -393,18 +388,14 @@ func TestPublisherConcurrentDistinctExportsEnforceSharedQuotaCap(t *testing.T) {
 	testutil.FailErr(t, "delete published file", os.Remove(filepath.Join(scratchRoot, succeededDest)))
 	reclaimedPub, _ := makePublisher()
 	if _, err := reclaimedPub.Publish(ctx, PublishRequest{
-		SessionID:    "sess-conc",
-		InvocationID: "inv-after-delete-ok",
-		ScratchRoot:  scratchRoot,
-		HostMetaRoot: metaRoot,
-		DestRel:      "d.txt",
-		Format:       FormatText,
-		SourceBytes:  []byte(payload),
-		SpillCeiling: 100,
-		Origin:       OriginInput{Custody: CustodyHost, SourceTool: "test"},
-		AuthorizeWrite: func(context.Context, Destination) error {
-			return nil
-		},
+		SessionID:              "sess-conc",
+		InvocationID:           "inv-after-delete-ok",
+		ScratchRoot:            scratchRoot,
+		HostMetaRoot:           metaRoot,
+		Destination:            "d.txt",
+		ConfiguredSpillCeiling: 100,
+		Origin:                 OriginInput{Custody: CustodyMixed, SourceTool: "test"},
+		Frame:                  frame60,
 	}); err != nil {
 		t.Fatalf("post-delete/restart publish failed: %v", err)
 	}
