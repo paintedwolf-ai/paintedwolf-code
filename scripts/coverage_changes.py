@@ -32,7 +32,6 @@ import coverage_policy
 import python_coverage
 from toolchain import python_tools
 import verification_plan
-from verification_resources import bounded_environment
 
 ROOT = Path(__file__).resolve().parent.parent
 GO_DIR = ROOT / "lycaon"
@@ -179,20 +178,7 @@ def merge_go_blocks(first, second):
     return {path: [(*key, covered) for key, covered in blocks.items()] for path, blocks in merged.items()}
 
 
-# Keep enough workers during an earlier nested Go pass for a possible follow-up pass.
-FIRST_RUN_FLOOR = 4
-
-
-def cap_go_workers(env, max_workers):
-    """Keep a later nested Go run within the workers the stage still holds."""
-    if max_workers is None or not env.get("PW_TEST_WORKERS", "").isdigit():
-        return env
-    current = int(env["PW_TEST_WORKERS"])
-    return bounded_environment(env, max_workers) if current > max_workers else env
-
-
-def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False,
-               floor=None, max_workers=None):
+def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False):
     """Run short tests with coverage across packages; None when tests fail.
 
     go test points GOCOVERDIR at a directory of its own that it never merges,
@@ -207,15 +193,11 @@ def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, 
         profile = directory / "profile.out"
         children = directory / "children"
         children.mkdir()
-        env = cap_go_workers({**os.environ, **(extra_env or {}), "PW_GO_CHILD_COVERDIR": str(children)}, max_workers)
-        if final or floor is not None:
+        env = {**os.environ, **(extra_env or {}), "PW_GO_CHILD_COVERDIR": str(children)}
+        if final:
             env["PW_TEST_NESTED_PACKAGES"] = json.dumps(sorted(tested))
         else:
             env.pop("PW_TEST_NESTED_PACKAGES", None)
-        if floor is not None and not final:
-            env["PW_TEST_NESTED_FLOOR"] = str(floor)
-        else:
-            env.pop("PW_TEST_NESTED_FLOOR", None)
         code = subprocess.call(["bash", str(ROOT / "scripts" / "go-test-digest.sh"), "--name", "coverage:changes", "--",
                                 "-count=1", "-covermode=atomic", f"-coverpkg={','.join(sorted(coverpkg))}",
                                 f"-coverprofile={profile}", *selection, *sorted(tested)],
@@ -279,15 +261,12 @@ def provision_go(scope):
     return int(not stage_portable_python_coverage(Path(prepared), needs_git=True))
 
 
-def later_run_width(packages, targets, module, extra_count=0):
-    """Maximum package width of any follow-up Go run after the current pass."""
-    widths = [extra_count] if extra_count else []
-    if PORTABLE_PYTHON_COVERAGE_PACKAGES & {package.removeprefix(module + "/") for package in targets}:
-        widths.extend(len(binaries) for _, binaries, _, _ in portable_python_coverage_runs(packages, targets, module))
-    return max(widths, default=0)
+def has_portable_python_runs(packages, targets, module):
+    return bool(PORTABLE_PYTHON_COVERAGE_PACKAGES & {package.removeprefix(module + "/") for package in targets}
+                and any(portable_python_coverage_runs(packages, targets, module)))
 
 
-def measure_portable_python_go(packages, targets, module, *, max_workers=None):
+def measure_portable_python_go(packages, targets, module):
     """Measure the existing native and installed witnesses with the release-pinned pair."""
     if not PORTABLE_PYTHON_COVERAGE_PACKAGES & {package.removeprefix(module + "/") for package in targets}:
         return {}
@@ -317,7 +296,7 @@ def measure_portable_python_go(packages, targets, module, *, max_workers=None):
                 runtime_env = {}
             native = measure_go(f"changes-go-portable-python-{name}", covered, binaries, module,
                                 selection=("-run", witness["tests"]), extra_env={**env, **runtime_env},
-                                final=index == len(runs) - 1, max_workers=max_workers)
+                                final=index == len(runs) - 1)
             if native is None:
                 return None
             blocks = merge_go_blocks(blocks, native)
@@ -395,16 +374,8 @@ def run_go(scope):
     # Packages are measured by their own tests first; one that falls short is
     # measured again with the external short test binaries that reach it.
     own = {package for package in touched if packages[package]["tested"]}
-    worker_cap = None
-    if own:
-        own_later = later_run_width(packages, set(touched), module, len(importers(set(touched)) - own))
-        own_floor = min(FIRST_RUN_FLOOR, own_later) if own_later else None
-        blocks = measure_go("changes-go", set(touched) & go_linked(packages, own), own, module,
-                            final=own_floor is None, floor=own_floor)
-        if own_floor is not None:
-            worker_cap = own_floor
-    else:
-        blocks = {}
+    own_final = not (importers(set(touched)) - own) and not has_portable_python_runs(packages, set(touched), module)
+    blocks = measure_go("changes-go", set(touched) & go_linked(packages, own), own, module, final=own_final) if own else {}
     if blocks is None:
         return [Finding("error", "go", "tests failed, so changed coverage was not measured; fix the tests above")], True, measured
     units = go_units(touched, blocks, lines, module)
@@ -412,20 +383,14 @@ def run_go(scope):
     short |= set(touched) - own
     wider_tested = importers(short) - own if short else set()
     if wider_tested:
-        wider_later = later_run_width(packages, short, module)
-        wider_floor = min(FIRST_RUN_FLOOR, wider_later) if wider_later else None
-        if wider_floor is not None and worker_cap is not None:
-            wider_floor = min(wider_floor, worker_cap)
         wider = measure_go("changes-go-importers", short & go_linked(packages, wider_tested), wider_tested, module,
-                           final=wider_floor is None, floor=wider_floor, max_workers=worker_cap)
-        if wider_floor is not None:
-            worker_cap = wider_floor
+                           final=not has_portable_python_runs(packages, short, module))
         if wider is None:
             return [Finding("error", "go", "tests failed, so changed coverage was not measured; fix the tests above")], True, measured
         blocks = merge_go_blocks(blocks, wider)
         units = go_units(touched, blocks, lines, module)
     short = {p for p, unit in units.items() if unit.uncovered > floor["grace"] and unit.percent() < floor["percent"]}
-    native = measure_portable_python_go(packages, short, module, max_workers=worker_cap)
+    native = measure_portable_python_go(packages, short, module)
     if native is None:
         return [Finding("error", "go", "Portable Python coverage could not stage the pinned pair or run its tests")], True, measured
     blocks = merge_go_blocks(blocks, native)

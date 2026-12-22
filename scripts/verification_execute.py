@@ -19,7 +19,7 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
                                     go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
-from verification_lifecycle.grants import allocated, limited_git, useful_width
+from verification_lifecycle.grants import allocated, limited_git
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch
 from verification_lifecycle.package_workers import PackageTail, allocate
@@ -245,8 +245,6 @@ class StageEvents:
         self.paths = {"events": Path(events), "raw": Path(raw)}
         self.fixed_packages = bool(packages)
         self.tail = PackageTail(packages)
-        self.selection = None
-        self.floor = None
         self.paths["starts"] = Path(events).with_suffix(".starts")
         self.offsets = dict.fromkeys(self.paths, 0)
         self.partial = dict.fromkeys(self.paths, b"")
@@ -283,20 +281,10 @@ class StageEvents:
                 }
                 fresh.add(event["package"])
         for event in self.lines("starts"):
-            if not self.fixed_packages and isinstance(event.get("packages"), list) and isinstance(event.get("bounds"), dict):
+            if not self.fixed_packages and isinstance(event.get("packages"), list):
                 packages = [p for p in event["packages"] if isinstance(p, str) and p]
-                bounds = event["bounds"]
-                if packages and all(isinstance(bounds.get(k), int) and not isinstance(bounds.get(k), bool) and bounds[k] > 0
-                                    for k in ("GO_TEST_P", "GOMAXPROCS")):
+                if packages:
                     self.tail = PackageTail(packages)
-                    self.selection = (packages, bounds)
-                    floor = event.get("floor")
-                    self.floor = floor if isinstance(floor, int) and not isinstance(floor, bool) and floor > 0 else None
-                    raw_path = event.get("raw")
-                    if isinstance(raw_path, str) and raw_path:
-                        self.paths["raw"] = Path(raw_path)
-                        self.offsets["raw"] = 0
-                        self.partial["raw"] = b""
                 continue
             self.tail.started(event.get("package"), event.get("workers"))
         for event in self.lines("raw"):
@@ -311,17 +299,6 @@ class StageEvents:
                 self.known[package] = detail
                 fresh.add(package)
         return {package: self.known[package] for package in fresh}
-
-    def bound(self, workers):
-        remaining = self.tail.bound()
-        if self.selection is not None:
-            packages, bounds = self.selection
-            self.selection = None
-            width = useful_width(workers, packages, bounds, {})
-            remaining = width if remaining is None else min(width, remaining)
-        if remaining is not None and self.floor is not None:
-            remaining = max(remaining, self.floor)
-        return remaining
 
 
 class Executor:
@@ -617,8 +594,7 @@ class Executor:
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
                             "PW_TEST_STAGE_PROGRESS", "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS",
-                            "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES",
-                            "PW_TEST_NESTED_FLOOR"}}
+                            "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
         artifacts = None
@@ -676,7 +652,7 @@ class Executor:
         if "events" not in job:
             return
         fresh = job["events"].failures()
-        remaining = job["events"].bound(job["reservation"].entry["workers"])
+        remaining = job["events"].tail.bound()
         if remaining is not None:
             change = job["reservation"].release_excess(remaining)
             if change is not None:
