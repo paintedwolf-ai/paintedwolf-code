@@ -137,8 +137,8 @@ const BUSY: SessionFixture = { sessionStatus: "busy" };
 const SOURCE_CASES: Record<ActivityLabelSource, SourceCase> = {
   provider_wait: {
     kind: "liveness",
-    fixture: { llmCall: activeLLMCall() },
-    solo: { llmCall: activeLLMCall() },
+    fixture: { llmCall: { ...activeLLMCall(), wait_phase: "awaiting_response" } },
+    solo: { llmCall: { ...activeLLMCall(), wait_phase: "awaiting_response" } },
   },
   host_activity: {
     kind: "liveness",

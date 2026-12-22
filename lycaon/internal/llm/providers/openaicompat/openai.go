@@ -85,7 +85,7 @@ func New(id, baseURL, apiKey string, models []modelinfo.Entry) *Provider {
 		profile:        providerprofile.OpenAI(),
 		http:           defaultHTTPProfile(),
 		streamClient:   providerhttp.NewStreamingClient(httpclient.DefaultResponseHeader),
-		completeClient: providerhttp.NewStreamingClient(providerprofile.HostedCompleteResponseHeaderTimeout),
+		completeClient: providerhttp.NewCompleteClient(providerprofile.HostedCompleteResponseHeaderTimeout),
 	}
 }
 
@@ -98,7 +98,7 @@ func (p *Provider) WithProfile(profile providerprofile.Profile) *Provider {
 	}
 	if profile.CompleteResponseHeaderTimeout > 0 {
 		providerhttp.Retire(p.completeClient)
-		p.completeClient = providerhttp.NewStreamingClient(profile.CompleteResponseHeaderTimeout)
+		p.completeClient = providerhttp.NewCompleteClient(profile.CompleteResponseHeaderTimeout)
 	}
 	return p
 }

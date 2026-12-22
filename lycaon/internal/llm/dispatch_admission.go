@@ -5,12 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -159,17 +164,169 @@ func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelca
 	return screened, basis, err
 }
 
-func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (context.Context, modelcall.CompletionRequest, *callAdmission, func(), error) {
+// screenedDispatchLease releases a scarce UtilityPlane lane during retry
+// backoff and reacquires admission + screening freshness before the next send.
+type screenedDispatchLease struct {
+	provider      *secretScreenedProvider
+	original      modelcall.CompletionRequest
+	adm           *callAdmission
+	rawCancel     context.CancelFunc
+	preemptCancel context.CancelFunc
+
+	mu          sync.Mutex
+	screened    modelcall.CompletionRequest
+	basis       screenBasis
+	laneRelease func()
+}
+
+func (l *screenedDispatchLease) Release() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	rel := l.laneRelease
+	l.laneRelease = nil
+	cancel := l.rawCancel
+	l.rawCancel = nil
+	l.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if rel != nil {
+		rel()
+	}
+}
+
+func (l *screenedDispatchLease) ReleaseForWait() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	rel := l.laneRelease
+	l.laneRelease = nil
+	l.mu.Unlock()
+	if rel != nil {
+		rel()
+	}
+}
+
+func (l *screenedDispatchLease) ReacquireAfterWait(ctx context.Context) error {
+	if l == nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	screened := l.screened
+	basis := l.basis
+	l.mu.Unlock()
+
+	checkFresh := func(allowWait bool) BasisFreshness {
+		revScreen, ok := l.provider.screen.(revalidatingSecretScreen)
+		if !ok {
+			return BasisChanged
+		}
+		dest := l.provider.currentDestination()
+		policyRev, revOK := l.provider.currentPolicyRevision(ctx, l.original.Debug.ProjectDir)
+		if !revOK {
+			return BasisChanged
+		}
+		return revScreen.FreshBasis(ctx, dest, policyRev, l.original, basis, allowWait)
+	}
+	rescreened := false
+	rescreen := func() error {
+		nextScreened, nextBasis, err := l.provider.screenOnce(ctx, l.original, true)
+		if err != nil {
+			return err
+		}
+		screened = nextScreened
+		basis = nextBasis
+		rescreened = true
+		return nil
+	}
+
+	var release func()
+	if l.adm != nil && l.adm.plane != nil && l.adm.plane.lanes != nil && l.adm.singleFlight && l.adm.capacityKey != "" {
+		waitCtx := ctx
+		var cancelOverlay context.CancelFunc
+		if !l.adm.foreground && l.adm.class == UtilityClassOverlay {
+			waitCtx, cancelOverlay = context.WithTimeout(ctx, l.adm.plane.lanes.overlayWaitOrDefault())
+			defer cancelOverlay()
+		}
+		laneRel, _, didRescreen, admitErr := l.adm.plane.lanes.admitWithRevalidate(
+			waitCtx,
+			l.adm.capacityKey,
+			l.adm.singleFlight,
+			laneRequest{foreground: l.adm.foreground, preempt: l.preemptCancel, waitForIdle: l.adm.preemptable && l.adm.class != UtilityClassOverlay},
+			checkFresh,
+			rescreen,
+		)
+		if admitErr != nil {
+			if ctx.Err() == nil && !l.adm.foreground && l.adm.class == UtilityClassOverlay && waitCtx.Err() != nil {
+				admitErr = ErrLiteBusy
+			}
+			return admitErr
+		}
+		if didRescreen {
+			rescreened = true
+		}
+		release = laneRel
+	} else if checkFresh(true) != BasisUnchanged {
+		// Uncontended / hosted providers still verify screening freshness before re-sending.
+		if err := rescreen(); err != nil {
+			return err
+		}
+	}
+
+	l.mu.Lock()
+	changed := rescreened && sha256SumJSON(screened.Messages) != sha256SumJSON(l.screened.Messages)
+	l.screened = screened
+	l.basis = basis
+	l.laneRelease = release
+	l.mu.Unlock()
+
+	if changed {
+		return providerretry.ErrScreenBasisUpdated
+	}
+	return nil
+}
+
+func (l *screenedDispatchLease) currentScreened() modelcall.CompletionRequest {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.screened
+}
+
+func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (context.Context, *screenedDispatchLease, *callAdmission, error) {
 	original := cloneCompletionRequest(req)
+	budget := providerretry.RequestDeliveryBudget(ctx, nil)
+	wasAnchored := budget.IsAnchored()
+	screenStart := budget.Now()
 	screened, basis, err := p.screenOnce(ctx, original, false)
 	if err != nil {
-		return nil, modelcall.CompletionRequest{}, nil, nil, err
+		return nil, nil, nil, err
+	}
+	screenEnd := budget.Now()
+	if wasAnchored {
+		// Retain any elapsed pre-screening cooldown time while excluding exempt approval wait.
+		budget.ExtendForExemptApproval(screenEnd.Sub(screenStart))
+	} else {
+		// Anchor the capacity window once upon entering provider admission after screening/approval.
+		budget.Anchor(screenEnd)
 	}
 	if adm == nil {
 		adm = p.defaultForegroundAdmission()
 	}
+	lease := &screenedDispatchLease{
+		provider: p,
+		original: original,
+		adm:      adm,
+		screened: screened,
+		basis:    basis,
+	}
 	if adm == nil || adm.plane == nil || adm.plane.lanes == nil || !adm.singleFlight || adm.capacityKey == "" {
-		return ctx, screened, adm, func() {}, nil
+		return providerretry.WithDispatchLease(ctx, lease), lease, adm, nil
 	}
 
 	waitCtx := ctx
@@ -177,6 +334,22 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 	if !adm.foreground && adm.class == UtilityClassOverlay {
 		waitCtx, cancelOverlay = context.WithTimeout(ctx, adm.plane.lanes.overlayWaitOrDefault())
 		defer cancelOverlay()
+	}
+	var cancelCapacityWait context.CancelFunc
+	capNow := budget.Now()
+	if capDeadline, hasCapDeadline := budget.EffectiveCapacityDeadline(ctx, 0, capNow); hasCapDeadline {
+		remaining := capDeadline.Sub(capNow)
+		if remaining <= 0 {
+			return nil, nil, nil, &failure.ProviderOverloadedError{
+				ProviderID: p.ID(),
+				Model:      original.Model,
+				Status:     http.StatusServiceUnavailable,
+				Attempts:   budget.Attempts(),
+				Detail:     "provider capacity window expired before dispatch admission",
+			}
+		}
+		waitCtx, cancelCapacityWait = context.WithDeadlineCause(waitCtx, time.Now().Add(remaining), providerretry.ErrCapacityWindowExpired)
+		defer cancelCapacityWait()
 	}
 
 	admittedCtx := ctx
@@ -218,23 +391,29 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 		if rawCancel != nil {
 			rawCancel()
 		}
-		if ctx.Err() == nil && !adm.foreground && adm.class == UtilityClassOverlay && waitCtx.Err() != nil {
+		if ctx.Err() == nil && errors.Is(context.Cause(waitCtx), providerretry.ErrCapacityWindowExpired) {
+			admitErr = &failure.ProviderOverloadedError{
+				ProviderID: p.ID(),
+				Model:      original.Model,
+				Status:     http.StatusServiceUnavailable,
+				Attempts:   budget.Attempts(),
+				Detail:     "provider capacity window expired waiting for dispatch admission",
+			}
+		} else if ctx.Err() == nil && !adm.foreground && adm.class == UtilityClassOverlay && waitCtx.Err() != nil {
 			admitErr = ErrLiteBusy
 		}
 		lifecycleFromContext(ctx).record(ctx, "admitted",
 			"queue_ms", time.Since(queueStart).Milliseconds(), "contended", waited, "rescreened", rescreened, "failed", true)
-		return nil, modelcall.CompletionRequest{}, nil, nil, admitErr
+		return nil, nil, nil, admitErr
 	}
 	lifecycleFromContext(ctx).record(ctx, "admitted",
 		"queue_ms", time.Since(queueStart).Milliseconds(), "contended", waited, "rescreened", rescreened, "failed", false)
-	fullRelease := release
-	if rawCancel != nil {
-		fullRelease = func() {
-			rawCancel()
-			release()
-		}
-	}
-	return admittedCtx, screened, adm, fullRelease, nil
+	lease.screened = screened
+	lease.basis = basis
+	lease.rawCancel = rawCancel
+	lease.preemptCancel = preemptCancel
+	lease.laneRelease = release
+	return providerretry.WithDispatchLease(admittedCtx, lease), lease, adm, nil
 }
 
 func (p *secretScreenedProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -242,12 +421,18 @@ func (p *secretScreenedProvider) Complete(ctx context.Context, req modelcall.Com
 }
 
 func (p *secretScreenedProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
-	admittedCtx, screened, effective, release, err := p.screenAndAdmit(ctx, req, adm)
+	admittedCtx, lease, effective, err := p.screenAndAdmit(ctx, req, adm)
 	if err != nil {
 		return nil, err
 	}
-	defer release()
-	return completeWithAdmission(admittedCtx, p.inner, screened, effective)
+	defer lease.Release()
+	for {
+		comp, err := completeWithAdmission(admittedCtx, p.inner, lease.currentScreened(), effective)
+		if errors.Is(err, providerretry.ErrScreenBasisUpdated) {
+			continue
+		}
+		return comp, err
+	}
 }
 
 func (p *secretScreenedProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -255,16 +440,21 @@ func (p *secretScreenedProvider) Stream(ctx context.Context, req modelcall.Compl
 }
 
 func (p *secretScreenedProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
-	admittedCtx, screened, effective, release, err := p.screenAndAdmit(ctx, req, adm)
+	admittedCtx, lease, effective, err := p.screenAndAdmit(ctx, req, adm)
 	if err != nil {
 		return nil, err
 	}
-	ch, err := streamWithAdmission(admittedCtx, p.inner, screened, effective)
-	if err != nil {
-		release()
-		return nil, err
+	for {
+		ch, err := streamWithAdmission(admittedCtx, p.inner, lease.currentScreened(), effective)
+		if errors.Is(err, providerretry.ErrScreenBasisUpdated) {
+			continue
+		}
+		if err != nil {
+			lease.Release()
+			return nil, err
+		}
+		return releaseAfterStream(ctx, ch, lease.Release), nil
 	}
-	return releaseAfterStream(ctx, ch, release), nil
 }
 
 func cloneCompletionRequest(req modelcall.CompletionRequest) modelcall.CompletionRequest {

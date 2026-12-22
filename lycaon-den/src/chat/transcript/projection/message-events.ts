@@ -86,6 +86,13 @@ function clearStaleLlmTurnActivity(
   const turn = llmTurnFor(appStore, sessionId);
   if (!turn) return;
 
+  // Never let a replayed earlier message with tool_calls clobber an active
+  // host-authoritative model wait; the host clears wait_phase on final headers
+  // or terminates the call explicitly.
+  if (turn.status === "active" && turn.waitPhase) {
+    return;
+  }
+
   if (row.tool_calls?.length) {
     appStore.actions.clearLlmTurn(sessionId);
     return;

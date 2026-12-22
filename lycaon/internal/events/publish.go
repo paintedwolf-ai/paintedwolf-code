@@ -104,6 +104,11 @@ type Publisher struct {
 	closed            atomic.Bool
 	activitiesMu      sync.Mutex
 	activities        map[string]map[string]api.ActivityEvent
+	llmCallsMu        sync.Mutex
+	llmCalls          map[string]api.LLMCallEvent
+	llmTerminated     map[string][]string
+	llmCallEpoch      string
+	llmCallSeq        atomic.Int64
 
 	messagePatchesMu sync.Mutex
 	messagePatches   *messagePatchCoalescer
@@ -285,14 +290,18 @@ func (p *Publisher) PublishBoard(ctx context.Context, projectIDOrDir, sessionID 
 
 // PublishLLM emits a session-scoped provider-call lifecycle event.
 func (p *Publisher) PublishLLM(ctx context.Context, projectIDOrDir, sessionID string, ev api.LLMCallEvent) {
-	if p == nil || p.Hub == nil {
+	if p == nil {
 		return
 	}
 	if ev.CallID == "" {
 		ev.CallID = uuid.NewString()
 	}
-	ev.SessionID = sessionID
-	key := PublishKeyFor(ctx, p.Lookup, projectIDOrDir, sessionID)
+	ev.SessionID = strings.TrimSpace(sessionID)
+	ev, accepted := p.observeLLMCall(ev)
+	if !accepted || p.Hub == nil {
+		return
+	}
+	key := PublishKeyFor(ctx, p.Lookup, projectIDOrDir, ev.SessionID)
 	logPublishFailure(ctx, "PublishLLM", api.EventTopicLLM, p.Hub.Publish(ctx, api.EventTopicLLM, key, ev))
 }
 

@@ -232,6 +232,18 @@ components:
           type: array
           description: Current host work leases for this session. Omitted when no leases remain.
           items: {$ref: ../events.yaml#/components/schemas/ActivityEvent}
+        active_llm_call:
+          x-go-pointer: true
+          description: Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active.
+          $ref: ../events.yaml#/components/schemas/LLMCallEvent
+        active_llm_call_seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+        active_llm_call_epoch:
+          type: string
+          description: Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts.
         transcript: {$ref: 'messages.yaml#/components/schemas/SessionTranscriptPage'}
         progress: {$ref: ../progress.yaml#/components/schemas/ProgressDigest}
         turn_clock: {$ref: ../progress.yaml#/components/schemas/TurnClock}

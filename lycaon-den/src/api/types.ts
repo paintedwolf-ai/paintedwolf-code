@@ -6572,6 +6572,31 @@ export interface components {
              * @description How long the previous attempt went unanswered after its request was delivered, in milliseconds. Present only with retry_reason silent. This is the number that separates a slow model from a stalled one: both look identical while a turn is open, and only this says which.
              */
             silence_ms?: number;
+            /**
+             * Format: int64
+             * @description Monotonic host-assigned sequence within epoch so clients can reject stale or out-of-order deliveries.
+             */
+            seq?: number;
+            /** @description Opaque host publisher instance identifier scoping seq across host restarts. A changed epoch resets client sequence watermarks. */
+            epoch?: string;
+            wait_phase?: components["schemas"]["LLMCallWaitPhase"];
+            /**
+             * Format: date-time
+             * @description Host UTC timestamp when the logical model call began. Preserved across retry attempts and reconnect snapshots.
+             */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description Host UTC timestamp for the next scheduled retry attempt during capacity_backoff or timed backoff. Client countdowns format this timestamp only and never assert a send when it reaches zero.
+             */
+            next_retry_at?: string;
+            /** @description Actual request writes observed on the wire so far for this logical call. A scheduled retry does not increment writes until its send occurs. */
+            writes?: number;
+            /** @description 1-based ordinal of a future attempt scheduled during backoff before its request write occurs. */
+            scheduled_attempt?: number;
+            terminal_cause?: components["schemas"]["LLMCallTerminalCause"];
+            /** @description True on a terminal failure when a request was written on the wire without receiving response headers. */
+            uncertain_delivery?: boolean;
         };
         /** @description One session-scoped host activity lease. The active edge opens the lease and the done edge with the same activity_id closes it. Further active edges replace measured progress on that lease; arguments remain on the canonical transcript tool call. A lease outlives the turn that opened it: an awaiting_wake lease spans an idle session, so a client closes leases on their done edge or an authoritative session activity snapshot, never on a session status change. */
         ActivityEvent: {
@@ -7098,6 +7123,16 @@ export interface components {
         LogFormat: "json_lines" | "logfmt" | "syslog_rfc5424" | "syslog_rfc3164" | "cef" | "leef" | "clf" | "combined";
         /** @enum {string} */
         LLMCallStatus: "active" | "ok" | "error";
+        /**
+         * @description Host-authoritative wait phase for an active logical model call. awaiting_response begins when a request write is observed on the wire and clears when response headers arrive; capacity_backoff begins on a classified capacity rejection and carries next_retry_at. Omitted once headers arrive, during normal streaming between headers and first output, or on terminal status.
+         * @enum {string}
+         */
+        LLMCallWaitPhase: "awaiting_response" | "capacity_backoff";
+        /**
+         * @description Structured host cause when a logical model call reaches a terminal status. Omitted while status is active.
+         * @enum {string}
+         */
+        LLMCallTerminalCause: "ok" | "canceled" | "capacity_exhausted" | "response_header_timeout" | "uncertain_delivery" | "provider_error";
         /**
          * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), hold (turn-level wait), cooldown (slot), unreachable (the request never reached the provider), or silent (the provider took the request and sent no response headers), or empty_completion (the provider completed without assistant text or a tool call). The last three carry no HTTP status, so a client must not expect one alongside them.
          * @enum {string}
@@ -8740,6 +8775,15 @@ export interface components {
             continuations?: components["schemas"]["ActionContinuation"][];
             /** @description Current host work leases for this session. Omitted when no leases remain. */
             activities?: components["schemas"]["ActivityEvent"][];
+            /** @description Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active. */
+            active_llm_call?: components["schemas"]["LLMCallEvent"];
+            /**
+             * Format: int64
+             * @description Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+             */
+            active_llm_call_seq?: number;
+            /** @description Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts. */
+            active_llm_call_epoch?: string;
             transcript: components["schemas"]["SessionTranscriptPage"];
             progress: components["schemas"]["ProgressDigest"];
             turn_clock: components["schemas"]["TurnClock"];
@@ -34105,6 +34149,8 @@ export type LogDigestFieldStat = components["schemas"]["LogDigestFieldStat"];
 export type LogDigestTimeSpan = components["schemas"]["LogDigestTimeSpan"];
 export type LogFormat = components["schemas"]["LogFormat"];
 export type LLMCallStatus = components["schemas"]["LLMCallStatus"];
+export type LLMCallWaitPhase = components["schemas"]["LLMCallWaitPhase"];
+export type LLMCallTerminalCause = components["schemas"]["LLMCallTerminalCause"];
 export type LLMRetryReason = components["schemas"]["LLMRetryReason"];
 export type MessageChangeOp = components["schemas"]["MessageChangeOp"];
 export type AgentPool = components["schemas"]["AgentPool"];

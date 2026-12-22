@@ -82,6 +82,26 @@ const (
 	LLMCallStatusError  LLMCallStatus = "error"
 )
 
+// LLMCallWaitPhase names the host-authoritative wait phase for an active logical model call.
+type LLMCallWaitPhase string
+
+const (
+	LLMCallWaitPhaseAwaitingResponse LLMCallWaitPhase = "awaiting_response"
+	LLMCallWaitPhaseCapacityBackoff  LLMCallWaitPhase = "capacity_backoff"
+)
+
+// LLMCallTerminalCause names the structured host cause when a logical model call terminates.
+type LLMCallTerminalCause string
+
+const (
+	LLMCallTerminalCauseOK                    LLMCallTerminalCause = "ok"
+	LLMCallTerminalCauseCanceled              LLMCallTerminalCause = "canceled"
+	LLMCallTerminalCauseCapacityExhausted     LLMCallTerminalCause = "capacity_exhausted"
+	LLMCallTerminalCauseResponseHeaderTimeout LLMCallTerminalCause = "response_header_timeout"
+	LLMCallTerminalCauseUncertainDelivery     LLMCallTerminalCause = "uncertain_delivery"
+	LLMCallTerminalCauseProviderError         LLMCallTerminalCause = "provider_error"
+)
+
 // ActivityStatus is one lifecycle edge for a host-observed activity lease.
 type ActivityStatus string
 

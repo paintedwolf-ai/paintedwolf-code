@@ -5841,6 +5841,22 @@ type LLMCallEvent struct {
 	RetryReason LLMRetryReason `json:"retry_reason,omitempty"`
 	// How long the previous attempt went unanswered after its request was delivered, in milliseconds. Present only with retry_reason silent. This is the number that separates a slow model from a stalled one: both look identical while a turn is open, and only this says which.
 	SilenceMs int64 `json:"silence_ms,omitempty"`
+	// Monotonic host-assigned sequence within epoch so clients can reject stale or out-of-order deliveries.
+	Seq int64 `json:"seq,omitempty"`
+	// Opaque host publisher instance identifier scoping seq across host restarts. A changed epoch resets client sequence watermarks.
+	Epoch     string           `json:"epoch,omitempty"`
+	WaitPhase LLMCallWaitPhase `json:"wait_phase,omitempty"`
+	// Host UTC timestamp when the logical model call began. Preserved across retry attempts and reconnect snapshots.
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	// Host UTC timestamp for the next scheduled retry attempt during capacity_backoff or timed backoff. Client countdowns format this timestamp only and never assert a send when it reaches zero.
+	NextRetryAt *time.Time `json:"next_retry_at,omitempty"`
+	// Actual request writes observed on the wire so far for this logical call. A scheduled retry does not increment writes until its send occurs.
+	Writes int `json:"writes,omitempty"`
+	// 1-based ordinal of a future attempt scheduled during backoff before its request write occurs.
+	ScheduledAttempt int                  `json:"scheduled_attempt,omitempty"`
+	TerminalCause    LLMCallTerminalCause `json:"terminal_cause,omitempty"`
+	// True on a terminal failure when a request was written on the wire without receiving response headers.
+	UncertainDelivery bool `json:"uncertain_delivery,omitempty"`
 }
 
 // LLMTokenCounts
@@ -9260,17 +9276,23 @@ type SessionBootstrap struct {
 	ContinuationNotice *ContinuationNotice  `json:"continuation_notice,omitempty"`
 	Continuations      []ActionContinuation `json:"continuations,omitempty"`
 	// Current host work leases for this session. Omitted when no leases remain.
-	Activities        []ActivityEvent           `json:"activities,omitempty"`
-	Transcript        SessionTranscriptPage     `json:"transcript"`
-	Progress          ProgressDigest            `json:"progress"`
-	TurnClock         TurnClock                 `json:"turn_clock"`
-	Findings          FindingsDigest            `json:"findings"`
-	Queue             QueueDraft                `json:"queue"`
-	Coordinator       CoordinatorRunContext     `json:"coordinator"`
-	Workers           []WorkerTask              `json:"workers"`
-	Checkpoints       []CheckpointEvent         `json:"checkpoints"`
-	BackgroundOutputs []BackgroundProcessOutput `json:"background_outputs"`
-	Previews          []PreviewAttachment       `json:"previews"`
+	Activities []ActivityEvent `json:"activities,omitempty"`
+	// Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active.
+	ActiveLLMCall *LLMCallEvent `json:"active_llm_call,omitempty"`
+	// Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+	ActiveLLMCallSeq int64 `json:"active_llm_call_seq,omitempty"`
+	// Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts.
+	ActiveLLMCallEpoch string                    `json:"active_llm_call_epoch,omitempty"`
+	Transcript         SessionTranscriptPage     `json:"transcript"`
+	Progress           ProgressDigest            `json:"progress"`
+	TurnClock          TurnClock                 `json:"turn_clock"`
+	Findings           FindingsDigest            `json:"findings"`
+	Queue              QueueDraft                `json:"queue"`
+	Coordinator        CoordinatorRunContext     `json:"coordinator"`
+	Workers            []WorkerTask              `json:"workers"`
+	Checkpoints        []CheckpointEvent         `json:"checkpoints"`
+	BackgroundOutputs  []BackgroundProcessOutput `json:"background_outputs"`
+	Previews           []PreviewAttachment       `json:"previews"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.

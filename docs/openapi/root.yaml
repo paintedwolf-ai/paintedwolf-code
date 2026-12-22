@@ -911,6 +911,10 @@ components:
       $ref: components/schemas/log_outline.yaml#/components/schemas/LogFormat
     LLMCallStatus:
       $ref: components/schemas/events.yaml#/components/schemas/LLMCallStatus
+    LLMCallWaitPhase:
+      $ref: components/schemas/events.yaml#/components/schemas/LLMCallWaitPhase
+    LLMCallTerminalCause:
+      $ref: components/schemas/events.yaml#/components/schemas/LLMCallTerminalCause
     LLMRetryReason:
       $ref: components/schemas/events.yaml#/components/schemas/LLMRetryReason
     MessageChangeOp:

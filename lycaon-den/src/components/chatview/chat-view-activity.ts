@@ -4,12 +4,13 @@ import { softPauseWorkerHint } from "../../chat/composer/composer-rules.ts";
 import { subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
 import { isBackendReachable } from "../../platform/connection/sidecar-status.ts";
 import { isPromptStarting, isChatActivityLive, llmTurnFor, sessionActivityFor } from "../../chat/session/session-activity.ts";
-import type { Message } from "../../api/types.ts";
+import type { Message, TurnClock } from "../../api/types.ts";
 import {
   findCurrentUserTurnStart,
   resolveThinkingActivityLabel,
 } from "../../chat/session/thinking-activity-label.ts";
 import { createThinkingLabelHold } from "../../chat/session/thinking-label-hold.ts";
+import { useNow } from "../../time/now.ts";
 import { hasImmediateWaitTransition } from "../../chat/session/wait-target-activity.ts";
 import { sameSessionWorkers, sessionWorkers } from "../../chat/actions/chat-actions.ts";
 import { transcriptMessageSnapshot } from "../../chat/transcript/projection/plain-message-rows.ts";
@@ -41,6 +42,29 @@ export function createChatViewActivity(props: ChatViewProps) {
   const stopping = () =>
     sessionActivityFor(props.appStore, props.sessionId).stopping === true;
   const llmTurn = () => llmTurnFor(props.appStore, props.sessionId);
+  const waitCountdownNowMs = useNow(
+    "second",
+    () =>
+      llmTurn()?.status === "active" &&
+      llmTurn()?.waitPhase === "capacity_backoff" &&
+      Boolean(llmTurn()?.nextRetryAt),
+  );
+  // During an active model wait, bind the existing turn clock to the logical
+  // call's host startedAt so elapsed time excludes prior tool work and survives
+  // reconnect without resetting.
+  const effectiveTurnClock = createMemo<TurnClock | undefined>(() => {
+    const turn = llmTurn();
+    if (turn?.status === "active" && turn.waitPhase && turn.startedAt) {
+      return {
+        session_id: props.sessionId,
+        running: true,
+        active_ms: 0,
+        work_ms: 0,
+        running_at: turn.startedAt,
+      };
+    }
+    return props.appStore.state.turnClock;
+  });
 
   let prevTurnSnapshot: Message[] | undefined;
   let prevFullSnapshot: Message[] | undefined;
@@ -116,14 +140,26 @@ export function createChatViewActivity(props: ChatViewProps) {
       promptStarting: isPromptStarting(props.appStore, props.sessionId),
       providers: props.providers,
       providerKinds: props.providerKinds,
+      nowMs: waitCountdownNowMs(),
     });
   };
 
+  let prevModelWaitPhase: string | undefined;
   const thinkingLabel = createThinkingLabelHold({
     visible: chatLive,
     resolveLabel: resolvedThinkingLabel,
     immediate: () => {
       backgroundProcessRevision();
+      const turn = llmTurn();
+      const curPhase = turn?.status === "active" ? turn.waitPhase : undefined;
+      const wasModelWait = prevModelWaitPhase !== undefined;
+      const isModelWait = curPhase !== undefined;
+      prevModelWaitPhase = curPhase;
+      // Bypass label hold both while in a model wait (for 1s countdown ticks)
+      // and on the edge leaving a model wait (e.g. final headers clearing waitPhase).
+      if (isModelWait || wasModelWait) {
+        return true;
+      }
       const activities = Object.values(sessionActivityFor(props.appStore, props.sessionId).activities ?? {});
       return (
         activities.some((a) => a.status === "active" && a.kind === "running_tool" && a.progress !== undefined) ||
@@ -201,5 +237,5 @@ export function createChatViewActivity(props: ChatViewProps) {
       props.appStore.state.currentSession?.untrusted_content === true,
   );
 
-  return { offline, workers, chatLive, stopping, thinkingLabel, activeRun, catalogRun, presentation, spanBlocks, pauseHint, currentProject, launcherTiles, showSessionLauncher, sessionHoldsExternalContent };
+  return { offline, workers, chatLive, stopping, thinkingLabel, effectiveTurnClock, activeRun, catalogRun, presentation, spanBlocks, pauseHint, currentProject, launcherTiles, showSessionLauncher, sessionHoldsExternalContent };
 }
