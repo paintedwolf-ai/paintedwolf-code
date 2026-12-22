@@ -70,6 +70,8 @@ const (
 	UserTurnStale
 	// Recovery ended while settlement still held the prompt lock.
 	UserTurnReadFailed
+	// The lock owner publishes the exhausted continuation notice.
+	UserTurnContinuationExhausted
 	// A published blocker ends this delivery without completing the assignment.
 	UserTurnReportDelivered
 )

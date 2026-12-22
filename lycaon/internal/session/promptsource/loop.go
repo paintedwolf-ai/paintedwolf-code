@@ -177,7 +177,6 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				return m != nil && m.ScanInFlight != nil && m.ScanInFlight(ctx, sessionID)
 			},
 			OnReadRecoveryExhausted: m.onReadRecoveryExhausted,
-			OnSettlementBlocked:     m.onSettlementBlocked,
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
 			ProcessRunning: m.Processes.HandlesRunning,
@@ -205,18 +204,6 @@ func (m *Loop) onReadRecoveryExhausted(ctx context.Context, sessionID string, ca
 	if m != nil && m.Settlement != nil {
 		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, turnsettlement.ReadFailureCode); err != nil {
 			slog.ErrorContext(ctx, "settle read-recovery exhaustion", "session_id", sessionID, "error", err)
-		}
-	}
-	if m != nil && m.Admission != nil {
-		m.Admission.RoundEnd(ctx, sessionID)
-	}
-}
-
-func (m *Loop) onSettlementBlocked(ctx context.Context, sessionID, reason string) {
-	slog.WarnContext(ctx, "coordinator settlement continuation exhausted", "session_id", sessionID, "reason", reason)
-	if m != nil && m.Settlement != nil {
-		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionCompleted, turnsettlement.ContinuationExhaustedCode); err != nil {
-			slog.ErrorContext(ctx, "settle bounded continuation exhaustion", "session_id", sessionID, "error", err)
 		}
 	}
 	if m != nil && m.Admission != nil {

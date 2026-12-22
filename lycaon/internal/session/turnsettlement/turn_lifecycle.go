@@ -49,6 +49,13 @@ func (m *Service) readFailureSettlement() deferredTurnSettlement {
 	}
 }
 
+func (m *Service) exhaustedSettlement() deferredTurnSettlement {
+	return deferredTurnSettlement{
+		disposition:     api.SessionIdleDispositionCompleted,
+		closeoutBlocked: m.blockedNotice(ContinuationExhaustedCode),
+	}
+}
+
 type deferredTurnSettlement struct {
 	disposition        api.SessionIdleDisposition
 	closeoutBlocked    *promptresult.CloseoutBlocked
@@ -255,6 +262,10 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 			m.deferredTurnSettlement.remove(sessionID)
 			return nil
 		}
+		if continuation == loopwake.UserTurnContinuationExhausted {
+			m.deferredTurnSettlement.putEntry(sessionID, m.exhaustedSettlement())
+			return nil
+		}
 		// A side reply is never eligible for ordinary settlement, so it never
 		// waits for quiescence.
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
@@ -303,6 +314,10 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		m.deferredTurnSettlement.remove(sessionID)
 		return nil
 	}
+	if continuation == loopwake.UserTurnContinuationExhausted {
+		m.deferredTurnSettlement.putEntry(sessionID, m.exhaustedSettlement())
+		return nil
+	}
 	if continuation == loopwake.UserTurnReadFailed {
 		m.deferredTurnSettlement.putEntry(sessionID, m.readFailureSettlement())
 		return nil
@@ -340,7 +355,7 @@ func (m *Service) Settle(ctx context.Context, sessionID string, disposition api.
 }
 
 // SettleBlocked settles a session idle with the catalog notice for code when
-// bounded continuation or read recovery exhausts, so the session never strands
+// read recovery exhausts, so the session never strands
 // busy. If a newer turn is already active on the session, it leaves that turn
 // intact.
 func (m *Service) SettleBlocked(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, code string) error {
@@ -499,6 +514,8 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 			release()
 			return nil, false
 		case loopwake.UserTurnSettled:
+		case loopwake.UserTurnContinuationExhausted:
+			entry = m.exhaustedSettlement()
 		case loopwake.UserTurnReadFailed:
 			entry = m.readFailureSettlement()
 		case loopwake.UserTurnStale:
