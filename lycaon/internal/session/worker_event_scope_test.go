@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -579,12 +580,17 @@ func TestWorkerRoundBoundariesReleaseBackgroundProcessesAcrossRounds(t *testing.
 		t.Fatalf("restarted bg process %s survived round reset", hAfterStop)
 	}
 
-	// Deleting the session still disposes and closes the scope permanently.
+	// Deleting the parent session still disposes and closes the scope permanently,
+	// and disposing the child scope closes it permanently.
 	hBeforeDelete := startBG("before delete bg")
-	testutil.FailErr(t, "delete child session", mgr.Chats.Delete(ctx, child.ID))
+	testutil.FailErr(t, "dispose child session", mgr.Chats.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationChatDeleted), child.ID))
 	if reg.HasRunning(child.ID) {
-		t.Fatalf("bg process %s survived session deletion", hBeforeDelete)
+		t.Fatalf("bg process %s survived child scope disposal", hBeforeDelete)
 	}
+	if err := mgr.Resources.Registry.Track(resourcelifecycle.SessionScope(child.ID), "post-dispose", 10, func(context.Context, resourcelifecycle.Scope) error { return nil }); err == nil {
+		t.Fatal("Track succeeded on disposed child scope")
+	}
+	testutil.FailErr(t, "delete parent session", mgr.Chats.Delete(ctx, parent.ID))
 }
 
 func awaitFixtureHTTPOutput(t *testing.T, reg *bgprocess.Registry, changed <-chan struct{}, sessionID, handle, prefix string) string {

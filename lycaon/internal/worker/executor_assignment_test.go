@@ -519,8 +519,8 @@ type faultingOutbox struct {
 }
 
 func (o *faultingOutbox) EnqueueTx(_ context.Context, _ *sql.Tx, _ api.EventTopic, key events.PublishKey, _ any) error {
-	if o.failJobID != "" && key.ID == o.failJobID {
-		return fmt.Errorf("injected outbox failure for %s", key.ID)
+	if o.failJobID != "" && key.Facet == o.failJobID {
+		return fmt.Errorf("injected outbox failure for %s", key.Facet)
 	}
 	return nil
 }
