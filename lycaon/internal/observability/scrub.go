@@ -15,11 +15,17 @@ var secretValueMapNames = map[string]bool{
 
 // ScrubValue redacts fields and embedded patterns in a decoded value tree.
 func ScrubValue(v any) any {
+	return scrubValue(v, func(name string) bool {
+		return credentialname.Bundled().Matches(credentialname.Field, name)
+	})
+}
+
+func scrubValue(v any, sensitive func(string) bool) any {
 	switch val := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(val))
 		for k, inner := range val {
-			if credentialname.Bundled().Matches(credentialname.Field, k) {
+			if sensitive(k) {
 				out[k] = redacted
 				continue
 			}
@@ -27,13 +33,13 @@ func ScrubValue(v any) any {
 				out[k] = redactValueLeaves(inner)
 				continue
 			}
-			out[k] = ScrubValue(inner)
+			out[k] = scrubValue(inner, sensitive)
 		}
 		return out
 	case []any:
 		out := make([]any, len(val))
 		for i, inner := range val {
-			out[i] = ScrubValue(inner)
+			out[i] = scrubValue(inner, sensitive)
 		}
 		return out
 	case string:
