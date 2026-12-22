@@ -95,12 +95,7 @@ func TestBR09RoutingAndReadOnlyCommandEffectsBesideWorkers(t *testing.T) {
 	readOnlyOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "NewCommandEffects(read_only)", err)
 
-	postures := []api.SessionPosture{
-		api.SessionPostureBuild,
-		api.SessionPostureSpec,
-		api.SessionPostureOrchestrate,
-		api.SessionPostureVet,
-	}
+	postures := api.AllSessionPostureValues()
 	for _, inFlight := range []int{0, 1, 3} {
 		for _, delivered := range []int{0, 1} {
 			for _, pending := range []int{0, 1} {

@@ -163,12 +163,7 @@ func representativeHostStateCells(t *testing.T, h *hookProducerHarness) []roleCe
 	workerStates, err := hoststate.WorkerStates(t.Context())
 	contractcheck.FailErr(t, "WorkerStates", err)
 
-	postures := []api.SessionPosture{
-		api.SessionPostureSpec,
-		api.SessionPostureBuild,
-		api.SessionPostureOrchestrate,
-		api.SessionPostureVet,
-	}
+	postures := api.AllSessionPostureValues()
 	modes := []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk}
 
 	var cells []roleCell

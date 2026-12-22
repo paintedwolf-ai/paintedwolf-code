@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -62,7 +61,7 @@ func (s *runState) collectInternalPerformance(resources *resourceSummary) error 
 				return fmt.Errorf("performance capture has missing or invalid %s measurement", name)
 			}
 		}
-		if runtime.GOOS == "linux" {
+		if descriptors.ClassifiedDescriptorCapture {
 			value, present := record.Runtime.Gauges["process_fds"]
 			if !present || value <= 0 || uint64(value) > uint64(^uint(0)>>1) {
 				return fmt.Errorf("performance capture has missing or invalid process descriptor measurement")
@@ -119,7 +118,7 @@ func (s *runState) collectInternalPerformance(resources *resourceSummary) error 
 		}
 		return nil
 	}
-	if runtime.GOOS == "linux" {
+	if descriptors.ClassifiedDescriptorCapture {
 		resources.FDGrowth = summarizeResourceSamples(descriptorSamples, 0).FDGrowth
 	}
 	resources.HeapGrowthBytes = uint64Delta(lastRuntime.HeapAllocBytes, firstRuntime.HeapAllocBytes)

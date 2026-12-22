@@ -178,7 +178,7 @@ func TestRenderedCoordinatorPromptsNameOnlyReachableTools(t *testing.T) {
 		}
 	}
 
-	for _, wantPosture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureBuild, api.SessionPostureOrchestrate, api.SessionPostureVet} {
+	for _, wantPosture := range api.AllSessionPostureValues() {
 		if seenPostures[wantPosture] == 0 {
 			t.Errorf("missing posture %q in coordinator reach sweep", wantPosture)
 		}
@@ -222,7 +222,7 @@ func TestRenderedAskModeCoordinatorPromptsMatchOfferedTools(t *testing.T) {
 	unitCatalog, err := prompts.UnitCatalogForEngine(engine)
 	contractcheck.FailErr(t, "unit catalog", err)
 
-	for _, posture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureBuild, api.SessionPostureOrchestrate, api.SessionPostureVet} {
+	for _, posture := range api.AllSessionPostureValues() {
 		for _, rootCount := range []int{0, 1, 2} {
 			for _, workflowActive := range []bool{false, true} {
 				if rootCount == 0 && workflowActive {

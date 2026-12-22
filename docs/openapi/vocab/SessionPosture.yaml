@@ -1,0 +1,12 @@
+name: SessionPosture
+description: Coordinator approval stage for a session.
+go_const_prefix: SessionPosture
+go_file: session_posture.generated.go
+sql_check:
+  path: lycaon/internal/db/schema.sql
+  column: posture
+values:
+  - id: spec
+  - id: build
+  - id: orchestrate
+  - id: vet

@@ -1,16 +1,15 @@
 package sqlschema
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
+	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"go/ast"
 	"go/token"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
-	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 )
 
 var schema = invariants.File(invariants.SchemaPath)
@@ -171,7 +170,7 @@ var enumColumns = []struct {
 	values        []string
 }{
 	{"people", "role", wirespec.GoEnumValues(api.PersonRoleOwner)},
-	{"sessions", "posture", wirespec.GoEnumValues(api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild)},
+	{"sessions", "posture", wirespec.GoEnumValues(api.AllSessionPostureValues()...)},
 	{"sessions", "status", wirespec.GoEnumValues(api.SessionStatusPreparing, api.SessionStatusIdle, api.SessionStatusBusy, api.SessionStatusError)},
 	{"messages", "role", wirespec.GoEnumValues(api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem)},
 	{"worker_jobs", "status", wirespec.GoEnumValues(api.AllWorkerStatusValues()...)},
