@@ -1,5 +1,5 @@
 tags: [workers]
-description: Direct a worker you already started. A queued instruction is shown no later than the worker's next request, and starts a new round if the worker had just delivered. A stopped, finished, or failed worker starts one new round in the same conversation, with what it already knows. Send related follow-up work here rather than starting a new worker. A worker that is asking a question needs answer_decision instead.
+description: Direct an existing worker. Queued instructions show by its next request and open a new round if it just delivered. A stopped, finished, or failed worker starts a new round in the same conversation. Send follow-ups here instead of starting a new worker; use answer_decision when it is asking.
 schema:
   type: object
   properties:
