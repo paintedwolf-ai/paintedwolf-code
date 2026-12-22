@@ -332,6 +332,17 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('ro
 
 	cat := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
 		ExtraRelations: map[string]sqlshape.RelationSpec{
+			"raw_items": {
+				Name:          "raw_items",
+				Watchable:     true,
+				Kind:          sqlshape.RelationState,
+				RevisionScope: sqlshape.ScopeProject,
+				RevisionInputs: []sqlshape.RevisionInput{
+					{Store: "main", Table: "restricted_items", Contract: sqlshape.ContractTransactional},
+				},
+				Columns: []string{"id", "visibility", "note"},
+				Keys:    []sqlshape.KeySpec{{Columns: []string{"id"}, Stability: sqlshape.KeyStable, Disclosure: sqlshape.KeyDisclosureRetained}},
+			},
 			"restricted_items": {
 				Name:          "restricted_items",
 				Watchable:     true,

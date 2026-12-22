@@ -283,7 +283,11 @@ func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base qu
 	}
 
 	// 3. Live effective profile grants & visibility owner (Boundary / Executor.Metadata).
-	profileID := profiles.ResolveToolProfile(sess, b.agents.Registry, "")
+	var agentResolver profiles.AgentProfileResolver
+	if b.agents.Registry != nil {
+		agentResolver = b.agents.Registry
+	}
+	profileID := profiles.ResolveToolProfile(sess, agentResolver, "")
 	if sess.AgentType == "" && base.Role != "" {
 		profileID = base.Role
 	}
