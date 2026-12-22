@@ -71,26 +71,35 @@ type IntentOutcomeError struct {
 	Err                   error
 }
 
+func (e *IntentOutcomeError) durableOutcome() bool { return e != nil && e.Durable }
+
 // IsDurableOutcome reports whether err consists solely of durably persisted
-// IntentOutcomeError values with no transient or storage error joined alongside them.
+// IntentOutcomeError values with no transient or storage error anywhere in its
+// wrapped or joined error tree.
 func IsDurableOutcome(err error) bool {
 	if err == nil {
 		return false
 	}
+	if outcome, ok := err.(interface{ durableOutcome() bool }); ok {
+		return outcome.durableOutcome()
+	}
 	if multi, ok := err.(interface{ Unwrap() []error }); ok {
-		errs := multi.Unwrap()
-		if len(errs) == 0 {
-			return false
-		}
-		for _, sub := range errs {
+		found := false
+		for _, sub := range multi.Unwrap() {
+			if sub == nil {
+				continue
+			}
+			found = true
 			if !IsDurableOutcome(sub) {
 				return false
 			}
 		}
-		return true
+		return found
 	}
-	var out *IntentOutcomeError
-	return errors.As(err, &out) && out.Durable
+	if single, ok := err.(interface{ Unwrap() error }); ok {
+		return IsDurableOutcome(single.Unwrap())
+	}
+	return false
 }
 
 func (e *IntentOutcomeError) Error() string {

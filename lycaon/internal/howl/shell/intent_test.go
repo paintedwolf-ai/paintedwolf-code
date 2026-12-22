@@ -14,12 +14,16 @@ import (
 type queue struct {
 	plans      map[string]relation.Intent
 	fail       bool
+	err        error
 	deliveries int
 }
 
 func (q *queue) Enqueue(ctx context.Context, intent relation.Intent) error {
 	q.plans[intent.PlanID] = intent
 	q.deliveries++
+	if q.err != nil {
+		return q.err
+	}
 	if q.fail {
 		return errors.New("interrupted acknowledgement")
 	}
@@ -127,5 +131,88 @@ func TestHistoricalRequestSelection(t *testing.T) {
 	r, err := Run(t.Context(), Invocation{Args: []string{mainPath, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'x','y' FROM q"}, Broker: h, Budget: h, OperationID: "stale", Previews: q, AdmitWrite: func(context.Context, Write) error { return nil }})
 	if err == nil || len(r.Commits) != 0 || q.deliveries != 0 {
 		t.Fatalf("mixed generations permitted %+v %v", r, err)
+	}
+}
+
+func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
+	storageErr := errors.New("storage write failed")
+	durableA := &IntentOutcomeError{PlanID: "p1", State: "refused", Reason: "source_changed", Durable: true, Err: storageErr}
+	durableB := &IntentOutcomeError{PlanID: "p2", State: "failed", Reason: "no_publication", Durable: true}
+	nonDurable := &IntentOutcomeError{PlanID: "p3", State: "failed", Reason: "apply_busy", Durable: false}
+
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "storage", err: storageErr, want: false},
+		{name: "non_durable", err: nonDurable, want: false},
+		{name: "durable_direct", err: durableA, want: true},
+		{name: "durable_wrapped", err: fmt.Errorf("delivery: %w", durableA), want: true},
+		{name: "all_durable_wrapped_join", err: fmt.Errorf("delivery: %w", errors.Join(durableA, durableB)), want: true},
+		{name: "mixed_wrapped_join_durable_first", err: fmt.Errorf("delivery: %w", errors.Join(durableA, storageErr)), want: false},
+		{name: "mixed_wrapped_join_storage_first", err: fmt.Errorf("delivery: %w", errors.Join(storageErr, durableA)), want: false},
+		{name: "nested_mixed_wrapped_join", err: fmt.Errorf("outer: %w", errors.Join(durableA, fmt.Errorf("inner: %w", errors.Join(durableB, storageErr)))), want: false},
+		{name: "empty_join", err: errors.Join(nil, nil), want: false},
+	}
+	for _, tc := range cases {
+		if got := IsDurableOutcome(tc.err); got != tc.want {
+			t.Errorf("IsDurableOutcome(%s) = %t, want %t (err=%v)", tc.name, got, tc.want, tc.err)
+		}
+	}
+
+	// Outbox boundary: wrapped mixed joins in either order must preserve howl_outbox,
+	// whereas an all-durable wrapped join drains it.
+	h := graphHost(t)
+	h.facts["files"] = [][]any{{"a.py", "python", "digest-a"}}
+	h.facts["definitions"] = [][]any{{"x", "x", "x", "function", "a.py", int64(1), int64(1), "python"}}
+	q := &queue{
+		plans: map[string]relation.Intent{},
+		err:   fmt.Errorf("delivery: %w", errors.Join(durableA, storageErr)),
+	}
+	countOutbox := func() int {
+		t.Helper()
+		s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h}, mainPath, true)
+		testutil.FailErr(t, "open ro workspace", err)
+		defer func() { _ = s.close(t.Context()) }()
+		var n int
+		testutil.FailErr(t, "count outbox", s.store.c.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM main.howl_outbox WHERE id NOT LIKE 'overlay:%'").Scan(&n))
+		return n
+	}
+	admit := func(context.Context, Write) error { return nil }
+	_, err := Run(t.Context(), Invocation{
+		Args: []string{mainPath, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'x','better' FROM snapshot;"},
+		Broker: h, Budget: h, OperationID: "mixed-durable-first", Previews: q, AdmitWrite: admit,
+	})
+	if err == nil || IsDurableOutcome(err) {
+		t.Fatalf("mixed wrapped join (durable first) = %v, want non-durable error", err)
+	}
+	if n := countOutbox(); n != 1 {
+		t.Fatalf("howl_outbox deleted on mixed wrapped join (durable first): count=%d", n)
+	}
+
+	// Retry on reopen with reversed mixed wrapped join (storage first): outbox must still remain.
+	q.err = fmt.Errorf("delivery: %w", errors.Join(storageErr, durableA))
+	_, err = Run(t.Context(), Invocation{
+		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "mixed-storage-first", Previews: q, AdmitWrite: admit,
+	})
+	if err == nil || IsDurableOutcome(err) {
+		t.Fatalf("mixed wrapped join (storage first) = %v, want non-durable error", err)
+	}
+	if n := countOutbox(); n != 1 {
+		t.Fatalf("howl_outbox deleted on mixed wrapped join (storage first): count=%d", n)
+	}
+
+	// Retry on reopen with all-durable wrapped join: outbox drains cleanly.
+	q.err = fmt.Errorf("delivery: %w", errors.Join(durableA, durableB))
+	_, err = Run(t.Context(), Invocation{
+		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "all-durable", Previews: q, AdmitWrite: admit,
+	})
+	if !IsDurableOutcome(err) {
+		t.Fatalf("all-durable wrapped join = %v, want durable outcome", err)
+	}
+	if n := countOutbox(); n != 0 {
+		t.Fatalf("howl_outbox not drained on all-durable wrapped join: count=%d", n)
 	}
 }
