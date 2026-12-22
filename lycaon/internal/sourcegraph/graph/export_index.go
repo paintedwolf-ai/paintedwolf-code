@@ -437,4 +437,3 @@ func (c *pass1DefCollector) flush(v *summaryView, a *analysis) {
 		}
 	}
 }
-
