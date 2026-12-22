@@ -117,23 +117,34 @@ func parse(raw []byte) ([]credentialname.Entry, error) {
 		if match != credentialname.MatchToken && match != credentialname.MatchContains {
 			return nil, fmt.Errorf("name %q has unknown match %q", e.Name, e.Match)
 		}
-		if len(e.In) == 0 {
-			return nil, fmt.Errorf("name %q applies nowhere", e.Name)
-		}
-		contexts := make([]credentialname.Context, 0, len(e.In))
-		for _, raw := range e.In {
-			ctx := credentialname.Context(raw)
-			if !slices.Contains(credentialname.Contexts(), ctx) {
-				return nil, fmt.Errorf("name %q has unknown context %q", e.Name, raw)
-			}
-			if slices.Contains(contexts, ctx) {
-				return nil, fmt.Errorf("name %q repeats context %q", e.Name, raw)
-			}
-			contexts = append(contexts, ctx)
+		contexts, err := parseContexts(e)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, credentialname.Entry{Name: e.Name, Match: match, In: contexts})
 	}
 	return out, nil
+}
+
+func parseContexts(e entryYAML) ([]credentialname.Context, error) {
+	if len(e.In) == 1 && e.In[0] == "all" {
+		return credentialname.Contexts(), nil
+	}
+	if len(e.In) == 0 {
+		return nil, fmt.Errorf("name %q applies nowhere", e.Name)
+	}
+	contexts := make([]credentialname.Context, 0, len(e.In))
+	for _, raw := range e.In {
+		ctx := credentialname.Context(raw)
+		if !slices.Contains(credentialname.Contexts(), ctx) {
+			return nil, fmt.Errorf("name %q has unknown context %q", e.Name, raw)
+		}
+		if slices.Contains(contexts, ctx) {
+			return nil, fmt.Errorf("name %q repeats context %q", e.Name, raw)
+		}
+		contexts = append(contexts, ctx)
+	}
+	return contexts, nil
 }
 
 func render(entries []credentialname.Entry) ([]byte, error) {
