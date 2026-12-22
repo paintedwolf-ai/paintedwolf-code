@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -181,6 +182,7 @@ type Deps struct {
 	WorkerID          string
 	WorkerJobID       string
 	ActiveRunID       string
+	Roots             []projectroot.RootRef
 	VisibleRoots      map[string]bool
 	ReviewAssignments map[string]bool
 

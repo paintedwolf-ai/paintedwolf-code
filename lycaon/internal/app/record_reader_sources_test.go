@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,15 +10,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/boards"
+	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -75,26 +85,39 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 	}
 
 	now := "2026-12-22T00:00:00Z"
-	for _, job := range []struct{ id, child, resID string }{
-		{"job-1", "sess-child-1", "res-1"},
-		{"job-2", "sess-child-2", "res-2"},
+	for _, job := range []struct {
+		id, child, resID, overlayID string
+		seedResult                  bool
+	}{
+		{"job-1", "sess-child-1", "res-1", "res-1", true},
+		{"job-1-missing", "sess-child-1", "", "res-1-missing", false},
+		{"job-2", "sess-child-2", "res-2", "res-2", true},
+		{"job-2-missing", "sess-child-2", "", "res-2-missing", false},
 	} {
 		if _, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'complete', 'p', 'b', ?)`,
-			job.id, testdbseed.DefaultProjectID, job.child, now); err != nil {
+			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, overlay_id, created_at
+		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'complete', 'p', 'b', ?, ?)`,
+			job.id, testdbseed.DefaultProjectID, job.child, job.overlayID, now); err != nil {
 			t.Fatalf("insert job %s: %v", job.id, err)
 		}
-		if _, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`,
-			job.resID, job.id, now); err != nil {
-			t.Fatalf("insert result %s: %v", job.resID, err)
+		if job.seedResult {
+			if _, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`,
+				job.resID, job.id, now); err != nil {
+				t.Fatalf("insert result %s: %v", job.resID, err)
+			}
 		}
 	}
 	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1"}, w1.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"}); err != nil {
 		t.Fatalf("AdmitRound 1: %v", err)
 	}
+	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1m"}, w1.WorkerID, workerrecords.RoundSpec{JobID: "job-1-missing", ExecutionTarget: "local"}); err != nil {
+		t.Fatalf("AdmitRound 1m: %v", err)
+	}
 	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2"}, w2.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"}); err != nil {
 		t.Fatalf("AdmitRound 2: %v", err)
+	}
+	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2m"}, w2.WorkerID, workerrecords.RoundSpec{JobID: "job-2-missing", ExecutionTarget: "local"}); err != nil {
+		t.Fatalf("AdmitRound 2m: %v", err)
 	}
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'ckpt-1' WHERE job_id = 'job-1'`, now); err != nil {
 		t.Fatalf("set checkpoint_id 1: %v", err)
@@ -121,52 +144,107 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 		},
 	}
 
-	makePlan := func(stale bool) func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan {
+	makePlanEntries := func(entries ...api.OverlayMergePlanEntry) func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan {
 		return func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
 			return &api.OverlayMergePlan{
-				PendingCount: 2,
-				Entries: []api.OverlayMergePlanEntry{
-					// Deliberately mismatched display name to prove durable Result/Round identity is used.
-					{OverlayID: "res-1", Worker: "wrong-display-name", PreviewStale: stale, ChangedPaths: []string{"main.go"}},
-					// Peer overlay whose checkpoint manifest fails to load.
-					{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
-				},
+				PendingCount: len(entries),
+				Entries:      entries,
 			}
 		}
 	}
 
-	// 1. Coordinator (authorized for both res-1 and res-2): missing authorized
-	// manifest beside a valid one MUST return typed OverlayDataUnavailableError.
-	coordSrc := appOverlaySource{
-		projectID:   testdbseed.DefaultProjectID,
-		tasks:       services.Tasks,
-		records:     recStore,
-		mergePlan:   makePlan(false),
-		checkpoints: loader,
-	}
-	coordReaders := &recordrelations.Readers{}
-	coordinationrecords.Bind(coordReaders, coordinationrecords.Deps{
+	// 1a. Coordinator (authorized for all entries): missing authorized manifest
+	// beside a valid entry MUST return typed OverlayDataUnavailableError(res-2, manifest).
+	coordManifestReaders := &recordrelations.Readers{}
+	coordinationrecords.Bind(coordManifestReaders, coordinationrecords.Deps{
 		SessionID:    "sess-coord",
 		VisibleRoots: map[string]bool{"root-vis": true},
-		Overlays:     coordSrc,
+		Overlays: appOverlaySource{
+			projectID:   testdbseed.DefaultProjectID,
+			tasks:       services.Tasks,
+			records:     recStore,
+			checkpoints: loader,
+			mergePlan: makePlanEntries(
+				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
+				api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
+			),
+		},
 	})
-	_, err = coordReaders.OverlayPaths(ctx, recordrelations.Request{})
+	_, err = coordManifestReaders.OverlayPaths(ctx, recordrelations.Request{})
 	var unavail *coordinationrecords.OverlayDataUnavailableError
 	if !errors.As(err, &unavail) || unavail.OverlayID != "res-2" || unavail.Stage != "manifest" {
 		t.Fatalf("coordinator OverlayPaths with missing authorized manifest: err=%v, want OverlayDataUnavailableError(res-2, manifest)", err)
 	}
 
-	// 2. Denied peer control: scoped worker w1 is unaffected by denied peer w2's
-	// corrupt manifest, and preserves owner's stale state (fresh vs stale).
-	for _, stale := range []bool{false, true} {
-		workerSrc := appOverlaySource{
+	// 1b. Coordinator with unavailable Result alongside a valid entry MUST return
+	// typed OverlayDataUnavailableError(res-2-missing, result).
+	coordResultReaders := &recordrelations.Readers{}
+	coordinationrecords.Bind(coordResultReaders, coordinationrecords.Deps{
+		SessionID:    "sess-coord",
+		VisibleRoots: map[string]bool{"root-vis": true},
+		Overlays: appOverlaySource{
 			projectID:   testdbseed.DefaultProjectID,
-			isWorker:    true,
-			workerID:    w1.WorkerID,
 			tasks:       services.Tasks,
 			records:     recStore,
-			mergePlan:   makePlan(stale),
 			checkpoints: loader,
+			mergePlan: makePlanEntries(
+				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
+				api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},
+			),
+		},
+	})
+	_, err = coordResultReaders.OverlayPaths(ctx, recordrelations.Request{})
+	unavail = nil
+	if !errors.As(err, &unavail) || unavail.OverlayID != "res-2-missing" || unavail.Stage != "result" {
+		t.Fatalf("coordinator OverlayPaths with unavailable Result: err=%v, want OverlayDataUnavailableError(res-2-missing, result)", err)
+	}
+
+	// 2. Scoped worker w1 with its OWN unavailable Result alongside its valid entry
+	// MUST return typed OverlayDataUnavailableError(res-1-missing, result) rather than silently dropping it.
+	workerOwnMissingReaders := &recordrelations.Readers{}
+	coordinationrecords.Bind(workerOwnMissingReaders, coordinationrecords.Deps{
+		SessionID:     "sess-child-1",
+		RootSessionID: "sess-coord",
+		IsWorker:      true,
+		WorkerID:      w1.WorkerID,
+		VisibleRoots:  map[string]bool{"root-vis": true},
+		Overlays: appOverlaySource{
+			projectID:      testdbseed.DefaultProjectID,
+			isWorker:       true,
+			workerID:       w1.WorkerID,
+			childSessionID: "sess-child-1",
+			tasks:          services.Tasks,
+			records:        recStore,
+			checkpoints:    loader,
+			mergePlan: makePlanEntries(
+				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
+				api.OverlayMergePlanEntry{OverlayID: "res-1-missing", Worker: "builder-a", ChangedPaths: []string{"own-lost.go"}},
+			),
+		},
+	})
+	_, err = workerOwnMissingReaders.OverlayPaths(ctx, recordrelations.Request{})
+	unavail = nil
+	if !errors.As(err, &unavail) || unavail.OverlayID != "res-1-missing" || unavail.Stage != "result" {
+		t.Fatalf("worker OverlayPaths with own unavailable Result: err=%v, want OverlayDataUnavailableError(res-1-missing, result)", err)
+	}
+
+	// 3. Denied peer control: scoped worker w1 is unaffected by denied peer w2's
+	// corrupt manifest AND denied peer w2's unavailable Result, and preserves
+	// owner's stale state (fresh vs stale).
+	for _, stale := range []bool{false, true} {
+		workerSrc := appOverlaySource{
+			projectID:      testdbseed.DefaultProjectID,
+			isWorker:       true,
+			workerID:       w1.WorkerID,
+			childSessionID: "sess-child-1",
+			tasks:          services.Tasks,
+			records:        recStore,
+			checkpoints:    loader,
+			mergePlan: makePlanEntries(
+				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", PreviewStale: stale, ChangedPaths: []string{"main.go"}},
+				api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
+				api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},
+			),
 		}
 		workerReaders := &recordrelations.Readers{}
 		coordinationrecords.Bind(workerReaders, coordinationrecords.Deps{
@@ -400,5 +478,236 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 		if strings.Contains(*s.Candidate, forbidden) {
 			t.Fatalf("forbidden candidate token %q leaked: %s", forbidden, *s.Candidate)
 		}
+	}
+}
+
+// TestBoundCommandReaderWorkerMissingIDAndMultiRoot proves through the bound
+// command SQL reader (serveBuilder -> bindCoordinationTopology ->
+// bindCoordinationReaders -> boundary.RecordsReach -> shell.OpenReader):
+//   - a worker with an unresolved worker ID sees zero own-only rows across
+//     workers, worker_rounds, worker_reports, and worker_paths, while retaining
+//     intentional shared grants (shared_findings);
+//   - a verified worker in a multi-root workspace has each worker_paths entry
+//     bound to its actual containing root (never stamped with a blanket task
+//     root), with excluded-root and traversal paths withheld.
+func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "bound-worker-reach.db")
+	testdbseed.InsertSession(t, sqlDB, "sess-coord", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, sqlDB, "sess-child-1", "sess-coord")
+	testdbseed.InsertChildSession(t, sqlDB, "sess-child-2", "sess-coord")
+	testdbseed.InsertChildSession(t, sqlDB, "sess-child-anon", "sess-coord")
+
+	rootADir := t.TempDir()
+	rootBDir := t.TempDir()
+	rootHidDir := t.TempDir()
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-a", rootADir)
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-b", rootBDir)
+
+	recStore := workerrecords.New(sqlDB)
+	coord := workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-coord"}
+	w1, err := recStore.CreateWorker(ctx, coord, workerrecords.Op{ID: "op-w1"}, workerrecords.WorkerSpec{
+		Name: "worker-a", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "sess-child-1",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorker w1: %v", err)
+	}
+	w2, err := recStore.CreateWorker(ctx, coord, workerrecords.Op{ID: "op-w2"}, workerrecords.WorkerSpec{
+		Name: "worker-b", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "sess-child-2",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorker w2: %v", err)
+	}
+
+	w1Files, err := json.Marshal([]string{
+		"pkg/a.go",
+		"@beta/pkg/b.go",
+		filepath.Join(rootBDir, "abs.go"),
+		"@hidden/secret.go",
+		filepath.Join(rootHidDir, "secret_abs.go"),
+		"../escape.go",
+	})
+	if err != nil {
+		t.Fatalf("marshal w1 files: %v", err)
+	}
+	w2Files, err := json.Marshal([]string{"peer/other.go"})
+	if err != nil {
+		t.Fatalf("marshal w2 files: %v", err)
+	}
+	resultJSON, err := json.Marshal(api.WorkerResult{
+		Status: "complete",
+		CompletionReport: &api.WorkerCompletionReport{
+			LegStatus: "complete",
+			Brief:     "completed work",
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	now := "2026-12-22T00:00:00Z"
+	for _, job := range []struct {
+		id, child, rootID string
+		files             []byte
+	}{
+		{"job-1", "sess-child-1", "root-a", w1Files},
+		{"job-2", "sess-child-2", "root-a", w2Files},
+	} {
+		if _, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
+			id, project_id, parent_session_id, child_session_id, workspace_root_id,
+			agent_type, status, prompt, brief, files_json, result_json, created_at
+		) VALUES (?, ?, 'sess-coord', ?, ?, 'implementer', 'complete', 'p', 'b', ?, ?, ?)`,
+			job.id, testdbseed.DefaultProjectID, job.child, job.rootID, string(job.files), string(resultJSON), now); err != nil {
+			t.Fatalf("insert job %s: %v", job.id, err)
+		}
+	}
+	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1"}, w1.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-1", ExecutionTarget: "local", Instruction: "round one for w1",
+	}); err != nil {
+		t.Fatalf("AdmitRound w1: %v", err)
+	}
+	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2"}, w2.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", ExecutionTarget: "local", Instruction: "round one for w2",
+	}); err != nil {
+		t.Fatalf("AdmitRound w2: %v", err)
+	}
+
+	findingsStore := findings.NewSQLStore(sqlDB)
+	if _, err := findingsStore.Append(ctx, "sess-coord", "worker-a", "shared finding visible to team", "ref-1", "body"); err != nil {
+		t.Fatalf("Append finding: %v", err)
+	}
+
+	services := worker.NewSQLServices(sqlDB, 2)
+	b := &serveBuilder{
+		sessions: &sessions.Runtime{
+			Manager: &session.Host{},
+		},
+		boards: &boards.Runtime{
+			Findings: findingsStore,
+			Snapshot: &board.SnapshotBuilder{
+				NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
+					return []api.BoardWorker{
+						{WorkerID: w1.WorkerID, Name: "worker-a", AgentType: "implementer", State: api.WorkerStateIdle, LatestJobID: "job-1", ChildSessionID: "sess-child-1", UpdatedAt: now},
+						{WorkerID: w2.WorkerID, Name: "worker-b", AgentType: "implementer", State: api.WorkerStateIdle, LatestJobID: "job-2", ChildSessionID: "sess-child-2", UpdatedAt: now},
+					}, nil
+				},
+			},
+		},
+		workerRuntime: &workerruntime.Runtime{
+			Tasks:   services.Tasks,
+			Records: recStore,
+		},
+	}
+
+	roots := []projectroot.RootRef{
+		{ID: "root-a", Label: "alpha", Path: rootADir},
+		{ID: "root-b", Label: "beta", Path: rootBDir},
+		{ID: "root-hid", Label: "hidden", Path: rootHidDir, Outside: true},
+	}
+	roCmd, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	workerProfile := sandbox.ToolProfile{
+		ID:             "worker",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: roCmd,
+		Records:        []recordrelations.Kind{recordrelations.CoordinationKind},
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{workerProfile})
+
+	openBoundReader := func(tctx tools.ToolContext) *shell.Reader {
+		t.Helper()
+		top := &recordrelations.Topology{
+			SessionID: tctx.Identity.SessionID,
+			VisibleRoots: map[string]bool{
+				"root-a": true,
+				"root-b": true,
+			},
+		}
+		b.bindCoordinationTopology(ctx, tctx, top)
+		tctx.Host.RecordTopology = top
+		readers := &recordrelations.Readers{}
+		b.bindCoordinationReaders(ctx, tctx, readers)
+		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, nil, nil, *top)
+		if !ok {
+			t.Fatalf("RecordsReach returned ok=false for %s", tctx.Identity.SessionID)
+		}
+		conn, err := shell.OpenReader(ctx, shell.Invocation{
+			Args:   []string{"records.db"},
+			Broker: &appRecordsTestBroker{readers: readers, reach: &reach},
+			Budget: appRecordsTestBudget{},
+		})
+		if err != nil {
+			t.Fatalf("OpenReader: %v", err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+
+	queryCount := func(conn *shell.Reader, sql string) int64 {
+		t.Helper()
+		cur, err := conn.Execute(sql, shell.Parameters{})
+		if err != nil {
+			t.Fatalf("Execute %q: %v", sql, err)
+		}
+		defer func() { _ = cur.Close() }()
+		row, err := cur.Next()
+		if err != nil || len(row) != 1 {
+			t.Fatalf("Next %q: row=%v err=%v", sql, row, err)
+		}
+		n, _ := row[0].(int64)
+		return n
+	}
+
+	// 1. Missing-ID worker: WorkerJobID does not resolve to any worker record,
+	// so own-only relations MUST return 0 rows while shared_findings stays readable.
+	anonConn := openBoundReader(tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID:       "sess-child-anon",
+			ParentSessionID: "sess-coord",
+			RootSessionID:   "sess-coord",
+			ProjectID:       testdbseed.DefaultProjectID,
+			WorkerJobID:     "job-unlinked",
+		},
+		Source: tools.SourceContext{Roots: roots},
+	})
+	for _, table := range []string{"workers", "worker_rounds", "worker_reports", "worker_paths"} {
+		if n := queryCount(anonConn, "SELECT COUNT(*) FROM "+table); n != 0 {
+			t.Fatalf("missing-ID worker read %d rows from own-only %s, want 0", n, table)
+		}
+	}
+	if n := queryCount(anonConn, "SELECT COUNT(*) FROM shared_findings"); n != 1 {
+		t.Fatalf("missing-ID worker read %d rows from shared_findings, want 1 (intentional shared grant)", n)
+	}
+
+	// 2. Verified worker w1 in multi-root workspace: worker_paths binds each path
+	// to its actual root (root-a vs root-b) and withholds excluded-root, escape, and peer paths.
+	w1Conn := openBoundReader(tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID:       "sess-child-1",
+			ParentSessionID: "sess-coord",
+			RootSessionID:   "sess-coord",
+			ProjectID:       testdbseed.DefaultProjectID,
+			WorkerJobID:     "job-1",
+		},
+		Source: tools.SourceContext{Roots: roots},
+	})
+	cur, err := w1Conn.Execute(`SELECT task_id, root_id, path, kind FROM worker_paths ORDER BY root_id, path, kind`, shell.Parameters{})
+	if err != nil {
+		t.Fatalf("query worker_paths: %v", err)
+	}
+	defer func() { _ = cur.Close() }()
+	var got []string
+	for {
+		row, nextErr := cur.Next()
+		if nextErr != nil {
+			break
+		}
+		got = append(got, fmt.Sprintf("%v|%v|%v|%v", row[0], row[1], row[2], row[3]))
+	}
+	want := []string{
+		"job-1|root-a|pkg/a.go|file",
+		"job-1|root-b|abs.go|file",
+		"job-1|root-b|pkg/b.go|file",
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("multi-root worker_paths = %v, want %v", got, want)
 	}
 }
