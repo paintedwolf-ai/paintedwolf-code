@@ -114,10 +114,7 @@ func (st *promptLoopTurnState) requestReach() toolreach.Request {
 	return toolreach.Freeze(st.offeredToolNames, st.turnToolPlan).
 		WithProgramTable(st.turnPrograms).
 		WithSchemas(st.offeredToolSchemas).
-		WithSessionAreas(
-			strings.TrimSpace(st.machine.Surface.SessionOutputDir) != "",
-			strings.TrimSpace(st.machine.Surface.SessionScratchDir) != "",
-		)
+		WithScratchArea(strings.TrimSpace(st.machine.Surface.SessionScratchDir) != "")
 }
 
 // deferredToolNames are the tools the frozen plan can load onto a later request.

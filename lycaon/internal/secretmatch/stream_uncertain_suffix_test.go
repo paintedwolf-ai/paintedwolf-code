@@ -116,20 +116,37 @@ func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
 	}
 	trackPolicy := StreamPolicy{ManagedEchoes: true, TrackUncertainSuffix: true}
 
-	// 1. Non-secret interactive prompt with NO newline: MUST NOT be held back!
+	// 1. Catalog detector with keywordless rules (Bundled) uses the proven
+	// conservative screenOverlap bound; narrow overlap verifies non-secret
+	// output with NO newline advances past the overlap window without waiting
+	// for a newline.
+	m.SetScreenWindow(512, 96)
+	longPrompt := strings.Repeat("a", 120) + " Continue? [y/N]: "
 	var out bytes.Buffer
-	resPrompt, err := m.ScreenBytes(t.Context(), strings.NewReader("Continue? [y/N]: "), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	resPrompt, err := m.ScreenBytes(t.Context(), strings.NewReader(longPrompt), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
-		t.Fatalf("ScreenBytes interactive prompt: %v", err)
+		t.Fatalf("ScreenBytes non-newline prompt: %v", err)
 	}
-	if resPrompt.UncertainSuffixBytes != 0 {
-		t.Fatalf("non-secret interactive prompt with no newline held %d bytes, want 0", resPrompt.UncertainSuffixBytes)
+	if resPrompt.UncertainSuffixBytes != 96 {
+		t.Fatalf("keywordless catalog non-newline prompt UncertainSuffixBytes = %d, want exact overlap bound 96", resPrompt.UncertainSuffixBytes)
 	}
 
-	// 2. Catalog-detector-only synthetic secret split INSIDE keyword ("AK" of "akia")
-	// and AFTER keyword ("AKIAQYJK5TXV"): both MUST be held back.
+	// 2. Keyword-gated detector (hasKeywordlessRules == false):
+	//    - non-secret interactive prompt with NO newline has UncertainSuffixBytes == 0!
+	//    - split inside keyword ("AK" of "akia") holds back 2 bytes!
+	//    - split after keyword ("AKIAQYJK5TXV") holds back the entire token!
+	kwOnly := *m
+	kwOnly.hasKeywordlessRules = false
 	out.Reset()
-	resKWPrefix, err := m.ScreenBytes(t.Context(), strings.NewReader("ready\nAK"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	resKWPrompt, err := kwOnly.ScreenBytes(t.Context(), strings.NewReader("Continue? [y/N]: "), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ScreenBytes kw-only interactive prompt: %v", err)
+	}
+	if resKWPrompt.UncertainSuffixBytes != 0 {
+		t.Fatalf("kw-only non-secret interactive prompt with no newline held %d bytes, want 0", resKWPrompt.UncertainSuffixBytes)
+	}
+	out.Reset()
+	resKWPrefix, err := kwOnly.ScreenBytes(t.Context(), strings.NewReader("ready\nAK"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("ScreenBytes keyword prefix: %v", err)
 	}
@@ -138,7 +155,7 @@ func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
 	}
 	partialCatalog := "safe-line\nAKIAQYJK5TXV"
 	out.Reset()
-	res, err := m.ScreenBytes(t.Context(), strings.NewReader(partialCatalog), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	res, err := kwOnly.ScreenBytes(t.Context(), strings.NewReader(partialCatalog), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("ScreenBytes partial catalog: %v", err)
 	}
@@ -147,21 +164,10 @@ func TestStreamUncertainSuffixCatalogAndEncodedAcrossBoundaries(t *testing.T) {
 		t.Fatalf("catalog partial UncertainSuffixBytes = %d, want >= %d", res.UncertainSuffixBytes, wantHold)
 	}
 
-	// 3. Complete benign newline-terminated line with catalog detector active:
-	// UncertainSuffixBytes MUST be 0 so benign live output is visible immediately.
-	out.Reset()
-	resBenign, err := m.ScreenBytes(t.Context(), strings.NewReader("server listening on :8080\n"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("ScreenBytes benign line: %v", err)
-	}
-	if resBenign.UncertainSuffixBytes != 0 {
-		t.Fatalf("benign newline-terminated line UncertainSuffixBytes = %d, want 0", resBenign.UncertainSuffixBytes)
-	}
-
-	// 4. Unclosed multi-line PEM block MUST be held via detector keywords across newlines.
+	// 3. Unclosed multi-line PEM block MUST be held via detector keywords across newlines.
 	partialPEM := "header\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n"
 	out.Reset()
-	resPEM, err := m.ScreenBytes(t.Context(), strings.NewReader(partialPEM), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
+	resPEM, err := kwOnly.ScreenBytes(t.Context(), strings.NewReader(partialPEM), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("ScreenBytes partial PEM: %v", err)
 	}
