@@ -120,9 +120,8 @@ func backfillResultJSONChanged(resultJSON, scopeJSON, filesJSON string) (string,
 		return "", false, nil
 	}
 	summary := summarizeMigratedPaths(paths, migratedSuggestedPaths(scopeJSON, filesJSON))
-	if summary.empty() {
-		return "", false, nil
-	}
+	// A nonempty legacy list can normalize to zero files. Record the empty
+	// summary so validation can distinguish it from an unprocessed carrier.
 	summaryRaw, err := json.Marshal(summary)
 	if err != nil {
 		return "", false, err

@@ -39,7 +39,8 @@ const (
 	checkpointGuidance       = "carries_guidance INTEGER NOT NULL DEFAULT 0 CHECK (carries_guidance IN (0, 1)),"
 	// A released resolution carried direction when its decision comments or
 	// content-apply guidance were non-empty.
-	checkpointGuidanceBackfill = `CASE WHEN COALESCE(json_extract(result_json, '$.tool.Comments'), '') <> ''
+	checkpointGuidanceBackfill = `CASE WHEN result_json = '' THEN 0
+		WHEN COALESCE(json_extract(result_json, '$.tool.Comments'), '') <> ''
 		OR COALESCE(json_extract(result_json, '$.content_apply.guidance'), '') <> '' THEN 1 ELSE 0 END`
 )
 
