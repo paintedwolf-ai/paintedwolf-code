@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // Family is the enum-closure rule table.
@@ -37,7 +38,7 @@ func consts(r *invariants.Run, dir string, keep func(*types.Const) bool) map[str
 
 // stringEnumValues returns named string constants of the declared type, keyed
 // by value. A second name for an existing value must be an explicit policy choice.
-func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]string {
+func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]*types.Const {
 	named, ok := r.TypedPackage(dir).Types.Scope().Lookup(typeName).(*types.TypeName)
 	if !ok {
 		r.Fatalf("%s.%s is not a type in the typed package", dir, typeName)
@@ -45,7 +46,7 @@ func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]string
 	selected := consts(r, dir, func(c *types.Const) bool {
 		return types.Identical(c.Type(), named.Type())
 	})
-	values := make(map[string]string, len(selected))
+	values := make(map[string]*types.Const, len(selected))
 	for _, name := range sortedKeys(selected) {
 		c := selected[name]
 		if c.Val().Kind() != constant.String {
@@ -54,11 +55,19 @@ func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]string
 		}
 		value := constant.StringVal(c.Val())
 		if previous, duplicate := values[value]; duplicate {
-			r.ReportAt(c.Pos(), "%s.%s duplicates %s with value %q", dir, name, previous, value)
+			r.ReportAt(c.Pos(), "%s.%s duplicates %s with value %q", dir, name, previous.Name(), value)
 		}
-		values[value] = name
+		values[value] = c
 	}
 	return values
+}
+
+func enumItems(values map[string]*types.Const) []snib.Item {
+	var items []snib.Item
+	for value, c := range values {
+		items = append(items, snib.GoItem(value, c.Pos()))
+	}
+	return items
 }
 
 // referenced reports the constants of want that production code below dirs

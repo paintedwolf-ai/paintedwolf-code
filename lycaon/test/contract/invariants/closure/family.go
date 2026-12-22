@@ -17,13 +17,13 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/debugpaths"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/summarize"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // Family is the closure rule table.
@@ -67,9 +67,26 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 // Each evidence-producing tool the binding declares has an arm in the
 // fingerprint indexer's switch on toolName, and each arm a declared tool.
 func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
-	binding, err := evidence.LoadBinding()
-	r.Must(err)
-	var arms []string
+	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds).Child(r, "tools")
+	var producers, arms []snib.Item
+	tools.Keys(r)
+	for i := 0; i < len(tools.Node.Content); i += 2 {
+		key, entry := tools.Node.Content[i], tools.Node.Content[i+1]
+		var tool struct {
+			Produces *struct {
+				Kind string `yaml:"kind"`
+			} `yaml:"produces_evidence"`
+		}
+		r.Must(entry.Decode(&tool))
+		if tool.Produces == nil {
+			continue
+		}
+		if strings.TrimSpace(tool.Produces.Kind) == "" {
+			r.Fatalf("%s:%d missing evidence kind for %s", tools.File, key.Line, key.Value)
+		}
+		name := strings.ToLower(strings.TrimSpace(key.Value))
+		producers = append(producers, snib.InputItem(snib.InputSite{File: tools.File, Line: key.Line, Key: name}))
+	}
 	ast.Inspect(r.FuncDecl("internal/evidence", "buildEvidenceRecord").Body, func(n ast.Node) bool {
 		sw, ok := n.(*ast.SwitchStmt)
 		if !ok {
@@ -83,14 +100,14 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 				if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 					name, err := strconv.Unquote(lit.Value)
 					r.Must(err)
-					arms = append(arms, name)
+					arms = append(arms, snib.GoItem(name, lit.Pos()))
 				}
 			}
 		}
 		return false
 	})
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
-	r.Diff("evidence-producing tools vs fingerprint arms", binding.DeclaredToolNames(), arms)
+	r.Agree(snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
 }
 
 // Every summarize.yaml cap leaf is read by production code outside the

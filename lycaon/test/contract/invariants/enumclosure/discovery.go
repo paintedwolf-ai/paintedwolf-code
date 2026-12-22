@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 const providerProfileDir = "internal/llm/providerprofile"
@@ -14,14 +15,15 @@ var discoveryRule = invariants.Invariant{
 	Anchors: []invariants.Anchor{invariants.Decl(providerProfileDir, "DiscoveryStrategy")},
 	Check: func(r *invariants.Run) {
 		declared := stringEnumValues(r, providerProfileDir, "DiscoveryStrategy")
-		var documented []string
+		pos := r.Declaration("test/contract/invariants/enumclosure", "discoveryKeepSet").Node.Pos()
+		var documented []snib.Item
 		for strategy, rationale := range discoveryKeepSet {
-			documented = append(documented, string(strategy))
+			documented = append(documented, snib.GoItem(string(strategy), pos))
 			if strings.TrimSpace(rationale) == "" {
 				r.Report("discovery strategy %q has no rationale", strategy)
 			}
 		}
-		r.Diff("declared discovery strategies vs documented strategies", sortedKeys(declared), documented)
+		r.Agree(snib.Side{Name: "declared strategies", Items: enumItems(declared)}, snib.Side{Name: "documented strategies", Items: documented})
 	},
 }
 
