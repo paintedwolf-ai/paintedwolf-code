@@ -52,7 +52,7 @@ func (s offerSelection) offer(input, offered tools.ToolMeta, schema modelcall.To
 		if raw, ok := unprojected(input.Name); ok {
 			if granted, valid := tools.PythonDescriptionOption(raw, input); valid {
 				input.Description = raw.Description
-				schema, option = modelcall.ToolCommandEffects, granted
+				schema, option = modelcall.ToolPythonSecrets, granted
 			}
 		}
 	}

@@ -501,3 +501,46 @@ func mustCoordinatorToolsForTurn(
 	testutil.FailErr(t, "compile coordinator tools", err)
 	return turn.Metas, turn.Plan
 }
+
+func TestWorkerGrantReceiptsBindOnlyTheDeclaredProjection(t *testing.T) {
+	raw := tools.ToolMeta{
+		Name:               toolcontract.ToolPython,
+		Description:        "base",
+		DescriptionEffects: map[string]string{string(modelcall.ToolPythonSecrets): "conditional"},
+		ArgsSchema:         map[string]any{"type": "object"},
+	}
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register Python", reg.RegisterDerived(raw, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return "", nil
+	}))
+	project := func(meta tools.ToolMeta) *modelcall.PromptProvenance {
+		t.Helper()
+		loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
+			Policy: registryTestPolicy{metas: []tools.ToolMeta{meta}}, Tools: reg,
+		}})
+		sess := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer"}
+		turn, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, sess.AgentType, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
+		testutil.FailErr(t, "compile worker tools", err)
+		prov := modelcall.BuildPromptProvenance(nil, turn.Metas, sess.ID, sess.AgentType, "same")
+		prov.ToolSelection = turn.selection
+		return prov
+	}
+	receipts := func(from, to *modelcall.PromptProvenance) []modelcall.PromptChangeReceipt {
+		before := make(map[string]modelcall.PromptSourceEntry)
+		for _, src := range from.Sources {
+			before[src.SourceID] = src
+		}
+		return to.ToolSelection.TransitionReceipts(from.ToolSelection, before, to.Sources)
+	}
+	for _, grant := range []bool{false, true} {
+		from := project(tools.ProjectPythonDescription(raw, grant))
+		next := tools.ProjectPythonDescription(raw, !grant)
+		if got := receipts(from, project(next)); len(got) != 1 || got[0].Reason != string(modelcall.ToolPythonSecrets) {
+			t.Fatalf("transition from grant=%t produced %+v", grant, got)
+		}
+		next.ArgsSchema = map[string]any{"type": "object", "required": []any{"other"}}
+		if got := receipts(from, project(next)); len(got) != 0 {
+			t.Fatalf("grant change authorized unrelated schema drift: %+v", got)
+		}
+	}
+}
