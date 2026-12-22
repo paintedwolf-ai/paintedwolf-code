@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -113,16 +115,12 @@ func TestSessionQuotaLiveDiskAccountingDeletionRestartAndTeardown(t *testing.T) 
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	dirs := map[string]string{"sess-a": rootA, "sess-b": rootB}
-	diskFn := func(_ context.Context, sessionID string) (int64, bool) {
+	diskFn := func(ctx context.Context, sessionID string) (int64, error) {
 		dir, ok := dirs[sessionID]
 		if !ok {
-			return 0, false
+			return 0, nil
 		}
-		n, err := MeasureScratchDirBytes(dir)
-		if err != nil {
-			return 0, false
-		}
-		return n, true
+		return MeasureScratchDirBytesContext(ctx, dir)
 	}
 
 	// Pre-existing files in sess-a (40 bytes) and sess-b (30 bytes), plus a
@@ -189,5 +187,216 @@ func TestSessionQuotaLiveDiskAccountingDeletionRestartAndTeardown(t *testing.T) 
 	svc.ForgetSession("sess-a")
 	if restarted.Used("sess-a") != 0 || restarted.Reserved("sess-a") != 0 {
 		t.Fatalf("ForgetSession left quota state: used=%d reserved=%d", restarted.Used("sess-a"), restarted.Reserved("sess-a"))
+	}
+}
+
+func TestSessionQuotaStaleScanCannotOverwriteConcurrentSettlement(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+
+	scanEntered := make(chan struct{})
+	releaseScan := make(chan struct{})
+	var scanCalls int
+	q := NewSessionQuota(100)
+	q.SetDiskUsageFunc(func(ctx context.Context, _ string) (int64, error) {
+		scanCalls++
+		if scanCalls == 2 {
+			// Simulate a slow scan that observes the empty directory BEFORE occ-2 settles.
+			close(scanEntered)
+			<-releaseScan
+			return 0, nil
+		}
+		return MeasureScratchDirBytesContext(ctx, root)
+	})
+
+	// 1. First occurrence reserves 70 bytes (scan #1 sees empty dir).
+	rel2, err := q.Reserve(ctx, "sess-race", "occ-2", 70)
+	testutil.FailErr(t, "reserve occ-2", err)
+
+	// 2. Distinct occurrence starts Reserve(60) and enters slow scan #2 on empty dir.
+	errCh := make(chan error, 1)
+	go func() {
+		_, rErr := q.Reserve(ctx, "sess-race", "occ-1", 60)
+		errCh <- rErr
+	}()
+	<-scanEntered
+
+	// 3. While occ-1's scan is paused with snapshot=0, occ-2 writes 70 bytes and settles.
+	testutil.FailErr(t, "write occ-2", os.WriteFile(filepath.Join(root, "occ2.txt"), make([]byte, 70), 0o600))
+	testutil.FailErr(t, "settle occ-2", q.Settle(ctx, "sess-race", "occ-2", 70))
+	rel2()
+
+	// 4. Release occ-1's stale scan(0): epoch mismatch prevents overwriting used=70 with 0.
+	close(releaseScan)
+	if rErr := <-errCh; !errors.Is(rErr, ErrQuotaExceeded) {
+		t.Fatalf("stale scan allowed over-admission: err = %v, want ErrQuotaExceeded", rErr)
+	}
+	if got := q.Used("sess-race"); got != 70 {
+		t.Fatalf("Used after stale scan = %d, want 70", got)
+	}
+
+	// 5. After actual deletion, space is reclaimed under the same cap.
+	testutil.FailErr(t, "delete occ-2", os.Remove(filepath.Join(root, "occ2.txt")))
+	rel3, err := q.Reserve(ctx, "sess-race", "occ-3", 60)
+	testutil.FailErr(t, "reserve occ-3 after deletion", err)
+	rel3()
+}
+
+func TestSessionQuotaFailsClosedOnMeasurementErrorAndRespectsCancellationAndDisposal(t *testing.T) {
+	ioErr := errors.New("simulated scratch stat failure")
+
+	// 1. Failed measurement after restart or I/O error never becomes free space.
+	qFail := NewSessionQuota(100)
+	qFail.SetDiskUsageFunc(func(context.Context, string) (int64, error) {
+		return 0, ioErr
+	})
+	if _, err := qFail.Available(t.Context(), "sess-err"); !errors.Is(err, ioErr) {
+		t.Fatalf("Available on measurement error = %v, want %v", err, ioErr)
+	}
+	if _, err := qFail.Reserve(t.Context(), "sess-err", "occ-err", 10); !errors.Is(err, ioErr) {
+		t.Fatalf("Reserve on measurement error = %v, want %v", err, ioErr)
+	}
+	// Settle still charges finalBytes locally even when disk callback is present.
+	testutil.FailErr(t, "settle under disk callback", qFail.Settle(t.Context(), "sess-err", "occ-settled", 45))
+	if got := qFail.Used("sess-err"); got != 45 {
+		t.Fatalf("Used after Settle = %d, want 45", got)
+	}
+
+	// 2. Singleflight waiter respects cancellation and ForgetSession discards in-flight scans.
+	scanStarted := make(chan struct{})
+	releaseScan := make(chan struct{})
+	qSync := NewSessionQuota(100)
+	qSync.SetDiskUsageFunc(func(_ context.Context, _ string) (int64, error) {
+		close(scanStarted)
+		<-releaseScan
+		return 55, nil
+	})
+	leaderDone := make(chan error, 1)
+	go func() {
+		_, err := qSync.Available(t.Context(), "sess-dispose")
+		leaderDone <- err
+	}()
+	<-scanStarted
+
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := qSync.Reserve(cancelCtx, "sess-dispose", "occ-canceled", 10); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled waiter err = %v, want context.Canceled", err)
+	}
+
+	// Dispose session while leader scan is still in flight; finishing scan must not resurrect usage.
+	qSync.ForgetSession("sess-dispose")
+	close(releaseScan)
+	testutil.FailErr(t, "leader scan completes", <-leaderDone)
+	if got := qSync.Used("sess-dispose"); got != 0 {
+		t.Fatalf("disposed session resurrected with used=%d, want 0", got)
+	}
+}
+
+func TestPublisherConcurrentDistinctExportsEnforceSharedQuotaCap(t *testing.T) {
+	ctx := t.Context()
+	scratchRoot := t.TempDir()
+	metaRoot := t.TempDir()
+
+	makePublisher := func() (*Publisher, *SessionQuota) {
+		q := NewSessionQuota(100)
+		q.SetDiskUsageFunc(func(ctx context.Context, _ string) (int64, error) {
+			return MeasureScratchDirBytesContext(ctx, scratchRoot)
+		})
+		return &Publisher{
+			Quota:      q,
+			Provenance: ProvenanceStore{},
+			Outcomes:   FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return metaRoot, nil }},
+		}, q
+	}
+
+	pub, _ := makePublisher()
+	payload := strings.Repeat("x", 60)
+	frame60 := func(int64) (FramedPayload, error) {
+		return FramedPayload{Format: FormatText, Bytes: []byte(payload), Complete: true}, nil
+	}
+
+	// Launch two concurrent distinct occurrences (60 bytes each) under a 100-byte cap.
+	start := make(chan struct{})
+	type result struct {
+		dest string
+		err  error
+	}
+	resCh := make(chan result, 2)
+	var wg sync.WaitGroup
+	for _, tc := range []struct {
+		invID string
+		dest  string
+	}{
+		{invID: "inv-conc-a", dest: "a.txt"},
+		{invID: "inv-conc-b", dest: "b.txt"},
+	} {
+		wg.Add(1)
+		go func(invID, dest string) {
+			defer wg.Done()
+			<-start
+			_, err := pub.Publish(ctx, PublishRequest{
+				SessionID:              "sess-conc",
+				InvocationID:           invID,
+				ScratchRoot:            scratchRoot,
+				HostMetaRoot:           metaRoot,
+				Destination:            dest,
+				ConfiguredSpillCeiling: 100,
+				Origin:                 OriginInput{Custody: CustodyMixed, SourceTool: "test"},
+				Frame:                  frame60,
+			})
+			resCh <- result{dest: dest, err: err}
+		}(tc.invID, tc.dest)
+	}
+	close(start)
+	wg.Wait()
+	close(resCh)
+
+	var succeededDest string
+	var successes, quotaRejects int
+	for r := range resCh {
+		switch {
+		case r.err == nil:
+			successes++
+			succeededDest = r.dest
+		case errors.Is(r.err, ErrQuotaExceeded):
+			quotaRejects++
+		default:
+			t.Fatalf("unexpected publish error for %s: %v", r.dest, r.err)
+		}
+	}
+	if successes != 1 || quotaRejects != 1 {
+		t.Fatalf("concurrent distinct exports under 100B cap: successes=%d quotaRejects=%d, want 1 and 1", successes, quotaRejects)
+	}
+
+	// Simulate restart: fresh publisher still sees the 60-byte published file and rejects another 60-byte export.
+	restartedPub, _ := makePublisher()
+	if _, err := restartedPub.Publish(ctx, PublishRequest{
+		SessionID:              "sess-conc",
+		InvocationID:           "inv-after-restart-over",
+		ScratchRoot:            scratchRoot,
+		HostMetaRoot:           metaRoot,
+		Destination:            "c.txt",
+		ConfiguredSpillCeiling: 100,
+		Origin:                 OriginInput{Custody: CustodyMixed, SourceTool: "test"},
+		Frame:                  frame60,
+	}); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("post-restart over-cap publish err = %v, want ErrQuotaExceeded", err)
+	}
+
+	// Delete the published file and restart again: reclaimed space admits a new 60-byte export under the same cap.
+	testutil.FailErr(t, "delete published file", os.Remove(filepath.Join(scratchRoot, succeededDest)))
+	reclaimedPub, _ := makePublisher()
+	if _, err := reclaimedPub.Publish(ctx, PublishRequest{
+		SessionID:              "sess-conc",
+		InvocationID:           "inv-after-delete-ok",
+		ScratchRoot:            scratchRoot,
+		HostMetaRoot:           metaRoot,
+		Destination:            "d.txt",
+		ConfiguredSpillCeiling: 100,
+		Origin:                 OriginInput{Custody: CustodyMixed, SourceTool: "test"},
+		Frame:                  frame60,
+	}); err != nil {
+		t.Fatalf("post-delete/restart publish failed: %v", err)
 	}
 }
