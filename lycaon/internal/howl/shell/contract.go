@@ -118,9 +118,9 @@ type Result struct {
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.
 	UnresolvedCalls int64
-	Commits        []Commit
-	RequestCommits []SettlementOutcome
-	Evidence       []Source
+	Commits         []Commit
+	RequestCommits  []SettlementOutcome
+	Evidence        []Source
 }
 
 // Partial describes delivery completeness independently of exit status. A

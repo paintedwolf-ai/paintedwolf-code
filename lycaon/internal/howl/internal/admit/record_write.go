@@ -115,6 +115,7 @@ func (a Policy) checkRecordWriteRefusal(p *Plan, v Action) *Refusal {
 				},
 			}
 		}
+	default:
 	}
 	return nil
 }
@@ -191,6 +192,7 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 				},
 			}
 		}
+	default:
 	}
 	return nil
 }
@@ -322,6 +324,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 			}
 		}
 		return nil
+	default:
 	}
 	return nil
 }
@@ -355,6 +358,7 @@ func (a Policy) recordRequestWrite(p *Plan, v Action) bool {
 				p.RequestWriteCols[o][c] = true
 			}
 		}
+	default:
 	}
 	return true
 }

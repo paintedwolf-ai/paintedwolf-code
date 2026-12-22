@@ -20,12 +20,12 @@ import (
 
 // Module is registered on one per-invocation driver beside the graph module.
 type Module struct {
-	objects   map[string]relation
-	readers   map[string]*recordrelations.Readers
-	reach     map[string]*recordrelations.Reach
-	statement context.Context
-	reads     map[string][]recordrelations.ReadRow
-	readCols  map[string]map[string]bool
+	objects       map[string]relation
+	readers       map[string]*recordrelations.Readers
+	reach         map[string]*recordrelations.Reach
+	statement     context.Context
+	reads         map[string][]recordrelations.ReadRow
+	readCols      map[string]map[string]bool
 	untrusted     bool
 	failure       error
 	staging       *stagingState

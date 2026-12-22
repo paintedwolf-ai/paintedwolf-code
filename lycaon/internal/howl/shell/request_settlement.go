@@ -492,15 +492,15 @@ func validateReceiptMatch(want, got CommitReceipt) error {
 }
 
 type typedMutationRecord struct {
-	Relation string                       `json:"relation"`
-	Op       StagedOp                     `json:"op"`
-	RowID    int64                        `json:"row_id"`
-	MintedID *outboxScalarValue           `json:"minted_id,omitempty"`
-	Columns  []string                     `json:"columns,omitempty"`
-	Values   map[string]outboxScalarValue `json:"values,omitempty"`
-	Before   map[string]outboxScalarValue `json:"before,omitempty"`
+	Relation string                           `json:"relation"`
+	Op       StagedOp                         `json:"op"`
+	RowID    int64                            `json:"row_id"`
+	MintedID *outboxScalarValue               `json:"minted_id,omitempty"`
+	Columns  []string                         `json:"columns,omitempty"`
+	Values   map[string]outboxScalarValue     `json:"values,omitempty"`
+	Before   map[string]outboxScalarValue     `json:"before,omitempty"`
 	Settles  recordrelations.SettlementTiming `json:"settles"`
-	Effect   recordrelations.EffectClass  `json:"effect,omitempty"`
+	Effect   recordrelations.EffectClass      `json:"effect,omitempty"`
 }
 
 func encodeScalarMap(in map[string]any) (map[string]outboxScalarValue, error) {
