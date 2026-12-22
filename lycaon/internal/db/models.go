@@ -2601,15 +2601,27 @@ type WorkerJobs struct {
 	MergeLeaseExpiresAt sql.NullString `json:"merge_lease_expires_at"`
 }
 
-type WorkerMessageDeliveries struct {
-	WorkerID            string        `json:"worker_id"`
-	RecipientSessionID  string        `json:"recipient_session_id"`
-	Generation          int64         `json:"generation"`
-	DeliveredThroughSeq int64         `json:"delivered_through_seq"`
-	PageID              string        `json:"page_id"`
-	PageFirstSeq        sql.NullInt64 `json:"page_first_seq"`
-	PageLastSeq         sql.NullInt64 `json:"page_last_seq"`
-	UpdatedAt           string        `json:"updated_at"`
+type WorkerMessageBlocks struct {
+	WorkerID        string `json:"worker_id"`
+	Seq             int64  `json:"seq"`
+	ReaderSessionID string `json:"reader_session_id"`
+	Reason          string `json:"reason"`
+	At              string `json:"at"`
+}
+
+type WorkerMessageReads struct {
+	WorkerID        string `json:"worker_id"`
+	Seq             int64  `json:"seq"`
+	ReaderSessionID string `json:"reader_session_id"`
+	ReadAt          string `json:"read_at"`
+	Source          string `json:"source"`
+	Ref             string `json:"ref"`
+}
+
+type WorkerMessageReplies struct {
+	WorkerID   string `json:"worker_id"`
+	MessageSeq int64  `json:"message_seq"`
+	ReplyToSeq int64  `json:"reply_to_seq"`
 }
 
 type WorkerMessages struct {
@@ -2622,7 +2634,6 @@ type WorkerMessages struct {
 	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
 	Body          string        `json:"body"`
 	ArtifactRef   string        `json:"artifact_ref"`
-	ReplyToSeq    sql.NullInt64 `json:"reply_to_seq"`
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
@@ -2647,6 +2658,15 @@ type WorkerPrerequisites struct {
 	PrerequisiteID string `json:"prerequisite_id"`
 }
 
+type WorkerReplyRequests struct {
+	WorkerID  string         `json:"worker_id"`
+	Seq       int64          `json:"seq"`
+	State     string         `json:"state"`
+	ClosedBy  string         `json:"closed_by"`
+	ClosedAt  sql.NullString `json:"closed_at"`
+	AnswerSeq sql.NullInt64  `json:"answer_seq"`
+}
+
 type WorkerResultDispositions struct {
 	ResultID             string         `json:"result_id"`
 	WorkerID             string         `json:"worker_id"`
@@ -2669,6 +2689,12 @@ type WorkerResults struct {
 	Error           string         `json:"error"`
 	FailureJson     sql.NullString `json:"failure_json"`
 	CreatedAt       string         `json:"created_at"`
+}
+
+type WorkerRoundOpenings struct {
+	WorkerID string `json:"worker_id"`
+	Round    int64  `json:"round"`
+	Seq      int64  `json:"seq"`
 }
 
 type WorkerRounds struct {

@@ -728,6 +728,13 @@ components:
       - applied
       - queued
       - not_applied
+    WorkerReplyState:
+      type: string
+      description: Lifecycle state of a message's reply request.
+      enum:
+      - waiting
+      - answered
+      - ended
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -810,9 +817,15 @@ components:
           type: string
         needs_reply:
           type: boolean
-        reply_to_seq:
-          type: integer
-          minimum: 1
+        reply_to:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Earlier message numbers this message answers.
+        reply_state:
+          $ref: worker.yaml#/components/schemas/WorkerReplyState
+          description: Reply request state when needs_reply is true.
         delivered:
           type: boolean
         instruction_status:

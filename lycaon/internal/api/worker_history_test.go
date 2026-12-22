@@ -243,6 +243,8 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		Instruction:     "Add jitter to the retry timer",
 	})
 	testutil.FailErr(t, "start round 2", err)
+	_, err = env.records.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started2.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-r2")
+	testutil.FailErr(t, "record round 2 opening read", err)
 	notApplied, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-late"}, created.WorkerID, workerrecords.MessageSpec{
 		Body: "Late note arriving as round 2 settled",
 	})
@@ -258,6 +260,8 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		Goal:            "Fix retry backoff and its zero-duration floor",
 	})
 	testutil.FailErr(t, "start round 3", err)
+	_, err = env.records.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started3.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-r3")
+	testutil.FailErr(t, "record round 3 opening read", err)
 	queued, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-queued"}, created.WorkerID, workerrecords.MessageSpec{
 		Body: "Also check negative duration inputs",
 	})
@@ -322,10 +326,10 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	}
 
 	// Viewing history from Den leaves coordinator unread state untouched.
-	delivered, err := env.records.DeliveredThrough(ctx, coord, created.WorkerID, env.sessionID)
-	testutil.FailErr(t, "delivered through", err)
-	if delivered != 0 {
-		t.Fatalf("GET /v1/workers/history advanced coordinator delivery watermark to %d", delivered)
+	reads, err := env.records.MessageReads(ctx, coord, created.WorkerID, env.sessionID)
+	testutil.FailErr(t, "coordinator reads", err)
+	if len(reads) != 0 {
+		t.Fatalf("GET /v1/workers/history recorded coordinator reads: %+v", reads)
 	}
 }
 

@@ -81,6 +81,10 @@ components:
           type: integer
           minimum: 0
           description: Worker messages not yet delivered to a coordinator turn.
+        replies_waiting:
+          type: integer
+          minimum: 0
+          description: Open worker reply requests waiting for a coordinator answer.
         updated_at:
           x-go-type: "string"
           type: string

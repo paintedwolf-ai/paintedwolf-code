@@ -77,7 +77,7 @@ func TestMessageCoordinatorOperationIsTheToolCall(t *testing.T) {
 	records := &fakeMessageRecords{}
 	_, _, err := runMessage(t, records, map[string]any{"text": "a", "reply_to": float64(3)}, workerIdentity)
 	testutil.FailErr(t, "send", err)
-	if records.ops[0] != "message_coordinator:child-1:call-1" || records.specs[0].ReplyToSeq != 3 {
+	if records.ops[0] != "message_coordinator:child-1:call-1" || len(records.specs[0].ReplyTo) != 1 || records.specs[0].ReplyTo[0] != 3 {
 		t.Fatalf("op = %q spec = %+v", records.ops[0], records.specs[0])
 	}
 }
