@@ -49,7 +49,7 @@ var mirrorRules = []invariants.Invariant{
 	{Name: "api-error-codes-map-to-one-status", Claim: "Each API error maps to one status matching the generated table.", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesMapToOneStatus},
 	{Name: "api-error-codes-are-snake-case", Claim: "API error codes use lowercase snake case.", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesAreSnakeCase},
 	{Name: "startup-phases-agree", Claim: "Host, Rust and TypeScript agree on startup phase order.", Anchors: []invariants.Anchor{invariants.File(rustStartupPath), invariants.File(tsStartupPath)}, Check: startupPhasesAgree},
-	{Name: "web-research-catalog-matches-den", Claim: "Den providers and roles match the research catalog.", Anchors: []invariants.Anchor{invariants.File(webResearchCatalogPath)}, Check: webResearchCatalogMatchesDen},
+	{Name: "web-research-catalog-matches-den", Claim: "Den providers, roles and defaults match the research catalog.", Anchors: []invariants.Anchor{invariants.File(webResearchCatalogPath)}, Check: webResearchCatalogMatchesDen},
 	{Name: "event-schemas-follow-the-topic-vocabulary", Claim: "Generated event schemas match topics and payload references.", Anchors: []invariants.Anchor{invariants.File(eventTopicVocabPath), invariants.Dir(eventSchemasDir)}, Check: eventSchemasFollowTopics},
 }
 
@@ -386,61 +386,76 @@ func snakeCase(value string) string {
 
 var (
 	denProviderIDs = regexp.MustCompile(`export type WebResearchProviderId = (.+);`)
-	denCatalogRole = regexp.MustCompile(`(?s)\{\s*id:\s*"([^"]+)"[^}]*roles:\s*\[([^\]]*)\]`)
+	denCatalogRow  = regexp.MustCompile(`(?s)\{\s*id:\s*"([^"]+)"([^}]*)`)
+	denRoles       = regexp.MustCompile(`roles:\s*\[([^\]]*)\]`)
+	denDefault     = regexp.MustCompile(`\bdefault_enabled:\s*true\b`)
 )
 
-// The generated Den catalog holds the YAML catalog's providers, roles and
-// default-enabled flags.
+type researchCatalog struct {
+	ids, defaults []snib.Item
+	roles         map[string][]snib.Item
+}
+
 func webResearchCatalogMatchesDen(r *invariants.Run) {
 	den := r.Text(webResearchCatalogPath)
 	const path = "lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"
 	providers := invariants.YAML(r, path).Child(r, "providers")
-	sources := map[string]invariants.Document{}
-	var declared, ids []snib.Item
+	want := researchCatalog{roles: map[string][]snib.Item{}}
 	for _, node := range providers.Node.Content {
 		row := invariants.Document{File: path, Node: node}
 		id := row.Child(r, "id").Node
-		sources[id.Value] = row
-		declared = append(declared, snib.InputItem(snib.InputSite{File: path, Line: id.Line, Key: id.Value}))
+		var entry webresearch.CatalogEntry
+		must(r, "decode provider "+id.Value, node.Decode(&entry))
+		want.ids = append(want.ids, snib.InputItem(snib.InputSite{File: path, Line: id.Line, Key: id.Value}))
+		if entry.DefaultEnabled {
+			want.defaults = append(want.defaults, snib.InputItem(snib.InputSite{File: path, Line: row.Child(r, "default_enabled").Node.Line, Key: id.Value}))
+		}
+		if len(entry.Roles) > 0 {
+			want.roles[id.Value] = row.Child(r, "roles").Items(r)
+		} else {
+			want.roles[id.Value] = []snib.Item{snib.InputItem(snib.InputSite{File: path, Line: id.Line, Key: string(webresearch.RoleResults)})}
+		}
 	}
+	var ids []snib.Item
 	if m := denProviderIDs.FindStringSubmatchIndex(den); m != nil {
 		ids = stringItems(webResearchCatalogPath, den, m[2], m[3])
 	}
-	r.Agree(snib.Side{Name: "providers", Items: declared}, snib.Side{Name: "WebResearchProviderId", Items: ids})
-	roles := map[string][]snib.Item{}
-	for _, m := range denCatalogRole.FindAllStringSubmatchIndex(den, -1) {
-		roles[den[m[2]:m[3]]] = stringItems(webResearchCatalogPath, den, m[4], m[5])
+	r.Agree(snib.Side{Name: "providers", Items: want.ids}, snib.Side{Name: "WebResearchProviderId", Items: ids})
+	// The generator repeats every entry in a lookup table. Check the two
+	// collections independently so one cannot hide drift in the other.
+	start := strings.Index(den, "const WEB_RESEARCH_CATALOG")
+	index := strings.Index(den, "const CATALOG_BY_ID")
+	if start < 0 || index <= start {
+		r.Fatalf("missing generated web research catalog or lookup table")
 	}
-	for _, id := range sortedNames(sources) {
-		row := sources[id]
-		var entry webresearch.CatalogEntry
-		must(r, "decode provider "+id, row.Node.Decode(&entry))
-		got, ok := roles[entry.ID]
-		if !ok {
-			r.ReportInput(snib.InputSite{File: path, Line: row.Node.Line, Key: entry.ID}, "WEB_RESEARCH_CATALOG has no entry %s", entry.ID)
-			continue
-		}
-		want := []snib.Item{snib.InputItem(snib.InputSite{File: path, Line: row.Node.Line, Key: string(webresearch.RoleResults)})}
-		if len(entry.Roles) > 0 {
-			want = row.Child(r, "roles").Items(r)
-		}
-		r.Agree(snib.Side{Name: entry.ID + " roles", Items: want}, snib.Side{Name: "Den roles", Items: got})
-		if entry.DefaultEnabled && !strings.Contains(denEntry(den, entry.ID), "default_enabled: true") {
-			r.ReportInput(snib.InputSite{File: path, Line: row.Node.Line, Key: entry.ID}, "WEB_RESEARCH_CATALOG entry %s lacks default_enabled: true", entry.ID)
-		}
-	}
+	want.check(r, den, "WEB_RESEARCH_CATALOG", start, index)
+	want.check(r, den, "CATALOG_BY_ID", index, len(den))
 }
 
-func denEntry(ts, id string) string {
-	idx := strings.Index(ts, `id: "`+id+`"`)
-	if idx < 0 {
-		return ""
+func (want researchCatalog) check(r *invariants.Run, den, name string, start, end int) {
+	const optional = "a catalog can leave all providers disabled"
+	got := researchCatalog{roles: map[string][]snib.Item{}}
+	for _, m := range denCatalogRow.FindAllStringSubmatchIndex(den[start:end], -1) {
+		id := den[start+m[2] : start+m[3]]
+		got.ids = append(got.ids, snib.InputItem(invariants.TextSite(webResearchCatalogPath, den, start+m[2], id)))
+		offset := start + m[4]
+		body := den[offset : start+m[5]]
+		if flag := denDefault.FindStringIndex(body); flag != nil {
+			got.defaults = append(got.defaults, snib.InputItem(invariants.TextSite(webResearchCatalogPath, den, offset+flag[0], id)))
+		}
+		if roles := denRoles.FindStringSubmatchIndex(body); roles != nil {
+			got.roles[id] = stringItems(webResearchCatalogPath, den, offset+roles[2], offset+roles[3])
+		} else {
+			got.roles[id] = nil
+		}
 	}
-	start, end := strings.LastIndex(ts[:idx], "{"), strings.Index(ts[idx:], "}")
-	if start < 0 || end < 0 {
-		return ts[idx:]
+	r.Agree(snib.Side{Name: "providers", Items: want.ids}, snib.Side{Name: name, Items: got.ids})
+	r.Agree(snib.Side{Name: "enabled providers", Items: want.defaults, AllowEmptyReason: optional}, snib.Side{Name: name + " enabled", Items: got.defaults, AllowEmptyReason: optional})
+	for _, id := range sortedNames(want.roles) {
+		if roles, ok := got.roles[id]; ok {
+			r.Agree(snib.Side{Name: id + " roles", Items: want.roles[id]}, snib.Side{Name: name + " " + id + " roles", Items: roles})
+		}
 	}
-	return ts[start : idx+end+1]
 }
 
 type eventTopicVocab struct {

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 )
 
@@ -23,8 +24,6 @@ func TestMirrorInputs(t *testing.T) {
 	const errors = "docs/openapi/vocab/ApiErrorCode.yaml"
 	const rust = "lycaon-den/src-tauri/src/sidecar/startup.rs"
 	const boot = "lycaon-den/src/platform/connection/engine-startup.ts"
-	const catalog = "lycaon-den/src/settings/web-research-catalog.generated.ts"
-	const providers = "export type WebResearchProviderId = \"web\";\n"
 	const events = "docs/schemas/events/"
 	const event = events + "ping.json"
 	const snapshot = "schemas/workflow_vocabulary.json"
@@ -110,13 +109,6 @@ func TestMirrorInputs(t *testing.T) {
 			sites: []invariants.Finding{{File: boot, Line: 1, Key: "ENGINE_STARTUP_PHASES"}},
 		},
 		{
-			name: "web-research-catalog-matches-den", input: catalog,
-			files:   map[string]string{"lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml": "providers: [{id: web}]\n"},
-			valid:   providers + "const catalog = [{ id: \"web\", roles: [\"results\"] }];\n",
-			invalid: providers + "const catalog = [{ id: \"web\", roles: [\"results\", \"seeds\"] }];\n",
-			sites:   []invariants.Finding{{File: catalog, Line: 2, Key: "seeds"}},
-		},
-		{
 			name: "event-schemas-follow-the-topic-vocabulary", input: event,
 			files: map[string]string{
 				"docs/openapi/vocab/EventTopic.yaml": "values: [{id: ping, payload: 'events.yaml#/components/schemas/Ping'}]\n",
@@ -126,5 +118,44 @@ func TestMirrorInputs(t *testing.T) {
 			invalid: `{"title":"Pong","$ref":"../../openapi/components/schemas/events.yaml#/components/schemas/Ping"}`,
 			sites:   []invariants.Finding{{File: event, Line: 1, Key: "ping"}},
 		},
+	})
+}
+
+func TestResearchMirrorInputs(t *testing.T) {
+	const catalog = "lycaon-den/src/settings/web-research-catalog.generated.ts"
+	const providers = "lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"
+	const ruleName = "web-research-catalog-matches-den"
+	const row = `{ id: "web", roles: ["results"] }`
+	const enabled = `{ id: "web", roles: ["results"], default_enabled: true }`
+	const yaml = "providers: [{id: web}]\n"
+	render := func(list, lookup string) string {
+		return fmt.Sprintf("export type WebResearchProviderId = \"web\";\nconst WEB_RESEARCH_CATALOG = [%s];\nconst CATALOG_BY_ID = {\"web\": %s};\n", list, lookup)
+	}
+	checkInputs(t, specsync.Family, []inputPair{
+		{
+			name: ruleName, input: catalog, files: map[string]string{providers: yaml},
+			valid: render(row, row), invalid: render(`{ id: "web", roles: ["results", "seeds"] }`, row),
+			sites: []invariants.Finding{{File: catalog, Line: 2, Key: "seeds"}},
+		},
+		{
+			name: ruleName, input: catalog, files: map[string]string{providers: yaml},
+			valid: render(row, row), invalid: render(row, enabled),
+			sites: []invariants.Finding{{File: catalog, Line: 3, Key: "web"}},
+		},
+		{
+			name: ruleName, input: catalog, files: map[string]string{providers: "providers: [{id: web, default_enabled: true}]\n"},
+			valid: render(enabled, enabled), invalid: render(row, enabled),
+			sites: []invariants.Finding{{File: providers, Line: 1, Key: "web"}},
+		},
+		{
+			name: ruleName, input: catalog, files: map[string]string{providers: yaml},
+			valid: render(row, row), invalid: render(row+`, { id: "extra", roles: ["results"] }`, row),
+			sites: []invariants.Finding{{File: catalog, Line: 2, Key: "extra"}},
+		},
+	})
+	t.Run("duplicate provider", func(t *testing.T) {
+		rule := invariantstest.Bare(invariantstest.Rule(t, specsync.Family, ruleName))
+		tree := invariantstest.Fixture(t, map[string]string{providers: yaml, catalog: render(row+", "+row, row)})
+		invariantstest.Expect(t, invariants.Evaluate(tree, rule), invariantstest.Fails, 0)
 	})
 }
