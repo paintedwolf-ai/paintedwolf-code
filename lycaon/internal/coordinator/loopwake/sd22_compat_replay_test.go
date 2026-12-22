@@ -82,7 +82,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 			return nil, nil
 		}
 		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
-			rec.record(observedWakeEvent{Channel: "wait_resume", Reason: delivery.Winner.Kind})
+			rec.record(observedWakeEvent{Channel: "wait_resume", Reason: delivery.Condition.Kind})
 			return nil, nil
 		}
 		deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {

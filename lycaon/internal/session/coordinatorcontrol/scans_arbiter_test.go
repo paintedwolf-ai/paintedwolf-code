@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -49,8 +50,9 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 				WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
 				QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
-				RunWaitResume: func(_ context.Context, _ string, _ loopwake.WaitWake) {
+				RunWaitResume: func(_ context.Context, _ string, _ loopwake.WaitDelivery) (*promptresult.Result, error) {
 					wakeCount++
+					return &promptresult.Result{Completed: true}, nil
 				},
 			}
 		},
@@ -82,7 +84,7 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 	}
 
 	// 1. Transaction failure fails CLOSED: returns error, zero destination wakes.
-	if err := scans.FinishedErr(ctx, api.CodeScan{ID: "scan-tx-fail", Status: api.ScanStatusCompleted}); err == nil {
+	if err := scans.FinishedErr(ctx, api.CodeScan{ID: "scan-tx-fail", Status: api.CodeScanStatusComplete}); err == nil {
 		t.Fatal("expected error when scan arbiter BeginTx fails")
 	}
 	if wakeCount != 0 {
@@ -91,12 +93,12 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 
 	// 2. Retry after DB recovers delivers exactly once; duplicate callback is denied.
 	arb.fail.Store(false)
-	testutil.FailErr(t, "retry scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-tx-fail", Status: api.ScanStatusCompleted}))
+	testutil.FailErr(t, "retry scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-tx-fail", Status: api.CodeScanStatusComplete}))
 	if wakeCount != 1 {
 		t.Fatalf("wakeCount after retry = %d, want 1", wakeCount)
 	}
 	sleep()
-	testutil.FailErr(t, "duplicate scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-tx-fail", Status: api.ScanStatusCompleted}))
+	testutil.FailErr(t, "duplicate scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-tx-fail", Status: api.CodeScanStatusComplete}))
 	if wakeCount != 1 {
 		t.Fatalf("wakeCount after duplicate = %d, want 1", wakeCount)
 	}
@@ -124,7 +126,7 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 		return "", false, nil
 	}
 	sleep()
-	testutil.FailErr(t, "restart recovery scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-restart", Status: api.ScanStatusCompleted}))
+	testutil.FailErr(t, "restart recovery scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-restart", Status: api.CodeScanStatusComplete}))
 	if wakeCount != 1 {
 		t.Fatalf("wakeCount after durable-admission restart recovery = %d, want 1 (no duplicate)", wakeCount)
 	}
