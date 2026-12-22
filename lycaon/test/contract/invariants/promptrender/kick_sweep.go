@@ -520,15 +520,21 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 
 // prerequisiteBlockedKickEnvelopes produces every prerequisite-blocked
 // envelope through the real coordinatorcontrol.Workers.PrerequisiteBlocked
-// producer across the closed worker.AllBlockedPrerequisiteReasons set.
+// producer across the closed worker.BlockedPrerequisiteReason set.
 func prerequisiteBlockedKickEnvelopes() []map[string]any {
+	reasons := []worker.BlockedPrerequisiteReason{
+		worker.BlockedPrerequisiteFailed,
+		worker.BlockedPrerequisiteClosed,
+		worker.BlockedPrerequisiteRejected,
+		worker.BlockedPrerequisiteShelved,
+	}
 	nameVariants := []map[string]string{
 		{"consumer-job": "impl-1", "producer-job": "scout-1"},
 		{},
 	}
 	var out []map[string]any
 	for _, names := range nameVariants {
-		for _, reason := range worker.AllBlockedPrerequisiteReasons() {
+		for _, reason := range reasons {
 			var captured anchor.Envelope
 			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 				LoopWakeDeps: func() loopwake.LoopDeps {

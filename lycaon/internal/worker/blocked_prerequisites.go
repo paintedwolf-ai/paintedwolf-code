@@ -19,19 +19,8 @@ const (
 	BlockedPrerequisiteShelved  BlockedPrerequisiteReason = "shelved"
 )
 
-// AllBlockedPrerequisiteReasons enumerates every reason
-// ListBlockedWorkerPrerequisites can emit.
-func AllBlockedPrerequisiteReasons() []BlockedPrerequisiteReason {
-	return []BlockedPrerequisiteReason{
-		BlockedPrerequisiteFailed,
-		BlockedPrerequisiteClosed,
-		BlockedPrerequisiteRejected,
-		BlockedPrerequisiteShelved,
-	}
-}
-
 // BlockedPrerequisite is a waiting job whose producer cannot currently supply
-// it. Reason is one of AllBlockedPrerequisiteReasons.
+// it. Reason is one of the BlockedPrerequisite* constants.
 type BlockedPrerequisite struct {
 	ConsumerJobID string
 	ProducerJobID string
