@@ -167,7 +167,7 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	}
 	workerBridge := &worker.SessionOutcomeBridge{
 		Workers:                 testWorkerTerminalEvents{},
-		Loop:                    rt.CoordinatorLoop(),
+		Loop:                    rt.CoordinatorLoop().Nudges,
 		Closure:                 testProgressClosureArm{},
 		Arbiter:                 database,
 		DurableAdmissionReceipt: durableWorkerAdmissionLookup(database),
@@ -227,7 +227,7 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	}
 
 	// 1b. Real worker leg first delivery with distinct leg ID (jobID != legID).
-	rt.CoordinatorLoop().Waits.EnterSleep(ctx, "coord-app", time.Now().UTC().Add(time.Minute), "wait leg", []loopwake.WaitTrigger{loopwake.WaitTriggerLegFinished}, nil, loopwake.SleepMoverHost)
+	rt.CoordinatorLoop().Waits.EnterSleep(ctx, "coord-app", time.Now().UTC().Add(time.Minute), "wait leg", []loopwake.WaitTrigger{loopwake.WaitTriggerNextWorkerDone}, nil, loopwake.SleepMoverHost)
 	testutil.FailErr(t, "dispatch worker leg-distinct-9", workerBridge.OnWorkerComplete(ctx, legTask.ID, api.WorkerResult{
 		Status: string(api.WorkerSummaryStatusComplete),
 	}))

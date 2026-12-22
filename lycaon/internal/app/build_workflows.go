@@ -112,7 +112,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.sessions.Manager.Coordinator.Scans.Evidence = b.workflows.Manager.Coverage
 	b.sessions.Manager.Coordinator.Scans.Arbiter = b.storage.Database
 	b.sessions.Manager.Coordinator.Scans.DurableAdmissionReceipt = durableScanAdmissionLookup(b.storage.Database)
-	b.sessions.Manager.Coordinator.Scans.ScanLookup = b.scanning.Store.Get
+	b.sessions.Manager.Coordinator.Scans.ScanLookup = b.scanning.Store.Reads.Get
 	b.sessions.Manager.Coordinator.Scans.RecoverDeliver = guidanceRecoverDeliver(b.sessions.Manager.Coordinator.Guidance)
 
 	b.events.BindWorkers(b.workerRuntime.Tasks)

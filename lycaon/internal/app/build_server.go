@@ -429,7 +429,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 		Closure:                 b.sessions.Manager.Coordinator.ProgressClosure,
 		Arbiter:                 b.storage.Database,
 		DurableAdmissionReceipt: durableWorkerAdmissionLookup(b.storage.Database),
-		TaskLookup: func(_ context.Context, jobID string) (*api.WorkerTask, error) {
+		TaskLookup: func(_ context.Context, jobID string) (*wire.WorkerTask, error) {
 			task, ok := b.workerRuntime.Tasks.Get(jobID)
 			if !ok || task == nil {
 				return nil, fmt.Errorf("worker task %s not found", jobID)
