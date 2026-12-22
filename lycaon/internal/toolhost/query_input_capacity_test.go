@@ -156,7 +156,7 @@ type advanceOnQueryTimerClock struct {
 func (c *advanceOnQueryTimerClock) AfterFunc(d time.Duration, f func()) func() bool {
 	stop := c.ManualClock.AfterFunc(d, f)
 	if d == c.target && c.fired.CompareAndSwap(false, true) {
-		c.ManualClock.Advance(c.advance)
+		c.Advance(c.advance)
 	}
 	return stop
 }
