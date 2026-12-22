@@ -36,8 +36,8 @@ var approvals = []invariants.Invariant{{
 						}
 					}
 				}
-				if at != nil && !r.Exempt(f.Rel) && !r.Exempt(f.Site(at.Pos())) {
-					r.ReportAt(at.Pos(), "writes RecommendedOptionID outside approval plan construction")
+				if at != nil && !r.Exempt(f.Rel) {
+					r.ReportAt(at.Pos(), f.Site(at.Pos()), "writes RecommendedOptionID outside approval plan construction")
 				}
 				return true
 			})
@@ -59,7 +59,7 @@ var approvals = []invariants.Invariant{{
 					return
 				}
 				if id, ok := r.Qualified(f, call.Fun); ok && id.Is(gate, "Posture") {
-					r.ReportAt(call.Pos(), "gate.Posture(...) conversion carries an unchecked token; use gate.ParsePosture")
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "gate.Posture(...) conversion carries an unchecked token; use gate.ParsePosture")
 				}
 			})
 		}
@@ -86,7 +86,7 @@ var concurrency = []invariants.Invariant{{
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "deps" {
 						if id, ok := sel.X.(*ast.Ident); ok && id.Name == recv {
-							r.ReportAt(sel.Pos(), "%s reads %s.deps directly; snapshot through %s.loopDeps()", fn.Name.Name, recv, recv)
+							r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "%s reads %s.deps directly; snapshot through %s.loopDeps()", fn.Name.Name, recv, recv)
 						}
 					}
 					return true
@@ -107,7 +107,7 @@ var isolation = []invariants.Invariant{{
 			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.HasPrefix(value, "SANDBOX_") || strings.HasPrefix(value, "REMOTE_PACKAGE_EXECUTION_") {
-					r.ReportAt(lit.Pos(), "isolation code %s outside internal/isolation/outcomes.go", value)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "isolation code %s outside internal/isolation/outcomes.go", value)
 				}
 			})
 		}
@@ -144,9 +144,7 @@ var isolation = []invariants.Invariant{{
 				}
 				site := f.Site(lit.Pos())
 				minted[site]++
-				if !r.Exempt(site) {
-					r.ReportAt(lit.Pos(), "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
-				}
+				r.ReportAt(lit.Pos(), site, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
 				return true
 			})
 		}
@@ -190,7 +188,7 @@ var bootRecovery = []invariants.Invariant{{
 					name := invariants.CalleeName(call)
 					if (strings.HasPrefix(name, "Recover") || strings.HasPrefix(name, "runRecover")) &&
 						!insideEntry(r, f, stack) {
-						r.ReportAt(call.Pos(), "calls %s inline; register a bootrecovery.Entry", name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "calls %s inline; register a bootrecovery.Entry", name)
 					}
 				}
 				stack = append(stack, n)
@@ -297,7 +295,7 @@ var person = []invariants.Invariant{{
 				for _, elt := range lit.Elts {
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Method" {
-							methods[value.Names[0].Name], _ = invariants.StringLit(kv.Value)
+							methods[value.Names[0].Name], _ = invariants.LiteralString(kv.Value)
 						}
 					}
 				}
@@ -309,7 +307,7 @@ var person = []invariants.Invariant{{
 		for _, f := range files {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "registerRootOperation used as a value; its arguments cannot be checked")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "registerRootOperation used as a value; its arguments cannot be checked")
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)
@@ -318,9 +316,9 @@ var person = []invariants.Invariant{{
 				}
 				op, ok := call.Args[1].(*ast.Ident)
 				if !ok {
-					r.ReportAt(call.Pos(), "registerRootOperation takes a generated operation variable")
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "registerRootOperation takes a generated operation variable")
 				} else if methods[op.Name] != "GET" {
-					r.ReportAt(call.Pos(), "%s is %q; root operations must be reads", op.Name, methods[op.Name])
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s is %q; root operations must be reads", op.Name, methods[op.Name])
 				}
 			}, registerRoot)
 		}
@@ -354,7 +352,7 @@ func registersStateChangingRoute(body ast.Node) bool {
 		if !ok || len(call.Args) < 2 {
 			return true
 		}
-		first, _ := invariants.StringLit(call.Args[0])
+		first, _ := invariants.LiteralString(call.Args[0])
 		switch sel.Sel.Name {
 		case "Post", "Put", "Patch", "Delete":
 			found = strings.HasPrefix(first, "/")

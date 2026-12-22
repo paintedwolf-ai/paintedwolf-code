@@ -35,11 +35,8 @@ var writeDoor = []invariants.Invariant{{
 				}
 				found = append(found, ref.Pos)
 			}, writeTargets...)
-			if len(found) == 0 || r.Exempt(f.Rel) {
-				continue
-			}
 			for _, pos := range found {
-				r.ReportAt(pos, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
+				r.ReportAt(pos, f.Rel, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
 			}
 		}
 	},
@@ -214,7 +211,7 @@ var runVars = []invariants.Invariant{{
 				continue
 			}
 			for _, w := range writers {
-				r.ReportAt(w.decl.Pos(), "%s writes vars outside %s", w.name, runVarsHome)
+				r.ReportAt(w.decl.Pos(), f.Site(w.decl.Pos()), "%s writes vars outside %s", w.name, runVarsHome)
 			}
 		}
 		if !home {
@@ -231,7 +228,7 @@ var runVars = []invariants.Invariant{{
 		f.Funcs(func(fn *ast.FuncDecl) {
 			for _, param := range fn.Type.Params.List {
 				if star, ok := param.Type.(*ast.StarExpr); ok && invariants.TypeName(star.X) == "WorkflowRun" {
-					r.ReportAt(param.Pos(), "%s accepts a caller-supplied run", fn.Name.Name)
+					r.ReportAt(param.Pos(), f.Site(param.Pos()), "%s accepts a caller-supplied run", fn.Name.Name)
 				}
 			}
 		})

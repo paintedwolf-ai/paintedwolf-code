@@ -30,11 +30,11 @@ func checkProgramNameFloor(r *invariants.Run, dirs ...string) {
 			switch node := n.(type) {
 			case *ast.CompositeLit:
 				if isProgramNameBoolMap(node) {
-					r.ReportAt(node.Pos(), "a map[string]bool of program names is a command-name floor")
+					r.ReportAt(node.Pos(), f.Site(node.Pos()), "a map[string]bool of program names is a command-name floor")
 				}
 			case *ast.SwitchStmt:
 				if switchOnFilepathBase(node.Tag, locals) && switchHasProgramNameCases(node) {
-					r.ReportAt(node.Pos(), "switches on a program name from filepath.Base")
+					r.ReportAt(node.Pos(), f.Site(node.Pos()), "switches on a program name from filepath.Base")
 				}
 			}
 			return true
@@ -241,12 +241,12 @@ var templates = []invariants.Invariant{{
 			if !inside {
 				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 					if ref.Use != invariants.RefCall {
-						r.ReportAt(ref.Pos, "pongoplain.Compile used as a value; its arguments cannot be checked")
+						r.ReportAt(ref.Pos, f.Site(ref.Pos), "pongoplain.Compile used as a value; its arguments cannot be checked")
 						return
 					}
 					call := ref.Node.(*ast.CallExpr)
 					if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
-						r.ReportAt(call.Pos(), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
 					}
 				}, compileTarget)
 			}
@@ -261,21 +261,21 @@ var templates = []invariants.Invariant{{
 					return
 				}
 				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "pongo2.%s used as a value outside internal/pongoplain; its arguments cannot be checked", ref.Object.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "pongo2.%s used as a value outside internal/pongoplain; its arguments cannot be checked", ref.Object.Name)
 					return
 				}
-				r.ReportAt(ref.Pos, "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
 			})
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, ".%s used as a value; its arguments cannot be checked", ref.Object.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), ".%s used as a value; its arguments cannot be checked", ref.Object.Name)
 					return
 				}
 				switch ref.Object.Recv {
 				case "Template":
-					r.ReportAt(ref.Pos, ".%s renders outside pongoplain.Execute", ref.Object.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), ".%s renders outside pongoplain.Execute", ref.Object.Name)
 				case "TemplateSet":
-					r.ReportAt(ref.Pos, ".%s re-opens a template set after pongoplain built its ceiling", ref.Object.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), ".%s re-opens a template set after pongoplain built its ceiling", ref.Object.Name)
 				}
 			}, pongoMethodTargets...)
 		}

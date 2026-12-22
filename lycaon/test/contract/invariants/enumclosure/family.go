@@ -50,12 +50,12 @@ func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]*types
 	for _, name := range sortedKeys(selected) {
 		c := selected[name]
 		if c.Val().Kind() != constant.String {
-			r.ReportAt(c.Pos(), "%s.%s must have a string value", dir, name)
+			r.ReportAt(c.Pos(), name, "%s.%s must have a string value", dir, name)
 			continue
 		}
 		value := constant.StringVal(c.Val())
 		if previous, duplicate := values[value]; duplicate {
-			r.ReportAt(c.Pos(), "%s.%s duplicates %s with value %q", dir, name, previous.Name(), value)
+			r.ReportAt(c.Pos(), name, "%s.%s duplicates %s with value %q", dir, name, previous.Name(), value)
 		}
 		values[value] = c
 	}

@@ -23,7 +23,7 @@ var descriptorAdmission = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/sourcecatalog") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "catalog SQLite requires db.OpenCatalog for physical handle admission")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "catalog SQLite requires db.OpenCatalog for physical handle admission")
 			}, catalogSQLiteTargets...)
 		}
 	}},
@@ -126,7 +126,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 				}
 			})
 			if firstGate == token.NoPos || firstOpen == token.NoPos || firstGate >= firstOpen {
-				r.ReportAt(fn.Pos(), "%s must reserve via %s before %s", door.owner, door.gate, door.open)
+				r.ReportAt(fn.Pos(), door.owner, "%s must reserve via %s before %s", door.owner, door.gate, door.open)
 			}
 		},
 	}

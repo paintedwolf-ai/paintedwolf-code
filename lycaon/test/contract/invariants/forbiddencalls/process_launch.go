@@ -25,20 +25,20 @@ var processLaunch = []invariants.Invariant{{
 				switch node := n.(type) {
 				case *ast.CallExpr:
 					if !nativeStart && (isRawProcessStart(node.Fun, aliases) || isRawPreparedStart(node.Fun, prepared)) {
-						r.ReportAt(node.Pos(), "raw os/exec process start")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "raw os/exec process start")
 					}
 					if !allowLowLevel && isLowLevelProcessStart(node.Fun, aliases) {
-						r.ReportAt(node.Pos(), "direct low-level process launch")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "direct low-level process launch")
 					}
 					if isLauncherDirectStart(node.Fun, aliases) {
-						r.ReportAt(node.Pos(), "direct go-rod launcher start or leakless helper")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "direct go-rod launcher start or leakless helper")
 					}
 				case *ast.CompositeLit:
 					if !allowLowLevel && isRawExecCmdLiteral(node.Type, aliases) {
-						r.ReportAt(node.Pos(), "raw os/exec.Cmd literal")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "raw os/exec.Cmd literal")
 					}
 					if isLaunchOptionsLiteral(node.Type, f.Syntax().Name.Name, aliases) && !hasKey(node, "Launch") && !emptyErrorReturns[node] {
-						r.ReportAt(node.Pos(), "process options omit Launch")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "process options omit Launch")
 					}
 				}
 				return true

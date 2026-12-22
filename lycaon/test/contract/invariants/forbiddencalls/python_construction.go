@@ -57,7 +57,7 @@ func checkPythonRuntimeConstruction(r *invariants.Run) {
 			results := fn.Signature().Results()
 			for i := range results.Len() {
 				if types.Implements(results.At(i).Type(), iface) {
-					r.ReportAt(id.Pos(), "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
+					r.ReportAt(id.Pos(), fn.FullName(), "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
 					break
 				}
 			}
@@ -110,7 +110,7 @@ func checkPythonVerificationScope(r *invariants.Run) {
 				}
 			}
 			r.RefsTo(f, region, func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "keep the verified image local to runtime construction")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "keep the verified image local to runtime construction")
 			}, proofID, verifyID)
 		}
 	}

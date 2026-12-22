@@ -167,7 +167,7 @@ func exportedFieldsHaveJSONTags(r *invariants.Run) {
 	structFields(r, func(f *invariants.GoFile, typeName string, field *ast.Field, json string) {
 		for _, name := range field.Names {
 			if name.IsExported() && json == "" {
-				r.ReportAt(name.Pos(), "%s.%s has no json tag", typeName, name.Name)
+				r.ReportAt(name.Pos(), typeName+"."+name.Name, "%s.%s has no json tag", typeName, name.Name)
 			}
 		}
 	})
@@ -177,7 +177,7 @@ func jsonTagsAreSnakeCase(r *invariants.Run) {
 	structFields(r, func(f *invariants.GoFile, typeName string, field *ast.Field, json string) {
 		key, _, _ := strings.Cut(json, ",")
 		if key != "" && key != "-" && !rxSnakeCase.MatchString(key) {
-			r.ReportAt(field.Pos(), "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
+			r.ReportAt(field.Pos(), typeName+"."+field.Names[0].Name, "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
 		}
 	})
 }

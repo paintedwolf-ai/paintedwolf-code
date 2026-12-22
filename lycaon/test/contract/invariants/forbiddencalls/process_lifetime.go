@@ -19,7 +19,7 @@ var processLifetime = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/llm") {
 			channels += len(streamChunkChannels(f.Syntax()))
 			for _, send := range bareStreamSends(f.Syntax()) {
-				r.ReportAt(send.Pos(), "bare send on a stream-chunk channel; select on ctx.Done()")
+				r.ReportAt(send.Pos(), f.Site(send.Pos()), "bare send on a stream-chunk channel; select on ctx.Done()")
 			}
 		}
 		r.Expect(channels, "stream-chunk channels in internal/llm")
@@ -40,7 +40,7 @@ var processLifetime = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "os/exec.LookPath searches the process PATH; use internal/exec")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "os/exec.LookPath searches the process PATH; use internal/exec")
 			}, lookPath)
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
@@ -49,8 +49,8 @@ var processLifetime = []invariants.Invariant{{
 				}
 				call := ref.Node.(*ast.CallExpr)
 				if len(call.Args) > 0 {
-					if value, _ := invariants.StringLit(call.Args[0]); value == "PATH" {
-						r.ReportAt(call.Pos(), "os.%s(\"PATH\") reads the process PATH; use exec.EffectivePathValue", ref.Object.Name)
+					if value, _ := invariants.LiteralString(call.Args[0]); value == "PATH" {
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.%s(\"PATH\") reads the process PATH; use exec.EffectivePathValue", ref.Object.Name)
 					}
 				}
 			}, envTargets...)
@@ -184,8 +184,8 @@ var workerViews = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				if setsCommandDir(n) && !r.Exempt(f.Rel) {
-					r.ReportAt(n.Pos(), "sets a raw working directory; start through internal/exec with ExecOpts.Dir")
+				if setsCommandDir(n) {
+					r.ReportAt(n.Pos(), f.Rel, "sets a raw working directory; start through internal/exec with ExecOpts.Dir")
 				}
 				return true
 			})
@@ -205,7 +205,7 @@ var workerViews = []invariants.Invariant{{
 			// carrying these methods are caught alongside os.File and syscall/unix.
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "Sync" && len(call.Args) == 0 || name == "Mmap" {
-					r.ReportAt(call.Pos(), "%s on a view path consumer; flush through internal/fssync and map nothing", name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s on a view path consumer; flush through internal/fssync and map nothing", name)
 				}
 			})
 		}

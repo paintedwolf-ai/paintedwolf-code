@@ -36,10 +36,10 @@ var readerFacts = []invariants.Invariant{{
 			for i, f := range pkg.Files {
 				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
 					door := readerFactsMethodDoors[ref.Object]
-					if f.Site(ref.Pos) == door || r.Exempt(f.Site(ref.Pos)) {
+					if f.Site(ref.Pos) == door {
 						return
 					}
-					r.ReportAt(ref.Pos, "%s outside %s; build template variables with prompts.Vars", ref.Object, door)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s outside %s; build template variables with prompts.Vars", ref.Object, door)
 				}, readerFactsMethodTargets...)
 				ast.Inspect(syntax[i], func(n ast.Node) bool {
 					lit, ok := n.(*ast.CompositeLit)
@@ -53,10 +53,10 @@ var readerFacts = []invariants.Invariant{{
 					if named.Obj().Pkg().Path() != promptsPkg || named.Obj().Name() != "ReaderFacts" {
 						return true
 					}
-					if f.Site(lit.Pos()) == readerFactsLitDoor || r.Exempt(f.Site(lit.Pos())) {
+					if f.Site(lit.Pos()) == readerFactsLitDoor {
 						return true
 					}
-					r.ReportAt(lit.Pos(), "%s.ReaderFacts{} outside %s; build template variables with prompts.Vars", promptsPkg, readerFactsLitDoor)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s.ReaderFacts{} outside %s; build template variables with prompts.Vars", promptsPkg, readerFactsLitDoor)
 					return true
 				})
 			}

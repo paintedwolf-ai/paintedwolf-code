@@ -20,8 +20,8 @@ var probeRule = invariants.Invariant{
 		osExit := invariants.Identity{Pkg: "os", Name: "Exit"}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !invariants.Under(f, "internal/door") && !r.Exempt(f.Site(ref.Pos)) {
-					r.ReportAt(ref.Pos, "os.Exit outside the door")
+				if !invariants.Under(f, "internal/door") {
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.Exit outside the door")
 				}
 			}, osExit)
 		}
