@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -350,6 +351,11 @@ var AllWriteModes = []WriteMode{
 	WriteModeReadOnly,
 }
 
+// ValidWriteMode reports whether m is one of the closed session write modes.
+func ValidWriteMode(m WriteMode) bool {
+	return slices.Contains(AllWriteModes, m)
+}
+
 // WriteRefusalReason is the closed typed reason why a write statement was refused.
 type WriteRefusalReason string
 
@@ -386,13 +392,14 @@ func (e *WriteError) Error() string {
 }
 
 // WriteRequest describes one candidate write statement for authorization.
+// Policy state (withheld kinds, denied kinds, topology) lives on Reach; the
+// request carries only statement facts.
 type WriteRequest struct {
-	Form       WriteFormKind
-	Columns    []string
-	TargetRow  map[string]any
-	Context    WriteContext
-	Mode       WriteMode
-	RoleDenied bool
+	Form      WriteFormKind
+	Columns   []string
+	TargetRow map[string]any
+	Context   WriteContext
+	Mode      WriteMode
 }
 
 // WriteDecision is the typed outcome of authorizing a write against Reach and
@@ -405,6 +412,36 @@ type WriteDecision struct {
 	Effect    EffectClass
 	Refusal   *WriteError
 }
+
+// CommittedWrite is one authorized row mutation ready to apply through a
+// relation's declared host service at its settle point.
+type CommittedWrite struct {
+	Relation  Name
+	Form      WriteFormKind
+	OwnerRole WriteOwnerScope
+	Topology  Topology
+	Values    map[string]any
+	TargetRow map[string]any
+	Settles   SettlePoint
+	Service   string
+	Effect    EffectClass
+}
+
+// Writers dispatches committed record writes to each relation's host service.
+type Writers interface {
+	Apply(ctx context.Context, w CommittedWrite) error
+}
+
+// WriterFunc adapts a function to Writers.
+type WriterFunc func(ctx context.Context, w CommittedWrite) error
+
+// Apply invokes f(ctx, w).
+func (f WriterFunc) Apply(ctx context.Context, w CommittedWrite) error {
+	return f(ctx, w)
+}
+
+// ErrNoWriter reports a writable relation with no bound host service writer.
+var ErrNoWriter = errors.New("record relation has no writer")
 
 // AuthorizeWrite decides whether this actor may execute req on rel using only
 // the actor's pinned Reach, Topology and rel.Write.
@@ -425,13 +462,13 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteRequest) WriteDecision {
 	if !req.Context.AdmitsWrite() {
 		return refuse(ReasonContextNotAllowed, "", "")
 	}
-	if req.Mode == WriteModeAsk || req.Mode == WriteModeReadOnly {
+	if !ValidWriteMode(req.Mode) || req.Mode == WriteModeAsk || req.Mode == WriteModeReadOnly {
 		return refuse(ReasonReadOnlyMode, "", "")
 	}
 	if rel.Write == nil {
 		return refuse(ReasonReadOnlyRelation, "", "")
 	}
-	if req.RoleDenied {
+	if r.DeniedKinds[rel.Kind] {
 		return refuse(ReasonRoleDenied, "", "")
 	}
 	if !r.AllowedWriteKind(rel.Kind) {
@@ -442,8 +479,6 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteRequest) WriteDecision {
 		return refuse(ReasonNotOwnWorker, "", "")
 	}
 	if !writeFormAdmitted(rel.Write.Forms, req.Form, req.Columns) {
-		// Check whether the refusal is actually a host-owned column first so
-		// callers get COMMAND_DATABASE_HOST_OWNED whenever a host column is named.
 		if col, isHost := firstHostColumn(rel.Write, ownerRule, req.Columns); isHost {
 			return refuse(ReasonHostOwnedColumn, CodeHostOwned, col)
 		}
@@ -467,7 +502,7 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteRequest) WriteDecision {
 			}
 		}
 	}
-	if !r.Topology.ownsWriteTarget(ownerRule.Role, req.TargetRow) {
+	if !r.Topology.ownsWriteTarget(ownerRule.Role, req.Form, req.TargetRow) {
 		return refuse(ReasonNotOwnWorker, "", "")
 	}
 	return WriteDecision{
@@ -541,83 +576,121 @@ func firstHostColumn(w *WriteSpec, owner WriteOwnerRule, cols []string) (string,
 	return "", false
 }
 
-func rowString(row map[string]any, key string) string {
+// extractBoundID reads a string identity key from row. Missing keys report
+// present=false, ok=true; nil, empty or non-string values report present=true,
+// ok=false so malformed keys are never silently treated as unconstrained.
+func extractBoundID(row map[string]any, key string) (val string, present bool, ok bool) {
 	if row == nil {
-		return ""
+		return "", false, true
 	}
-	v, ok := row[key]
-	if !ok || v == nil {
-		return ""
+	raw, exists := row[key]
+	if !exists {
+		return "", false, true
 	}
-	s, _ := v.(string)
-	return s
+	s, isStr := raw.(string)
+	if !isStr || strings.TrimSpace(s) == "" {
+		return "", true, false
+	}
+	return s, true, true
 }
 
-// ownsWriteTarget verifies that targetRow belongs to this principal under role.
-// A worker's task/worker_id, leg_id and session_id are checked as one bound
-// tuple so a swapped sibling is always refused. Runner/sandbox identity is
-// never consulted.
-func (top Topology) ownsWriteTarget(role WriteOwnerScope, targetRow map[string]any) bool {
-	if len(targetRow) == 0 {
-		return true
+// ownsWriteTarget separates host binding of new rows (INSERT / INSERT ... SELECT)
+// from proof of existing row ownership (UPDATE / DELETE). Existing row mutations
+// require the actual bound relation key and principal pair; malformed, partial
+// or swapped keys always fail closed. Runner/sandbox identity is never consulted.
+func (top Topology) ownsWriteTarget(role WriteOwnerScope, form WriteFormKind, targetRow map[string]any) bool {
+	sid, hasSID, okSID := extractBoundID(targetRow, "session_id")
+	wid, hasWID, okWID := extractBoundID(targetRow, "worker_id")
+	lid, hasLID, okLID := extractBoundID(targetRow, "leg_id")
+	if !okSID || !okWID || !okLID {
+		return false
 	}
-	sid := rowString(targetRow, "session_id")
-	wid := rowString(targetRow, "worker_id")
-	lid := rowString(targetRow, "leg_id")
+
+	isMutation := form == WriteFormUpdate || form == WriteFormDelete
+	if isMutation && len(targetRow) == 0 {
+		return false
+	}
 
 	switch role {
 	case OwnerWorkerLeg:
 		if !top.IsWorker || top.SessionID == "" || top.WorkerID == "" || top.LegID == "" {
 			return false
 		}
-		if sid != "" && sid != top.SessionID {
+		if isMutation {
+			return hasSID && hasWID && hasLID &&
+				sid == top.SessionID && wid == top.WorkerID && lid == top.LegID
+		}
+		// New row: host binds identity from top; any supplied key must match top.
+		if hasSID && sid != top.SessionID {
 			return false
 		}
-		if wid != "" && wid != top.WorkerID {
+		if hasWID && wid != top.WorkerID {
 			return false
 		}
-		if lid != "" && lid != top.LegID {
+		if hasLID && lid != top.LegID {
 			return false
 		}
 		return true
+
 	case OwnerCoordinatorWorkers:
 		if top.IsWorker || top.SessionID == "" {
 			return false
 		}
-		if wid == "" {
+		if !hasWID {
 			return false
 		}
-		if sid != "" {
+		if hasSID {
 			return top.ownsSessionWorkerPair(sid, wid)
 		}
+		if isMutation {
+			// Existing worker row mutations must prove the bound (session, worker) pair.
+			return false
+		}
 		return top.ownsWorker(wid)
+
 	case OwnerCoordinatorSession:
 		if top.IsWorker || top.SessionID == "" {
 			return false
 		}
-		if sid != "" && sid != top.SessionID {
+		if hasWID || hasLID {
 			return false
 		}
-		if wid != "" {
+		if isMutation {
+			return hasSID && sid == top.SessionID
+		}
+		if hasSID && sid != top.SessionID {
 			return false
 		}
 		return true
+
 	case OwnerSelfSession:
 		if top.SessionID == "" {
 			return false
 		}
-		if sid != "" && sid != top.SessionID {
+		if isMutation {
+			if !hasSID || sid != top.SessionID {
+				return false
+			}
+			if top.IsWorker {
+				if (hasWID && wid != top.WorkerID) || (hasLID && lid != top.LegID) {
+					return false
+				}
+			}
+			return true
+		}
+		if hasSID && sid != top.SessionID {
 			return false
 		}
 		if top.IsWorker {
-			if wid != "" && wid != top.WorkerID {
+			if hasWID && wid != top.WorkerID {
 				return false
 			}
-			if lid != "" && lid != top.LegID {
+			if hasLID && lid != top.LegID {
 				return false
 			}
 		}
 		return true
+
 	default:
 		return false
 	}

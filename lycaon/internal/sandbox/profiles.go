@@ -96,6 +96,12 @@ func LoadToolProfilesWithCatalog(catalog *extpacks.EffectiveCatalog) ([]ToolProf
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", at, err)
 		}
+		if narrowed := TranslateRetiredToolDenials(p.DenyTools, nil); len(narrowed) > 0 {
+			p, err = NarrowProfileRecords(p, RecordsOverlay{DenyTools: p.DenyTools})
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", at, err)
+			}
+		}
 		id := strings.TrimSpace(p.ID)
 		if id == "" {
 			id = strings.TrimPrefix(unitID, toolProfileUnitPrefix)

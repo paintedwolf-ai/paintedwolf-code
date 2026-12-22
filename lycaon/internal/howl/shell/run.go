@@ -91,6 +91,11 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	} else if err != nil {
 		err = &StatementError{Index: max(1, s.statements), Err: err}
 	}
+	if err == nil && s.records != nil {
+		if settleErr := s.records.SettleInvocationEnd(ctx); settleErr != nil {
+			err = &StatementError{Index: max(1, s.statements), Err: settleErr}
+		}
+	}
 	return s.result, err
 }
 
@@ -178,6 +183,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		s.module.Begin(ctx)
 		defer s.module.End()
 		s.records.Begin(ctx)
+		s.records.SetStatementTokens(toks)
 		defer s.records.End()
 		defer func() { s.store.tracing = nil }()
 		if len(p.Writes) != 0 {

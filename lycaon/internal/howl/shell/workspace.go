@@ -148,11 +148,25 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		return nil, err
 	}
 	s.records.BindReach("main", main.Reach)
+	s.records.BindWriters("main", main.RecordWriters)
+	wctx := in.WriteContext
+	if wctx == "" {
+		wctx = recordrelations.WriteContextForegroundSQLite
+	}
+	wmode := in.WriteMode
+	if wmode == "" {
+		if readonly {
+			wmode = recordrelations.WriteModeReadOnly
+		} else {
+			wmode = recordrelations.WriteModeNormal
+		}
+	}
+	s.records.SetWriteEnvelope(wctx, wmode)
 	ro := readonly || main.ReadOnly
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
 		ro = true
 	}
-	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
+	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, RecordWriters: main.RecordWriters != nil, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}

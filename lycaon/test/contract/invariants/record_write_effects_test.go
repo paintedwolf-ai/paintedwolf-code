@@ -24,23 +24,33 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Passes,
 		},
-		"host_state_reaches_workspace_write": {
+		"host_state_permits_pure_http_helper": {
+			body:   "package fx\n\nimport \"net/http\"\n\nfunc Apply() error { _ = http.StatusText(200); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_direct_helper": {
 			body:   "package fx\n\nimport \"os\"\n\nfunc Apply() error { return helper() }\nfunc helper() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
-		"host_state_reaches_egress": {
-			body:   "package fx\n\nimport \"net/http\"\n\nfunc Apply() error { _, err := http.Get(\"https://example.com\"); return err }\n",
+		"host_state_reaches_workspace_via_function_value": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc run(fn func() error) error { return fn() }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { return run(writer) }\n",
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
-		"workspace_allows_write_forbids_egress": {
+		"host_state_reaches_egress_via_interface_dispatch": {
+			body: "package fx\n\nimport \"net/http\"\n\ntype poster interface { Post() error }\ntype livePoster struct{}\nfunc (livePoster) Post() error { _, err := http.Get(\"https://example.com\"); return err }\nfunc dispatch(p poster) error { return p.Post() }\nfunc Apply() error { return dispatch(livePoster{}) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"workspace_allows_write": {
 			body:   "package fx\n\nimport \"os\"\n\nfunc Apply() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
 			effect: recordrelations.EffectWorkspace,
 			want:   invariantstest.Passes,
 		},
-		"workspace_reaches_egress": {
-			body:   "package fx\n\nimport \"net/http\"\n\nfunc Apply() error { _, err := http.Get(\"https://example.com\"); return err }\n",
+		"workspace_reaches_egress_client_do": {
+			body:   "package fx\n\nimport \"net/http\"\n\nfunc Apply() error { var c http.Client; req, _ := http.NewRequest(\"GET\", \"https://example.com\", nil); _, err := c.Do(req); return err }\n",
 			effect: recordrelations.EffectWorkspace,
 			want:   invariantstest.Violates,
 		},

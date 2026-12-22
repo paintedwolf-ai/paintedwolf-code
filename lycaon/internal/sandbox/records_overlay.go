@@ -49,73 +49,64 @@ func validateOverlayKinds(field string, kinds []recordrelations.Kind) error {
 	return nil
 }
 
-// retiredWriteToolKind maps released tools that wrote coordination or session
-// state to the record kind whose writes their denial narrows when the tool is
-// recorded as retired in schemas/agent-public-retirements.json.
-var retiredWriteToolKind = map[string]recordrelations.Kind{
-	// Coordination write tools (retired in v1.0.2 or retiring to coordination rows)
-	"delegate_dispatch":     recordrelations.CoordinationKind,
-	"handoff_init":          recordrelations.CoordinationKind,
-	"request_budget":        recordrelations.CoordinationKind,
-	"extend_worker_budget":  recordrelations.CoordinationKind,
-	"decline_worker_budget": recordrelations.CoordinationKind,
-	"task":                  recordrelations.CoordinationKind,
-	"worker_cancel":         recordrelations.CoordinationKind,
-	"complete_leg":          recordrelations.CoordinationKind,
-	"handoff_reserve":       recordrelations.CoordinationKind,
-	"handoff_release":       recordrelations.CoordinationKind,
-	"handoff_release_all":   recordrelations.CoordinationKind,
-	"request_decision":      recordrelations.CoordinationKind,
-	"answer_decision":       recordrelations.CoordinationKind,
-	"promote_overlay":       recordrelations.CoordinationKind,
-	"reject_overlay":        recordrelations.CoordinationKind,
-
-	// Session write tools (retired in v1.0.2 or retiring to session rows)
-	"delegate_init":                recordrelations.SessionKind,
-	"delegate_decompose":           recordrelations.SessionKind,
-	"parse_decomposition":          recordrelations.SessionKind,
-	"parse_delegation_plan":        recordrelations.SessionKind,
-	"plan_append_review_evidence":  recordrelations.SessionKind,
-	"state_update":                 recordrelations.SessionKind,
-	"ask_user":                     recordrelations.SessionKind,
-	"fanout_plan":                  recordrelations.SessionKind,
-	"workflow_advance":             recordrelations.SessionKind,
-	"workflow_transition":          recordrelations.SessionKind,
-	"submit_verdict":               recordrelations.SessionKind,
-	"workflow_compose":             recordrelations.SessionKind,
-	"workflow_compose_from_template": recordrelations.SessionKind,
-	"workflow_persist":             recordrelations.SessionKind,
-	"state_start":                  recordrelations.SessionKind,
-	"held_stop":                    recordrelations.SessionKind,
-}
-
-// TranslateRetiredToolDenials translates denied retired tool names (keyed by
-// schemas/agent-public-retirements.json via lookup) into record kinds to remove
-// from record_writes at load. Only tools actually recorded as retired by lookup
-// are translated.
+// TranslateRetiredToolDenials derives record_writes narrowing purely from typed
+// retirement metadata (schemas/agent-public-retirements.json via lookup) joined
+// to the successor declaration (recordrelations catalog or native tool contract
+// owner -> recordrelations kind). Read-only successors and non-retired tools
+// narrow nothing.
 func TranslateRetiredToolDenials(
 	deniedTools []string,
 	lookup func(string) (toolcontract.Retirement, bool),
 ) []recordrelations.Kind {
-	if len(deniedTools) == 0 || lookup == nil {
+	if len(deniedTools) == 0 {
 		return nil
 	}
+	if lookup == nil {
+		lookup = toolcontract.Retired
+	}
+	ownerKinds := map[string][]recordrelations.Kind{}
+	for _, rel := range recordrelations.All() {
+		if !slices.Contains(ownerKinds[rel.Owner], rel.Kind) {
+			ownerKinds[rel.Owner] = append(ownerKinds[rel.Owner], rel.Kind)
+		}
+	}
+
 	seen := map[recordrelations.Kind]bool{}
 	var out []recordrelations.Kind
+	addKind := func(k recordrelations.Kind) {
+		if recordrelations.ValidKind(k) && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
 	for _, raw := range deniedTools {
 		name := strings.TrimSpace(raw)
 		if name == "" {
 			continue
 		}
-		if _, retired := lookup(name); !retired {
+		ret, retired := lookup(name)
+		if !retired {
 			continue
 		}
-		kind, ok := retiredWriteToolKind[name]
-		if !ok || seen[kind] {
-			continue
+		for _, succ := range ret.Successors {
+			// Direct relation successor.
+			if rel, ok := recordrelations.Lookup(succ); ok && rel.Write != nil {
+				addKind(rel.Kind)
+				continue
+			}
+			// General shell command is not a record-kind narrowing by itself.
+			if succ == "command" {
+				continue
+			}
+			// Live tool successor: join non-read-only tool owner to its record kind(s).
+			contract, ok := toolcontract.Lookup(succ)
+			if !ok || contract.Lifecycle == toolcontract.LifecycleReadOnly {
+				continue
+			}
+			for _, k := range ownerKinds[contract.Owner] {
+				addKind(k)
+			}
 		}
-		seen[kind] = true
-		out = append(out, kind)
 	}
 	slices.Sort(out)
 	return out
@@ -130,7 +121,8 @@ func NarrowProfileRecords(base ToolProfile, overlay RecordsOverlay) (ToolProfile
 }
 
 // NarrowProfileRecordsWithRetirements applies overlay to base using the
-// supplied retirement lookup.
+// supplied retirement lookup, preserving explicit empty slices distinctly from
+// omitted (nil) defaults.
 func NarrowProfileRecordsWithRetirements(
 	base ToolProfile,
 	overlay RecordsOverlay,
@@ -143,7 +135,9 @@ func NarrowProfileRecordsWithRetirements(
 	for k := range baseRead {
 		nextRead[k] = true
 	}
+	readChanged := false
 	if overlay.Records != nil {
+		readChanged = true
 		allowed := make(map[recordrelations.Kind]bool, len(overlay.Records))
 		for _, k := range overlay.Records {
 			if !baseRead[k] {
@@ -160,7 +154,9 @@ func NarrowProfileRecordsWithRetirements(
 			nextWrite[k] = true
 		}
 	}
+	writeChanged := readChanged
 	if overlay.RecordWrites != nil {
+		writeChanged = true
 		allowed := make(map[recordrelations.Kind]bool, len(overlay.RecordWrites))
 		for _, k := range overlay.RecordWrites {
 			if !baseWrite[k] {
@@ -174,13 +170,25 @@ func NarrowProfileRecordsWithRetirements(
 		nextWrite = allowed
 	}
 
-	for _, narrowed := range TranslateRetiredToolDenials(overlay.DenyTools, lookup) {
-		delete(nextWrite, narrowed)
+	narrowed := TranslateRetiredToolDenials(overlay.DenyTools, lookup)
+	if len(narrowed) > 0 {
+		writeChanged = true
+		for _, k := range narrowed {
+			delete(nextWrite, k)
+		}
 	}
 
 	out := base
-	out.Records = sortedKinds(nextRead)
-	out.RecordWrites = sortedKinds(nextWrite)
+	if readChanged {
+		out.Records = sortedKinds(nextRead)
+	} else {
+		out.Records = slices.Clone(base.Records)
+	}
+	if writeChanged {
+		out.RecordWrites = sortedKinds(nextWrite)
+	} else {
+		out.RecordWrites = slices.Clone(base.RecordWrites)
+	}
 	if len(overlay.DenyTools) > 0 {
 		out.DenyTools = append(slices.Clone(base.DenyTools), overlay.DenyTools...)
 	}
@@ -188,6 +196,8 @@ func NarrowProfileRecordsWithRetirements(
 }
 
 func sortedKinds(set map[recordrelations.Kind]bool) []recordrelations.Kind {
+	// Always return a non-nil slice so explicit empty ([]Kind{}) is preserved
+	// distinctly from omitted (nil).
 	out := make([]recordrelations.Kind, 0, len(set))
 	for _, k := range recordrelations.Kinds {
 		if set[k] {

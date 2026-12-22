@@ -80,8 +80,9 @@ func (a Policy) readOnlyViolation(v Action) bool {
 }
 
 type Policy struct {
-	Objects  map[string]schema.Object
-	ReadOnly bool
+	Objects       map[string]schema.Object
+	ReadOnly      bool
+	RecordWriters bool
 	// Records marks main as the records database, which holds no saved work.
 	Records bool
 	Schemas map[string]bool
@@ -300,6 +301,11 @@ func (a Policy) record(p *Plan, v Action) bool {
 	case sqlite.AuthInsert, sqlite.AuthDelete, sqlite.AuthUpdate:
 		if isSchema(x) || x == "sqlite_sequence" {
 			return p.DDL && (db == "temp" || db == "main")
+		}
+		if a.Objects[x].Kind == schema.Record && a.RecordWriters && !p.DDL && v.Origin == "" {
+			if rel, ok := recordrelations.Lookup(x); ok && rel.Write != nil {
+				return true
+			}
 		}
 		if a.Objects[x].Kind == schema.Intent {
 			if db != "main" || a.ReadOnly || v.Code != sqlite.AuthInsert || v.Origin != "" || p.DDL {

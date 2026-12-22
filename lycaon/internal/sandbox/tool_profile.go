@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -187,14 +188,9 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		}
 		sticky["request_tools"] = true
 	}
-	var records []recordrelations.Kind
-	if raw.Records != nil {
-		records = append([]recordrelations.Kind(nil), raw.Records...)
-	}
-	var recordWrites []recordrelations.Kind
-	if raw.RecordWrites != nil {
-		recordWrites = append([]recordrelations.Kind(nil), raw.RecordWrites...)
-	}
+	// Preserve explicit empty slices ([]Kind{}) distinctly from omitted (nil).
+	records := slices.Clone(raw.Records)
+	recordWrites := slices.Clone(raw.RecordWrites)
 	return ToolProfile{
 		ID:              raw.ID,
 		Description:     raw.Description,

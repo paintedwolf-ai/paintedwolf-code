@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,26 +13,51 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-func TestRecordWritesProfileContractAndDefault(t *testing.T) {
+func TestRecordWritesProfileContractEmptyVsOmittedPersistence(t *testing.T) {
 	scopes := PathScopeRegistry{}
 
-	// Omitted record_writes defaults to session and coordination.
-	omitted, err := ParseToolProfile([]byte("id: default_writes\ntools:\n  command: sticky\n"), scopes)
+	// Omitted record_writes is nil and defaults to session + coordination.
+	omitted, err := ParseToolProfile([]byte("id: omitted_writes\ntools:\n  command: sticky\n"), scopes)
 	testutil.FailErr(t, "parse omitted record_writes", err)
 	if omitted.RecordWrites != nil {
 		t.Fatalf("omitted RecordWrites = %v, want nil", omitted.RecordWrites)
 	}
-	b := NewBoundary(Config{}, []ToolProfile{omitted})
-	reach, ok := b.RecordsReach(context.Background(), "s1", "default_writes", nil, nil, recordrelations.Topology{SessionID: "s1"})
+
+	// Explicit empty record_writes: [] is non-nil empty and allows zero writes.
+	empty, err := ParseToolProfile([]byte("id: empty_writes\nrecord_writes: []\ntools:\n  command: sticky\n"), scopes)
+	testutil.FailErr(t, "parse empty record_writes", err)
+	if empty.RecordWrites == nil || len(empty.RecordWrites) != 0 {
+		t.Fatalf("empty RecordWrites = %#v, want non-nil empty slice", empty.RecordWrites)
+	}
+
+	// Empty vs omitted must survive cloneToolProfiles, JSON round-trip, and frozen snapshots.
+	cloned := cloneToolProfiles([]ToolProfile{omitted, empty})
+	if cloned[0].RecordWrites != nil {
+		t.Fatalf("cloned omitted RecordWrites = %#v, want nil", cloned[0].RecordWrites)
+	}
+	if cloned[1].RecordWrites == nil || len(cloned[1].RecordWrites) != 0 {
+		t.Fatalf("cloned empty RecordWrites = %#v, want non-nil empty slice", cloned[1].RecordWrites)
+	}
+
+	rawJSON, err := json.Marshal(empty)
+	testutil.FailErr(t, "json.Marshal empty", err)
+	var restored ToolProfile
+	testutil.FailErr(t, "json.Unmarshal empty", json.Unmarshal(rawJSON, &restored))
+	if restored.RecordWrites == nil || len(restored.RecordWrites) != 0 {
+		t.Fatalf("JSON round-tripped empty RecordWrites = %#v, want non-nil empty slice", restored.RecordWrites)
+	}
+
+	b := NewBoundary(Config{}, []ToolProfile{omitted, empty})
+	ctx := WithSessionID(context.Background(), "s1")
+	frozenEmptyCtx, err := b.WithToolProfileSnapshot(ctx, "empty_writes")
+	testutil.FailErr(t, "WithToolProfileSnapshot empty", err)
+	reachEmpty, ok := b.RecordsReach(frozenEmptyCtx, "s1", "empty_writes", nil, nil, recordrelations.Topology{SessionID: "s1"})
 	if !ok {
-		t.Fatal("RecordsReach returned !ok")
+		t.Fatal("RecordsReach returned !ok for empty_writes")
 	}
-	if !reach.AllowedWriteKind(recordrelations.SessionKind) || !reach.AllowedWriteKind(recordrelations.CoordinationKind) {
-		t.Fatalf("default write kinds missing session/coordination: %v", reach.WriteKinds)
-	}
-	for _, k := range []recordrelations.Kind{recordrelations.RootKind, recordrelations.SandboxKind, recordrelations.ReviewKind} {
-		if reach.AllowedWriteKind(k) {
-			t.Fatalf("default write kinds unexpectedly allowed %s", k)
+	for _, k := range recordrelations.Kinds {
+		if reachEmpty.AllowedWriteKind(k) {
+			t.Fatalf("explicit empty record_writes allowed %s", k)
 		}
 	}
 
@@ -48,7 +74,7 @@ func TestRecordWritesProfileContractAndDefault(t *testing.T) {
 	}
 }
 
-func TestReleasedV102OverlayTranslatesRetiredToolDenials(t *testing.T) {
+func TestReleasedV102OverlayAndFrozenLiveReach(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "v1.0.2", "overlay_retired_denials.yaml"))
 	testutil.FailErr(t, "read v1.0.2 overlay fixture", err)
 
@@ -58,28 +84,46 @@ func TestReleasedV102OverlayTranslatesRetiredToolDenials(t *testing.T) {
 	base, err := ParseToolProfile([]byte("id: worker_base\ntools:\n  command: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
 
+	// Shipped v1.0.2 denial: delegate_dispatch (-> task, owner workers -> coordination)
+	// narrows coordination, while delegate_status (-> pack_board, read-only) narrows nothing.
 	narrowed, err := NarrowProfileRecords(base, ov)
 	testutil.FailErr(t, "NarrowProfileRecords", err)
-
-	if len(narrowed.RecordWrites) != 0 {
-		t.Fatalf("v1.0.2 overlay denying delegate_dispatch/handoff_init/state_update left RecordWrites=%v, want empty", narrowed.RecordWrites)
+	if !slices.Equal(narrowed.RecordWrites, []recordrelations.Kind{recordrelations.SessionKind}) {
+		t.Fatalf("v1.0.2 overlay RecordWrites = %v, want [session]", narrowed.RecordWrites)
 	}
 
-	// Verify a coordination-only denial narrows only coordination and keeps session.
-	coordOnly, err := ParseRecordsOverlay([]byte("deny_tools:\n  - delegate_dispatch\n"))
-	testutil.FailErr(t, "ParseRecordsOverlay coordOnly", err)
-	narrowedCoord, err := NarrowProfileRecords(base, coordOnly)
-	testutil.FailErr(t, "NarrowProfileRecords coordOnly", err)
-	if !slices.Equal(narrowedCoord.RecordWrites, []recordrelations.Kind{recordrelations.SessionKind}) {
-		t.Fatalf("coord-only denial RecordWrites = %v, want [session]", narrowedCoord.RecordWrites)
+	// Unrelated denial (read -> command) narrows nothing and preserves nil default.
+	unrelatedOv, err := ParseRecordsOverlay([]byte("deny_tools:\n  - read\n"))
+	testutil.FailErr(t, "ParseRecordsOverlay unrelated", err)
+	unrelated, err := NarrowProfileRecords(base, unrelatedOv)
+	testutil.FailErr(t, "NarrowProfileRecords unrelated", err)
+	if unrelated.RecordWrites != nil {
+		t.Fatalf("unrelated denial changed RecordWrites to %v, want nil (default)", unrelated.RecordWrites)
 	}
 
-	// Verify a non-retired tool denial does not narrow record_writes.
-	nonRetired := TranslateRetiredToolDenials([]string{"read"}, func(string) (toolcontract.Retirement, bool) {
+	// Frozen vs live reach: if frozen profile was narrowed by v1.0.2 overlay,
+	// live profile cannot widen coordination back in.
+	b := NewBoundary(Config{}, []ToolProfile{narrowed})
+	ctx := WithSessionID(context.Background(), "s1")
+	frozenCtx, err := b.WithToolProfileSnapshot(ctx, "worker_base")
+	testutil.FailErr(t, "WithToolProfileSnapshot", err)
+	b.SetProfileSource(func(context.Context, string) []ToolProfile { return []ToolProfile{base} })
+	reach, ok := b.RecordsReach(frozenCtx, "s1", "worker_base", nil, nil, recordrelations.Topology{SessionID: "s1"})
+	if !ok {
+		t.Fatal("RecordsReach returned !ok")
+	}
+	if reach.AllowedWriteKind(recordrelations.CoordinationKind) {
+		t.Fatal("live profile widened coordination write kind lost in frozen v1.0.2 overlay snapshot")
+	}
+	if !reach.AllowedWriteKind(recordrelations.SessionKind) {
+		t.Fatal("session write kind should remain allowed")
+	}
+
+	// Non-retired tool denial narrows nothing.
+	if got := TranslateRetiredToolDenials([]string{"task"}, func(string) (toolcontract.Retirement, bool) {
 		return toolcontract.Retirement{}, false
-	})
-	if len(nonRetired) != 0 {
-		t.Fatalf("non-retired tool narrowed %v, want empty", nonRetired)
+	}); len(got) != 0 {
+		t.Fatalf("non-retired tool narrowed %v, want empty", got)
 	}
 }
 

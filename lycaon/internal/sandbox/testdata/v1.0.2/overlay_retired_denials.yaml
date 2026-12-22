@@ -1,7 +1,7 @@
 # Released v1.0.2 compatibility overlay fixture: denies tools retired in
-# schemas/agent-public-retirements.json, translated once at load into a
-# narrowing of record_writes.
+# schemas/agent-public-retirements.json.
+# - delegate_dispatch -> task (owner: workers -> coordination kind)
+# - delegate_status -> pack_board (read-only -> narrows nothing)
 deny_tools:
   - delegate_dispatch
-  - handoff_init
-  - state_update
+  - delegate_status

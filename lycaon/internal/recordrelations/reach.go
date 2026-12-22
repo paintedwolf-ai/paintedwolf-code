@@ -60,8 +60,11 @@ type Reach struct {
 	// WriteKinds lists the allowed record kinds for writes after profile
 	// narrowing, overlay translation and deny rules. Nil means the default
 	// writable kinds (session and coordination) intersected with Kinds.
-	WriteKinds       map[Kind]bool
-	AskKinds         map[Kind]bool
+	WriteKinds map[Kind]bool
+	// DeniedKinds records record kinds explicitly denied by resolved approval
+	// rules (for example a project deny rule on coordination during a round).
+	DeniedKinds map[Kind]bool
+	AskKinds    map[Kind]bool
 	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
 	CommandScope     CommandScope
 	RootRelations    []string

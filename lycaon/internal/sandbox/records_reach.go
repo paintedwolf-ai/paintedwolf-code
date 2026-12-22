@@ -47,10 +47,15 @@ func (b *Boundary) RecordsReach(
 			}
 		}
 	}
+	var deniedKinds map[recordrelations.Kind]bool
 	for k, isDenied := range denied {
 		if isDenied {
 			delete(kinds, k)
 			delete(writeKinds, k)
+			if deniedKinds == nil {
+				deniedKinds = map[recordrelations.Kind]bool{}
+			}
+			deniedKinds[k] = true
 		}
 	}
 	var askKinds map[recordrelations.Kind]bool
@@ -89,6 +94,7 @@ func (b *Boundary) RecordsReach(
 	return recordrelations.Reach{
 		Kinds:            kinds,
 		WriteKinds:       writeKinds,
+		DeniedKinds:      deniedKinds,
 		AskKinds:         askKinds,
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
