@@ -79,68 +79,7 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 
 	// Hold one in-flight caller for every watch opener just before it opens the
 	// watch, detach the root, then release each caller deterministically.
-	contribInventory := projectcontrib.NewInventory()
-	t.Cleanup(contribInventory.Close)
-	gitStatusCache := git.NewStatusCache(git.NewManager())
-
-	type heldOpener struct {
-		name    string
-		release chan struct{}
-		done    chan struct{}
-	}
-	openers := []struct {
-		name string
-		run  func(context.Context)
-	}{
-		{
-			name: "sourcecatalog.WarmNavigation",
-			run: func(ctx context.Context) {
-				_ = sourcecatalog.Process().Directories.WarmNavigation(ctx, p.ID, sourcecatalog.Root{ID: detachedID, Path: detached})
-			},
-		},
-		{
-			name: "sourcesnapshot.EnsurePath",
-			run: func(ctx context.Context) {
-				_, _ = srv.Sources.Workspace.SourceLedger.Snapshots.EnsurePath(ctx, detached, sourcesnapshot.VerifyStat)
-			},
-		},
-		{
-			name: "projectcontrib.Inventory.Scan",
-			run: func(ctx context.Context) {
-				_, _ = contribInventory.Scan(ctx, []string{detached})
-			},
-		},
-		{
-			name: "git.StatusCache.GetOrLoad",
-			run: func(ctx context.Context) {
-				_, _ = gitStatusCache.GetOrLoad(ctx, detached, true)
-			},
-		},
-		{
-			name: "sourcefeed.EnsureProjectWatch",
-			run: func(ctx context.Context) {
-				sourcefeed.EnsureProjectWatch(ctx, nil, p.ID, "stale-detach-scope", []sourcefeed.RootSpec{{Path: detached}}, nil)
-			},
-		},
-	}
-	held := make([]heldOpener, 0, len(openers))
-	for _, op := range openers {
-		ready := make(chan struct{})
-		release := make(chan struct{})
-		done := make(chan struct{})
-		run := op.run
-		go func() {
-			close(ready)
-			<-release
-			run(t.Context())
-			close(done)
-		}()
-		<-ready
-		held = append(held, heldOpener{name: op.name, release: release, done: done})
-	}
-	t.Cleanup(func() {
-		_ = sourcefeed.StopProjectWatch(context.Background(), p.ID)
-	})
+	held := holdDetachWatchOpeners(t, srv, p.ID, detachedID, detached)
 
 	req := contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/roots/"+detachedID, nil)
 	rec := httptest.NewRecorder()
@@ -331,4 +270,72 @@ func TestWorkspaceReportsFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Contains(observed, "remounted.txt")
 	})
+}
+
+type heldDetachWatchOpener struct {
+	name    string
+	release chan struct{}
+	done    chan struct{}
+}
+
+func holdDetachWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detachedID, detached string) []heldDetachWatchOpener {
+	t.Helper()
+	contribInventory := projectcontrib.NewInventory()
+	t.Cleanup(contribInventory.Close)
+	gitStatusCache := git.NewStatusCache(git.NewManager())
+
+	openers := []struct {
+		name string
+		run  func(context.Context)
+	}{
+		{
+			name: "sourcecatalog.WarmNavigation",
+			run: func(ctx context.Context) {
+				_ = sourcecatalog.Process().Directories.WarmNavigation(ctx, projectID, sourcecatalog.Root{ID: detachedID, Path: detached})
+			},
+		},
+		{
+			name: "sourcesnapshot.EnsurePath",
+			run: func(ctx context.Context) {
+				_, _ = srv.Sources.Workspace.SourceLedger.Snapshots.EnsurePath(ctx, detached, sourcesnapshot.VerifyStat)
+			},
+		},
+		{
+			name: "projectcontrib.Inventory.Scan",
+			run: func(ctx context.Context) {
+				_, _ = contribInventory.Scan(ctx, []string{detached})
+			},
+		},
+		{
+			name: "git.StatusCache.GetOrLoad",
+			run: func(ctx context.Context) {
+				_, _ = gitStatusCache.GetOrLoad(ctx, detached, true)
+			},
+		},
+		{
+			name: "sourcefeed.EnsureProjectWatch",
+			run: func(ctx context.Context) {
+				sourcefeed.EnsureProjectWatch(ctx, nil, projectID, "stale-detach-scope", []sourcefeed.RootSpec{{Path: detached}}, nil)
+			},
+		},
+	}
+	held := make([]heldDetachWatchOpener, 0, len(openers))
+	for _, op := range openers {
+		ready := make(chan struct{})
+		release := make(chan struct{})
+		done := make(chan struct{})
+		run := op.run
+		go func() {
+			close(ready)
+			<-release
+			run(t.Context())
+			close(done)
+		}()
+		<-ready
+		held = append(held, heldDetachWatchOpener{name: op.name, release: release, done: done})
+	}
+	t.Cleanup(func() {
+		_ = sourcefeed.StopProjectWatch(context.Background(), projectID)
+	})
+	return held
 }
