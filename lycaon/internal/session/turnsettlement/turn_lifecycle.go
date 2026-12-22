@@ -504,7 +504,7 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 		continuation := loop.Waits.OnTurnComplete(ctx, sessionID, facts)
 		m.deferredTurnSettlement.clearEligibility(sessionID)
 		if continuation == loopwake.UserTurnReportDelivered {
-			continuation = m.settleReport(ctx, sess, entry, facts)
+			continuation = m.settleReport(ctx, sess, &entry, facts)
 		}
 		switch continuation {
 		case loopwake.UserTurnReportDelivered:
