@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestWatcherRegistryWatchesOnlyAttachedRootsAndReattaches(t *testing.T) {
@@ -13,17 +15,11 @@ func TestWatcherRegistryWatchesOnlyAttachedRootsAndReattaches(t *testing.T) {
 	t.Cleanup(r.CloseAll)
 
 	attached, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve attached: %v", err)
-	}
+	testutil.FailErr(t, "resolve attached", err)
 	detached, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve detached: %v", err)
-	}
+	testutil.FailErr(t, "resolve detached", err)
 	unknown, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve unknown: %v", err)
-	}
+	testutil.FailErr(t, "resolve unknown", err)
 
 	var mu sync.Mutex
 	held := map[string]bool{attached: true}
@@ -69,9 +65,7 @@ func TestCloseRootRetiresInFlightEnsureAttachmentCheck(t *testing.T) {
 	t.Cleanup(r.CloseAll)
 
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve root: %v", err)
-	}
+	testutil.FailErr(t, "resolve root", err)
 
 	checking := make(chan struct{})
 	proceed := make(chan struct{})
@@ -102,9 +96,7 @@ func TestCloseRootRetiresInFlightEnsureAttachmentCheck(t *testing.T) {
 
 func TestSetAttachmentsSurvivesWatcherLifetimeReset(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve root: %v", err)
-	}
+	testutil.FailErr(t, "resolve root", err)
 	t.Cleanup(func() { CloseRoot(root) })
 
 	releaseAuthority := SetAttachments(func(context.Context, string) (bool, error) {
@@ -113,9 +105,7 @@ func TestSetAttachmentsSurvivesWatcherLifetimeReset(t *testing.T) {
 	defer releaseAuthority()
 
 	releaseFirst := AcquireWatcherLifetime()
-	if err := releaseFirst(t.Context()); err != nil {
-		t.Fatalf("release first lifetime: %v", err)
-	}
+	testutil.FailErr(t, "release first lifetime", releaseFirst(t.Context()))
 
 	releaseSecond := AcquireWatcherLifetime()
 	t.Cleanup(func() {
