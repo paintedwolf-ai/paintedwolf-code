@@ -66,6 +66,11 @@ func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T)
 	if charter.SharedContext != contract || !strings.Contains(rendered, contract) {
 		t.Fatal("shared contract formatting changed")
 	}
+	empty, err := renderTaskCharter(t.Context(), api.WorkerTaskCharter{})
+	testutil.FailErr(t, "render empty charter", err)
+	if empty != "" {
+		t.Fatalf("empty charter rendered %q", empty)
+	}
 	args["shared_context"] = strings.Repeat("a", 8192)
 	_, err = parseTaskCharter(args)
 	testutil.FailErr(t, "accept independent context allowance", err)

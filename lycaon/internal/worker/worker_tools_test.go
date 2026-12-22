@@ -157,6 +157,30 @@ func TestInstructWorkerStartsTheNextRoundOnce(t *testing.T) {
 	}
 }
 
+func TestInstructWorkerWithNewBriefRendersCharter(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	f.deliver(t, "job-1")
+	args := map[string]any{
+		"worker":       "surveyor",
+		"brief":        "Audit error handling paths",
+		"instructions": "Start with parser.go",
+	}
+	_, effects, err := f.runOut(t, InstructWorkerTool, "call-brief-1", args)
+	testutil.FailErr(t, "instruct with brief", err)
+	if effects.Dispatch == nil {
+		t.Fatal("expected dispatch effect")
+	}
+	job, ok := f.queue.Get(effects.Dispatch.WorkerID)
+	if !ok {
+		t.Fatalf("enqueued job %q missing", effects.Dispatch.WorkerID)
+	}
+	for _, want := range []string{"Audit error handling paths", "Start with parser.go"} {
+		if !strings.Contains(job.Prompt, want) {
+			t.Fatalf("job.Prompt missing %q:\n%s", want, job.Prompt)
+		}
+	}
+}
+
 func countJobs(t *testing.T, database *db.Store) int {
 	t.Helper()
 	var n int
