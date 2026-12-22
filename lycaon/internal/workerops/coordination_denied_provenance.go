@@ -127,37 +127,45 @@ func (t *CoordinationDeniedTracker) reconcileCommittedLocked(ctx context.Context
 	return changed, consumed, nil
 }
 
-func (t *CoordinationDeniedTracker) reconcileAllSessionsLocked(ctx context.Context) error {
-	var sessionIDs []string
-	if t.DB != nil {
-		rows, err := t.DB.QueryContext(ctx,
-			`SELECT key FROM store_meta WHERE key LIKE ?`,
-			coordinationDeniedMetaPrefix+"%",
-		)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var k string
-			if err := rows.Scan(&k); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			if sid, ok := strings.CutPrefix(k, coordinationDeniedMetaPrefix); ok && sid != "" {
-				sessionIDs = append(sessionIDs, sid)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		_ = rows.Close()
-	} else {
+func (t *CoordinationDeniedTracker) persistedNoticeSessionIDsLocked(ctx context.Context) ([]string, error) {
+	if t.DB == nil {
+		sessionIDs := make([]string, 0, len(t.bySess))
 		for sid := range t.bySess {
 			sessionIDs = append(sessionIDs, sid)
 		}
+		sort.Strings(sessionIDs)
+		return sessionIDs, nil
+	}
+	rows, err := t.DB.QueryContext(ctx,
+		`SELECT key FROM store_meta WHERE key LIKE ?`,
+		coordinationDeniedMetaPrefix+"%",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var sessionIDs []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		if sid, ok := strings.CutPrefix(k, coordinationDeniedMetaPrefix); ok && sid != "" {
+			sessionIDs = append(sessionIDs, sid)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	sort.Strings(sessionIDs)
+	return sessionIDs, nil
+}
+
+func (t *CoordinationDeniedTracker) reconcileAllSessionsLocked(ctx context.Context) error {
+	sessionIDs, err := t.persistedNoticeSessionIDsLocked(ctx)
+	if err != nil {
+		return err
+	}
 	var errs []error
 	for _, sid := range sessionIDs {
 		if t.hasPendingSpoolForSessionLocked(sid) {

@@ -46,8 +46,8 @@ func (t *CoordinationDeniedTracker) appendEventLocked(ev coordinationDeniedEvent
 		t.dirtyEvents = append(t.dirtyEvents, ev)
 		return loadErr
 	}
-	next := append(existing, ev)
-	return t.rewriteSpoolLocked(next)
+	existing = append(existing, ev)
+	return t.rewriteSpoolLocked(existing)
 }
 
 func (t *CoordinationDeniedTracker) loadSpoolLocked() ([]coordinationDeniedEvent, error) {

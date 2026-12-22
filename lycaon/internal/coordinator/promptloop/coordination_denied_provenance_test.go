@@ -187,4 +187,11 @@ func TestPromptLoopDispatchBindingAndResponseCommitProvenance(t *testing.T) {
 		snapFinal.Delivered[0].ResponseID != assistantMsg.ID {
 		t.Fatalf("final snapshot = %+v, want delivered (%q, %q, %q)", snapFinal, occ1, callID, assistantMsg.ID)
 	}
+
+	// Idempotent commit callback via PromptLoop clears turn state without failing the turn.
+	loopDeliver.Context.Deps.CommitDispatchedCoordinationDenied = restarted.CommitCoordinationDenied
+	loopDeliver.commitDispatchedCoordinationDenied(ctx, sess.ID, assistantMsg.ID, stDeliver)
+	if stDeliver.dispatchedCoordinationDenied != (dispatchedCoordinationDenied{}) {
+		t.Fatalf("dispatchedCoordinationDenied not cleared after commit: %+v", stDeliver.dispatchedCoordinationDenied)
+	}
 }

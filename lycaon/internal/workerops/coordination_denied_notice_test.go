@@ -305,19 +305,13 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 		t.Fatal("notice repeated after close commit")
 	}
 
-	// 6. Observed denial recorded directly while rule is later lifted still delivers once,
-	//    and an in-memory tracker (DB == nil) tracks transitions cleanly.
+	// 6. In-memory tracker (DB == nil) tracks observed denial transitions cleanly.
 	memTracker := &workerops.CoordinationDeniedTracker{
-		Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
-		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
-			return nil, nil
-		},
+		Reader:          workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
+		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) { return nil, nil },
 	}
 	memTracker.RecordObservedDenial(sess.ID, workeradmission.CoordinationRuleDenial{
-		Category: "records",
-		Pattern:  "coordination",
-		UnitID:   "approvals/rules/deny-once",
-		Scope:    "project",
+		Category: "records", Pattern: "coordination", UnitID: "approvals/rules/deny-once", Scope: "project",
 	})
 	memNotice, memOcc, memOK, err := memTracker.PrepareCoordinationDenied(ctx, sess)
 	testutil.FailErr(t, "prepare lifted observed denial", err)
