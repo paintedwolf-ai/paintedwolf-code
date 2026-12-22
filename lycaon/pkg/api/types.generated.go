@@ -13082,12 +13082,14 @@ type WorkerHistoryRound struct {
 	// The round ordinal admitted in this round's settlement. Absent when none was admitted.
 	NextRound int `json:"next_round,omitempty"`
 	// Why a round called for at settlement was not admitted. Absent when none was refused.
-	NextRefused   WorkerRoundNextRefused `json:"next_refused,omitempty"`
-	Result        *WorkerResult          `json:"result,omitempty"`
-	Failure       *WorkerFailure         `json:"failure,omitempty"`
-	WorkerSummary *WorkerSummaryMeta     `json:"worker_summary,omitempty"`
-	CreatedAt     string                 `json:"created_at"`
-	SettledAt     string                 `json:"settled_at,omitempty"`
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	// Result operations the host admits on this round's result now. Absent when the round has no settled result or admits none.
+	Operations    []WorkerResultOperation `json:"operations,omitempty"`
+	Result        *WorkerResult           `json:"result,omitempty"`
+	Failure       *WorkerFailure          `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta      `json:"worker_summary,omitempty"`
+	CreatedAt     string                  `json:"created_at"`
+	SettledAt     string                  `json:"settled_at,omitempty"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.

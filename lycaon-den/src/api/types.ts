@@ -11182,6 +11182,8 @@ export interface components {
             next_round?: number;
             /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
             next_refused?: components["schemas"]["WorkerRoundNextRefused"];
+            /** @description Result operations the host admits on this round's result now. Absent when the round has no settled result or admits none. */
+            operations?: components["schemas"]["WorkerResultOperation"][];
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];
@@ -17016,6 +17018,8 @@ export interface components {
         WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
         /** @enum {string} */
         WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "coordination_denied";
+        /** @enum {string} */
+        WorkerResultOperation: "preview" | "promote" | "reject" | "shelve" | "review" | "account";
         WorkerStopResponse: {
             /**
              * Format: uuid
@@ -35052,6 +35056,7 @@ export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
 export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
+export type WorkerResultOperation = components["schemas"]["WorkerResultOperation"];
 export type WorkerStopResponse = components["schemas"]["WorkerStopResponse"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
