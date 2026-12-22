@@ -43,7 +43,7 @@ CREATE TRIGGER record AFTER INSERT ON worker_jobs BEGIN $; END;
 		{"person-columns-are-keyed-constrained-and-indexed", "notes.author_person_id",
 			peopleSchema + "$", "DROP INDEX idx_notes_author;", "", 3},
 		{"person-actor-vocabulary-names-the-person", "events",
-			peopleSchema + "CREATE TABLE events (actor_kind TEXT CHECK(actor_kind IN ('$')));", "human", "machine", 7},
+			peopleSchema + "CREATE TABLE events (actor_kind TEXT CHECK(actor_kind IN ('$')));", "human", "machine", 8},
 		{"no-trigger-writes-the-event-outbox", "record",
 			trigger, "INSERT INTO event_outbox VALUES (new.id)", "INSERT INTO audits VALUES (new.id)", 4},
 		{"event-tables-have-no-inserting-triggers", "record",
