@@ -10,7 +10,11 @@
    'coordinator'
    -- codegen:LLMCaller=coordinator:end
  ) AND session_id = root_id) OR
- (caller = 'worker' AND parent_session_id = root_id) OR caller = 'summarizer'
+ (caller = 'worker' AND parent_session_id = root_id) OR caller IN (
+   -- codegen:LLMCaller.auxiliary:start
+   'summarizer', 'cache_refresh'
+   -- codegen:LLMCaller.auxiliary:end
+ )
  )
 ), workers AS (
  SELECT bucket, COUNT(DISTINCT session_id) AS tasks FROM eligible

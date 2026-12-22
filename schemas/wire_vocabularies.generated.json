@@ -2028,9 +2028,14 @@
       "values": [
         "coordinator",
         "worker",
-        "summarizer"
+        "summarizer",
+        "cache_refresh"
       ],
       "groups": {
+        "auxiliary": [
+          "summarizer",
+          "cache_refresh"
+        ],
         "conversation": [
           "coordinator",
           "worker"

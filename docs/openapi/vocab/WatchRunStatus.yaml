@@ -11,6 +11,7 @@ groups:
   not_started: The run waits to start, so canceling its watch cancels it directly.
   active: The run holds its watch's one active slot.
   busies_project: The run is scheduled or running, so its project counts as busy for standing runs.
+# Unsettled runs appear in ascending priority for active run selection.
 values:
   - id: pending
     groups: [unsettled, not_started, busies_project]

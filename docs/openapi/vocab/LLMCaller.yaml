@@ -8,9 +8,13 @@ go_const_prefix: Caller
 description: Caller bucket tags for usage events.
 groups:
   conversation: The call carries a chat's conversation, so request comparisons read it.
+  auxiliary: The call contributes to session cost without counting as a worker task.
 values:
   - id: coordinator
     groups: [conversation]
   - id: worker
     groups: [conversation]
   - id: summarizer
+    groups: [auxiliary]
+  - id: cache_refresh
+    groups: [auxiliary]
