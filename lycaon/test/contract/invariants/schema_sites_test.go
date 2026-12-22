@@ -27,7 +27,7 @@ func TestSchemaSites(t *testing.T) {
 	// schema as the control and insert one new table at a known position.
 	corpus, err := invariants.Shared()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load schema corpus: %v", err)
 	}
 	complete := corpus.Text(invariants.SchemaPath)
 	const query = "lycaon/internal/db/queries/list.sql"
