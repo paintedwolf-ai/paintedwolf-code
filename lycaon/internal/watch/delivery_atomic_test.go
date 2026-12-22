@@ -334,3 +334,23 @@ func TestWakeOverflowEligibilityAndAuthority(t *testing.T) {
 		t.Fatal(turns)
 	}
 }
+
+func TestObservationRespectsRetirementDuringAuthorityCheck(t *testing.T) {
+	store, _, _, owner := openTestWatchStore(t)
+	watch := deliveryWatch(t, store, owner, DeliveryCollect)
+	retired := false
+	setTestAuthority(store, func(ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
+		setTestAuthority(store, ProjectRootAuthority(store.db))
+		_, err := store.Cancel(ctx, reg.Owner, reg.Handle)
+		testutil.FailErr(t, "retire watch during authorization", err)
+		retired = true
+		return true, "", nil
+	})
+	_, published, err := store.RecordMatch(t.Context(), watch.WatchID, MatchInput{
+		SourceKind: ConditionProcessDone, OccurrenceID: "done", Outcome: "satisfied",
+	}, nil)
+	testutil.FailErr(t, "attempt observation", err)
+	if !retired || published {
+		t.Fatalf("retired=%v, published=%v", retired, published)
+	}
+}

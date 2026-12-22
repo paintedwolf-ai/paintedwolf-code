@@ -203,17 +203,17 @@ func decodePersistedManifest(raw string) (snap map[string]string, digestOnly str
 }
 
 type ledgerEffectRow struct {
-	BranchID, FromRootID string
-	EffectID             string
-	Ordinal              int64
-	RootID               string
-	Path                 string
-	FromPath             string
-	Op                   string
-	BeforeSHA, AfterSHA  string
-	Cause                string
-	ActorClass           string
-	IsOwn                bool
+	FromRootID          string
+	EffectID            string
+	Ordinal             int64
+	RootID              string
+	Path                string
+	FromPath            string
+	Op                  string
+	BeforeSHA, AfterSHA string
+	Cause               string
+	ActorClass          string
+	IsOwn               bool
 }
 
 func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registration, altIdx int, cond awaitstore.Condition) (bool, error) {
