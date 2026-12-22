@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
@@ -204,6 +205,28 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 		return taskEnqueueOutput(tctx, projScope, task, workerName)
 	})
+}
+
+func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask) bool {
+	eff := task.EffectiveScope()
+	if !eff.IsWrite() {
+		return false
+	}
+	paths := eff.Paths
+	if len(paths) == 0 {
+		paths = task.Files
+	}
+	for _, root := range []string{scope.WorkspacePath, task.WorkspacePath, tctx.ActiveRootPath()} {
+		if gitrepo.ScopeIncludesLinkedCheckout(root, paths) {
+			return true
+		}
+	}
+	for _, r := range tctx.Source.Roots {
+		if gitrepo.ScopeIncludesLinkedCheckout(r.Path, paths) {
+			return true
+		}
+	}
+	return false
 }
 
 func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker string) (string, error) {
