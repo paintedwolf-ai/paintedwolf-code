@@ -99,7 +99,7 @@ func TestInPlaceSameTickOverwriteExcludedWithoutClockProgress(t *testing.T) {
 	mgr := NewManager(Host{
 		DirPath: func() (string, error) { return storeDir, nil },
 		StampOf: func(info os.FileInfo) FileStamp {
-			if os.SameFile(info, settledInfo) {
+			if sameRootFile(info, settledInfo) {
 				return FileStamp{Modified: settledNS, Changed: settledNS}
 			}
 			return FileStamp{Modified: nowNS, Changed: nowNS}
