@@ -2202,12 +2202,54 @@
         },
         {
           "spellings": [
+            "-x",
+            "--extended"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-x-extended",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-extended"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-extended",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
             "-i",
             "--ignore-case"
           ],
           "arity": 0,
           "value_role": "boolean",
           "fixture_id": "fzf-option-i-ignorecase",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--smart-case"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-smart-case",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--disabled",
+            "--phony"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-phony",
           "consumption": "fixed",
           "sample_values": []
         },
@@ -2285,6 +2327,19 @@
         },
         {
           "spellings": [
+            "-s",
+            "--sort"
+          ],
+          "arity": -1,
+          "value_role": "count",
+          "fixture_id": "fzf-option-sort",
+          "consumption": "optional-attached-value",
+          "sample_values": [
+            "100"
+          ]
+        },
+        {
+          "spellings": [
             "--no-sort"
           ],
           "arity": 0,
@@ -2329,11 +2384,51 @@
         },
         {
           "spellings": [
+            "--no-tac"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-tac",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
             "--ansi"
           ],
           "arity": 0,
           "value_role": "boolean",
           "fixture_id": "fzf-option-ansi",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-ansi"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-ansi",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--keep-right"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-keep-right",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-keep-right"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-keep-right",
           "consumption": "fixed",
           "sample_values": []
         },
@@ -2503,18 +2598,27 @@
         "fzf-option-f-filter",
         "fzf-option-q-query",
         "fzf-option-e-exact",
+        "fzf-option-x-extended",
+        "fzf-option-no-extended",
         "fzf-option-i-ignorecase",
+        "fzf-option-smart-case",
+        "fzf-option-phony",
         "fzf-option-literal",
         "fzf-option-algo",
         "fzf-option-d-delimiter",
         "fzf-option-n-nth",
         "fzf-option-with-nth",
         "fzf-option-accept-nth",
+        "fzf-option-sort",
         "fzf-option-no-sort",
         "fzf-option-tiebreak",
         "fzf-option-scheme",
         "fzf-option-tac",
+        "fzf-option-no-tac",
         "fzf-option-ansi",
+        "fzf-option-no-ansi",
+        "fzf-option-keep-right",
+        "fzf-option-no-keep-right",
         "fzf-option-tail",
         "fzf-option-read0",
         "fzf-option-print0",

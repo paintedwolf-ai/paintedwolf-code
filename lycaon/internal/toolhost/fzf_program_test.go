@@ -398,3 +398,157 @@ func (f *fzfFailingSpills) Create(context.Context) (textutil.SpillRun, error) {
 	f.createCalls.Add(1)
 	return nil, f.err
 }
+
+func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testing.T) {
+	t.Setenv("PATH", "")
+	env := newPipeSemanticsEnv(t)
+
+	// 1. Empty option file (0 bytes) is valid and distinct from missing/unreadable.
+	emptyOpts := filepath.Join(env.Dir, "empty.opts")
+	testutil.FailErr(t, "write empty.opts", os.WriteFile(emptyOpts, nil, 0o600))
+	outEmpty, err := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=empty.opts fzf -f alpha`)
+	testutil.FailErr(t, "empty option file", err)
+	if res := decodePipeOutcome(t, outEmpty); res.Status != 0 || res.Stdout != "alpha\n" {
+		t.Fatalf("empty option file = (status=%d, stdout=%q, stderr=%q), want status=0 stdout=alpha\\n", res.Status, res.Stdout, res.Stderr)
+	}
+
+	assertRefusedWithoutFallback := func(label, cmd string) {
+		t.Helper()
+		out, callErr := env.Call(t, t.Context(), cmd)
+		if callErr != nil {
+			if out != "" {
+				t.Fatalf("%s: expected empty tool output on rejection error, got out=%q err=%v", label, out, callErr)
+			}
+			return
+		}
+		res := decodePipeOutcome(t, out)
+		if res.Status == 0 || res.Stdout != "" {
+			t.Fatalf("%s: must fail without falling back to unrestricted filter: status=%d stdout=%q stderr=%q", label, res.Status, res.Stdout, res.Stderr)
+		}
+	}
+
+	// 2. Missing option file fails without falling back to unrestricted filter.
+	assertRefusedWithoutFallback("missing option file", `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=missing.opts fzf -f alpha`)
+
+	// 3. Unreadable option file (directory path, and chmod 000 on non-root Unix) fails without fallback.
+	unreadableDir := filepath.Join(env.Dir, "unreadable-dir.opts")
+	testutil.FailErr(t, "mkdir unreadable-dir.opts", os.Mkdir(unreadableDir, 0o700))
+	assertRefusedWithoutFallback("directory option file", `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=unreadable-dir.opts fzf -f alpha`)
+
+	if os.Geteuid() != 0 {
+		noRead := filepath.Join(env.Dir, "noread.opts")
+		testutil.FailErr(t, "write noread.opts", os.WriteFile(noRead, []byte("--tac\n"), 0o600))
+		testutil.FailErr(t, "chmod 000 noread.opts", os.Chmod(noRead, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(noRead, 0o600) })
+		assertRefusedWithoutFallback("chmod 000 option file", `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=noread.opts fzf -f alpha`)
+		testutil.FailErr(t, "restore noread.opts", os.Chmod(noRead, 0o600))
+	}
+
+	// 4. Option file outside the authorized project root is refused by path authority without fallback.
+	outsideDir := t.TempDir()
+	outsideOpts := filepath.Join(outsideDir, "outside.opts")
+	testutil.FailErr(t, "write outside.opts", os.WriteFile(outsideOpts, []byte("--tac\n"), 0o600))
+	outOutside, outsideErr := env.Call(t, t.Context(), fmt.Sprintf(`printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=%q fzf -f alpha`, outsideOpts))
+	var rej *toolrejection.ToolReject
+	if outsideErr != nil {
+		if !errors.As(outsideErr, &rej) {
+			t.Fatalf("outside option file error = %v, want structured ToolReject", outsideErr)
+		}
+		if outOutside != "" {
+			t.Fatalf("outside option file must emit no stdout, got %q", outOutside)
+		}
+	} else {
+		res := decodePipeOutcome(t, outOutside)
+		if res.Status == 0 || res.Stdout != "" || res.Refusal == nil {
+			t.Fatalf("outside option file must produce structured refusal with empty stdout, got %+v", res)
+		}
+	}
+}
+
+func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
+	t.Setenv("PATH", "")
+	env := newPipeSemanticsEnv(t)
+
+	cases := []struct {
+		name       string
+		cmd        string
+		wantStatus int
+		wantStdout string
+	}{
+		{
+			name:       "extended_matches_caret_anchor",
+			cmd:        `printf 'foo_bar\nbar_foo\n' | fzf --extended -f '^foo'`,
+			wantStatus: 0,
+			wantStdout: "foo_bar\n",
+		},
+		{
+			name:       "no_extended_treats_caret_literally",
+			cmd:        `printf 'foo_bar\n^foo\n' | fzf --no-extended -f '^foo'`,
+			wantStatus: 0,
+			wantStdout: "^foo\n",
+		},
+		{
+			name:       "smart_case_overrides_ignore_case",
+			cmd:        `printf 'alpha\nAlpha\n' | fzf -i --smart-case -f Alpha`,
+			wantStatus: 0,
+			wantStdout: "Alpha\n",
+		},
+		{
+			name:       "sort_overrides_no_sort",
+			cmd:        `printf 'a_long_candidate\na\n' | fzf --no-sort --sort -f a`,
+			wantStatus: 0,
+			wantStdout: "a\na_long_candidate\n",
+		},
+		{
+			name:       "no_tac_overrides_tac",
+			cmd:        `printf 'first\nsecond\n' | fzf --tac --no-tac -f ''`,
+			wantStatus: 0,
+			wantStdout: "first\nsecond\n",
+		},
+		{
+			name:       "no_ansi_overrides_ansi",
+			cmd:        `printf '\033[31mred\033[0m\n' | fzf --ansi --no-ansi -f '31m'`,
+			wantStatus: 0,
+			wantStdout: "\x1b[31mred\x1b[0m\n",
+		},
+		{
+			name:       "phony_and_disabled_admitted_in_filter_mode",
+			cmd:        `printf 'crossbar.ts\nother.ts\n' | fzf --phony --disabled -f crsbr`,
+			wantStatus: 0,
+			wantStdout: "crossbar.ts\n",
+		},
+		{
+			name:       "keep_right_and_no_keep_right_admitted",
+			cmd:        `printf 'crossbar.ts\nother.ts\n' | fzf --keep-right --no-keep-right -f crsbr`,
+			wantStatus: 0,
+			wantStdout: "crossbar.ts\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := env.Call(t, t.Context(), tc.cmd)
+			testutil.FailErr(t, tc.name, err)
+			res := decodePipeOutcome(t, out)
+			if res.Refusal != nil || res.Status != tc.wantStatus || res.Stdout != tc.wantStdout {
+				t.Fatalf("%s: got refusal=%v status=%d stdout=%q stderr=%q, want status=%d stdout=%q",
+					tc.name, res.Refusal, res.Status, res.Stdout, res.Stderr, tc.wantStatus, tc.wantStdout)
+			}
+		})
+	}
+
+	// --with-shell configures an external execution shell and stays refused at
+	// the filter-mode option catalog boundary.
+	out, err := env.Call(t, t.Context(), `printf 'crossbar.ts\n' | fzf --with-shell 'sh -c' -f crsbr`)
+	if err != nil {
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "COMMAND_OPTION_UNSUPPORTED" {
+			t.Fatalf("--with-shell err = %v, want COMMAND_OPTION_UNSUPPORTED", err)
+		}
+		return
+	}
+	res := decodePipeOutcome(t, out)
+	if res.Refusal == nil || res.Refusal.Code != "COMMAND_OPTION_UNSUPPORTED" {
+		t.Fatalf("--with-shell outcome = %+v, want COMMAND_OPTION_UNSUPPORTED refusal", res)
+	}
+}
