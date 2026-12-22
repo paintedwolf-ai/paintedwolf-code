@@ -4,6 +4,8 @@ import { SourcePathLink } from "./SourcePathLink.tsx";
 import { SourceUrlLink } from "./SourceUrlLink.tsx";
 import { createSignal, flush } from "solid-js";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
+import { createNoticeStore } from "../../notices/notice-store.ts";
+import { projectScope } from "../../notices/notice-scope.ts";
 import { SourceContextProvider } from "./annotations/source-context.ts";
 import { LycaonApiError } from "../../api/http.ts";
 
@@ -35,13 +37,115 @@ describe("SourcePathLink", () => {
     getProjectSource.mockRejectedValue(new LycaonApiError("file not found", 404, "source_not_found"));
   });
 
-  it("explains an outside-root path without making a host open request", () => {
-    const reportError = vi.fn();
-    render(() => <NoticeReporterProvider reporter={{ reportError, publish: vi.fn() }}>
+  it("explains an outside-root path with an actionable sentence-case notice without making a host open request", () => {
+    const store = createNoticeStore();
+    render(() => <NoticeReporterProvider reporter={store.reporterFor(projectScope("p1"))}>
       <SourcePathLink projectId="p1" path="/home/person/settings.json" rootRefs={[{ id: "root", path: "/repo" }]} />
     </NoticeReporterProvider>);
     fireEvent.click(screen.getByTestId("source-path-link"));
     expect(openSourceLocation).not.toHaveBeenCalled();
+    const notices = [...store.index().values()].flat();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.title).not.toBe("Could not complete request");
+    expect(notices[0]!.message).not.toContain("no more detail");
+    expect(notices[0]!.message).toContain("/home/person/settings.json");
+    expect(notices[0]!.message).toContain("outside the attached project folders");
+    expect(notices[0]!.message).not.toContain("Attach");
+    expect(notices[0]!.suggestedAction).toContain("Attach its folder");
+  });
+
+  it("reports actionable sentence-case notices for missing, unavailable, and worker-rejected opens", async () => {
+    const store = createNoticeStore();
+    openSourceLocation.mockResolvedValueOnce({ status: "noop", reason: "missing" });
+    openSourceLocation.mockResolvedValueOnce({ status: "noop", reason: "resolve_failed" });
+    openSourceLocation.mockResolvedValueOnce({
+      status: "rejected",
+      kind: "worker_outside_tree",
+      reason: "This location belongs to a worker workspace, outside the project tree.",
+    });
+    render(() => <NoticeReporterProvider reporter={store.reporterFor(projectScope("p1"))}>
+      <SourcePathLink projectId="p1" path="missing.ts" rootRefs={[{ id: "root", path: "/repo" }]} />
+    </NoticeReporterProvider>);
+    fireEvent.click(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect([...store.index().values()].flat()).toHaveLength(1));
+    const missingNotice = [...store.index().values()].flat()[0]!;
+    expect(missingNotice.title).not.toBe("Could not complete request");
+    expect(missingNotice.message).toContain("missing from the attached project folders");
+
+    fireEvent.click(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect([...store.index().values()].flat()).toHaveLength(2));
+    const unavailableNotice = [...store.index().values()].flat()[1]!;
+    expect(unavailableNotice.title).not.toBe("Could not complete request");
+    expect(unavailableNotice.message).toContain("unavailable in the attached project folders");
+
+    fireEvent.click(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect([...store.index().values()].flat()).toHaveLength(3));
+    const rejectedNotice = [...store.index().values()].flat()[2]!;
+    expect(rejectedNotice.code).toBe("worker_workspace_outside_tree");
+    expect(rejectedNotice.title).toBe("Location is in a worker workspace");
+    expect(rejectedNotice.message).toContain("worker workspace, outside the project tree");
+    expect(rejectedNotice.suggestedAction).toContain("Workers section");
+  });
+
+  it("keeps missing outside locations distinct from missing attached paths", async () => {
+    const store = createNoticeStore();
+    openSourceLocation.mockResolvedValueOnce({ status: "noop", reason: "missing" });
+    render(() => <NoticeReporterProvider reporter={store.reporterFor(projectScope("p1"))}>
+      <SourcePathLink
+        projectId="p1"
+        path="/Users/person/notes/gone.log"
+        navigationTarget={{
+          project_id: "p1",
+          root_id: "outside-root",
+          path: "Users/person/notes/gone.log",
+          file_id: "file-outside-1",
+          entry_kind: "file",
+        }}
+        rootRefs={[{ id: "root", path: "/repo" }]}
+      />
+    </NoticeReporterProvider>);
+    fireEvent.click(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect([...store.index().values()].flat()).toHaveLength(1));
+    const notice = [...store.index().values()].flat()[0]!;
+    expect(notice.message).toBe("This outside path could not be found at its recorded location.");
+  });
+
+  it("routes unknown-kind host lookup failures through safe notice handling without leaking internal sentinels", async () => {
+    const actual = await vi.importActual<typeof import("../../platform/navigation/open-source.ts")>(
+      "../../platform/navigation/open-source.ts",
+    );
+    const store = createNoticeStore();
+    const sentinel = "INTERNAL_SENTINEL_DB_CRASH_9981";
+    browseProjectSource.mockRejectedValueOnce(new Error(sentinel));
+    openSourceLocation.mockImplementationOnce((args, opts) =>
+      actual.openSourceLocation(args, {
+        ...opts,
+        lookup: () => ({ roots: [{ id: "root", path: "/repo", is_primary: true }] }),
+      }),
+    );
+
+    render(() => <NoticeReporterProvider reporter={store.reporterFor(projectScope("p1"))}>
+      <SourcePathLink projectId="p1" path="mystery" entryKind="unknown" rootRefs={[{ id: "root", path: "/repo" }]} />
+    </NoticeReporterProvider>);
+    fireEvent.click(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect([...store.index().values()].flat()).toHaveLength(1));
+    const sentinelNotice = [...store.index().values()].flat()[0]!;
+    expect(sentinelNotice.title).not.toContain(sentinel);
+    expect(sentinelNotice.message).not.toContain(sentinel);
+    expect(sentinelNotice.suggestedAction ?? "").not.toContain(sentinel);
+
+    // Typed API error from host lookup preserves its structured API code.
+    browseProjectSource.mockRejectedValueOnce(new LycaonApiError("Access denied", 403, "source_path_denied"));
+    openSourceLocation.mockImplementationOnce((args, opts) =>
+      actual.openSourceLocation(args, {
+        ...opts,
+        lookup: () => ({ roots: [{ id: "root", path: "/repo", is_primary: true }] }),
+      }),
+    );
+    fireEvent.click(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect([...store.index().values()].flat()).toHaveLength(2));
+    const typedNotice = [...store.index().values()].flat()[1]!;
+    expect(typedNotice.code).toBe("source_path_denied");
   });
 
   it("opens where its surface says: project, root and job come from the source context", () => {
@@ -104,13 +208,18 @@ describe("SourcePathLink", () => {
   });
 
   it("reports unresolvable transcript roots instead of trying a different app root", () => {
-    const reportError = vi.fn();
-    render(() => <NoticeReporterProvider reporter={{ reportError, publish: vi.fn() }}>
+    const publish = vi.fn();
+    render(() => <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish }}>
       <SourcePathLink projectId="p1" path="@missing/file.ts" rootRefs={[{ id: "r", path: "/repo" }]} />
     </NoticeReporterProvider>);
     fireEvent.click(screen.getByTestId("source-path-link"));
     expect(openSourceLocation).not.toHaveBeenCalled();
-    expect(reportError).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({
+      code: "source_path_unattached_root",
+      title: "Folder is not attached",
+      message: "@missing/file.ts refers to a folder that is not attached to this project.",
+    }));
   });
 
   it("reveals an untyped directory through its context menu using the host kind", async () => {
@@ -122,16 +231,16 @@ describe("SourcePathLink", () => {
   });
 
   it("reports an untyped path the host listing lacks instead of opening it", async () => {
-    const reportError = vi.fn();
+    const publish = vi.fn();
     browseProjectSource.mockResolvedValue({ entries: [] });
     openSourceLocation.mockResolvedValue({ status: "noop", reason: "missing" });
-    render(() => <NoticeReporterProvider reporter={{ reportError, publish: vi.fn() }}>
+    render(() => <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish }}>
       <SourcePathLink projectId="p1" path="docs.v2" entryKind="unknown" rootRefs={[{ id: "r", path: "/repo" }]} />
     </NoticeReporterProvider>);
     fireEvent.click(screen.getByTestId("source-path-link"));
-    await vi.waitFor(() => expect(reportError).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
     fireEvent.contextMenu(screen.getByTestId("source-path-link"));
-    await vi.waitFor(() => expect(reportError).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId("path-menu-open")).toBeNull();
   });
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -24,11 +25,13 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -106,18 +109,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	callStdout := func(cmdLine string) string {
 		t.Helper()
-		raw, callErr := f.Call(t, t.Context(), cmdLine)
-		testutil.FailErr(t, cmdLine, callErr)
-		var out struct {
-			Stdout string `json:"stdout"`
-			Stderr string `json:"stderr"`
-			Status int    `json:"status"`
-		}
-		testutil.FailErr(t, "decode stdout", json.Unmarshal([]byte(raw), &out))
-		if out.Status != 0 {
-			t.Fatalf("%s exited %d: stderr=%q raw=%s", cmdLine, out.Status, out.Stderr, raw)
-		}
-		return strings.TrimSpace(out.Stdout)
+		return callSiblingCommandStdout(t, f, map[string]any{"command": cmdLine})
 	}
 
 	// Warm both directory and literal observations on the sibling checkout.
@@ -173,10 +165,26 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		t.Fatalf("next search missed native sibling edit: %q", got)
 	}
 
-	// Part B: External-process mutation inside sibling worktree via command window.
+	// Part B: External-process mutations inside sibling worktree via command window.
+	// First, an undeclared write under the ordinary standing grant succeeds on disk
+	// without entering outside source history (OFX07 standing-grant exclusion).
+	undeclaredTarget := filepath.Join(siblingWT, "src/ext_undeclared.go")
+	_ = callStdout(fmt.Sprintf("external -- /bin/sh -c 'printf \"package src\\n// UndeclaredStanding\\n\" > \"$1\"' sh %q", undeclaredTarget))
+	testutil.WaitFor(t, "undeclared command window settles", func() bool {
+		return len(ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)) == 0
+	})
+	if _, statErr := os.Stat(undeclaredTarget); statErr != nil {
+		t.Fatalf("undeclared standing write did not land on disk: %v", statErr)
+	}
+
+	// Next, a declared external write passing capability_request.write_root for
+	// siblingWT through real preflight records its specific outside effect.
 	extTarget := filepath.Join(siblingWT, "src/ext_added.go")
 	extCmd := fmt.Sprintf("external -- /bin/sh -c 'printf \"package src\\n// ExternalProcToken\\n\" > \"$1\"' sh %q", extTarget)
-	_ = callStdout(extCmd)
+	_ = callSiblingCommandStdout(t, f, map[string]any{
+		"command":            extCmd,
+		"capability_request": map[string]any{"write_root": siblingWT},
+	})
 	testutil.WaitFor(t, "command window settles", func() bool {
 		return len(ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)) == 0
 	})
@@ -195,19 +203,61 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		t.Fatalf("next search missed external-process sibling file: %q", got)
 	}
 
-	// Verify outside effect was recorded in sourceledger.
-	var outsideHeads int
-	testutil.FailErr(t, "count outside heads", f.Database.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM source_branch_heads WHERE project_id = ? AND root_id = ?`, testdbseed.DefaultProjectID, outsideRootID).Scan(&outsideHeads))
-	if outsideHeads == 0 {
-		t.Fatal("expected outside file effect to be recorded in sourceledger")
-	}
+	assertSiblingOutsideEffectRecording(t, f, outsideRootID, extTarget, undeclaredTarget)
 
 	assertPrimaryCredentialRefresh(t, f, writeTool, files, &scanMu, &scannedPaths, primary, unrelatedDir)
 }
 
+func callSiblingCommandStdout(t *testing.T, f *programtest.Fixture, args map[string]any) string {
+	t.Helper()
+	raw, callErr := f.CallArgs(t, t.Context(), args)
+	testutil.FailErr(t, fmt.Sprint(args["command"]), callErr)
+	var out struct {
+		Stdout string `json:"stdout"`
+		Stderr string `json:"stderr"`
+		Status int    `json:"status"`
+	}
+	testutil.FailErr(t, "decode stdout", json.Unmarshal([]byte(raw), &out))
+	if out.Status != 0 {
+		t.Fatalf("%v exited %d: stderr=%q raw=%s", args["command"], out.Status, out.Stderr, raw)
+	}
+	return strings.TrimSpace(out.Stdout)
+}
+
+func assertSiblingOutsideEffectRecording(t *testing.T, f *programtest.Fixture, outsideRootID, extTarget, undeclaredTarget string) {
+	t.Helper()
+	// Verify the specific declared external effect was recorded in sourceledger
+	// while the undeclared standing-grant write stayed out of history.
+	extRel, extOK := projectroot.OutsideRel(extTarget)
+	undeclaredRel, undOK := projectroot.OutsideRel(undeclaredTarget)
+	if !extOK || !undOK {
+		t.Fatalf("expected outside relative paths for %q (%v) and %q (%v)", extTarget, extOK, undeclaredTarget, undOK)
+	}
+	var declaredEffects, undeclaredEffects int
+	testutil.FailErr(t, "count declared outside effects", f.Database.QueryRowContext(t.Context(), `
+		SELECT COUNT(*) FROM source_effects e
+		JOIN source_files f ON f.id = e.file_id
+		WHERE f.project_id = ? AND e.root_id = ? AND e.path = ?
+	`, testdbseed.DefaultProjectID, outsideRootID, extRel).Scan(&declaredEffects))
+	testutil.FailErr(t, "count undeclared outside effects", f.Database.QueryRowContext(t.Context(), `
+		SELECT COUNT(*) FROM source_effects e
+		JOIN source_files f ON f.id = e.file_id
+		WHERE f.project_id = ? AND e.root_id = ? AND e.path = ?
+	`, testdbseed.DefaultProjectID, outsideRootID, undeclaredRel).Scan(&undeclaredEffects))
+	if declaredEffects == 0 {
+		t.Fatalf("expected declared external effect %q to be recorded in sourceledger", extRel)
+	}
+	if undeclaredEffects != 0 {
+		t.Fatalf("undeclared standing-grant write %q leaked %d effect(s) into sourceledger", undeclaredRel, undeclaredEffects)
+	}
+}
+
 func wireSiblingSearchTest(t *testing.T, f *programtest.Fixture, files *credentialFiles, outsideRootID, siblingWT, unrelatedDir string) {
 	t.Helper()
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
 	prevConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		if prevConfigure != nil {
@@ -224,6 +274,16 @@ func wireSiblingSearchTest(t *testing.T, f *programtest.Fixture, files *credenti
 
 	f.Runtime.Executor.Boundary.SetSessionWriteRootOverlay(func(context.Context, string, string) []string {
 		return []string{siblingWT, unrelatedDir}
+	})
+	f.Runtime.Executor.Boundary.SetWriteRootPreflight(func(_ context.Context, _ string, _ map[string]any, _ tools.ToolContext, root string) (toolexecution.PathPreflightResult, error) {
+		subj, err := pathgrant.CapabilityRequestSubject(root, pathgrant.AccessWrite)
+		if err != nil {
+			return toolexecution.PathPreflightResult{}, err
+		}
+		return toolexecution.PathPreflightResult{
+			Authorized:       true,
+			ValidatedSubject: &subj,
+		}, nil
 	})
 
 	procCatalog := sourcecatalog.Process()

@@ -33,7 +33,7 @@ func TestPackageCachePreparationCreatesOnlyAuthorizedStoreDirectories(t *testing
 		t.Fatalf("pure profile rendering materialized package directories: %v", err)
 	}
 	testutil.FailErr(t, "prepare first-use stores", preparePackageCacheDataRoots(c, fseffect.MkdirAll))
-	for _, path := range packageCacheDataRoots() {
+	for _, path := range platformPackageCacheDataRoots(os.Getenv("HOME")) {
 		info, err := os.Stat(path)
 		testutil.FailErr(t, "inspect prepared store", err)
 		if !info.IsDir() || info.Mode().Perm() != 0o700 {
@@ -49,9 +49,9 @@ func TestPackageCachePreparationCreatesOnlyAuthorizedStoreDirectories(t *testing
 
 func TestPackageCachePreparationNeverOpensAnActualFloor(t *testing.T) {
 	c := cachePreparationFixture(t)
-	c.ReadRoots = packageCacheDataRoots()
+	c.ReadRoots = platformPackageCacheDataRoots(os.Getenv("HOME"))
 	testutil.FailErr(t, "prepare with read-only store roots", preparePackageCacheDataRoots(c, fseffect.MkdirAll))
-	for _, path := range packageCacheDataRoots() {
+	for _, path := range platformPackageCacheDataRoots(os.Getenv("HOME")) {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("preparation created a denied store: %v", err)
 		}

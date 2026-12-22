@@ -2,10 +2,12 @@ package toolexecution
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -143,5 +145,90 @@ func TestRedirectReviewCarriesSingleUseApprovalIntoSpawn(t *testing.T) {
 	tc.BeginInvocation()
 	if req, _ := tools.ConfineRequestForSpawn(t.Context(), tc, nil); len(req.GrantedWriteFiles) != 0 {
 		t.Fatalf("next call inherited single-use write: %v", req.GrantedWriteFiles)
+	}
+	if len(tc.Files.ExplicitWriteTargets) != 0 {
+		t.Fatalf("BeginInvocation did not clear ExplicitWriteTargets: %+v", tc.Files.ExplicitWriteTargets)
+	}
+}
+
+func TestPreflightWriteRootCapturesExplicitTargetsAndClearsAcrossInvocations(t *testing.T) {
+	base := fspath.CanonicalPath(t.TempDir())
+	existingDir := filepath.Join(base, "existing-dir")
+	testutil.FailErr(t, "mkdir existing", os.MkdirAll(existingDir, 0o700))
+	absentDir := filepath.Join(base, "absent-dir")
+	absentFile := filepath.Join(base, "absent.log")
+
+	e := NewExecutor(nil, nil, "")
+	e.Boundary.SetWriteRootPreflight(func(_ context.Context, _ string, _ map[string]any, _ tools.ToolContext, root string) (PathPreflightResult, error) {
+		entry := root
+		if root == absentDir {
+			entry += "/"
+		}
+		subj, err := pathgrant.CapabilityRequestSubject(entry, pathgrant.AccessWrite)
+		if err != nil {
+			return PathPreflightResult{}, err
+		}
+		// Ambiently writable targets return Authorized: true with nil FileAccess
+		// and a populated ValidatedSubject.
+		return PathPreflightResult{Authorized: true, ValidatedSubject: &subj}, nil
+	})
+	tc := tools.ToolContext{}
+	tc.Invocation.Contract.Capabilities = toolcontract.CapabilityWriteRoot
+	err := e.Boundary.preflightWriteRoot(t.Context(), "command", map[string]any{
+		"capability_request": map[string]any{
+			"write_root": []any{existingDir, absentDir + "/", absentFile},
+		},
+	}, &tc)
+	testutil.FailErr(t, "preflightWriteRoot", err)
+
+	want := map[string]bool{
+		existingDir: false,
+		absentDir:   false,
+		absentFile:  true,
+	}
+	if len(tc.Files.ExplicitWriteTargets) != len(want) {
+		t.Fatalf("ExplicitWriteTargets = %+v, want %d targets", tc.Files.ExplicitWriteTargets, len(want))
+	}
+	for _, got := range tc.Files.ExplicitWriteTargets {
+		wantExact, ok := want[got.Path]
+		if !ok || got.ExactFile != wantExact {
+			t.Fatalf("target %+v unexpected (want ExactFile=%v)", got, wantExact)
+		}
+	}
+
+	// Child context inside the same program inherits ExplicitWriteTargets.
+	child := freshProgramOwnerContext("command", tc.Invocation.Contract, "exec-1", "proj-1", "sess-1", tc)
+	if len(child.Files.ExplicitWriteTargets) != len(want) {
+		t.Fatalf("child ExplicitWriteTargets = %+v, want inherited %d", child.Files.ExplicitWriteTargets, len(want))
+	}
+
+	// Next top-level invocation clears ExplicitWriteTargets (no leakage).
+	tc.BeginInvocation()
+	if len(tc.Files.ExplicitWriteTargets) != 0 {
+		t.Fatalf("ExplicitWriteTargets leaked after BeginInvocation: %+v", tc.Files.ExplicitWriteTargets)
+	}
+
+	// Missing ValidatedSubject must never synthesize an ExplicitWriteTarget from raw input.
+	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		return PathPreflightResult{Authorized: true}, nil
+	})
+	testutil.FailErr(t, "preflightWriteRoot missing subject", e.Boundary.preflightWriteRoot(t.Context(), "command", map[string]any{
+		"capability_request": map[string]any{"write_root": existingDir},
+	}, &tc))
+	if len(tc.Files.ExplicitWriteTargets) != 0 {
+		t.Fatalf("missing ValidatedSubject synthesized ExplicitWriteTargets: %+v", tc.Files.ExplicitWriteTargets)
+	}
+
+	// Denied preflight must not record ExplicitWriteTargets.
+	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		return PathPreflightResult{Authorized: false}, nil
+	})
+	if err := e.Boundary.preflightWriteRoot(t.Context(), "command", map[string]any{
+		"capability_request": map[string]any{"write_root": existingDir},
+	}, &tc); err == nil {
+		t.Fatal("denied preflight unexpectedly succeeded")
+	}
+	if len(tc.Files.ExplicitWriteTargets) != 0 {
+		t.Fatalf("denied preflight recorded ExplicitWriteTargets: %+v", tc.Files.ExplicitWriteTargets)
 	}
 }

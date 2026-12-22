@@ -1,17 +1,51 @@
 import { createSignal } from "solid-js";
 import type { SourceChatLocation } from "../../api/types.ts";
 
+export type ChatLocationsStatus = "pending" | "ready" | "failed";
+
 // Tree addresses use location IDs. History uses the outside namespace.
 const locationsByProject = new Map<string, readonly SourceChatLocation[]>();
+const locationsStateByProject = new Map<string, { chatId?: string; status: ChatLocationsStatus; epoch: number }>();
 const [locationsVersion, bumpLocationsVersion] = createSignal(0);
 const epochs = new Map<string, number>();
 const [epochsVersion, bumpEpochsVersion] = createSignal(0);
 
-export function recordChatLocations(projectId: string, locations: readonly SourceChatLocation[]): void {
+export function recordChatLocations(
+  projectId: string,
+  locations: readonly SourceChatLocation[],
+  state?: { chatId?: string; settled?: boolean; failed?: boolean },
+): void {
   const current = locationsByProject.get(projectId) ?? [];
-  if (current === locations || JSON.stringify(current) === JSON.stringify(locations)) return;
+  const epoch = epochs.get(projectId) ?? 0;
+  const status: ChatLocationsStatus = state
+    ? state.failed ? "failed" : state.settled ? "ready" : "pending"
+    : locations.length > 0 ? "ready" : "pending";
+  const chatId = state ? state.chatId : locations.length > 0 ? locations[0]?.session_id : undefined;
+  const nextState = { chatId, status, epoch };
+  const prevState = locationsStateByProject.get(projectId);
+  const sameLocations = current === locations || JSON.stringify(current) === JSON.stringify(locations);
+  const sameState =
+    prevState?.chatId === nextState.chatId &&
+    prevState?.status === nextState.status &&
+    prevState?.epoch === nextState.epoch;
+  if (sameLocations && sameState) return;
   locationsByProject.set(projectId, locations);
+  if (nextState.status !== "pending" || nextState.chatId !== undefined) {
+    locationsStateByProject.set(projectId, nextState);
+  } else {
+    locationsStateByProject.delete(projectId);
+  }
   bumpLocationsVersion(value => value + 1);
+}
+
+export function chatLocationsStatus(projectId: string, chatId?: string): ChatLocationsStatus {
+  locationsVersion();
+  epochsVersion();
+  const entry = locationsStateByProject.get(projectId);
+  if (!entry || entry.status === "pending") return "pending";
+  if (entry.epoch !== (epochs.get(projectId) ?? 0)) return "pending";
+  const ownsChat = chatId === undefined ? entry.chatId === undefined : entry.chatId === chatId;
+  return ownsChat ? entry.status : "pending";
 }
 
 function chatLocations(projectId: string): readonly SourceChatLocation[] {
