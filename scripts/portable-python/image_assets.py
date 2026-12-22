@@ -4,23 +4,48 @@ for scripts/portable-python/build-image.py.
 
 from __future__ import annotations
 
+import json
 import sys
 import tarfile
 from pathlib import Path
 from typing import Any, Callable
 
+STANDALONE_MARKER = "standalone-kit.json"
+STANDALONE_LAYOUT = {"layout": "standalone"}
 
-_ASSET_DIR = Path(__file__).resolve().parent
-_LICENSE_POLICY_ROOT = (
-    str(_ASSET_DIR.parent)
-    if not (_ASSET_DIR / "license_policy").is_dir()
-    and len(_ASSET_DIR.parents) >= 2
-    and (_ASSET_DIR.parents[1] / "lycaon/internal/pythonruntime/wasi-imports.json").is_file()
-    else str(_ASSET_DIR)
-)
-if _LICENSE_POLICY_ROOT not in sys.path:
-    sys.path.insert(0, _LICENSE_POLICY_ROOT)
-from license_policy import GuestLicense, guest_license
+
+def write_standalone_marker(scripts_dir: Path) -> Path:
+    """Write the explicit packaged-kit layout marker into a standalone builder directory."""
+    marker = scripts_dir / STANDALONE_MARKER
+    marker.write_text(json.dumps(STANDALONE_LAYOUT, indent=2) + "\n", encoding="utf-8")
+    return marker
+
+
+def resolve_builder_layout(script_dir: Path) -> Path:
+    """Configure sys.path and return the WASI import policy directory.
+
+    Packaged kits carry an explicit standalone-kit.json marker and resolve all
+    imports and policy inputs strictly inside script_dir. Source checkouts omit
+    the marker and resolve shared scripts from script_dir.parent.
+    """
+    marker = script_dir / STANDALONE_MARKER
+    if marker.is_file():
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        if data != STANDALONE_LAYOUT:
+            raise ValueError(f"invalid standalone kit marker: {marker}")
+        if str(script_dir) not in sys.path:
+            sys.path.insert(0, str(script_dir))
+        return script_dir
+    if len(script_dir.parents) < 2:
+        raise FileNotFoundError(f"missing {STANDALONE_MARKER} in {script_dir}")
+    for path in (str(script_dir.parent), str(script_dir)):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    return script_dir.parents[1] / "lycaon/internal/pythonruntime"
+
+
+resolve_builder_layout(Path(__file__).resolve().parent)
+from license_policy import GuestLicense, guest_license  # noqa: E402
 
 
 def install_bundled_fonts(

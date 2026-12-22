@@ -207,35 +207,60 @@ class BuildImageTests(unittest.TestCase):
                 runpy.run_path(str(BUILDER), run_name="__main__")
                 initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
                 kit = standalone_builder(root)
-                relocated = root / "relocated-standalone-builder"
+                # Relocate into a checkout-shaped parent containing matching dependencies
+                # to prove a packaged kit never borrows parent imports or policy files.
+                checkout_like = root / "checkout-like"
+                parent_scripts = checkout_like / "scripts"
+                parent_scripts.mkdir(parents=True)
+                shutil.copytree(kit / "ci_policy", parent_scripts / "ci_policy")
+                shutil.copytree(kit / "license_policy", parent_scripts / "license_policy")
+                parent_policy = checkout_like / "lycaon/internal/pythonruntime"
+                parent_policy.mkdir(parents=True)
+                shutil.copy2(kit / "wasi-imports.json", parent_policy / "wasi-imports.json")
+                relocated = parent_scripts / "relocated-standalone-builder"
                 shutil.copytree(kit, relocated)
-                # Ensure an unrelated parent directory cannot supply or shadow ci_policy.
-                decoy = root / "ci_policy"
-                decoy.mkdir()
-                (decoy / "__init__.py").write_text("")
-                (decoy / "download.py").write_text("raise AssertionError('unrelated parent ci_policy must not load')\n")
                 no_pythonpath_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-                resolved_download = subprocess.check_output(
+                resolved_origins = subprocess.check_output(
                     [
                         sys.executable,
                         "-B",
                         "-c",
                         "import runpy, sys; runpy.run_path(sys.argv[1]); "
-                        "print(sys.modules['ci_policy.download'].__file__)",
+                        "print(sys.modules['ci_policy.download'].__file__); "
+                        "print(sys.modules['license_policy'].__file__)",
                         str(relocated / BUILDER.name),
                     ],
-                    cwd=root,
+                    cwd=checkout_like,
                     env=no_pythonpath_env,
                     text=True,
-                ).strip()
-                self.assertEqual(Path(resolved_download).resolve(), (relocated / "ci_policy/download.py").resolve())
+                ).strip().splitlines()
+                self.assertEqual(Path(resolved_origins[0]).resolve(), (relocated / "ci_policy/download.py").resolve())
+                self.assertEqual(Path(resolved_origins[1]).resolve(), (relocated / "license_policy/__init__.py").resolve())
                 subprocess.run(
                     [sys.executable, "-B", str(relocated / BUILDER.name), *standalone_command],
-                    cwd=root,
+                    cwd=checkout_like,
                     env=isolated_kit_env(),
                     check=True,
                     stdout=subprocess.DEVNULL,
                 )
+                # Incomplete packaged kits must fail closed instead of borrowing parent copies.
+                for missing in ("license_policy", "ci_policy", "wasi-imports.json"):
+                    with self.subTest(missing_packaged_dependency=missing):
+                        incomplete = parent_scripts / f"incomplete-{missing.replace('.', '-')}"
+                        shutil.copytree(kit, incomplete)
+                        target = incomplete / missing
+                        if target.is_dir():
+                            shutil.rmtree(target)
+                        else:
+                            target.unlink()
+                        result = subprocess.run(
+                            [sys.executable, "-B", str(incomplete / BUILDER.name), "--help"],
+                            cwd=checkout_like,
+                            env=no_pythonpath_env,
+                            capture_output=True,
+                            text=True,
+                        )
+                        self.assertNotEqual(result.returncode, 0, f"incomplete kit missing {missing} unexpectedly succeeded")
             self.assertEqual(int.from_bytes(initial_tar[4:8], "little"), 0)
             self.assertFalse(initial_tar[3] & 0x08)
             self.assertEqual(initial_tar, (standalone_out / "portable-python-image.tar.gz").read_bytes())
