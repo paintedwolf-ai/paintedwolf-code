@@ -32,11 +32,12 @@ type RootScope struct {
 	Partial bool
 }
 
-// PassStore supplies frozen pass metadata and per-pass completeness.
+// PassStore supplies durable frozen pass metadata and per-pass completeness.
+// In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
 	ListPassesForRoot(ctx context.Context, rootID string) ([]PassRecord, error)
 	ListAllPasses(ctx context.Context) ([]PassRecord, error)
-	GetFullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
+	FullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
 }
 
 // AccountingRow is one group's read-only accounting preview row.
@@ -49,17 +50,22 @@ type AccountingRow struct {
 	MixedLocations bool
 }
 
-// AccountingPreview is the pure read-only result of workflow scan accounting.
+// AccountingPreview is the pure read-only result of workflow scan accounting
+// scoped to one root before computing rows.
 type AccountingPreview struct {
+	PassID            string
 	InventoryRevision string
 	WorkflowRevision  string
+	ScopeComplete     bool
+	IsSubtotal        bool
 	Rows              []AccountingRow
 }
 
 // AccountingPreviewer computes the pure read-only set-aside preview for a
-// session's active workflow run without recording any state.
+// session's active workflow run scoped to rootCanonicalPath without recording
+// any state.
 type AccountingPreviewer interface {
-	PreviewAccounting(ctx context.Context, sessionID string, selector scanfindings.SetAside, expectedRevision string) (AccountingPreview, error)
+	PreviewAccounting(ctx context.Context, sessionID, rootCanonicalPath string, selector scanfindings.SetAside, expectedRevision string) (AccountingPreview, error)
 }
 
 // Provider wires internal/scan and optional workflow accounting into the

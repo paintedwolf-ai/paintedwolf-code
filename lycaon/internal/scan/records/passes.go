@@ -15,6 +15,9 @@ func sortPassesDesc(passes []PassRecord) {
 		if c := cmp.Compare(b.StartedAt, a.StartedAt); c != 0 {
 			return c
 		}
+		if c := cmp.Compare(b.StartOrder, a.StartOrder); c != 0 {
+			return c
+		}
 		return cmp.Compare(b.PassID, a.PassID)
 	})
 }
@@ -31,105 +34,27 @@ func encodeRequiredRoots(roots []RequiredRoot) string {
 }
 
 func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassRecord, error) {
-	if p.Passes != nil {
-		passes, err := p.Passes.ListPassesForRoot(ctx, scope.RootID)
-		if err != nil {
-			return nil, err
-		}
-		out := append([]PassRecord(nil), passes...)
-		sortPassesDesc(out)
-		return out, nil
-	}
-	return p.synthesizePassesFromRuns(ctx, []RootScope{scope})
-}
-
-func (p *Provider) loadAllPasses(ctx context.Context, roots []RootScope) ([]PassRecord, error) {
-	if p.Passes != nil {
-		passes, err := p.Passes.ListAllPasses(ctx)
-		if err != nil {
-			return nil, err
-		}
-		out := append([]PassRecord(nil), passes...)
-		sortPassesDesc(out)
-		return out, nil
-	}
-	return p.synthesizePassesFromRuns(ctx, roots)
-}
-
-func (p *Provider) synthesizePassesFromRuns(ctx context.Context, roots []RootScope) ([]PassRecord, error) {
-	if p.Coordinator == nil {
+	if p.Passes == nil {
 		return nil, nil
 	}
-	paths := make([]string, 0, len(roots))
-	rootByPath := map[string]RootScope{}
-	for _, r := range roots {
-		if r.CanonicalPath != "" {
-			paths = append(paths, r.CanonicalPath)
-			rootByPath[r.CanonicalPath] = r
-		}
-	}
-	if len(paths) == 0 {
-		return nil, nil
-	}
-	scans, err := p.Coordinator.List(ctx, paths, 500)
+	passes, err := p.Passes.ListPassesForRoot(ctx, scope.RootID)
 	if err != nil {
 		return nil, err
 	}
-	type acc struct {
-		pass     PassRecord
-		roots    map[string]RequiredRoot
-		allDone  bool
-		allValid bool
+	out := append([]PassRecord(nil), passes...)
+	sortPassesDesc(out)
+	return out, nil
+}
+
+func (p *Provider) loadAllPasses(ctx context.Context) ([]PassRecord, error) {
+	if p.Passes == nil {
+		return nil, nil
 	}
-	byPass := map[string]*acc{}
-	for _, s := range scans {
-		passID := s.AssessmentID
-		if passID == "" {
-			continue
-		}
-		started := s.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00")
-		if s.StartedAt != nil && !s.StartedAt.IsZero() {
-			started = s.StartedAt.UTC().Format("2006-01-02T15:04:05Z07:00")
-		}
-		entry, ok := byPass[passID]
-		if !ok {
-			entry = &acc{
-				pass:     PassRecord{PassID: passID, StartedAt: started},
-				roots:    map[string]RequiredRoot{},
-				allDone:  true,
-				allValid: true,
-			}
-			byPass[passID] = entry
-		}
-		if started < entry.pass.StartedAt {
-			entry.pass.StartedAt = started
-		}
-		if rs, found := rootByPath[s.CanonicalPath]; found && rs.RootID != "" {
-			entry.roots[rs.RootID] = RequiredRoot{RootID: rs.RootID, Incarnation: rs.RootIncarnation}
-		}
-		if s.Status == api.CodeScanStatusPending || s.Status == api.CodeScanStatusRunning {
-			entry.allDone = false
-			entry.allValid = false
-		} else if s.Status != api.CodeScanStatusComplete || s.CoverageStatus != api.ScanCoverageComplete {
-			entry.allValid = false
-		}
+	passes, err := p.Passes.ListAllPasses(ctx)
+	if err != nil {
+		return nil, err
 	}
-	out := make([]PassRecord, 0, len(byPass))
-	for _, entry := range byPass {
-		reqRoots := make([]RequiredRoot, 0, len(entry.roots))
-		for _, rr := range entry.roots {
-			reqRoots = append(reqRoots, rr)
-		}
-		slices.SortFunc(reqRoots, func(a, b RequiredRoot) int { return cmp.Compare(a.RootID, b.RootID) })
-		entry.pass.RequiredRoots = reqRoots
-		if entry.allDone {
-			entry.pass.State = "settled"
-		} else {
-			entry.pass.State = "running"
-		}
-		entry.pass.Complete = entry.allValid && len(reqRoots) > 0
-		out = append(out, entry.pass)
-	}
+	out := append([]PassRecord(nil), passes...)
 	sortPassesDesc(out)
 	return out, nil
 }
@@ -153,8 +78,8 @@ func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ record
 }
 
 // readScanCurrentAssessment returns the latest pass with complete = 1,
-// ordered started_at DESC, pass_id DESC. It never assembles an assessment from
-// the newest scan_runs row of each root.
+// ordered started_at DESC, start_order DESC, pass_id DESC. It never assembles
+// an assessment from the newest scan_runs row of each root.
 func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, error) {
 	passes, err := p.loadRootPasses(ctx, scope)
 	if err != nil {
@@ -176,7 +101,7 @@ func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScop
 }
 
 // readScanLatestAttempt returns the newest pass in any state, ordered
-// started_at DESC, pass_id DESC.
+// started_at DESC, start_order DESC, pass_id DESC.
 func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, error) {
 	passes, err := p.loadRootPasses(ctx, scope)
 	if err != nil {
@@ -198,15 +123,15 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 // readScanStatus returns session-level pass status and open counts by closed
 // severity set (zero counts included), carrying no details, paths, or rules.
 func (p *Provider) readScanStatus(ctx context.Context, roots []RootScope, _ recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
-	passes, err := p.loadAllPasses(ctx, roots)
+	passes, err := p.loadAllPasses(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(passes) == 0 {
 		return nil, nil
 	}
-	var currentID, latestID string
-	latestID = passes[0].PassID
+	var currentID string
+	latestID := passes[0].PassID
 	for _, pass := range passes {
 		if pass.Complete {
 			currentID = pass.PassID

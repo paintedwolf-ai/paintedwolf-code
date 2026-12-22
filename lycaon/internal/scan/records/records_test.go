@@ -95,19 +95,21 @@ func (s *stubPassStore) ListAllPasses(_ context.Context) ([]scanrecords.PassReco
 	return s.passes, nil
 }
 
-func (s *stubPassStore) GetFullPass(_ context.Context, passID string) (*scanbase.FullPass, error) {
+func (s *stubPassStore) FullPass(_ context.Context, passID string) (*scanbase.FullPass, error) {
 	return s.fullPass[passID], nil
 }
 
 type stubAccounting struct {
-	preview scanrecords.AccountingPreview
-	err     error
-	reads   int
-	writes  int
+	preview        scanrecords.AccountingPreview
+	err            error
+	reads          int
+	writes         int
+	lastRootFilter string
 }
 
-func (s *stubAccounting) PreviewAccounting(_ context.Context, _ string, _ scanfindings.SetAside, _ string) (scanrecords.AccountingPreview, error) {
+func (s *stubAccounting) PreviewAccounting(_ context.Context, _, rootCanonicalPath string, _ scanfindings.SetAside, _ string) (scanrecords.AccountingPreview, error) {
 	s.reads++
+	s.lastRootFilter = rootCanonicalPath
 	return s.preview, s.err
 }
 
@@ -200,8 +202,10 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	}
 	acct := &stubAccounting{
 		preview: scanrecords.AccountingPreview{
+			PassID:            "pass-1",
 			InventoryRevision: "rev-1",
 			WorkflowRevision:  "wf-1",
+			ScopeComplete:     true,
 			Rows:              []scanrecords.AccountingRow{{GroupID: "g1", Status: "unaccounted", Selected: true}},
 		},
 	}
@@ -252,12 +256,13 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	}
 	m.End()
 
-	// 4. scan_accounting is pure read-only (writes stay 0) and fails with SCAN_ACCOUNTING_NOT_IN_WORKFLOW outside workflow.
+	// 4. scan_accounting resolves root scope before computing rows, is pure read-only,
+	// and fails with SCAN_ACCOUNTING_NOT_IN_WORKFLOW outside workflow.
 	m.Begin(ctx)
 	var gid, status string
 	testutil.FailErr(t, "scan_accounting", c.QueryRowContext(ctx, "SELECT group_id, status FROM scan_accounting('opengrep', 'rev-1')").Scan(&gid, &status))
-	if gid != "g1" || status != "unaccounted" || acct.writes != 0 || prov.AccountingWrites.Load() != 0 {
-		t.Fatalf("scan_accounting mismatch: gid=%q status=%q writes=%d/%d", gid, status, acct.writes, prov.AccountingWrites.Load())
+	if gid != "g1" || status != "unaccounted" || acct.lastRootFilter != "/repo/a" || acct.writes != 0 || prov.AccountingWrites.Load() != 0 {
+		t.Fatalf("scan_accounting mismatch: gid=%q status=%q rootFilter=%q writes=%d/%d", gid, status, acct.lastRootFilter, acct.writes, prov.AccountingWrites.Load())
 	}
 	m.End()
 
