@@ -269,6 +269,88 @@ rules:
 	}
 }
 
+// TestProjectRuleBlocksPytestMutationModeInProductionWiring verifies Item 5:
+// a command granted real mutation authority (pytest in a write-capable worker)
+// is denied by when: tool_is_write with PROJECT_DENY_WRITE before execution,
+// while read-only commands under the exact same rule succeed.
+func TestProjectRuleBlocksPytestMutationModeInProductionWiring(t *testing.T) {
+	mock := newScriptedLLM().
+		on("project_rule_pytest_denied",
+			toolStep("", call("pytest-denied", "command", map[string]any{"command": "pytest --version"})),
+			textStep("The project rule blocked pytest mutation mode."),
+		).
+		on("project_rule_read_allowed",
+			toolStep("", call("read-ok", "command", map[string]any{"command": "cat note.txt"})),
+			textStep("Read completed."),
+		)
+	recording := llmtest.NewRecordingClient(mock)
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
+	srv := h.Server
+	projectDir := t.TempDir()
+	testutil.FailErr(t, "seed note", os.WriteFile(filepath.Join(projectDir, "note.txt"), []byte("ok-bytes\n"), 0o644))
+	rulesDir := filepath.Join(projectDir, settingsoverlay.DirName(), "rules")
+	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
+	testutil.FailErr(t, "write project rules", os.WriteFile(filepath.Join(rulesDir, "rules.yaml"), []byte(`
+rules:
+  - when: tool_is_write
+    code: PROJECT_DENY_WRITE
+    message: blocked
+`), 0o644))
+
+	openBody := `{"roots":[{"path":"` + projectDir + `"}]}`
+	req := AuthedRequest(t, http.MethodPost, "/v1/projects", strings.NewReader(openBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body = %s", w.Code, w.Body.String())
+	}
+	var p wire.Project
+	testutil.FailErr(t, "unmarshal JSON document", json.Unmarshal(w.Body.Bytes(), &p))
+
+	ctx := context.Background()
+	parent := CreateSessionForProjectHTTP(t, srv, p.ID, wire.SessionPostureBuild)
+	task := wire.WorkerTask{
+		ParentSessionID: parent.ID,
+		AgentType:       "implementer",
+		Prompt:          "run pytest",
+		Brief:           "fixture",
+		Status:          wire.WorkerStatusPending,
+		SpawnReason:     wire.SpawnReasonHumanRequest,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
+	}
+	testutil.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task,
+		project.ProjectScope{ProjectID: p.ID, WorkspacePath: projectDir}, worker.DefaultWorkersConfig()))
+	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
+	testutil.FailErr(t, "enqueue worker job", err)
+	child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, wire.SpawnChildRequest{
+		AgentType:   "implementer",
+		Prompt:      "run pytest",
+		WorkerJobID: jobID,
+	})
+	testutil.FailErr(t, "spawn implementer", err)
+	testutil.FailErr(t, "link child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
+	workerCtx := workercontext.WithJob(ctx, jobID)
+
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_pytest_denied]] run pytest")
+	testutil.FailErr(t, "prompt pytest denied", err)
+	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read messages", err)
+	deniedMsg := findToolCallMessage(t, messages, "pytest-denied")
+	if r := deniedMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeRejected || !slices.Equal(r.Codes, []string{"PROJECT_DENY_WRITE"}) {
+		t.Fatalf("pytest mutation-mode result = %+v, want exact code [PROJECT_DENY_WRITE]", r)
+	}
+
+	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_read_allowed]] read note")
+	testutil.FailErr(t, "prompt read allowed", err)
+	messages, err = h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	testutil.FailErr(t, "read messages", err)
+	readMsg := findToolCallMessage(t, messages, "read-ok")
+	if r := readMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
+		t.Fatalf("read-only command under same rule failed = %+v", r)
+	}
+}
+
 func TestSessionPreparationRejectsInvalidProjectRules(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	srv := h.Server

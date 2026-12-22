@@ -640,6 +640,11 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
 		},
 		{
+			name:    "deny_replace_lines_blocks_sed",
+			profile: sandbox.ToolProfile{ID: "deny-replace-lines", CommandEffects: allEffects, DenyTools: []string{"replace_lines"}},
+			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
+		},
+		{
 			name:    "deny_jq_edit_blocks_yq",
 			profile: sandbox.ToolProfile{ID: "deny-jq-edit", CommandEffects: allEffects, DenyTools: []string{"jq_edit"}},
 			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
@@ -660,6 +665,33 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 			}
 		})
 	}
+
+	// Mixed grants: denying replace_lines blocks sed while allowing yq and reads;
+	// denying jq_edit blocks yq while allowing sed and reads.
+	t.Run("mixed_grants_deny_replace_lines_allows_yq_and_read", func(t *testing.T) {
+		h := newA13Harness(t, sandbox.ToolProfile{ID: "deny-replace-lines", CommandEffects: allEffects, DenyTools: []string{"replace_lines"}})
+		testutil.FailErr(t, "seed config.yaml", os.WriteFile(filepath.Join(h.fixture.Dir, "config.yaml"), []byte("database:\n  password: old\n"), 0o600))
+		out, raw, runErr := h.run(t.Context(), `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`)
+		if runErr != nil || out.Status != 0 {
+			t.Fatalf("yq should succeed when only replace_lines is denied: err=%v raw=%s", runErr, raw)
+		}
+		readOut, readRaw, readErr := h.run(t.Context(), `cat config.yaml`)
+		if readErr != nil || readOut.Status != 0 {
+			t.Fatalf("unrelated read should succeed when only replace_lines is denied: err=%v raw=%s", readErr, readRaw)
+		}
+	})
+	t.Run("mixed_grants_deny_jq_edit_allows_sed_and_read", func(t *testing.T) {
+		h := newA13Harness(t, sandbox.ToolProfile{ID: "deny-jq-edit", CommandEffects: allEffects, DenyTools: []string{"jq_edit"}})
+		testutil.FailErr(t, "seed app.env", os.WriteFile(filepath.Join(h.fixture.Dir, "app.env"), []byte("API_KEY="+h.oldVal+"\n"), 0o600))
+		out, raw, runErr := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`)
+		if runErr != nil || out.Status != 0 {
+			t.Fatalf("sed should succeed when only jq_edit is denied: err=%v raw=%s", runErr, raw)
+		}
+		readOut, readRaw, readErr := h.run(t.Context(), `cat app.env`)
+		if readErr != nil || readOut.Status != 0 {
+			t.Fatalf("unrelated read should succeed when only jq_edit is denied: err=%v raw=%s", readErr, readRaw)
+		}
+	})
 
 	// Verify direct ProfilePolicyEngine composition (without ApprovalPolicyEngine)
 	// also enforces explicit legacy denials with zero secret resolutions.

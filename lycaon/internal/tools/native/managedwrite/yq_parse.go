@@ -203,6 +203,10 @@ func isValidYqVarName(name string) bool {
 	return true
 }
 
+func hasUnsupportedQueryMetadata(q *gojq.Query) bool {
+	return q == nil || q.Meta != nil || len(q.Imports) > 0 || len(q.FuncDefs) > 0
+}
+
 // parseYqSinkExpression accepts ONLY:
 //   - `<literalPath> = $<newVar>`
 //   - `select(<literalPath> == $<oldVar>) | <literalPath> = $<newVar>`
@@ -211,7 +215,7 @@ func isValidYqVarName(name string) bool {
 // with identical literal paths and distinct bound secret variables.
 func parseYqSinkExpression(expr string, secretArgs map[string]string) (*ScalarAssignment, error) {
 	q, err := gojq.Parse(expr)
-	if err != nil || q == nil || len(q.FuncDefs) > 0 {
+	if err != nil || hasUnsupportedQueryMetadata(q) {
 		return nil, outsideSinkReject("yq", "builtin_argument", "expression")
 	}
 
@@ -274,7 +278,7 @@ func parseYqSinkExpression(expr string, secretArgs map[string]string) (*ScalarAs
 }
 
 func parseScalarAssignQuery(q *gojq.Query) ([]nativejq.ScalarPathStep, string, bool) {
-	if q == nil || q.Op != gojq.OpAssign || q.Term != nil || len(q.FuncDefs) > 0 {
+	if hasUnsupportedQueryMetadata(q) || q.Op != gojq.OpAssign || q.Term != nil {
 		return nil, "", false
 	}
 	path, ok := parseLiteralPathQuery(q.Left)
@@ -289,7 +293,7 @@ func parseScalarAssignQuery(q *gojq.Query) ([]nativejq.ScalarPathStep, string, b
 }
 
 func parseSelectEqualityGuard(q *gojq.Query) ([]nativejq.ScalarPathStep, string, bool) {
-	if q == nil || q.Op != 0 || q.Term == nil || len(q.FuncDefs) > 0 {
+	if hasUnsupportedQueryMetadata(q) || q.Op != 0 || q.Term == nil {
 		return nil, "", false
 	}
 	term := q.Term
@@ -297,7 +301,7 @@ func parseSelectEqualityGuard(q *gojq.Query) ([]nativejq.ScalarPathStep, string,
 		return nil, "", false
 	}
 	cond := term.Func.Args[0]
-	if cond == nil || cond.Op != gojq.OpEq || cond.Term != nil || len(cond.FuncDefs) > 0 {
+	if hasUnsupportedQueryMetadata(cond) || cond.Op != gojq.OpEq || cond.Term != nil {
 		return nil, "", false
 	}
 	if path, ok := parseLiteralPathQuery(cond.Left); ok {
@@ -314,7 +318,7 @@ func parseSelectEqualityGuard(q *gojq.Query) ([]nativejq.ScalarPathStep, string,
 }
 
 func parseVarRefQuery(q *gojq.Query) (string, bool) {
-	if q == nil || q.Op != 0 || q.Term == nil || len(q.FuncDefs) > 0 {
+	if hasUnsupportedQueryMetadata(q) || q.Op != 0 || q.Term == nil {
 		return "", false
 	}
 	term := q.Term
@@ -332,7 +336,7 @@ func parseVarRefQuery(q *gojq.Query) (string, bool) {
 }
 
 func parseLiteralPathQuery(q *gojq.Query) ([]nativejq.ScalarPathStep, bool) {
-	if q == nil || q.Op != 0 || q.Term == nil || len(q.FuncDefs) > 0 {
+	if hasUnsupportedQueryMetadata(q) || q.Op != 0 || q.Term == nil {
 		return nil, false
 	}
 	term := q.Term
@@ -385,7 +389,7 @@ func parseLiteralIndex(idx *gojq.Index) (nativejq.ScalarPathStep, bool) {
 }
 
 func parseLiteralBracketQuery(q *gojq.Query) (nativejq.ScalarPathStep, bool) {
-	if q == nil || q.Op != 0 || q.Term == nil || len(q.FuncDefs) > 0 || len(q.Term.SuffixList) != 0 {
+	if hasUnsupportedQueryMetadata(q) || q.Op != 0 || q.Term == nil || len(q.Term.SuffixList) != 0 {
 		return nativejq.ScalarPathStep{}, false
 	}
 	switch q.Term.Type {

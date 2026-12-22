@@ -81,6 +81,26 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 	return &toolrejection.ToolReject{Code: code, Data: data}
 }
 
+func mergePythonRuleRejection(base, ruleReject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if ruleReject == nil {
+		return base
+	}
+	merged := *ruleReject
+	data := make(map[string]any, len(base.Data)+len(ruleReject.Data)+2)
+	if base != nil {
+		for k, v := range base.Data {
+			data[k] = v
+		}
+	}
+	for k, v := range ruleReject.Data {
+		data[k] = v
+	}
+	data["python_guest"] = true
+	data["stopped_operation"] = "workspace publication"
+	merged.Data = data
+	return &merged
+}
+
 func stoppedPythonAdmission(resp *portablepython.ToolResponse) pythonadmission.AdmissionRecord {
 	if resp.AdmissionEvidence != nil && resp.Stop != nil {
 		for _, admission := range resp.AdmissionEvidence.Admissions() {

@@ -16,6 +16,7 @@ import (
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
+	"github.com/lycaon/lycaon/internal/toolsecrets"
 )
 
 // PinRecorder retains source and destination revisions captured by Execute.
@@ -201,12 +202,14 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 		newText, err = applyGuardedLineReplace(ctx, validated.publicLines, displayPath, req.GuardedLine, validated.compiledRegex, validated.matchedLine, resolution)
 	}
 	if err != nil {
+		err = toolsecrets.ReferenceEchoesInError(resolution, err)
 		resolution.Withhold(ctx)
 		return Result{}, err
 	}
 	if deps.MaxFileBytes > 0 && int64(len(newText)) > deps.MaxFileBytes {
+		limitErr := toolsecrets.ReferenceEchoesInError(resolution, tools.CommandLimitExceeded("whole_file_bytes", deps.MaxFileBytes, int64(len(newText))))
 		resolution.Withhold(ctx)
-		return Result{}, tools.CommandLimitExceeded("whole_file_bytes", deps.MaxFileBytes, int64(len(newText)))
+		return Result{}, limitErr
 	}
 	if newText == source.Content {
 		resolution.Withhold(ctx)
@@ -228,6 +231,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	}, writeTC)
 	published := writeRes.Accepted || writeRes.Saved
 	if err != nil {
+		err = toolsecrets.ReferenceEchoesInError(resolution, err)
 		resolution.Withhold(ctx)
 		return Result{Published: published}, err
 	}

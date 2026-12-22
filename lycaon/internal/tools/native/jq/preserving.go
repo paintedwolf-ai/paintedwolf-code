@@ -113,23 +113,46 @@ func (d *PreservingDocument) EncodeWithIndentLimit(query string, values []any, i
 	return out, nil
 }
 
+// DocumentValue pairs an evaluated document value with its source document
+// index (or -1 when synthetic/unknown) so filtered or reordered multi-document
+// edits preserve each surviving document's true source identity.
+type DocumentValue struct {
+	Value      any
+	InputIndex int
+}
+
 // EncodeWithLimit re-encodes transformed document values while enforcing
 // maxBytes before allocation on bounded encoders when maxBytes > 0.
 func (d *PreservingDocument) EncodeWithLimit(query string, values []any, maxBytes int64) (string, error) {
-	if len(values) == 0 {
-		return "", safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{"path": d.path, "query": query})
-	}
 	inputs := d.doc.inputs()
-	if len(inputs) == 1 && len(values) > 1 {
-		return "", safecmd.Reject("JQ_EDIT_RESULT_COUNT", map[string]any{"path": d.path, "count": len(values)})
-	}
-	results := make([]editValue, len(values))
+	docs := make([]DocumentValue, len(values))
 	for i, v := range values {
 		inputIdx := i
 		if inputIdx >= len(inputs) {
 			inputIdx = len(inputs) - 1
 		}
-		results[i] = editValue{value: v, input: inputIdx}
+		docs[i] = DocumentValue{Value: v, InputIndex: inputIdx}
+	}
+	return d.EncodeDocumentsWithLimit(query, docs, maxBytes)
+}
+
+// EncodeDocumentsWithLimit re-encodes transformed document values using each
+// value's explicit source document index (or -1 for synthetic documents).
+func (d *PreservingDocument) EncodeDocumentsWithLimit(query string, docs []DocumentValue, maxBytes int64) (string, error) {
+	if len(docs) == 0 {
+		return "", safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{"path": d.path, "query": query})
+	}
+	inputs := d.doc.inputs()
+	if len(inputs) == 1 && len(docs) > 1 {
+		return "", safecmd.Reject("JQ_EDIT_RESULT_COUNT", map[string]any{"path": d.path, "count": len(docs)})
+	}
+	results := make([]editValue, len(docs))
+	for i, dv := range docs {
+		inputIdx := dv.InputIndex
+		if inputIdx < -1 || inputIdx >= len(inputs) {
+			inputIdx = -1
+		}
+		results[i] = editValue{value: dv.Value, input: inputIdx}
 	}
 	var (
 		out string

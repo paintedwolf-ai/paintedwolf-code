@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -106,6 +107,21 @@ func (d *PythonMutationDoor) mutationTargetFor(root pythondocuments.HostRootConf
 	}
 }
 
+func (d *PythonMutationDoor) checkNativeRules(ctx context.Context, target pythonruntime.CanonicalTarget, resolved mutationTarget, displayPath string) error {
+	if d == nil || d.tctx.Effects.EvaluateNativeRules == nil || d.isScratchTarget(target, resolved) {
+		return nil
+	}
+	bound, err := toolcontract.BindWorkspacePublication(d.operationName())
+	if err != nil {
+		return err
+	}
+	args := map[string]any{}
+	if displayPath != "" {
+		args["path"] = displayPath
+	}
+	return d.tctx.Effects.EvaluateNativeRules(ctx, bound, args)
+}
+
 // ApplyFile publishes a create or write through stageAgentStream/Commit with
 // held-descriptor base-revision precondition verification and records landed
 // text edits on the invocation output.
@@ -117,6 +133,9 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	isScratch := d.isScratchTarget(req.Target, target)
 	_, displayPath := d.editLocation(req.Target, target)
+	if err := d.checkNativeRules(ctx, req.Target, target, displayPath); err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
 	var conflict *pythonruntime.RevisionConflict
 	syntaxChecked := false
 	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
@@ -183,6 +202,10 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
+	_, displayPath := d.editLocation(req.Target, target)
+	if err := d.checkNativeRules(ctx, req.Target, target, displayPath); err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
 	if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
 		d.recordDeleteEdit(req.Target, target, before)
 	}); err != nil {
@@ -251,6 +274,11 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return pythondocuments.PublishResult{}, err
 	}
 	if _, err := d.rootFor(req.Source); err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
+	targetMut := d.mutationTargetFor(root, req.Target.RelPath)
+	_, targetDisplay := d.editLocation(req.Target, targetMut)
+	if err := d.checkNativeRules(ctx, req.Target, targetMut, targetDisplay); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 
@@ -329,6 +357,10 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 		mode = 0o755
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
+	_, displayPath := d.editLocation(req.Target, target)
+	if err := d.checkNativeRules(ctx, req.Target, target, displayPath); err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
 	if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}

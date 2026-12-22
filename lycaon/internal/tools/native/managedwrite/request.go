@@ -62,7 +62,7 @@ func (r *Request) LegacyDeniedTools() ([]string, bool) {
 	}
 	switch {
 	case r.Kind == KindGuardedLineReplace && r.Command == "sed":
-		return []string{"write", "edit"}, true
+		return []string{"write", "edit", "replace_lines"}, true
 	case r.Kind == KindScalarAssign && r.Command == "yq":
 		return []string{"write", "jq_edit"}, true
 	default:

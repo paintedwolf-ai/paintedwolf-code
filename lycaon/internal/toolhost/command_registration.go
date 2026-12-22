@@ -118,7 +118,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		resolvedArgs["script"] = guestScript
 	}
 
-	req, outputReady := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
+	req, outputReady, ruleRejection := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 	req.RawArgs = resolvedArgs
 
 	folderEnv := buildPythonFolderEnv(tc)
@@ -139,6 +139,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	stopCode := ""
 	if resp.Stop != nil {
 		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
+		if ruleReject := ruleRejection.get(); ruleReject != nil {
+			terminalReject = mergePythonRuleRejection(terminalReject, ruleReject)
+		}
 		stopCode = terminalReject.Code
 	}
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
@@ -200,7 +203,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req, outputReady := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req, outputReady, ruleRejection := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -286,6 +289,12 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 				out.StopReject = cloneSettlementRejectForCommand(resp, reject)
 			}
 		}
+		if out.StopReject == nil {
+			if ruleReject := ruleRejection.get(); ruleReject != nil {
+				out.StopReject = cloneSettlementRejectForCommand(resp, ruleReject)
+				out.StopCode = out.StopReject.Code
+			}
+		}
 	}
 	return out, nil
 }
@@ -347,6 +356,43 @@ func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Bou
 	return p.service, p.boundary, p.http, p.secrets
 }
 
+type pythonRuleRejection struct {
+	mu     sync.Mutex
+	reject *toolrejection.ToolReject
+}
+
+func (r *pythonRuleRejection) record(err error) {
+	if r == nil || err == nil {
+		return
+	}
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil {
+		reject = &toolrejection.ToolReject{
+			Code: string(pythonruntime.StopEffectNotAllowed),
+			Data: map[string]any{"reason": err.Error()},
+		}
+	}
+	r.mu.Lock()
+	if r.reject == nil {
+		copied := *reject
+		r.reject = &copied
+	}
+	r.mu.Unlock()
+}
+
+func (r *pythonRuleRejection) get() *toolrejection.ToolReject {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.reject == nil {
+		return nil
+	}
+	copied := *r.reject
+	return &copied
+}
+
 // buildPortablePythonRequest is the single common trusted invocation builder
 // shared by direct `python` and managed `command` Portable Python entries.
 func buildPortablePythonRequest(
@@ -357,7 +403,7 @@ func buildPortablePythonRequest(
 	tc tools.ToolContext,
 	initiatingTool string,
 	readOnly bool,
-) (portablepython.ToolRequest, bool) {
+) (portablepython.ToolRequest, bool, *pythonRuleRejection) {
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	allowedEffects := resolvePythonAllowedEffects(ctx, boundary, tc)
 	source := toolcontract.PythonSource{
@@ -382,6 +428,7 @@ func buildPortablePythonRequest(
 		mutationDoor = native.NewPythonMutationDoor(tc, roots).WithOperation(initiatingTool)
 	}
 	editorBridge := newEditorDocumentsBridgeForOperation(tc, initiatingTool)
+	ruleRejection := &pythonRuleRejection{}
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
@@ -395,12 +442,12 @@ func buildPortablePythonRequest(
 		InitiatingTool:     initiatingTool,
 		ReadOnly:           readOnly,
 		AllowedEffects:     runnerEffects,
-		Policy:             buildPythonSessionPolicy(tc, readOnly),
+		Policy:             buildPythonSessionPolicy(tc, initiatingTool, readOnly, ruleRejection),
 		Roots:              roots,
 		RootSpecs:          rootSpecs,
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
-	}, outputReady
+	}, outputReady, ruleRejection
 }
 
 func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) bool {
@@ -420,9 +467,35 @@ func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) bool {
 	return true
 }
 
-func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {
-	return func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readOnly bool, ruleReject *pythonRuleRejection) pythonadmission.PolicyEvaluator {
+	return func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		switch op.Family {
+		case pythonruntime.EffectFilesystemWrite:
+			if op.Target.Namespace == pythonruntime.NamespaceWorkspace && tc.Effects.EvaluateNativeRules != nil {
+				bound, err := toolcontract.BindWorkspacePublication(initiatingTool)
+				if err != nil {
+					ruleReject.record(err)
+					return pythonadmission.PolicyDecision{
+						Kind:      pythonruntime.DecisionStop,
+						Condition: pythonadmission.ConditionEffectDenied,
+						Reason:    err.Error(),
+					}
+				}
+				args := map[string]any{}
+				if rel := strings.TrimSpace(op.Target.RelPath); rel != "" {
+					args["path"] = rel
+				}
+				if err := tc.Effects.EvaluateNativeRules(ctx, bound, args); err != nil {
+					ruleReject.record(err)
+					return pythonadmission.PolicyDecision{
+						Kind:      pythonruntime.DecisionStop,
+						Condition: pythonadmission.ConditionEffectDenied,
+						Reason:    err.Error(),
+					}
+				}
+			}
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
+
 		case pythonruntime.EffectPreviewListener:
 			if strings.TrimSpace(tc.Identity.SessionID) == "" || readOnly {
 				return pythonadmission.PolicyDecision{

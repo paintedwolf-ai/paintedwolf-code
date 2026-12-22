@@ -111,19 +111,28 @@ func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination t
 		if err != nil {
 			return true, r.fail(err)
 		}
+		docValues := make([]nativejq.DocumentValue, 0, len(nodes))
 		values := make([]any, 0, len(nodes))
 		for _, node := range nodes {
+			if err := checkJSONKeyOrderLoss(displayPath, doc, nil, node); err != nil {
+				return true, err
+			}
 			v, err := candidateNodeToValue(node)
 			if err != nil {
 				return true, r.fail(err)
 			}
+			origin := int(node.GetDocument())
+			if origin < 0 || origin >= doc.DocumentCount() {
+				origin = -1
+			}
 			values = append(values, v)
+			docValues = append(docValues, nativejq.DocumentValue{Value: v, InputIndex: origin})
 		}
 		var encoded string
 		if hasExplicitIndent {
 			encoded, err = doc.EncodeWithIndentLimit(r.expression, values, indentUnit, maxBytes)
 		} else {
-			encoded, err = doc.EncodeWithLimit(r.expression, values, maxBytes)
+			encoded, err = doc.EncodeDocumentsWithLimit(r.expression, docValues, maxBytes)
 		}
 		if err != nil {
 			var budgetErr *nativejq.BudgetExceededError
@@ -147,19 +156,33 @@ func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination t
 		// multi-file eval-all to render with the requested yqlib printer.
 		return false, nil
 	}
+	baseline, err := r.decodeBaselineCandidates(src.text)
+	if err != nil {
+		return true, r.fail(err)
+	}
 	collector := &candidateCollector{}
 	if err := r.evaluate(collector); err != nil {
 		return true, r.fail(err)
 	}
-	values := make([]any, 0, len(collector.nodes))
+	docValues := make([]nativejq.DocumentValue, 0, len(collector.nodes))
 	for _, node := range collector.nodes {
+		origin := int(node.GetDocument())
+		var base *yqlib.CandidateNode
+		if origin >= 0 && origin < len(baseline) {
+			base = baseline[origin]
+		} else {
+			origin = -1
+		}
+		if err := checkUnsupportedCandidateMetadata(doc.Format(), displayPath, base, node); err != nil {
+			return true, err
+		}
 		v, err := candidateNodeToValue(node)
 		if err != nil {
 			return true, r.fail(err)
 		}
-		values = append(values, v)
+		docValues = append(docValues, nativejq.DocumentValue{Value: v, InputIndex: origin})
 	}
-	encoded, err := doc.EncodeWithLimit(r.expression, values, maxBytes)
+	encoded, err := doc.EncodeDocumentsWithLimit(r.expression, docValues, maxBytes)
 	if err != nil {
 		var budgetErr *nativejq.BudgetExceededError
 		if errors.As(err, &budgetErr) {
@@ -365,4 +388,178 @@ func candidateScalarToValue(n *yqlib.CandidateNode) (any, error) {
 	default:
 		return n.Value, nil
 	}
+}
+
+func (r *yqRun) decodeBaselineCandidates(text string) ([]*yqlib.CandidateNode, error) {
+	dec, err := r.decoder()
+	if err != nil {
+		return nil, err
+	}
+	if err := dec.Init(strings.NewReader(text)); err != nil {
+		return nil, err
+	}
+	var out []*yqlib.CandidateNode
+	for {
+		node, err := dec.Decode()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if node != nil {
+			out = append(out, node)
+		}
+	}
+	return out, nil
+}
+
+func isCustomCandidateTag(tag string) bool {
+	if tag == "" {
+		return false
+	}
+	switch tag {
+	case "!!null", "!!bool", "!!int", "!!float", "!!str", "!!timestamp", "!!map", "!!seq":
+		return false
+	default:
+		return true
+	}
+}
+
+func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *yqlib.CandidateNode) error {
+	if cand == nil {
+		return nil
+	}
+	if cand.Kind == yqlib.DocumentNode && len(cand.Content) > 0 {
+		cand = cand.Content[0]
+	}
+	if base != nil && base.Kind == yqlib.DocumentNode && len(base.Content) > 0 {
+		base = base.Content[0]
+	}
+	if format == "yaml" {
+		if isCustomCandidateTag(cand.Tag) && (base == nil || base.Tag != cand.Tag || base.Value != cand.Value) {
+			return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+				"path": displayPath, "format": format, "kind": "tag",
+			})
+		}
+		if base != nil {
+			if cand.HeadComment != base.HeadComment || cand.LineComment != base.LineComment || cand.FootComment != base.FootComment {
+				return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+					"path": displayPath, "format": format, "kind": "comment",
+				})
+			}
+			if cand.Kind == base.Kind && cand.Tag == base.Tag && cand.Style != base.Style {
+				return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+					"path": displayPath, "format": format, "kind": "style",
+				})
+			}
+		} else if cand.HeadComment != "" || cand.LineComment != "" || cand.FootComment != "" {
+			return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+				"path": displayPath, "format": format, "kind": "comment",
+			})
+		}
+	}
+	switch cand.Kind {
+	case yqlib.MappingNode:
+		var baseKeys map[string]int
+		var baseKeyNodes map[string]*yqlib.CandidateNode
+		var baseValNodes map[string]*yqlib.CandidateNode
+		if base != nil && base.Kind == yqlib.MappingNode {
+			baseKeys = make(map[string]int, len(base.Content)/2)
+			baseKeyNodes = make(map[string]*yqlib.CandidateNode, len(base.Content)/2)
+			baseValNodes = make(map[string]*yqlib.CandidateNode, len(base.Content)/2)
+			for i := 0; i+1 < len(base.Content); i += 2 {
+				k := base.Content[i]
+				baseKeys[k.Value] = i / 2
+				baseKeyNodes[k.Value] = k
+				baseValNodes[k.Value] = base.Content[i+1]
+			}
+		}
+		lastBaseIdx := -1
+		for i := 0; i+1 < len(cand.Content); i += 2 {
+			k := cand.Content[i]
+			v := cand.Content[i+1]
+			if baseKeys != nil {
+				if idx, ok := baseKeys[k.Value]; ok {
+					if idx < lastBaseIdx {
+						return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+							"path": displayPath, "format": format, "kind": "key_order",
+						})
+					}
+					lastBaseIdx = idx
+					if format == "yaml" {
+						bk := baseKeyNodes[k.Value]
+						if k.HeadComment != bk.HeadComment || k.LineComment != bk.LineComment || k.FootComment != bk.FootComment {
+							return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+								"path": displayPath, "format": format, "kind": "comment",
+							})
+						}
+						if k.Tag == bk.Tag && k.Style != bk.Style {
+							return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+								"path": displayPath, "format": format, "kind": "style",
+							})
+						}
+					}
+				}
+			}
+			var bv *yqlib.CandidateNode
+			if baseValNodes != nil {
+				bv = baseValNodes[k.Value]
+			}
+			if err := checkUnsupportedCandidateMetadata(format, displayPath, bv, v); err != nil {
+				return err
+			}
+		}
+	case yqlib.SequenceNode:
+		sameLen := base != nil && base.Kind == yqlib.SequenceNode && len(base.Content) == len(cand.Content)
+		for i, elem := range cand.Content {
+			var be *yqlib.CandidateNode
+			if sameLen {
+				be = base.Content[i]
+			}
+			if err := checkUnsupportedCandidateMetadata(format, displayPath, be, elem); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkJSONKeyOrderLoss(displayPath string, doc *nativejq.PreservingDocument, path []string, cand *yqlib.CandidateNode) error {
+	if cand == nil {
+		return nil
+	}
+	switch cand.Kind {
+	case yqlib.MappingNode:
+		candKeys := make([]string, 0, len(cand.Content)/2)
+		keyMap := make(map[string]any, len(cand.Content)/2)
+		for i := 0; i+1 < len(cand.Content); i += 2 {
+			k := cand.Content[i].Value
+			candKeys = append(candKeys, k)
+			keyMap[k] = nil
+		}
+		expectedOrder := doc.OrderedKeys(path, keyMap)
+		if len(expectedOrder) == len(candKeys) {
+			for i := range candKeys {
+				if candKeys[i] != expectedOrder[i] {
+					return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+						"path": displayPath, "format": "json", "kind": "key_order",
+					})
+				}
+			}
+		}
+		for i := 0; i+1 < len(cand.Content); i += 2 {
+			k := cand.Content[i].Value
+			if err := checkJSONKeyOrderLoss(displayPath, doc, append(path, k), cand.Content[i+1]); err != nil {
+				return err
+			}
+		}
+	case yqlib.SequenceNode:
+		for i, elem := range cand.Content {
+			if err := checkJSONKeyOrderLoss(displayPath, doc, append(path, "["+strconv.Itoa(i)+"]"), elem); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
