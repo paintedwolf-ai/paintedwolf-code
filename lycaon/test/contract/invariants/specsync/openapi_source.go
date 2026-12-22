@@ -176,10 +176,12 @@ func openAPICollectRefs(node *yaml.Node) []*yaml.Node {
 				out = append(out, openAPICollectRefs(value)...)
 			}
 		}
-	case yaml.SequenceNode:
+	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, item := range node.Content {
 			out = append(out, openAPICollectRefs(item)...)
 		}
+	case yaml.ScalarNode:
+		return nil
 	case yaml.AliasNode:
 		return openAPICollectRefs(node.Alias)
 	}

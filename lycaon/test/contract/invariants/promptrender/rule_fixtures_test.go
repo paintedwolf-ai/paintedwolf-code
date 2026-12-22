@@ -155,7 +155,7 @@ func TestPromptInputs(t *testing.T) {
 				want  invariantstest.Outcome
 			}{{tc.invalid, invariantstest.Violates}, {tc.valid, invariantstest.Passes}} {
 				c := invariantstest.Fixture(t, invariantstest.With(tc.support, map[string]string{tc.file: row.input}))
-				defer c.Close()
+				t.Cleanup(func() { c.Close() })
 				result := invariants.Evaluate(c, rule)
 				invariantstest.Expect(t, result, row.want, 1)
 				if row.want == invariantstest.Violates {

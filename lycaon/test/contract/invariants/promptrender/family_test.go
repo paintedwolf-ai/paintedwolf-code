@@ -5,12 +5,13 @@ import (
 	"os"
 	"testing"
 
-	"github.com/paintedwolf-ai/snib/snibtest"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
+
+	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
 func TestMain(m *testing.M) {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -252,7 +253,7 @@ func (s *conventionSpec) properties() []schemaProperty {
 		}
 		props := asMap(node["properties"])
 		for _, name := range sortedNames(props) {
-			path := append(source[:len(source):len(source)], "properties", name)
+			path := append(slices.Clone(source), "properties", name)
 			out = append(out, schemaProperty{Source: path, Owner: owner, Name: name, Schema: asMap(props[name])})
 			walk(owner, asMap(props[name]), path)
 		}
