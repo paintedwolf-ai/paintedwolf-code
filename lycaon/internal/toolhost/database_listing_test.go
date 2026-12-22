@@ -134,8 +134,8 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		}
 	}
 	dir := filepath.VolumeName(f.ScratchDir) + filepath.FromSlash("/@db/")
-	check(direct, "list_dir", "peer.db\nroot.db\n")
-	check(glob, "list_dir", dir+"peer.db\n"+dir+"root.db\n")
+	check(direct, "list_dir", "peer.db\nrecords.db\nroot.db\n")
+	check(glob, "list_dir", dir+"peer.db\n"+dir+"records.db\n"+dir+"root.db\n")
 	check(`stat -c '%s' "$db/root.db"`, "stat", "0\n")
 	reg.Roots[1].Visible = false
 	for _, script := range []string{direct, glob} {
@@ -161,8 +161,8 @@ func TestDatabaseListingAuthority(t *testing.T) {
 	}
 	frame, err = d.Capture(ctx, reg, reg.Scope)
 	testutil.FailErr(t, "renew after revocation", err)
-	check(direct, "list_dir", "root.db\n")
-	check(glob, "list_dir", dir+"root.db\n")
+	check(direct, "list_dir", "records.db\nroot.db\n")
+	check(glob, "list_dir", dir+"records.db\n"+dir+"root.db\n")
 	outside := t.TempDir()
 	testutil.FailErr(t, "outside marker", os.WriteFile(filepath.Join(outside, "not-visible"), nil, 0600))
 	raw, err := f.Call(t, ctx, direct+" '"+outside+"'")
@@ -238,8 +238,8 @@ func TestDatabaseListingNamesake(t *testing.T) {
 		physical     bool
 	}{
 		{`ls "$db"`, "db.db\nmarker\n", true},
-		{`ls "$db_2"`, "db.db\n", false},
-		{`ls @db_2`, "db.db\n", false},
+		{`ls "$db_2"`, "db.db\nrecords.db\n", false},
+		{`ls @db_2`, "db.db\nrecords.db\n", false},
 	} {
 		got := callComposedProgram(t, f, probe.script)
 		if got.Status != 0 || got.Stdout != probe.want {
@@ -498,7 +498,7 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	t.Cleanup(func() { _ = py.Close(context.Background()) })
-	runner := &portablePythonRunner{boundary: f.Boundary}
+	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources())}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)

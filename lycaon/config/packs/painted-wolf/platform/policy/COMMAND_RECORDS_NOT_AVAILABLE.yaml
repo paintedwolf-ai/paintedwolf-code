@@ -1,0 +1,92 @@
+spec_version: "1.0"
+id: COMMAND_RECORDS_NOT_AVAILABLE
+kind: policy
+on: tool.rejected
+selector:
+  tools: [command, verify, python]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_relation, paintedwolf.database_statement, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_kind, paintedwolf.records_reader, paintedwolf.records_scope, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_RECORDS_NOT_AVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Requested host records are not available in this session
+what: >-
+  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.
+cause: >-
+  This session's profile, approval rules, or topology withhold these host records from this request.
+why: >-
+  This statement did not run.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+fix: >-
+  {% if paintedwolf.database_discovery %}Inspect available relations with .tables on {{ paintedwolf.database_discovery }}.{% else %}Use only the relations available to this session.{% endif %}{% if paintedwolf.records_reader %} Ask the {{ paintedwolf.records_reader }} if these records are needed.{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: sandbox-withheld-worker
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: processes
+      database_discovery: '"$db/records.db"'
+      records_kind: sandbox
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: root-withheld-worker
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: definitions
+      database_discovery: '"$db/records.db"'
+      records_kind: root
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: session-effectful-source-person
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: command_results
+      database_discovery: '"$db/records.db"'
+      records_kind: session
+      records_reader: person
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: coordination-withheld-after-commits
+    vars:
+      tool: command
+      database_statement: 3
+      database_commits: 2
+      database_relation: workers
+      database_discovery: '"$db/records.db"'
+      records_kind: coordination
+      records_reader: person
+      program_effects_final: true
+      program_completed_effects: 2
+      program_uncertain_effects: 0
+  - id: review-withheld-no-discovery
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: review_runs
+      records_kind: review
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: worker-scope-widening-refused
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: observations
+      database_discovery: '"$db/records.db"'
+      records_kind: session
+      records_scope: project
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: empty-facts-fallback
+    vars:
+      tool: command

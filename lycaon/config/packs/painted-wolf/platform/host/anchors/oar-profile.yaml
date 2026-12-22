@@ -633,7 +633,13 @@ host_facts:
    type: bool
  - name: paintedwolf.records_example
    type: string
+ - name: paintedwolf.records_kind
+   type: string
+ - name: paintedwolf.records_reader
+   type: string
  - name: paintedwolf.records_required
+   type: string
+ - name: paintedwolf.records_scope
    type: string
  - name: paintedwolf.records_write_target
    type: string

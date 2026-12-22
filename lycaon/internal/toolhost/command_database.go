@@ -5,19 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -30,7 +35,7 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
-func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		spec, ok, err := commandprogram.ResolveCommand(args)
 		if err != nil || !ok {
@@ -40,7 +45,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		if err != nil || len(bound.Operands()) == 0 {
 			return "", false
 		}
-		if _, _, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value); err != nil {
+		_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
+		if err != nil {
 			return "", false
 		}
 		tc := root.ToolContext()
@@ -49,7 +55,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return "", false
 		}
 		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-		return commandmode.SelectDatabaseMode(bound, tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+		recordsScoped := false
+		if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+			recordsScoped = true
+		}
+		return commandmode.SelectDatabaseMode(bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
@@ -80,7 +90,13 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return command.NativePrepared{}, err
 		}
 		scope := command.DatabaseScopeFor(dispatch, request)
-		mode, known := commandmode.SelectDatabaseMode(bound, !scope.Writable)
+		recordsScoped := false
+		if tc := paths.ToolContext(); boundary != nil {
+			if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+				recordsScoped = true
+			}
+		}
+		mode, known := commandmode.SelectDatabaseMode(bound, entry.Records() || recordsScoped || !scope.Writable)
 		if !known {
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}
@@ -112,9 +128,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
 				execution := request.Invocation.Identity.ExecutionID
+				bindRecordsAuthority(&tc, getGate, getReviews)
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
-				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
+				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
@@ -205,7 +222,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, err
 	}
 	attach := databaseAnalysis(parent, parser, frame)
-	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
+	base, err := frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
 		for _, r := range tc.Source.Roots {
 			if r.ID != rootID || r.Outside {
 				continue
@@ -227,6 +244,135 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		}
 		return nil, nil, workspace.ErrUnavailable
 	})
+	if err != nil {
+		return nil, err
+	}
+	if boundary == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	denied, asked, err := evaluateRecordsApprovalRules(parent, tc)
+	if err != nil {
+		return nil, err
+	}
+	top := buildRecordsTopology(tc)
+	reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), denied, asked, top)
+	if !ok {
+		return nil, workspace.ErrUnavailable
+	}
+	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
+	withReach, ok := base.(interface {
+		WithReach(*recordrelations.Reach) shell.Broker
+	})
+	if !ok {
+		return nil, workspace.ErrUnavailable
+	}
+	return withReach.WithReach(&reach), nil
+}
+
+func bindRecordsAuthority(tc *tools.ToolContext, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals) {
+	if tc.Host.RecordsApprovalGate == nil && getGate != nil {
+		tc.Host.RecordsApprovalGate = getGate()
+	}
+	if tc.Host.RecordsAdmitAsk == nil && getReviews != nil {
+		if rev := getReviews(); rev != nil {
+			snapshot := *tc
+			tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
+				return rev.ApproveRecordsKinds(ctx, snapshot, kinds, rels)
+			}
+		}
+	}
+}
+
+func evaluateRecordsApprovalRules(ctx context.Context, tc tools.ToolContext) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, error) {
+	gate := tc.Host.RecordsApprovalGate
+	if gate == nil {
+		return nil, nil, workspace.ErrUnavailable
+	}
+	var denied, asked map[recordrelations.Kind]bool
+	for _, kind := range recordrelations.Kinds {
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "sqlite3"},
+			Scope: hitl.ActionScope{
+				ProjectID:     tc.Identity.ProjectID,
+				SessionID:     tc.Identity.SessionID,
+				RootSessionID: tc.ChatSessionID(),
+			},
+			Resources: hitl.ActionResources{
+				ApprovalCategory: string(settings.ApprovalCategoryRecords),
+				ApprovalSubject:  string(kind),
+			},
+		}
+		res, err := gate.Evaluate(ctx, action)
+		if err != nil {
+			return nil, nil, err
+		}
+		if res == nil {
+			continue
+		}
+		if res.Denied {
+			if denied == nil {
+				denied = map[recordrelations.Kind]bool{}
+			}
+			denied[kind] = true
+			continue
+		}
+		if res.Required() && !hitl.CurrentActionReviewCovers(action, res.Decision, res.DetectionCitation, res.MatchedRules) {
+			if asked == nil {
+				asked = map[recordrelations.Kind]bool{}
+			}
+			asked[kind] = true
+		}
+	}
+	return denied, asked, nil
+}
+
+func buildRecordsTopology(tc tools.ToolContext) recordrelations.Topology {
+	visibleRoots := make(map[string]bool, len(tc.Source.Roots))
+	for _, r := range tc.Source.Roots {
+		if !r.Outside && r.ID != "" {
+			visibleRoots[r.ID] = true
+		}
+	}
+	isWorker := strings.TrimSpace(tc.Identity.WorkerJobID) != "" ||
+		strings.TrimSpace(tc.Identity.ParentSessionID) != ""
+	workerID := strings.TrimSpace(tc.Identity.WorkerJobID)
+	legID := strings.TrimSpace(tc.Identity.WorkerLegID)
+	sandboxID := strings.TrimSpace(tc.Host.SandboxID)
+	cloneSet := func(in map[string]bool) map[string]bool {
+		if in == nil {
+			return nil
+		}
+		out := make(map[string]bool, len(in))
+		for k, v := range in {
+			if v {
+				out[k] = true
+			}
+		}
+		return out
+	}
+	clonePairs := func(in map[string]string) map[string]string {
+		if in == nil {
+			return nil
+		}
+		out := make(map[string]string, len(in))
+		for k, v := range in {
+			if wk := strings.TrimSpace(k); wk != "" {
+				out[wk] = strings.TrimSpace(v)
+			}
+		}
+		return out
+	}
+	return recordrelations.Topology{
+		SessionID:           tc.Identity.SessionID,
+		RootSessionID:       tc.ChatSessionID(),
+		LegID:               legID,
+		WorkerID:            workerID,
+		SandboxID:           sandboxID,
+		IsWorker:            isWorker,
+		VisibleRoots:        visibleRoots,
+		ReviewAssignments:   cloneSet(tc.Host.ReviewAssignments),
+		ChildWorkerSessions: clonePairs(tc.Host.ChildWorkerSessions),
+	}
 }
 
 // One invocation can acquire the same verified root more than once. Each

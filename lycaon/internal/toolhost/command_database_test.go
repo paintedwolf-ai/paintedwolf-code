@@ -24,6 +24,8 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -91,14 +93,14 @@ func TestComposedSessionSQLite(t *testing.T) {
 	original, err := os.ReadFile(ordinary)
 	testutil.FailErr(t, "before image", err)
 	for _, tc := range []struct{ script, want string }{
-		{`ls "$db"`, "root.db\n"},
-		{`ls "$db"/*.db`, filepath.FromSlash("/@db/root.db") + "\n"},
+		{`ls "$db"`, "records.db\nroot.db\n"},
+		{`ls "$db"/*.db`, filepath.FromSlash("/@db/records.db") + "\n" + filepath.FromSlash("/@db/root.db") + "\n"},
 		{`stat -c '%s' "$db/root.db"`, "0\n"},
 		{`cd "$db" && sqlite3 -readonly root.db 'select 19'`, "19\n"},
 		{`sqlite3 -readonly @db/root.db 'select 31'`, "31\n"},
 		{`sqlite3 -readonly "$db/root.db" "select 41+1"`, "42\n"},
 		{`printf 'select 11;\n' | sqlite3 -readonly "$db/root.db" | cat`, "11\n"},
-		{`sqlite3 -readonly "$db"/*.db 'select 13'`, "13\n"},
+		{`sqlite3 -readonly "$db"/ro*.db 'select 13'`, "13\n"},
 		{`sqlite3 -readonly "$db/root.db" 'select 17' && sqlite3 -readonly @db/root.db 'select 18'`, "17\n18\n"},
 		{`sqlite3 -readonly "$db/root.db" <<'SQL'
 select 17;
@@ -423,6 +425,7 @@ func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 func (j *databaseJourney) checkReadRevocation(t *testing.T, ctx context.Context, effective *sandbox.ToolProfile) {
 	t.Helper()
 	tc := *j.latest
+	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	ctx = tools.SandboxScopeContext(ctx, tc)
 	ctx, _, err := toolprofiles.NewProfilePolicyEngine(j.f.Boundary).FreezeCommandProfile(ctx, tc.ProfileID())
 	testutil.FailErr(t, "freeze effective command profile", err)

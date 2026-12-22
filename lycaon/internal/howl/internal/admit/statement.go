@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 )
 
@@ -56,8 +58,9 @@ type Refusal struct {
 	ReadOnly bool
 	// Records is set for a write to a record relation or into the records
 	// database; Target names the object the statement tried to change.
-	Records bool
-	Target  string
+	Records      bool
+	Target       string
+	NotAvailable *recordrelations.NotAvailableError
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -80,8 +83,14 @@ type Policy struct {
 	Objects  map[string]schema.Object
 	ReadOnly bool
 	// Records marks main as the records database, which holds no saved work.
-	Records  bool
-	Schemas  map[string]bool
+	Records bool
+	Schemas map[string]bool
+	// Sourceless names attached schemas that bear no source relations, so
+	// they never originate a graph read.
+	Sourceless map[string]bool
+	// Reach pins the actor's record-kind, execution-capability and command-scope
+	// authority for this invocation. Nil means unrestricted (legacy callers).
+	Reach    *recordrelations.Reach
 	metadata bool
 }
 
@@ -159,6 +168,10 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 	err := sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
+			if denyErr := a.reachRefusal(action); denyErr != nil {
+				denied = &Refusal{Code: code, NotAvailable: denyErr}
+				return sqlite.AuthorizerDeny
+			}
 			if !a.record(p, action) {
 				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
 				if target, ok := a.recordWrite(action); ok {
@@ -241,10 +254,13 @@ func (a Policy) record(p *Plan, v Action) bool {
 		return true
 	case sqlite.AuthRead:
 		// SQLite sometimes omits the schema for count(*) or EXISTS.
-		// Every graph-bearing schema is a possible origin in that case.
+		// Every graph-bearing schema is a possible origin for graph tables,
+		// and every non-temp, non-howl schema (including sourceless records
+		// databases) is a possible origin for record relations.
 		if db == "" && (a.Objects[x].Kind == schema.Graph || a.Objects[x].Kind == schema.Record) {
+			isRecord := a.Objects[x].Kind == schema.Record
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != "howl" {
+				if alias != "temp" && alias != "howl" && (isRecord || !a.Sourceless[alias]) {
 					p.read(Object{alias, x}, y)
 				}
 			}
@@ -327,15 +343,7 @@ func (a Policy) pragma(name, arg, db string) bool {
 	return false
 }
 func allowedFunction(name string, ddl bool) bool {
-	switch name {
-	case "sqlite_rename_table", "sqlite_rename_column", "sqlite_rename_test", "sqlite_drop_column", "sqlite_rename_quotefix":
-		return ddl
-	case "abs", "char", "coalesce", "concat", "concat_ws", "format", "glob", "hex", "ifnull", "iif", "instr", "length", "like", "lower", "ltrim", "nullif", "octet_length", "printf", "quote", "replace", "round", "rtrim", "sign", "substr", "substring", "trim", "typeof", "unicode", "upper", "zeroblob",
-		"avg", "count", "group_concat", "max", "min", "string_agg", "sum", "total", "row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile", "lag", "lead", "first_value", "last_value", "nth_value",
-		"json", "json_array", "json_array_length", "json_extract", "json_object", "json_quote", "json_type", "json_valid", "json_group_array", "json_group_object", "->", "->>", "date", "time", "datetime", "strftime", "unixepoch", "julianday", "changes", "last_insert_rowid", "sqlite_version":
-		return true
-	}
-	return false
+	return hardening.FunctionAllowed(name, ddl)
 }
 
 func (p *Plan) read(o Object, y string) {
@@ -401,4 +409,56 @@ func (a Policy) recordWrite(v Action) (string, bool) {
 		return x, true
 	}
 	return "", false
+}
+
+// reachRefusal checks per-relation reach and producer-starting execution
+// capabilities on every AuthRead and metadata PRAGMA. Because SQLite fires
+// AuthRead for every underlying table through views, joins, subqueries, TEMP
+// objects and saved views, this check is automatically recursive.
+func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
+	if a.Reach == nil || a.metadata {
+		return nil
+	}
+	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
+	var target string
+	switch v.Code {
+	case sqlite.AuthRead:
+		target = x
+	case sqlite.AuthPragma:
+		if !a.pragma(x, y, db) {
+			return nil
+		}
+		target = y
+		if db == "" {
+			db = "main"
+		}
+	default:
+		return nil
+	}
+	if db == "temp" || db == "howl" || isSchema(target) || target == "sqlite_sequence" || strings.HasPrefix(target, "howl_") || strings.HasPrefix(target, "sqlite_") || strings.HasPrefix(target, "pragma_") {
+		return nil
+	}
+	if db != "" {
+		if !a.Schemas[db] {
+			return nil
+		}
+		if allowed, err := a.Reach.CanReadObject(target, !a.Sourceless[db]); !allowed {
+			return err
+		}
+		return nil
+	}
+	// Unqualified AuthRead: check every bound non-temp/non-howl schema that can hold target.
+	for alias := range a.Schemas {
+		if alias == "temp" || alias == "howl" {
+			continue
+		}
+		isRootDB := !a.Sourceless[alias]
+		if !isRootDB && a.Objects[target].Kind != schema.Record {
+			continue
+		}
+		if allowed, err := a.Reach.CanReadObject(target, isRootDB); !allowed {
+			return err
+		}
+	}
+	return nil
 }

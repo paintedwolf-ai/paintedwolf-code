@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -17,6 +18,7 @@ import (
 	reposurvey "github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -49,8 +51,12 @@ type programOwnerTools struct {
 	privateGit *privategit.Manager
 	registry   *tools.DefaultRegistry
 	// spills wraps each program's textutil spill storage when set.
-	spills   func(textutil.SpillStorage) textutil.SpillStorage
-	startSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
+	spills          func(textutil.SpillStorage) textutil.SpillStorage
+	startSSH        func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
+	approvalGate    hitl.ApprovalGate
+	reviews         *toolexecution.Approvals
+	getApprovalGate func() hitl.ApprovalGate
+	getReviews      func() *toolexecution.Approvals
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
@@ -158,7 +164,17 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
-		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths)
+		gateFn := t.getApprovalGate
+		if gateFn == nil {
+			gate := t.approvalGate
+			gateFn = func() hitl.ApprovalGate { return gate }
+		}
+		reviewsFn := t.getReviews
+		if reviewsFn == nil {
+			rev := t.reviews
+			reviewsFn = func() *toolexecution.Approvals { return rev }
+		}
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, gateFn, reviewsFn, memory, paths)
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue

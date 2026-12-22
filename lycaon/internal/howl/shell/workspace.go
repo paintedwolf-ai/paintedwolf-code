@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 )
 
@@ -134,8 +135,10 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
-		return nil, err
+	if !main.Records {
+		if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
+			return nil, err
+		}
 	}
 	s.records, err = recordsql.Register(s.store.driver)
 	if err != nil {
@@ -144,7 +147,12 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
+	s.records.BindReach("main", main.Reach)
+	ro := readonly || main.ReadOnly
+	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
+		ro = true
+	}
+	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
@@ -187,8 +195,11 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 }
 
 func validLease(ctx context.Context, l *Lease) error {
-	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || l.Source == nil {
+	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || (l.Source == nil) != l.Records {
 		return fail(Admission, "invalid database lease")
+	}
+	if l.Records && (!l.New || !l.Memory || !l.ReadOnly) {
+		return fail(Admission, "invalid records lease")
 	}
 	return l.Validate(ctx)
 }
@@ -260,6 +271,10 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err != nil {
 		return err
 	}
+	records, err := schema.Records()
+	if err != nil {
+		return err
+	}
 	for _, o := range objects {
 		s.policy.Objects[o.Qualified()] = o
 		if o.Kind == schema.Catalog {
@@ -268,12 +283,19 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			}
 		}
 	}
+	for _, o := range records {
+		s.policy.Objects[o.Name] = o
+	}
 	var n int
 	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 && bootstrap {
-		if err := s.create(ctx, objects); err != nil {
+		layout := objects
+		if s.leases["main"].Records {
+			layout = records
+		}
+		if err := s.create(ctx, layout); err != nil {
 			return err
 		}
 	}
@@ -334,6 +356,9 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 	}
 	for _, o := range objects {
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {
+			continue
+		}
+		if s.leases[alias].Records && o.Kind != schema.Record {
 			continue
 		}
 		if _, err := s.c.ExecContext(ctx, qualify(o.PhysicalSQL())); err != nil {

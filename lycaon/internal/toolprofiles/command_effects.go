@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -20,6 +21,26 @@ func (p *ProfilePolicyEngine) CommandEffects(ctx context.Context, profileID stri
 		return 0, fmt.Errorf("profile boundary has no command effect contract")
 	}
 	return source.CommandEffects(ctx, profileID)
+}
+
+// ProfileRecordsReach delegates to the executor's profile boundary to compute
+// the effective records reach for profileID.
+func (p *ProfilePolicyEngine) ProfileRecordsReach(
+	ctx context.Context,
+	sessionID string,
+	profileID string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	if p == nil {
+		return recordrelations.Reach{}, false
+	}
+	source, ok := p.boundary.(interface {
+		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
+	})
+	if !ok {
+		return recordrelations.Reach{}, false
+	}
+	return source.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }
 
 // FreezeCommandProfile captures the same complete effective profile for effect

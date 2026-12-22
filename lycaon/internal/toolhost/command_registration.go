@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -41,11 +43,22 @@ import (
 // portablePythonRunner holds an optional live portablepython.Service for the
 // direct `python` tool handler.
 type portablePythonRunner struct {
-	mu       sync.RWMutex
-	service  *portablepython.Service
-	boundary *sandbox.Boundary
-	http     pythonhttp.HTTPAuthority
-	secrets  *toolexecution.Secrets
+	mu           sync.RWMutex
+	service      *portablepython.Service
+	boundary     *sandbox.Boundary
+	http         pythonhttp.HTTPAuthority
+	secrets      *toolexecution.Secrets
+	approvalGate hitl.ApprovalGate
+	reviews      *toolexecution.Approvals
+}
+
+func (p *portablePythonRunner) SetApprovalGate(gate hitl.ApprovalGate) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.approvalGate = gate
+	p.mu.Unlock()
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -119,6 +132,19 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		resolvedArgs["script"] = guestScript
 	}
 
+	if tc.Host.RecordsApprovalGate == nil || tc.Host.RecordsAdmitAsk == nil {
+		p.mu.RLock()
+		if tc.Host.RecordsApprovalGate == nil {
+			tc.Host.RecordsApprovalGate = p.approvalGate
+		}
+		rev := p.reviews
+		p.mu.RUnlock()
+		if tc.Host.RecordsAdmitAsk == nil && rev != nil {
+			tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
+				return rev.ApproveRecordsKinds(ctx, tc, kinds, rels)
+			}
+		}
+	}
 	req := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 	req.RawArgs = resolvedArgs
 
@@ -339,10 +365,14 @@ func buildPortablePythonRequest(
 	}
 	editorBridge := newEditorDocumentsBridge(tc)
 
+	var workspaceHelp func(context.Context, string, string) (string, error)
+	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
+		workspaceHelp = renderWorkspaceHelp
+	}
 	http.Tool = tc
 	return portablepython.ToolRequest{
 		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool),
-		WorkspaceHelp:      renderWorkspaceHelp,
+		WorkspaceHelp:      workspaceHelp,
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,

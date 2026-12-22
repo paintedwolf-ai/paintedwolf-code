@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -227,6 +228,12 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	if native && spec.Name != "external" && !prefixCommands[spec.Name] {
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
+	}
+	if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
+			reject := recordsScopeReject(spec.Name, reach.ReaderRole())
+			return d.refuseArgv(ctx, spec, request, reject, streams)
+		}
 	}
 	switch {
 	case !native || spec.Name == "external":
@@ -462,6 +469,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
+		if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+			return d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reach.ReaderRole()), streams)
+		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
 			request.Gap = gap
 			return d.invokeExternal(ctx, request, streams)
@@ -483,6 +493,11 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
+	if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reach); scopeErr != nil {
+			return d.refuseArgv(ctx, spec, request, scopeErr, streams)
+		}
+	}
 	if err := checkPhysicalTargets(d.paths, prepared.Review.PathTargets); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}

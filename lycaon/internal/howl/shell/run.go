@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Run executes one broker-bound invocation. Status 3 preserves incomplete
@@ -57,12 +58,31 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
-			err = s.script(ctx, in.Stdin)
+			if s.records != nil && s.records.HasAnyAsk() {
+				var buf []byte
+				buf, err = io.ReadAll(io.LimitReader(in.Stdin, int64(sqlconn.MaxSQL*MaxStatements)+1))
+				if err == nil && len(buf) > sqlconn.MaxSQL*MaxStatements {
+					err = fail(BudgetExceeded, "script exceeds input limit")
+				}
+				if err == nil {
+					err = s.precheckRecordsAsk(ctx, []string{string(buf)})
+				}
+				if err == nil {
+					err = s.script(ctx, bytes.NewReader(buf))
+				}
+			} else {
+				err = s.script(ctx, in.Stdin)
+			}
 		}
 	} else {
-		for _, text := range opts.Statements {
-			if err = s.script(ctx, strings.NewReader(text)); err != nil {
-				break
+		if s.records != nil && s.records.HasAnyAsk() {
+			err = s.precheckRecordsAsk(ctx, opts.Statements)
+		}
+		if err == nil {
+			for _, text := range opts.Statements {
+				if err = s.script(ctx, strings.NewReader(text)); err != nil {
+					break
+				}
 			}
 		}
 	}
@@ -75,6 +95,43 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 }
 
 var errQuit = errors.New("end of SQLite input")
+
+type stmtClass int
+
+const (
+	stmtEmpty stmtClass = iota
+	stmtAttach
+	stmtMetadata
+	stmtSQL
+)
+
+type stmtDispatch struct {
+	class   stmtClass
+	attach  attachRequest
+	metaDB  string
+	metaSQL string
+}
+
+// classifyStatement performs side-effect-free statement classification and
+// static admission shared by preflight and execution.
+func (s *session) classifyStatement(toks []string) (stmtDispatch, error) {
+	if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
+		return stmtDispatch{class: stmtEmpty}, nil
+	}
+	switch admit.Fold(toks[0]) {
+	case "attach", "detach":
+		req, err := s.admitAttach(toks)
+		return stmtDispatch{class: stmtAttach, attach: req}, err
+	}
+	db, query, err := metadataQuery(toks)
+	if err != nil {
+		return stmtDispatch{class: stmtMetadata}, err
+	}
+	if query != "" {
+		return stmtDispatch{class: stmtMetadata, metaDB: db, metaSQL: query}, nil
+	}
+	return stmtDispatch{class: stmtSQL}, nil
+}
 
 func (s *session) statement(ctx context.Context, text string, toks []string) error {
 	if len(toks) == 0 || len(toks) == 1 && toks[0] == ";" {
@@ -89,15 +146,16 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	}
 	start := len(s.result.Evidence)
 	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
-		switch admit.Fold(toks[0]) {
-		case "attach", "detach":
-			clear(s.store.evaluated)
-			return s.attach(ctx, toks)
-		}
-		if db, query, err := metadataQuery(toks); err != nil {
+		d, err := s.classifyStatement(toks)
+		if err != nil {
 			return err
-		} else if query != "" {
-			return s.metadata(ctx, db, query)
+		}
+		switch d.class {
+		case stmtAttach:
+			clear(s.store.evaluated)
+			return s.executeAttach(ctx, d.attach)
+		case stmtMetadata:
+			return s.metadata(ctx, d.metaDB, d.metaSQL)
 		}
 		before := s.module.Declarations()
 		p, err := s.store.policy.Compile(s.store.c, text, toks)
@@ -139,6 +197,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if p.Intent != "" && deps.incomplete() {
 			return errors.New("incomplete edit selection")
 		}
+		if err := s.checkRecordsAsk(ctx, p); err != nil {
+			return err
+		}
 		if err := s.execute(ctx, p, deps); err != nil {
 			if cause := s.records.Failure(); cause != nil {
 				return errors.Join(cause, err)
@@ -177,6 +238,165 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(toks, err)
 	}
 	return err
+}
+
+type recordsAskGroup struct {
+	reach *recordrelations.Reach
+	kinds []recordrelations.Kind
+	rels  []recordrelations.Name
+}
+
+func (s *session) collectRecordsAsk(p *admit.Plan, order *[]*recordrelations.Reach, groups map[*recordrelations.Reach]*recordsAskGroup) {
+	if s == nil || s.records == nil || p == nil || len(p.Reads) == 0 {
+		return
+	}
+	for obj := range p.Reads {
+		reach := s.records.Reach(strings.ToLower(obj.DB))
+		if reach == nil {
+			continue
+		}
+		meta, ok := recordrelations.Lookup(obj.Name)
+		if !ok || !reach.NeedsApproval(meta.Kind) {
+			continue
+		}
+		g := groups[reach]
+		if g == nil {
+			g = &recordsAskGroup{reach: reach}
+			groups[reach] = g
+			*order = append(*order, reach)
+		}
+		g.kinds = append(g.kinds, meta.Kind)
+		g.rels = append(g.rels, meta.Name)
+	}
+}
+
+var errPreflightStop = errors.New("preflight stop")
+
+// precheckRecordsAsk combines known ask demand across reachable, bounded
+// statements in one invocation before statement 1 executes. It shares the
+// exact side-effect-free dot and metadata validation with execution and
+// enforces the same statement budget (MaxStatements), byte limits, lease
+// validation, cancellation, and statement meter so unreachable or rejected
+// statements never trigger approval prompts.
+func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) error {
+	if s == nil || s.records == nil || !s.records.HasAnyAsk() {
+		return nil
+	}
+	var order []*recordrelations.Reach
+	groups := map[*recordrelations.Reach]*recordsAskGroup{}
+	planned := 0
+	stopped := false
+	for _, script := range scripts {
+		if stopped {
+			break
+		}
+		err := s.scanScript(ctx, strings.NewReader(script),
+			func(line string) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				_, present, parseErr := s.parseDot(line)
+				if !present {
+					if parseErr != nil {
+						return errPreflightStop
+					}
+					return nil
+				}
+				planned++
+				if planned > MaxStatements {
+					return errPreflightStop
+				}
+				if err := s.store.leases["main"].Validate(ctx); err != nil {
+					return err
+				}
+				if parseErr != nil {
+					return errPreflightStop
+				}
+				return nil
+			},
+			func(text string, toks []string) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
+					return nil
+				}
+				planned++
+				if planned > MaxStatements {
+					return errPreflightStop
+				}
+				if err := s.store.leases["main"].Validate(ctx); err != nil {
+					return err
+				}
+				d, err := s.classifyStatement(toks)
+				if err != nil {
+					return errPreflightStop
+				}
+				switch d.class {
+				case stmtEmpty, stmtMetadata:
+					return nil
+				case stmtAttach:
+					// A valid ATTACH/DETACH alters attached schemas and cannot
+					// be modeled without peer opens or effects; defer dependent
+					// demand to runtime.
+					return errPreflightStop
+				}
+				var p *admit.Plan
+				compileErr := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(context.Context) error {
+					before := s.module.Declarations()
+					var err error
+					p, err = s.store.policy.Compile(s.store.c, text, toks)
+					if err == nil && before != s.module.Declarations() {
+						p, err = s.store.policy.Compile(s.store.c, text, toks)
+					}
+					return err
+				})
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if compileErr != nil {
+					return errPreflightStop
+				}
+				s.collectRecordsAsk(p, &order, groups)
+				return nil
+			},
+		)
+		if errors.Is(err, errPreflightStop) {
+			stopped = true
+			continue
+		}
+		if err != nil {
+			if ctx.Err() != nil || Kind(err) == BudgetExceeded || Kind(err) == Stale {
+				return err
+			}
+			stopped = true
+		}
+	}
+	for _, reach := range order {
+		g := groups[reach]
+		if err := reach.CheckAskScope(ctx, g.kinds, g.rels); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkRecordsAsk enforces ask approval rules once per statement across every
+// record relation the planned statement reads, before any backing reader runs.
+func (s *session) checkRecordsAsk(ctx context.Context, p *admit.Plan) error {
+	if s == nil || s.records == nil || p == nil || len(p.Reads) == 0 {
+		return nil
+	}
+	var order []*recordrelations.Reach
+	groups := map[*recordrelations.Reach]*recordsAskGroup{}
+	s.collectRecordsAsk(p, &order, groups)
+	for _, reach := range order {
+		g := groups[reach]
+		if err := reach.CheckAskScope(ctx, g.kinds, g.rels); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
