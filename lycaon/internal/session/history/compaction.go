@@ -39,31 +39,37 @@ func (m *Service) runBackgroundCompaction(ctx context.Context, sessionID string)
 	if !ok {
 		return
 	}
+	// Later pages supersede earlier projections. Spend the synthesis budget
+	// once, after the last baseline write.
+	var synthesize func()
 	for pass := 0; pass < 8 && ctx.Err() == nil; pass++ {
-		hasMore, wrote := m.runBackgroundCompactionPage(ctx, sessionID, sc)
+		hasMore, wrote, next := m.runBackgroundCompactionPage(ctx, sessionID, sc)
+		synthesize = next
 		if !hasMore || !wrote {
-			return
+			break
 		}
+	}
+	if synthesize != nil && ctx.Err() == nil {
+		synthesize()
 	}
 }
 
-func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID string, sc *compaction.SimpleCompactor) (bool, bool) {
+func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID string, sc *compaction.SimpleCompactor) (bool, bool, func()) {
 	attempts := m.attemptControl()
 	attempt, admitted := attempts.admit(ctx, sessionID, sc)
 	if !admitted {
-		return false, false
+		return false, false, nil
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
 	if err != nil {
-		return false, false
+		return false, false, nil
 	}
 	originals, coveredThroughOrd, coveredThroughID, sourceSeq, hasMore, err := m.loadCompactionPage(ctx, sess)
 	if err != nil {
-		return false, false
+		return false, false, nil
 	}
 	if len(originals) == 0 {
-		m.continueSynthesis(ctx, sc, sess)
-		return false, false
+		return false, false, func() { m.continueSynthesis(ctx, sc, sess) }
 	}
 	info := m.sessionInfo(ctx, sess, originals)
 	sc = sc.WithConfig(m.compactionConfig(ctx, sess))
@@ -112,26 +118,39 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 			changed = true
 		}
 	}
-	if !changed {
-		m.scheduleProjectionSynthesis(ctx, sc, info, originals, working, report, store.CompactionView{Generation: sess.CompactionGeneration,
-			CoveredThroughOrd: coveredThroughOrd, CoveredThroughID: coveredThroughID, SourceSeq: sourceSeq}, attempt)
+	snapshot := store.CompactionView{
+		Generation:        sess.CompactionGeneration,
+		CoveredThroughOrd: coveredThroughOrd,
+		CoveredThroughID:  coveredThroughID,
+		SourceSeq:         sourceSeq,
+		Continuation:      report.Continuation,
+	}
+	if changed {
+		if ctx.Err() != nil {
+			return false, false, nil
+		}
+		report.TokensAfter = compaction.EstimateMessagesTokens(working)
+		if err := m.writeCompactionView(ctx, sess, originals, working, report, coveredThroughOrd, coveredThroughID, sourceSeq); err != nil {
+			return false, false, nil
+		}
+		snapshot.Generation++
+	} else {
 		attempts.settlePage(ctx, sc, info, attempt, needed, report, compactErr, coveredThroughOrd)
-		return hasMore, false
 	}
-	if ctx.Err() != nil {
-		return false, false
+	return hasMore, changed, func() {
+		if m.scheduleProjectionSynthesis(ctx, sc, info, originals, working, report, snapshot, attempt) {
+			return
+		}
+		if info.PriorContinuation != nil {
+			published := *sess
+			published.CompactionGeneration = snapshot.Generation
+			m.continueSynthesis(ctx, sc, &published)
+		}
 	}
-	report.TokensAfter = compaction.EstimateMessagesTokens(working)
-	if err := m.writeCompactionView(ctx, sess, originals, working, report, coveredThroughOrd, coveredThroughID, sourceSeq); err != nil {
-		return false, false
-	}
-	m.scheduleProjectionSynthesis(ctx, sc, info, originals, working, report, store.CompactionView{Generation: sess.CompactionGeneration + 1, Continuation: report.Continuation,
-		CoveredThroughOrd: coveredThroughOrd, CoveredThroughID: coveredThroughID, SourceSeq: sourceSeq}, attempt)
-	return hasMore || (report.SessionCompacted && report.TokensAfter > cfg.TargetTokens), true
 }
 
 // continueSynthesis gives an unfinished continuation one more bounded
-// enrichment when no new rows arrived to compact.
+// enrichment when the pass did not replace the continuation.
 func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, sess *api.Session) {
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil || !ok || view.Continuation == nil || view.Generation != sess.CompactionGeneration ||

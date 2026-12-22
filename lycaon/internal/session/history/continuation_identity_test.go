@@ -338,3 +338,23 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestBackgroundSynthesisBudgetSpansBaselinePages(t *testing.T) {
+	cfg := boundaryTestConfig(t)
+	svc, st, sess := newTurnSession(t, cfg)
+	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	model := &countingSynthesisModel{}
+	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, model))
+	cfg = svc.compactionConfig(t.Context(), sess)
+	rows := seedTurn(t, st, sess.ID, UncompactedLimit, boundaryBody)
+	svc.Schedule(t.Context(), sess)
+	testutil.FailErr(t, "drain background pass", svc.Runner.WaitContext(t.Context()))
+	view, ok, err := st.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read compacted view", err)
+	if !ok || view.Continuation == nil || view.CoveredThroughOrd != rows[len(rows)-1].Ord {
+		t.Fatalf("missing baseline coverage across %d rows", len(rows))
+	}
+	if calls := int(model.calls.Load()); calls == 0 || calls > cfg.ChunkMaxPerPass {
+		t.Fatalf("synthesis calls %d outside one pass budget %d", calls, cfg.ChunkMaxPerPass)
+	}
+}

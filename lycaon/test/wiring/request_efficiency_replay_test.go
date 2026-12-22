@@ -470,15 +470,15 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// Continuation synthesis (summary-format calls) runs in bounded passes:
 	// compaction starts it and background passes continue it until every
 	// source is summarized. Each pass stays within the configured budget, and
-	// an unfinished pass must leave fewer sources referenced only.
+	// an unfinished pass must leave fewer sources pending.
 	passBudget := int32(replayCompaction.ChunkMaxPerPass)
 	if calls := synthCountAfterEnrich - synthBeforeCompaction; calls > passBudget {
 		t.Fatalf("compaction made %d synthesis calls, over the %d-call pass budget", calls, passBudget)
 	}
-	referencedOnly := func(c *messageview.Continuation) map[string]bool {
+	pendingSources := func(c *messageview.Continuation) map[string]bool {
 		ids := map[string]bool{}
 		for _, source := range c.Sources {
-			if source.Disposition == messageview.ContinuationSourceReference {
+			if source.IsPendingReference() {
 				ids[source.MessageID] = true
 			}
 		}
@@ -492,23 +492,31 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 		if calls > passBudget {
 			t.Fatalf("%s: %d synthesis calls, over the %d-call pass budget", label, calls, passBudget)
 		}
-		if before.Reason == messageview.ContinuationReasonSummarized {
+		if after.ThroughOrd < before.ThroughOrd {
+			t.Fatalf("%s: continuation coverage regressed", label)
+		}
+		if before.Reason == messageview.ContinuationReasonSummarized && after.ThroughOrd == before.ThroughOrd {
 			if calls != 0 {
 				t.Fatalf("%s: %d synthesis calls after the continuation was summarized", label, calls)
 			}
 			return
 		}
 		// Rows compacted during the pass may add sources; progress is measured
-		// on the sources that were already referenced only.
-		pending, still := referencedOnly(before), referencedOnly(after)
+		// on the sources that were already pending.
+		pending, still := pendingSources(before), pendingSources(after)
 		remaining := 0
 		for id := range pending {
 			if still[id] {
 				remaining++
 			}
 		}
-		if after.SummaryThroughOrd <= before.SummaryThroughOrd || remaining >= len(pending) {
-			t.Fatalf("%s: enrichment made no progress: summary through %d -> %d, referenced-only sources %d -> %d",
+		// Filling an older gap can leave the highest summarized ordinal unchanged.
+		progress := after.SummaryThroughOrd > before.SummaryThroughOrd
+		if len(pending) > 0 {
+			progress = remaining < len(pending)
+		}
+		if !progress || after.SummaryThroughOrd < before.SummaryThroughOrd {
+			t.Fatalf("%s: enrichment made no progress: summary through %d -> %d, pending sources %d -> %d",
 				label, before.SummaryThroughOrd, after.SummaryThroughOrd, len(pending), remaining)
 		}
 	}
@@ -570,10 +578,10 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	checkEnrichmentPass("background pass 1", view1.Continuation, view2.Continuation, synthAfterPass-synthCountAfterEnrich)
 
 	// No rows are appended from here, and each unfinished pass summarizes at
-	// least one referenced-only source, so enrichment finishes within that many
+	// least one pending source, so enrichment finishes within that many
 	// further passes.
 	settled := view2
-	maxPasses := 1 + len(referencedOnly(view2.Continuation))
+	maxPasses := 1 + len(pendingSources(view2.Continuation))
 	for pass := 2; settled.Continuation.Reason != messageview.ContinuationReasonSummarized; pass++ {
 		if pass > maxPasses {
 			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled.Continuation)
@@ -591,8 +599,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 		settled, synthAfterPass = next, calls
 	}
 	for _, source := range settled.Continuation.Sources {
-		if source.Disposition == messageview.ContinuationSourceReference {
-			t.Fatalf("summarized continuation left source %s (ord %d) referenced only", source.MessageID, source.Ord)
+		if source.IsPendingReference() {
+			t.Fatalf("summarized continuation left source %s (ord %d) pending", source.MessageID, source.Ord)
 		}
 	}
 

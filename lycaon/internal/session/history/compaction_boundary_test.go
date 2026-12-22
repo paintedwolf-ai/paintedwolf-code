@@ -76,7 +76,7 @@ func TestCompactionPageBoundaryDefersSplitToolCallPair(t *testing.T) {
 	}
 
 	sc := svc.Compactor.(*compaction.SimpleCompactor)
-	hasMore, wrote := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	hasMore, wrote, _ := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 	if !wrote || !hasMore {
 		t.Fatalf("pass 1: hasMore=%v wrote=%v, want true, true", hasMore, wrote)
 	}
@@ -99,7 +99,7 @@ func TestCompactionPageBoundaryDefersSplitToolCallPair(t *testing.T) {
 		t.Fatalf("split pair missing after gen 1: asst=%d tool=%d", countID(proj1, "assistant-126"), countID(proj1, "result-126"))
 	}
 
-	_, wrote2 := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	_, wrote2, _ := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 	if !wrote2 {
 		t.Fatal("expected pass 2 to publish gen 2")
 	}
@@ -148,7 +148,7 @@ func TestCompactionPageBoundaryDefersSplitParallelToolGroup(t *testing.T) {
 	canonical := seedBoundaryRows(t, sqlStore, sess.ID, rows)
 
 	sc := svc.Compactor.(*compaction.SimpleCompactor)
-	hasMore, wrote := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	hasMore, wrote, _ := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 	if !wrote || !hasMore {
 		t.Fatalf("pass 1: hasMore=%v wrote=%v, want true, true", hasMore, wrote)
 	}
@@ -172,7 +172,7 @@ func TestCompactionPageBoundaryDefersSplitParallelToolGroup(t *testing.T) {
 			countID(proj1, "par-asst"), countID(proj1, "par-res-a"), countID(proj1, "par-res-b"))
 	}
 
-	_, wrote2 := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	_, wrote2, _ := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 	if !wrote2 {
 		t.Fatal("expected pass 2 to publish gen 2")
 	}
@@ -256,7 +256,7 @@ func TestCompactionFirstGroupSpanningWholePageCompletesAndTerminates(t *testing.
 		{ID: "inflight-asst", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "pending-1", Name: "read"}}},
 	})
 	sc2 := svc2.Compactor.(*compaction.SimpleCompactor)
-	hasMore, wrote := svc2.runBackgroundCompactionPage(t.Context(), sess2.ID, sc2)
+	hasMore, wrote, _ := svc2.runBackgroundCompactionPage(t.Context(), sess2.ID, sc2)
 	if hasMore || wrote {
 		t.Fatalf("in-flight first group: hasMore=%v wrote=%v, want false, false", hasMore, wrote)
 	}
@@ -285,7 +285,7 @@ func TestCompactionFirstGroupBoundedReadAndAbandonedCall(t *testing.T) {
 	}
 	seedBoundaryRows(t, sqlStore, sess.ID, excess)
 	sc := svc.Compactor.(*compaction.SimpleCompactor)
-	hasMore, wrote := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	hasMore, wrote, _ := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 	if hasMore || wrote {
 		t.Fatalf("excess internal rows: hasMore=%v wrote=%v, want false, false", hasMore, wrote)
 	}
@@ -376,7 +376,7 @@ func TestCompactionAbandonedFirstGroupFollowedBySecondToolGroupOrUnsettledDraft(
 			{ID: "second-inflight", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "second-pending", Name: "read"}}},
 		})
 		sc := svc.Compactor.(*compaction.SimpleCompactor)
-		hasMore, wrote := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+		hasMore, wrote, _ := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 		if hasMore || wrote {
 			t.Fatalf("inflight second group: hasMore=%v wrote=%v, want false, false", hasMore, wrote)
 		}
@@ -392,7 +392,7 @@ func TestCompactionAbandonedFirstGroupFollowedBySecondToolGroupOrUnsettledDraft(
 			{ID: "live-draft", Role: api.MessageRoleAssistant, DraftStatus: api.DraftStatusLive, Content: "streaming..."},
 		})
 		sc := svc.Compactor.(*compaction.SimpleCompactor)
-		hasMore, wrote := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+		hasMore, wrote, _ := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 		if hasMore || wrote {
 			t.Fatalf("live draft after abandoned call: hasMore=%v wrote=%v, want false, false", hasMore, wrote)
 		}
@@ -586,7 +586,7 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	}
 	testutil.FailErr(t, "append pressure rows", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, more...))
 	sc := svc.Compactor.(*compaction.SimpleCompactor)
-	_, wrote := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	_, wrote, _ := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 	if !wrote {
 		t.Fatal("expected recompaction to publish healed gen 2")
 	}

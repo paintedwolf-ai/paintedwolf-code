@@ -128,7 +128,7 @@ func TestBackgroundCompactionProjectionHandlesPresentCarrierAndOrphanNotes(t *te
 		}
 		testutil.FailErr(t, "append messages", data.Transcript.AppendMessages(ctx, sess.ID, rows...))
 
-		_, wrote := mgr.runBackgroundCompactionPage(ctx, sess.ID, sc)
+		_, wrote, _ := mgr.runBackgroundCompactionPage(ctx, sess.ID, sc)
 		if !wrote {
 			t.Fatal("expected background compaction to publish a compaction view")
 		}
@@ -178,7 +178,7 @@ func TestBackgroundCompactionProjectionHandlesPresentCarrierAndOrphanNotes(t *te
 		}
 		testutil.FailErr(t, "append messages", data.Transcript.AppendMessages(ctx, sess.ID, rows...))
 
-		_, wrote := mgr.runBackgroundCompactionPage(ctx, sess.ID, sc)
+		_, wrote, _ := mgr.runBackgroundCompactionPage(ctx, sess.ID, sc)
 		if !wrote {
 			t.Fatal("expected background compaction to publish a compaction view")
 		}
