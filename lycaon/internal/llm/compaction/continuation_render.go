@@ -3,13 +3,11 @@ package compaction
 import (
 	"context"
 	"sort"
-	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/tokenest"
 )
-
-const maxRecordedDetails = 16
 
 // RenderContinuation selects a representation within the receiver's budget.
 func RenderContinuation(ctx context.Context, record *messageview.Continuation, recall bool, tokens int) (string, error) {
@@ -20,12 +18,11 @@ func RenderContinuation(ctx context.Context, record *messageview.Continuation, r
 	if tokens > 0 {
 		budget = min(budget, tokens)
 	}
-	details := recordedDetails(record.Sources)
 	for _, level := range []string{"detailed", "compact", "references"} {
 		if level == "detailed" && record.Window > 0 && record.Window < 16384 {
 			continue
 		}
-		display := continuationDisplayFor(record, level, details)
+		display := continuationDisplayFor(record, level, recall)
 		text, err := display.fit(ctx, recall, budget)
 		if err != nil {
 			return "", err
@@ -41,24 +38,23 @@ func RenderContinuation(ctx context.Context, record *messageview.Continuation, r
 type continuationDisplay struct {
 	summary compactionSummary
 	sources []CompactedSource
-	details []map[string]any
 	total   int
-	clipped bool
 }
 
-func continuationDisplayFor(record *messageview.Continuation, level string, details []map[string]any) continuationDisplay {
+func continuationDisplayFor(record *messageview.Continuation, level string, recall bool) continuationDisplay {
 	summary := priorSummary(record)
 	summary.ThroughOrd = record.ThroughOrd
 	summary.SummaryThroughOrd = record.SummaryThroughOrd
 	summary.ReferenceOnly = record.Reason == "references_only"
 	summary.Level = level
+	if !recall {
+		summary.Reacquire = nil
+	}
 	limit := 16
 	switch level {
 	case "compact":
-		summary.Facts = summary.Facts[:min(2, len(summary.Facts))]
-		summary.Completed = summary.Completed[:min(1, len(summary.Completed))]
-		summary.Pending = summary.Pending[:min(3, len(summary.Pending))]
-		summary.Constraints = summary.Constraints[:min(3, len(summary.Constraints))]
+		summary.Facts = tailSummaryItems(summary.Facts, 2)
+		summary.Completed = tailSummaryItems(summary.Completed, 1)
 		summary.Reacquire = nil
 		limit = 4
 	case "references":
@@ -66,8 +62,9 @@ func continuationDisplayFor(record *messageview.Continuation, level string, deta
 		limit = 2
 	}
 	return continuationDisplay{
-		summary: summary, sources: recoverySources(record.Sources, limit),
-		details: details, total: max(record.RecordedRows, len(details)), clipped: record.RecordedRowsClipped,
+		summary: summary,
+		sources: recoverySources(record.Sources, limit),
+		total:   max(record.RemovedRows, len(record.Sources)),
 	}
 }
 
@@ -83,13 +80,22 @@ func (d continuationDisplay) fit(ctx context.Context, recall bool, budget int) (
 		if d.summary.Level != "references" {
 			return "", nil
 		}
-		d.sources = nil
-		base, err = d.render(ctx, recall, 0)
-		if err != nil || !fits(base) {
-			return base, err
+		for len(d.sources) > 0 {
+			d.sources = d.sources[:len(d.sources)-1]
+			base, err = d.render(ctx, recall, 0)
+			if err != nil {
+				return "", err
+			}
+			if fits(base) {
+				break
+			}
+		}
+		if !fits(base) {
+			return base, nil
 		}
 	}
-	for low, high := 1, len(d.details); low <= high; {
+	described := d.describedIndices()
+	for low, high := 1, len(described); low <= high; {
 		count := low + (high-low)/2
 		text, err := d.render(ctx, recall, count)
 		if err != nil {
@@ -104,54 +110,41 @@ func (d continuationDisplay) fit(ctx context.Context, recall bool, budget int) (
 	return base, nil
 }
 
-func (d continuationDisplay) render(ctx context.Context, recall bool, count int) (string, error) {
-	return renderContinuation(ctx, d.summary, d.sources, recall, d.details[:count], d.total-count, d.clipped)
-}
-
-func recordedDetails(sources []messageview.ContinuationSource) []map[string]any {
-	var recorded []messageview.ContinuationSource
-	for _, source := range sources {
-		if source.HasRecordedDetail() {
-			recorded = append(recorded, source)
+// describedIndices returns indices of described sources ordered oldest-first so
+// tight budgets drop descriptions from the oldest lines before dropping any line.
+func (d continuationDisplay) describedIndices() []int {
+	var indices []int
+	for i, s := range d.sources {
+		if s.hasDescription() {
+			indices = append(indices, i)
 		}
 	}
-	sort.SliceStable(recorded, func(i, j int) bool {
-		return recorded[i].Ord < recorded[j].Ord
+	sort.SliceStable(indices, func(a, b int) bool {
+		return d.sources[indices[a]].Ord < d.sources[indices[b]].Ord
 	})
-	details := make([]map[string]any, 0, min(len(recorded), maxRecordedDetails))
-	for _, source := range recorded[:cap(details)] {
-		details = append(details, recordedDetailVars(source))
-	}
-	return details
+	return indices
 }
 
-func recordedDetailVars(source messageview.ContinuationSource) map[string]any {
-	detail := map[string]any{"message_id": source.MessageID}
-	if len(source.Handles) > 0 {
-		detail["handle"] = source.Handles[0]
-	}
-	if source.Conclusion != "" {
-		detail["conclusion"] = strconv.Quote(source.Conclusion)
-	}
-	if source.Command != "" {
-		detail["command"] = strconv.Quote(source.Command)
-	}
-	if execution := source.Execution; execution != nil {
-		detail["verdict"] = execution.SourceVerdict
-		detail["program_state"] = execution.ProgramState
-		detail["stop_code"] = execution.StopCode
-		if execution.ExitCode != nil {
-			detail["exit_code"] = strconv.Itoa(*execution.ExitCode)
+func (d continuationDisplay) render(ctx context.Context, recall bool, describedCount int) (string, error) {
+	sources := append([]CompactedSource(nil), d.sources...)
+	described := d.describedIndices()
+	if describedCount < len(described) {
+		drop := len(described) - describedCount
+		for _, idx := range described[:drop] {
+			sources[idx] = sources[idx].withoutDescription()
 		}
 	}
-	return detail
+	omitted := max(0, d.total-len(sources))
+	return renderContinuation(ctx, d.summary, sources, recall, omitted)
 }
 
-// recoverySources keeps a bounded set of evidence and original-call addresses.
+// recoverySources keeps a bounded set of evidence and original-call addresses,
+// carrying host-recorded description fields without duplicating any handle.
 func recoverySources(rows []messageview.ContinuationSource, limit int) []CompactedSource {
 	limit = max(2, limit)
 	var out []CompactedSource
 	seen := make(map[string]bool)
+	seenHandles := make(map[string]bool)
 	for _, singleEach := range []bool{true, false} {
 		for _, allowRecall := range []bool{false, true} {
 			for _, wantHandles := range []bool{true, false} {
@@ -161,13 +154,14 @@ func recoverySources(rows []messageview.ContinuationSource, limit int) []Compact
 						i = len(rows) - 1 - step
 					}
 					row := rows[i]
-					hasHandles := len(row.Handles) > 0
+					hasHandles := hasUnusedHandle(row.Handles, seenHandles)
 					isRecall := row.Tool == "recall"
-					if seen[row.MessageID] || row.MessageID == "" || isRecall != allowRecall || hasHandles != wantHandles || !hasHandles && row.Tool == "" {
+					if seen[row.MessageID] || row.MessageID == "" || isRecall != allowRecall || hasHandles != wantHandles || (!hasHandles && row.Tool == "" && !row.HasRecordedDetail()) {
 						continue
 					}
 					seen[row.MessageID] = true
-					out = append(out, CompactedSource{Handles: row.Handles[:min(2, len(row.Handles))], Tool: row.Tool, MessageID: row.MessageID})
+					handles := claimHandles(row.Handles, seenHandles)
+					out = append(out, compactedSourceFrom(row, handles))
 					if len(out) >= limit {
 						return out
 					}
@@ -181,9 +175,57 @@ func recoverySources(rows []messageview.ContinuationSource, limit int) []Compact
 	for i := len(rows) - 1; i >= 0 && len(out) < limit; i-- {
 		row := rows[i]
 		if !seen[row.MessageID] && row.MessageID != "" {
-			out = append(out, CompactedSource{Handles: row.Handles[:min(2, len(row.Handles))], Tool: row.Tool, MessageID: row.MessageID})
+			handles := claimHandles(row.Handles, seenHandles)
+			out = append(out, compactedSourceFrom(row, handles))
 			seen[row.MessageID] = true
 		}
 	}
 	return out
+}
+
+func hasUnusedHandle(handles []string, seen map[string]bool) bool {
+	for _, raw := range handles {
+		h := strings.TrimSpace(raw)
+		if h != "" && !seen[h] {
+			return true
+		}
+	}
+	return false
+}
+
+func claimHandles(handles []string, seen map[string]bool) []string {
+	var claimed []string
+	for _, raw := range handles {
+		h := strings.TrimSpace(raw)
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		claimed = append(claimed, h)
+		if len(claimed) == 2 {
+			break
+		}
+	}
+	return claimed
+}
+
+func compactedSourceFrom(row messageview.ContinuationSource, handles []string) CompactedSource {
+	src := CompactedSource{
+		Handles:    handles,
+		Tool:       row.Tool,
+		MessageID:  row.MessageID,
+		Ord:        row.Ord,
+		Command:    row.Command,
+		Conclusion: row.Conclusion,
+	}
+	if exec := row.Execution; exec != nil {
+		src.Verdict = exec.SourceVerdict
+		src.ProgramState = exec.ProgramState
+		src.StopCode = exec.StopCode
+		if exec.ExitCode != nil {
+			code := *exec.ExitCode
+			src.ExitCode = &code
+		}
+	}
+	return src
 }

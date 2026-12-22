@@ -135,11 +135,20 @@ func (s *sqlCompaction) GetCompactionView(ctx context.Context, sessionID string)
 		// Canonical history rebuilds projections without a continuation contract.
 		return nil, false, nil
 	}
-	if err := json.Unmarshal([]byte(row.ViewJson), &projection); err != nil {
+	var header struct {
+		Format       int `json:"format"`
+		Continuation *struct {
+			Format int `json:"format"`
+		} `json:"continuation,omitempty"`
+	}
+	if err := json.Unmarshal([]byte(row.ViewJson), &header); err != nil {
 		return nil, false, err
 	}
-	if projection.Format != 1 || (projection.Continuation != nil && projection.Continuation.Format != messageview.ContinuationFormat) {
+	if header.Format != 1 || (header.Continuation != nil && header.Continuation.Format != messageview.ContinuationFormat) {
 		return nil, false, nil
+	}
+	if err := json.Unmarshal([]byte(row.ViewJson), &projection); err != nil {
+		return nil, false, err
 	}
 	if hasDamagedContinuationProjection(projection) {
 		return nil, false, nil

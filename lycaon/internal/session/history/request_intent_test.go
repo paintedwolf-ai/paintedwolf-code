@@ -108,7 +108,7 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 		ThroughOrd:        40,
 		SummaryThroughOrd: 20,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"inventory indexed"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "inventory indexed", StartOrd: 1, EndOrd: 20}}},
 		Sources:           []messageview.ContinuationSource{{MessageID: canonical[2].ID, Tool: "read", Handles: []string{"read#2"}}},
 	}
 	summaryMsg := api.Message{

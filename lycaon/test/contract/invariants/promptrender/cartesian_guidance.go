@@ -210,35 +210,31 @@ func renderReachBoundGuidance(
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 10, "through_ord": 12, "summary_through_ord": 8,
 			"compacted_sources": []map[string]any{
-				{"tool": "command", "handles": readHandles12, "message_id": "m-1"},
-				{"tool": "command", "handles": nil, "message_id": "m-2"},
+				{"tool": "command", "handles": readHandles12, "message_id": "m-1", "command": `"cat -n a.go"`, "exit_code": "1", "verdict": "pass", "program_state": "exited", "stop_code": "NONE"},
+				{"tool": "", "handles": readHandles3, "message_id": "m-4"},
+				{"tool": "command", "handles": nil, "message_id": "m-2", "conclusion": `"ok"`},
 				{"tool": "", "handles": nil, "message_id": "m-3"},
-				{"tool": "fetch_url", "handles": nil, "message_id": ""},
 			},
-			"reference_only": true,
-			"recorded_details": []map[string]any{
-				{"handle": readHandle1, "conclusion": "ok"},
-				{"message_id": "m-2", "command": "cat -n a.go", "exit_code": 1, "verdict": "pass", "program_state": "exited", "stop_code": "NONE"},
-				{"message_id": "m-3"},
-			},
-			"recorded_omitted": 2, "recorded_clipped": true,
+			"reference_only":  true,
+			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "recorded_omitted": 1, "recorded_clipped": false,
+			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "sources_omitted": 1,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 0,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
-			"facts": []string{"Fact A"}, "completed": []string{"Step 1"}, "pending": []string{"Step 2"},
-			"reacquire": []string{"Re-read a.go"}, "constraints": []string{"No external network"},
+			"facts": []string{"Fact A"}, "completed": []string{"Step 1"},
+			"reacquire": []string{"Re-read a.go"},
 			"compacted_sources": []map[string]any{
-				{"tool": "command", "handles": readHandles12, "message_id": "m-1"},
+				{"tool": "command", "handles": readHandles12, "message_id": "m-1", "command": `"go test ./..."`, "exit_code": "0", "verdict": "passed", "program_state": "completed", "stop_code": "NONE"},
 				{"tool": "", "handles": readHandles3, "message_id": "m-2"},
-				{"tool": "command", "handles": nil, "message_id": "m-3"},
+				{"tool": "command", "handles": nil, "message_id": "m-3", "conclusion": `"checks passed"`},
 				{"tool": "", "handles": nil, "message_id": "m-4"},
 			},
+			"sources_omitted": 3,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 10, "summary_through_ord": 10, "reference_only": false,
@@ -392,8 +388,18 @@ func renderZeroToolUtilityPrompts(
 		"outcome": "complete", "report": "done", "reasoning": "verified",
 		"current_request": "continue", "prior_continuation": "{}",
 		"recent_messages": []map[string]any{
-			{"role": "user", "content": "hi", "compaction_strategy": "summary", "evidence_handles": []string{"read#1", "read#2"}, "host_secret_redaction": true, "host_secret_references": []string{"ref-1"}},
-			{"role": "assistant", "content": "ok"},
+			{
+				"message_id": "msg-tool-1", "ordinal": 2, "part": 1, "more": true,
+				"role": "tool", "origin": "tool_result", "authority": "none", "trust_tier": "observed",
+				"compaction_strategy": "summary", "host_secret_redaction": true, "host_secret_references": true,
+				"result_tool": "command", "result_call_id": "call-1", "evidence_handles": "read#1, read#2",
+				"payload": "first slice of command output",
+			},
+			{
+				"message_id": "msg-asst-2", "ordinal": 3, "part": 1, "more": false,
+				"role": "assistant", "origin": "model", "authority": "none", "trust_tier": "untrusted",
+				"payload": "ok",
+			},
 		},
 		"focus": "entry", "budget": 3,
 		"candidates": []map[string]any{
