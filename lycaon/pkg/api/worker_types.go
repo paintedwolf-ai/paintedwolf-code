@@ -41,7 +41,6 @@ const (
 	SpawnReasonRetry        SpawnReason = "retry"
 	SpawnReasonHumanRequest SpawnReason = "human_request"
 	SpawnReasonCloseout     SpawnReason = "closeout"
-	SpawnReasonContinuation SpawnReason = "continuation"
 )
 
 // WorkerBlockerClass identifies a structured decision boundary.

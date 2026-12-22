@@ -53,6 +53,13 @@ type LocalWorkerExecutor struct {
 	TouchPaths          session.WorkerPhaseTouchPathsSource
 	Reports             ChangeReportDeps
 	Waits               *awaitstore.Store
+	SettlementRounds    SettlementRoundReader
+}
+
+// SettlementRoundReader reports whether a job runs a round admitted at
+// settlement (an earlier round's next_round names this round).
+type SettlementRoundReader interface {
+	AdmittedBySettlement(ctx context.Context, jobID string) (bool, error)
 }
 
 type WorkerExecutionSessions interface {
@@ -123,11 +130,17 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if agentType == "" {
 		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing agent_type")}
 	}
-	isContinuation := task.SpawnReason == api.SpawnReasonContinuation
+	preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
+	if err != nil {
+		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
+	}
+	isContinuation, err := e.isSettlementAdmitted(ctx, task.ID)
+	if err != nil {
+		return api.WorkerResult{}, fmt.Errorf("worker settlement round lookup: %w", err)
+	}
 	var prompt string
 	if isContinuation {
-		facts := ParseContinuationEntryFacts(task.Prompt, task.Brief)
-		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, parentID, facts)
+		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID)
 		if err != nil {
 			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)
 		}
@@ -140,10 +153,6 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		var touchPaths []string
 		if e.TouchPaths != nil {
 			touchPaths = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
-		}
-		preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
-		if err != nil {
-			return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 		}
 		builtPrompt, err := BuildWorkerPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
 		if err != nil {
@@ -238,6 +247,13 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 }
 
 // Retries reuse the job's persisted assignment or continuation entry.
+func (e *LocalWorkerExecutor) isSettlementAdmitted(ctx context.Context, jobID string) (bool, error) {
+	if e.SettlementRounds == nil {
+		return false, nil
+	}
+	return e.SettlementRounds.AdmittedBySettlement(ctx, jobID)
+}
+
 func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
@@ -350,7 +366,7 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 	if task == nil {
 		return fmt.Errorf("task required")
 	}
-	if err := normalizeWorkerInstructions(task); err != nil {
+	if err := normalizeWorkerInstructions(task, false); err != nil {
 		return err
 	}
 	if strings.TrimSpace(scope.ProjectID) == "" {
@@ -384,9 +400,9 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 	return nil
 }
 
-func normalizeWorkerInstructions(task *api.WorkerTask) error {
+func normalizeWorkerInstructions(task *api.WorkerTask, allowEmptyPrompt bool) error {
 	task.Prompt = strings.TrimSpace(task.Prompt)
-	if task.Prompt == "" && task.SpawnReason != api.SpawnReasonContinuation {
+	if task.Prompt == "" && !allowEmptyPrompt {
 		return fmt.Errorf("worker prompt required")
 	}
 	task.Brief = strings.TrimSpace(task.Brief)

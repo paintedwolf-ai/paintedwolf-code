@@ -3,7 +3,6 @@
 package toolcontract
 
 var compiledContracts = map[string]Contract{
-	"adjust_worker":                  {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"answer_decision":                {Owner: "worker_decisions", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"ask_user":                       {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"capture_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
@@ -232,7 +231,6 @@ var compiledMutatesContent = map[string]struct{}{
 
 // Unlisted tools are unclassified; declared "none" tools have no path capability.
 var compiledMultiRoot = map[string]MultiRootCapability{
-	"adjust_worker":                  MultiRootNone,
 	"answer_decision":                MultiRootNone,
 	"ask_user":                       MultiRootNone,
 	"capture_page":                   MultiRootNone,

@@ -561,7 +561,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       results_ahead, stop_requested_at, operation_id, created_at, updated_at
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at
 FROM workers WHERE id = ?
 `
 
@@ -591,11 +591,11 @@ func (q *Queries) GetWorker(ctx context.Context, id string) (Workers, error) {
 		&i.ClosedReason,
 		&i.NextRoundOrdinal,
 		&i.NextMessageSeq,
-		&i.ResultsAhead,
-		&i.StopRequestedAt,
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultsAhead,
+		&i.StopRequestedAt,
 	)
 	return i, err
 }
@@ -605,7 +605,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       results_ahead, stop_requested_at, operation_id, created_at, updated_at
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at
 FROM workers WHERE child_session_id = ?
 `
 
@@ -635,11 +635,11 @@ func (q *Queries) GetWorkerByChildSession(ctx context.Context, childSessionID sq
 		&i.ClosedReason,
 		&i.NextRoundOrdinal,
 		&i.NextMessageSeq,
-		&i.ResultsAhead,
-		&i.StopRequestedAt,
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultsAhead,
+		&i.StopRequestedAt,
 	)
 	return i, err
 }
@@ -649,7 +649,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       results_ahead, stop_requested_at, operation_id, created_at, updated_at
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at
 FROM workers WHERE session_id = ? AND name = ?
 `
 
@@ -684,11 +684,11 @@ func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams
 		&i.ClosedReason,
 		&i.NextRoundOrdinal,
 		&i.NextMessageSeq,
-		&i.ResultsAhead,
-		&i.StopRequestedAt,
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultsAhead,
+		&i.StopRequestedAt,
 	)
 	return i, err
 }
@@ -1313,6 +1313,21 @@ func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg Inse
 	return err
 }
 
+const isSettlementAdmittedRoundJob = `-- name: IsSettlementAdmittedRoundJob :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    WHERE cur.job_id = ?
+) AS INTEGER)
+`
+
+func (q *Queries) IsSettlementAdmittedRoundJob(ctx context.Context, jobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, isSettlementAdmittedRoundJob, jobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const latestRoundJobForJob = `-- name: LatestRoundJobForJob :one
 SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
     JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
@@ -1504,7 +1519,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       results_ahead, stop_requested_at, operation_id, created_at, updated_at
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id
 `
 
@@ -1545,11 +1560,11 @@ func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessi
 			&i.ClosedReason,
 			&i.NextRoundOrdinal,
 			&i.NextMessageSeq,
-			&i.ResultsAhead,
-			&i.StopRequestedAt,
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ResultsAhead,
+			&i.StopRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1569,7 +1584,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       results_ahead, stop_requested_at, operation_id, created_at, updated_at
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at
 FROM workers WHERE session_id = ? ORDER BY created_at, id
 `
 
@@ -1605,11 +1620,11 @@ func (q *Queries) ListSessionWorkers(ctx context.Context, sessionID string) ([]W
 			&i.ClosedReason,
 			&i.NextRoundOrdinal,
 			&i.NextMessageSeq,
-			&i.ResultsAhead,
-			&i.StopRequestedAt,
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ResultsAhead,
+			&i.StopRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2142,7 +2157,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       results_ahead, stop_requested_at, operation_id, created_at, updated_at
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id
 `
 
@@ -2178,11 +2193,11 @@ func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.
 			&i.ClosedReason,
 			&i.NextRoundOrdinal,
 			&i.NextMessageSeq,
-			&i.ResultsAhead,
-			&i.StopRequestedAt,
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ResultsAhead,
+			&i.StopRequestedAt,
 		); err != nil {
 			return nil, err
 		}

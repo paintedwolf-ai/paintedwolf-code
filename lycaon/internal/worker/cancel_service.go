@@ -223,7 +223,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		// while cancellation was racing with settlement, stop the worker row
 		// and cancel the admitted round instead of leaving it runnable.
 		if sq, ok := s.Queue.(*SQLQueue); ok {
-			nextJobID, raced, raceErr := sq.RequestWorkerStopByJob(settleCtx, jobID)
+			nextJobID, raced, raceErr := requestWorkerStopByJob(settleCtx, sq, jobID)
 			if raceErr != nil {
 				return api.WorkerCancelResult{}, raceErr
 			}

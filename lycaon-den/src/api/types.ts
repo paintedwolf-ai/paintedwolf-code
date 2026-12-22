@@ -4344,7 +4344,7 @@ export interface paths {
         head?: never;
         /**
          * Apply model-policy slot assignments
-         * @description Omitted slots stay stored. A present key, including an empty ref, is the assignment.
+         * @description Omitted slots stay stored. A present key, including an empty ref, is the assignment. An empty project worker pool inherits device workers and their selection. Rejected role assignments include role, provider_id, model and reject_code in error details. The message explains the failure. Discovery outages retain provider_catalog_unavailable and are retryable.
          */
         patch: operations["updateModelPolicySettings"];
         trace?: never;
@@ -10857,7 +10857,7 @@ export interface components {
             status?: string;
             hint_code?: string;
             /** @description Host-recorded origin of the result. */
-            provenance?: string;
+            provenance?: components["schemas"]["WorkerResultProvenance"];
             /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
             next_round?: number;
             /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
@@ -10867,7 +10867,7 @@ export interface components {
         /** @enum {string} */
         ExecutionTarget: "local" | "runner";
         /** @enum {string} */
-        SpawnReason: "initial" | "retry" | "human_request" | "closeout" | "continuation";
+        SpawnReason: "initial" | "retry" | "human_request" | "closeout";
         /** @enum {string} */
         WorkerStatus: "pending" | "running" | "waiting" | "complete" | "failed" | "canceled" | "held";
         /**
@@ -13295,6 +13295,10 @@ export interface components {
             receipt_count?: number;
             diff_stat?: components["schemas"]["WorkerDiffStat"][];
         };
+        /** @enum {string} */
+        WorkerResultProvenance: "complete_leg" | "cancel_complete_leg" | "decision_pending" | "stopped" | "report_missing" | "spend_limit";
+        /** @enum {string} */
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "coordination_denied";
         /** @description Structured worker execute failure for Den (SSE worker topic and GET /v1/workers). Copy templates live in config/packs/painted-wolf/platform/host/user-notices. */
         WorkerFailure: {
             code?: string;
@@ -13317,6 +13321,8 @@ export interface components {
             scope?: components["schemas"]["NoticeScope"];
             /** @description Which declared resolution produced `tier`/`scope`. */
             resolution?: string;
+            /** @description Policy refusal that prevented a settlement-admitted round from claiming. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
         };
         /** @enum {string} */
         ApprovalPathAccess: "read" | "write";
@@ -34693,6 +34699,8 @@ export type TaskScopeMode = components["schemas"]["TaskScopeMode"];
 export type TaskScope = components["schemas"]["TaskScope"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
+export type WorkerResultProvenance = components["schemas"]["WorkerResultProvenance"];
+export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];

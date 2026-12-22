@@ -251,7 +251,9 @@ func (m *Summaries) completeWorkerSummary(
 		return "", fmt.Errorf("merge worker secret-exposure state: %w", err)
 	}
 	// Completed child transcripts remain durable; turn state does not.
-	_ = m.resources.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), draft.input.ChildSessionID)
+	if err := m.resources.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), draft.input.ChildSessionID); err != nil {
+		return "", fmt.Errorf("dispose worker runtime: %w", err)
+	}
 	// Worker events refresh the parent without a session-status edge.
 	if m.grounding != nil && draft.input.DelegationID != "" {
 		m.grounding.Reset(parentID)

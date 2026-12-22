@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,7 +20,7 @@ type JobCompletion struct {
 	Suspended   bool
 	NextJobID   string
 	NextRound   int64
-	NextRefused workerstate.NextRefusal
+	NextRefused api.WorkerRoundNextRefused
 }
 
 // CompleteJob commits a job's result. A job that runs a worker round settles
@@ -42,7 +41,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	suspended := decisionErr == nil
 	if suspended {
 		result.Status = string(api.WorkerSummaryStatusNeedsDecision)
-		result.Provenance = "decision_pending"
+		result.Provenance = api.WorkerResultProvenanceDecisionPending
 		mergeStatus = ""
 		clearWorkspace = false
 		overlayPath = ""
