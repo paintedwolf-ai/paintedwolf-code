@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Default PTY read settle values balance idle quiescence and per-call timeout.
@@ -44,6 +45,7 @@ type PTYReadResult struct {
 	NextCursor             int64
 	AvailableThroughCursor int64
 	Running                bool
+	Liveness               api.JobLiveness
 	ExitCode               *int
 	Boundary               confine.Boundary
 	Report                 confine.Report
@@ -53,6 +55,8 @@ type PTYReadResult struct {
 
 // PTYCloseResult reports termination without observing output.
 type PTYCloseResult struct {
+	Running  bool
+	Liveness api.JobLiveness
 	ExitCode *int
 	Boundary confine.Boundary
 	Report   confine.Report
@@ -107,7 +111,8 @@ func (r *Terminal) startPTY(
 	req.ProjectDir = projectDir
 
 	handle := uuid.NewString()
-	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	detached := context.WithoutCancel(ctx)
+	runCtx, cancel := context.WithCancel(detached)
 
 	size := winsize
 	if size.Cols == 0 {
@@ -138,6 +143,7 @@ func (r *Terminal) startPTY(
 		processIOState: processIOState{
 			buffer:        NewRingBuffer(r.ringBufferBytes),
 			ptyOutputDone: make(chan struct{}),
+			eventCtx:      detached,
 			screen:        newPTYScreen(int(size.Cols), int(size.Rows)),
 		},
 		processConfinementState: processConfinementState{
@@ -210,7 +216,7 @@ func (r *Terminal) startPTY(
 	startEvent, publish := r.jobs.indexProjectProcessLocked(proc)
 	r.jobs.mu.Unlock()
 	if stopped {
-		_ = session.Close()
+		r.Output.closePTY(context.WithoutCancel(ctx), proc, session)
 	}
 	if publish && r.Output.publishProject != nil {
 		r.Output.publishProject(context.WithoutCancel(ctx), startEvent)
@@ -226,7 +232,6 @@ func (r *Terminal) startPTY(
 		})
 	}
 
-	detached := context.WithoutCancel(ctx)
 	go r.pumpPTY(detached, proc)
 	go r.waitPTY(detached, proc)
 	return handle, nil

@@ -823,6 +823,8 @@ components:
       $ref: components/schemas/events.yaml#/components/schemas/LLMCallEvent
     ActivityEvent:
       $ref: components/schemas/events.yaml#/components/schemas/ActivityEvent
+    JobLiveness:
+      $ref: components/schemas/job-liveness.generated.yaml#/components/schemas/JobLiveness
     BackgroundProcessTerminationReason:
       $ref: components/schemas/events.yaml#/components/schemas/BackgroundProcessTerminationReason
     BackgroundProcessActivity:

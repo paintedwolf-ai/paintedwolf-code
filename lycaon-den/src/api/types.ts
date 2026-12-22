@@ -6723,6 +6723,8 @@ export interface components {
             /** @description True when a required local preparation child crossed the no-progress stall threshold. */
             stalled?: boolean;
         };
+        /** @enum {string} */
+        JobLiveness: "active" | "unknown";
         /**
          * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.
          * @enum {string}
@@ -6745,6 +6747,7 @@ export interface components {
              */
             end_offset: number;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
@@ -6756,6 +6759,7 @@ export interface components {
             output?: components["schemas"]["BackgroundProcessOutput"];
             process_id: string;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             stages?: components["schemas"]["BackgroundProcessStage"][];
             exit_code?: number;
             activity?: components["schemas"]["BackgroundProcessActivity"];
@@ -6787,6 +6791,7 @@ export interface components {
             process_id: string;
             chunks: components["schemas"]["BackgroundProcessChunk"][];
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             /** @description Earlier output was evicted from the host buffer or cut from this snapshot. */
             truncated?: boolean;
             exit_code?: number;
@@ -6833,6 +6838,7 @@ export interface components {
             stop_requested: boolean;
             /** @description True until the host has observed terminal process state. Wait for the process event instead of repeating stop. */
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
@@ -6858,6 +6864,7 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
@@ -6877,10 +6884,11 @@ export interface components {
             /** Format: uuid */
             session_id: string;
             /** @enum {string} */
-            action: "started" | "ports_changed" | "ended";
+            action: "started" | "ports_changed" | "liveness_changed" | "ended";
             /** Format: int64 */
             revision: number;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             ports?: string[];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
@@ -34804,6 +34812,7 @@ export type LLMTokenCounts = components["schemas"]["LLMTokenCounts"];
 export type CoordinatorLoopProgress = components["schemas"]["CoordinatorLoopProgress"];
 export type LLMCallEvent = components["schemas"]["LLMCallEvent"];
 export type ActivityEvent = components["schemas"]["ActivityEvent"];
+export type JobLiveness = components["schemas"]["JobLiveness"];
 export type BackgroundProcessTerminationReason = components["schemas"]["BackgroundProcessTerminationReason"];
 export type BackgroundProcessActivity = components["schemas"]["BackgroundProcessActivity"];
 export type BackgroundProcessEvent = components["schemas"]["BackgroundProcessEvent"];

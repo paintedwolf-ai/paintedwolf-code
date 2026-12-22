@@ -138,6 +138,7 @@ import type {
   InvocationRecoveryPolicy,
   InvocationReversibility,
   InvocationStatus,
+  JobLiveness,
   LLMCallStatus,
   LLMCallTerminalCause,
   LLMCallWaitPhase,
@@ -1838,6 +1839,11 @@ export const INVOCATION_STATUS = {
   ERROR: "error",
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, InvocationStatus>;
+
+export const JOB_LIVENESS = {
+  ACTIVE: "active",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, JobLiveness>;
 
 export const LLM_CALL_STATUS = {
   ACTIVE: "active",

@@ -1995,6 +1995,12 @@
         ]
       }
     },
+    "JobLiveness": {
+      "values": [
+        "active",
+        "unknown"
+      ]
+    },
     "LLMCallStatus": {
       "values": [
         "started",
