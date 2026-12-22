@@ -506,6 +506,30 @@ class InstalledImageClipboardTests(unittest.TestCase):
                 img_clip.verify_image_clipboard_paste(ui_sticky, {}, "/usr/bin/xclip", _paste_step)
         self.assertIn("did not clear after Remove click", str(ctx.exception))
 
+    def test_only_complete_settled_shell_without_composer_may_trigger_setup(self):
+        settings = _FakeNode("Settings")
+        first = _FakeNode("Message", role=79)
+        second = _FakeNode("Message composer", role=79)
+        def probe(ui):
+            with mock.patch.object(desktop_clipboard, "_is_editable_text_node",
+                                   side_effect=lambda ui, node: node is not settings):
+                return desktop_clipboard._find_installed_composer(
+                    ui, allow_settings_nav=False, probe_shell=True, require_unique=True)
+        scan = mock.Mock(side_effect=[[settings]])
+        with self.assertRaisesRegex(CaseUnavailable, "installed-app-composer-control-not-found"):
+            probe(_FakeDesktopUI(scan))
+        scan.assert_called_once_with()
+        def partial():
+            yield settings
+            raise CaseUnavailable("partial-inventory")
+        ui = _FakeDesktopUI(lambda: [])
+        ui.descendants = lambda *_: partial()
+        with self.assertRaisesRegex(CaseUnavailable, "partial-inventory"):
+            probe(ui)
+        with self.assertRaises(CaseFailed):
+            probe(_FakeDesktopUI(lambda: [settings, first, second]))
+        self.assertIs(probe(_FakeDesktopUI(lambda: [settings, first]))[1], first)
+
     def test_find_installed_composer_rejects_filter_providers_and_never_clicks_settings(self):
         class _StatefulNode(_FakeNode):
             def __init__(self, name: str, role: int = 43, *, editable: bool = False, action=None):
@@ -614,13 +638,6 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
         binding = dict(_TEST_BINDING)
         ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0, 30.0, 30.1, 60.0])
-        fake_provider_cm = mock.MagicMock()
-        fake_provider_cm.__enter__.return_value = object()
-        fake_provider_cm.__exit__.return_value = False
-        fake_turn = types.SimpleNamespace(observations={"project_opened": True})
-        fake_turn_cm = mock.MagicMock()
-        fake_turn_cm.__enter__.return_value = fake_turn
-        fake_turn_cm.__exit__.return_value = False
         dc = desktop_clipboard
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -630,8 +647,8 @@ class InstalledImageClipboardTests(unittest.TestCase):
             mock.patch.object(dc, "session_environment", return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"}),
             mock.patch.object(dc, "DesktopUI", side_effect=_OwnedFilterUI),
             mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
-            mock.patch.object(dc.ProviderFixture, "gui", return_value=fake_provider_cm),
-            mock.patch.object(dc, "GuiToolTurn", return_value=fake_turn_cm),
+            mock.patch.object(dc.ProviderFixture, "gui") as provider_setup,
+            mock.patch.object(dc, "GuiToolTurn") as open_turn,
             mock.patch.object(dc, "_invoke_named_control", return_value=None),
             mock.patch.object(dc, "_send_paste_keystroke") as mock_paste,
             mock.patch.object(dc, "verify_image_clipboard_paste") as mock_img_paste,
@@ -644,8 +661,10 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
         obs = doc["observations"]
         self.assertEqual(result["status"], "unverified")
-        self.assertEqual(obs["reason"], "installed-app-composer-control-not-found")
+        self.assertEqual(obs["reason"], "installed-app-composer-inventory-unavailable")
         self.assertEqual(obs["sub_assertions"], {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"})
+        provider_setup.assert_not_called()
+        open_turn.assert_not_called()
         mock_paste.assert_not_called()
         mock_img_paste.assert_not_called()
 
@@ -674,12 +693,6 @@ class InstalledImageClipboardTests(unittest.TestCase):
         dc, binding = desktop_clipboard, dict(_TEST_BINDING)
 
         # Negative controls: unlabelled (""), generic ("Untitled input"), and GitStrip ("Commit message…") fail closed.
-        fake_provider_cm = mock.MagicMock()
-        fake_provider_cm.__enter__.return_value = object()
-        fake_provider_cm.__exit__.return_value = False
-        fake_turn_cm = mock.MagicMock()
-        fake_turn_cm.__enter__.return_value = types.SimpleNamespace(observations={"project_opened": True})
-        fake_turn_cm.__exit__.return_value = False
         for bad_name in ("", "Untitled input", "Commit message\u2026 (⏎ commit · ⇧⏎ newline)"):
             ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0, 30.0, 30.1, 60.0])
             with (
@@ -690,8 +703,8 @@ class InstalledImageClipboardTests(unittest.TestCase):
                 mock.patch.object(dc, "session_environment", return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"}),
                 mock.patch.object(dc, "DesktopUI", side_effect=lambda app, n=bad_name: _OwnedUI(app, [_EditableNode(n)])),
                 mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
-                mock.patch.object(dc.ProviderFixture, "gui", return_value=fake_provider_cm),
-                mock.patch.object(dc, "GuiToolTurn", return_value=fake_turn_cm),
+                mock.patch.object(dc.ProviderFixture, "gui") as provider_setup,
+                mock.patch.object(dc, "GuiToolTurn") as open_turn,
                 mock.patch.object(dc, "_invoke_named_control", return_value=None),
                 mock.patch.object(dc, "_send_paste_keystroke") as mock_paste,
                 mock.patch.object(dc, "verify_image_clipboard_paste") as mock_img_paste,
@@ -704,8 +717,10 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
             obs = doc["observations"]
             self.assertEqual(result["status"], "unverified", f"expected unverified for {bad_name!r}")
-            self.assertEqual(obs["reason"], "installed-app-composer-control-not-found")
+            self.assertEqual(obs["reason"], "installed-app-composer-inventory-unavailable")
             self.assertEqual(obs["sub_assertions"], {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"})
+            provider_setup.assert_not_called()
+            open_turn.assert_not_called()
             mock_paste.assert_not_called()
             mock_img_paste.assert_not_called()
 
@@ -795,7 +810,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
             mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
             mock.patch.object(
                 dc, "_find_installed_composer",
-                side_effect=[CaseUnavailable("installed-app-composer-control-not-found"), ({"pid": 4242, "window_id": "0x123"}, composer)],
+                side_effect=[dc.ComposerNotFound("installed-app-composer-control-not-found"), ({"pid": 4242, "window_id": "0x123"}, composer)],
             ),
             mock.patch.object(dc.ProviderFixture, "gui", side_effect=_validated_gui) as mock_pf,
             mock.patch.object(dc.ProviderFixture, "__enter__", autospec=True, side_effect=lambda self: self),
@@ -991,7 +1006,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
                 return dc.execute_text_and_image_clipboard(dict(_TEST_BINDING), Path(tmp))
 
         self.assertEqual(_run_case([(proc_id, defunct_node), (proc_id, fresh_node)])["status"], "passed")
-        self.assertEqual(_run_case([(proc_id, defunct_node), CaseUnavailable("installed-app-composer-control-not-found")])["status"], "failed")
+        self.assertEqual(_run_case([(proc_id, defunct_node), dc.ComposerNotFound("installed-app-composer-control-not-found")])["status"], "failed")
         self.assertEqual(_run_case([(proc_id, defunct_node), (proc_id, still_broken)])["status"], "failed")
 
         # Arm64 stale AT-SPI errors (domain or message) return None/"" instead of CaseFailed and trigger live refresh.
