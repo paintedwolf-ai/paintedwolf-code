@@ -22,6 +22,8 @@ DEADCODE_VERSION="v0.53.0"
 DEADCODE_PACKAGES=(./cmd/... ./internal/... ./pkg/... ./test/contract/... ./test/security/... ./test/wiring/... ./test/openapi/... ./test/integration/...)
 export GOTOOLCHAIN="go$(grep '^go ' "${GO_DIR}/go.mod" | awk '{print $2}')"
 export GOMEMLIMIT="${GOMEMLIMIT:-10GiB}"
+CGO_CFLAGS="$(PYTHONPATH="${ROOT}/scripts${PYTHONPATH:+:${PYTHONPATH}}" python3 -m verification_lifecycle.go_flags cgo-cflags "${GO_DIR}")"
+export CGO_CFLAGS
 mkdir -p "${BIN_DIR}"
 
 python3 "${ROOT}/scripts/analysis_tools.py" ensure deadcode

@@ -27,14 +27,15 @@ import tempfile
 from artifact_paths import bin_dir
 import change_report
 from change_report import Finding
+from verification_lifecycle.go_flags import cgo_analysis_environment
 
 ROOT = Path(__file__).resolve().parent.parent
 POLICY = ROOT / "scripts" / "arch-lint-policy.json"
 TITLE = "arch-lint"
 
 
-def run(args, cwd=None):
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+def run(args, cwd=None, env=None):
+    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"{' '.join(map(str, args))}: {result.stderr.strip()}")
     return result.stdout
@@ -136,9 +137,12 @@ def checks(binary, tree, policy, go=True, den=False, refs=True):
     with tempfile.NamedTemporaryFile("w", suffix=".index") as index:
         index.write(run(["git", "-C", str(tree), "ls-files", "-s", "-z"]))
         index.flush()
-        commands = (go_commands if go else []) + ([[binary, "refs", "-root", tree, "-index", index.name]] if refs else [])
-        for command in commands:
-            for finding in json.loads(run([str(part) for part in command]) or "null") or []:
+        go_env = cgo_analysis_environment(os.environ, go_dir)
+        commands = ([(command, go_env) for command in go_commands] if go else []) + (
+            [([binary, "refs", "-root", tree, "-index", index.name], None)] if refs else []
+        )
+        for command, env in commands:
+            for finding in json.loads(run([str(part) for part in command], env=env) or "null") or []:
                 found[(finding["kind"], finding["key"])] = finding
     if den:
         found.update(knip(tree, policy))
@@ -216,10 +220,11 @@ def unparam(root, base, linter, packages):
     """Unused parameters golangci-lint's unparam finds on lines the change touched."""
     if not packages:
         return []
+    go_dir = root / "lycaon"
     result = subprocess.run(
         [str(linter), "run", "--concurrency", os.environ.get("GOMAXPROCS", "0"), "--no-config", "--default=none", "--enable=unparam", "--tests=false",
          f"--new-from-rev={base}", "--output.json.path=stdout", "--output.text.path=stderr", *packages],
-        cwd=root / "lycaon", capture_output=True, text=True)
+        cwd=go_dir, env=cgo_analysis_environment(os.environ, go_dir), capture_output=True, text=True)
     if result.returncode not in (0, 1):
         raise RuntimeError(f"golangci-lint: {result.stderr.strip()}")
     # The JSON report is the first document; golangci-lint may print a summary after it.
