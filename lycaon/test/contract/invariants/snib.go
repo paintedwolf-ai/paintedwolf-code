@@ -55,6 +55,11 @@ const (
 	RefValue = snib.RefValue
 )
 
+// ObjectKind values re-exported from snib.
+const (
+	ObjType = snib.ObjType
+)
+
 // Core evaluation, anchor, and AST helpers re-exported from snib.
 var (
 	Evaluate     = snib.Evaluate

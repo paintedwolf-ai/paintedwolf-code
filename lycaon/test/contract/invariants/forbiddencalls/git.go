@@ -186,6 +186,7 @@ var gitArgv = []invariants.Invariant{{
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/git" }, "internal/git") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "gitexec.Run used as a value; its arguments cannot be checked")
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)

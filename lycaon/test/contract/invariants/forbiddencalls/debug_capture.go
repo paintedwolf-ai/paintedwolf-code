@@ -81,6 +81,7 @@ var debugSwitch = []invariants.Invariant{{
 	},
 }, {
 	// Debug toggles are read through debugpaths, never os.Getenv.
+	// Call-only: value uses (such as an injected lookup) have no argument to inspect.
 	Name:    "no-direct-debug-toggle-getenv",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/debugpaths", "FullDebugEnv")},
 	Check: func(r *invariants.Run) {

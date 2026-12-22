@@ -88,8 +88,16 @@ var hostSubprocess = []invariants.Invariant{{
 			if invariants.Under(f, "internal/exec", "internal/confine") {
 				continue
 			}
+			var forwarderBodies []*ast.BlockStmt
+			f.Funcs(func(fn *ast.FuncDecl) {
+				id := invariants.Identity{Pkg: f.Pkg, Recv: invariants.ReceiverType(fn), Name: fn.Name.Name}
+				if _, ok := subjectArg[id]; ok {
+					forwarderBodies = append(forwarderBodies, fn.Body)
+				}
+			})
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "host subprocess %s used as a value; its arguments cannot be checked", ref.Object.Name)
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)
@@ -100,6 +108,8 @@ var hostSubprocess = []invariants.Invariant{{
 						} else if !r.Exempt(subject) {
 							r.ReportAt(call.Pos(), "host subprocess %q is not in the inventory; use native Go or record why", subject)
 						}
+					} else if !posInBodies(forwarderBodies, call.Pos()) {
+						r.ReportAt(call.Pos(), "host subprocess subject is not a constant; its arguments cannot be checked")
 					}
 				}
 			}, forwarderTargets...)
@@ -115,6 +125,15 @@ var hostSubprocess = []invariants.Invariant{{
 		}
 	},
 }}
+
+func posInBodies(bodies []*ast.BlockStmt, pos token.Pos) bool {
+	for _, body := range bodies {
+		if body != nil && body.Pos() <= pos && pos <= body.End() {
+			return true
+		}
+	}
+	return false
+}
 
 // approvedHostLaunches is the closed inventory of host subprocess subjects.
 var approvedHostLaunches = []invariants.Exemption{

@@ -198,6 +198,7 @@ var catalogReach = []invariants.Invariant{{
 			for i, f := range pkg.Files {
 				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
 					if ref.Use != invariants.RefCall {
+						r.ReportAt(ref.Pos, "context.WithValue used as a value; its arguments cannot be checked")
 						return
 					}
 					call := ref.Node.(*ast.CallExpr)

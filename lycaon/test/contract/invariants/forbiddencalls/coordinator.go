@@ -117,6 +117,7 @@ var coordinatorWaits = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "EnterSleep used as a value; its arguments cannot be checked")
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)

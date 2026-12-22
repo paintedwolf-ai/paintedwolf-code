@@ -44,6 +44,7 @@ var processLifetime = []invariants.Invariant{{
 			}, lookPath)
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
+					// Call-only: value uses (such as an injected lookup) have no argument to inspect.
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)

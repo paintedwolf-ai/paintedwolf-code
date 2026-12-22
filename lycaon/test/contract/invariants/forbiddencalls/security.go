@@ -275,6 +275,7 @@ var trustChain = []invariants.Invariant{{
 			f := r.Declaration("internal/confine", name).File
 			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "%s uses os.%s as a value; its arguments cannot be checked", name, ref.Object.Name)
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)

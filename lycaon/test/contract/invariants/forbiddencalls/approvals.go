@@ -304,6 +304,7 @@ var person = []invariants.Invariant{{
 		for _, f := range files {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "registerRootOperation used as a value; its arguments cannot be checked")
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)

@@ -241,6 +241,7 @@ var templates = []invariants.Invariant{{
 			if !inside {
 				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 					if ref.Use != invariants.RefCall {
+						r.ReportAt(ref.Pos, "pongoplain.Compile used as a value; its arguments cannot be checked")
 						return
 					}
 					call := ref.Node.(*ast.CallExpr)
@@ -253,12 +254,18 @@ var templates = []invariants.Invariant{{
 				continue
 			}
 			r.PackageRefs(f, f.Syntax(), pongoPkg, func(ref invariants.Reference) {
-				if ref.Use == invariants.RefCall {
-					r.ReportAt(ref.Pos, "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
+				if ref.ObjKind == invariants.ObjType {
+					return
 				}
+				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "pongo2.%s used as a value outside internal/pongoplain; its arguments cannot be checked", ref.Object.Name)
+					return
+				}
+				r.ReportAt(ref.Pos, "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
 			})
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, ".%s used as a value; its arguments cannot be checked", ref.Object.Name)
 					return
 				}
 				switch ref.Object.Recv {

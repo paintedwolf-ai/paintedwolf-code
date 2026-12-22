@@ -42,6 +42,10 @@ var persistenceSharedDirs = []invariants.Invariant{{
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
 					if ref.Object.Name == "Remove" {
 						if ref.Use != invariants.RefCall {
+							if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
+								return
+							}
+							r.ReportAt(ref.Pos, "os.Remove used as a value in %s; its arguments cannot be checked", fn.Name.Name)
 							return
 						}
 						call := ref.Node.(*ast.CallExpr)
