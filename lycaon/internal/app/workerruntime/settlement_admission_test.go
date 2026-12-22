@@ -4,16 +4,47 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/app/persistence"
+	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/spendguard"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissions"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+type fixedSpendLimits struct{ ceilingUSD float64 }
+
+func (l fixedSpendLimits) Effective(context.Context, *wire.Session) settings.SessionLimits {
+	return settings.SessionLimits{SpendCeilingUSD: l.ceilingUSD}
+}
+
+type fixedSpendCosts struct{ spentUSD float64 }
+
+func (c fixedSpendCosts) Summary(context.Context, wire.CostScope, string, string) (wire.CostSummary, error) {
+	return wire.CostSummary{EstimatedUSD: c.spentUSD}, nil
+}
+func (fixedSpendCosts) ClaimSpendWarning(context.Context, string, float64) (bool, error) {
+	return false, nil
+}
+func (fixedSpendCosts) ClearSpendWarning(context.Context, string) error { return nil }
+
+type approvedBlueprints struct{ approved bool }
+
+func (a approvedBlueprints) IsApproved(context.Context, string, string) (bool, error) {
+	return a.approved, nil
+}
 
 type unapprovedBlueprints struct{}
 
@@ -127,6 +158,127 @@ func TestClassifyAdmissionRefusal(t *testing.T) {
 			}
 			if err != nil || got != tc.wantRef {
 				t.Fatalf("classifyAdmissionRefusal = (%q, %v), want (%q, nil)", got, err, tc.wantRef)
+			}
+		})
+	}
+}
+
+// Invariant I19: runs real checkSettlementAdmission from inside CompleteJob
+// while the completion holds the SQLite writer transaction, exercising both a
+// spend limit and a planned worker.
+func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
+	cases := []struct {
+		name        string
+		spentUSD    float64
+		ceilingUSD  float64
+		approved    bool
+		wantNext    bool
+		wantRefused wire.WorkerRoundNextRefused
+	}{
+		{
+			name:        "spend_limit_reached_refuses_inside_complete_job",
+			spentUSD:    5.0,
+			ceilingUSD:  5.0,
+			approved:    true,
+			wantNext:    false,
+			wantRefused: wire.WorkerRoundNextRefusedSpendLimit,
+		},
+		{
+			name:        "planned_worker_approval_withdrawn_refuses_inside_complete_job",
+			spentUSD:    1.0,
+			ceilingUSD:  5.0,
+			approved:    false,
+			wantNext:    false,
+			wantRefused: wire.WorkerRoundNextRefusedApprovalWithdrawn,
+		},
+		{
+			name:        "planned_worker_approved_under_spend_admits_next_round",
+			spentUSD:    1.0,
+			ceilingUSD:  5.0,
+			approved:    true,
+			wantNext:    true,
+			wantRefused: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			database := testdbfixture.Open(t, "real-settlement-admission.db")
+			testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-1", t.TempDir())
+			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+			now := timelayout.Format(time.Now().UTC())
+			_, err := database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+				VALUES ('child', ?, ?, 'build', 'idle', 'parent', 'implementer', ?, ?, ?, 'parent', 'default')`,
+				testdbseed.DefaultProjectID, testdbseed.DefaultPersonID, now, now, now)
+			testutil.FailErr(t, "insert child session", err)
+
+			sessStore := sessionstore.NewSQLSessionStore(database)
+			spendSvc := spendguard.New(sessStore, fixedSpendLimits{ceilingUSD: tc.ceilingUSD}, fixedSpendCosts{spentUSD: tc.spentUSD})
+			rt := New(database, nil, worker.WorkersConfig{})
+			rt.SetDependencies(Dependencies{
+				Storage: persistence.Runtime{
+					Database: database,
+					Sessions: sessionstore.SQLStores{Sessions: sessStore},
+				},
+				Sessions: &sessions.Runtime{
+					Manager: &session.Host{
+						Submissions: &submissions.Service{Spend: spendSvc},
+					},
+				},
+			})
+
+			deps := plantest.Deps(rt.Records)
+			deps.Approvals = approvedBlueprints{approved: tc.approved}
+			rt.Plan = plantest.New(t, deps)
+			worker.SetSettlementContinuation(rt.Queue, rt.Records, rt.checkSettlementAdmission)
+
+			actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
+			bp, err := rt.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-bp"}, workerrecords.WorkerSpec{
+				Name: "planned-w", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead,
+				Goal: "Implement the parser", BlueprintPath: ".paintedwolf/plans/parser.md",
+			})
+			testutil.FailErr(t, "create planned worker", err)
+			testutil.FailErr(t, "bind child", rt.Records.BindChildSession(t.Context(), bp.WorkerID, "child"))
+
+			_, err = rt.Queue.Enqueue(t.Context(), wire.WorkerTask{
+				ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", ChildSessionID: "child",
+				AgentType: "implementer", Prompt: "round 1", Brief: "work-1", ExecutionTarget: wire.ExecutionTargetLocal,
+				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+			})
+			testutil.FailErr(t, "enqueue job-1", err)
+			_, err = rt.Records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-1"}, bp.WorkerID, workerrecords.RoundSpec{
+				JobID: "job-1", StartedBy: wire.WorkerRoundStartedByDispatch, ExecutionTarget: "local",
+			})
+			testutil.FailErr(t, "admit round 1", err)
+			claimed, err := rt.Queue.ClaimNext(t.Context(), worker.ClaimRequest{
+				ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "claim job-1", err)
+
+			ok, err := rt.Queue.Complete(t.Context(), claimed, wire.WorkerResult{
+				Status:     string(wire.WorkerSummaryStatusPartial),
+				Provenance: wire.WorkerResultProvenanceCompleteLeg,
+				Summary:    "part 1",
+				CompletionReport: &wire.WorkerCompletionReport{
+					LegStatus: "partial",
+					Brief:     "part 1",
+				},
+			})
+			testutil.FailErr(t, "complete job-1 through real checkSettlementAdmission", err)
+			if !ok {
+				t.Fatal("complete did not commit")
+			}
+
+			rounds, err := rt.Records.Rounds(t.Context(), actor, bp.WorkerID)
+			testutil.FailErr(t, "list rounds", err)
+			if tc.wantNext {
+				if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[0].NextRefused != "" {
+					t.Fatalf("rounds = %+v, want round 2 admitted", rounds)
+				}
+			} else {
+				if len(rounds) != 1 || rounds[0].NextRound != 0 || rounds[0].NextRefused != tc.wantRefused {
+					t.Fatalf("rounds = %+v, want refused=%q", rounds, tc.wantRefused)
+				}
 			}
 		})
 	}
