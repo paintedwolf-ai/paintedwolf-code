@@ -245,11 +245,25 @@ func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 		t.Fatalf("pushed equality widened worker reach: got %d rows err=%v", len(rows), err)
 	}
 
-	// Missing WorkerID on worker must fail closed.
+	// Missing WorkerID on worker must fail closed across all own-only worker relations,
+	// while retaining intentional shared grants (path_reservations).
+	src.reservations = []api.BoardReservationEntry{{Path: "shared/lock.go", JobID: "job-01", LegLabel: "leg-1"}}
 	anon := &recordrelations.Readers{}
 	Bind(anon, Deps{SessionID: "child-anon", RootSessionID: "sess-1", IsWorker: true, Workers: src})
 	if anonRows, err := anon.Workers(t.Context(), recordrelations.Request{}); err != nil || len(anonRows) != 0 {
-		t.Fatalf("worker with missing WorkerID saw %d rows, want 0", len(anonRows))
+		t.Fatalf("worker with missing WorkerID saw %d workers rows, want 0 (err=%v)", len(anonRows), err)
+	}
+	if anonRounds, err := anon.WorkerRounds(t.Context(), recordrelations.Request{}); err != nil || len(anonRounds) != 0 {
+		t.Fatalf("worker with missing WorkerID saw %d worker_rounds rows, want 0 (err=%v)", len(anonRounds), err)
+	}
+	if anonReports, err := anon.WorkerReports(t.Context(), recordrelations.Request{}); err != nil || len(anonReports) != 0 {
+		t.Fatalf("worker with missing WorkerID saw %d worker_reports rows, want 0 (err=%v)", len(anonReports), err)
+	}
+	if anonPaths, err := anon.WorkerPaths(t.Context(), recordrelations.Request{}); err != nil || len(anonPaths) != 0 {
+		t.Fatalf("worker with missing WorkerID saw %d worker_paths rows, want 0 (err=%v)", len(anonPaths), err)
+	}
+	if anonRes, err := anon.PathReservations(t.Context(), recordrelations.Request{}); err != nil || len(anonRes) == 0 {
+		t.Fatalf("worker with missing WorkerID saw %d path_reservations rows, want shared reservations retained (err=%v)", len(anonRes), err)
 	}
 }
 

@@ -111,13 +111,14 @@ type checkpointManifestLoader interface {
 }
 
 type appOverlaySource struct {
-	projectID   string
-	isWorker    bool
-	workerID    string
-	mergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
-	tasks       *worker.TaskReads
-	records     *workerrecords.Store
-	checkpoints checkpointManifestLoader
+	projectID      string
+	isWorker       bool
+	workerID       string
+	childSessionID string
+	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
+	tasks          *worker.TaskReads
+	records        *workerrecords.Store
+	checkpoints    checkpointManifestLoader
 }
 
 func (b *serveBuilder) newOverlaySource(tctx tools.ToolContext, isWorker bool, workerID string) coordinationrecords.OverlaySource {
@@ -132,23 +133,24 @@ func (b *serveBuilder) newOverlaySource(tctx tools.ToolContext, isWorker bool, w
 		checkpoints = b.workerRuntime.Recovery.CheckpointStore()
 	}
 	return appOverlaySource{
-		projectID:   tctx.Identity.ProjectID,
-		isWorker:    isWorker,
-		workerID:    strings.TrimSpace(workerID),
-		mergePlan:   b.sessions.Manager.Promotion.MergePlan(),
-		tasks:       b.workerRuntime.Tasks,
-		records:     b.workerRuntime.Records,
-		checkpoints: checkpoints,
+		projectID:      tctx.Identity.ProjectID,
+		isWorker:       isWorker,
+		workerID:       strings.TrimSpace(workerID),
+		childSessionID: strings.TrimSpace(tctx.Identity.SessionID),
+		mergePlan:      b.sessions.Manager.Promotion.MergePlan(),
+		tasks:          b.workerRuntime.Tasks,
+		records:        b.workerRuntime.Records,
+		checkpoints:    checkpoints,
 	}
 }
 
 // OverlayPaths projects each authorized pending overlay strictly from its
 // durable result, job, round, and published checkpoint manifest so every row
 // carries the overlay owner's actual per-path root, change kind, and stale
-// state. Scoping runs before manifest lookup so an inaccessible peer cannot
-// affect completeness; missing or failed authorized lookups return a typed
-// OverlayDataUnavailableError instead of an apparently complete partial/empty
-// result.
+// state. For a scoped worker, authorized overlay handles are projected from
+// positive task and round bindings before calling Result so a denied peer
+// never leaks or affects completeness, while an unavailable own Result, round,
+// or manifest returns a typed OverlayDataUnavailableError.
 func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil {
@@ -171,29 +173,65 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		PrincipalID: sessionID,
 	}
 
+	var authorizedHandles map[string]bool
+	if s.isWorker {
+		workerActor := actor
+		if s.childSessionID != "" {
+			workerActor = workerrecords.Actor{
+				SessionID:   s.childSessionID,
+				Role:        workerrecords.RoleWorker,
+				PrincipalID: s.childSessionID,
+			}
+		}
+		rounds, err := s.records.Rounds(ctx, workerActor, s.workerID)
+		if err != nil {
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: s.workerID,
+				Stage:     "round",
+				Cause:     err,
+			}
+		}
+		ownedJobs := make(map[string]bool, len(rounds))
+		authorizedHandles = make(map[string]bool, len(rounds))
+		for _, r := range rounds {
+			if jid := strings.TrimSpace(r.JobID); jid != "" {
+				ownedJobs[jid] = true
+			}
+			if rid := strings.TrimSpace(r.ResultID); rid != "" {
+				authorizedHandles[rid] = true
+			}
+		}
+		for _, task := range tasks {
+			if strings.TrimSpace(task.WorkerRecordID) != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
+				continue
+			}
+			if h := strings.TrimSpace(task.ResultHandle); h != "" {
+				authorizedHandles[h] = true
+			}
+			if ov := strings.TrimSpace(task.OverlayID); ov != "" {
+				authorizedHandles[ov] = true
+			}
+		}
+	}
+
 	var out []coordinationrecords.OverlayPathEntry
 	for _, entry := range plan.Entries {
 		overlayID := strings.TrimSpace(entry.OverlayID)
 		if overlayID == "" {
 			continue
 		}
+		// Prove worker ownership from positive task/round bindings before calling
+		// Result so denied peers neither leak nor affect completeness.
+		if s.isWorker && !authorizedHandles[overlayID] {
+			continue
+		}
 		resRef, err := s.records.Result(ctx, actor, overlayID)
-		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" {
-			if s.isWorker {
-				// For a scoped worker, an unowned/unresolvable result outside its
-				// own records is not authorized to affect its completeness.
-				continue
-			}
+		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" || (s.isWorker && resRef.WorkerID != s.workerID) {
 			return nil, &coordinationrecords.OverlayDataUnavailableError{
 				OverlayID: overlayID,
 				Stage:     "result",
 				Cause:     err,
 			}
-		}
-		// Scope before round/manifest lookup so an inaccessible peer's missing
-		// or corrupt checkpoint never affects this actor's completeness.
-		if s.isWorker && resRef.WorkerID != s.workerID {
-			continue
 		}
 		round, ok, err := s.records.RoundByJob(ctx, resRef.JobID)
 		if err != nil || !ok || strings.TrimSpace(round.WorkerID) == "" || round.WorkerID != resRef.WorkerID {

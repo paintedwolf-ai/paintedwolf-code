@@ -92,6 +92,7 @@ func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.T
 		WorkerID:          workerID,
 		WorkerJobID:       strings.TrimSpace(tctx.Identity.WorkerJobID),
 		ActiveRunID:       activeRunID,
+		Roots:             tctx.Source.Roots,
 		VisibleRoots:      visibleRoots,
 		ReviewAssignments: reviewAssignments,
 		Costs:             b.providers.Costs,
