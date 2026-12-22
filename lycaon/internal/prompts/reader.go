@@ -392,7 +392,7 @@ func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
 	if !ok {
 		return false
 	}
-	allowed, _ := r.recordReach.CanReadObject(string(name), rel.Database == recordrelations.DatabaseRoot)
+	allowed, _ := r.recordReach.CanReadObject(string(name), rel.Database == recordrelations.RootDatabase)
 	return allowed
 }
 
