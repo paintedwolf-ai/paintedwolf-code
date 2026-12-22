@@ -318,3 +318,48 @@ func TestFourthReview_FinishedWriteWorkerWakesWithSiblingRunning(t *testing.T) {
 		t.Fatal("ShouldNudge = false, want true when write worker finishes while sibling is running")
 	}
 }
+
+// Decision 064: WorkersNeedingCoordinatorNames exposes worker names (not just
+// a count) so host advice such as send_on names workers from WC07's derivation.
+func TestDecision064_WorkersNeedingCoordinatorNames(t *testing.T) {
+	rounds := []workeroutcomes.WorkerRoundFact{
+		{
+			WorkerRecordID: "w-1",
+			WorkerHandle:   "scout-a",
+			JobID:          "job-1",
+			Round:          1,
+			Settled:        true,
+			JobStatus:      api.WorkerStatusComplete,
+			Result: &api.WorkerResult{
+				Status:           string(api.WorkerSummaryStatusComplete),
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+			},
+		},
+		{
+			WorkerRecordID: "w-2",
+			WorkerHandle:   "impl-b",
+			JobID:          "job-2",
+			Round:          1,
+			Settled:        true,
+			JobStatus:      api.WorkerStatusComplete,
+			NextRefused:    api.WorkerRoundNextRefusedResultsWaiting,
+			Result: &api.WorkerResult{
+				Status:           string(api.WorkerSummaryStatusPartial),
+				NextRefused:      api.WorkerRoundNextRefusedResultsWaiting,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+			},
+		},
+		{
+			WorkerRecordID: "w-3",
+			WorkerHandle:   "impl-c",
+			JobID:          "job-3",
+			Round:          1,
+			Settled:        true,
+			JobStatus:      api.WorkerStatusFailed,
+		},
+	}
+	names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
+	if len(names) != 2 || names[0] != "impl-b" || names[1] != "impl-c" {
+		t.Fatalf("WorkersNeedingCoordinatorNames = %v, want [impl-b impl-c]", names)
+	}
+}

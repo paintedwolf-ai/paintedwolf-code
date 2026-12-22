@@ -281,6 +281,36 @@ func WorkersNeedingCoordinator(rounds []WorkerRoundFact) []WorkerCoordinatorNeed
 	return needing
 }
 
+// WorkersNeedingCoordinatorNames returns the names (handles, falling back to
+// worker key) of every worker that needs the coordinator, in stable order, so
+// host advice such as send_on can name workers directly from this derivation.
+func WorkersNeedingCoordinatorNames(rounds []WorkerRoundFact) []string {
+	needing := WorkersNeedingCoordinator(rounds)
+	if len(needing) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(needing))
+	names := make([]string, 0, len(needing))
+	for _, w := range needing {
+		name := strings.TrimSpace(w.WorkerHandle)
+		if name == "" {
+			name = strings.TrimSpace(w.WorkerRecordID)
+		}
+		if name == "" {
+			name = strings.TrimSpace(w.WorkerKey)
+		}
+		if name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	return names
+}
+
 // OpenChangesOnSettledWorkers returns job IDs of results with open changes on
 // workers that have no round running or queued (and are not closed).
 func OpenChangesOnSettledWorkers(rounds []WorkerRoundFact) []string {

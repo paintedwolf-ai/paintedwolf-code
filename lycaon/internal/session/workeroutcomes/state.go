@@ -440,6 +440,7 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 	}
 	if hasRounds {
 		state.HasWakeablePendingOverlay = HasOpenChangesOnSettledWorkers(rounds)
+		state.WorkersNeedingCoordinatorNames = WorkersNeedingCoordinatorNames(rounds)
 	} else {
 		state.HasWakeablePendingOverlay = m.hasWakeablePendingOverlayFromLedger(ctx, sess)
 	}

@@ -87,6 +87,9 @@ type ImplementSessionState struct {
 	BatchReadyForSynthesis bool
 	// OpenRepairSinceUserIntent is true when a failed or partial worker leg needs repair.
 	OpenRepairSinceUserIntent bool
+	// WorkersNeedingCoordinatorNames lists the names of workers that currently
+	// need the coordinator (derived from worker records, decision 064).
+	WorkersNeedingCoordinatorNames []string
 	// VerifyUnverified marks an exhausted verification budget without a pass.
 	VerifyUnverified bool
 	// VerifyCommand is the project's declared test command.

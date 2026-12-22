@@ -16,10 +16,15 @@ type SessionWorkerRoundRow struct {
 	ChildSessionID string
 }
 
+// RoundQuerier is the minimal SQL query interface satisfied by *sql.DB and *db.Store.
+type RoundQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // QuerySessionWorkerRoundRows reads every worker round of a coordinator session
 // directly from worker records (worker_jobs, worker_rounds, workers,
 // worker_results, worker_result_dispositions).
-func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB *sql.DB, sessionID string) ([]SessionWorkerRoundRow, error) {
+func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessionID string) ([]SessionWorkerRoundRow, error) {
 	if sqlDB == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
@@ -105,7 +110,7 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB *sql.DB, sessionID s
 }
 
 // QuerySessionWorkerRounds returns the WorkerRoundFact slice for sessionID.
-func QuerySessionWorkerRounds(ctx context.Context, sqlDB *sql.DB, sessionID string) ([]WorkerRoundFact, error) {
+func QuerySessionWorkerRounds(ctx context.Context, sqlDB RoundQuerier, sessionID string) ([]WorkerRoundFact, error) {
 	rows, err := QuerySessionWorkerRoundRows(ctx, sqlDB, sessionID)
 	if err != nil {
 		return nil, err

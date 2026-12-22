@@ -286,7 +286,9 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	}
 	if m.state != nil {
 		if rounds, _, rErr := m.state.WorkerRounds(ctx, sessionID); rErr == nil {
-			rc.PartialWorkers = len(workeroutcomes.WorkersNeedingCoordinator(rounds))
+			names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
+			rc.PartialWorkers = len(names)
+			rc.PartialWorkerNames = names
 		}
 	}
 	if !sess.IsWorkerChild() {
