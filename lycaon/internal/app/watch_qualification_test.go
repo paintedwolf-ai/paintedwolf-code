@@ -184,7 +184,8 @@ func TestAC04StandingWatchAdmissionConcurrentReopenAndDeletion(t *testing.T) {
 	testdbseed.InsertProjectRootWithID(t, database, project, "reports", root)
 	testdbseed.InsertSession(t, database, "proposer", project)
 	actor := testdbseed.OwnerID(t, database)
-	owner := watch.Owner{ProjectID: project, SessionID: "proposer"}
+	owner := watch.SessionOwner("proposer")
+	owner.ProjectID = project
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
 	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()

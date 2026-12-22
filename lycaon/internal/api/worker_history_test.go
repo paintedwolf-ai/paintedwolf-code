@@ -482,14 +482,12 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 		t.Fatalf("round 2 worker_summary = %+v", hist.Rounds[1].WorkerSummary)
 	}
 
-	assertAppendOnlySummarySupersedesRoundSummary(t, env, job2, base)
+	assertAppendOnlySummarySupersedesRoundSummary(t, env, created.WorkerID, job2, base)
 }
 
-func assertAppendOnlySummarySupersedesRoundSummary(t *testing.T, env *workerHistoryTestEnv, job2 string, base time.Time) {
+func assertAppendOnlySummarySupersedesRoundSummary(t *testing.T, env *workerHistoryTestEnv, workerID, job2 string, base time.Time) {
 	t.Helper()
 	ctx := t.Context()
-	// Append-only completion records (earlier held, then newer complete) supersede
-	// earlier summaries via the shared bounded store.LatestWorkerSummary owner.
 	testutil.FailErr(t, "append newer append-only summaries", env.store.Transcript.AppendMessages(ctx, env.sessionID,
 		wire.Message{
 			ID: uuid.NewString(), Role: wire.MessageRoleUser, Origin: wire.MessageOriginHost,
@@ -517,10 +515,13 @@ func assertAppendOnlySummarySupersedesRoundSummary(t *testing.T, env *workerHist
 	recHist2, hist2 := env.getHistory(t, url.Values{
 		"project_id": {env.projectID},
 		"session_id": {env.sessionID},
-		"worker":     {"audit"},
+		"worker":     {workerID},
 	})
 	if recHist2.Code != http.StatusOK {
 		t.Fatalf("history2 status = %d: %s", recHist2.Code, recHist2.Body.String())
+	}
+	if hist2.WorkerID != workerID || len(hist2.Rounds) != 2 {
+		t.Fatalf("updated history returned worker %q with %d rounds", hist2.WorkerID, len(hist2.Rounds))
 	}
 	if hist2.Rounds[1].WorkerSummary == nil ||
 		hist2.Rounds[1].WorkerSummary.Status != wire.WorkerSummaryStatusComplete ||
