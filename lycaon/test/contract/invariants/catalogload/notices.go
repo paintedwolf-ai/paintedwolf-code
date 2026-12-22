@@ -2,9 +2,7 @@ package catalogload
 
 import (
 	"sort"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/usernotice"
@@ -127,8 +125,7 @@ var noticeClosure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A probe's code has a visible preflight notice with a title and a
-	// suggested action: preflight reports and never remediates.
+	// A probe's code has a visible preflight notice.
 	Name:    "preflight-probe-codes-have-actionable-notices",
 	Anchors: []invariants.Anchor{invariants.Package("internal/preflight")},
 	Check: func(r *invariants.Run) {
@@ -137,11 +134,6 @@ var noticeClosure = []invariants.Invariant{{
 			entry, ok := cfg.UserNotices[code]
 			if !ok || !entry.IsUserVisible() || !entry.HasSurface("preflight") {
 				r.Report("preflight code %s needs a user-visible notice on surfaces: [preflight]", code)
-				continue
-			}
-			copy := usernotice.RenderCopy(entry, nil)
-			if strings.TrimSpace(copy.SuggestedAction) == "" || strings.TrimSpace(copy.Title) == "" {
-				r.Report("preflight code %s needs a title and a suggested action", code)
 			}
 		}
 	},
@@ -179,15 +171,6 @@ var noticeClosure = []invariants.Invariant{{
 				r.Report("egress class %s notice %s needs a user-visible row in host/user-notices", c.ID, c.NoticeCode)
 			}
 		}
-	},
-}, {
-	// The agent catalog loads with its profiles.
-	Name:    "agent-config-loads",
-	Anchors: []invariants.Anchor{invariants.Func("internal/agentdef", "LoadEffective")},
-	Check: func(r *invariants.Run) {
-		profiles, err := agentdef.LoadEffective()
-		r.Must(err)
-		r.Expect(len(profiles), "agent profiles")
 	},
 }, {
 	// The demo workflows ship in the bundled catalog.

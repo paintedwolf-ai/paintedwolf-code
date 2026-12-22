@@ -354,7 +354,7 @@ func startupPhasesAgree(r *invariants.Run) {
 		r.Fatalf("enum StartupPhase not found in %s", rustStartupPath)
 	}
 	var rust []string
-	for _, v := range regexp.MustCompile(`(?m)^\s+([A-Z][A-Za-z]+),$`).FindAllStringSubmatch(enum[1], -1) {
+	for _, v := range regexp.MustCompile(`(?m)^[ \t]*([A-Z][A-Za-z]+),$`).FindAllStringSubmatch(enum[1], -1) {
 		rust = append(rust, snakeCase(v[1]))
 	}
 	if !slices.Equal(rust, want) {
