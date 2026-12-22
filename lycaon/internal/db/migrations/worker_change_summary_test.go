@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db/migrations"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	_ "modernc.org/sqlite"
 )
@@ -76,9 +77,7 @@ func TestWorkerChangeSummaryBackfillAndPreservation(t *testing.T) {
 		`SELECT tool_result_json FROM messages WHERE id = 'msg-empty'`,
 	} {
 		var carrier string
-		if err := db.QueryRowContext(ctx, query).Scan(&carrier); err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "read normalized change report", db.QueryRowContext(ctx, query).Scan(&carrier))
 		var typed struct {
 			Report struct {
 				Paths   []string       `json:"changed_paths"`
