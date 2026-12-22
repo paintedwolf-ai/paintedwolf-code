@@ -43,6 +43,9 @@ func (s *Store) RecordBatch(ctx context.Context, inputs []RecordInput) error {
 		return err
 	}
 	s.recordMu.Unlock()
+	if s.afterCommitHook != nil {
+		s.afterCommitHook()
+	}
 	prepared.Close()
 	// Leased or slow-to-reclaim blobs remain queued for a later pass.
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -153,6 +156,11 @@ func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in prepar
 	if err != nil {
 		return TrackedFile{}, false, err
 	}
+	epoch, err := ensureProjectEpochQuery(ctx, q, cache, in.ProjectID)
+	if err != nil {
+		return TrackedFile{}, false, err
+	}
+	changeClass := DeriveChangeClass(in.Op, in.EntryKind, in.ChangeClass)
 	cache.seenDirEntries[entryKey] = true
 	operationID := newID()
 	fileID := newID()
@@ -187,6 +195,7 @@ func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in prepar
 		FileID: fileID, AfterVersionID: afterVersionID,
 		RootID: in.RootID, Path: in.Path, FromRootID: in.FromRootID, FromPath: in.FromPath,
 		Op: string(in.Op), EntryKind: in.EntryKind, Ordinal: ordinal,
+		Epoch: epoch, ChangeClass: changeClass,
 		WalkVisible: 1, CreatedTs: ts,
 	})
 	cache.heads = append(cache.heads, db.UpsertSourceHeadEntryParams{
@@ -333,12 +342,18 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 	if err != nil {
 		return err
 	}
+	epoch, err := ensureProjectEpochQuery(ctx, q, cache, in.ProjectID)
+	if err != nil {
+		return err
+	}
+	changeClass := DeriveChangeClass(in.Op, in.EntryKind, in.ChangeClass)
 	effectID := newID()
 	if err := q.InsertSourceEffect(ctx, db.InsertSourceEffectParams{
 		ID: effectID, ProjectID: in.ProjectID, OperationID: operationID,
 		FileID: fileID, BeforeVersionID: nullableString(beforeVersionID), AfterVersionID: afterVersionID,
 		RootID: in.RootID, Path: in.Path, FromRootID: in.FromRootID, FromPath: in.FromPath,
 		Op: string(in.Op), EntryKind: in.EntryKind, Ordinal: ordinal,
+		Epoch: epoch, ChangeClass: changeClass,
 		WalkVisible: 1, CreatedTs: in.TS.Format(time.RFC3339Nano),
 	}); err != nil {
 		return err

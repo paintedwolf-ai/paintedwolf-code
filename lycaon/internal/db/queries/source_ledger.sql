@@ -62,6 +62,12 @@ WHERE id = ? RETURNING source_history_ordinal;
 -- name: LatestSourceOrdinal :one
 SELECT source_history_ordinal FROM projects WHERE id = ?;
 
+-- name: GetProjectSourceHistoryEpoch :one
+SELECT source_history_epoch FROM projects WHERE id = ?;
+
+-- name: SetProjectSourceHistoryEpoch :exec
+UPDATE projects SET source_history_epoch = ? WHERE id = ?;
+
 -- name: GetSourceOperationByKey :one
 SELECT id, project_id, branch_id, origin, cause, actor_label,
        session_id, job_id, turn, tool_call_id, tool_name, batch_id, operation_key,
@@ -247,13 +253,14 @@ FROM source_versions WHERE id = ?;
 -- name: InsertSourceEffect :exec
 INSERT INTO source_effects (
     id, project_id, operation_id, file_id, before_version_id, after_version_id,
-    root_id, path, from_root_id, from_path, op, entry_kind, ordinal,
-    walk_visible, created_ts
+    root_id, path, from_root_id, from_path, op, entry_kind, ordinal, epoch,
+    change_class, walk_visible, created_ts
 ) VALUES (
     sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(operation_id), sqlc.arg(file_id),
     sqlc.narg(before_version_id), sqlc.arg(after_version_id), sqlc.arg(root_id),
     sqlc.arg(path), sqlc.arg(from_root_id), sqlc.arg(from_path), sqlc.arg(op),
-    sqlc.arg(entry_kind), sqlc.arg(ordinal), sqlc.arg(walk_visible), sqlc.arg(created_ts)
+    sqlc.arg(entry_kind), sqlc.arg(ordinal), sqlc.arg(epoch),
+    sqlc.arg(change_class), sqlc.arg(walk_visible), sqlc.arg(created_ts)
 );
 
 -- name: GetSourceEffect :one

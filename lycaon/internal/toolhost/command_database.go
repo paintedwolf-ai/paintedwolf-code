@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
@@ -250,8 +251,8 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
 		reachPtr = &reach
 	}
-	if reachPtr != nil || tc.Host.RecordReaders != nil {
-		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders}, nil
+	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Source.History.Files != nil {
+		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders, tc: tc}, nil
 	}
 	return base, nil
 }
@@ -260,6 +261,7 @@ type reachBroker struct {
 	shell.Broker
 	reach   *recordrelations.Reach
 	readers *recordrelations.Readers
+	tc      tools.ToolContext
 }
 
 func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
@@ -271,9 +273,42 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 		lease.Reach = b.reach
 	}
 	if b.readers != nil && lease.RecordReaders == nil {
-		lease.RecordReaders = b.readers
+		copied := *b.readers
+		lease.RecordReaders = &copied
+	}
+	if !lease.Records && lease.RootID != "" && b.tc.Source.History.Files != nil {
+		if root, ok := visibleRootByID(b.tc.Source.Roots, lease.RootID); ok {
+			if branch, bErr := b.tc.SourceBranch(root.ID); bErr == nil {
+				if lease.RecordReaders == nil {
+					lease.RecordReaders = &recordrelations.Readers{}
+				}
+				sourcerelations.BindRoot(lease.RecordReaders, sourcerelations.RootConfig{
+					ProjectID:     b.tc.Identity.ProjectID,
+					SessionID:     b.tc.Identity.SessionID,
+					Root:          root,
+					AllRoots:      b.tc.Source.Roots,
+					Branch:        branch,
+					WorkspaceKind: b.tc.Source.SourceWorkspaceKind,
+					WorkerTree: tools.SourceTree{
+						BaselinePath: b.tc.Source.WorkerBaselinePath,
+						BranchRoot:   b.tc.Source.WorkerBranchRoot,
+						Roots:        b.tc.Source.Roots,
+					},
+					History: b.tc.Source.History,
+				})
+			}
+		}
 	}
 	return lease, nil
+}
+
+func visibleRootByID(roots []projectroot.RootRef, id string) (projectroot.RootRef, bool) {
+	for _, r := range roots {
+		if !r.Outside && r.ID == id {
+			return r, true
+		}
+	}
+	return projectroot.RootRef{}, false
 }
 
 // One invocation can acquire the same verified root more than once. Each

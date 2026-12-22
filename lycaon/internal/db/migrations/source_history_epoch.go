@@ -1,0 +1,88 @@
+package migrations
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"fmt"
+
+	"github.com/google/uuid"
+)
+
+//go:embed source_history_epoch.sql
+var sourceHistoryEpochSQL []byte
+
+// SourceHistoryEpoch adds the opaque source-history epoch on projects and
+// records epoch and change_class on source_effects.
+func SourceHistoryEpoch() Part {
+	return Part{
+		Source:   sourceHistoryEpochSQL,
+		Apply:    migrateSourceHistoryEpoch,
+		Validate: validateSourceHistoryEpoch,
+		Writes:   func(context.Context, DBTX, uint64) (uint64, error) { return 0, nil },
+	}
+}
+
+func migrateSourceHistoryEpoch(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, string(sourceHistoryEpochSQL)); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM projects WHERE source_history_epoch = ''`)
+	if err != nil {
+		return err
+	}
+	var projectIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		projectIDs = append(projectIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	for _, id := range projectIDs {
+		epoch := uuid.NewString()
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET source_history_epoch = ? WHERE id = ?`, epoch, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE source_effects SET epoch = ? WHERE project_id = ? AND epoch = ''`, epoch, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE source_effects
+		SET change_class = CASE
+			WHEN entry_kind = 'link' AND op != 'delete' THEN 'symlink_replace'
+			WHEN op = 'create' THEN 'create'
+			WHEN op = 'delete' THEN 'delete'
+			WHEN op = 'rename' THEN 'rename'
+			ELSE 'edit'
+		END
+		WHERE change_class = ''
+	`); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateSourceHistoryEpoch(ctx context.Context, tx *sql.Tx) error {
+	var missing int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM projects WHERE source_history_epoch = ''`).Scan(&missing); err != nil {
+		return err
+	}
+	if missing > 0 {
+		return fmt.Errorf("source_history_epoch backfill left %d projects without an epoch", missing)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM source_effects WHERE epoch = '' OR change_class = ''`).Scan(&missing); err != nil {
+		return err
+	}
+	if missing > 0 {
+		return fmt.Errorf("source_effects backfill left %d rows without epoch or change_class", missing)
+	}
+	return nil
+}
