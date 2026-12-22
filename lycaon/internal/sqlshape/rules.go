@@ -412,6 +412,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 		alias := tr.EffectiveName()
 		var kinds []string
 		foundKind := false
+		boundIDAttempted := false
 		for _, c := range conjuncts {
 			if col, vals, matched := matchColumnEqOrIn(c, alias, rel, "kind", aliases, specs, req.Params); matched {
 				_ = col
@@ -423,6 +424,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 				}
 			}
 			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, "id", aliases, specs, req.Params); matched {
+				boundIDAttempted = true
 				for _, v := range vals {
 					out.BoundIDs[rel] = append(out.BoundIDs[rel], v)
 					if catalog != nil {
@@ -437,7 +439,9 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 			}
 		}
 		if !foundKind {
-			rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
+			if !boundIDAttempted {
+				rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
+			}
 			continue
 		}
 		for _, k := range kinds {

@@ -194,3 +194,21 @@ CREATE TABLE watch_presentation_claims (
 
 CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
 CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);
+
+CREATE TABLE IF NOT EXISTS watch_table_revisions (
+    table_name TEXT PRIMARY KEY CHECK (table_name != ''),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    updated_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS watch_wake_work (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    store TEXT NOT NULL CHECK (store != ''),
+    table_name TEXT NOT NULL CHECK (table_name != ''),
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    advance_kind TEXT NOT NULL DEFAULT 'data' CHECK (advance_kind IN ('data', 'visibility', 'catalog')),
+    causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
+    created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_watch_wake_work_store_table ON watch_wake_work(store, table_name, id);
