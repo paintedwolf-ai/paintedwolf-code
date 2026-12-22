@@ -92,17 +92,18 @@ func TestInPlaceSameTickOverwriteExcludedWithoutClockProgress(t *testing.T) {
 	settledInfo, err := os.Lstat(settled)
 	testutil.FailErr(t, "lstat settled.go", err)
 
-	// Pin same.go's stamp at scan time (racily clean) and settled.go's stamp
-	// 5 seconds in the past (settled, outside the coarse clock grain).
-	nowNS := time.Now().UnixNano()
-	settledNS := nowNS - int64(5*time.Second)
+	// Pin same.go's stamp at/ahead of scan time (guaranteed racily clean even
+	// under heavy CI load) and settled.go's stamp well in the past (settled,
+	// outside the coarse clock grain) so the test has zero wall-clock dependence.
+	sameTickNS := time.Now().Add(time.Hour).UnixNano()
+	settledNS := time.Now().Add(-time.Hour).UnixNano()
 	mgr := NewManager(Host{
 		DirPath: func() (string, error) { return storeDir, nil },
 		StampOf: func(info os.FileInfo) FileStamp {
 			if sameRootFile(info, settledInfo) {
 				return FileStamp{Modified: settledNS, Changed: settledNS}
 			}
-			return FileStamp{Modified: nowNS, Changed: nowNS}
+			return FileStamp{Modified: sameTickNS, Changed: sameTickNS}
 		},
 	})
 	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
