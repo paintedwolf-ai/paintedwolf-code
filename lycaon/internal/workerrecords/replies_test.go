@@ -253,8 +253,33 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 
 			var coordSeqs, workerSeqs []int64
 			model := map[int64]*modelReq{}
+			replyTargets := map[int64][]int64{}
 
-			checkModel := func(step string) {
+			normalizeTargets := func(targets []int64) []int64 {
+				if len(targets) == 0 {
+					return nil
+				}
+				cp := append([]int64(nil), targets...)
+				slices.Sort(cp)
+				return slices.Compact(cp)
+			}
+
+			assertMsgReply := func(step, surface string, m workerrecords.Message) {
+				t.Helper()
+				wantTargets := replyTargets[m.Seq]
+				if !slices.Equal(m.ReplyTo, wantTargets) {
+					t.Fatalf("%s (%s): seq %d ReplyTo = %v, want %v", step, surface, m.Seq, m.ReplyTo, wantTargets)
+				}
+				var wantState workerrecords.ReplyState
+				if req := model[m.Seq]; req != nil {
+					wantState = req.state
+				}
+				if m.ReplyState != wantState {
+					t.Fatalf("%s (%s): seq %d ReplyState = %q, want %q", step, surface, m.Seq, m.ReplyState, wantState)
+				}
+			}
+
+			checkModel := func(step string, closed bool) {
 				t.Helper()
 				reqs, err := f.store.ReplyRequests(t.Context(), f.coord, w.WorkerID)
 				testutil.FailErr(t, step+" list", err)
@@ -278,6 +303,48 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 				testutil.FailErr(t, step+" waiting count", err)
 				if gotWaiting != wantWaiting {
 					t.Fatalf("%s: RepliesWaitingCount = %d, want %d", step, gotWaiting, wantWaiting)
+				}
+
+				// History must return every stored message with matching reply targets and state.
+				hist, err := f.store.History(t.Context(), f.coord, w.WorkerID, 0, 200)
+				testutil.FailErr(t, step+" history", err)
+				for _, m := range hist {
+					assertMsgReply(step, "history", m)
+				}
+
+				if !closed {
+					// Outstanding for coordinator and worker.
+					coordOut, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{})
+					testutil.FailErr(t, step+" coord outstanding", err)
+					for _, m := range coordOut.Messages {
+						assertMsgReply(step, "outstanding-coord", m)
+					}
+					workerOut, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{})
+					testutil.FailErr(t, step+" worker outstanding", err)
+					for _, m := range workerOut.Messages {
+						assertMsgReply(step, "outstanding-worker", m)
+					}
+
+					// Round opening instructions when a round is running.
+					if running {
+						frame, ok, err := f.store.RoundFrame(t.Context(), child)
+						testutil.FailErr(t, step+" round frame", err)
+						if !ok {
+							t.Fatalf("%s: expected running round frame", step)
+						}
+						for _, m := range frame.Instructions {
+							assertMsgReply(step, "opening", m)
+						}
+					}
+				}
+
+				// Unapplied instructions across all rounds so far.
+				for ord := int64(1); ord <= int64(roundNum); ord++ {
+					unapplied, err := f.store.NotApplied(t.Context(), f.coord, w.WorkerID, ord)
+					testutil.FailErr(t, step+" not applied", err)
+					for _, m := range unapplied {
+						assertMsgReply(step, fmt.Sprintf("unapplied-r%d", ord), m)
+					}
 				}
 			}
 
@@ -303,6 +370,7 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 					})
 					testutil.FailErr(t, "worker msg", err)
 					workerSeqs = append(workerSeqs, rec.Seq)
+					replyTargets[rec.Seq] = normalizeTargets(targets)
 					if needsReply {
 						model[rec.Seq] = &modelReq{state: workerrecords.ReplyStateWaiting, forCoord: true}
 					}
@@ -321,6 +389,7 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 						})
 						testutil.FailErr(t, "coord msg", err)
 						seq := rec.Seq
+						replyTargets[seq] = normalizeTargets(targets)
 						if needsReply {
 							model[seq] = &modelReq{state: workerrecords.ReplyStateWaiting, forCoord: false}
 						}
@@ -331,6 +400,34 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 								m.answerSeq = seq
 							}
 						}
+					} else if len(workerSeqs) > 0 && rng.Intn(2) == 0 {
+						// Queue a coordinator reply instruction and open the next round with it.
+						targets := pickTargets(workerSeqs)
+						needsReply := rng.Intn(3) == 0
+						msgRec, err := f.store.AppendMessage(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.MessageSpec{
+							Body: fmt.Sprintf("c-open-%d", step), NeedsReply: needsReply, ReplyTo: targets,
+						})
+						testutil.FailErr(t, "coord open msg", err)
+						seq := msgRec.Seq
+						replyTargets[seq] = normalizeTargets(targets)
+						if needsReply {
+							model[seq] = &modelReq{state: workerrecords.ReplyStateWaiting, forCoord: false}
+						}
+						coordSeqs = append(coordSeqs, seq)
+						for _, tSeq := range targets {
+							if m := model[tSeq]; m != nil && m.state == workerrecords.ReplyStateWaiting {
+								m.state = workerrecords.ReplyStateAnswered
+								m.answerSeq = seq
+							}
+						}
+						roundNum++
+						jobID := fmt.Sprintf("job-%d", roundNum)
+						f.insertJob(t, jobID, coordSession, "child-1", "pending")
+						_, err = f.store.AdmitRound(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.RoundSpec{
+							JobID: jobID, ExecutionTarget: "local", InstructionFirstSeq: seq, InstructionLastSeq: seq,
+						})
+						testutil.FailErr(t, "admit round", err)
+						running = true
 					} else {
 						roundNum++
 						jobID := fmt.Sprintf("job-%d", roundNum)
@@ -362,12 +459,13 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 						wantErr(t, "invalid future reply", err, workerrecords.ErrReplyUnknown)
 					}
 				}
-				checkModel(fmt.Sprintf("step-%d", step))
+				checkModel(fmt.Sprintf("step-%d", step), false)
 			}
 
 			// Close worker and verify remaining waiting requests become ended.
 			if running {
 				f.settle(t, fmt.Sprintf("job-%d", roundNum), "")
+				running = false
 			}
 			_, err := f.store.Close(t.Context(), f.coord, nextOp(), w.WorkerID, "finished")
 			testutil.FailErr(t, "close", err)
@@ -376,7 +474,7 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 					m.state = workerrecords.ReplyStateEnded
 				}
 			}
-			checkModel("after-close")
+			checkModel("after-close", true)
 		})
 	}
 }
