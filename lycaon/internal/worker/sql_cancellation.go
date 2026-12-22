@@ -3,12 +3,15 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,8 +72,25 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: id}); err != nil {
 		return false, err
 	}
-	// A stopped worker's unanswered question goes with its round.
+	// A stopped worker's unanswered question goes with its round: transition
+	// its exact decision_id to cleared inside the cancellation transaction.
+	if decRow, decErr := q.GetWorkerDecisionByJob(ctx, id); decErr == nil {
+		var active api.WorkerDecisionRequest
+		if err := json.Unmarshal([]byte(decRow.DecisionJson), &active); err != nil {
+			return false, fmt.Errorf("decode active decision for canceled job %s: %w", id, err)
+		}
+		if strings.TrimSpace(active.DecisionID) != "" {
+			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, active.DecisionID, questionledgers.DecisionCleared, "", time.Now().UTC()); err != nil {
+				return false, err
+			}
+		}
+	} else if !db.IsNoRows(decErr) {
+		return false, decErr
+	}
 	if err := q.DeleteWorkerDecisionByJob(ctx, id); err != nil {
+		return false, err
+	}
+	if err := appendWorkerCompletionEventsTx(ctx, tx, id, "cancel:"+id, string(api.WorkerSummaryStatusCanceled), false, ""); err != nil {
 		return false, err
 	}
 	if _, err := q.CancelWorkerWaitLeases(ctx, db.CancelWorkerWaitLeasesParams{

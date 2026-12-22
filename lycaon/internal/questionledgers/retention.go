@@ -20,19 +20,13 @@ type RetentionOptions struct {
 	PinnedGlobalSeqs map[int64]bool
 }
 
-// PruneSettledEventsTx deletes settled event_log_session_seq rows for sessionID
-// in the current active epoch beyond the retention bound, and removes orphaned
-// event_log rows no session still references.
+// PruneSettledEventsTx deletes settled event_log_audience and visible sequence
+// rows for sessionID in the current active ledger epoch beyond the retention
+// bound, and removes orphaned event_log rows no session still references.
 //
-// Rows from prior epochs are never counted against the current epoch's settled
-// window and protected prior-epoch rows are preserved. Within the active epoch,
-// the following rows are never dropped:
-//   - verification events (is_verification = 1);
-//   - audit-referenced events (audit_referenced = 1);
-//   - events referenced by an open worker decision;
-//   - task completion/result events whose worker result is not yet accounted for;
-//   - events referenced by an active presentation reservation;
-//   - events explicitly pinned in opts.PinnedGlobalSeqs.
+// Reservations are checked by the single stable private occurrence identity
+// (`event:event_log:<global_seq>` or `task:<task_id>`), completely independent
+// of which visibility basis or grant set is currently active.
 func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opts RetentionOptions) (int64, error) {
 	if tx == nil {
 		return 0, errors.New("questionledgers: transaction required")
@@ -51,7 +45,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	}
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT s.seq, e.global_seq, e.kind, COALESCE(e.task_id, ''), COALESCE(e.requirement_id, ''),
+		SELECT e.global_seq, e.kind, COALESCE(e.task_id, ''), COALESCE(e.requirement_id, ''),
 		       e.is_verification, e.audit_referenced,
 		       EXISTS (
 		           SELECT 1 FROM worker_decision_log d
@@ -71,16 +65,16 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 		       ) AS unaccounted_result,
 		       EXISTS (
 		           SELECT 1 FROM presentation_arbitrations pa
-		           WHERE pa.destination_session_id = s.session_id
+		           WHERE pa.destination_session_id = a.session_id
 		             AND pa.state = 'reserved'
-		             AND (pa.occurrence_key = ('task:' || COALESCE(e.task_id, ''))
-		                  OR pa.occurrence_key = ('event:event_log:' || s.session_id || ':' || s.epoch || ':' || CAST(s.seq AS TEXT)))
+		             AND (pa.occurrence_key = ('event:event_log:' || CAST(e.global_seq AS TEXT))
+		                  OR (e.task_id IS NOT NULL AND pa.occurrence_key = ('task:' || e.task_id)))
 		       ) AS active_reservation
-		FROM event_log_session_seq s
-		JOIN event_log e ON e.global_seq = s.global_seq
-		WHERE s.session_id = ? AND s.epoch = ? AND s.perm_scope = ? AND e.epoch = ?
-		ORDER BY s.seq DESC`,
-		sessionID, activeEpoch, PermScopeAll, activeEpoch,
+		FROM event_log_audience a
+		JOIN event_log e ON e.global_seq = a.global_seq
+		WHERE a.session_id = ? AND e.epoch = ?
+		ORDER BY e.global_seq DESC`,
+		sessionID, activeEpoch,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("query retention candidates: %w", err)
@@ -89,10 +83,10 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	var pruneSeqs []int64
 	settledKept := 0
 	for rows.Next() {
-		var seq, globalSeq int64
+		var globalSeq int64
 		var kind, taskID, reqID string
 		var isVerif, auditRef, openDec, unaccounted, activeRes int
-		if err := rows.Scan(&seq, &globalSeq, &kind, &taskID, &reqID, &isVerif, &auditRef, &openDec, &unaccounted, &activeRes); err != nil {
+		if err := rows.Scan(&globalSeq, &kind, &taskID, &reqID, &isVerif, &auditRef, &openDec, &unaccounted, &activeRes); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("scan retention candidate: %w", err)
 		}
@@ -120,10 +114,21 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	var pruned int64
 	for _, globalSeq := range pruneSeqs {
 		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM event_log_session_seq WHERE session_id = ? AND epoch = ? AND global_seq = ?`,
-			sessionID, activeEpoch, globalSeq,
+			`DELETE FROM event_log_audience WHERE session_id = ? AND global_seq = ?`,
+			sessionID, globalSeq,
 		); err != nil {
-			return pruned, fmt.Errorf("delete event_log_session_seq: %w", err)
+			return pruned, fmt.Errorf("delete event_log_audience: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM event_log_visible_seq
+			WHERE global_seq = ?
+			  AND visible_epoch IN (
+			      SELECT visible_epoch FROM event_log_visibility_epochs
+			      WHERE session_id = ? AND ledger_epoch = ?
+			  )`,
+			globalSeq, sessionID, activeEpoch,
+		); err != nil {
+			return pruned, fmt.Errorf("delete event_log_visible_seq: %w", err)
 		}
 		pruned++
 		if _, err := tx.ExecContext(ctx, `
@@ -132,7 +137,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 			  AND epoch = ?
 			  AND is_verification = 0
 			  AND audit_referenced = 0
-			  AND NOT EXISTS (SELECT 1 FROM event_log_session_seq WHERE global_seq = event_log.global_seq)`,
+			  AND NOT EXISTS (SELECT 1 FROM event_log_audience WHERE global_seq = event_log.global_seq)`,
 			globalSeq, activeEpoch,
 		); err != nil {
 			return pruned, fmt.Errorf("delete orphaned event_log row: %w", err)

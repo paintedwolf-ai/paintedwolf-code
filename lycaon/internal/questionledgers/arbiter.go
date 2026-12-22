@@ -41,17 +41,31 @@ const (
 
 // OccurrenceIdentity uniquely identifies one presentable occurrence.
 type OccurrenceIdentity struct {
-	Kind   string // "event", "task", "output"
-	Source string
-	Scope  string
-	Epoch  string
-	Seq    int64
-	TaskID string
+	Kind      string // "event_global", "event", "task", "output"
+	Source    string
+	Scope     string
+	Epoch     string
+	Seq       int64
+	GlobalSeq int64
+	TaskID    string
+}
+
+// EventOccurrence constructs the stable private occurrence identity for a
+// ledgered event_log row using its internal global_seq. Reservations,
+// retention, and delivery key on this identity so visibility basis changes
+// never invalidate reservations or orphan pins.
+func EventOccurrence(globalSeq int64) OccurrenceIdentity {
+	return OccurrenceIdentity{Kind: "event_global", GlobalSeq: globalSeq}
 }
 
 // Key returns the canonical persistence key for this occurrence.
 func (o OccurrenceIdentity) Key() (string, error) {
 	switch strings.TrimSpace(o.Kind) {
+	case "event_global":
+		if o.GlobalSeq <= 0 {
+			return "", errors.New("event_global occurrence requires positive global_seq")
+		}
+		return fmt.Sprintf("event:event_log:%d", o.GlobalSeq), nil
 	case "event":
 		if strings.TrimSpace(o.Source) == "" || strings.TrimSpace(o.Scope) == "" || strings.TrimSpace(o.Epoch) == "" || o.Seq <= 0 {
 			return "", errors.New("event occurrence requires source, scope, epoch, and positive seq")

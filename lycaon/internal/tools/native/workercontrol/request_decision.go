@@ -123,11 +123,18 @@ func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 		}); err != nil {
 			return "", fmt.Errorf("store decision: %w", err)
 		}
+		var decisionID string
+		if stored, ok, getErr := recorder.Get(ctx, child); getErr == nil && ok {
+			decisionID = strings.TrimSpace(stored.DecisionID)
+		}
 		body := map[string]any{
 			"status":        "decision_requested",
 			"question":      question,
 			"options":       options,
 			"blocker_class": blockerClass,
+		}
+		if decisionID != "" {
+			body["decision_id"] = decisionID
 		}
 		if artifactID != "" {
 			body["artifact_id"] = artifactID

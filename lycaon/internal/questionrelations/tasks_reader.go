@@ -31,24 +31,23 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 	if err != nil {
 		return nil, err
 	}
-	permScope, _ := questionledgers.ResolvePermScope(
-		rc.canReadKind(recordrelations.SessionKind),
-		rc.canReadKind(recordrelations.CoordinationKind),
-	)
+	basisKey, _ := questionledgers.CanonicalBasis(func(pk string) bool {
+		return rc.canReadKind(recordrelations.Kind(pk))
+	})
 	if !hasEpoch {
 		activeEpoch = ""
 	}
 
 	var out []recordrelations.TasksRow
 	if (kindFilter == "" || kindFilter == "worker") && rc.canReadKind(recordrelations.CoordinationKind) {
-		rows, err := readWorkerTasks(ctx, rc, sessionID, idFilter, activeEpoch, permScope)
+		rows, err := readWorkerTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, rows...)
 	}
 	if (kindFilter == "" || kindFilter == "scan") && rc.canReadKind(recordrelations.SessionKind) {
-		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, permScope)
+		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
 			return nil, err
 		}

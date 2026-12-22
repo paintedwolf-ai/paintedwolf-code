@@ -302,11 +302,47 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	}
 
 	var curCount, oldVerifCount int
-	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log_session_seq WHERE session_id = 'coord-1' AND epoch = ? AND perm_scope = ?`, newEpoch, questionledgers.PermScopeAll).Scan(&curCount)
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM event_log_audience a
+		JOIN event_log e ON e.global_seq = a.global_seq
+		WHERE a.session_id = 'coord-1' AND e.epoch = ?`, newEpoch).Scan(&curCount)
 	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, oldVerif.GlobalSeq).Scan(&oldVerifCount)
 	if curCount != 3 || oldVerifCount != 1 {
 		_ = tx.Rollback()
 		t.Fatalf("post-prune counts: current_epoch=%d (want 3), old_verif=%d (want 1)", curCount, oldVerifCount)
+	}
+	// Verify pending presentation reservation keyed on private EventOccurrence(global_seq)
+	// survives pruning regardless of visibility basis.
+	pinnedEv, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: "pinned-res-1",
+	})
+	if err != nil {
+		_ = tx.Rollback()
+		testutil.FailErr(t, "append pinned event", err)
+	}
+	if _, err := questionledgers.ArbitratePresentation(ctx, tx, questionledgers.EventOccurrence(pinnedEv.GlobalSeq), "coord-1", questionledgers.Claimant{
+		Kind: questionledgers.ClaimantAmbientPending,
+	}); err != nil {
+		_ = tx.Rollback()
+		testutil.FailErr(t, "reserve pinned event", err)
+	}
+	for i := 0; i < 4; i++ {
+		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: fmt.Sprintf("after-pin-%d", i),
+		}); err != nil {
+			_ = tx.Rollback()
+			testutil.FailErr(t, "append after-pin", err)
+		}
+	}
+	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 1}); err != nil {
+		_ = tx.Rollback()
+		testutil.FailErr(t, "prune with reservation", err)
+	}
+	var pinnedStill int
+	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, pinnedEv.GlobalSeq).Scan(&pinnedStill)
+	if pinnedStill != 1 {
+		_ = tx.Rollback()
+		t.Fatalf("reserved event global_seq=%d was dropped by pruning", pinnedEv.GlobalSeq)
 	}
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)

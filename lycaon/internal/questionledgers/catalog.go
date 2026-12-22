@@ -303,3 +303,52 @@ func LookupEventKind(kind string) (EventKindSpec, bool) {
 	spec, ok := EventCatalog[strings.TrimSpace(kind)]
 	return spec, ok
 }
+
+// CatalogPermissionKinds returns the sorted distinct permission kinds declared
+// across EventCatalog. Nothing hand-enumerates permission subsets.
+func CatalogPermissionKinds() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, spec := range EventCatalog {
+		pk := strings.TrimSpace(spec.PermissionKind)
+		if pk != "" && !seen[pk] {
+			seen[pk] = true
+			out = append(out, pk)
+		}
+	}
+	sortStrings(out)
+	return out
+}
+
+// CanonicalBasis derives the canonical sorted basis key and permitted kind list
+// from EventCatalog for a caller's permission predicate. Returns ("", nil) when
+// no catalog event permission kind is allowed.
+func CanonicalBasis(allowed func(permKind string) bool) (string, []string) {
+	var perms []string
+	for _, pk := range CatalogPermissionKinds() {
+		if allowed == nil || allowed(pk) {
+			perms = append(perms, pk)
+		}
+	}
+	if len(perms) == 0 {
+		return "", nil
+	}
+	return strings.Join(perms, ","), perms
+}
+
+func basisContainsPermission(basisKey, permKind string) bool {
+	for _, part := range strings.Split(basisKey, ",") {
+		if strings.TrimSpace(part) == permKind {
+			return true
+		}
+	}
+	return false
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}

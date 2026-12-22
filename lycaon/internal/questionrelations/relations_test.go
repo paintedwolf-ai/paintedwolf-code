@@ -282,15 +282,17 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 	}
-	// ReadEvents must return only the active epoch (1 row, seq=1), never spanning old epoch.
+	// ReadEvents must return only the active visibility epoch (1 row, seq=1), never spanning old epoch.
+	fullBasis, _ := questionledgers.CanonicalBasis(nil)
+	wantVisEpoch := questionledgers.DeriveVisibilityEpoch(newEpoch, "coord-1", fullBasis)
 	evs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
 	if err != nil {
 		testutil.FailErr(t, "read events", err)
 	}
-	if len(evs) != 1 || evs[0].Epoch != newEpoch || evs[0].Seq != 1 || evs[0].Kind != "notice" {
-		t.Fatalf("ReadEvents = %+v, want 1 row in %q at seq=1", evs, newEpoch)
+	if len(evs) != 1 || evs[0].Epoch != wantVisEpoch || evs[0].Seq != 1 || evs[0].Kind != "notice" {
+		t.Fatalf("ReadEvents = %+v, want 1 row in visible_epoch %q at seq=1", evs, wantVisEpoch)
 	}
-	// Explicit old epoch equality must intersect the active view (return 0 rows, never override activeEpoch).
+	// Explicit old epoch equality must intersect the active view (return 0 rows, never override visible_epoch).
 	oldEvs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": "zzzz-old-epoch"}})
 	if err != nil || len(oldEvs) != 0 {
 		t.Fatalf("ReadEvents(epoch=old) = (%+v, %v), want 0 rows (intersection with active view)", oldEvs, err)
@@ -353,27 +355,38 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 	}); err != nil {
 		testutil.FailErr(t, "append scan-2", err)
 	}
-	// 4. First event of job-1 is completion itself (worker_finished -> seq 3 under full grants), then settle watermark.
+	// 4. First event of job-1 is completion itself (worker_finished -> seq 3) + result_published (seq 4),
+	// then settle watermark ONCE after result_published!
 	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind: "worker_finished", TaskID: "job-1", Round: 1, SourceRecordID: "res-1", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append worker_finished", err)
 	}
+	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+		Kind: "result_published", TaskID: "job-1", Round: 1, SourceRecordID: "res-1",
+	}); err != nil {
+		testutil.FailErr(t, "append result_published", err)
+	}
 	if err := questionledgers.RecordTaskSettledTx(ctx, wtx, "worker", "job-1"); err != nil {
 		testutil.FailErr(t, "record task settled", err)
 	}
-	// 5. Interleaved coordination notice (seq 4 under full grants) + another scan? Check session-only grant!
+	// 5. Interleaved coordination notice (seq 5 under full grants), followed by a
+	// duplicate RecordTaskSettledTx callback: settled_seq MUST remain 4 (write-once)!
 	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: "notice-1",
 	}); err != nil {
 		testutil.FailErr(t, "append notice-1", err)
+	}
+	if err := questionledgers.RecordTaskSettledTx(ctx, wtx, "worker", "job-1"); err != nil {
+		testutil.FailErr(t, "duplicate record task settled", err)
 	}
 	if err := wtx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
 	}
 
 	// Read with ONLY SessionKind permitted (CoordinationKind withheld):
-	// must see scan-1 (seq 1) and scan-2 (seq 2) with ZERO hidden gaps or watermark leakage!
+	// must see scan-1 (seq 1) and scan-2 (seq 2) with a DISTINCT opaque epoch
+	// from full grants and ZERO hidden gaps or watermark leakage!
 	rtx, err := store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
@@ -393,25 +406,30 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 		t.Fatalf("session-only events = %+v, want gapless seq [1, 2]", sessEvs)
 	}
 
-	// Under full grants, ordinary query filtering (kind = 'notice') preserves stable seq (4, not renumbered to 1).
+	// Under full grants, events.epoch MUST be distinct from session-only epoch
+	// (preventing cursor confusion across grant narrowing/widening), and
+	// ordinary query filtering (kind = 'notice') preserves stable seq (5).
 	fullRC := questionrelations.ReaderContext{
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 	}
 	noticeEvs, err := questionrelations.ReadEvents(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "notice"}})
-	if err != nil || len(noticeEvs) != 1 || noticeEvs[0].Seq != 4 {
-		t.Fatalf("filtered notice event = (%+v, %v), want stable seq=4", noticeEvs, err)
+	if err != nil || len(noticeEvs) != 1 || noticeEvs[0].Seq != 5 {
+		t.Fatalf("filtered notice event = (%+v, %v), want stable seq=5", noticeEvs, err)
+	}
+	if noticeEvs[0].Epoch == sessEvs[0].Epoch {
+		t.Fatalf("distinct visibility bases shared the same epoch %q; must have distinct opaque epochs", noticeEvs[0].Epoch)
 	}
 
-	// Task watermarks under full grants: started_seq = 1, settled_seq = 3
-	// (so events WHERE seq > started_seq discovers unrelated scan-2 at seq=2 before job-1's first event!).
+	// Task watermarks under full grants: started_seq = 1, settled_seq = 4
+	// (includes result_published at seq=4, NOT overwritten to 5 by duplicate settle!).
 	tasks, err := questionrelations.ReadTasks(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
-	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 3 {
-		t.Fatalf("job-1 watermarks = %+v, want started_seq=1 settled_seq=3", tasks)
+	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 4 {
+		t.Fatalf("job-1 watermarks = %+v, want started_seq=1 settled_seq=4", tasks)
 	}
 	_ = rtx.Rollback()
 
-	// Prune settled events down to 1 row: job-1's durable watermarks (1, 3) must survive unchanged!
+	// Prune settled events down to 1 row: job-1's durable watermarks (1, 4) must survive unchanged!
 	ptx, err := store.BeginTx(ctx, nil)
 	if err != nil {
 		testutil.FailErr(t, "begin prune tx", err)
@@ -432,8 +450,8 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 		Tx:    rtx2,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
-	if err != nil || len(tasksAfterPrune) != 1 || tasksAfterPrune[0].StartedSeq != 1 || tasksAfterPrune[0].SettledSeq == nil || *tasksAfterPrune[0].SettledSeq != 3 {
-		t.Fatalf("job-1 watermarks after prune = %+v, want unchanged started_seq=1 settled_seq=3", tasksAfterPrune)
+	if err != nil || len(tasksAfterPrune) != 1 || tasksAfterPrune[0].StartedSeq != 1 || tasksAfterPrune[0].SettledSeq == nil || *tasksAfterPrune[0].SettledSeq != 4 {
+		t.Fatalf("job-1 watermarks after prune = %+v, want unchanged started_seq=1 settled_seq=4", tasksAfterPrune)
 	}
 }
 

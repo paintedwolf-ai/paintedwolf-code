@@ -1,13 +1,14 @@
--- Unified durable event store across all sessions. Internal global order never
--- leaves the host; per-session gapless sequences live in event_log_session_seq.
+-- Unified durable event store across all sessions. Internal global_seq is the
+-- single stable private occurrence identity used by reservations, retention,
+-- and delivery; it never leaves the host.
 CREATE TABLE IF NOT EXISTS event_log_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     epoch TEXT NOT NULL CHECK (epoch != ''),
     updated_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
--- Permanent record of every minted epoch so ResetEpochTx never reuses an old
--- epoch (preventing A -> B -> A collisions that would revive old cursors/dedup).
+-- Permanent record of every minted ledger and visibility epoch so no epoch ID
+-- is ever reused (preventing A -> B -> A collisions).
 CREATE TABLE IF NOT EXISTS event_log_epochs (
     epoch TEXT PRIMARY KEY CHECK (epoch != ''),
     created_at TEXT NOT NULL
@@ -39,28 +40,38 @@ CREATE INDEX IF NOT EXISTS idx_event_log_task
 CREATE INDEX IF NOT EXISTS idx_event_log_requirement
     ON event_log(requirement_id) WHERE requirement_id IS NOT NULL;
 
--- Per-session, per-epoch, per-permission-scope gap-free sequence cursors so
--- withholding a permission kind never creates hidden gaps or leaks watermarks.
-CREATE TABLE IF NOT EXISTS event_log_session_cursors (
+-- Authoritative session audience recorded once per event at AppendEventTx.
+CREATE TABLE IF NOT EXISTS event_log_audience (
+    global_seq INTEGER NOT NULL REFERENCES event_log(global_seq) ON DELETE CASCADE,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    epoch TEXT NOT NULL CHECK (epoch != ''),
-    perm_scope TEXT NOT NULL CHECK (perm_scope IN ('session', 'coordination', 'coordination,session')),
-    next_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
-    PRIMARY KEY (session_id, epoch, perm_scope)
+    PRIMARY KEY (global_seq, session_id)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE IF NOT EXISTS event_log_session_seq (
+CREATE INDEX IF NOT EXISTS idx_event_log_audience_session
+    ON event_log_audience(session_id, global_seq);
+
+-- Distinct opaque visible_epoch per (session_id, ledger_epoch, basis_key),
+-- where basis_key is derived dynamically from the catalog's permission kinds.
+CREATE TABLE IF NOT EXISTS event_log_visibility_epochs (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    epoch TEXT NOT NULL CHECK (epoch != ''),
-    perm_scope TEXT NOT NULL CHECK (perm_scope IN ('session', 'coordination', 'coordination,session')),
+    ledger_epoch TEXT NOT NULL CHECK (ledger_epoch != ''),
+    basis_key TEXT NOT NULL CHECK (basis_key != ''),
+    visible_epoch TEXT NOT NULL UNIQUE CHECK (visible_epoch != ''),
+    next_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
+    PRIMARY KEY (session_id, ledger_epoch, basis_key)
+) STRICT, WITHOUT ROWID;
+
+-- Gap-free visible sequence per opaque visible_epoch.
+CREATE TABLE IF NOT EXISTS event_log_visible_seq (
+    visible_epoch TEXT NOT NULL REFERENCES event_log_visibility_epochs(visible_epoch) ON DELETE CASCADE,
     seq INTEGER NOT NULL CHECK (seq > 0),
     global_seq INTEGER NOT NULL REFERENCES event_log(global_seq) ON DELETE CASCADE,
-    PRIMARY KEY (session_id, epoch, perm_scope, seq),
-    UNIQUE (session_id, perm_scope, global_seq)
+    PRIMARY KEY (visible_epoch, seq),
+    UNIQUE (visible_epoch, global_seq)
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX IF NOT EXISTS idx_event_log_session_seq_global
-    ON event_log_session_seq(global_seq);
+CREATE INDEX IF NOT EXISTS idx_event_log_visible_seq_global
+    ON event_log_visible_seq(global_seq);
 
 -- Durable idempotency record surviving settled-row pruning so a repeated
 -- producer callback after eviction never re-inserts or widens visibility.
@@ -74,17 +85,27 @@ CREATE TABLE IF NOT EXISTS event_log_seen (
     PRIMARY KEY (epoch, kind, task_id_key, round, source_record_id)
 ) STRICT, WITHOUT ROWID;
 
--- Durable reader high-water marks captured at actual task start and settlement
--- inside the owning transactions, surviving event retention pruning.
+-- Durable private global high-water marks captured once at actual task start
+-- and actual task settlement inside the owning transactions.
 CREATE TABLE IF NOT EXISTS task_event_watermarks (
     task_id TEXT NOT NULL CHECK (task_id != ''),
     task_kind TEXT NOT NULL CHECK (task_kind != ''),
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    epoch TEXT NOT NULL CHECK (epoch != ''),
-    perm_scope TEXT NOT NULL CHECK (perm_scope IN ('session', 'coordination', 'coordination,session')),
+    ledger_epoch TEXT NOT NULL CHECK (ledger_epoch != ''),
+    started_global_seq INTEGER NOT NULL CHECK (started_global_seq >= 0),
+    settled_global_seq INTEGER CHECK (settled_global_seq IS NULL OR settled_global_seq >= started_global_seq),
+    PRIMARY KEY (task_id, session_id, ledger_epoch)
+) STRICT, WITHOUT ROWID;
+
+-- Per-visible-epoch captured high-water bounds so pruning never alters
+-- started_seq or settled_seq within a visibility basis.
+CREATE TABLE IF NOT EXISTS task_visible_watermarks (
+    task_id TEXT NOT NULL CHECK (task_id != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    visible_epoch TEXT NOT NULL REFERENCES event_log_visibility_epochs(visible_epoch) ON DELETE CASCADE,
     started_seq INTEGER NOT NULL CHECK (started_seq >= 0),
     settled_seq INTEGER CHECK (settled_seq IS NULL OR settled_seq >= started_seq),
-    PRIMARY KEY (task_id, session_id, epoch, perm_scope)
+    PRIMARY KEY (task_id, session_id, visible_epoch)
 ) STRICT, WITHOUT ROWID;
 
 -- Immutable decision requests and lifecycle transitions (opened, answered, cleared).

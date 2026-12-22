@@ -46,9 +46,6 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 	}); err != nil {
 		return err
 	}
-	if err := questionledgers.RecordTaskSettledTx(ctx, tx, "worker", jobID); err != nil {
-		return err
-	}
 
 	if hasOverlay && strings.TrimSpace(summaryStatus) == string(api.WorkerSummaryStatusComplete) {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
@@ -74,6 +71,12 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 		}); err != nil {
 			return err
 		}
+	}
+
+	// Capture the final committing high-water mark ONCE after worker_finished,
+	// result_published, and promotion_opened have all been appended.
+	if err := questionledgers.RecordTaskSettledTx(ctx, tx, "worker", jobID); err != nil {
+		return err
 	}
 	return nil
 }
