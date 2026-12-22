@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -26,31 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type stubSessions struct{ sessions map[string]*api.Session }
-
-func (s stubSessions) Get(_ context.Context, id string) (*api.Session, error) {
-	return s.sessions[id], nil
-}
-func (s stubSessions) UpdateSessionUntrusted(_ context.Context, _ string, _ bool) error { return nil }
-func (s stubSessions) UpdateSessionSecretExposure(_ context.Context, _ string, _ bool) error {
-	return nil
-}
-
-type stubTranscript struct{}
-
-func (stubTranscript) GetMessages(context.Context, string) ([]api.Message, error) { return nil, nil }
-func (stubTranscript) AppendMessage(_ context.Context, _ string, m api.Message) (api.Message, error) {
-	return m, nil
-}
-func (stubTranscript) AppendMessageAfter(_ context.Context, _ string, _ int64, m api.Message) (api.Message, error) {
-	return m, nil
-}
-
-type stubEvidence struct{}
-
-func (stubEvidence) HasUntrustedContent(context.Context, string) (bool, error) { return false, nil }
-func (stubEvidence) HasSecretExposure(context.Context, string) (bool, error)   { return false, nil }
 
 type stubLimits struct{}
 
@@ -103,8 +79,8 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-		VALUES ('child', ?, ?, 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', 'default')`,
-		testdbseed.DefaultProjectID, testdbseed.DefaultPersonID, now, now, now)
+		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`,
+		testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child session", err)
 
 	q := worker.NewSQLServices(sqlDB, 4).Queue
@@ -112,20 +88,18 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 	worker.SetSettlementContinuation(q, records, nil)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-w"}, workerrecords.WorkerSpec{
-		Name: "w1", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, Goal: "Ship the parser",
+		Name: "w1", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, ChildSessionID: "child",
+		Charter: api.WorkerTaskCharter{Goal: "Ship the parser"},
 	})
 	testutil.FailErr(t, "create worker", err)
-	testutil.FailErr(t, "bind child", records.BindChildSession(t.Context(), w.WorkerID, "child"))
 
+	repos := sessionstore.NewSQL(sqlDB)
 	res := &controllableResources{}
 	cards := &stubCards{}
 	sums := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{
-		SessionStore: stubSessions{sessions: map[string]*api.Session{
-			"coord": {ID: "coord", ProjectID: testdbseed.DefaultProjectID},
-			"child": {ID: "child", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", AgentType: "implementer"},
-		}},
-		TranscriptStore: stubTranscript{},
-		EvidenceStore:   stubEvidence{},
+		SessionStore:    repos.Sessions,
+		TranscriptStore: repos.Transcript,
+		EvidenceStore:   repos.Evidence,
 		Tasks:           q,
 		Limits:          stubLimits{},
 		Verification:    stubVerification{},
@@ -176,13 +150,13 @@ func TestDisposeRuntimeFailureKeepsNextRoundUnclaimableUntilRetrySucceeds(t *tes
 
 	disposeErr := errors.New("child process group still alive")
 	f.res.err = disposeErr
-	_, err := f.sums.RecordWorkerSummary(t.Context(), "coord", workeroutcomes.WorkerSummaryInput{
+	_, err := f.sums.Append(t.Context(), "coord", workeroutcomes.SummaryInput{
 		JobID: "job-1", ChildSessionID: "child", AgentType: "implementer",
 		Status: string(api.WorkerSummaryStatusPartial), Summary: "part 1 done",
 		Report: workercompletion.WorkerCompletionReport{LegStatus: "partial", Brief: "part 1 done"},
 	})
 	if !errors.Is(err, disposeErr) {
-		t.Fatalf("RecordWorkerSummary with failing DisposeRuntime = %v, want %v", err, disposeErr)
+		t.Fatalf("Summaries.Append with failing DisposeRuntime = %v, want %v", err, disposeErr)
 	}
 
 	// Because delivery failed, MarkOutcomeDelivered was not called and round 2 stays unclaimable.
@@ -193,12 +167,12 @@ func TestDisposeRuntimeFailureKeepsNextRoundUnclaimableUntilRetrySucceeds(t *tes
 
 	// Once DisposeRuntime succeeds on retry, delivery acknowledges and round 2 opens.
 	f.res.err = nil
-	_, err = f.sums.RecordWorkerSummary(t.Context(), "coord", workeroutcomes.WorkerSummaryInput{
+	_, err = f.sums.Append(t.Context(), "coord", workeroutcomes.SummaryInput{
 		JobID: "job-1", ChildSessionID: "child", AgentType: "implementer",
 		Status: string(api.WorkerSummaryStatusPartial), Summary: "part 1 done",
 		Report: workercompletion.WorkerCompletionReport{LegStatus: "partial", Brief: "part 1 done"},
 	})
-	testutil.FailErr(t, "retry RecordWorkerSummary", err)
+	testutil.FailErr(t, "retry Summaries.Append", err)
 	testutil.FailErr(t, "mark outcome delivered", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 	claimed2, err := f.q.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
@@ -229,12 +203,12 @@ func TestDeliveryRuleEnvelopeRewriteDoesNotChangeSettlementOrNextRound(t *testin
 	wantNextID := f.settlePartialRound1(t)
 
 	ctx := people.WithCaller(t.Context(), people.Person{ID: "person", Role: api.PersonRoleOwner})
-	_, err = f.sums.RecordWorkerSummary(ctx, "coord", workeroutcomes.WorkerSummaryInput{
+	_, err = f.sums.Append(ctx, "coord", workeroutcomes.SummaryInput{
 		JobID: "job-1", ChildSessionID: "child", AgentType: "implementer",
 		Status: string(api.WorkerSummaryStatusPartial), Summary: "secret-content-to-rewrite",
 		Report: workercompletion.WorkerCompletionReport{LegStatus: "partial", Brief: "secret-content-to-rewrite"},
 	})
-	testutil.FailErr(t, "RecordWorkerSummary with rewriting policy", err)
+	testutil.FailErr(t, "Summaries.Append with rewriting policy", err)
 	if len(f.cards.projected) != 1 || f.cards.projected[0].Envelope == "" {
 		t.Fatalf("expected rewritten coordinator envelope, got %+v", f.cards.projected)
 	}

@@ -27,13 +27,16 @@ import (
 type fixedSpendLimits struct{ ceilingUSD float64 }
 
 func (l fixedSpendLimits) Effective(context.Context, *wire.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingUSD: l.ceilingUSD}
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: l.ceilingUSD}
 }
 
 type fixedSpendCosts struct{ spentUSD float64 }
 
 func (c fixedSpendCosts) Summary(context.Context, wire.CostScope, string, string) (wire.CostSummary, error) {
-	return wire.CostSummary{EstimatedUSD: c.spentUSD}, nil
+	return wire.CostSummary{
+		EstimatedNanoUsd: int64(c.spentUSD * 1e9),
+		EstimateCoverage: wire.CostEstimateCoverageComplete,
+	}, nil
 }
 func (fixedSpendCosts) ClaimSpendWarning(context.Context, string, float64) (bool, error) {
 	return false, nil
@@ -208,17 +211,17 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 			now := timelayout.Format(time.Now().UTC())
 			_, err := database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-				VALUES ('child', ?, ?, 'build', 'idle', 'parent', 'implementer', ?, ?, ?, 'parent', 'default')`,
-				testdbseed.DefaultProjectID, testdbseed.DefaultPersonID, now, now, now)
+				VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'parent', 'implementer', ?, ?, ?, 'parent', NULL)`,
+				testdbseed.DefaultProjectID, now, now, now)
 			testutil.FailErr(t, "insert child session", err)
 
-			sessStore := sessionstore.NewSQLSessionStore(database)
-			spendSvc := spendguard.New(sessStore, fixedSpendLimits{ceilingUSD: tc.ceilingUSD}, fixedSpendCosts{spentUSD: tc.spentUSD})
+			repos := sessionstore.NewSQL(database)
+			spendSvc := spendguard.New(repos.Sessions, fixedSpendLimits{ceilingUSD: tc.ceilingUSD}, fixedSpendCosts{spentUSD: tc.spentUSD})
 			rt := New(database, nil, worker.WorkersConfig{})
 			rt.SetDependencies(Dependencies{
 				Storage: persistence.Runtime{
 					Database: database,
-					Sessions: sessionstore.SQLStores{Sessions: sessStore},
+					Sessions: repos,
 				},
 				Sessions: &sessions.Runtime{
 					Manager: &session.Host{
@@ -234,11 +237,10 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 
 			actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
 			bp, err := rt.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-bp"}, workerrecords.WorkerSpec{
-				Name: "planned-w", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead,
-				Goal: "Implement the parser", BlueprintPath: ".paintedwolf/plans/parser.md",
+				Name: "planned-w", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, ChildSessionID: "child",
+				Charter: wire.WorkerTaskCharter{Goal: "Implement the parser"}, BlueprintPath: ".paintedwolf/plans/parser.md",
 			})
 			testutil.FailErr(t, "create planned worker", err)
-			testutil.FailErr(t, "bind child", rt.Records.BindChildSession(t.Context(), bp.WorkerID, "child"))
 
 			_, err = rt.Queue.Enqueue(t.Context(), wire.WorkerTask{
 				ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", ChildSessionID: "child",
