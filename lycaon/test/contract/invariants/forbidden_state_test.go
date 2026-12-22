@@ -32,7 +32,7 @@ func TestStateBoundaries(t *testing.T) {
 		tc := argumentCase{
 			"retention-closed-set-is-declared", "internal/session/store.go",
 			"package session\ntype state struct { bySession $ }\n",
-			"map[string]bool", "bool", 2, policyPackages("llm", "coordinator/assembly", "tools/native", "settings", "secretharvest"),
+			"map[string]bool", "bool", 2, policyPackages("scopedstore", "llm", "coordinator/assembly", "tools/native", "settings", "secretharvest"),
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file+"#bySession")
 	})
@@ -45,7 +45,7 @@ func TestWriteBoundaries(t *testing.T) {
 		tc := argumentCase{
 			"durable-writes-go-through-one-door", "internal/client/save.go",
 			"package client\nimport \"os\"\nfunc save(path string) { _, _ = os.OpenFile(path, os.$, 0600) }\n",
-			"O_WRONLY", "O_RDONLY", 3, nil,
+			"O_WRONLY", "O_RDONLY", 3, policyPackages("fseffect"),
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
 	})
@@ -54,7 +54,9 @@ func TestWriteBoundaries(t *testing.T) {
 		tc := argumentCase{
 			"run-vars-written-by-the-primitive", "internal/workflow/direct.go",
 			"package workflow\ntype store interface { Lock(); UpdateVars(); Get() }\nfunc probe(s store) { s.Lock(); s.Get(); s.$() }\n",
-			"UpdateVars", "Get", 3, nil,
+			"UpdateVars", "Get", 3, map[string]string{
+				"lycaon/internal/workflow/runstate/variables.go": "package runstate\ntype Variables struct{}\nfunc (Variables) stampLocked() {}\n",
+			},
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file+":probe")
 	})
