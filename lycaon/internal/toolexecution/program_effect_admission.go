@@ -144,11 +144,33 @@ func (e *Metadata) ProgramReach(ctx context.Context, filter platform.ToolFilter)
 
 // ProgramTable freezes program and effect-mode admission for one profile and surface.
 func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	reachable, modes, redirectAllowed, err := e.catalogProgramAdmission(ctx, filter)
+	frozen, _, err := e.FreezeCommandEffects(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	return toolreach.NewProgramTable(reachable, modes).WithRedirectPublication(redirectAllowed), nil
+	reachable, modes, redirectAllowed, err := e.catalogProgramAdmission(frozen, filter)
+	if err != nil {
+		return nil, err
+	}
+	table := toolreach.NewProgramTable(reachable, modes).WithRedirectPublication(redirectAllowed)
+	if authorizer := recordRelationAuthorizer(frozen, e.policy, filter); authorizer != nil {
+		table = table.WithRecordRelations(authorizer)
+	}
+	return table, nil
+}
+
+func recordRelationAuthorizer(ctx context.Context, policy any, filter platform.ToolFilter) toolreach.RecordRelations {
+	checker, ok := policy.(interface {
+		RecordRelationReachable(ctx context.Context, profileID, relation, rootID string) (bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	profileID := filter.ProfileID
+	return func(relation, rootID string) bool {
+		allowed, err := checker.RecordRelationReachable(ctx, profileID, relation, rootID)
+		return err == nil && allowed
+	}
 }
 
 func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, bool, error) {

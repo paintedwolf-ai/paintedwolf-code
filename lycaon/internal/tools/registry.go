@@ -115,6 +115,12 @@ type ToolInvocationOut struct {
 	CommandDeliveryReject *toolrejection.ToolReject
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
+	// UncreditedRecordReads lists evidence relations read without earning credit
+	// during the call, with the typed reason why.
+	UncreditedRecordReads []UncreditedRecordRead
+	// EmittedRecordPins lists record:<relation>/<identity> pins emitted by sqlite3
+	// before downstream pipeline stages, screening, or redirection.
+	EmittedRecordPins []EmittedRecordPin
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
 	// CardFacts are facts the handler states for its action card; the model never sees them.
@@ -203,6 +209,64 @@ type InvocationIdentity struct {
 // SourceDeliveryTag is a delivery's handle and the coverage its tag states.
 type SourceDeliveryTag struct {
 	Handle, Coverage string
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and its typed citation_uncredited_reason value.
+type UncreditedRecordRead struct {
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	RecordID     string
+	DirectQuery  string
+	RootID       string
+}
+
+// RecordSink classifies the immediate stdout destination of a sqlite3 stage.
+type RecordSink string
+
+const (
+	RecordSinkUnknown    RecordSink = ""
+	RecordSinkStdout     RecordSink = "stdout"
+	RecordSinkRedirected RecordSink = "redirected"
+	RecordSinkPiped      RecordSink = "piped"
+)
+
+type recordSinkContextKey struct{}
+
+type recordSinkContextValue struct {
+	sink RecordSink
+	pipe any
+}
+
+// WithRecordSink attaches a stage's stdout sink classification and pipe token to ctx.
+func WithRecordSink(ctx context.Context, sink RecordSink, pipe any) context.Context {
+	if ctx == nil || (sink == RecordSinkUnknown && pipe == nil) {
+		return ctx
+	}
+	return context.WithValue(ctx, recordSinkContextKey{}, recordSinkContextValue{sink: sink, pipe: pipe})
+}
+
+// RecordSinkFromContext returns the stage's stdout sink classification and pipe token, if any.
+func RecordSinkFromContext(ctx context.Context) (RecordSink, any) {
+	if ctx == nil {
+		return RecordSinkUnknown, nil
+	}
+	val, _ := ctx.Value(recordSinkContextKey{}).(recordSinkContextValue)
+	return val.sink, val.pipe
+}
+
+// EmittedRecordPin records a record:<relation>/<identity> pin emitted by
+// sqlite3 before downstream pipeline stages, screening, or redirection.
+type EmittedRecordPin struct {
+	SourceID     string
+	Relation     string
+	EvidenceKind string
+	RecordID     string
+	DirectQuery  string
+	RootID       string
+	Sink         RecordSink
+	Pipe         any
 }
 
 // InvocationSource carries the source workspace and mutation services.

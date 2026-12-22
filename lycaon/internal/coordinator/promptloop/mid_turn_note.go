@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -62,6 +63,14 @@ func (l *toolBatch) publishMidTurnText(
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
+		if audit.Code == guidance.MidTurnNoteHandleUngroundCode {
+			var reach toolreach.Request
+			if st != nil {
+				reach = st.requestReach()
+			}
+			roots := l.Context.citationRoots(ctx, sess)
+			audit.Data = attachUncreditedCitationFacts(sessionID, currentUserTurn(sess, history), audit.Offenders, reach, roots.VisibleRootIDs(), audit.Data)
+		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
 	return history, nil

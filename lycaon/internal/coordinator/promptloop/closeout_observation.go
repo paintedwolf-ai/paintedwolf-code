@@ -7,8 +7,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +22,7 @@ type closeoutReportObservation struct {
 // Order: document fields, image embeds, the run's document checks, then references:
 // a refused repair, damaged syntax, every supplied reference, the citation-required
 // decision, and last a repeat of the previous closeout.
-func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, read guidance.CloseoutRead, deliversRunReport bool) (closeoutReportObservation, error) {
+func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, read guidance.CloseoutRead, deliversRunReport bool, reach toolreach.Request) (closeoutReportObservation, error) {
 	observation := closeoutReportObservation{facts: oar.NewGuardContext()}
 	gc := observation.facts
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
@@ -53,7 +55,8 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 			return observation, nil
 		}
 	}
-	verdict, err := guard.EvaluateCoordinatorCloseoutGrounding(ctx, l.Deps.EvidenceLedger, sess, history, surfaceID, draft, l.Context.citationRoots(ctx, sess))
+	roots := l.Context.citationRoots(ctx, sess)
+	verdict, err := guard.EvaluateCoordinatorCloseoutGrounding(ctx, l.Deps.EvidenceLedger, sess, history, surfaceID, draft, roots)
 	if err != nil {
 		return observation, err
 	}
@@ -66,6 +69,13 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		putCitationDefect(gc, "citation_syntax_invalid", guidance.CitationSyntaxInvalidCode, verdict.HintData, guidance.CitationSyntaxRefusalData(draft.Issues))
 		return observation, nil
 	}
+	if len(verdict.UnobservedHandles) > 0 || verdict.CitationUnverifiable {
+		offenders := verdict.Offenders
+		if len(offenders) == 0 {
+			offenders = verdict.UnobservedHandles
+		}
+		verdict.HintData = attachUncreditedCitationFacts(sess.ID, currentUserTurn(sess, history), offenders, reach, roots.VisibleRootIDs(), verdict.HintData)
+	}
 	guard.PublishCloseoutGrounding(gc, surfaceID, draft, verdict)
 	if closeoutHasCitationIssues(gc) {
 		return observation, nil
@@ -75,6 +85,33 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		gc.PutRejectData(guidance.CloseoutNoNewEvidenceCode(surfaceID), guidance.OffenderHintData(offenders))
 	}
 	return observation, nil
+}
+
+func currentUserTurn(sess *api.Session, history []api.Message) int {
+	if sess != nil && sess.CurrentTurn > 0 {
+		return sess.CurrentTurn
+	}
+	return api.UserTurnOrdinal(history)
+}
+
+// attachUncreditedCitationFacts scopes an uncredited record read reason and
+// authorized direct query onto rejection hint data when an unambiguous
+// association exists.
+func attachUncreditedCitationFacts(sessionID string, currentTurn int, offenders []string, reach toolreach.Request, visibleRoots map[string]bool, data map[string]any) map[string]any {
+	resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, offenders, func(relation, rootID string) bool {
+		return reach.RecordRelation(relation, rootID, visibleRoots)
+	})
+	if !ok {
+		return data
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["citation_uncredited_reason"] = resolved.Reason
+	if resolved.DirectQuery != "" {
+		data["citation_uncredited_query"] = resolved.DirectQuery
+	}
+	return data
 }
 
 // putCitationDefect refuses on its own code, with the repair kick's choices.

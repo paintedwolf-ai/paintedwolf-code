@@ -61,6 +61,7 @@ type Request struct {
 	plan                toolsurface.Plan
 	programs            Programs
 	programModes        ProgramModes
+	recordRelations     RecordRelations
 	redirectPublication bool
 	schemas             map[string]map[string]any
 	known               bool
@@ -71,6 +72,10 @@ type Programs func(name string) bool
 
 // ProgramModes reports whether a request's profile and surface admit a catalog command mode.
 type ProgramModes func(name, mode string) bool
+
+// RecordRelations reports whether the invocation's bound records authority
+// admits reading relation against rootID (empty for session-scoped records).
+type RecordRelations func(relation, rootID string) bool
 
 // Freeze captures the tool names offered on a request and its availability plan.
 func Freeze(offered []string, plan toolsurface.Plan) Request {
@@ -91,11 +96,13 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	if table == nil {
 		r.programs = nil
 		r.programModes = nil
+		r.recordRelations = nil
 		r.redirectPublication = false
 		return r
 	}
 	r.programs = table.Program
 	r.programModes = table.Mode
+	r.recordRelations = table.RecordRelations()
 	r.redirectPublication = table.RedirectPublication()
 	return r
 }
@@ -157,6 +164,25 @@ func (r Request) AskUserAcceptsSecret() bool {
 // Program reports whether a native program can enter the reader's next call.
 func (r Request) Program(name string) bool {
 	return r.Status(ProgramTool) != Absent && r.programs != nil && r.programs(name)
+}
+
+// RecordRelation reports whether the reader's bound records authority permits
+// a direct read-only sqlite3 query for relation on rootID, and verifies that
+// the same specific rootID (when non-empty) is still present in visibleRoots.
+// Missing records authority fails closed.
+func (r Request) RecordRelation(relation, rootID string, visibleRoots map[string]bool) bool {
+	if !r.ProgramMode("sqlite3", "query") || r.recordRelations == nil {
+		return false
+	}
+	relation = strings.TrimSpace(relation)
+	if relation == "" {
+		return false
+	}
+	rootID = strings.TrimSpace(rootID)
+	if rootID != "" && !visibleRoots[rootID] {
+		return false
+	}
+	return r.recordRelations(relation, rootID)
 }
 
 // Known reports whether this value describes an actual request.

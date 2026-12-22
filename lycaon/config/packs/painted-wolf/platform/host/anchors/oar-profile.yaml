@@ -637,6 +637,10 @@ host_facts:
    type: string
  - name: paintedwolf.records_write_target
    type: string
+ - name: paintedwolf.citation_uncredited_reason
+   type: string
+ - name: paintedwolf.citation_uncredited_query
+   type: string
  - name: paintedwolf.program_effects_final
    type: bool
  - name: paintedwolf.program_completed_effects

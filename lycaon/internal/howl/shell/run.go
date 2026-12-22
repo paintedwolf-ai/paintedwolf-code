@@ -11,6 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"modernc.org/sqlite"
 )
 
 // Run executes one broker-bound invocation. Status 3 preserves incomplete
@@ -187,14 +189,17 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	// Catalog writes and receipt inserts share this connection. Restore
 	// the user-visible SQLite counters before every user statement, even
 	// when it reads them through a view or inside another expression.
+	var colInfo []sqlite.ColumnInfo
 	if err := sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
 		raw.RestoreStatementEffects(s.changes, s.rowID)
+		raw.SetStatementColumns(func(info []sqlite.ColumnInfo) { colInfo = info })
 		return nil
 	}); err != nil {
 		return err
 	}
 	defer func() {
 		err = errors.Join(err, sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
+			raw.SetStatementColumns(nil)
 			s.changes, s.rowID = raw.StatementEffects()
 			return nil
 		}))
@@ -207,11 +212,20 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if s.reader != nil {
 		return s.reader.consume(ctx, rows, deps)
 	}
-	delivery := rowDelivery{emit: func(b []byte) error { return s.emit(ctx, deps, b) }}
-	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery)
+	credit := planRowCredit(p, colInfo, s.store.recordsSchemas())
+	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
+		return s.emit(ctx, deps, b, mappings)
+	}}
+	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery, &credit)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
+		if credit.active() {
+			credit.noteCut()
+		}
+		if len(credit.uncredited) > 0 {
+			s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
+		}
 		return streamErr
 	}
 	s.delivered += out.rows
@@ -220,12 +234,16 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		if len(p.Writes) > 0 {
 			return errors.New("truncated write output")
 		}
+		credit.noteCut()
 		s.result.OutputTruncated = true
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: output truncated\n", s.statements)
 	}
+	if len(credit.uncredited) > 0 {
+		s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
+	}
 	return nil
 }
-func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
+func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
 	if len(b) == 0 {
 		return nil
 	}
@@ -233,7 +251,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
 		return fail(BudgetExceeded, "delivery limit exceeded")
 	}
 	if s.store.tx.dirty {
-		return s.hold(ctx, deps, b)
+		return s.hold(ctx, deps, b, mappings)
 	}
 	var admitted []byte
 	err := s.store.in.Broker.Guard(ctx, deps.roots(s.store.leases["main"].RootID), func() error {
@@ -246,10 +264,30 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	chunkBase := int64(s.bytes)
 	n, err := s.store.in.Stdout.Write(admitted)
 	s.bytes += n
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
+	}
+	if len(mappings) > 0 {
+		if err == nil {
+			if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
+				for _, m := range mappings {
+					m.OutputStartByte += chunkBase
+					m.OutputEndByte += chunkBase
+					if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+						_ = recorder.RecordSourceMapping(m)
+					}
+				}
+			}
+		} else if pinRecorder, ok := s.store.in.Stdout.(interface {
+			RecordEmittedPin(toolcontract.SourcePin)
+		}); ok {
+			for _, m := range mappings {
+				pinRecorder.RecordEmittedPin(m.Source)
+			}
+		}
 	}
 	return err
 }

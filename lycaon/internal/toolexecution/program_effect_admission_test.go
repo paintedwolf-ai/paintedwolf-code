@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -246,6 +247,15 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 	gitNoCfg := modeReach("git_without_config", "")
 	if !gitNoCfg("git", "selected-subcommand") || !gitNoCfg("git status", "query") || gitNoCfg("git config", "query") {
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
+	}
+
+	// Without a composed records-reach authority on the policy boundary,
+	// ProgramTable fails closed on RecordRelation even while sqlite3 is offered.
+	table, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
+	testutil.FailErr(t, "ProgramTable explore_readonly", err)
+	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table)
+	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
+		t.Fatal("unbound records authority must fail closed even when sqlite3 query is offered")
 	}
 }
 

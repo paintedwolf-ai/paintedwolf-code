@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
@@ -48,9 +49,10 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		delete(s.store.leases, alias)
 		delete(s.store.generations, alias)
 		delete(s.store.policy.Schemas, alias)
+		delete(s.store.policy.Sourceless, alias)
 		return l.Close()
 	}
-	if len(tokens) != 3 || !strings.EqualFold(tokens[1], "as") || len(s.store.leases) >= 5 || s.store.leases[alias] != nil || s.retired[alias] {
+	if len(tokens) != 3 || !strings.EqualFold(tokens[1], "as") || len(s.store.leases) >= sqlconn.MaxAttached || s.store.leases[alias] != nil || s.retired[alias] {
 		return fail(Admission, "invalid attachment request")
 	}
 	value := tokens[0]
@@ -95,12 +97,14 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 					s.reader.owner.cancel()
 				}
 				delete(s.store.policy.Schemas, alias)
+				delete(s.store.policy.Sourceless, alias)
 				s.module.Unbind(alias)
 				s.records.Unbind(alias)
 				return
 			}
 		}
 		delete(s.store.policy.Schemas, alias)
+		delete(s.store.policy.Sourceless, alias)
 		delete(s.store.generations, alias)
 		delete(s.store.leases, alias)
 		s.module.Unbind(alias)
@@ -125,8 +129,10 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 			return err
 		}
 	}
-	if err := s.module.Bind(alias, l.RootID, l.Source, s.store.in.Budget); err != nil {
-		return err
+	if !l.Records {
+		if err := s.module.Bind(alias, l.RootID, l.Source, s.store.in.Budget); err != nil {
+			return err
+		}
 	}
 	if err := s.records.Bind(alias, l.RecordReaders); err != nil {
 		return err
@@ -136,7 +142,12 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	}
 	attached = true
 	if l.New {
-		objects, err := schema.Objects()
+		var objects []schema.Object
+		if l.Records {
+			objects, err = schema.Records()
+		} else {
+			objects, err = schema.Objects()
+		}
 		if err != nil {
 			return err
 		}
@@ -145,6 +156,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		}
 	}
 	s.store.policy.Schemas[alias] = true
+	s.store.policy.Sourceless[alias] = l.Records
 	if err := s.store.identity(ctx, alias); err != nil {
 		return err
 	}

@@ -52,6 +52,9 @@ type Lease struct {
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.
 	New, Memory bool
+	// Records marks the reserved records entry. It has no source and no
+	// storage: New, Memory and ReadOnly are always set with it.
+	Records bool
 	// Acquire reserves a writer slot and rollback journal until settlement.
 	Acquire func(context.Context) (release func(), err error)
 	// Publish checks the projected database bytes under a session-wide
@@ -70,9 +73,19 @@ type Result struct {
 	// UnresolvedCalls counts call sites that incomplete reads of calls
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.
-	UnresolvedCalls int64
-	Commits         []Commit
-	Evidence        []Source
+	UnresolvedCalls       int64
+	Commits               []Commit
+	Evidence              []Source
+	UncreditedRecordReads []UncreditedRecordRead
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and the typed reason why.
+type UncreditedRecordRead struct {
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	DirectQuery  string
 }
 
 // Partial describes delivery completeness independently of exit status. A

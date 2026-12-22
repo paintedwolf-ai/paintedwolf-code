@@ -42,6 +42,7 @@ type programProvenanceState struct {
 	activeTrackers       []*opProvenanceTracker
 	custodyErr           error
 	printedPages         []evidence.DeliveredPage
+	pipeEdges            map[any]pipeStageDisposition
 }
 
 type opProvenanceTracker struct {
@@ -211,12 +212,49 @@ func (r *programRun) beginOpTracker() *opProvenanceTracker {
 }
 
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
+	inPipe := pipeIdentityOf(streams.Input)
+	outPipe := pipeIdentityOf(locatedRoot(streams.Output))
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output)
 	streams.Error, errCounter = countProducerStream(streams.Error)
 	return streams, func() {
+		r.recordPipeStage(inPipe, outPipe, outClass, outCounter)
 		r.finishOpTracker(ctx, tracker, outClass, outCounter.bytes.Load() > 0, errClass, errCounter.bytes.Load() > 0)
 	}
+}
+
+func (r *programRun) recordPipeStage(inPipe, outPipe any, outClass outputStreamClass, outCounter *countingStreamWriter) {
+	if r == nil || inPipe == nil || outCounter == nil {
+		return
+	}
+	edge := pipeStageDisposition{
+		nextPipe:   outPipe,
+		projected:  outCounter.snapshotRecordMappings(),
+		redirected: outClass.redirectPath != "",
+		topLevel:   outClass.topLevel,
+	}
+	r.provenance.mu.Lock()
+	if r.provenance.pipeEdges == nil {
+		r.provenance.pipeEdges = map[any]pipeStageDisposition{}
+	}
+	r.provenance.pipeEdges[inPipe] = edge
+	r.provenance.mu.Unlock()
+}
+
+func (r *programRun) snapshotPipeEdges() map[any]pipeStageDisposition {
+	if r == nil {
+		return nil
+	}
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	if len(r.provenance.pipeEdges) == 0 {
+		return nil
+	}
+	out := make(map[any]pipeStageDisposition, len(r.provenance.pipeEdges))
+	for k, v := range r.provenance.pipeEdges {
+		out[k] = v
+	}
+	return out
 }
 
 func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceTracker, outClass outputStreamClass, outWrote bool, errClass outputStreamClass, errWrote bool) {

@@ -134,8 +134,10 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
-		return nil, err
+	if !main.Records {
+		if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
+			return nil, err
+		}
 	}
 	s.records, err = recordsql.Register(s.store.driver)
 	if err != nil {
@@ -144,13 +146,23 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
+	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
 	ok = true
 	return s, nil
 }
+func (s *workspaceStore) recordsSchemas() map[string]bool {
+	out := make(map[string]bool, len(s.leases))
+	for alias, l := range s.leases {
+		if l != nil && l.Records {
+			out[admit.Fold(alias)] = true
+		}
+	}
+	return out
+}
+
 func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 	if main.Memory && (!main.New || !s.policy.ReadOnly) {
 		return errors.New("invalid memory-only lease")
@@ -187,8 +199,11 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 }
 
 func validLease(ctx context.Context, l *Lease) error {
-	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || l.Source == nil {
+	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || (l.Source == nil) != l.Records {
 		return fail(Admission, "invalid database lease")
+	}
+	if l.Records && (!l.New || !l.Memory || !l.ReadOnly) {
+		return fail(Admission, "invalid records lease")
 	}
 	return l.Validate(ctx)
 }
@@ -260,6 +275,11 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err != nil {
 		return err
 	}
+	records, err := schema.Records()
+	if err != nil {
+		return err
+	}
+	objects = append(objects, records...)
 	for _, o := range objects {
 		s.policy.Objects[o.Qualified()] = o
 		if o.Kind == schema.Catalog {
@@ -334,6 +354,13 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 	}
 	for _, o := range objects {
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {
+			continue
+		}
+		if s.leases[alias].Records {
+			if o.Kind != schema.Record || !o.Records {
+				continue
+			}
+		} else if o.Records {
 			continue
 		}
 		if _, err := s.c.ExecContext(ctx, qualify(o.PhysicalSQL())); err != nil {
