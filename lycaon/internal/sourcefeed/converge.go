@@ -191,6 +191,9 @@ func (c *changeConverger) scheduleTimerLocked(delay time.Duration, ctx context.C
 		}
 		c.fire(ctx, generation)
 	})
+	if c.timer == nil {
+		c.finishTimerLocked()
+	}
 }
 
 func (c *changeConverger) stopTimerLocked() {
