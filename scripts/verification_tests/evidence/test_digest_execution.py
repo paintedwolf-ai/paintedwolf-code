@@ -284,15 +284,15 @@ class WireGeneratorTests(unittest.TestCase):
 class WatchdogValidationTests(unittest.TestCase):
     def test_invalid_timeout_is_rejected_before_starting_a_watchdog(self):
         script = str(Path(__file__).resolve().parents[2].joinpath("process-group-watchdog.py"))
-        for value in ("nan", "inf", "0", "-1", "invalid", ""):
-            with self.subTest(value=value):
-                result = subprocess.run([sys.executable, script, "--validate", value],
-                                        capture_output=True, text=True)
-                self.assertEqual(result.returncode, 2)
-                self.assertNotIn("Traceback", result.stderr)
-        result = subprocess.run([sys.executable, script, "--validate", "0.5"],
-                                capture_output=True)
-        self.assertEqual(result.returncode, 0)
+        for mode in ("--validate", "--deadline"):
+            for value in ("nan", "inf", "0", "-1", "invalid", ""):
+                with self.subTest(mode=mode, value=value):
+                    result = subprocess.run([sys.executable, script, mode, value],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn("Traceback", result.stderr)
+            result = subprocess.run([sys.executable, script, mode, "0.5"], capture_output=True)
+            self.assertEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":
