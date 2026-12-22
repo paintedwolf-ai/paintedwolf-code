@@ -223,10 +223,15 @@ type PreviewListener struct {
 	startedAt   time.Time
 
 	stopOnce  sync.Once
+	stopErr   error
+	requests  sync.WaitGroup
+	sealed    bool
 	mu        sync.Mutex
 	active    bool
 	stoppedAt time.Time
 }
+
+const previewStopTimeout = 10 * time.Second
 
 var previewJobSeq atomic.Uint64
 
@@ -325,7 +330,7 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 
 	handler := newScopedWorkspaceHandler(cfg.Workspace, cfg.Observer, cfg.StopLatch, cfg.ExecutionID, boundDir, maxBytes)
 	srv := &http.Server{
-		Handler:           handler,
+		WriteTimeout:      10 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -344,6 +349,18 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 		active:      true,
 	}
 
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pl.mu.Lock()
+		if pl.sealed {
+			pl.mu.Unlock()
+			return
+		}
+		pl.requests.Add(1)
+		pl.mu.Unlock()
+		defer pl.requests.Done()
+		handler.ServeHTTP(w, r)
+	})
+
 	if err := cfg.JobRegistry.RegisterPreviewJob(ctx, pl.Record()); err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("register preview job: %w", err)
@@ -356,7 +373,12 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 
 	if cfg.StopLatch != nil {
 		cfg.StopLatch.RegisterSealer(func() {
-			_ = pl.Stop(context.WithoutCancel(ctx))
+			// Admission can trip this latch inside a request. Never wait for itself.
+			pl.mu.Lock()
+			pl.sealed = true
+			pl.mu.Unlock()
+			_ = pl.server.Close()
+			go func() { _ = pl.Stop(ctx) }()
 		})
 	}
 
@@ -385,7 +407,7 @@ func (p *PreviewListener) Port() int {
 func (p *PreviewListener) Active() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.active
+	return p.active && !p.sealed
 }
 
 // Record returns a PreviewListenerRecord snapshot for PY05 evidence.
@@ -405,24 +427,32 @@ func (p *PreviewListener) Record() PreviewListenerRecord {
 	}
 }
 
-// Stop cleanly shuts down the HTTP server, releases the TCP listener,
-// unregisters the session job, and records the inactive PreviewListenerRecord.
+// Stop drains workspace readers before releasing the preview job.
 func (p *PreviewListener) Stop(ctx context.Context) error {
-	var stopErr error
 	p.stopOnce.Do(func() {
-		stopErr = p.server.Shutdown(ctx)
+		shutdown, cancel := context.WithTimeout(ctx, previewStopTimeout)
+		defer cancel()
+		if err := p.server.Shutdown(shutdown); err != nil {
+			p.stopErr = errors.Join(err, p.server.Close())
+		}
 		_ = p.listener.Close()
+		p.mu.Lock()
+		p.sealed = true
+		p.mu.Unlock()
+		p.requests.Wait()
 		p.mu.Lock()
 		p.active = false
 		p.stoppedAt = p.clock.Now().UTC()
 		p.mu.Unlock()
 		rec := p.Record()
 		if p.jobRegistry != nil {
-			_ = p.jobRegistry.UnregisterPreviewJob(ctx, p.jobID, rec)
+			cleanup, release := context.WithTimeout(context.WithoutCancel(ctx), previewStopTimeout)
+			defer release()
+			p.stopErr = errors.Join(p.stopErr, p.jobRegistry.UnregisterPreviewJob(cleanup, p.jobID, rec))
 		}
 		p.evidence.RecordPreviewListener(rec)
 	})
-	return stopErr
+	return p.stopErr
 }
 
 type boundPreviewDir struct {

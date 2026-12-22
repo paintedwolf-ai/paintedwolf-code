@@ -76,6 +76,14 @@ func newPlacedJob(t *testing.T) placedJob {
 func TestBackupCarriesAPlacedUnsealedTreeToItsLogicalAddress(t *testing.T) {
 	t.Parallel()
 	job := newPlacedJob(t)
+	bin := filepath.Join(job.tree, "tools", "bin")
+	testutil.FailErr(t, "create link directory", os.MkdirAll(bin, 0o700))
+	for name, target := range map[string]string{
+		"sibling":  "../../pkg/alias.go",
+		"absolute": filepath.Join(job.tree, "pkg", "edit.go"),
+	} {
+		testutil.FailErr(t, "link retained file", os.Symlink(target, filepath.Join(bin, name)))
+	}
 	archive := filepath.Join(t.TempDir(), "placed.zip")
 	manifest, err := backup.Create(t.Context(), job.opts, archive)
 	testutil.FailErr(t, "create", err)
@@ -87,6 +95,16 @@ func TestBackupCarriesAPlacedUnsealedTreeToItsLogicalAddress(t *testing.T) {
 	testutil.FailErr(t, "stage", err)
 	testutil.FailErr(t, "apply", backup.ApplyPending(t.Context(), restored))
 	tree := filepath.Join(enginepaths.WorkerBranchesRootUnder(restored), placedKey, "job")
+	for name, want := range map[string]string{"sibling": "../../pkg/alias.go", "absolute": "../../pkg/edit.go"} {
+		path := filepath.Join(tree, "tools", "bin", name)
+		target, err := os.Readlink(path)
+		testutil.FailErr(t, "read relocated link", err)
+		body, err := os.ReadFile(path)
+		testutil.FailErr(t, "follow relocated link", err)
+		if target != want || string(body) != "unfinished" {
+			t.Fatalf("%s resolves through %q to %q", name, target, body)
+		}
+	}
 	raw, err := os.ReadFile(filepath.Join(tree, "pkg", "edit.go"))
 	testutil.FailErr(t, "read restored edit", err)
 	if string(raw) != "unfinished" {
