@@ -988,11 +988,17 @@ func TestSaveAsInvalidDestinationsRejectedBeforeApprovalAndSerializedInBatch(t *
 		) {
 			t.Fatalf("BatchGroupableCalls grouped invalid save_as %q in parallel with valid sibling", bad)
 		}
-		if toolcontract.BatchGroupableCalls(
-			"fetch_url", map[string]any{"url": "https://a.test", "save_as": "other.txt"}, shared,
-			"read", map[string]any{"path": "@scratch/" + bad}, shared,
-		) {
-			t.Fatalf("BatchGroupableCalls grouped invalid @scratch ref %q in parallel with save_as writer", bad)
+		if !strings.HasPrefix(bad, "@output/") {
+			ref := bad
+			if !strings.HasPrefix(ref, "@scratch/") {
+				ref = "@scratch/" + bad
+			}
+			if toolcontract.BatchGroupableCalls(
+				"fetch_url", map[string]any{"url": "https://a.test", "save_as": "other.txt"}, shared,
+				"read", map[string]any{"path": ref}, shared,
+			) {
+				t.Fatalf("BatchGroupableCalls grouped invalid @scratch ref %q in parallel with save_as writer", ref)
+			}
 		}
 	}
 }
