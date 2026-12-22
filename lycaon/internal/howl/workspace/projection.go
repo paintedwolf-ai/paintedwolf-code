@@ -36,8 +36,7 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 	return "", "", false
 }
 
-func (e Entry) RootID() string      { return e.root.ID }
-func (e Entry) Incarnation() string { return e.root.Authority }
+func (e Entry) RootID() string { return e.root.ID }
 
 // Visible snapshots only current active identities and the records entry.
 // Listing never opens the storage broker. Direct stat requires the

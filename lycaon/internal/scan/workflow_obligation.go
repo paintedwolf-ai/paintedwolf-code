@@ -50,7 +50,8 @@ type WorkflowObligation struct {
 	Settings *settings.SecurityScannersStore
 	Full     FullScanRequester
 	Runs     WorkflowRunLookup
-	Projects      ProjectDirLookup
+	Projects        ProjectDirLookup
+	ProjectRoots    func(ctx context.Context, projectID string) ([]string, error)
 	History         FindingHistoryReader
 	Params          func(ctx context.Context, workflowRunID, phase, kind string) (map[string]any, error)
 	RootForPath     RootPathIdentity
@@ -117,6 +118,23 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 		bind.WorkflowRunID = run.ID
 		bind.SessionID = strings.TrimSpace(run.SessionID)
 		bind.ProjectID = strings.TrimSpace(run.ProjectID)
+	}
+	if bind.ProjectID != "" && o.ProjectRoots != nil {
+		if rootPaths, rErr := o.ProjectRoots(ctx, bind.ProjectID); rErr == nil {
+			primaryCP, _ := CanonicalPath(projectDir)
+			for _, rp := range rootPaths {
+				if strings.TrimSpace(rp) == "" {
+					continue
+				}
+				cp, cpErr := CanonicalPath(rp)
+				if cpErr != nil {
+					cp = rp
+				}
+				if cp != primaryCP {
+					bind.AdditionalRootPaths = append(bind.AdditionalRootPaths, rp)
+				}
+			}
+		}
 	}
 	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
 	if len(scanners) == 0 {

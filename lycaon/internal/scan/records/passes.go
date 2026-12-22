@@ -26,7 +26,15 @@ func encodeRequiredRoots(roots []RequiredRoot) string {
 	if len(roots) == 0 {
 		return "[]"
 	}
-	raw, err := json.Marshal(roots)
+	type logicalRoot struct {
+		RootID      string `json:"root_id"`
+		Incarnation string `json:"incarnation"`
+	}
+	projected := make([]logicalRoot, 0, len(roots))
+	for _, r := range roots {
+		projected = append(projected, logicalRoot{RootID: r.RootID, Incarnation: r.Incarnation})
+	}
+	raw, err := json.Marshal(projected)
 	if err != nil {
 		return "[]"
 	}
@@ -41,7 +49,25 @@ func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassR
 	if err != nil {
 		return nil, err
 	}
-	out := append([]PassRecord(nil), passes...)
+	out := make([]PassRecord, 0, len(passes))
+	for _, pass := range passes {
+		if scope.ProjectID != "" && pass.ProjectID != scope.ProjectID {
+			continue
+		}
+		if scope.RootIncarnation != "" {
+			matchedInc := false
+			for _, rr := range pass.RequiredRoots {
+				if rr.RootID == scope.RootID && (rr.Incarnation == "" || rr.Incarnation == scope.RootIncarnation) {
+					matchedInc = true
+					break
+				}
+			}
+			if !matchedInc {
+				continue
+			}
+		}
+		out = append(out, pass)
+	}
 	sortPassesDesc(out)
 	return out, nil
 }
@@ -121,16 +147,23 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 }
 
 // readScanStatus returns session-level pass status and open counts by closed
-// severity set (zero counts included), scoped strictly to passes whose frozen
-// required roots are all accessible to this session. Passes belonging to other
-// projects or with inaccessible/withheld roots are excluded rather than
-// emitting false zeros.
-func (p *Provider) readScanStatus(ctx context.Context, roots []RootScope, _ recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
+// severity set (zero counts included), scoped explicitly to projectID and
+// passes whose frozen required roots are all accessible to this session.
+// Passes belonging to other projects, historical rows lacking frozen project
+// scope, or passes with inaccessible/withheld/stale roots are excluded rather
+// than emitting false zeros.
+func (p *Provider) readScanStatus(ctx context.Context, projectID string, roots []RootScope, _ recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
+	if projectID == "" {
+		return nil, nil
+	}
 	accessibleByID := make(map[string]RootScope, len(roots))
 	paths := make([]string, 0, len(roots))
 	seenPaths := make(map[string]bool, len(roots))
 	for _, r := range roots {
 		if r.RootID == "" || r.CanonicalPath == "" || r.Withheld || r.Partial {
+			continue
+		}
+		if r.ProjectID != "" && r.ProjectID != projectID {
 			continue
 		}
 		accessibleByID[r.RootID] = r
@@ -142,26 +175,33 @@ func (p *Provider) readScanStatus(ctx context.Context, roots []RootScope, _ reco
 	if len(accessibleByID) == 0 {
 		return nil, nil
 	}
-	allPasses, err := p.loadAllPasses(ctx)
-	if err != nil {
-		return nil, err
+	var allPasses []PassRecord
+	var err error
+	if projLister, ok := p.Passes.(interface {
+		ListPassesForProject(ctx context.Context, projectID string) ([]PassRecord, error)
+	}); ok {
+		allPasses, err = projLister.ListPassesForProject(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		sortPassesDesc(allPasses)
+	} else {
+		allPasses, err = p.loadAllPasses(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(allPasses) == 0 {
 		return nil, nil
 	}
 	countsByPass := map[string]map[string]int64{}
-	scansByPass := map[string]bool{}
 	if p.Coordinator != nil && len(paths) > 0 {
 		scans, err := p.Coordinator.List(ctx, paths, 500)
 		if err != nil {
 			return nil, err
 		}
 		for _, s := range scans {
-			if s.AssessmentID == "" {
-				continue
-			}
-			scansByPass[s.AssessmentID] = true
-			if s.Status != api.CodeScanStatusComplete {
+			if s.AssessmentID == "" || s.Status != api.CodeScanStatusComplete {
 				continue
 			}
 			if countsByPass[s.AssessmentID] == nil {
@@ -185,11 +225,7 @@ func (p *Provider) readScanStatus(ctx context.Context, roots []RootScope, _ reco
 	}
 	passes := make([]PassRecord, 0, len(allPasses))
 	for _, pass := range allPasses {
-		if len(pass.RequiredRoots) == 0 {
-			if !scansByPass[pass.PassID] {
-				continue
-			}
-			passes = append(passes, pass)
+		if pass.ProjectID != projectID || len(pass.RequiredRoots) == 0 {
 			continue
 		}
 		allAccessible := true

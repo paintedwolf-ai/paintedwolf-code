@@ -311,33 +311,109 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 		t.Fatalf("SQL proof_digest %q != durable ProofDigest %q", sqlTotals[0].ProofDigest, durableAppDigest)
 	}
 
-	// (d) Negative controls for ensureAssessmentForScan:
-	//     1. Unrelated third root must be rejected from passP1.
+	// (d) Authoritative membership & dispatch-time snapshot binding controls:
+	//     1. Foreign series pointing at passP1 must be rejected by both
+	//        BindPassRootSnapshot and ensureAssessmentForScan.
 	dirThird := t.TempDir()
 	seedNonEmptyProject(t, dirThird)
 	cpThird, err := scanbase.CanonicalPath(dirThird)
 	testutil.FailErr(t, "canonical third", err)
+	testutil.FailErr(t, "seed foreign series", reopenedStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
+		CanonicalPath:  cpThird,
+		ScannerID:      "lycaon-sast",
+		Categories:     []api.ScanCategory{api.ScanCategorySAST},
+		DesiredPassID:  passP1.ID,
+		DispatchPassID: passP1.ID,
+	}))
+	if err := reopenedStore.FullPasses.BindPassRootSnapshot(ctx, passP1.ID, cpThird, "snap-third-foreign"); err == nil {
+		t.Fatal("BindPassRootSnapshot accepted a foreign series not in frozen pass membership")
+	}
 	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
 		CanonicalPath:    cpThird,
 		ScannerID:        "lycaon-sast",
 		AssessmentID:     passP1.ID,
-		SourceSnapshotID: "snap-third-unrelated",
+		SourceSnapshotID: "snap-third-foreign",
 		TargetKind:       api.ScanTargetFull,
 		Status:           api.CodeScanStatusPending,
 	}, nil, ""); err == nil {
-		t.Fatal("ensureAssessmentForScan accepted an unrelated third root into multi-root pass")
+		t.Fatal("ensureAssessmentForScan accepted a foreign series into multi-root pass")
 	}
-	//     2. Stale snapshot of a listed secondary root (dirApp) must be rejected from passP1.
+	//     2. Stale first secondary result: on a fresh two-root pass with NO prior
+	//        secondary scan, dispatch binds snap-app-live; a stale first result
+	//        (snap-app-stale) must be rejected before any result is accepted.
+	//     3. Legitimate retry after series rotation: once scan_series rotates
+	//        away from the pass, inserting the secondary scan with the exact
+	//        dispatch-bound snap-app-live must still succeed.
+	freshPassID := "pass-dispatch-bound-check"
+	testutil.FailErr(t, "insert fresh multi-root pass", reopenedStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID:            freshPassID,
+		CanonicalPath: cpShared,
+		Scanners:      []string{"lycaon-sast"},
+		Trigger:       api.ScanTriggerPhaseEnter,
+		RequestedAt:   clock.Now(),
+		RequiredRoots: []scanbase.RequiredRoot{
+			{RootID: "root-p1-shared", Incarnation: "p1-v1", ProjectID: "proj-1", CanonicalPath: cpShared},
+			{RootID: "root-p1-app", Incarnation: "p1-v1", ProjectID: "proj-1", CanonicalPath: cpApp},
+		},
+	}))
+	_, err = reopenedStore.Runs.EnsureAssessment(ctx, scanbase.AssessmentDraft{
+		ID:               freshPassID,
+		CanonicalPath:    cpShared,
+		SourceSnapshotID: "snap-shared-live",
+		RequiredScanners: []string{"lycaon-sast"},
+		Target:           scanbase.TargetSelection{Kind: api.ScanTargetFull},
+		Trigger:          api.ScanTriggerPhaseEnter,
+	})
+	testutil.FailErr(t, "EnsureAssessment fresh primary", err)
+	// Before dispatch binds a snapshot for cpApp, even a listed secondary root fails closed.
 	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
 		CanonicalPath:    cpApp,
 		ScannerID:        "lycaon-sast",
-		AssessmentID:     passP1.ID,
-		SourceSnapshotID: "snap-stale-app-mismatch",
+		AssessmentID:     freshPassID,
+		SourceSnapshotID: "snap-app-unbound",
 		TargetKind:       api.ScanTargetFull,
 		Status:           api.CodeScanStatusPending,
 	}, nil, ""); err == nil {
-		t.Fatal("ensureAssessmentForScan accepted a stale snapshot for listed secondary root")
+		t.Fatal("ensureAssessmentForScan accepted secondary scan before dispatch bound its snapshot")
 	}
+	testutil.FailErr(t, "BindPassRootSnapshot cpApp", reopenedStore.FullPasses.BindPassRootSnapshot(ctx, freshPassID, cpApp, "snap-app-live"))
+	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
+		CanonicalPath:    cpApp,
+		ScannerID:        "lycaon-sast",
+		AssessmentID:     freshPassID,
+		SourceSnapshotID: "snap-app-stale",
+		TargetKind:       api.ScanTargetFull,
+		Status:           api.CodeScanStatusPending,
+	}, nil, ""); err == nil {
+		t.Fatal("ensureAssessmentForScan accepted stale first secondary result")
+	}
+	// Rotate cpApp's series away from freshPassID, then verify a legitimate retry
+	// with the dispatch-bound snapshot snap-app-live succeeds.
+	testutil.FailErr(t, "rotate cpApp series", reopenedStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
+		CanonicalPath:  cpApp,
+		ScannerID:      "lycaon-sast",
+		Categories:     []api.ScanCategory{api.ScanCategorySAST},
+		DesiredPassID:  "other-newer-pass",
+		DispatchPassID: "",
+	}))
+	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
+		CanonicalPath:    cpApp,
+		ScannerID:        "lycaon-sast",
+		AssessmentID:     freshPassID,
+		SourceSnapshotID: "snap-app-live",
+		TargetKind:       api.ScanTargetFull,
+		Status:           api.CodeScanStatusPending,
+	}, nil, ""); err != nil {
+		t.Fatalf("legitimate retry after series rotation failed: %v", err)
+	}
+	// Claim and discard the test-inserted retry scan so ClaimNext below sees only proj-2.
+	retryClaimed, err := reopenedStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim retry scan", err)
+	if retryClaimed.AssessmentID != freshPassID {
+		t.Fatalf("claimed %q, want %q", retryClaimed.AssessmentID, freshPassID)
+	}
+	_, err = reopenedStore.Runs.MarkComplete(ctx, retryClaimed, makeFinding("fp-retry-1", "sast.retry", "main.go", 1))
+	testutil.FailErr(t, "complete retry scan", err)
 
 	// (e) Absence of cross-project claims: proj-2's workflow run on the SAME
 	//     canonical path dirShared is NOT satisfied by proj-1's settled scan.

@@ -69,7 +69,13 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 
 func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []string, bind scanbase.FullScanContext) ([]scanbase.RequiredRoot, error) {
 	if len(bind.RequiredRoots) > 0 {
-		return scanbase.ValidateRequiredRoots(bind.RequiredRoots)
+		roots := append([]scanbase.RequiredRoot(nil), bind.RequiredRoots...)
+		for i := range roots {
+			if roots[i].ProjectID == "" {
+				roots[i].ProjectID = bind.ProjectID
+			}
+		}
+		return scanbase.ValidateRequiredRoots(roots)
 	}
 	if len(allPaths) > 1 {
 		if f.c.RootIdentity == nil {
@@ -81,6 +87,10 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 			if !ok || r.RootID == "" {
 				return nil, fmt.Errorf("cannot resolve root identity for %s in project %q", cp, bind.ProjectID)
 			}
+			if r.ProjectID == "" {
+				r.ProjectID = bind.ProjectID
+			}
+			r.CanonicalPath = cp
 			roots = append(roots, r)
 		}
 		return scanbase.ValidateRequiredRoots(roots)
@@ -88,6 +98,10 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 	canonical := allPaths[0]
 	if f.c.RootIdentity != nil {
 		if r, ok := f.c.RootIdentity(ctx, bind.ProjectID, canonical); ok && r.RootID != "" {
+			if r.ProjectID == "" {
+				r.ProjectID = bind.ProjectID
+			}
+			r.CanonicalPath = canonical
 			return scanbase.ValidateRequiredRoots([]scanbase.RequiredRoot{r})
 		}
 	}
@@ -95,6 +109,14 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 		resolved, err := f.c.RootResolver(ctx, bind.ProjectID, canonical)
 		if err != nil {
 			return nil, err
+		}
+		for i := range resolved {
+			if resolved[i].ProjectID == "" {
+				resolved[i].ProjectID = bind.ProjectID
+			}
+			if len(resolved) == 1 && resolved[i].CanonicalPath == "" {
+				resolved[i].CanonicalPath = canonical
+			}
 		}
 		return scanbase.ValidateRequiredRoots(resolved)
 	}

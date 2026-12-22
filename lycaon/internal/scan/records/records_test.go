@@ -356,14 +356,15 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		Coordinator: &stubCoordinator{scans: map[string]api.CodeScan{"s1": s1}},
 		Passes: &stubPassStore{
 			passes: []scanrecords.PassRecord{
-				{PassID: "pass-1", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1"}}, State: "settled", Complete: true},
-				{PassID: "pass-other-project", StartedAt: "2026-12-22T01:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-foreign", Incarnation: "inc-f1"}}, State: "settled", Complete: true},
-				{PassID: "pass-partial-access", StartedAt: "2026-12-22T02:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1"}, {RootID: "root-b", Incarnation: "inc-2"}}, State: "settled", Complete: true},
+				{PassID: "pass-1", ProjectID: "proj-1", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-1"}}, State: "settled", Complete: true},
+				{PassID: "pass-other-project", ProjectID: "proj-2", StartedAt: "2026-12-22T01:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-2"}}, State: "settled", Complete: true},
+				{PassID: "pass-partial-access", ProjectID: "proj-1", StartedAt: "2026-12-22T02:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-1"}, {RootID: "root-b", Incarnation: "inc-2", ProjectID: "proj-1"}}, State: "settled", Complete: true},
+				{PassID: "pass-historical-unscoped", StartedAt: "2026-12-22T03:00:00Z", State: "settled", Complete: false},
 			},
 		},
 	}
 	readers := &recordrelations.Readers{}
-	prov.BindSession(readers, []scanrecords.RootScope{{RootID: "root-a", CanonicalPath: "/repo/a"}})
+	prov.BindSession(readers, "proj-1", []scanrecords.RootScope{{ProjectID: "proj-1", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a"}})
 	out, err := runSQL(t.Context(), readers, true, "SELECT pass_id, severity, open_count, current_assessment, latest_attempt FROM scan_status ORDER BY pass_id, severity")
 	testutil.FailErr(t, "scan_status", err)
 	want := strings.Join([]string{
@@ -378,17 +379,20 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		t.Fatalf("scan_status mismatch:\ngot:\n%s\nwant:\n%s", out, want)
 	}
 
-	// With no accessible roots (empty or withheld), scan_status must return zero
-	// rows instead of emitting false zeros.
+	// With no accessible roots (empty, missing project, stale incarnation, or
+	// withheld), scan_status must return zero rows instead of emitting false zeros.
 	for _, tc := range []struct {
-		name  string
-		roots []scanrecords.RootScope
+		name      string
+		projectID string
+		roots     []scanrecords.RootScope
 	}{
-		{name: "no_roots", roots: nil},
-		{name: "withheld_root", roots: []scanrecords.RootScope{{RootID: "root-a", CanonicalPath: "/repo/a", Withheld: true}}},
+		{name: "no_roots", projectID: "proj-1", roots: nil},
+		{name: "empty_project", projectID: "", roots: []scanrecords.RootScope{{ProjectID: "proj-1", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a"}}},
+		{name: "stale_incarnation", projectID: "proj-1", roots: []scanrecords.RootScope{{ProjectID: "proj-1", RootID: "root-a", RootIncarnation: "inc-stale", CanonicalPath: "/repo/a"}}},
+		{name: "withheld_root", projectID: "proj-1", roots: []scanrecords.RootScope{{ProjectID: "proj-1", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Withheld: true}}},
 	} {
 		emptyReaders := &recordrelations.Readers{}
-		prov.BindSession(emptyReaders, tc.roots)
+		prov.BindSession(emptyReaders, tc.projectID, tc.roots)
 		emptyOut, err := runSQL(t.Context(), emptyReaders, true, "SELECT pass_id, severity, open_count FROM scan_status")
 		testutil.FailErr(t, "scan_status "+tc.name, err)
 		if emptyOut != "" {
