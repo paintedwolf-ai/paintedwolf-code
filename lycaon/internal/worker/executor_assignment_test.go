@@ -1833,8 +1833,8 @@ func TestStoppedRoundSettlementWithPostStopInstructions(t *testing.T) {
 		_, err := f.q.Enqueue(t.Context(), api.WorkerTask{
 			ID:              "job-1",
 			ProjectID:       testdbseed.DefaultProjectID,
-			ParentSessionID: testdbseed.DefaultSessionID,
-			ChildSessionID:  "child-1",
+			ParentSessionID: f.coord.SessionID,
+			ChildSessionID:  f.child.SessionID,
 			AgentType:       "repo-researcher",
 			Prompt:          "initial work",
 			Brief:           "Inspect parser",
