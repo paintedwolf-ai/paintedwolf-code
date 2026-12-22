@@ -78,11 +78,9 @@ func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Req
 
 func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewSubjectsRow, error) {
 	if d.IsWorker {
-		// Fail closed: missing required worker identities must never broaden scope.
-		if strings.TrimSpace(d.WorkerID) == "" && strings.TrimSpace(d.WorkerJobID) == "" {
-			return nil, nil
-		}
-		if len(d.ReviewAssignments) == 0 {
+		// Fail closed: worker review projection requires complete worker, job,
+		// active-run, and assignment identities; missing any identity never broadens scope.
+		if strings.TrimSpace(d.WorkerID) == "" || strings.TrimSpace(d.WorkerJobID) == "" || strings.TrimSpace(d.ActiveRunID) == "" || len(d.ReviewAssignments) == 0 {
 			return nil, nil
 		}
 	}
@@ -122,30 +120,38 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 }
 
 func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
-	if strings.TrimSpace(s.RunID) == "" || strings.TrimSpace(s.AssignmentID) == "" {
-		return false
-	}
-	if d.ActiveRunID != "" && s.RunID != d.ActiveRunID {
+	runID := strings.TrimSpace(s.RunID)
+	assignID := strings.TrimSpace(s.AssignmentID)
+	if runID == "" || assignID == "" {
 		return false
 	}
 	if !d.IsWorker {
+		if active := strings.TrimSpace(d.ActiveRunID); active != "" && runID != active {
+			return false
+		}
 		return true
 	}
-	if !d.ReviewAssignments[s.AssignmentID] {
+	// Worker projection requires the complete (worker, active run, assignment, job)
+	// relationship; missing or mismatched identities fail closed.
+	if strings.TrimSpace(d.WorkerID) == "" {
 		return false
 	}
-	if d.WorkerJobID != "" && (s.JobID == "" || s.JobID != d.WorkerJobID) {
+	activeRun := strings.TrimSpace(d.ActiveRunID)
+	if activeRun == "" || runID != activeRun {
 		return false
 	}
-	return true
+	workerJob := strings.TrimSpace(d.WorkerJobID)
+	subjectJob := strings.TrimSpace(s.JobID)
+	if workerJob == "" || subjectJob == "" || subjectJob != workerJob {
+		return false
+	}
+	return d.ReviewAssignments[assignID]
 }
 
-func (d Deps) rootVisible(rootID string) bool {
+// hasVisibleRoot requires a positive root binding against VisibleRoots.
+func (d Deps) hasVisibleRoot(rootID string) bool {
 	rootID = strings.TrimSpace(rootID)
-	if rootID == "" {
-		return true
-	}
-	if d.VisibleRoots == nil {
+	if rootID == "" || d.VisibleRoots == nil {
 		return false
 	}
 	return d.VisibleRoots[rootID]
@@ -154,12 +160,15 @@ func (d Deps) rootVisible(rootID string) bool {
 func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectFact {
 	out := make([]ReviewSubjectFact, 0, len(facts))
 	for _, f := range facts {
-		if f.Path != "" && !d.rootVisible(f.RootID) {
-			continue
+		hasPath := strings.TrimSpace(f.Path) != ""
+		hasRoot := strings.TrimSpace(f.RootID) != ""
+		if hasPath || hasRoot {
+			// Path-bearing or root-scoped facts require a positive visible root binding.
+			if !d.hasVisibleRoot(f.RootID) {
+				continue
+			}
 		}
-		if f.RootID != "" && !d.rootVisible(f.RootID) {
-			continue
-		}
+		// Legitimate rootless facts (both Path and RootID empty) are preserved.
 		out = append(out, f)
 	}
 	return out
@@ -168,8 +177,12 @@ func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectF
 func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubjectCandidate {
 	out := ReviewSubjectCandidate{Summary: c.Summary}
 	for _, item := range c.Items {
-		if (item.Path != "" || item.RootID != "") && !d.rootVisible(item.RootID) {
-			continue
+		hasPath := strings.TrimSpace(item.Path) != ""
+		hasRoot := strings.TrimSpace(item.RootID) != ""
+		if hasPath || hasRoot {
+			if !d.hasVisibleRoot(item.RootID) {
+				continue
+			}
 		}
 		out.Items = append(out.Items, item)
 	}
