@@ -263,7 +263,7 @@ var confineHelper = []invariants.Invariant{{
 			})
 		}
 		if !initDispatches {
-			r.Report("no init in internal/confine calls runHelperIfInvoked")
+			r.ReportAt(r.FuncDecl("internal/confine", "runHelperIfInvoked").Pos(), "runHelperIfInvoked", "no init in internal/confine calls runHelperIfInvoked")
 		}
 		command := r.FuncDecl("internal/confine/confinetest", "Command")
 		if !mentions(command.Body, "CommandWithLaunchMark") {

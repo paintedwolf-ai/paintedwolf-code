@@ -24,10 +24,10 @@ var guidanceEmission = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		scan := invariants.GuidanceEmissionOf(r)
 		for _, site := range scan.QueuePendingTextSites {
-			r.Report("%s: QueuePendingText; queue a registered hint through the coordinator nudge", site)
+			r.ReportAt(site, "QueuePendingText", "queue a registered hint through the coordinator nudge")
 		}
 		for _, site := range scan.InlineCodeNudgeLiterals {
-			r.Report("%s: inline \"Code: …\" nudge literal; register a hint and template", site)
+			r.ReportAt(site, "inline-code", "inline \"Code: …\" nudge literal; register a hint and template")
 		}
 	},
 }, {

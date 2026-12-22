@@ -236,8 +236,9 @@ var egressSeams = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/test/security")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Tests, "test/security") {
-			if strings.Contains(string(f.Bytes()), "installedhelper") {
-				r.Report("%s qualifies the installed helper inside the HTTP journey layer", f.Rel)
+			source := string(f.Bytes())
+			if offset := strings.Index(source, "installedhelper"); offset >= 0 {
+				r.ReportInput(invariants.TextSite(f.Rel, source, offset, f.Rel), "qualifies the installed helper inside the HTTP journey layer")
 			}
 		}
 	},

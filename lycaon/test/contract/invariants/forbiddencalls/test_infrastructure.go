@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"go/token"
 	"path"
 	"strings"
 
@@ -59,20 +60,20 @@ var testInfrastructure = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		const gittest = "github.com/lycaon/lycaon/internal/testutil/gittest"
 		gitEnable := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/testsetup/git", Name: "Enable"}
-		uses, enables := map[string]string{}, map[string]bool{}
+		uses, enables := map[string]token.Pos{}, map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
-			r.PackageRefs(f, f.Syntax(), gittest, func(invariants.Reference) {
-				if uses[f.Dir] == "" {
-					uses[f.Dir] = f.Rel
+			r.PackageRefs(f, f.Syntax(), gittest, func(ref invariants.Reference) {
+				if !uses[f.Dir].IsValid() {
+					uses[f.Dir] = ref.Pos
 				}
 			})
 			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
 				enables[f.Dir] = true
 			}, gitEnable)
 		}
-		for dir, file := range uses {
+		for dir, pos := range uses {
 			if !enables[dir] {
-				r.Report("%s uses Git fixtures without gittestsetup.Enable in the package TestMain", file)
+				r.ReportAt(pos, dir, "uses Git fixtures without gittestsetup.Enable in the package TestMain")
 			}
 		}
 	},

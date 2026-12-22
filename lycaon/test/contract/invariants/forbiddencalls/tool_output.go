@@ -101,7 +101,11 @@ var toolOutput = []invariants.Invariant{{
 	Name:    "tool-visuals-attach-only-in-promptloop",
 	Claim:   "Tool visuals attach in one place, promptloop, through AttachToolResult, whose returned content the tool result carries.",
 	Anchors: append(goPaths(visualProducers), invariants.Func("internal/visual", "AttachToolResult")),
-	Exempt:  []invariants.Exemption{{Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"}},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"},
+		{Key: "internal/visual/sidecar.go:AttachToolResult", Reason: "stamps the tool call when attaching the result"},
+		{Key: "internal/visual/storage_state.go:metaFromRecord", Reason: "restores the stamp from persisted metadata"},
+	},
 	Check: func(r *invariants.Run) {
 		producers := map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -126,7 +130,7 @@ var toolOutput = []invariants.Invariant{{
 						r.ReportAt(node.Pos(), f.Site(node.Pos()), "discards AttachToolResult's stamped content")
 					}
 				case *ast.CompositeLit:
-					if !invariants.Under(f, "internal/visual") && invariants.TypeName(node.Type) == "VisualArtifact" && setsField(node, "ToolCallID") {
+					if invariants.TypeName(node.Type) == "VisualArtifact" && setsField(node, "ToolCallID") {
 						r.ReportAt(node.Pos(), f.Site(node.Pos()), "VisualArtifact{ToolCallID: ...} bypasses the AttachToolResult stamp")
 					}
 				}
@@ -135,7 +139,7 @@ var toolOutput = []invariants.Invariant{{
 		}
 		for _, rel := range visualProducers {
 			if !producers[rel] {
-				r.Report("%s no longer produces a VisualCapture", rel)
+				r.ReportAt(r.GoFile(rel).Syntax().Pos(), rel, "no longer produces a VisualCapture")
 			}
 		}
 	},

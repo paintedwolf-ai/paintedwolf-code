@@ -177,10 +177,13 @@ var runnerNeutrality = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/exec"), invariants.Package("internal/hostcmd")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/exec", "internal/hostcmd") {
-			for i, line := range strings.Split(string(f.Bytes()), "\n") {
+			source := string(f.Bytes())
+			offset := 0
+			for _, line := range strings.Split(source, "\n") {
 				if packageManagerWords.MatchString(line) {
-					r.Report("%s:%d names a package manager: %s", f.Rel, i+1, strings.TrimSpace(line))
+					r.ReportInput(invariants.TextSite(f.Rel, source, offset, f.Rel), "names a package manager: %s", strings.TrimSpace(line))
 				}
+				offset += len(line) + 1
 			}
 		}
 	},
@@ -190,17 +193,18 @@ var runnerNeutrality = []invariants.Invariant{{
 	Name:    "sensitive-path-classification-has-one-source",
 	Claim:   "Sensitive-path classification resolves symlinks first, through (*sensitivepath.Catalog).ClassifyResolved.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sensitivepath", "Catalog.ClassifyResolved")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/sensitivepath/sensitivepath.go:ClassifyResolved", Reason: "classifies the resolved path and checks its descendants"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "Match" && sel.Sel.Name != "MatchCovering" {
-					return
-				}
-				if recv, ok := sel.X.(*ast.SelectorExpr); ok && recv.Sel.Name == "Locations" && !invariants.Under(f, "internal/sensitivepath") {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", sel.Sel.Name)
-				}
-			})
+			const catalog = "github.com/lycaon/lycaon/internal/sensitivepath"
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", ref.Object.Name)
+			},
+				invariants.Identity{Pkg: catalog, Recv: "Catalog", Name: "Match"},
+				invariants.Identity{Pkg: catalog, Recv: "Catalog", Name: "MatchCovering"},
+			)
 		}
 	},
 }}
