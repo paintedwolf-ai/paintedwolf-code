@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -24,6 +23,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/config"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/browserengine"
@@ -38,11 +38,13 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -56,11 +58,7 @@ type specConfinementOperation struct {
 
 func loadConfinementDeclaredOperations(t *testing.T) map[string]specConfinementOperation {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate test file")
-	}
-	specPath := filepath.Join(filepath.Dir(file), "..", "..", "..", "docs", "openapi.yaml")
+	specPath := filepath.Join(testutil.CheckoutRoot(t), "docs", "openapi.yaml")
 	raw, err := os.ReadFile(specPath)
 	testutil.FailErr(t, "read bundled OpenAPI spec", err)
 	var doc struct {
@@ -98,11 +96,7 @@ func loadConfinementDeclaredOperations(t *testing.T) map[string]specConfinementO
 
 func loadPlatformNotices(t *testing.T) *usernotice.Catalog {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate test file")
-	}
-	dir := filepath.Join(filepath.Dir(file), "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices")
+	dir := filepath.Join(testpath.ModuleRoot(), "config", string(config.UserNoticesDir))
 	cfg, err := usernotice.LoadNoticeDir(dir)
 	testutil.FailErr(t, "load platform user notices", err)
 	return usernotice.NewCatalog(cfg)
@@ -182,12 +176,12 @@ func setupConfinementRefusalCases(t *testing.T, notices *usernotice.Catalog, raw
 		Profile: linuxsandbox.AppArmorProfile,
 	})
 
-	browserCause := browserengine.RejectCause("BROWSER_UNAVAILABLE", map[string]any{
+	browserCause := browserengine.RejectCause(policycode.BrowserUnavailable, map[string]any{
 		"reason": "confinement_unavailable",
 		"detail": rawSentinel,
 	}, baseCause)
 	var browserReject *browserengine.RejectError
-	if !errors.As(browserCause, &browserReject) || browserReject.Code != "BROWSER_UNAVAILABLE" {
+	if !errors.As(browserCause, &browserReject) || browserReject.Code != policycode.BrowserUnavailable {
 		t.Fatalf("browser boundary lost BROWSER_UNAVAILABLE: %v", browserCause)
 	}
 	if !errors.Is(browserCause, confine.ErrNotConfined) {
