@@ -3,6 +3,7 @@ package cadence
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -113,11 +114,17 @@ func (p seriesPlanner) recordPassRootProof(ctx context.Context, scan api.CodeSca
 	if err != nil {
 		invRev = ""
 	}
+	sessionID := strings.TrimSpace(scan.SessionID)
+	if sessionID == "" {
+		if boundSessions, sErr := p.c.fullPasses.SessionIDsForPass(ctx, scan.AssessmentID); sErr == nil && len(boundSessions) > 0 {
+			sessionID = boundSessions[0]
+		}
+	}
 	audience := ""
 	if p.c.ProofAudience != nil {
-		audience = p.c.ProofAudience(ctx, scan.SessionID, scan.AssessmentID)
-	} else if scan.SessionID != "" {
-		audience = scanbase.BoundAudience(scan.SessionID, "workflow")
+		audience = p.c.ProofAudience(ctx, sessionID, scan.AssessmentID)
+	} else if sessionID != "" {
+		audience = scanbase.BoundAudience(sessionID, "workflow")
 	}
 	proof := scanbase.PassProof{
 		Operation:         "scan_totals_for_pass",
