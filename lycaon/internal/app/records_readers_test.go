@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,22 +27,12 @@ func (s *stubScaffoldVars) ScaffoldVarsForSession(context.Context, string) (map[
 
 func openHostRecordsTestDB(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "store.db"))
-	testutil.FailErr(t, "open db", err)
-	t.Cleanup(func() { _ = store.Close() })
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = store.ExecContext(t.Context(),
-		`INSERT INTO projects (id, name, path, created_at, updated_at) VALUES ('proj-1', 'p', '/tmp/p', ?, ?)`,
-		now, now)
-	testutil.FailErr(t, "seed project", err)
-	_, err = store.ExecContext(t.Context(),
-		`INSERT INTO sessions (id, project_id, title, created_at, updated_at) VALUES ('coord-1', 'proj-1', 'coord', ?, ?)`,
-		now, now)
-	testutil.FailErr(t, "seed coord", err)
-	_, err = store.ExecContext(t.Context(),
-		`INSERT INTO sessions (id, project_id, parent_session_id, title, created_at, updated_at) VALUES ('child-1', 'proj-1', 'coord-1', 'worker', ?, ?)`,
-		now, now)
-	testutil.FailErr(t, "seed child", err)
+	store := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, store, "coord-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, store, "child-1", testdbseed.DefaultProjectID)
+	_, err := store.ExecContext(t.Context(),
+		`UPDATE sessions SET parent_session_id = 'coord-1' WHERE id = 'child-1'`)
+	testutil.FailErr(t, "bind child parent", err)
 	return store
 }
 
@@ -84,7 +75,7 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = store.ExecContext(ctx, `
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, workspace_key, created_at)
-		VALUES ('job-idle-1', 'proj-1', 'coord-1', 'child-1', 'implementer', 'complete', 'ws-1', ?)`, now)
+		VALUES ('job-idle-1', ?, 'coord-1', 'child-1', 'implementer', 'complete', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed completed unacknowledged job", err)
 	reqs, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "workers_idle"}})
 	testutil.FailErr(t, "read workers_idle before delivery ack", err)
@@ -114,8 +105,8 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 		INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type,
 			status, claim_token, leg_id, workspace_key, created_at
-		) VALUES ('job-fail-cp', 'proj-1', 'coord-1', 'child-1', 'implementer',
-		          'running', 'tok-fail', 'leg-alpha', 'ws-1', ?)`, now)
+		) VALUES ('job-fail-cp', ?, 'coord-1', 'child-1', 'implementer',
+		          'running', 'tok-fail', 'leg-alpha', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed failing job", err)
 	_, err = store.ExecContext(ctx, `
 		INSERT INTO worker_attempts (id, worker_job_id, attempt_number, claim_token, status, started_at)
@@ -134,8 +125,8 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 		INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type,
 			status, workspace_key, created_at
-		) VALUES ('job-cancel-cp', 'proj-1', 'coord-1', 'child-1', 'implementer',
-		          'pending', 'ws-1', ?)`, now)
+		) VALUES ('job-cancel-cp', ?, 'coord-1', 'child-1', 'implementer',
+		          'pending', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed cancel job", err)
 	canceled, err := svcs.Queue.CancelJob(ctx, "job-cancel-cp", nil, "cp-retained-cancel")
 	testutil.FailErr(t, "CancelJob with retained checkpoint", err)

@@ -3,16 +3,15 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
-	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/coordinator/promptresult"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -44,7 +43,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		out, err := reg.Run(ctx, "wait", args, tools.ToolContext{
 			Identity: tools.InvocationIdentity{
 				SessionID:  sessID,
-				ProjectID:  "proj-1",
+				ProjectID:  testdbseed.DefaultProjectID,
 				ToolCallID: "tc-" + sessID,
 				Agent:      orchestration.ProfileCoordinator,
 			},
@@ -318,14 +317,8 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 
 	// 14. A lease recovered across a restart via RecoverWaitLeases.
 	t.Run("14_lease_recovered_across_restart", func(t *testing.T) {
-		storeDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "wait-recover.db"))
-		testutil.FailErr(t, "open db", err)
-		t.Cleanup(func() { _ = storeDB.Close() })
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		_, err = storeDB.ExecContext(ctx, `INSERT INTO projects (id, name, path, created_at, updated_at) VALUES ('proj-1', 'p', '/tmp/p', ?, ?)`, now, now)
-		testutil.FailErr(t, "seed project", err)
-		_, err = storeDB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, title, created_at, updated_at) VALUES ('s14', 'proj-1', 'coord', ?, ?)`, now, now)
-		testutil.FailErr(t, "seed session", err)
+		storeDB := testdbfixture.Open(t, "wait-recover.db")
+		testdbseed.InsertSession(t, storeDB, "s14", testdbseed.DefaultProjectID)
 
 		waitStore := awaitstore.NewStore(storeDB)
 		loop1 := NewLoopEngine()
