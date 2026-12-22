@@ -19,7 +19,7 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
                                     go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
-from verification_lifecycle.grants import allocated, limited_git
+from verification_lifecycle.grants import allocated, limited_git, useful_width
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch
 from verification_lifecycle.package_workers import PackageTail, allocate
@@ -243,7 +243,9 @@ class StageEvents:
 
     def __init__(self, events, raw, packages=()):
         self.paths = {"events": Path(events), "raw": Path(raw)}
+        self.fixed_packages = bool(packages)
         self.tail = PackageTail(packages)
+        self.selection = None
         self.paths["starts"] = Path(events).with_suffix(".starts")
         self.offsets = dict.fromkeys(self.paths, 0)
         self.partial = dict.fromkeys(self.paths, b"")
@@ -280,6 +282,14 @@ class StageEvents:
                 }
                 fresh.add(event["package"])
         for event in self.lines("starts"):
+            if not self.fixed_packages and isinstance(event.get("packages"), list) and isinstance(event.get("bounds"), dict):
+                packages = [p for p in event["packages"] if isinstance(p, str) and p]
+                bounds = event["bounds"]
+                if packages and all(isinstance(bounds.get(k), int) and not isinstance(bounds.get(k), bool) and bounds[k] > 0
+                                    for k in ("GO_TEST_P", "GOMAXPROCS")):
+                    self.tail = PackageTail(packages)
+                    self.selection = (packages, bounds)
+                continue
             self.tail.started(event.get("package"), event.get("workers"))
         for event in self.lines("raw"):
             self.tail.observe(event)
@@ -293,6 +303,15 @@ class StageEvents:
                 self.known[package] = detail
                 fresh.add(package)
         return {package: self.known[package] for package in fresh}
+
+    def bound(self, workers):
+        remaining = self.tail.bound()
+        if self.selection is not None:
+            packages, bounds = self.selection
+            self.selection = None
+            width = useful_width(workers, packages, bounds, {})
+            return width if remaining is None else min(width, remaining)
+        return remaining
 
 
 class Executor:
@@ -586,7 +605,9 @@ class Executor:
             command = task_command(first)
         spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
         env = {k: v for k, v in os.environ.items()
-               if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_PROGRESS"}}
+               if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
+                            "PW_TEST_STAGE_PROGRESS", "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS",
+                            "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
         artifacts = None
@@ -594,15 +615,19 @@ class Executor:
             artifacts = str(self.directory / (stage_id + "-browser"))
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
+        watcher = StageEvents(events, raw, packages if first["kind"] == "go" else ())
         if first["kind"] == "go":
             env[go_scratch.POLICY] = go_scratch.stage_scratch(self.catalog["go"], peers)
-            watcher = StageEvents(events, raw, packages)
-            env.pop("PW_TEST_PACKAGE_STARTS", None)
             if not go_flags(env, flags).fixed_width:
                 env["PW_TEST_PACKAGE_STARTS"] = str(watcher.paths["starts"])
             env.update(PW_TEST_STAGE_RESULT=str(result_path), PW_TEST_STAGE_RAW=str(raw),
                        PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
                        PW_TEST_BATCH_DIRECTORY=str(self.directory))
+        else:
+            if not go_flags(env).fixed_width:
+                env["PW_TEST_NESTED_PACKAGE_STARTS"] = str(watcher.paths["starts"])
+            env.update(PW_TEST_NESTED_STAGE_RAW=str(raw), PW_TEST_NESTED_STAGE_EVENTS=str(events),
+                       PW_TEST_STAGE_ID=stage_id, PW_TEST_BATCH_DIRECTORY=str(self.directory))
         names = sorted({s["name"] for _, s, _, _ in peers})
         print(f"test execution: {stage_id}: {', '.join(names)} ({len(consumers)} requests); log {log}", flush=True)
         queued_at = time.time()
@@ -628,10 +653,9 @@ class Executor:
         if artifacts is not None:
             result["artifacts"] = artifacts
         job = {"future": future, "first": first, "key": key, "packages": packages, "reservation": reservation,
-               "result_path": result_path, "result": result, "events_path": events,
+               "result_path": result_path, "result": result, "events_path": events, "events": watcher,
                "needs": [(request, index, stage, needed) for request, stage, needed, index in peers]}
         if first["kind"] == "go":
-            job["events"] = watcher
             job["failures"] = {}
         return job
 
@@ -641,11 +665,13 @@ class Executor:
         if "events" not in job:
             return
         fresh = job["events"].failures()
-        remaining = job["events"].tail.bound()
+        remaining = job["events"].bound(job["reservation"].entry["workers"])
         if remaining is not None:
             change = job["reservation"].release_excess(remaining)
             if change is not None:
                 job["result"].setdefault("released", []).append(change)
+        if "failures" not in job:
+            return
         job["failures"].update(fresh)
         failures = job["failures"]
         if not failures:
