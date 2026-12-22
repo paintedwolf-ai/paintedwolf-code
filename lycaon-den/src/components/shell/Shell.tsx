@@ -23,10 +23,8 @@ import { createHomeLaunchController } from "./home-launch-controller.ts";
 import { createSessionNavigation } from "./session-navigation.ts";
 import { createProjectLifecycle, createWorkspaceProjectRemoval } from "./project-lifecycle.ts";
 import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import { isAnySessionActivityLive } from "../../chat/session/session-activity.ts";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
-import { APP_SCOPE, projectScope } from "../../notices/notice-scope.ts";
-import { noticeReporterFor, onCLIOpenEvent } from "../../platform/connection/app-connection.ts";
+import { onCLIOpenEvent } from "../../platform/connection/app-connection.ts";
 import { isSidecarDisconnected } from "../../platform/connection/sidecar-status.ts";
 import { focusAppWindow, windowFocused } from "../../platform/windows/window-chrome.ts";
 import { windowSubject } from "../../platform/windows/window-subject.ts";
@@ -58,7 +56,7 @@ import {
   subjectSplit,
 } from "../../shell/stage-placement.ts";
 import { workspacePreparation } from "../../shell/workspace-preparation.ts";
-import { NotificationStack } from "../NotificationStack.tsx";
+import { createShellNotices } from "./shell-notices.tsx";
 import { createProjectOpening, handleCLIOpenEvent } from "./project-opening.ts";
 import { ProjectLoadingStage } from "./ProjectLoadingStage.tsx";
 import { SplitDivider } from "./SplitDivider.tsx";
@@ -79,9 +77,8 @@ export function Shell(props: ShellProps) {
   const hasPrimaryRoot = createPrimaryRootLookup(props.projects);
   const { activeProject, activeChat, stageScope, readyChat, presentedChat, chatPresence, homeSummaries } =
     createWorkspaceIdentity(props);
-  /** App-scoped reporter for shell conditions that name no project or chat. */
-  const shellAppReporter = () => noticeReporterFor(APP_SCOPE);
-  const noticeIndex = () => props.notices.index();
+  const { reportAppError, reportProjectError, notificationStack } =
+    createShellNotices(props, (id) => openProject(id));
 
   const navigation = createShellNavigationState(
     () => props.shell.state.activeProjectId,
@@ -113,7 +110,7 @@ export function Shell(props: ShellProps) {
     shell: props.shell, appStore: props.appStore, projects: props.projects, recents: props.recents,
     projectSessions: props.projectSessions, activeProjectId: () => props.shell.state.activeProjectId,
     activeProject, activeChat, readyChat, stageScope, nav, setNav, showProjects: () => setNav("projects"),
-    stageAvailable, splitLive, reportError: (error) => shellAppReporter().reportError(error),
+    stageAvailable, splitLive, reportError: reportAppError,
     isPeerWindow: itemSubject != null, helpOpen, setHelpOpen, launcherOpen, setLauncherOpen,
     recentSwitcher: () => recentSwitcher, peerViewSwitcher: () => peerViewSwitcher,
   };
@@ -442,7 +439,7 @@ export function Shell(props: ShellProps) {
     projects: props.projects,
     activeProjectId: () => props.shell.state.activeProjectId,
     activeProject,
-    report: (projectId, error) => noticeReporterFor(projectScope(projectId)).reportError(error),
+    report: reportProjectError,
     onOpenRunning: openRunningForProject,
   });
 
@@ -453,7 +450,7 @@ export function Shell(props: ShellProps) {
     formatError: dialogError,
     shell: props.shell, projects: props.projects, showProjects: () => setNav("projects"),
     beginWorkspaceOpening, abandonWorkspaceOpening,
-    reportError: (error) => shellAppReporter().reportError(error), startSession: startEmptySession,
+    reportError: reportAppError, startSession: startEmptySession,
   });
 
   // External opens use the folder-open path.
@@ -484,18 +481,6 @@ export function Shell(props: ShellProps) {
     isThisSessionWindow: (id) => peerWindows.isThisSessionWindow(id),
     filePeer: (path, rootId) => peerWindows.filePeer(path, rootId),
   });
-
-  /** Notifications appear on Home and in the chat dock. */
-  const notificationStack = () => (
-    <NotificationStack
-      index={noticeIndex()}
-      activeProjectId={props.shell.state.activeProjectId ?? undefined}
-      projectName={(projectId) => props.projects.summary(projectId)?.displayName}
-      onOpenProject={openProject}
-      onDismiss={(id) => props.notices.dismiss(id)}
-      announceLive={!isAnySessionActivityLive(props.appStore)}
-    />
-  );
 
   const railStatusSessionId = (projectId: string): string => {
     const chat = presentedChat();
