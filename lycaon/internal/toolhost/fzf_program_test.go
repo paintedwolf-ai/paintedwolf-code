@@ -9,10 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -406,62 +408,137 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 	// 1. Empty option file (0 bytes) is valid and distinct from missing/unreadable.
 	emptyOpts := filepath.Join(env.Dir, "empty.opts")
 	testutil.FailErr(t, "write empty.opts", os.WriteFile(emptyOpts, nil, 0o600))
-	outEmpty, err := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=empty.opts fzf -f alpha`)
+	outEmpty, err := env.Call(t, t.Context(), `printf 'first\nsecond\n' | FZF_DEFAULT_OPTS_FILE=empty.opts fzf -f ''`)
 	testutil.FailErr(t, "empty option file", err)
-	if res := decodePipeOutcome(t, outEmpty); res.Status != 0 || res.Stdout != "alpha\n" {
-		t.Fatalf("empty option file = (status=%d, stdout=%q, stderr=%q), want status=0 stdout=alpha\\n", res.Status, res.Stdout, res.Stderr)
+	if res := decodePipeOutcome(t, outEmpty); res.Refusal != nil || res.Status != 0 || res.Stdout != "first\nsecond\n" {
+		t.Fatalf("empty option file = %+v, want status=0 stdout=first\\nsecond\\n", res)
 	}
 
-	assertRefusedWithoutFallback := func(label, cmd string) {
-		t.Helper()
-		out, callErr := env.Call(t, t.Context(), cmd)
+	// 2. Authorized non-empty option file takes effect on filter output.
+	tacOpts := filepath.Join(env.Dir, "tac.opts")
+	testutil.FailErr(t, "write tac.opts", os.WriteFile(tacOpts, []byte("--tac\n"), 0o600))
+	outTac, err := env.Call(t, t.Context(), `printf 'first\nsecond\n' | FZF_DEFAULT_OPTS_FILE=tac.opts fzf -f ''`)
+	testutil.FailErr(t, "non-empty option file", err)
+	if res := decodePipeOutcome(t, outTac); res.Refusal != nil || res.Status != 0 || res.Stdout != "second\nfirst\n" {
+		t.Fatalf("authorized non-empty option file = %+v, want status=0 stdout=second\\nfirst\\n", res)
+	}
+
+	// Structured refusal helper: requires exact refusal code and exact path operand,
+	// rejecting unrelated codes and ordinary no-match status 1 without matching prose.
+	checkStructuredPathRefusal := func(out string, callErr error, wantCode, wantPath string) error {
 		if callErr != nil {
-			if out != "" {
-				t.Fatalf("%s: expected empty tool output on rejection error, got out=%q err=%v", label, out, callErr)
+			var rej *toolrejection.ToolReject
+			if !errors.As(callErr, &rej) {
+				return fmt.Errorf("error %T (%v) is not a structured ToolReject", callErr, callErr)
 			}
-			return
+			if out != "" {
+				return fmt.Errorf("expected empty output on ToolReject, got %q", out)
+			}
+			if rej.Code != wantCode {
+				return fmt.Errorf("ToolReject code = %q, want %q", rej.Code, wantCode)
+			}
+			if gotPath, _ := rej.Data["path"].(string); gotPath != wantPath {
+				return fmt.Errorf("ToolReject path = %q, want %q (data=%v)", gotPath, wantPath, rej.Data)
+			}
+			return nil
 		}
-		res := decodePipeOutcome(t, out)
-		if res.Status == 0 || res.Stdout != "" {
-			t.Fatalf("%s: must fail without falling back to unrestricted filter: status=%d stdout=%q stderr=%q", label, res.Status, res.Stdout, res.Stderr)
+		var res command.ProgramOutcome
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			return fmt.Errorf("decode outcome: %w", err)
 		}
+		if res.Status == 0 || res.Stdout != "" || res.Refusal == nil {
+			return fmt.Errorf("expected structured refusal with non-zero status and empty stdout, got %+v", res)
+		}
+		if res.Refusal.Code != wantCode {
+			return fmt.Errorf("refusal code = %q, want %q", res.Refusal.Code, wantCode)
+		}
+		if gotPath, _ := res.Refusal.Details["path"].(string); gotPath != wantPath {
+			return fmt.Errorf("refusal path = %q, want %q (details=%v)", gotPath, wantPath, res.Refusal.Details)
+		}
+		return nil
 	}
 
-	// 2. Missing option file fails without falling back to unrestricted filter.
-	assertRefusedWithoutFallback("missing option file", `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=missing.opts fzf -f alpha`)
+	// Non-refusal option-file read error helper (directory / chmod 000): must fail
+	// with command error status 2 (or non-ToolReject OS read error) and empty stdout,
+	// never status 0, never ordinary no-match status 1, and never an unrelated refusal.
+	checkOptionFileReadFailure := func(out string, callErr error) error {
+		if callErr != nil {
+			var rej *toolrejection.ToolReject
+			if errors.As(callErr, &rej) {
+				return fmt.Errorf("unexpected ToolReject %q for OS read failure", rej.Code)
+			}
+			if out != "" {
+				return fmt.Errorf("expected empty output on read error, got %q", out)
+			}
+			return nil
+		}
+		var res command.ProgramOutcome
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			return fmt.Errorf("decode outcome: %w", err)
+		}
+		if res.Refusal != nil {
+			return fmt.Errorf("unexpected refusal %q for OS read failure", res.Refusal.Code)
+		}
+		if res.Status != 2 || res.Stdout != "" {
+			return fmt.Errorf("expected status=2 with empty stdout, got status=%d stdout=%q stderr=%q", res.Status, res.Stdout, res.Stderr)
+		}
+		return nil
+	}
 
-	// 3. Unreadable option file (directory path, and chmod 000 on non-root Unix) fails without fallback.
+	// Negative controls: no-match (status 1) and unrelated refusal code must NOT pass.
+	noMatchJSON, err := json.Marshal(command.ProgramOutcome{Status: 1, State: "completed"})
+	testutil.FailErr(t, "marshal no-match control", err)
+	if checkOptionFileReadFailure(string(noMatchJSON), nil) == nil {
+		t.Fatal("ordinary no-match status 1 must not pass option-file read failure check")
+	}
+	if checkStructuredPathRefusal(string(noMatchJSON), nil, "READ_PATH_NOT_FOUND", "missing.opts") == nil {
+		t.Fatal("ordinary no-match status 1 must not pass structured path refusal check")
+	}
+	unrelatedRefusalJSON, err := json.Marshal(command.ProgramOutcome{
+		Status:  2,
+		Refusal: &command.ProgramRefusal{Code: "COMMAND_OPTION_UNSUPPORTED", Details: map[string]any{"path": "missing.opts"}},
+	})
+	testutil.FailErr(t, "marshal unrelated refusal control", err)
+	if checkStructuredPathRefusal(string(unrelatedRefusalJSON), nil, "READ_PATH_NOT_FOUND", "missing.opts") == nil {
+		t.Fatal("unrelated refusal code must not pass structured path refusal check")
+	}
+	if checkOptionFileReadFailure(string(unrelatedRefusalJSON), nil) == nil {
+		t.Fatal("unrelated refusal must not pass OS read failure check")
+	}
+
+	// 3. Missing option file refuses with exact READ_PATH_NOT_FOUND and path operand.
+	outMissing, errMissing := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=missing.opts fzf -f alpha`)
+	if err := checkStructuredPathRefusal(outMissing, errMissing, "READ_PATH_NOT_FOUND", "missing.opts"); err != nil {
+		t.Fatalf("missing option file: %v", err)
+	}
+
+	// 4. Unreadable option file (directory path, and chmod 000 on non-root Unix) fails at read boundary (status 2 / OS error, not no-match status 1).
 	unreadableDir := filepath.Join(env.Dir, "unreadable-dir.opts")
 	testutil.FailErr(t, "mkdir unreadable-dir.opts", os.Mkdir(unreadableDir, 0o700))
-	assertRefusedWithoutFallback("directory option file", `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=unreadable-dir.opts fzf -f alpha`)
+	outDir, errDir := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=unreadable-dir.opts fzf -f alpha`)
+	if err := checkOptionFileReadFailure(outDir, errDir); err != nil {
+		t.Fatalf("directory option file: %v", err)
+	}
 
 	if os.Geteuid() != 0 {
 		noRead := filepath.Join(env.Dir, "noread.opts")
 		testutil.FailErr(t, "write noread.opts", os.WriteFile(noRead, []byte("--tac\n"), 0o600))
 		testutil.FailErr(t, "chmod 000 noread.opts", os.Chmod(noRead, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(noRead, 0o600) })
-		assertRefusedWithoutFallback("chmod 000 option file", `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=noread.opts fzf -f alpha`)
+		outNoRead, errNoRead := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=noread.opts fzf -f alpha`)
+		if err := checkOptionFileReadFailure(outNoRead, errNoRead); err != nil {
+			t.Fatalf("chmod 000 option file: %v", err)
+		}
 		testutil.FailErr(t, "restore noread.opts", os.Chmod(noRead, 0o600))
 	}
 
-	// 4. Option file outside the authorized project root is refused by path authority without fallback.
+	// 5. Option file outside the authorized project root is refused with exact path authority code and operand.
 	outsideDir := t.TempDir()
 	outsideOpts := filepath.Join(outsideDir, "outside.opts")
 	testutil.FailErr(t, "write outside.opts", os.WriteFile(outsideOpts, []byte("--tac\n"), 0o600))
 	outOutside, outsideErr := env.Call(t, t.Context(), fmt.Sprintf(`printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=%q fzf -f alpha`, outsideOpts))
-	var rej *toolrejection.ToolReject
-	if outsideErr != nil {
-		if !errors.As(outsideErr, &rej) {
-			t.Fatalf("outside option file error = %v, want structured ToolReject", outsideErr)
-		}
-		if outOutside != "" {
-			t.Fatalf("outside option file must emit no stdout, got %q", outOutside)
-		}
-	} else {
-		res := decodePipeOutcome(t, outOutside)
-		if res.Status == 0 || res.Stdout != "" || res.Refusal == nil {
-			t.Fatalf("outside option file must produce structured refusal with empty stdout, got %+v", res)
-		}
+	if err := checkStructuredPathRefusal(outOutside, outsideErr, "ROOT_NOT_ATTACHED", outsideOpts); err != nil {
+		t.Fatalf("outside option file: %v", err)
 	}
 }
 
@@ -494,10 +571,40 @@ func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
 			wantStdout: "Alpha\n",
 		},
 		{
-			name:       "sort_overrides_no_sort",
+			name:       "sort_bare_overrides_no_sort",
 			cmd:        `printf 'a_long_candidate\na\n' | fzf --no-sort --sort -f a`,
 			wantStatus: 0,
 			wantStdout: "a\na_long_candidate\n",
+		},
+		{
+			name:       "short_s_bare_overrides_no_sort",
+			cmd:        `printf 'a_long_candidate\na\n' | fzf --no-sort -s -f a`,
+			wantStatus: 0,
+			wantStdout: "a\na_long_candidate\n",
+		},
+		{
+			name:       "sort_attached_zero_disables_sorting",
+			cmd:        `printf 'a_long_candidate\na\n' | fzf --sort=0 -f a`,
+			wantStatus: 0,
+			wantStdout: "a_long_candidate\na\n",
+		},
+		{
+			name:       "sort_separate_zero_disables_sorting",
+			cmd:        `printf 'a_long_candidate\na\n' | fzf --sort 0 -f a`,
+			wantStatus: 0,
+			wantStdout: "a_long_candidate\na\n",
+		},
+		{
+			name:       "short_s_separate_zero_disables_sorting",
+			cmd:        `printf 'a_long_candidate\na\n' | fzf -s 0 -f a`,
+			wantStatus: 0,
+			wantStdout: "a_long_candidate\na\n",
+		},
+		{
+			name:       "short_s_attached_zero_disables_sorting",
+			cmd:        `printf 'a_long_candidate\na\n' | fzf -s0 -f a`,
+			wantStatus: 0,
+			wantStdout: "a_long_candidate\na\n",
 		},
 		{
 			name:       "no_tac_overrides_tac",
@@ -550,5 +657,65 @@ func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
 	res := decodePipeOutcome(t, out)
 	if res.Refusal == nil || res.Refusal.Code != "COMMAND_OPTION_UNSUPPORTED" {
 		t.Fatalf("--with-shell outcome = %+v, want COMMAND_OPTION_UNSUPPORTED refusal", res)
+	}
+}
+
+func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
+	catalog, err := toolcontract.LoadLanguageV1()
+	testutil.FailErr(t, "load language catalog", err)
+	cases := []struct {
+		name         string
+		argv         []string
+		wantValues   []string
+		wantFilter   string
+		wantSortZero bool
+	}{
+		{"long_attached", []string{"fzf", "--sort=0", "-f", "a"}, []string{"0"}, "a", true},
+		{"long_separate", []string{"fzf", "--sort", "0", "-f", "a"}, []string{"0"}, "a", true},
+		{"short_separate", []string{"fzf", "-s", "0", "-f", "a"}, []string{"0"}, "a", true},
+		{"short_attached", []string{"fzf", "-s0", "-f", "a"}, []string{"0"}, "a", true},
+		{"long_bare_before_flag", []string{"fzf", "--sort", "-f", "a"}, nil, "a", false},
+		{"short_bare_before_flag", []string{"fzf", "-s", "-f", "a"}, nil, "a", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := make(commandprogram.Fields, len(tc.argv))
+			for i, w := range tc.argv {
+				fields[i] = commandprogram.Field{Value: w}
+			}
+			bound, bindErr := commandprogram.BindArgv(catalog, fields)
+			testutil.FailErr(t, "BindArgv "+tc.name, bindErr)
+			var gotSort []string
+			var gotFilter string
+			for _, item := range bound.Items {
+				if item.Option == nil {
+					continue
+				}
+				switch item.Option.Key {
+				case "-s", "--sort":
+					for _, v := range item.Option.Values {
+						gotSort = append(gotSort, v.Value)
+					}
+				case "-f", "--filter":
+					if len(item.Option.Values) == 1 {
+						gotFilter = item.Option.Values[0].Value
+					}
+				}
+			}
+			if !slices.Equal(gotSort, tc.wantValues) || gotFilter != tc.wantFilter {
+				t.Fatalf("BindArgv(%v): sort=%v filter=%q, want sort=%v filter=%q",
+					tc.argv, gotSort, gotFilter, tc.wantValues, tc.wantFilter)
+			}
+			classified, clsErr := commandmode.ClassifyFzfInvocation(tc.argv, map[string]string{}, nil, true)
+			testutil.FailErr(t, "ClassifyFzfInvocation "+tc.name, clsErr)
+			if !classified.Known || classified.Mode != commandmode.FzfModeReadOnly {
+				t.Fatalf("ClassifyFzfInvocation(%v) = (known=%v, mode=%q), want (true, read-only)",
+					tc.argv, classified.Known, classified.Mode)
+			}
+			if gotZero := classified.Options.Sort == 0; gotZero != tc.wantSortZero {
+				t.Fatalf("ClassifyFzfInvocation(%v) Options.Sort=%d, wantZero=%v",
+					tc.argv, classified.Options.Sort, tc.wantSortZero)
+			}
+		})
 	}
 }

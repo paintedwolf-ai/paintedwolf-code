@@ -2333,7 +2333,7 @@
           "arity": -1,
           "value_role": "count",
           "fixture_id": "fzf-option-sort",
-          "consumption": "optional-attached-value",
+          "consumption": "optional-attached-or-numeric",
           "sample_values": [
             "100"
           ]
