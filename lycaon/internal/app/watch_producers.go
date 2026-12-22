@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -199,8 +201,12 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 		jobs, err := queryCoordinatorWorkerJobs(ctx, b, sessionID)
 		if err == nil {
 			snap.HasWorkerCycle = len(jobs) > 0
+			rounds := make([]workeroutcomes.WorkerRoundFact, 0, len(jobs))
 			for _, j := range jobs {
-				_, workerName := resolveWorkerParentAndName(b, ctx, j.id, j.child)
+				workerName := strings.TrimSpace(j.workerName)
+				if workerName == "" {
+					_, workerName = resolveWorkerParentAndName(b, ctx, j.id, j.child)
+				}
 				if j.child != "" && b.sessions != nil && b.sessions.Decisions != nil {
 					if dec, ok, dErr := b.sessions.Decisions.Get(ctx, j.child); dErr == nil && ok && dec.WorkerID == j.id {
 						snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
@@ -210,18 +216,32 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				switch j.status {
-				case "completed", "complete", "failed", "partial":
-					st := j.status
-					if st == "completed" {
-						st = "complete"
+				var parsedResult *api.WorkerResult
+				if strings.TrimSpace(j.resultJSON) != "" {
+					var res api.WorkerResult
+					if json.Unmarshal([]byte(j.resultJSON), &res) == nil {
+						parsedResult = &res
 					}
-					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
-						WorkerHandle: workerName,
-						JobID:        j.id,
-						Status:       st,
-					})
 				}
+				rounds = append(rounds, workeroutcomes.WorkerRoundFact{
+					WorkerRecordID: j.workerRecordID,
+					WorkerHandle:   workerName,
+					JobID:          j.id,
+					Round:          j.ordinal,
+					Settled:        strings.TrimSpace(j.settledAt) != "",
+					JobStatus:      api.WorkerStatus(j.status),
+					Result:         parsedResult,
+					NextRound:      j.nextRound,
+					NextRefused:    api.WorkerRoundNextRefused(strings.TrimSpace(j.nextRefused)),
+				})
+			}
+			for _, settled := range workeroutcomes.LatestSettledWorkerRounds(rounds) {
+				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
+					WorkerHandle: settled.WorkerHandle,
+					JobID:        settled.JobID,
+					Status:       string(settled.Status),
+					Summary:      settled.Summary,
+				})
 			}
 		}
 	}
@@ -249,12 +269,29 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 }
 
 type coordinatorWorkerJobRow struct {
-	id, child, status string
+	id, child, status, resultJSON          string
+	workerRecordID, workerName, settledAt  string
+	ordinal, nextRound                     int
+	nextRefused                            string
 }
 
 func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {
 	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT id, COALESCE(child_session_id, ''), status FROM worker_jobs WHERE parent_session_id = ? ORDER BY created_at DESC LIMIT 64`,
+		`SELECT j.id,
+		        COALESCE(j.child_session_id, ''),
+		        j.status,
+		        COALESCE(j.result_json, ''),
+		        COALESCE(r.worker_id, ''),
+		        COALESCE(w.name, ''),
+		        COALESCE(r.ordinal, 0),
+		        COALESCE(r.settled_at, ''),
+		        COALESCE(r.next_round, 0),
+		        COALESCE(r.next_refused, '')
+		   FROM worker_jobs j
+		   LEFT JOIN worker_rounds r ON r.job_id = j.id
+		   LEFT JOIN workers w ON w.id = r.worker_id
+		  WHERE j.parent_session_id = ?
+		  ORDER BY j.created_at DESC, j.id DESC`,
 		sessionID)
 	if err != nil {
 		return nil, err
@@ -263,7 +300,11 @@ func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID 
 	var jobs []coordinatorWorkerJobRow
 	for rows.Next() {
 		var r coordinatorWorkerJobRow
-		if err := rows.Scan(&r.id, &r.child, &r.status); err == nil {
+		if err := rows.Scan(
+			&r.id, &r.child, &r.status, &r.resultJSON,
+			&r.workerRecordID, &r.workerName, &r.ordinal,
+			&r.settledAt, &r.nextRound, &r.nextRefused,
+		); err == nil {
 			jobs = append(jobs, r)
 		}
 	}

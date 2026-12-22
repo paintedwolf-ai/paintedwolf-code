@@ -219,6 +219,135 @@ func SummaryInputAssignmentComplete(in SummaryInput, projectedStatus string) boo
 	return status == api.WorkerSummaryStatusComplete && (legStatus == "" || legStatus == "complete")
 }
 
+// WorkerRoundFact is one round row for a worker in a coordinator session.
+type WorkerRoundFact struct {
+	WorkerRecordID string
+	WorkerHandle   string
+	JobID          string
+	Round          int
+	Settled        bool
+	JobStatus      api.WorkerStatus
+	Result         *api.WorkerResult
+	NextRound      int
+	NextRefused    api.WorkerRoundNextRefused
+}
+
+// SettledWorkerRound is the latest settled round for a worker when no round
+// follows it, running or queued.
+type SettledWorkerRound struct {
+	WorkerKey      string
+	WorkerRecordID string
+	WorkerHandle   string
+	JobID          string
+	Round          int
+	Status         api.WorkerSummaryStatus
+	Summary        string
+	NextRefused    api.WorkerRoundNextRefused
+}
+
+// LatestSettledWorkerRounds keys rounds by worker, picks each worker's latest
+// round by ordinal, and returns the workers whose latest round has settled,
+// has no round following it, and wakes the coordinator by the host table.
+func LatestSettledWorkerRounds(rounds []WorkerRoundFact) []SettledWorkerRound {
+	if len(rounds) == 0 {
+		return nil
+	}
+	type tracked struct {
+		fact  WorkerRoundFact
+		index int
+	}
+	byWorker := make(map[string]tracked)
+	var order []string
+	for i, r := range rounds {
+		workerRecordID := strings.TrimSpace(r.WorkerRecordID)
+		jobID := strings.TrimSpace(r.JobID)
+		key := workerRecordID
+		if key == "" {
+			key = jobID
+		}
+		if key == "" {
+			continue
+		}
+		prev, exists := byWorker[key]
+		if !exists {
+			order = append(order, key)
+			byWorker[key] = tracked{fact: r, index: i}
+			continue
+		}
+		if r.Round > prev.fact.Round || (r.Round == prev.fact.Round && !r.Settled && prev.fact.Settled) {
+			byWorker[key] = tracked{fact: r, index: i}
+		}
+	}
+	var out []SettledWorkerRound
+	for _, key := range order {
+		r := byWorker[key].fact
+		if !isWatchSettledRound(r) {
+			continue
+		}
+		status, legStatus, nextRound, nextRefused, summary := roundOutcomeFacts(r)
+		if nextRound > 0 && nextRefused == "" {
+			continue
+		}
+		if !resultWakesCoordinator(status, legStatus, nextRound, nextRefused) {
+			continue
+		}
+		out = append(out, SettledWorkerRound{
+			WorkerKey:      key,
+			WorkerRecordID: strings.TrimSpace(r.WorkerRecordID),
+			WorkerHandle:   strings.TrimSpace(r.WorkerHandle),
+			JobID:          strings.TrimSpace(r.JobID),
+			Round:          r.Round,
+			Status:         status,
+			Summary:        summary,
+			NextRefused:    nextRefused,
+		})
+	}
+	return out
+}
+
+func isWatchSettledRound(r WorkerRoundFact) bool {
+	if r.JobStatus != api.WorkerStatusComplete && r.JobStatus != api.WorkerStatusFailed {
+		return false
+	}
+	if strings.TrimSpace(r.WorkerRecordID) != "" {
+		return r.Settled
+	}
+	return true
+}
+
+func roundOutcomeFacts(r WorkerRoundFact) (
+	status api.WorkerSummaryStatus,
+	legStatus string,
+	nextRound int,
+	nextRefused api.WorkerRoundNextRefused,
+	summary string,
+) {
+	nextRound = r.NextRound
+	nextRefused = r.NextRefused
+	if r.Result != nil {
+		if nextRound == 0 && r.Result.NextRound > 0 {
+			nextRound = r.Result.NextRound
+		}
+		if nextRefused == "" && r.Result.NextRefused != "" {
+			nextRefused = r.Result.NextRefused
+		}
+		summary = strings.TrimSpace(r.Result.Summary)
+		status = api.WorkerSummaryStatus(strings.TrimSpace(r.Result.Status))
+		if r.Result.CompletionReport != nil {
+			legStatus = strings.ToLower(strings.TrimSpace(r.Result.CompletionReport.LegStatus))
+		}
+		if status == "" && legStatus != "" {
+			status = api.WorkerSummaryStatus(workercloseout.StateFromLegStatus(legStatus))
+		}
+	}
+	if r.JobStatus == api.WorkerStatusFailed {
+		status = api.WorkerSummaryStatusFailed
+	} else if status == "" && r.JobStatus == api.WorkerStatusComplete {
+		status = api.WorkerSummaryStatusComplete
+	}
+	return status, legStatus, nextRound, nextRefused, summary
+}
+
 func resultWakesCoordinator(
 	status api.WorkerSummaryStatus,
 	legStatus string,

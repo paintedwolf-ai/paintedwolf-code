@@ -60,6 +60,12 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
 	}
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
+	if task.NextRound == 0 && result.NextRound > 0 {
+		task.NextRound = result.NextRound
+	}
+	if task.NextRefused == "" && result.NextRefused != "" {
+		task.NextRefused = result.NextRefused
+	}
 	if !workeroutcomes.SummaryInputWakesCoordinator(task, status) {
 		return errors.Join(errs...)
 	}

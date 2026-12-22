@@ -363,3 +363,99 @@ func TestDeliveryPolicyPreservesNextRoundAndNextRefused(t *testing.T) {
 	}
 	_ = surface.ImplementSessionState{}
 }
+
+func TestLatestSettledWorkerRounds(t *testing.T) {
+	rounds := []workeroutcomes.WorkerRoundFact{
+		// Worker w-instructed: round 1 completed, round 2 is running -> must NOT appear.
+		{
+			WorkerRecordID: "w-instructed",
+			WorkerHandle:   "impl-1",
+			JobID:          "job-i1",
+			Round:          1,
+			Settled:        true,
+			JobStatus:      api.WorkerStatusComplete,
+			Result:         &api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
+		},
+		{
+			WorkerRecordID: "w-instructed",
+			WorkerHandle:   "impl-1",
+			JobID:          "job-i2",
+			Round:          2,
+			Settled:        false,
+			JobStatus:      api.WorkerStatusRunning,
+		},
+		// Worker w-continuing: round 1 partial with next_round=2 (even before round 2 row is visible) -> must NOT appear.
+		{
+			WorkerRecordID: "w-continuing",
+			WorkerHandle:   "impl-2",
+			JobID:          "job-c1",
+			Round:          1,
+			Settled:        true,
+			JobStatus:      api.WorkerStatusComplete,
+			NextRound:      2,
+			Result: &api.WorkerResult{
+				Status:           string(api.WorkerSummaryStatusPartial),
+				NextRound:        2,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+			},
+		},
+		// Worker w-refused: round 1 partial (next_round=2), round 2 partial (next_refused=results_waiting) -> appears once for round 2.
+		{
+			WorkerRecordID: "w-refused",
+			WorkerHandle:   "impl-3",
+			JobID:          "job-r2",
+			Round:          2,
+			Settled:        true,
+			JobStatus:      api.WorkerStatusComplete,
+			NextRefused:    api.WorkerRoundNextRefusedResultsWaiting,
+			Result: &api.WorkerResult{
+				Status:           string(api.WorkerSummaryStatusPartial),
+				NextRefused:      api.WorkerRoundNextRefusedResultsWaiting,
+				Summary:          "stopped on results_waiting",
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+			},
+		},
+		{
+			WorkerRecordID: "w-refused",
+			WorkerHandle:   "impl-3",
+			JobID:          "job-r1",
+			Round:          1,
+			Settled:        true,
+			JobStatus:      api.WorkerStatusComplete,
+			NextRound:      2,
+			Result:         &api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial), NextRound: 2},
+		},
+		// Worker w-failed: round 1 failed -> appears once with status=failed.
+		{
+			WorkerRecordID: "w-failed",
+			WorkerHandle:   "impl-4",
+			JobID:          "job-f1",
+			Round:          1,
+			Settled:        true,
+			JobStatus:      api.WorkerStatusFailed,
+		},
+		// Standalone job without worker_rounds -> keyed by JobID.
+		{
+			JobID:     "job-standalone",
+			JobStatus: api.WorkerStatusComplete,
+		},
+	}
+
+	got := workeroutcomes.LatestSettledWorkerRounds(rounds)
+	if len(got) != 3 {
+		t.Fatalf("LatestSettledWorkerRounds = %+v, want 3 settled workers", got)
+	}
+	byJob := map[string]workeroutcomes.SettledWorkerRound{}
+	for _, s := range got {
+		byJob[s.JobID] = s
+	}
+	if r, ok := byJob["job-r2"]; !ok || r.Status != api.WorkerSummaryStatusPartial || r.WorkerHandle != "impl-3" || r.Round != 2 {
+		t.Fatalf("refused worker = %+v, want job-r2 partial impl-3 round 2", r)
+	}
+	if f, ok := byJob["job-f1"]; !ok || f.Status != api.WorkerSummaryStatusFailed || f.WorkerHandle != "impl-4" {
+		t.Fatalf("failed worker = %+v, want job-f1 failed impl-4", f)
+	}
+	if s, ok := byJob["job-standalone"]; !ok || s.Status != api.WorkerSummaryStatusComplete {
+		t.Fatalf("standalone job = %+v, want job-standalone complete", s)
+	}
+}
