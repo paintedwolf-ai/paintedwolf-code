@@ -173,3 +173,42 @@ func TestFormatRecoveryRoutesEveryDecoder(t *testing.T) {
 		}
 	}
 }
+
+func TestEditFormatSelectionPreservesSourceSemantics(t *testing.T) {
+	for _, tc := range []struct{ input, format, ext string }{
+		{`{"n":1}`, "json", ".json"},
+		{"n: 1\n", "yaml", ".yaml"},
+		{"[record]\nn = 1\n", "toml", ".toml"},
+	} {
+		for _, req := range []EditRequest{
+			{Path: "input"},
+			{Path: "input" + strings.ToUpper(tc.ext)},
+			{Path: "input.json", Format: strings.ToUpper(tc.format)},
+		} {
+			req.Text = tc.input
+			req.Query = "walk(if type == \"number\" then . + 1 else . end)"
+			got, err := Edit(t.Context(), req)
+			testutil.FailErr(t, "edit "+tc.format, err)
+			if got.Format != tc.format || got.Documents != 1 || got.Text != strings.Replace(tc.input, "1", "2", 1) {
+				t.Fatalf("%+v yielded %+v", req, got)
+			}
+		}
+	}
+}
+
+func TestEditRefusesPartialOutputAndUnsafeFallback(t *testing.T) {
+	deep := strings.Repeat("[", maxDocumentDepth+1) + "0" + strings.Repeat("]", maxDocumentDepth+1)
+	for _, tc := range []struct{ path, text, query, code string }{
+		{"input", deep, ".", "JQ_DOCUMENT_DEPTH"},
+		{"input", "node: &ref 1\ncopy: *ref\n", ".", "JQ_EDIT_LOSSY"},
+		{"input.json", "n: 1\n", ".", "JQ_PARSE"},
+		{"input", "[", ".", "JQ_PARSE"},
+		{"input.json", "1\n2\n", `if . == 2 then error("refused") else . end`, "JQ_QUERY_ERROR"},
+	} {
+		got, err := runEdit(t, tc.path, tc.text, tc.query)
+		wantReject(t, err, tc.code)
+		if got != (EditResult{}) {
+			t.Fatalf("%s returned partial output %+v", tc.code, got)
+		}
+	}
+}

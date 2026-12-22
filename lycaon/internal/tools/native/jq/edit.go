@@ -91,31 +91,20 @@ func Edit(ctx context.Context, req EditRequest) (EditResult, error) {
 }
 
 func parseEditDocument(text, format string) (editDocument, string, error) {
-	switch format {
-	case "json":
-		doc, err := parseJSONEdit(text)
-		return doc, "json", err
-	case "yaml":
-		doc, err := parseYAMLEdit(text)
-		return doc, "yaml", err
-	case "toml":
-		doc, err := parseTOMLEdit(text)
-		return doc, "toml", err
+	if format != "auto" {
+		doc, err := documentFormats[format].parse(text)
+		return doc, format, err
 	}
-	if doc, err := parseJSONEdit(text); err == nil {
-		return doc, "json", nil
+	for _, name := range formatsByPriority() {
+		if name == "auto" {
+			continue
+		}
+		doc, err := documentFormats[name].parse(text)
+		if err == nil || lossyOrDepth(err) {
+			return doc, name, err
+		}
 	}
-	if doc, err := parseYAMLEdit(text); err == nil {
-		return doc, "yaml", nil
-	} else if lossyOrDepth(err) {
-		return nil, "yaml", err
-	}
-	if doc, err := parseTOMLEdit(text); err == nil {
-		return doc, "toml", nil
-	} else if lossyOrDepth(err) {
-		return nil, "toml", err
-	}
-	return nil, "", errors.New("could not parse document as JSON, YAML, or TOML")
+	return nil, "", errors.New("could not parse document in any supported format")
 }
 
 func lossyOrDepth(err error) bool {

@@ -51,7 +51,7 @@ func (in *inputs) open(operand commandprogram.Field) {
 	if strings.TrimSpace(in.text) == "" {
 		return
 	}
-	values, _, err := nativejq.DecodeDocuments([]byte(in.text), "yaml")
+	values, err := nativejq.DecodeYAMLStream([]byte(in.text))
 	if err != nil {
 		_, _ = fmt.Fprintf(in.inv.stderr, "%s: error: %s (while parsing %s)\n", in.inv.name(), err, in.label)
 		in.broken = true

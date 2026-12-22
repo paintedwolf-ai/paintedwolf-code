@@ -37,7 +37,7 @@ type yamlEdit struct {
 	trailing bool
 }
 
-func parseYAMLEdit(text string) (*yamlEdit, error) {
+func parseYAMLEdit(text string) (editDocument, error) {
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	edit := &yamlEdit{nodeVals: map[*yaml.Node]any{}, order: newKeyOrder(), trailing: strings.HasSuffix(text, "\n"), indent: yamlIndent(text)}
 	for {
