@@ -34,6 +34,7 @@ func evaluateWriteCalls(
 	parentCtx context.Context,
 	evalCtx context.Context,
 	in EvaluateInput,
+	available int,
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
 	publish stageReach,
@@ -66,7 +67,7 @@ func evaluateWriteCalls(
 		return Note{}, false
 	}
 
-	return buildWriteCallsNote(parentCtx, evalCtx, in, best, len(collapsed) > 1, captures, manifests, publish)
+	return buildWriteCallsNote(parentCtx, evalCtx, in, available, best, len(collapsed) > 1, captures, manifests, publish)
 }
 
 func collapseCommittedWrites(writes []guidance.SourceNavCommittedWrite) []collapsedWrite {
@@ -90,9 +91,12 @@ func collapseCommittedWrites(writes []guidance.SourceNavCommittedWrite) []collap
 		k := key{rootID: w.RootID, viewID: w.ViewID, path: rel}
 		if idx, exists := idxByKey[k]; exists {
 			prev := &out[idx]
-			// Repeated writes to one path collapse only when revision continuity holds.
-			if prev.discontinuous || prev.write.AfterRevision == "" || w.BeforeRevision == "" ||
-				prev.write.AfterRevision != w.BeforeRevision {
+			// Repeated writes to one path collapse only when revision continuity holds
+			// (matching non-empty revisions or an explicit delete followed by create).
+			continuous := !prev.discontinuous &&
+				((prev.write.AfterRevision != "" && w.BeforeRevision != "" && prev.write.AfterRevision == w.BeforeRevision) ||
+					(prev.write.AfterAbsent && w.BeforeAbsent))
+			if !continuous {
 				prev.discontinuous = true
 				continue
 			}
@@ -238,6 +242,7 @@ func buildWriteCallsNote(
 	parentCtx context.Context,
 	evalCtx context.Context,
 	in EvaluateInput,
+	available int,
 	cand writeCandidate,
 	multiFile bool,
 	captures *navcapture.CaptureIndex,
@@ -292,7 +297,7 @@ func buildWriteCallsNote(
 	if res.DistinctSites == 0 && !view.canProgress(manifest, res) {
 		return Note{}, false
 	}
-	summary := formatWriteCallsSummary(evalCtx, cand, multiFile, res, view)
+	summary := formatWriteCallsSummary(evalCtx, cand, multiFile, res, view, available)
 	if summary == "" || (view.Path == "" && !currentSummary(evalCtx, manifests, captures, manifest, res)) {
 		return Note{}, false
 	}
@@ -310,7 +315,7 @@ func buildWriteCallsNote(
 	}, true
 }
 
-func formatWriteCallsSummary(ctx context.Context, cand writeCandidate, multiFile bool, res navcapture.ReachResult, view PublishedReach) string {
+func formatWriteCallsSummary(ctx context.Context, cand writeCandidate, multiFile bool, res navcapture.ReachResult, view PublishedReach, available int) string {
 	cleanName := sanitizeDisplay(cand.primaryChange.Name)
 	cleanPath := sanitizeDisplay(cand.path)
 	if cleanName == "" || cleanPath == "" {
@@ -336,7 +341,7 @@ func formatWriteCallsSummary(ctx context.Context, cand writeCandidate, multiFile
 		full = map[string]any{}
 	}
 	layouts = append(layouts, full, map[string]any{"small": true})
-	return view.fit(ctx, "source-nav/write", data, layouts...)
+	return view.fit(ctx, PolicyWriteCalls, "source-nav/write", data, available, layouts...)
 }
 
 func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
