@@ -152,6 +152,31 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 }
 
 func isRecoverablePromotionDeferral(err error) bool {
+	if err == nil {
+		return false
+	}
+	return isWhollyRecoverableDeferral(err)
+}
+
+func isWhollyRecoverableDeferral(err error) bool {
+	if err == nil {
+		return true
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := multi.Unwrap()
+		if len(parts) == 0 {
+			return false
+		}
+		for _, part := range parts {
+			if !isWhollyRecoverableDeferral(part) {
+				return false
+			}
+		}
+		return true
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return isWhollyRecoverableDeferral(inner)
+	}
 	return errors.Is(err, project.ErrProjectBusy) ||
 		errors.Is(err, project.ErrMutationInProgress) ||
 		errors.Is(err, project.ErrPromotionConflict) ||

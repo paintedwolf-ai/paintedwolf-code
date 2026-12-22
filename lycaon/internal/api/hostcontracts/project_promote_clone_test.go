@@ -419,6 +419,8 @@ func TestPromotionRecoveryPropagatesCommitAndDeleteRegistryFailuresWithBusyPeer(
 	}{
 		{name: "CommitPromotion_fails_while_bookkeeping_succeeds", commitErr: sql.ErrConnDone},
 		{name: "DeletePromotion_fails_while_bookkeeping_succeeds", deleteErr: sql.ErrConnDone},
+		{name: "CommitPromotion_mixed_sentinel_and_store_error", commitErr: errors.Join(project.ErrPromotionPhase, sql.ErrConnDone)},
+		{name: "DeletePromotion_mixed_notfound_and_store_error", deleteErr: errors.Join(project.ErrPromotionNotFound, sql.ErrConnDone)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())

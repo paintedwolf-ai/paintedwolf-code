@@ -58,11 +58,45 @@ func (e *promotionStoreError) Error() string {
 
 func (e *promotionStoreError) Unwrap() error { return e.err }
 
+func isWhollyExemptError(err error, allow func(error) bool) bool {
+	if err == nil {
+		return true
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := multi.Unwrap()
+		if len(parts) == 0 {
+			return false
+		}
+		for _, part := range parts {
+			if !isWhollyExemptError(part, allow) {
+				return false
+			}
+		}
+		return true
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return isWhollyExemptError(inner, allow)
+	}
+	return allow(err)
+}
+
+func isWhollyExemptStoreError(err error) bool {
+	return isWhollyExemptError(err, func(e error) bool {
+		return errors.Is(e, ErrPromotionPhase) || errors.Is(e, ErrPromotionNotFound) || errors.Is(e, ErrNotFound)
+	})
+}
+
+func isWhollyExemptBookkeepingError(err error) bool {
+	return isWhollyExemptError(err, func(e error) bool {
+		return errors.Is(e, ErrPromotionPhase) || errors.Is(e, ErrPromotionNotFound)
+	})
+}
+
 func wrapPromotionStoreError(op string, err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, ErrPromotionPhase) || errors.Is(err, ErrPromotionNotFound) || errors.Is(err, ErrNotFound) {
+	if isWhollyExemptStoreError(err) {
 		return err
 	}
 	return &promotionStoreError{op: op, err: err}
@@ -125,7 +159,7 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 			if _, advErr := e.registry.AdvancePromotion(
 				context.WithoutCancel(ctx), projectID, promotion.Phase, promotion.Phase,
 				promotion.SourceSHA256, promotion.ManifestSHA256, code, err.Error(),
-			); advErr != nil && !errors.Is(advErr, ErrPromotionPhase) && !errors.Is(advErr, ErrPromotionNotFound) {
+			); advErr != nil && !isWhollyExemptBookkeepingError(advErr) {
 				return nil, fmt.Errorf("record promotion failure (%w): %w", err, advErr)
 			}
 			if isPromotionStoreFailure(err) {

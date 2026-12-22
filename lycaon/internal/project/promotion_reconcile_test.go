@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -165,6 +166,27 @@ func TestPromotionEngineIsolatesInvalidPathsAndPropagatesStoreFailure(t *testing
 	if errors.As(err, &stepErr) {
 		t.Fatalf("structural store failure was wrapped as PromotionStepError: %v", err)
 	}
+
+	mixedBookkeepingEngine := NewPromotionEngine(&failAdvanceRegistry{
+		Registry:   reg,
+		advanceErr: errors.Join(ErrPromotionPhase, sql.ErrConnDone),
+	}, nil)
+	_, err = mixedBookkeepingEngine.Run(t.Context(), f.projectID)
+	if !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("mixed bookkeeping store error = %v want sql.ErrConnDone", err)
+	}
+	if errors.As(err, &stepErr) {
+		t.Fatalf("mixed bookkeeping structural failure was wrapped as PromotionStepError: %v", err)
+	}
+
+	pureSentinelBookkeepingEngine := NewPromotionEngine(&failAdvanceRegistry{
+		Registry:   reg,
+		advanceErr: fmt.Errorf("stale phase: %w", ErrPromotionPhase),
+	}, nil)
+	_, err = pureSentinelBookkeepingEngine.Run(t.Context(), f.projectID)
+	if !errors.As(err, &stepErr) || !errors.Is(err, ErrPromotionInvalidPath) {
+		t.Fatalf("wholly recoverable bookkeeping sentinel error = %v want PromotionStepError(ErrPromotionInvalidPath)", err)
+	}
 }
 
 type failCommitOrDeleteRegistry struct {
@@ -196,6 +218,8 @@ func TestPromotionEnginePropagatesCommitAndDeleteStoreFailuresWhenBookkeepingSuc
 	}{
 		{name: "CommitPromotion", commitErr: sql.ErrConnDone, wantPhase: PromotionInstalled},
 		{name: "DeletePromotion", deleteErr: sql.ErrConnDone, wantPhase: PromotionCommitted},
+		{name: "CommitPromotionMixedSentinel", commitErr: errors.Join(ErrPromotionPhase, sql.ErrConnDone), wantPhase: PromotionInstalled},
+		{name: "DeletePromotionMixedSentinel", deleteErr: errors.Join(ErrPromotionNotFound, sql.ErrConnDone), wantPhase: PromotionCommitted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, reg := newPromotionCrashFixture(t, nil)
