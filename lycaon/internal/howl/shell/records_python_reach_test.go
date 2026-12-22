@@ -229,7 +229,7 @@ func TestRecordsGitRelationsRemainReadOnlyInWritableSession(t *testing.T) {
 	for _, sqlText := range []string{
 		"DELETE FROM git_commits",
 		"INSERT INTO git_refs(name, target, kind) VALUES ('heads/x', 'abc', 'branch')",
-		"UPDATE git_status SET status = 'clean'",
+		"UPDATE git_status SET worktree_status = 'clean'",
 		"DROP TABLE git_commit_files",
 	} {
 		cur, execErr := sess.Execute(sqlText, shell.Parameters{})
