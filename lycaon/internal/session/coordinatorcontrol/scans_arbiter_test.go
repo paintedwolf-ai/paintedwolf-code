@@ -52,7 +52,7 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 				QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
 				RunWaitResume: func(_ context.Context, _ string, _ loopwake.WaitDelivery) (*promptresult.Result, error) {
 					wakeCount++
-					return &promptresult.Result{Completed: true}, nil
+					return nil, nil
 				},
 			}
 		},

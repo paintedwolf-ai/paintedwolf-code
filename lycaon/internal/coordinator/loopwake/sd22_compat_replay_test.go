@@ -216,6 +216,8 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s06") })
 		deps := busyWaitLoopDeps()
+		workerIdle := false
+		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return workerIdle, nil }
 		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s06", map[string]any{
@@ -225,6 +227,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		if res.Status != "parked" {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
+		workerIdle = true
 		loop.Nudges.Nudge(ctx, "s06", anchor.FeedbackPending, anchor.FeedbackPending, "job-budget", anchor.Envelope{})
 		if loop.Waits.IsSleeping("s06") {
 			t.Fatal("expected s06 sleep to end on budget request")
@@ -298,6 +301,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s10") })
 		deps := busyWaitLoopDeps()
+		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
 		deps.ScanCycleOpen = func(context.Context, string) bool { return true }
 		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
@@ -362,6 +366,7 @@ func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s13") })
 		deps := busyWaitLoopDeps()
+		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
 		deps.ProcessState = func(string, string) (bool, bool) { return true, true }
 		deps.ProcessRunning = func(string, []string) bool { return true }
 		rec := attachRecorder(&deps)
