@@ -7,7 +7,7 @@ selector:
     - page_act
     - page_snapshot
     - page_close
-requires_facts: [paintedwolf.id_required, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "PAGE_ID_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable

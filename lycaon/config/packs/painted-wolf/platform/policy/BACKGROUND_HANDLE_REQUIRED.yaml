@@ -6,7 +6,7 @@ selector:
   tools:
     - command_output
     - command_stop
-requires_facts: [paintedwolf.id_required, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "BACKGROUND_HANDLE_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable

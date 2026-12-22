@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - fetch_url
-requires_facts: [paintedwolf.fetch_budget_retry_after_seconds, paintedwolf.fetch_budget_used, paintedwolf.kind, paintedwolf.max, paintedwolf.rejection_code, paintedwolf.window]
+requires_facts: [paintedwolf.fetch_budget_retry_after_seconds, paintedwolf.fetch_budget_used, paintedwolf.max, paintedwolf.rejection_code, paintedwolf.window]
 when: paintedwolf.rejection_code == "FETCH_URL_BUDGET_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable
