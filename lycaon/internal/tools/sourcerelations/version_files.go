@@ -28,17 +28,42 @@ type RecordsReachEvaluator interface {
 		ctx context.Context,
 		sessionID string,
 		profileID string,
-		allowed map[recordrelations.Kind]bool,
 		denied map[recordrelations.Kind]bool,
+		asked map[recordrelations.Kind]bool,
 		top recordrelations.Topology,
 	) (recordrelations.Reach, bool)
 }
 
-// ResolveVersionReach computes the one authoritative recordrelations.Reach for
-// version-file access across shell, Python, and installed-program launch surfaces.
-func ResolveVersionReach(ctx context.Context, eval RecordsReachEvaluator, tctx tools.ToolContext) *recordrelations.Reach {
+// ReadScopeEvaluator is the authoritative path-read scope seam implemented by *sandbox.Boundary.
+type ReadScopeEvaluator interface {
+	AssertReadScope(ctx context.Context, projectDir, relPath, profileID string) error
+}
+
+// RecordsApprovalEvaluator is optionally implemented by a boundary or policy owner
+// that supplies denied/asked record-kind approval rule overrides.
+type RecordsApprovalEvaluator interface {
+	RecordsApprovalOverrides(ctx context.Context, sessionID, profileID string) (denied, asked map[recordrelations.Kind]bool)
+}
+
+// VersionBranchVisibilityReader is the source-owner lineage seam implemented by *sourceledger.History.
+type VersionBranchVisibilityReader interface {
+	IsVersionVisibleOnBranch(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, relPath, versionID string) (bool, error)
+}
+
+// VersionAuthority carries the positive SD04 authority required to materialize a
+// version file. A zero/nil Reach fails closed and withholds bytes.
+type VersionAuthority struct {
+	Reach           *recordrelations.Reach
+	AssertReadScope func(ctx context.Context, rootDir, relPath, profileID string) error
+}
+
+// ResolveVersionAuthority computes the one authoritative positive SD04 decision
+// (role, approval rules, visible roots, and read-scope check) across shell,
+// Python, and installed-program launch surfaces. Missing evaluator or failed
+// profile resolution returns a zero VersionAuthority that fails closed.
+func ResolveVersionAuthority(ctx context.Context, eval RecordsReachEvaluator, tctx tools.ToolContext) VersionAuthority {
 	if eval == nil {
-		return nil
+		return VersionAuthority{}
 	}
 	visibleRoots := make(map[string]bool, len(tctx.Source.Roots))
 	for _, r := range tctx.Source.Roots {
@@ -46,15 +71,28 @@ func ResolveVersionReach(ctx context.Context, eval RecordsReachEvaluator, tctx t
 			visibleRoots[r.ID] = true
 		}
 	}
+	isWorker := tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker || tctx.Source.WorkerBranchRoot != ""
 	top := recordrelations.Topology{
 		SessionID:    tctx.Identity.SessionID,
-		IsWorker:     tctx.Source.WorkerBranchRoot != "",
+		IsWorker:     isWorker,
 		VisibleRoots: visibleRoots,
 	}
-	if reach, ok := eval.RecordsReach(ctx, tctx.Identity.SessionID, tctx.ProfileID(), nil, nil, top); ok {
-		return &reach
+	var denied, asked map[recordrelations.Kind]bool
+	if ae, ok := eval.(RecordsApprovalEvaluator); ok {
+		denied, asked = ae.RecordsApprovalOverrides(ctx, tctx.Identity.SessionID, tctx.ProfileID())
 	}
-	return nil
+	reach, ok := eval.RecordsReach(ctx, tctx.Identity.SessionID, tctx.ProfileID(), denied, asked, top)
+	if !ok {
+		return VersionAuthority{}
+	}
+	var scopeCheck func(context.Context, string, string, string) error
+	if rse, ok := eval.(ReadScopeEvaluator); ok {
+		scopeCheck = rse.AssertReadScope
+	}
+	return VersionAuthority{
+		Reach:           &reach,
+		AssertReadScope: scopeCheck,
+	}
 }
 
 // VersionMeta identifies the historical version materialized at a version file path.
@@ -97,19 +135,21 @@ func (e *VersionNotRetainedError) ToolReject(tool string) *toolrejection.ToolRej
 // MaterializeVersionFile resolves and writes an @output/versions/<version>/<label>/<path>
 // file on first use as a confined, regular, read-only file verified by digest.
 //
-// Authority rules:
-//   - If the root record kind is withheld, returns COMMAND_RECORDS_NOT_AVAILABLE.
-//   - If <label> does not match a visible root (including hidden roots), creates no
-//     file and returns os.ErrNotExist without revealing the hidden root.
-//   - Explicit version_id lookups enforce branch visibility: trunk readers see only
-//     trunk versions; worker readers see their own branch and authorized shared trunk
-//     ancestry, never another worker branch.
-//   - If the version is unretained or withheld, creates no file and returns
-//     *VersionNotRetainedError.
+// Authority rules (fail-closed):
+//   - Positive SD04 authority (non-nil auth.Reach) is REQUIRED; missing evaluator
+//     or failed profile resolution fails closed with COMMAND_RECORDS_NOT_AVAILABLE.
+//   - If Reach.CanReadObject(source_changes, true) denies or RootKind needs approval,
+//     returns COMMAND_RECORDS_NOT_AVAILABLE.
+//   - The root must be positively present in BOTH tctx.Source.Roots and
+//     auth.Reach.Topology.VisibleRoots (an explicit empty set withholds all roots).
+//   - When auth.AssertReadScope is present, the path inside the visible root must
+//     pass read-scope admission (denied paths inside a visible root are withheld).
+//   - Explicit version_id lookups prove actual branch lineage through the source owner.
+//   - Unretained or withheld versions create no file and return *VersionNotRetainedError.
 func MaterializeVersionFile(
 	ctx context.Context,
 	tctx tools.ToolContext,
-	reach *recordrelations.Reach,
+	auth VersionAuthority,
 	outputDir string,
 	outputRel string,
 ) (string, VersionMeta, error) {
@@ -117,16 +157,28 @@ func MaterializeVersionFile(
 	if !ok {
 		return "", VersionMeta{}, os.ErrNotExist
 	}
-	if reach != nil {
-		if ok, _ := reach.CanReadObject(string(recordrelations.SourceChanges), true); !ok {
-			return "", VersionMeta{}, &toolrejection.ToolReject{
-				Code: "COMMAND_RECORDS_NOT_AVAILABLE",
-				Data: map[string]any{
-					"path":           ref.Display,
-					"records_kind":   string(recordrelations.RootKind),
-					"records_reader": reach.ReaderRole(),
-				},
-			}
+	if auth.Reach == nil {
+		reader := "person"
+		if tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker || tctx.Source.WorkerBranchRoot != "" {
+			reader = "coordinator"
+		}
+		return "", VersionMeta{}, &toolrejection.ToolReject{
+			Code: "COMMAND_RECORDS_NOT_AVAILABLE",
+			Data: map[string]any{
+				"path":           ref.Display,
+				"records_kind":   string(recordrelations.RootKind),
+				"records_reader": reader,
+			},
+		}
+	}
+	if allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true); !allowed || auth.Reach.NeedsApproval(recordrelations.RootKind) {
+		return "", VersionMeta{}, &toolrejection.ToolReject{
+			Code: "COMMAND_RECORDS_NOT_AVAILABLE",
+			Data: map[string]any{
+				"path":           ref.Display,
+				"records_kind":   string(recordrelations.RootKind),
+				"records_reader": auth.Reach.ReaderRole(),
+			},
 		}
 	}
 	root, visible := findVisibleRootByLabel(tctx.Source.Roots, ref.Label)
@@ -134,9 +186,17 @@ func MaterializeVersionFile(
 		// Hidden or unknown root: no file, no error revealing it.
 		return "", VersionMeta{}, os.ErrNotExist
 	}
-	if reach != nil && len(reach.Topology.VisibleRoots) > 0 && !reach.Topology.VisibleRoots[root.ID] {
+	// Require positive membership in VisibleRoots (never bypass on empty map).
+	if !auth.Reach.Topology.VisibleRoots[root.ID] {
 		return "", VersionMeta{}, os.ErrNotExist
 	}
+	// Enforce path read-scope inside the visible root (denylist / ignore / scope).
+	if auth.AssertReadScope != nil && root.Path != "" {
+		if err := auth.AssertReadScope(ctx, root.Path, ref.RelPath, tctx.ProfileID()); err != nil {
+			return "", VersionMeta{}, os.ErrNotExist
+		}
+	}
+
 	ledger := tctx.Source.History
 	if ledger.Files == nil {
 		return "", VersionMeta{}, &VersionNotRetainedError{
@@ -156,12 +216,11 @@ func MaterializeVersionFile(
 		}
 		return "", VersionMeta{}, err
 	}
-	if !versionAuthorizedOnBranch(ver, root.ID, ref.RelPath, branch) {
-		return "", VersionMeta{}, &VersionNotRetainedError{
-			VersionPath: ref.Display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
-		}
+	visibleOnBranch, err := checkBranchLineage(ctx, ledger.Files, tctx.Identity.ProjectID, branch, root.ID, ref.RelPath, ver)
+	if err != nil {
+		return "", VersionMeta{}, err
 	}
-	if ver.State != "content" {
+	if !visibleOnBranch || ver.State != "content" {
 		return "", VersionMeta{}, &VersionNotRetainedError{
 			VersionPath: ref.Display, SourcePath: ref.RelPath, Version: ref.Version, RootLabel: ref.Label,
 		}
@@ -182,8 +241,6 @@ func MaterializeVersionFile(
 	if valid, needsCleanup := checkConfinedReadOnlyVersion(cleanOutput, relSlash, gotSHA); valid {
 		return absTarget, meta, nil
 	} else if needsCleanup {
-		// Remove a stray symlink or writable cache entry through the confined root
-		// before publishing a fresh read-only regular file.
 		if dirRoot, openErr := os.OpenRoot(cleanOutput); openErr == nil {
 			_ = dirRoot.Remove(relSlash)
 			_ = dirRoot.Close()
@@ -204,10 +261,28 @@ func MaterializeVersionFile(
 	return absTarget, meta, nil
 }
 
+func checkBranchLineage(
+	ctx context.Context,
+	files tools.SourceFileHistory,
+	projectID string,
+	branch sourcebranch.ID,
+	rootID, relPath string,
+	ver sourceledger.RestorableVersion,
+) (bool, error) {
+	if ver.RootID != rootID || ver.Path != relPath {
+		return false, nil
+	}
+	lineage, ok := files.(VersionBranchVisibilityReader)
+	if !ok {
+		// Fail closed when the source owner cannot prove branch lineage.
+		return ver.BranchID == branch, nil
+	}
+	return lineage.IsVersionVisibleOnBranch(ctx, projectID, branch, rootID, relPath, ver.ID)
+}
+
 // checkConfinedReadOnlyVersion verifies that outputRel inside cleanOutput is a
 // confined regular file (never a symlink), strictly read-only (no write bits),
-// and matches expectedSHA. needsCleanup is true when an invalid entry (such as
-// a symlink or writable file) occupies the path and should be replaced.
+// and matches expectedSHA.
 func checkConfinedReadOnlyVersion(cleanOutput, relPath, expectedSHA string) (valid bool, needsCleanup bool) {
 	dirRoot, err := os.OpenRoot(cleanOutput)
 	if err != nil {
@@ -240,31 +315,10 @@ func checkConfinedReadOnlyVersion(cleanOutput, relPath, expectedSHA string) (val
 	return true, false
 }
 
-// versionAuthorizedOnBranch proves that a resolved version belongs to the
-// requested root, path, and an authorized branch for the caller.
-// Trunk readers see only trunk versions; worker readers see their own branch
-// and shared trunk ancestry, never another worker's private branch.
-func versionAuthorizedOnBranch(ver sourceledger.RestorableVersion, rootID, relPath string, callerBranch sourcebranch.ID) bool {
-	if ver.RootID != "" && ver.RootID != rootID {
-		return false
-	}
-	if ver.Path != "" && ver.Path != relPath {
-		return false
-	}
-	if ver.BranchID == callerBranch {
-		return true
-	}
-	// A worker branch may read shared trunk ancestry, never a sibling worker branch.
-	if callerBranch.IsWorker() && ver.BranchID == sourcebranch.Trunk {
-		return true
-	}
-	return false
-}
-
 // StageExternalVersionArgs materializes ONLY the @output/versions/ paths
 // explicitly named in an installed program's expanded arguments into a fresh
 // per-launch read-only directory, rewriting those arguments to the staged files.
-// A prior launch's files or paths computed by the program itself are never exposed.
+// Cleanup is strictly confined and never calls os.Chmod on staged entries or links.
 func StageExternalVersionArgs(
 	ctx context.Context,
 	eval RecordsReachEvaluator,
@@ -279,17 +333,17 @@ func StageExternalVersionArgs(
 	cleanOutput := filepath.Clean(outputDir)
 	var stageDir string
 	var rewritten []string
-	var reach *recordrelations.Reach
-	reachResolved := false
+	var auth VersionAuthority
+	authResolved := false
 
 	for i := 1; i < len(argv); i++ {
 		rel, ok := extractOutputVersionRel(cleanOutput, argv[i])
 		if !ok {
 			continue
 		}
-		if !reachResolved {
-			reach = ResolveVersionReach(ctx, eval, tctx)
-			reachResolved = true
+		if !authResolved {
+			auth = ResolveVersionAuthority(ctx, eval, tctx)
+			authResolved = true
 		}
 		if stageDir == "" {
 			dir, err := os.MkdirTemp(cleanOutput, ".launch-versions-*")
@@ -298,11 +352,9 @@ func StageExternalVersionArgs(
 			}
 			stageDir = dir
 		}
-		absStaged, _, err := MaterializeVersionFile(ctx, tctx, reach, stageDir, rel)
+		absStaged, _, err := MaterializeVersionFile(ctx, tctx, auth, stageDir, rel)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				// Point the argument at the absent staged path so the installed
-				// program never falls back to a file from an earlier launch.
 				if rewritten == nil {
 					rewritten = append([]string(nil), argv...)
 				}
@@ -316,7 +368,7 @@ func StageExternalVersionArgs(
 				rewritten[i] = filepath.Join(stageDir, filepath.FromSlash(rel))
 				continue
 			}
-			_ = os.RemoveAll(stageDir)
+			removeConfinedStageDir(stageDir)
 			return nil, noop, err
 		}
 		if rewritten == nil {
@@ -327,17 +379,49 @@ func StageExternalVersionArgs(
 	if stageDir == "" {
 		return argv, noop, nil
 	}
-	cleanup := func() {
-		// Make staged read-only files removable before deleting the temp dir.
-		_ = filepath.WalkDir(stageDir, func(p string, d os.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				_ = os.Chmod(p, 0o600)
-			}
-			return nil
-		})
-		_ = os.RemoveAll(stageDir)
+	return rewritten, func() { removeConfinedStageDir(stageDir) }, nil
+}
+
+// removeConfinedStageDir removes a per-launch staging directory without ever
+// following symlinks or calling os.Chmod on any entry. Unlinking read-only
+// files requires only write permission on the parent directory (0750).
+func removeConfinedStageDir(stageDir string) {
+	if stageDir == "" {
+		return
 	}
-	return rewritten, cleanup, nil
+	root, err := os.OpenRoot(stageDir)
+	if err == nil {
+		removeConfinedEntries(root, ".")
+		_ = root.Close()
+	}
+	_ = os.Remove(stageDir)
+}
+
+func removeConfinedEntries(root *os.Root, relDir string) {
+	dir, err := root.Open(relDir)
+	if err != nil {
+		return
+	}
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		child := entry.Name()
+		if relDir != "." {
+			child = filepath.Join(relDir, child)
+		}
+		info, lErr := root.Lstat(child)
+		if lErr != nil {
+			continue
+		}
+		if info.IsDir() {
+			removeConfinedEntries(root, child)
+		}
+		// Never chmod files or symlinks; unlink directly through the confined root.
+		_ = root.Remove(child)
+	}
 }
 
 func extractOutputVersionRel(cleanOutputDir, arg string) (string, bool) {

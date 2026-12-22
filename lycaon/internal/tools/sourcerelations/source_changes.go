@@ -2,11 +2,25 @@ package sourcerelations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 )
+
+// GitTransitionLoadError reports a failure to load required git transition
+// attribution referenced by one or more source_changes effects.
+type GitTransitionLoadError struct {
+	TransitionIDs []string
+	Err           error
+}
+
+func (e *GitTransitionLoadError) Error() string {
+	return fmt.Sprintf("source_changes git transitions (%d referenced): %v", len(e.TransitionIDs), e.Err)
+}
+
+func (e *GitTransitionLoadError) Unwrap() error { return e.Err }
 
 // SourceChangesSnapshot carries the authoritative snapshot revision (Epoch, Ordinal)
 // together with the ordered source_changes rows read from that single snapshot.
@@ -38,7 +52,10 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 	if epochFilter != "" && snap.Epoch != "" && epochFilter != snap.Epoch {
 		return SourceChangesSnapshot{Epoch: snap.Epoch, Ordinal: snap.Ordinal}, nil
 	}
-	gitTransitions := b.loadGitTransitions(ctx, snap.Effects)
+	gitTransitions, err := b.loadGitTransitions(ctx, snap.Effects)
+	if err != nil {
+		return SourceChangesSnapshot{}, err
+	}
 
 	rows := make([]recordrelations.SourceChangesRow, 0, len(snap.Effects))
 	for _, eff := range snap.Effects {
@@ -136,10 +153,7 @@ func (b *rootBinder) loadRootEffects(ctx context.Context, pathFilter string) (so
 	return snap, nil
 }
 
-func (b *rootBinder) loadGitTransitions(ctx context.Context, effects []sourceledger.Effect) map[string]sourceledger.GitTransition {
-	if b.cfg.History.Git == nil {
-		return nil
-	}
+func (b *rootBinder) loadGitTransitions(ctx context.Context, effects []sourceledger.Effect) (map[string]sourceledger.GitTransition, error) {
 	seen := make(map[string]struct{}, 4)
 	var ids []string
 	for _, eff := range effects {
@@ -152,12 +166,22 @@ func (b *rootBinder) loadGitTransitions(ctx context.Context, effects []sourceled
 		seen[eff.GitTransitionID] = struct{}{}
 		ids = append(ids, eff.GitTransitionID)
 	}
+	// Valid absent transition: no effect in the snapshot references a git transition.
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
+	}
+	if b.cfg.History.Git == nil {
+		return nil, &GitTransitionLoadError{
+			TransitionIDs: ids,
+			Err:           errors.New("git transition reader not configured"),
+		}
 	}
 	tr, err := b.cfg.History.Git.GitTransitionsByIDs(ctx, ids)
 	if err != nil {
-		return nil
+		return nil, &GitTransitionLoadError{
+			TransitionIDs: ids,
+			Err:           err,
+		}
 	}
-	return tr
+	return tr, nil
 }

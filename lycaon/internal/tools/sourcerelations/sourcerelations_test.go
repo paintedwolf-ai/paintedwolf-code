@@ -20,7 +20,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func newLedgerFixture(t *testing.T) (*sourceledger.Store, string, tools.ToolContext) {
+func newLedgerFixture(t *testing.T) (*sourceledger.Store, db.Handle, string, tools.ToolContext) {
 	t.Helper()
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "app.db")
@@ -54,21 +54,67 @@ func newLedgerFixture(t *testing.T) (*sourceledger.Store, string, tools.ToolCont
 			},
 		},
 	}
-	return store, outputDir, tctx
+	return store, sqlDB, outputDir, tctx
 }
 
-type staticReachEval struct {
-	reach recordrelations.Reach
+type staticBoundary struct {
+	reach       recordrelations.Reach
+	profileOK   bool
+	denied      map[recordrelations.Kind]bool
+	asked       map[recordrelations.Kind]bool
+	deniedPaths map[string]bool
 }
 
-func (s staticReachEval) RecordsReach(_ context.Context, _, _ string, _, _ map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool) {
+func (s staticBoundary) RecordsReach(_ context.Context, _, _ string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool) {
+	if !s.profileOK {
+		return recordrelations.Reach{}, false
+	}
 	out := s.reach
+	if out.Kinds != nil {
+		copied := make(map[recordrelations.Kind]bool, len(out.Kinds))
+		for k, v := range out.Kinds {
+			copied[k] = v
+		}
+		for k, d := range denied {
+			if d {
+				delete(copied, k)
+			}
+		}
+		out.Kinds = copied
+	}
+	if len(asked) > 0 {
+		out.AskKinds = asked
+	}
 	out.Topology = top
 	return out, true
 }
 
+func (s staticBoundary) RecordsApprovalOverrides(_ context.Context, _, _ string) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool) {
+	return s.denied, s.asked
+}
+
+func (s staticBoundary) AssertReadScope(_ context.Context, _, relPath, _ string) error {
+	if s.deniedPaths[relPath] {
+		return errors.New("path denied by read scope")
+	}
+	return nil
+}
+
+func positiveAuth(rootIDs ...string) sourcerelations.VersionAuthority {
+	vis := make(map[string]bool, len(rootIDs))
+	for _, id := range rootIDs {
+		vis[id] = true
+	}
+	return sourcerelations.VersionAuthority{
+		Reach: &recordrelations.Reach{
+			Kinds:    recordrelations.AllKinds(),
+			Topology: recordrelations.Topology{VisibleRoots: vis},
+		},
+	}
+}
+
 func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
-	store, outputDir, tctx := newLedgerFixture(t)
+	store, _, outputDir, tctx := newLedgerFixture(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
@@ -112,13 +158,14 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 		t.Fatalf("query created version file unexpectedly: %v", err)
 	}
 
-	// 2. Materializing by version_id writes a confined regular read-only file with exact ledger bytes.
+	// 2. Materializing by version_id with positive authority writes a confined regular read-only file.
 	ref, ok := sourcerelations.ParseVersionPath((*changes[1].VersionPath)[len("@output/"):])
 	if !ok {
 		t.Fatalf("failed to parse version path %q", *changes[1].VersionPath)
 	}
 	relPath := "versions/" + ref.Version + "/" + ref.Label + "/" + ref.RelPath
-	absPath, meta, err := sourcerelations.MaterializeVersionFile(ctx, tctx, nil, outputDir, relPath)
+	auth := positiveAuth("r1")
+	absPath, meta, err := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, relPath)
 	testutil.FailErr(t, "materialize version_id", err)
 	gotBytes, err := os.ReadFile(absPath)
 	testutil.FailErr(t, "read materialized file", err)
@@ -136,7 +183,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 
 	// 3. Cached-file contract: same-digest WRITABLE file must be replaced with read-only 0444.
 	testutil.FailErr(t, "make cached file writable", os.Chmod(absPath, 0o644))
-	absPath2, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, nil, outputDir, relPath)
+	absPath2, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, relPath)
 	testutil.FailErr(t, "rematerialize over writable", err)
 	info2, err := os.Lstat(absPath2)
 	testutil.FailErr(t, "lstat after writable replace", err)
@@ -147,10 +194,9 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	// 4. Cached-file contract: symlink pointing to same-digest bytes must be rejected and replaced with regular 0444 file.
 	decoy := filepath.Join(t.TempDir(), "decoy.go")
 	testutil.FailErr(t, "write decoy", os.WriteFile(decoy, gotBytes, 0o444))
-	testutil.FailErr(t, "chmod for remove", os.Chmod(absPath, 0o600))
 	testutil.FailErr(t, "remove original", os.Remove(absPath))
 	testutil.FailErr(t, "plant symlink", os.Symlink(decoy, absPath))
-	absPath3, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, nil, outputDir, relPath)
+	absPath3, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, relPath)
 	testutil.FailErr(t, "rematerialize over symlink", err)
 	info3, err := os.Lstat(absPath3)
 	testutil.FailErr(t, "lstat after symlink replace", err)
@@ -158,22 +204,68 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 		t.Fatalf("symlink cached entry was not replaced with regular read-only file: mode %v", info3.Mode())
 	}
 
-	// 5. Changed visibility after a successful read must refuse the cached file.
-	withheld := &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, withheld, outputDir, relPath)
+	// 5. Fail-closed positive SD04 authority even AFTER prior successful materialization:
+	//    (a) missing evaluator / nil Reach -> COMMAND_RECORDS_NOT_AVAILABLE
 	var tr *toolrejection.ToolReject
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, nil, tctx), outputDir, relPath)
 	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
-		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE after visibility revocation, got %v", err)
+		t.Fatalf("expected fail-closed COMMAND_RECORDS_NOT_AVAILABLE for nil evaluator, got %v", err)
+	}
+	//    (b) missing/unresolved profile -> COMMAND_RECORDS_NOT_AVAILABLE
+	missingProf := staticBoundary{profileOK: false}
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, missingProf, tctx), outputDir, relPath)
+	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("expected fail-closed COMMAND_RECORDS_NOT_AVAILABLE for missing profile, got %v", err)
+	}
+	//    (c) explicit empty visible scope -> os.ErrNotExist (never bypasses)
+	emptyScope := sourcerelations.VersionAuthority{
+		Reach: &recordrelations.Reach{
+			Kinds:    recordrelations.AllKinds(),
+			Topology: recordrelations.Topology{VisibleRoots: map[string]bool{}},
+		},
+	}
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, emptyScope, outputDir, relPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist for explicit empty visible scope, got %v", err)
+	}
+	//    (d) denied path inside a visible root -> os.ErrNotExist
+	deniedPathBoundary := staticBoundary{
+		profileOK:   true,
+		reach:       recordrelations.Reach{Kinds: recordrelations.AllKinds()},
+		deniedPaths: map[string]bool{"src/server.go": true},
+	}
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, deniedPathBoundary, tctx), outputDir, relPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist for denied path inside visible root, got %v", err)
+	}
+	//    (e) approval rule revocation (deny or ask on RootKind) -> COMMAND_RECORDS_NOT_AVAILABLE
+	revokedByRule := staticBoundary{
+		profileOK: true,
+		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
+		denied:    map[recordrelations.Kind]bool{recordrelations.RootKind: true},
+	}
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, revokedByRule, tctx), outputDir, relPath)
+	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE after deny rule revocation, got %v", err)
+	}
+	askedByRule := staticBoundary{
+		profileOK: true,
+		reach:     recordrelations.Reach{Kinds: recordrelations.AllKinds()},
+		asked:     map[recordrelations.Kind]bool{recordrelations.RootKind: true},
+	}
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, sourcerelations.ResolveVersionAuthority(ctx, askedByRule, tctx), outputDir, relPath)
+	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when RootKind requires approval, got %v", err)
 	}
 
 	// 6. Hidden root produces no file and os.ErrNotExist (no leak).
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, nil, outputDir, "versions/head/secret-root/src/server.go")
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, "versions/head/secret-root/src/server.go")
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected os.ErrNotExist for hidden root, got %v", err)
 	}
 
 	// 7. Unretained version returns VersionNotRetainedError -> READ_PATH_NOT_FOUND with version_not_retained.
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, nil, outputDir, "versions/nonexistent-ver/app/src/server.go")
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, "versions/nonexistent-ver/app/src/server.go")
 	vnr, ok := sourcerelations.IsVersionNotRetained(err)
 	if !ok {
 		t.Fatalf("expected VersionNotRetainedError, got %v", err)
@@ -200,8 +292,8 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	}
 }
 
-func TestVersionFilesBranchIsolationAndExternalSubsetStaging(t *testing.T) {
-	store, outputDir, trunkTC := newLedgerFixture(t)
+func TestVersionFilesBranchLineageAndConfinedExternalCleanup(t *testing.T) {
+	store, _, outputDir, trunkTC := newLedgerFixture(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
@@ -210,85 +302,114 @@ func TestVersionFilesBranchIsolationAndExternalSubsetStaging(t *testing.T) {
 	branchB, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "jobB")
 	testutil.FailErr(t, "branchB", err)
 
-	// Identical path src/shared.go on trunk, worker-a, and worker-b.
-	testutil.FailErr(t, "trunk create", store.Record(ctx, sourceledger.RecordInput{
+	// 1. Pre-fork trunk version on src/shared.go.
+	testutil.FailErr(t, "trunk v1", store.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "src/shared.go", EntryKind: sourceledger.EntryKindFile},
 		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpCreate,
-		Origin: api.SourceChangeOriginUser, After: []byte("trunk\n"), TS: now,
+		Origin: api.SourceChangeOriginUser, After: []byte("trunk-v1\n"), TS: now,
 	}))
+	trunkPreFork, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/shared.go")
+	testutil.FailErr(t, "trunk pre-fork head", err)
+
+	// 2. Worker A forks and edits src/shared.go; Worker B edits its own branch.
 	testutil.FailErr(t, "worker-a edit", store.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "src/shared.go", EntryKind: sourceledger.EntryKindFile},
 		ProjectID:      "p1", BranchID: branchA, Op: api.SourceChangeOpWrite,
 		Origin: api.SourceChangeOriginAgent, SessionID: "sA", JobID: "jobA",
-		Before: []byte("trunk\n"), After: []byte("worker-a\n"), TS: now.Add(time.Second),
+		Before: []byte("trunk-v1\n"), After: []byte("worker-a\n"), TS: now.Add(time.Second),
 	}))
 	testutil.FailErr(t, "worker-b edit", store.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "src/shared.go", EntryKind: sourceledger.EntryKindFile},
 		ProjectID:      "p1", BranchID: branchB, Op: api.SourceChangeOpWrite,
 		Origin: api.SourceChangeOriginAgent, SessionID: "sB", JobID: "jobB",
-		Before: []byte("trunk\n"), After: []byte("worker-b\n"), TS: now.Add(2 * time.Second),
+		Before: []byte("trunk-v1\n"), After: []byte("worker-b\n"), TS: now.Add(2 * time.Second),
 	}))
 
-	trunkHead, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/shared.go")
-	testutil.FailErr(t, "trunk head", err)
+	// 3. POST-FORK trunk edit on src/shared.go AND a post-fork trunk file src/post_fork.go.
+	testutil.FailErr(t, "trunk post-fork edit", store.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "src/shared.go", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("trunk-v1\n"), After: []byte("trunk-post-fork\n"), TS: now.Add(3 * time.Second),
+	}))
+	testutil.FailErr(t, "trunk post-fork file", store.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "src/post_fork.go", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpCreate,
+		Origin: api.SourceChangeOriginUser, After: []byte("post-fork\n"), TS: now.Add(4 * time.Second),
+	}))
+
+	trunkPostFork, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/shared.go")
+	testutil.FailErr(t, "trunk post-fork head", err)
+	trunkPostForkFile, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/post_fork.go")
+	testutil.FailErr(t, "trunk post-fork file head", err)
 	aHead, err := store.History.ResolveHead(ctx, "p1", branchA, "r1", "src/shared.go")
 	testutil.FailErr(t, "branchA head", err)
 	bHead, err := store.History.ResolveHead(ctx, "p1", branchB, "r1", "src/shared.go")
 	testutil.FailErr(t, "branchB head", err)
 
+	auth := positiveAuth("r1")
+
 	// Trunk reader cannot materialize worker-a's private version.
-	_, _, err = sourcerelations.MaterializeVersionFile(ctx, trunkTC, nil, outputDir, "versions/"+aHead.VersionID+"/app/src/shared.go")
+	_, _, err = sourcerelations.MaterializeVersionFile(ctx, trunkTC, auth, outputDir, "versions/"+aHead.VersionID+"/app/src/shared.go")
 	if _, ok := sourcerelations.IsVersionNotRetained(err); !ok {
 		t.Fatalf("expected trunk reader to be denied worker-a version, got %v", err)
 	}
 
-	// Worker-a reader can read its own branch version AND shared trunk ancestry,
-	// but NEVER worker-b's version.
+	// Worker-a can read its own branch version AND its actual pre-fork trunk ancestor,
+	// but MUST BE DENIED post-fork trunk edits (both on shared.go and post_fork.go) and worker-b's version!
 	workerATC := trunkTC
 	workerATC.Identity.WorkerJobID = "jobA"
 	workerATC.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 	workerATC.Source.WorkerBranchRoot = "/tmp/worker-a"
 
-	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, nil, outputDir, "versions/"+aHead.VersionID+"/app/src/shared.go"); err != nil {
+	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, auth, outputDir, "versions/"+aHead.VersionID+"/app/src/shared.go"); err != nil {
 		t.Fatalf("worker-a own version failed: %v", err)
 	}
-	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, nil, outputDir, "versions/"+trunkHead.VersionID+"/app/src/shared.go"); err != nil {
-		t.Fatalf("worker-a shared trunk ancestry failed: %v", err)
+	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, auth, outputDir, "versions/"+trunkPreFork.VersionID+"/app/src/shared.go"); err != nil {
+		t.Fatalf("worker-a pre-fork trunk ancestor failed: %v", err)
 	}
-	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, nil, outputDir, "versions/"+bHead.VersionID+"/app/src/shared.go"); err == nil {
-		t.Fatalf("worker-a unexpectedly read worker-b version")
+	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, auth, outputDir, "versions/"+trunkPostFork.VersionID+"/app/src/shared.go"); err == nil {
+		t.Fatalf("worker-a unexpectedly read post-fork trunk edit on shared.go")
+	}
+	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, auth, outputDir, "versions/"+trunkPostForkFile.VersionID+"/app/src/post_fork.go"); err == nil {
+		t.Fatalf("worker-a unexpectedly read post-fork trunk file post_fork.go")
+	}
+	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, workerATC, auth, outputDir, "versions/"+bHead.VersionID+"/app/src/shared.go"); err == nil {
+		t.Fatalf("worker-a unexpectedly read sibling worker-b version")
 	}
 
-	// Installed-program staging: launch 1 stages two versions, launch 2 stages only a subset.
-	allowAll := staticReachEval{reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.RootKind: true}}}
-	denyRoot := staticReachEval{reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}}
+	// Installed-program staging + confined cleanup (never chmods symlinks!).
+	allowAll := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
+	denyRoot := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}}
 
-	// Withheld root kind refuses installed launch before staging.
-	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, denyRoot, trunkTC, []string{"diff", "@output/versions/" + trunkHead.VersionID + "/app/src/shared.go"})
+	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, denyRoot, trunkTC, []string{"diff", "@output/versions/" + trunkPreFork.VersionID + "/app/src/shared.go"})
 	var tr *toolrejection.ToolReject
 	if !errors.As(err, &tr) || tr.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
 		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE on withheld external launch, got %v", err)
 	}
 
-	// Launch 1 with head + explicit trunk version.
 	argv1, cleanup1, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, trunkTC, []string{
 		"diff",
 		"@output/versions/head/app/src/shared.go",
-		"@output/versions/" + trunkHead.VersionID + "/app/src/shared.go",
+		"@output/versions/" + trunkPreFork.VersionID + "/app/src/shared.go",
 	})
 	testutil.FailErr(t, "stage launch 1", err)
-	if _, err := os.Stat(argv1[1]); err != nil {
-		t.Fatalf("launch 1 arg 1 missing: %v", err)
-	}
-	if _, err := os.Stat(argv1[2]); err != nil {
-		t.Fatalf("launch 1 arg 2 missing: %v", err)
-	}
+
+	// Simulate program replacing a staged entry with a symlink to an unrelated 0444 file.
+	victim := filepath.Join(t.TempDir(), "unrelated.txt")
+	testutil.FailErr(t, "write victim", os.WriteFile(victim, []byte("keep-readonly"), 0o444))
+	testutil.FailErr(t, "remove staged file", os.Remove(argv1[1]))
+	testutil.FailErr(t, "plant symlink in stage", os.Symlink(victim, argv1[1]))
+
 	cleanup1()
-	if _, err := os.Stat(argv1[1]); !os.IsNotExist(err) {
-		t.Fatalf("launch 1 staged file survived cleanup: %v", err)
+
+	// Unrelated victim file must still exist AND retain its 0444 mode untouched!
+	victimInfo, err := os.Lstat(victim)
+	testutil.FailErr(t, "stat victim after cleanup", err)
+	if victimInfo.Mode().Perm() != 0o444 {
+		t.Fatalf("cleanup altered unrelated symlink target mode: got %04o want 0444", victimInfo.Mode().Perm())
 	}
 
-	// Launch 2 names only head; the earlier explicit version path is absent from launch 2's staging dir.
+	// Launch 2 names only head; earlier version path is absent from launch 2's staging dir.
 	argv2, cleanup2, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, trunkTC, []string{
 		"cat",
 		"@output/versions/head/app/src/shared.go",
@@ -298,8 +419,58 @@ func TestVersionFilesBranchIsolationAndExternalSubsetStaging(t *testing.T) {
 	if _, err := os.Stat(argv2[1]); err != nil {
 		t.Fatalf("launch 2 arg 1 missing: %v", err)
 	}
-	unrequestedInLaunch2 := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(argv2[1])))), trunkHead.VersionID, "app", "src", "shared.go")
+	unrequestedInLaunch2 := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(argv2[1])))), trunkPreFork.VersionID, "app", "src", "shared.go")
 	if _, err := os.Stat(unrequestedInLaunch2); !os.IsNotExist(err) {
 		t.Fatalf("launch 2 exposed unrequested version file: %v", err)
+	}
+}
+
+type failingGitHistory struct {
+	err error
+}
+
+func (f failingGitHistory) GitTransitionsByIDs(context.Context, []string) (map[string]sourceledger.GitTransition, error) {
+	return nil, f.err
+}
+
+func (f failingGitHistory) GitTransitionsBetween(context.Context, string, int64, int64, int) ([]sourceledger.GitTransition, error) {
+	return nil, f.err
+}
+
+func TestSourceChangesPropagatesGitTransitionErrors(t *testing.T) {
+	store, sqlDB, _, tctx := newLedgerFixture(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+
+	// Seed a git transition row and record an effect referencing it.
+	const trID = "gt-1"
+	_, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO source_git_transitions (id, project_id, root_id, kind, from_commit, to_commit, from_ref, to_ref, ordinal, observed_ts)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, trID, "p1", "r1", "checkout", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "main", "feat", 1, now.Format(time.RFC3339))
+	testutil.FailErr(t, "seed git transition", err)
+	testutil.FailErr(t, "record effect with git transition", store.Record(ctx, sourceledger.RecordInput{
+		RecordLocation:  sourceledger.RecordLocation{RootID: "r1", Path: "src/git.go", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:       "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginExternal,
+		GitTransitionID: trID, After: []byte("package g\n"), TS: now,
+	}))
+
+	sentinel := errors.New("git transition store offline")
+	failingHistory := tctx.Source.History
+	failingHistory.Git = failingGitHistory{err: sentinel}
+
+	readers := &recordrelations.Readers{}
+	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+		ProjectID: "p1",
+		SessionID: "s1",
+		Root:      tctx.Source.Roots[0],
+		AllRoots:  tctx.Source.Roots,
+		Branch:    sourcebranch.Trunk,
+		History:   failingHistory,
+	})
+	_, err = readers.SourceChanges(ctx, recordrelations.Request{})
+	var gtErr *sourcerelations.GitTransitionLoadError
+	if !errors.As(err, &gtErr) || !errors.Is(err, sentinel) {
+		t.Fatalf("expected GitTransitionLoadError wrapping sentinel, got %v", err)
 	}
 }
