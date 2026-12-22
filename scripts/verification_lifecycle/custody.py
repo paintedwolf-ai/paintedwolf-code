@@ -96,14 +96,12 @@ def _proc_carries(process, needle):
     path = process / "environ"
     try:
         data = path.read_bytes()
-        if not data or not data.endswith(b"\0"):
+        if not data.endswith(b"\0"):
             # An open environ descriptor can outlive the image it references.
-            # Resolve the live executable before reopening a truncated snapshot.
-            os.readlink(process / "exe")
             data = path.read_bytes()
     except OSError:
         return False
-    return needle in b"\0" + data + b"\0"
+    return needle in b"\0" + data
 
 
 def carriers(entry):
