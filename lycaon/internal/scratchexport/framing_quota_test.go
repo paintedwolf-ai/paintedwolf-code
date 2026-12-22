@@ -284,12 +284,224 @@ func TestSessionQuotaFailsClosedOnMeasurementErrorAndRespectsCancellationAndDisp
 		t.Fatalf("cancelled waiter err = %v, want context.Canceled", err)
 	}
 
-	// Dispose session while leader scan is still in flight; finishing scan must not resurrect usage.
+	// Dispose session while leader scan is still in flight; finishing scan fails closed and leaves no tombstone.
 	qSync.ForgetSession("sess-dispose")
 	close(releaseScan)
-	testutil.FailErr(t, "leader scan completes", <-leaderDone)
+	if err := <-leaderDone; !errors.Is(err, ErrScratchUnavailable) {
+		t.Fatalf("disposed leader scan err = %v, want ErrScratchUnavailable", err)
+	}
 	if got := qSync.Used("sess-dispose"); got != 0 {
 		t.Fatalf("disposed session resurrected with used=%d, want 0", got)
+	}
+	if len(qSync.sessions) != 0 {
+		t.Fatalf("ForgetSession retained tombstone: sessions=%d", len(qSync.sessions))
+	}
+}
+
+func TestSessionQuotaPendingReserveFailsClosedAfterDisposalWithoutTombstone(t *testing.T) {
+	ctx := t.Context()
+
+	// 1. Disposal while Reserve's disk scan is in flight must fail Reserve closed (never allocate against zero).
+	scanEntered := make(chan struct{})
+	releaseScan := make(chan struct{})
+	q := NewSessionQuota(100)
+	q.SetDiskUsageFunc(func(context.Context, string) (int64, error) {
+		close(scanEntered)
+		<-releaseScan
+		return 0, nil
+	})
+	resErrCh := make(chan error, 1)
+	go func() {
+		_, err := q.Reserve(ctx, "sess-mid", "occ-mid", 50)
+		resErrCh <- err
+	}()
+	<-scanEntered
+	q.ForgetSession("sess-mid")
+	close(releaseScan)
+	if err := <-resErrCh; !errors.Is(err, ErrScratchUnavailable) {
+		t.Fatalf("pending Reserve after mid-scan disposal err = %v, want ErrScratchUnavailable", err)
+	}
+	if q.Reserved("sess-mid") != 0 || q.Used("sess-mid") != 0 || len(q.sessions) != 0 {
+		t.Fatalf("disposed session leaked or allocated: reserved=%d used=%d sessions=%d", q.Reserved("sess-mid"), q.Used("sess-mid"), len(q.sessions))
+	}
+
+	// 2. Disposal in the gap AFTER refreshDiskUsed returns and BEFORE Reserve locks for admission
+	// must also fail closed without allocating against zero.
+	qGap := NewSessionQuota(100)
+	qGap.SetDiskUsageFunc(func(context.Context, string) (int64, error) {
+		return 20, nil
+	})
+	qGap.afterRefreshHook = func(sessionID string) {
+		qGap.ForgetSession(sessionID)
+	}
+	if _, err := qGap.Reserve(ctx, "sess-gap", "occ-gap", 50); !errors.Is(err, ErrScratchUnavailable) {
+		t.Fatalf("Reserve after post-refresh disposal gap err = %v, want ErrScratchUnavailable", err)
+	}
+	if qGap.Reserved("sess-gap") != 0 || qGap.Used("sess-gap") != 0 || len(qGap.sessions) != 0 {
+		t.Fatalf("post-refresh disposed session leaked or allocated: reserved=%d used=%d sessions=%d", qGap.Reserved("sess-gap"), qGap.Used("sess-gap"), len(qGap.sessions))
+	}
+}
+
+func TestSessionQuotaWaiterObservesCoherentColdRetryAdmission(t *testing.T) {
+	ctx := t.Context()
+	scan1Entered := make(chan struct{})
+	releaseScan1 := make(chan struct{})
+	scan2Entered := make(chan struct{})
+	releaseScan2 := make(chan struct{})
+
+	var calls int
+	q := NewSessionQuota(100)
+	q.SetDiskUsageFunc(func(context.Context, string) (int64, error) {
+		calls++
+		switch calls {
+		case 1:
+			close(scan1Entered)
+			<-releaseScan1
+			return 0, nil
+		case 2:
+			close(scan2Entered)
+			<-releaseScan2
+			return 70, nil
+		default:
+			return 70, nil
+		}
+	})
+
+	leaderErr := make(chan error, 1)
+	go func() {
+		_, err := q.Reserve(ctx, "sess-cold", "occ-leader", 40)
+		leaderErr <- err
+	}()
+	<-scan1Entered
+
+	// Waiter joins the active cold scan.
+	waiterJoined := make(chan struct{})
+	q.beforeWaitHook = func(_ string, attempt int) {
+		if attempt == 0 {
+			close(waiterJoined)
+		}
+	}
+	waiterErr := make(chan error, 1)
+	go func() {
+		_, err := q.Reserve(ctx, "sess-cold", "occ-waiter", 40)
+		waiterErr <- err
+	}()
+	<-waiterJoined
+	// Trigger a concurrent settlement (70B) while scan #1 is still paused so leader must cold-retry.
+	testutil.FailErr(t, "concurrent settle 70B", q.Settle(ctx, "sess-cold", "occ-ext", 70))
+
+	// Release scan #1 (stale 0B). Leader keeps scan.done open and enters scan #2.
+	close(releaseScan1)
+	<-scan2Entered
+
+	// Waiter MUST still be blocked until replacement scan #2 completes (never waking early with nil).
+	select {
+	case err := <-waiterErr:
+		t.Fatalf("waiter woke prematurely before cold-retry replacement scan finished: err=%v", err)
+	default:
+	}
+
+	// Release scan #2 (coherent 70B). Both leader and waiter must see 70B used and reject 40B > 30B avail.
+	close(releaseScan2)
+	if err := <-leaderErr; !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("leader Reserve(40) after coherent 70B cold retry = %v, want ErrQuotaExceeded", err)
+	}
+	if err := <-waiterErr; !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("waiter Reserve(40) after coherent 70B cold retry = %v, want ErrQuotaExceeded", err)
+	}
+	if q.Reserved("sess-cold") != 0 || q.Used("sess-cold") != 70 {
+		t.Fatalf("unexpected state after rejected admissions: reserved=%d used=%d", q.Reserved("sess-cold"), q.Used("sess-cold"))
+	}
+}
+
+func TestSessionQuotaTwoCanceledLeadersFailClosedForLiveWaiter(t *testing.T) {
+	scan1Entered := make(chan struct{})
+	releaseScan1 := make(chan struct{})
+	scan2Entered := make(chan struct{})
+	releaseScan2 := make(chan struct{})
+	leader2Started := make(chan struct{})
+
+	var calls int
+	q := NewSessionQuota(100)
+	q.SetDiskUsageFunc(func(ctx context.Context, _ string) (int64, error) {
+		calls++
+		switch calls {
+		case 1:
+			close(scan1Entered)
+			<-releaseScan1
+			return 0, ctx.Err()
+		case 2:
+			close(scan2Entered)
+			<-releaseScan2
+			return 0, ctx.Err()
+		default:
+			t.Errorf("unexpected third scan call %d", calls)
+			return 0, errors.New("unexpected scan")
+		}
+	})
+
+	// Synchronize waiter joining scan #1 (attempt 0) and scan #2 (attempt 1) deterministically.
+	waiterJoined1 := make(chan struct{})
+	waiterJoined2 := make(chan struct{})
+	q.beforeWaitHook = func(_ string, attempt int) {
+		switch attempt {
+		case 0:
+			close(waiterJoined1)
+		case 1:
+			close(waiterJoined2)
+		}
+	}
+	// Hold waiter between attempt 0 and attempt 1 until leader #2 has installed scan #2.
+	q.afterWaitHook = func(_ string, attempt int) {
+		if attempt == 0 {
+			<-leader2Started
+		}
+	}
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	leader1Err := make(chan error, 1)
+	go func() {
+		_, err := q.Reserve(ctx1, "sess-cancel2", "occ-l1", 40)
+		leader1Err <- err
+	}()
+	<-scan1Entered
+
+	// Live waiter joins leader #1's scan.
+	waiterErr := make(chan error, 1)
+	go func() {
+		_, err := q.Reserve(t.Context(), "sess-cancel2", "occ-waiter", 40)
+		waiterErr <- err
+	}()
+	<-waiterJoined1
+	cancel1()
+	close(releaseScan1)
+	if err := <-leader1Err; !errors.Is(err, context.Canceled) {
+		t.Fatalf("leader1 err = %v, want context.Canceled", err)
+	}
+
+	// Start leader #2 so it installs scan #2 before waiter retries attempt 1.
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	leader2Err := make(chan error, 1)
+	go func() {
+		_, err := q.Reserve(ctx2, "sess-cancel2", "occ-l2", 40)
+		leader2Err <- err
+	}()
+	<-scan2Entered
+	close(leader2Started)
+	<-waiterJoined2
+
+	cancel2()
+	close(releaseScan2)
+	if err := <-leader2Err; !errors.Is(err, context.Canceled) {
+		t.Fatalf("leader2 err = %v, want context.Canceled", err)
+	}
+
+	// Waiter observed two canceled leaders and must fail closed (NEVER fall through to nil or allocate).
+	if err := <-waiterErr; !errors.Is(err, ErrScratchUnavailable) {
+		t.Fatalf("live waiter after two canceled leaders err = %v, want ErrScratchUnavailable", err)
+	}
+	if q.Reserved("sess-cancel2") != 0 {
+		t.Fatalf("unmeasured waiter admitted reservation: reserved=%d", q.Reserved("sess-cancel2"))
 	}
 }
 
