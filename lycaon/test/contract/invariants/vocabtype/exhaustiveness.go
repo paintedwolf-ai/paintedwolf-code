@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // checkVocabExhaustiveness reports switches over vocab-typed values that neither
@@ -309,7 +310,7 @@ func isProvablyNonNilErrorExpr(prog *invariants.Program, pkg *invariants.TypedPa
 	}
 	switch e := expr.(type) {
 	case *ast.CallExpr:
-		if fn := pkg.Callee(e); fn != nil && fn.Pkg() != nil {
+		if fn, _ := typeutil.Callee(pkg.Info, e).(*types.Func); fn != nil && fn.Pkg() != nil {
 			p, name := fn.Pkg().Path(), fn.Name()
 			if (p == "errors" && name == "New") || (p == "fmt" && name == "Errorf") {
 				return true

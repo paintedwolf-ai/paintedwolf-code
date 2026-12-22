@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 const securityOverlayDir = "internal/securityoverlay"
@@ -63,7 +64,7 @@ func checkCatalogOwners(r *invariants.Run, pkg *invariants.TypedPackage, overlay
 			ast.Inspect(node, func(n ast.Node) bool {
 				switch e := n.(type) {
 				case *ast.CallExpr:
-					if pkg.Callee(e) == overlay.Scope().Lookup("AddNew") && len(e.Args) > 0 {
+					if typeutil.Callee(pkg.Info, e) == overlay.Scope().Lookup("AddNew") && len(e.Args) > 0 {
 						bound[catalogArgument(e.Args[0])] = true
 					}
 				case *ast.Ident:

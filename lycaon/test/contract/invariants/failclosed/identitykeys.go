@@ -6,6 +6,7 @@ import (
 	"go/types"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 const identityKeyDir = "internal/identitykey"
@@ -63,7 +64,7 @@ func identityKeysRefuseEmptyParts(r *invariants.Run) {
 						}
 					case *ast.AssignStmt:
 						if len(e.Rhs) == 1 && len(e.Lhs) == 2 {
-							if call, ok := ast.Unparen(e.Rhs[0]).(*ast.CallExpr); ok && pkg.Callee(call) == of {
+							if call, ok := ast.Unparen(e.Rhs[0]).(*ast.CallExpr); ok && typeutil.Callee(pkg.Info, call) == of {
 								if id, ok := e.Lhs[1].(*ast.Ident); ok && id.Name == "_" && !r.Exempt(key) {
 									r.ReportAt(e.Pos(), "%s discards identitykey.Of's refusal of an empty part", fn.Name.Name)
 								}

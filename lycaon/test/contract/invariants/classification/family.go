@@ -9,6 +9,7 @@ import (
 	"go/types"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // Family is the classification rule table.
@@ -108,7 +109,7 @@ func callsTypedErrorCheck(pkg *invariants.TypedPackage, expr ast.Expr) bool {
 		if !ok || found {
 			return !found
 		}
-		if fn := pkg.Callee(call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && (fn.Name() == "Is" || fn.Name() == "As") {
+		if fn, _ := typeutil.Callee(pkg.Info, call).(*types.Func); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "errors" && (fn.Name() == "Is" || fn.Name() == "As") {
 			found = true
 		}
 		return !found

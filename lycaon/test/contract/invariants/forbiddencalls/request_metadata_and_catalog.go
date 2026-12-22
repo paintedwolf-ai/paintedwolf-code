@@ -89,33 +89,13 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 			if strings.HasPrefix(f.Rel, "internal/llm/providerprofile/providerprofiletest/") {
 				continue
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				isCatalogMutation := (pkg == providerprofilePkgPath && (name == "PublishCatalogRules" || name == "PublishCatalogSnapshot")) ||
-					(pkg == modelinfoPkgPath && name == "StoreCatalogSnapshot")
-				if isCatalogMutation && !r.Exempt(f.Rel) {
-					r.ReportAt(sel.Pos(), "direct %s.%s in test; use providerprofiletest.Publish or providerprofiletest.RestoreOnCleanup", pkg, name)
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !r.Exempt(f.Rel) {
+					r.ReportAt(ref.Pos, "direct %s in test; use providerprofiletest.Publish or providerprofiletest.RestoreOnCleanup", ref.Object)
 				}
-			})
-			inProviderProfile := strings.HasPrefix(f.Rel, "internal/llm/providerprofile/")
-			inModelInfo := strings.HasPrefix(f.Rel, "internal/llm/modelinfo/")
-			if inProviderProfile || inModelInfo {
-				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					ident, ok := ast.Unparen(call.Fun).(*ast.Ident)
-					if !ok {
-						return true
-					}
-					isLocalMutation := (inProviderProfile && (ident.Name == "PublishCatalogRules" || ident.Name == "PublishCatalogSnapshot")) ||
-						(inModelInfo && ident.Name == "StoreCatalogSnapshot")
-					if isLocalMutation && !r.Exempt(f.Rel) {
-						r.ReportAt(call.Pos(), "direct %s in package-internal test; capture and restore prior snapshot or add a narrow exemption", ident.Name)
-					}
-					return true
-				})
-			}
+			}, invariants.Identity{Pkg: providerprofilePkgPath, Name: "PublishCatalogRules"},
+				invariants.Identity{Pkg: providerprofilePkgPath, Name: "PublishCatalogSnapshot"},
+				invariants.Identity{Pkg: modelinfoPkgPath, Name: "StoreCatalogSnapshot"})
 		}
 	},
 }}

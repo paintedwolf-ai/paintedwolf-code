@@ -9,6 +9,7 @@ import (
 	"go/types"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // Family is the untyped-boundary rule table.
@@ -30,23 +31,34 @@ var productionDirs = []string{"internal", "cmd", "pkg"}
 
 // funcSite is one function body of a typed package.
 type funcSite struct {
+	run  *invariants.Run
+	file *invariants.GoFile
 	pkg  *invariants.TypedPackage
 	decl *ast.FuncDecl
 	obj  *types.Func
+}
+
+// Data flow follows declared objects, including interface methods.
+func (site funcSite) calledFunction(call *ast.CallExpr) *types.Func {
+	if !site.run.ResolveCall(site.file, call).IsResolved() {
+		return nil
+	}
+	fn, _ := typeutil.Callee(site.pkg.Info, call).(*types.Func)
+	return fn
 }
 
 // functions returns every production function with a body, by object.
 func functions(r *invariants.Run) map[*types.Func]funcSite {
 	out := map[*types.Func]funcSite{}
 	for _, pkg := range r.TypedPackages(productionDirs...) {
-		for _, file := range pkg.Syntax() {
+		for i, file := range pkg.Syntax() {
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || fn.Body == nil {
 					continue
 				}
 				if obj, ok := pkg.Info.Defs[fn.Name].(*types.Func); ok {
-					out[obj] = funcSite{pkg: pkg, decl: fn, obj: obj}
+					out[obj] = funcSite{run: r, file: pkg.Files[i], pkg: pkg, decl: fn, obj: obj}
 				}
 			}
 		}

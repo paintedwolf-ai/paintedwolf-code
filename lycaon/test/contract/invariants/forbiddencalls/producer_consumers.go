@@ -37,8 +37,8 @@ var producerConsumers = []invariants.Invariant{{
 					if !ok {
 						return true
 					}
-					summarizer := namesType(f, lit.Type, llmDir, "RegistrySummarizer")
-					if !summarizer && !namesType(f, lit.Type, modelcallDir, "RequestDebug") {
+					summarizer := namesType(r, f, lit.Type, llmDir, "RegistrySummarizer")
+					if !summarizer && !namesType(r, f, lit.Type, modelcallDir, "RequestDebug") {
 						return true
 					}
 					purpose, hasPurpose, kindExpr := producerFields(pkg.Info, lit, "ProducerKind")
@@ -51,7 +51,7 @@ var producerConsumers = []invariants.Invariant{{
 						}
 						return true
 					}
-					name, constant := kindConstant(f, kindExpr, constants)
+					name, constant := kindConstant(r, f, kindExpr, constants)
 					if !constant {
 						return true
 					}
@@ -137,22 +137,22 @@ func registeredProducers(r *invariants.Run, constants map[string]string) (map[st
 
 // namesType reports whether expr is dir's type name, written bare inside dir
 // or qualified through an import of dir.
-func namesType(f *invariants.GoFile, expr ast.Expr, dir, name string) bool {
+func namesType(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, dir, name string) bool {
 	if id, ok := expr.(*ast.Ident); ok {
 		return f.Dir == dir && id.Name == name
 	}
-	pkg, sel, ok := f.Qualified(expr)
-	return ok && sel == name && strings.HasSuffix(pkg, "/"+dir)
+	obj, ok := r.Qualified(f, expr)
+	return ok && obj.Name == name && strings.HasSuffix(obj.Pkg, "/"+dir)
 }
 
 // kindConstant resolves a ProducerKind value to a SessionProducerKind
 // constant name when it names one.
-func kindConstant(f *invariants.GoFile, expr ast.Expr, constants map[string]string) (string, bool) {
+func kindConstant(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, constants map[string]string) (string, bool) {
 	var name string
 	if id, ok := expr.(*ast.Ident); ok && f.Dir == modelcallDir {
 		name = id.Name
-	} else if pkg, sel, ok := f.Qualified(expr); ok && strings.HasSuffix(pkg, "/"+modelcallDir) {
-		name = sel
+	} else if obj, ok := r.Qualified(f, expr); ok && strings.HasSuffix(obj.Pkg, "/"+modelcallDir) {
+		name = obj.Name
 	}
 	_, ok := constants[name]
 	return name, ok

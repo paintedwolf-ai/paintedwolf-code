@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 const vocabDir = "docs/openapi/vocab"
@@ -122,7 +123,7 @@ func (d *decisionScan) isEffectiveCall(expr ast.Expr) bool {
 	if !ok || len(call.Args) != 0 {
 		return false
 	}
-	fn := d.pkg.Callee(call)
+	fn, _ := typeutil.Callee(d.pkg.Info, call).(*types.Func)
 	if fn == nil || fn.Name() != "Effective" {
 		return false
 	}

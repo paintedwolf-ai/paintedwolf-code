@@ -36,8 +36,9 @@ var forbiddenCommandBinaries = map[string]string{
 // subjectForwarders maps HostLaunch, and every function that passes one of
 // its parameters straight through as HostLaunch's subject, to the argument
 // position carrying the subject.
-func subjectForwarders(files []*invariants.GoFile) map[string]int {
-	out := map[string]int{"HostLaunch": 0}
+func subjectForwarders(r *invariants.Run, files []*invariants.GoFile) map[invariants.Identity]int {
+	hostLaunch := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "HostLaunch"}
+	out := map[invariants.Identity]int{hostLaunch: 0}
 	for _, f := range files {
 		f.Funcs(func(fn *ast.FuncDecl) {
 			params := map[string]int{}
@@ -51,16 +52,20 @@ func subjectForwarders(files []*invariants.GoFile) map[string]int {
 					i++
 				}
 			}
-			f.Calls(fn.Body, func(call *ast.CallExpr, _, _ string) {
-				if invariants.CalleeName(call) != "HostLaunch" || len(call.Args) == 0 {
+			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					return
+				}
+				call := ref.Node.(*ast.CallExpr)
+				if len(call.Args) == 0 {
 					return
 				}
 				if id, ok := call.Args[0].(*ast.Ident); ok {
 					if at, isParam := params[id.Name]; isParam {
-						out[fn.Name.Name] = at
+						out[invariants.Identity{Pkg: f.Pkg, Recv: invariants.ReceiverType(fn), Name: fn.Name.Name}] = at
 					}
 				}
-			})
+			}, hostLaunch)
 		})
 	}
 	return out
@@ -73,23 +78,42 @@ var hostSubprocess = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "HostLaunch")},
 	Exempt:  approvedHostLaunches,
 	Check: func(r *invariants.Run) {
-		g := r.Go()
 		files := r.GoFiles(invariants.Production, "internal", "cmd")
-		subjectArg := subjectForwarders(files)
+		subjectArg := subjectForwarders(r, files)
+		forwarderTargets := make([]invariants.Identity, 0, len(subjectArg))
+		for id := range subjectArg {
+			forwarderTargets = append(forwarderTargets, id)
+		}
 		for _, f := range files {
 			if invariants.Under(f, "internal/exec", "internal/confine") {
 				continue
 			}
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
-				if at, ok := subjectArg[invariants.CalleeName(call)]; ok && at < len(call.Args) {
-					if subject, ok := g.ConstString(f, call.Args[at]); ok {
+			var forwarderBodies []*ast.BlockStmt
+			f.Funcs(func(fn *ast.FuncDecl) {
+				id := invariants.Identity{Pkg: f.Pkg, Recv: invariants.ReceiverType(fn), Name: fn.Name.Name}
+				if _, ok := subjectArg[id]; ok {
+					forwarderBodies = append(forwarderBodies, fn.Body)
+				}
+			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "host subprocess %s used as a value; its arguments cannot be checked", ref.Object.Name)
+					return
+				}
+				call := ref.Node.(*ast.CallExpr)
+				if at, ok := subjectArg[ref.Object]; ok && at < len(call.Args) {
+					if subject, ok := r.ConstString(f, call.Args[at]); ok {
 						if reason, forbidden := forbiddenHostLaunchSubjects[subject]; forbidden {
 							r.ReportAt(call.Pos(), "host subprocess %q: %s", subject, reason)
 						} else if !r.Exempt(subject) {
 							r.ReportAt(call.Pos(), "host subprocess %q is not in the inventory; use native Go or record why", subject)
 						}
+					} else if !posInBodies(forwarderBodies, call.Pos()) {
+						r.ReportAt(call.Pos(), "host subprocess subject is not a constant; its arguments cannot be checked")
 					}
 				}
+			}, forwarderTargets...)
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				for _, arg := range call.Args {
 					if value, ok := invariants.StringLit(arg); ok {
 						if reason, forbidden := forbiddenCommandBinaries[path.Base(value)]; forbidden {
@@ -101,6 +125,15 @@ var hostSubprocess = []invariants.Invariant{{
 		}
 	},
 }}
+
+func posInBodies(bodies []*ast.BlockStmt, pos token.Pos) bool {
+	for _, body := range bodies {
+		if body != nil && body.Pos() <= pos && pos <= body.End() {
+			return true
+		}
+	}
+	return false
+}
 
 // approvedHostLaunches is the closed inventory of host subprocess subjects.
 var approvedHostLaunches = []invariants.Exemption{
@@ -215,16 +248,13 @@ var platform = []invariants.Invariant{{
 		seen := make(map[string]bool, len(runtimePlatformBoundaries))
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			pkgDir := path.Dir(f.Rel)
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg != "runtime" || (name != "GOOS" && name != "GOARCH") {
-					return
-				}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if _, allowed := runtimePlatformBoundaries[pkgDir]; !allowed {
-					r.Report("%s: runtime.%s check outside declared platform boundaries (%s)", r.Go().Position(sel.Pos()), name, pkgDir)
+					r.Report("%s: runtime.%s check outside declared platform boundaries (%s)", r.Go().Position(ref.Pos), ref.Object.Name, pkgDir)
 					return
 				}
 				seen[pkgDir] = true
-			})
+			}, invariants.Identity{Pkg: "runtime", Name: "GOOS"}, invariants.Identity{Pkg: "runtime", Name: "GOARCH"})
 		}
 		for pkgDir := range runtimePlatformBoundaries {
 			if !seen[pkgDir] {
@@ -258,11 +288,12 @@ func platformFindings(r *invariants.Run, roots []string) []string {
 		if platformBuildConstraint(syntax) {
 			findings = append(findings, f.Rel+": platform build constraint")
 		}
-		f.Selectors(syntax, func(sel *ast.SelectorExpr, pkg, name string) {
-			if pkg == "runtime" && (name == "GOOS" || name == "GOARCH") {
-				findings = append(findings, fmt.Sprintf("%s: runtime.%s check", r.Go().Position(sel.Pos()), name))
-			}
-		})
+		r.RefsTo(f, syntax, func(ref invariants.Reference) {
+			findings = append(findings, fmt.Sprintf("%s: runtime.%s check", r.Go().Position(ref.Pos), ref.Object.Name))
+		},
+			invariants.Identity{Pkg: "runtime", Name: "GOOS"},
+			invariants.Identity{Pkg: "runtime", Name: "GOARCH"},
+		)
 		ast.Inspect(syntax, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.BinaryExpr:

@@ -54,7 +54,7 @@ func sqlArgumentsAreDriverValues(r *invariants.Run) {
 				if !ok || !call.Ellipsis.IsValid() || boundary[obj] {
 					return true
 				}
-				if paramObject(site.pkg, call.Args[len(call.Args)-1]) == rest && isBoundary(site.pkg.Callee(call)) {
+				if paramObject(site.pkg, call.Args[len(call.Args)-1]) == rest && isBoundary(site.calledFunction(call)) {
 					boundary[obj] = true
 					changed = true
 				}
@@ -69,7 +69,7 @@ func sqlArgumentsAreDriverValues(r *invariants.Run) {
 			if !ok {
 				return true
 			}
-			fn := site.pkg.Callee(call)
+			fn := site.calledFunction(call)
 			if !isBoundary(fn) {
 				return true
 			}

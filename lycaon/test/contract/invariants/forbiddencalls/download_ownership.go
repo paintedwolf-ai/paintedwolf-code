@@ -72,14 +72,14 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 			dir == httpClientPackageDir || strings.HasPrefix(dir, httpClientPackageDir+"/") {
 			continue
 		}
-		for _, syntax := range pkg.Syntax() {
+		for i, syntax := range pkg.Syntax() {
 			ast.Inspect(syntax, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
-				callee := pkg.Callee(call)
-				if callee == nil || callee.Pkg() == nil || callee.Pkg() != httpClientPkg.Types {
+				res := r.ResolveCall(pkg.Files[i], call)
+				if !res.IsResolved() || res.Object.Pkg != httpClientPkg.Types.Path() {
 					return true
 				}
 				for _, arg := range call.Args {
@@ -87,8 +87,8 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 					if !ok {
 						continue
 					}
-					if callee != downloadFn && callee != fixedDownloadFn {
-						r.ReportAt(call.Pos(), "HTTPDownload class %q must use httpclient.Download or FixedPublicDownload, not httpclient.%s", classID, callee.Name())
+					if !res.Object.Is(httpClientPkg.Path, downloadFn.Name()) && !res.Object.Is(httpClientPkg.Path, fixedDownloadFn.Name()) {
+						r.ReportAt(call.Pos(), "HTTPDownload class %q must use httpclient.Download or FixedPublicDownload, not httpclient.%s", classID, res.Object.Name)
 						continue
 					}
 					constructions++

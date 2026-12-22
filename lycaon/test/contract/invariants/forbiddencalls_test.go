@@ -40,7 +40,10 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 			"lycaon/internal/app/app_test.go": "package app\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
 		"shared helper outside the guard": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
-			"lycaon/internal/testutil/helper.go": "package testutil\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
+			"lycaon/go.mod":                       "module github.com/lycaon/lycaon\n\ngo 1.26\n\nrequire go.uber.org/goleak v0.0.0\n\nreplace go.uber.org/goleak => ./third_party/goleak\n",
+			"lycaon/third_party/goleak/go.mod":    "module go.uber.org/goleak\n\ngo 1.26\n",
+			"lycaon/third_party/goleak/goleak.go": "package goleak\n\nfunc VerifyNone(any) {}\n",
+			"lycaon/internal/testutil/helper.go":  "package testutil\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
 		"renamed anchor": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
 			"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\n\nfunc VerifyLeaks() {}\n",
@@ -105,7 +108,7 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "runtime-methods-release-deps-mu-before-engine-calls"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	if !strings.Contains(res.Violations[0], "Bad") {
+	if !strings.Contains(res.Violations[0].Message, "Bad") {
 		t.Fatalf("flagged the wrong method: %v", res.Violations)
 	}
 }
@@ -573,6 +576,166 @@ func TestProducerConsumersConstantPurpose(t *testing.T) {
 				files = invariantstest.With(baseFiles, tc.override)
 			}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, tc.wantCount)
+		})
+	}
+}
+
+func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
+	base := map[string]string{
+		"lycaon/internal/tools/safecmd/safecmd.go":         "package safecmd\n",
+		"lycaon/internal/tools/native/toolkit/toolkit.go":  "package toolkit\n\nfunc PathEscapeReject() {}\n",
+		"lycaon/internal/tools/native/survey/find.go":      "package survey\n",
+		"lycaon/internal/tools/native/survey/find_walk.go": "package survey\n",
+		"lycaon/internal/tools/native/survey/grep.go":      "package survey\n",
+		"lycaon/internal/tools/native/jq/decode.go":        "package jq\n",
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+
+	violating := invariantstest.With(base, map[string]string{
+		"lycaon/internal/tools/native/survey/find.go": "package survey\n\nimport \"github.com/lycaon/lycaon/internal/tools/native/toolkit\"\n\nfunc find() { toolkit.PathEscapeReject() }\n",
+	})
+	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "")
+}
+
+func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "extension-handlers-submit-one-intent")
+	base := map[string]string{
+		"lycaon/internal/extpacks/extpacks.go": "package extpacks\n\n" +
+			"func PrepareInstall() {}\n" +
+			"func AcquireIntentLocks() {}\n" +
+			"type EffectiveCatalog struct{}\n" +
+			"func (*EffectiveCatalog) WithOmitted() *EffectiveCatalog { return nil }\n",
+		"lycaon/internal/api/extensionadmin/extensions.go": "package extensionadmin\n",
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+
+	violating := invariantstest.With(base, map[string]string{
+		"lycaon/internal/api/extensionadmin/extensions.go": "package extensionadmin\n\nimport \"github.com/lycaon/lycaon/internal/extpacks\"\n\nfunc handle(c *extpacks.EffectiveCatalog) { _ = c.WithOmitted() }\n",
+	})
+	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/api/extensionadmin/extensions.go", 5, "")
+}
+
+func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		rule  string
+		files map[string]string
+		file  string
+		line  int
+	}{
+		{
+			name: "pongoplain.Compile value use",
+			rule: "pongo-templates-carry-the-host-ceiling",
+			files: invariantstest.With(pongoStub, map[string]string{
+				"lycaon/internal/p/p.go": "package p\n\nimport \"github.com/lycaon/lycaon/internal/pongoplain\"\n\nvar fn = pongoplain.Compile\n",
+			}),
+			file: "internal/p/p.go",
+			line: 5,
+		},
+		{
+			name: "pongo2.FromString value use",
+			rule: "pongo-templates-carry-the-host-ceiling",
+			files: invariantstest.With(pongoStub, map[string]string{
+				"lycaon/internal/p/p.go": "package p\n\nimport \"github.com/flosch/pongo2/v6\"\n\nvar fn = pongo2.FromString\n",
+			}),
+			file: "internal/p/p.go",
+			line: 5,
+		},
+		{
+			name: "pongo2 Template.Execute value use",
+			rule: "pongo-templates-carry-the-host-ceiling",
+			files: invariantstest.With(pongoStub, map[string]string{
+				"lycaon/internal/p/p.go": "package p\n\nimport \"github.com/flosch/pongo2/v6\"\n\nfunc f(t *pongo2.Template) { _ = t.Execute }\n",
+			}),
+			file: "internal/p/p.go",
+			line: 5,
+		},
+		{
+			name: "exec.HostLaunch value use",
+			rule: "host-subprocess-inventory",
+			files: map[string]string{
+				"lycaon/internal/exec/exec.go":      "package exec\n\nfunc HostLaunch(subject string) {}\n",
+				"lycaon/internal/fixture/launch.go": "package fixture\n\nimport \"github.com/lycaon/lycaon/internal/exec\"\n\nvar fn = exec.HostLaunch\n",
+			},
+			file: "internal/fixture/launch.go",
+			line: 5,
+		},
+		{
+			name: "exec.HostLaunch non-constant subject outside forwarder",
+			rule: "host-subprocess-inventory",
+			files: map[string]string{
+				"lycaon/internal/exec/exec.go":      "package exec\n\nfunc HostLaunch(subject string) {}\n",
+				"lycaon/internal/fixture/launch.go": "package fixture\n\nimport \"github.com/lycaon/lycaon/internal/exec\"\n\nvar subject string\nfunc f() { exec.HostLaunch(subject) }\n",
+			},
+			file: "internal/fixture/launch.go",
+			line: 6,
+		},
+		{
+			name: "gitexec.Run value use",
+			rule: "git-argv-keeps-caller-values-out-of-option-positions",
+			files: map[string]string{
+				"lycaon/internal/gitexec/run.go":  "package gitexec\n\nfunc Run(any, string, []string) {}\n",
+				"lycaon/internal/gitargv/argv.go": "package gitargv\n\nconst EndOfOptions = \"--\"\n",
+				"lycaon/internal/git/cmd.go":      "package git\n\nimport \"github.com/lycaon/lycaon/internal/gitexec\"\n\nfunc ok() { gitexec.Run(nil, \".\", []string{\"status\"}) }\nvar fn = gitexec.Run\n",
+			},
+			file: "internal/git/cmd.go",
+			line: 6,
+		},
+		{
+			name: "trust-chain os function value use",
+			rule: "trust-chain-has-closed-inputs",
+			files: map[string]string{
+				"lycaon/internal/confine/confine.go": "package confine\n\nimport \"os\"\n\nfunc CommandWithLaunchMark() { _ = os.ReadFile }\nfunc runHelper() {}\n",
+			},
+			file: "internal/confine/confine.go",
+			line: 5,
+		},
+		{
+			name: "registerRootOperation value use",
+			rule: "root-operations-are-reads",
+			files: map[string]string{
+				"lycaon/internal/api/api.go": "package api\n\ntype generatedOperation struct{ Method string }\nvar getOp = generatedOperation{Method: \"GET\"}\nfunc registerRootOperation(any, generatedOperation) {}\nvar fn = registerRootOperation\n",
+			},
+			file: "internal/api/api.go",
+			line: 6,
+		},
+		{
+			name: "Waits.EnterSleep value use",
+			rule: "enter-sleep-names-its-mover-and-hold",
+			files: map[string]string{
+				"lycaon/internal/coordinator/loopwake/waits.go": "package loopwake\n\ntype SleepMover string\ntype SleepHoldKind string\nconst SleepMoverHost SleepMover = \"host\"\nconst SleepHoldNone SleepHoldKind = \"none\"\ntype Waits struct{}\nfunc (Waits) EnterSleep(int, int, int, int, int, int, SleepMover, SleepHoldKind) {}\nfunc ok(w Waits) { w.EnterSleep(0, 0, 0, 0, 0, 0, SleepMoverHost, SleepHoldNone) }\nfunc bad(w Waits) { _ = w.EnterSleep }\n",
+			},
+			file: "internal/coordinator/loopwake/waits.go",
+			line: 10,
+		},
+		{
+			name: "context.WithValue value use",
+			rule: "no-context-carried-catalog-or-view",
+			files: map[string]string{
+				"lycaon/internal/extpacks/extpacks.go": "package extpacks\n\ntype EffectiveCatalog struct{}\n",
+				"lycaon/internal/catalogview/view.go":  "package catalogview\n\ntype View struct{}\n",
+				"lycaon/internal/fixture/ctx.go":       "package fixture\n\nimport \"context\"\n\nvar fn = context.WithValue\n",
+			},
+			file: "internal/fixture/ctx.go",
+			line: 5,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
+			rule.Exempt = nil
+			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, "")
 		})
 	}
 }

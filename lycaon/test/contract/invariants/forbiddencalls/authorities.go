@@ -43,7 +43,7 @@ var authorities = []invariants.Invariant{{
 			"github.com/lycaon/lycaon/internal/settingsoverlay",
 		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/fspath") || !callsFilepath(f, f.Syntax(), "EvalSymlinks") || r.Exempt(f.Rel) {
+			if invariants.Under(f, "internal/fspath") || !callsFilepath(r, f, f.Syntax(), "EvalSymlinks") || r.Exempt(f.Rel) {
 				continue
 			}
 			for _, p := range classifiers {
@@ -52,25 +52,25 @@ var authorities = []invariants.Invariant{{
 					break
 				}
 			}
-			if resolvesByClimbing(f) {
+			if resolvesByClimbing(r, f) {
 				r.Report("%s resolves a missing path tail by climbing parents; use fspath.CanonicalPath", f.Rel)
 			}
 		}
 	},
 }}
 
-// callsFilepath reports a path/filepath.name call below node.
-func callsFilepath(f *invariants.GoFile, node ast.Node, name string) bool {
+// callsFilepath reports a path/filepath.name reference below node.
+func callsFilepath(r *invariants.Run, f *invariants.GoFile, node ast.Node, name string) bool {
 	found := false
-	f.Calls(node, func(_ *ast.CallExpr, pkg, fn string) {
-		found = found || pkg == "path/filepath" && fn == name
-	})
+	r.RefsTo(f, node, func(invariants.Reference) {
+		found = true
+	}, invariants.Identity{Pkg: "path/filepath", Name: name})
 	return found
 }
 
 // resolvesByClimbing finds a loop that both resolves symlinks and takes
 // filepath.Dir.
-func resolvesByClimbing(f *invariants.GoFile) bool {
+func resolvesByClimbing(r *invariants.Run, f *invariants.GoFile) bool {
 	found := false
 	ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 		var body ast.Node
@@ -82,7 +82,7 @@ func resolvesByClimbing(f *invariants.GoFile) bool {
 		default:
 			return !found
 		}
-		found = found || callsFilepath(f, body, "EvalSymlinks") && callsFilepath(f, body, "Dir")
+		found = found || callsFilepath(r, f, body, "EvalSymlinks") && callsFilepath(r, f, body, "Dir")
 		return !found
 	})
 	return found
@@ -234,20 +234,24 @@ var confinement = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "DefaultConfinement"), invariants.Func("internal/tools", "ConfineRootsForAction")},
 	Exempt:  confinementProducers,
 	Check: func(r *invariants.Run) {
+		confinementTargets := []invariants.Identity{
+			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
+			{Pkg: "github.com/lycaon/lycaon/internal/mcp", Name: "stdioConfinement"},
+			{Pkg: "github.com/lycaon/lycaon/internal/tools/safecmd", Name: "Confine"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			produces := false
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.CallExpr:
-					switch invariants.CalleeName(node) {
-					case "DefaultConfinement", "stdioConfinement", "Confine":
+			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
+				produces = true
+			}, confinementTargets...)
+			if !produces {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+					if lit, ok := n.(*ast.CompositeLit); ok && invariants.TypeName(lit.Type) == "Confinement" {
 						produces = true
 					}
-				case *ast.CompositeLit:
-					produces = produces || invariants.TypeName(node.Type) == "Confinement"
-				}
-				return !produces
-			})
+					return !produces
+				})
+			}
 			if produces && !r.Exempt(f.Rel) {
 				r.Report("%s builds a confinement outside the reviewed producers", f.Rel)
 			}

@@ -5,6 +5,7 @@ import (
 	"go/types"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // Follow a local reader result into the first argument of a returned union
@@ -41,7 +42,7 @@ func mergedCatalogReaders(pkg *invariants.TypedPackage, overlay *types.Package) 
 						break
 					}
 					if call, ok := stmt.Rhs[0].(*ast.CallExpr); ok && pkg.Info.Defs[id] != nil {
-						origins[pkg.Info.Defs[id]] = pkg.Callee(call)
+						origins[pkg.Info.Defs[id]], _ = typeutil.Callee(pkg.Info, call).(*types.Func)
 					}
 				case *ast.ReturnStmt:
 					if len(stmt.Results) == 0 {
@@ -64,7 +65,7 @@ func mergedCatalogReaders(pkg *invariants.TypedPackage, overlay *types.Package) 
 	}
 	readers := make(map[*types.Func]bool)
 	for _, call := range returned {
-		fn := pkg.Callee(call)
+		fn, _ := typeutil.Callee(pkg.Info, call).(*types.Func)
 		if fn != union && !merges[fn] {
 			continue
 		}
@@ -98,7 +99,7 @@ func returnsUnion(pkg *invariants.TypedPackage, union types.Object, base *types.
 	}
 	isUnion := func(expr ast.Expr, field *types.Var) bool {
 		call, ok := ast.Unparen(expr).(*ast.CallExpr)
-		if !ok || pkg.Callee(call) != union || len(call.Args) == 0 {
+		if !ok || typeutil.Callee(pkg.Info, call) != union || len(call.Args) == 0 {
 			return false
 		}
 		arg := ast.Unparen(call.Args[0])
