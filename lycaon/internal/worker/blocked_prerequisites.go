@@ -21,11 +21,13 @@ const (
 
 // AllBlockedPrerequisiteReasons enumerates every reason
 // ListBlockedWorkerPrerequisites can emit.
-var AllBlockedPrerequisiteReasons = []BlockedPrerequisiteReason{
-	BlockedPrerequisiteFailed,
-	BlockedPrerequisiteClosed,
-	BlockedPrerequisiteRejected,
-	BlockedPrerequisiteShelved,
+func AllBlockedPrerequisiteReasons() []BlockedPrerequisiteReason {
+	return []BlockedPrerequisiteReason{
+		BlockedPrerequisiteFailed,
+		BlockedPrerequisiteClosed,
+		BlockedPrerequisiteRejected,
+		BlockedPrerequisiteShelved,
+	}
 }
 
 // BlockedPrerequisite is a waiting job whose producer cannot currently supply

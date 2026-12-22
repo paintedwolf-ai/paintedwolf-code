@@ -524,12 +524,12 @@ type WorkerSourceEvidence struct {
 // WorkerAssignmentFacts holds the facts that decide whether a producer's
 // assignment is ready for its dependents.
 type WorkerAssignmentFacts struct {
-	LatestJob            *WorkerTask
-	LatestRoundUnsettled bool
-	HasUnlandedChanges   bool
+	LatestJob            *WorkerTask `json:"-"`
+	LatestRoundUnsettled bool        `json:"-"`
+	HasUnlandedChanges   bool        `json:"-"`
 	// LatestChangedState is the change state of the producer's latest settled
 	// result that changed anything: "", "landed", "open", "shelved", or "rejected".
-	LatestChangedState string
+	LatestChangedState string `json:"-"`
 }
 
 // WorkerAssignmentReady reports whether a producer's assignment is complete

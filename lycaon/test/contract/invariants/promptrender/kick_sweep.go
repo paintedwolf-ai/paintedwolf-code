@@ -528,7 +528,7 @@ func prerequisiteBlockedKickEnvelopes() []map[string]any {
 	}
 	var out []map[string]any
 	for _, names := range nameVariants {
-		for _, reason := range worker.AllBlockedPrerequisiteReasons {
+		for _, reason := range worker.AllBlockedPrerequisiteReasons() {
 			var captured anchor.Envelope
 			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 				LoopWakeDeps: func() loopwake.LoopDeps {
