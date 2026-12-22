@@ -45,14 +45,15 @@ type SessionSummaryScope struct {
 	Authorized bool
 }
 
-// PassStore supplies durable frozen pass metadata, project-scoped pass lists,
-// per-pass scan inventories, and lightweight scan-to-pass membership lookups.
+// PassStore supplies durable frozen pass metadata, owner-scoped pass and scan
+// queries, per-pass scan inventories, and direct scan-to-pass resolution.
 // In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
 	ListPassesForProject(ctx context.Context, projectID string) ([]PassRecord, error)
-	ListPassesForRoot(ctx context.Context, rootID string) ([]PassRecord, error)
+	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]PassRecord, error)
+	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error)
+	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
-	PassIDsForScan(ctx context.Context, scanID string) ([]string, error)
 	FullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
 }
 
@@ -96,6 +97,10 @@ type Provider struct {
 	// ArtifactDigest resolves the current content digest for a (rootID, path)
 	// pair when populating historical correlation metadata on scan_findings.
 	ArtifactDigest func(rootID, path string) string
+	// ScopedScanLimit caps the number of authorized scans returned by one
+	// unfiltered root scan listing before marking incomplete evidence. Zero
+	// defaults to 500.
+	ScopedScanLimit int
 }
 
 // BindRoot attaches all 11 per-root scan relation readers scoped to scope,
@@ -140,12 +145,18 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	}
 }
 
+type resolvedScanPass struct {
+	passID string
+	ok     bool
+}
+
 type statementScopeCache struct {
 	mu            sync.Mutex
-	ctx           context.Context
+	stmt          *recordrelations.StatementScope
 	passes        []PassRecord
 	allowedPasses map[string]bool
-	loaded        bool
+	passesLoaded  bool
+	scanPass      map[string]resolvedScanPass
 }
 
 // BindSession attaches the session-level scan_status reader for records.db

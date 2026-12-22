@@ -387,38 +387,6 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	return out, nil
 }
 
-// PassIDsForScan returns the distinct pass/assessment IDs linked to scanID
-// without hydrating findings or unrelated passes.
-func (s *FullPassStore) PassIDsForScan(ctx context.Context, scanID string) ([]string, error) {
-	scanID = strings.TrimSpace(scanID)
-	if s == nil || s.tx.db == nil || scanID == "" {
-		return nil, nil
-	}
-	rows, err := s.tx.db.QueryContext(ctx, `
-		SELECT DISTINCT assessment_id FROM (
-			SELECT assessment_id FROM scan_run_facts WHERE scan_id = ?
-			UNION
-			SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = ?
-		) WHERE assessment_id != ''
-		ORDER BY assessment_id ASC
-	`, scanID, scanID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		if id = strings.TrimSpace(id); id != "" {
-			out = append(out, id)
-		}
-	}
-	return out, rows.Err()
-}
-
 // SessionIDsForPass returns the bound session IDs for passID in deterministic
 // binding order.
 func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([]string, error) {
