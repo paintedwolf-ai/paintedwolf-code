@@ -53,6 +53,14 @@ type HeaderView interface {
 	Header(context.Context, File) ([]byte, error)
 }
 
+// PathVisibility reports whether the recipient may see a listed file's path in
+// diagnostic output. Views that do not implement it treat every listed path as
+// visible, because Files already returns only authorized paths.
+type PathVisibility interface {
+	View
+	PathVisible(File) bool
+}
+
 // CapturedView can prove membership in an immutable, already authorized
 // inventory without accessing storage. Source still checks the entire lease
 // at admission, between chunks and before delivering any result.

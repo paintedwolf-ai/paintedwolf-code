@@ -16,6 +16,7 @@ var UnresolvedReasons = []Reason{
 	{"import_binding", "The name is imported, but the indexed origin has no unique exported callable of that name."},
 	{"ambiguous_import", "The imported module is missing, has several origins or belongs to an incomplete index."},
 	{"ambiguous_module", "The import specifier resolves to no module or to several."},
+	{"origin_left_out", "The module, package or directory set is uncertain because the inventory is partial or one or more files were left out."},
 	{"conflicting_export", "A reexported name is also declared directly by a module on the chain."},
 	{"reexport_limit", "The reexport chain is longer than the candidate limit."},
 	{"unproven_submodule", "The member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name."},

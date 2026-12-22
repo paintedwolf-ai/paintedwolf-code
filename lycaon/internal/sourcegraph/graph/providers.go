@@ -179,13 +179,17 @@ func capabilities(r rows) {
 }
 func (a *analysis) recordScope(file File, root Node, id string, direct bool) {
 	for _, rel := range semantic {
-		if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
-			continue
-		}
-		// A call through an unbound import form is recorded in
-		// unresolved_calls, so those forms need no file-wide gap.
-		if _, status, _ := enumerated(file.Lang, rel); status == "partial" && a.request[rel] {
-			a.gap(file, rel, "partial_provider", "resolution", int64(root.Line), int64(root.Column), id)
-		}
+		a.recordScopeFor(file, rel, root, id, direct)
+	}
+}
+
+func (a *analysis) recordScopeFor(file File, rel string, root Node, id string, direct bool) {
+	if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
+		return
+	}
+	// A call through an unbound import form is recorded in
+	// unresolved_calls, so those forms need no file-wide gap.
+	if _, status, _ := enumerated(file.Lang, rel); status == "partial" && a.request[rel] {
+		a.gap(file, rel, "partial_provider", "resolution", int64(root.Line), int64(root.Column), id)
 	}
 }

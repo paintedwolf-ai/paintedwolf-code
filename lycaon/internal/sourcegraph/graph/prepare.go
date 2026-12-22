@@ -66,7 +66,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 		}
 		a.navigation = navigation
 	}
-	if err := a.resolve(ctx); err != nil {
+	if err := a.resolve(ctx, s); err != nil {
 		return err
 	}
 	if navigation != nil {
@@ -79,6 +79,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 			return err
 		}
 	}
+	s.callRowsBuilt += uint64(len(a.rows["calls"]))
 	if prior != nil {
 		a.include(prior)
 	}
