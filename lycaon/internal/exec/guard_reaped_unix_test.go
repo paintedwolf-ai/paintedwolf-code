@@ -129,6 +129,7 @@ func TestKillAfterReapWaitsForObservedStopBeforeFinalScan(t *testing.T) {
 	var memberSignals []syscall.Signal
 	var childSignals []syscall.Signal
 	origSignal := g.ops.signalProcess
+	g.ops.signalSessionMember = nil
 	g.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		switch inc {
 		case memberInc:

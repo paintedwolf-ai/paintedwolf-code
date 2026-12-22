@@ -206,14 +206,15 @@ func TestMemberReplacedBetweenScanAndSignalReceivesNoSignal(t *testing.T) {
 	testutil.FailErr(t, "start leader", cmd.Start())
 	testutil.FailErr(t, "onStarted", g.onStarted(cmd))
 
-	// During the pre-reap snapshot, the member PID was observed with an earlier
-	// start timestamp; before signal delivery it exited and bystander took its PID.
+	// During the pre-reap snapshot, the member PID was observed in the leader's
+	// session with an earlier start timestamp; before signal delivery it exited
+	// and bystander took its PID.
 	g.ops.sessionMembers = func(int) []int { return []int{bystander.Process.Pid} }
-	g.ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
-		if pid == bystander.Process.Pid {
-			return osprocess.Incarnation{PID: pid, Start: bystanderInc.Start - 1}, true
+	g.ops.inspectSessionMember = func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+		if pid == bystander.Process.Pid && sid == g.leader.PID {
+			return osprocess.Incarnation{PID: pid, Start: bystanderInc.Start - 1}, osprocess.SessionMemberVerified
 		}
-		return osprocess.IncarnationOf(pid)
+		return osprocess.InspectSessionMember(pid, sid)
 	}
 
 	testutil.FailErr(t, "guard wait", g.wait(cmd))

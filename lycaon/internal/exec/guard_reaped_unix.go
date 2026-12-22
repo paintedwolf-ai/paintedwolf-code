@@ -35,21 +35,98 @@ func (ops guardOps) listSessionMembers(sid int) ([]int, osprocess.SessionListing
 	return nil, osprocess.SessionListingFailed
 }
 
-func (ops guardOps) inspectCandidate(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-	if ops.inspectSessionMember != nil {
-		return ops.inspectSessionMember(pid, sid)
+func inspectSessionCandidate(
+	pid, sid int,
+	inspect func(int, int) (osprocess.Incarnation, osprocess.SessionInspection),
+	incarnationOf func(int) (osprocess.Incarnation, bool),
+	inSession func(osprocess.Incarnation, int) bool,
+) (osprocess.Incarnation, osprocess.SessionInspection) {
+	if inspect != nil {
+		return inspect(pid, sid)
 	}
-	if ops.incarnationOf == nil {
+	if incarnationOf == nil {
 		return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
 	}
-	inc, ok := ops.incarnationOf(pid)
+	inc, ok := incarnationOf(pid)
 	if !ok {
 		return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
 	}
-	if ops.incarnationInSession != nil && !ops.incarnationInSession(inc, sid) {
+	if inSession != nil && !inSession(inc, sid) {
 		return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
 	}
 	return inc, osprocess.SessionMemberVerified
+}
+
+func signalSessionCandidate(
+	inc osprocess.Incarnation,
+	sid int,
+	sig syscall.Signal,
+	signalSessionMember func(osprocess.Incarnation, int, syscall.Signal) error,
+	signalProcess func(osprocess.Incarnation, syscall.Signal) error,
+	inspect func(int, int) (osprocess.Incarnation, osprocess.SessionInspection),
+	inSession func(osprocess.Incarnation, int) bool,
+) error {
+	if signalSessionMember != nil {
+		return signalSessionMember(inc, sid, sig)
+	}
+	if signalProcess == nil {
+		return syscall.ESRCH
+	}
+	if inspect != nil {
+		found, status := inspect(inc.PID, sid)
+		if status == osprocess.SessionMemberUncertain {
+			return syscall.EAGAIN
+		}
+		if status != osprocess.SessionMemberVerified || found != inc {
+			return syscall.ESRCH
+		}
+	} else if inSession != nil && !inSession(inc, sid) {
+		return syscall.ESRCH
+	}
+	return signalProcess(inc, sig)
+}
+
+func (ops guardOps) inspectCandidate(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+	return inspectSessionCandidate(pid, sid, ops.inspectSessionMember, ops.incarnationOf, ops.incarnationInSession)
+}
+
+func (ops guardOps) signalMember(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
+	return signalSessionCandidate(inc, sid, sig, ops.signalSessionMember, ops.signalProcess, ops.inspectSessionMember, ops.incarnationInSession)
+}
+
+// discoverBeforeReap snapshots surviving session members while the exited
+// leader is still unreaped and reserving session leader.PID. Transient listing
+// failures, incomplete listings, and uncertain member inspections are retried
+// up to reapedStopMaxPasses while preserving every verified discovery. Returns
+// all verified incarnations and whether discovery remained incomplete.
+func discoverBeforeReap(leader osprocess.Incarnation, ops guardOps) ([]osprocess.Incarnation, bool) {
+	var discovered []osprocess.Incarnation
+	for pass := range reapedStopMaxPasses {
+		pids, status := ops.listSessionMembers(leader.PID)
+		passComplete := status == osprocess.SessionListingComplete
+		if status != osprocess.SessionListingFailed {
+			for _, pid := range pids {
+				if pid <= 0 || pid == leader.PID {
+					continue
+				}
+				inc, inspection := ops.inspectCandidate(pid, leader.PID)
+				switch inspection {
+				case osprocess.SessionMemberVerified:
+					discovered = appendIncarnation(discovered, inc)
+				case osprocess.SessionMemberAbsentOrReplaced:
+				case osprocess.SessionMemberUncertain:
+					passComplete = false
+				}
+			}
+		}
+		if passComplete {
+			return discovered, false
+		}
+		if pass+1 < reapedStopMaxPasses && ops.stopPoll != nil {
+			ops.stopPoll(reapedStopPollStep)
+		}
+	}
+	return discovered, true
 }
 
 // admitReapedSweepLocked installs the in-flight sweep channel and snapshots
@@ -101,6 +178,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 	if _, ok := aliveWitness(members, ops); ok {
 		deadline := ops.now().Add(reapedStopWaitBudget)
 		settled := false
+		hadIncompleteScan := false
 		for range reapedStopMaxPasses {
 			allQuiesced := true
 			for _, inc := range members {
@@ -109,7 +187,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 					continue
 				}
 				if !stopped[inc] {
-					err := ops.signalProcess(inc, syscall.SIGSTOP)
+					err := ops.signalMember(inc, leader.PID, syscall.SIGSTOP)
 					if err != nil && !errors.Is(err, syscall.ESRCH) {
 						unresolved = true
 						allQuiesced = false
@@ -152,12 +230,8 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 				if _, stillAlive := aliveWitness(members, ops); stillAlive {
 					continue
 				}
-			case scanListFailed:
-				unresolved = true
-				if _, stillAlive := aliveWitness(members, ops); stillAlive {
-					continue
-				}
-			case scanUncertain:
+			case scanListFailed, scanUncertain:
+				hadIncompleteScan = true
 				if _, stillAlive := aliveWitness(members, ops); stillAlive {
 					continue
 				}
@@ -166,18 +240,20 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 			break
 		}
 		if !settled {
-			if _, alive := aliveWitness(members, ops); alive {
+			if hadIncompleteScan {
+				unresolved = true
+			} else if _, alive := aliveWitness(members, ops); alive {
 				unresolved = true
 			}
 		}
 	}
 
 	for _, inc := range members {
-		err := ops.signalProcess(inc, syscall.SIGKILL)
+		err := ops.signalMember(inc, leader.PID, syscall.SIGKILL)
 		if err != nil && !errors.Is(err, syscall.ESRCH) {
 			unresolved = true
 			if stopped[inc] {
-				_ = ops.signalProcess(inc, syscall.SIGCONT)
+				_ = ops.signalMember(inc, leader.PID, syscall.SIGCONT)
 			}
 		}
 	}
