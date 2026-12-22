@@ -153,7 +153,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 		Files:               make([]FileEntry, 0, len(files)),
 	}
 	for rel, source := range files {
-		sum, size, hashErr := sourceDigest(ctx, source)
+		sum, size, hashErr := archiveDigest(ctx, opts.ConfigDir, rel, source)
 		if hashErr != nil {
 			return Manifest{}, fmt.Errorf("%w: hash %s: %w", ErrCaptureIncomplete, rel, hashErr)
 		}
@@ -338,14 +338,21 @@ func writeZipSource(ctx context.Context, zw *zip.Writer, fe FileEntry, source ar
 	return nil
 }
 
-func sourceDigest(ctx context.Context, source archiveSource) (string, int64, error) {
+func archiveDigest(ctx context.Context, root, rel string, source archiveSource) (string, int64, error) {
 	if source.kind == fileKindSymlink {
 		target, err := os.Readlink(source.path)
 		if err != nil {
 			return "", 0, err
 		}
+		if err := validateSymlinkTarget(root, rel, []byte(target)); err != nil {
+			return "", 0, err
+		}
 		return sha256Hex([]byte(target)), int64(len(target)), nil
 	}
+	return sourceDigest(ctx, source)
+}
+
+func sourceDigest(ctx context.Context, source archiveSource) (string, int64, error) {
 	f, err := os.Open(source.path)
 	if err != nil {
 		return "", 0, err

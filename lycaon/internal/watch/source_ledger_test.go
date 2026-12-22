@@ -45,7 +45,7 @@ func TestLedgerPagesInterleavedRootsAndBothSidesOfRename(t *testing.T) {
 	old := register("first")
 	dest := register("second")
 	var batch []sourceledger.RecordInput
-	for i := range ledgerPageSize {
+	for i := range 2*MaxReconcileFiles + ledgerPageSize {
 		row := input(i%2, fmt.Sprintf("other-%03d", i))
 		row.OperationID = "unrelated"
 		batch = append(batch, row)

@@ -188,8 +188,11 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
 	var snap watch.WorkerWatchStateSnapshot
 	facts, err := coordinatorLevelFacts(b, ctx, sessionID, "")
-	if err != nil || facts.unknown {
-		return watch.WorkerWatchStateSnapshot{}, err
+	// An unknown worker set cannot certify idle, but scan and job facts remain observable.
+	if err != nil {
+		if unknown, ok := workeroutcomes.IsReadUnknown(err); !ok || unknown.Kind != workeroutcomes.ReadUnknownRecoveryRequired {
+			return watch.WorkerWatchStateSnapshot{}, err
+		}
 	}
 	snap.AllWorkersIdle = facts.allIdle
 	snap.OverlayPromotePending = facts.overlayPending

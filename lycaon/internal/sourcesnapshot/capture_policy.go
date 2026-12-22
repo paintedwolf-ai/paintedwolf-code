@@ -7,12 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-// Delta capture settles through the watcher barrier up to deltaQuietWait,
-// falling back to a deltaQuietGrace timed wait when a root's barrier cannot be proven.
-const (
-	deltaQuietGrace = 150 * time.Millisecond
-	deltaQuietWait  = 750 * time.Millisecond
-)
+const deltaQuietWait = 750 * time.Millisecond
 
 // Without a proven barrier, compare through a direct survey and confirmation.
 // An unwatched request cannot advance the watched head or its delta baseline.
