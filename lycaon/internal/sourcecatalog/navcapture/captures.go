@@ -30,12 +30,14 @@ var (
 	ErrScopeInvalidated = errors.New("sourcecatalog: scope invalidated")
 	ErrStalePin         = errors.New("sourcecatalog: pinned content changed")
 	ErrSizeCapExceeded  = errors.New("sourcecatalog: file exceeds size cap")
+	ErrParseFailed      = errors.New("sourcecatalog: parse failed")
 )
 
 const (
 	defaultCaptureCacheEntries = 4096
 	defaultCaptureCacheBytes   = 32 << 20
 	defaultCaptureMaxFileBytes = 256 * 1024
+	maxFlightRetries           = 3
 )
 
 // CaptureDefinition is one bounded declaration record retained for navigation
@@ -362,6 +364,7 @@ func (idx *CaptureIndex) lookupOrParse(
 		return FileCapture{}, ctx.Err()
 	}
 	var flight *captureFlight
+	retries := 0
 	for {
 		if ctx.Err() != nil {
 			return FileCapture{}, ctx.Err()
@@ -395,7 +398,8 @@ func (idx *CaptureIndex) lookupOrParse(
 				if fenced {
 					return FileCapture{}, ErrScopeInvalidated
 				}
-				if active.err != nil && ctx.Err() == nil && errors.Is(active.err, context.Canceled) {
+				if active.err != nil && ctx.Err() == nil && isRetryableFlightError(active.err) && retries < maxFlightRetries {
+					retries++
 					continue
 				}
 				return cloneFileCapture(active.capture), active.err
@@ -418,11 +422,17 @@ func (idx *CaptureIndex) lookupOrParse(
 	} else {
 		idx.parses.Add(1)
 		captured, err = analyzer(ctx, key.relPath, src)
+		if err != nil && !isNonParseCaptureError(err) {
+			err = fmt.Errorf("%w: %w", ErrParseFailed, err)
+		}
 	}
 	retained := cloneFileCapture(captured)
 	weight := fileCaptureBytes(key, retained)
 
 	ctxErr := ctx.Err()
+	if err == nil && ctxErr != nil {
+		err = ctxErr
+	}
 	idx.mu.Lock()
 	fenced := idx.scopeInvalidationGens[key.scopeID] != expectedGen || flight.invalidated
 	if fenced {
@@ -477,22 +487,22 @@ func (idx *CaptureIndex) storeLocked(key captureCacheKey, cap FileCapture, weigh
 	}
 }
 
-func pinnedContentIdentity(f PinnedFile) (string, bool) {
+func pinnedContentIdentity(f PinnedFile) (string, string) {
 	if f.OverlayBytes != nil {
 		sum := sha256.Sum256(f.OverlayBytes)
 		hexSum := hex.EncodeToString(sum[:])
 		if d := normalizeDigest(f.ContentDigest); d != "" && d != hexSum {
-			return "", false
+			return "", "stale_pin"
 		}
-		return "overlay:" + hexSum, true
+		return "overlay:" + hexSum, ""
 	}
 	if d := normalizeDigest(f.ContentDigest); d != "" {
-		return "digest:" + d, true
+		return "digest:" + d, ""
 	}
 	if f.Version.Known && f.Version.Links > 0 {
-		return fmt.Sprintf("obs:%d:%d:%d:%d:%d", f.Version.Size, f.Version.Changed, f.Version.Links, f.Version.Identity.Device, f.Version.Identity.Inode), true
+		return fmt.Sprintf("obs:%d:%d:%d:%d:%d", f.Version.Size, f.Version.Changed, f.Version.Links, f.Version.Identity.Device, f.Version.Identity.Inode), ""
 	}
-	return "", false
+	return "", "missing_pin"
 }
 
 func normalizeDigest(raw string) string {
@@ -581,6 +591,19 @@ func cloneFileCapture(c FileCapture) FileCapture {
 		out.Calls = append([]CaptureCall(nil), c.Calls...)
 	}
 	return out
+}
+
+func isRetryableFlightError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func isNonParseCaptureError(err error) bool {
+	return errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrScopeInvalidated) ||
+		errors.Is(err, ErrStalePin) ||
+		errors.Is(err, ErrSizeCapExceeded) ||
+		errors.Is(err, errReadQuota)
 }
 
 func hasObservation(obs fspath.FileObservation) bool {

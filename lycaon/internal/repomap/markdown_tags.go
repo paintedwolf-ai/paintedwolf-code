@@ -133,7 +133,7 @@ func markdownTags(src []byte) tagParseResult {
 			})
 		}
 	}
-	out.units = normalizeStructuralUnits(out.units)
+	out.units, out.unitsTruncated = normalizeStructuralUnits(out.units)
 	return out
 }
 

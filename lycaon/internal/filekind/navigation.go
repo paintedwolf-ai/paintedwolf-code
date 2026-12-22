@@ -31,6 +31,13 @@ func IsNavigationSupported(lang string) bool {
 	return ok
 }
 
+// embeddedLanguageFamilies maps host document grammars to callable language
+// families whose blocks they embed (e.g. HTML/Vue <script> blocks).
+var embeddedLanguageFamilies = map[string][]string{
+	"html": {"js_ts"},
+	"vue":  {"js_ts"},
+}
+
 // LanguageFamily returns the interoperating language family for reach matching.
 // Dialects that interoperate across files share one family; all other languages
 // default to their normalized grammar name.
@@ -46,6 +53,25 @@ func LanguageFamily(lang string) string {
 	default:
 		return norm
 	}
+}
+
+// LanguageMatchesFamily reports whether a file whose grammar is lang can
+// participate in a reach query targeting targetFamily, including embedded
+// script hosts (HTML/Vue for js_ts).
+func LanguageMatchesFamily(lang, targetFamily string) bool {
+	if targetFamily == "" {
+		return false
+	}
+	if LanguageFamily(lang) == targetFamily {
+		return true
+	}
+	norm := strings.ToLower(strings.TrimSpace(lang))
+	for _, embedded := range embeddedLanguageFamilies[norm] {
+		if embedded == targetFamily {
+			return true
+		}
+	}
+	return false
 }
 
 // IsCallableLanguage reports whether lang's grammar expresses callable

@@ -235,6 +235,12 @@ func resolveCallableBoundary(
 	declNode := node
 	var prefixNodes []*gotreesitter.Node
 
+	// Wrap enclosing C++ template declarations so template parameter lists and
+	// requires-clauses are part of the callable header identity.
+	for p := declNode.Parent(); p != nil && p.Type(lang) == "template_declaration"; p = declNode.Parent() {
+		declNode = p
+	}
+
 	// Wrap Python / TypeScript / JavaScript decorated definitions so semantic
 	// decorators are part of the header identity.
 	if parent := declNode.Parent(); parent != nil {
@@ -244,6 +250,10 @@ func resolveCallableBoundary(
 		case "export_statement":
 			prefixNodes = append(prefixNodes, collectLeadingDecorators(lang, parent, declNode)...)
 		}
+	}
+	// Collect contiguous preceding sibling decorators on JS/TS/TSX class methods.
+	if langName == "typescript" || langName == "tsx" || langName == "javascript" {
+		prefixNodes = append(prefixNodes, collectPrecedingSiblingsOfKinds(lang, declNode, "decorator")...)
 	}
 	// Collect contiguous preceding Rust attribute_item siblings.
 	if langName == "rust" {
@@ -370,14 +380,17 @@ func extractNamedExprCallables(
 									}
 								}
 								kind := "function"
+								var prefixNodes []*gotreesitter.Node
 								if nt != "variable_declarator" {
 									kind = "method"
+									prefixNodes = collectPrecedingSiblingsOfKinds(lang, headerRoot, "decorator")
 								}
 								b := callableBoundary{
-									headerRoot: headerRoot,
-									bodyStart:  int(body.StartByte()),
-									bodyEnd:    int(body.EndByte()),
-									scopeNode:  headerRoot,
+									headerRoot:  headerRoot,
+									prefixNodes: prefixNodes,
+									bodyStart:   int(body.StartByte()),
+									bodyEnd:     int(body.EndByte()),
+									scopeNode:   headerRoot,
 								}
 								if fact, ok := buildCallableFact(lang, src, kind, name, int(nameNode.StartPoint().Row)+1, b); ok {
 									out = append(out, fact)

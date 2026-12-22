@@ -37,6 +37,10 @@ func (p *ReachPreparation) applyOutcome(o snapshotFileOutcome) {
 	if effectiveLang == "" {
 		effectiveLang = o.lang
 	}
+	if o.lang == "" && o.capture.Language != "" && p.build != nil && !filekind.LanguageMatchesFamily(o.capture.Language, p.build.family) {
+		p.analyzedFiles++
+		return
+	}
 	for _, def := range o.capture.Definitions {
 		normDef := filekind.NormalizeIdentifier(effectiveLang, def.Name)
 		if _, wanted := p.normTargets[normDef]; wanted {
@@ -222,7 +226,7 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	res.DistinctSites = distinctSites
 	res.Coverage.AnalyzedFiles = analyzedFiles
 	res.Coverage.SkippedFiles = skippedFiles
-	res.Ambiguity = computeAmbiguity(visibleCopy, p.normTargets)
+	res.Ambiguity = computeAmbiguity(p.req.Role, visibleCopy, p.normTargets)
 
 	if enumerated {
 		totalForSub := p.eligible()
@@ -388,10 +392,16 @@ func sortReachRows(rows []ReachRow) {
 	})
 }
 
-func computeAmbiguity(visibleDecls map[string]int, normTargets map[string]string) ReachAmbiguity {
+func computeAmbiguity(role ReachRole, visibleDecls map[string]int, normTargets map[string]string) ReachAmbiguity {
+	criterion := "same_name_call_sites"
+	ambiguousCriterion := "same_name_call_sites_across_possible_declarations"
+	if role == ReachRoleDefinition {
+		criterion = "same_name_definitions"
+		ambiguousCriterion = "same_name_definitions_across_possible_declarations"
+	}
 	amb := ReachAmbiguity{
 		VisibleDeclarations: visibleDecls,
-		MatchCriterion:      "same_name_call_sites",
+		MatchCriterion:      criterion,
 	}
 	for normName, count := range visibleDecls {
 		if count > 1 {
@@ -401,7 +411,7 @@ func computeAmbiguity(visibleDecls map[string]int, normTargets map[string]string
 	sort.Strings(amb.AmbiguousNames)
 	if len(amb.AmbiguousNames) > 0 {
 		amb.Ambiguous = true
-		amb.MatchCriterion = "same_name_call_sites_across_possible_declarations"
+		amb.MatchCriterion = ambiguousCriterion
 	}
 	return amb
 }

@@ -344,8 +344,16 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 		return navcapture.FileCapture{}, ctx.Err()
 	}
 	out := repomap.TagsFromBytes(ctx, path, src)
+	if ctx.Err() != nil {
+		return navcapture.FileCapture{}, ctx.Err()
+	}
 	if out.Failure != nil {
-		return navcapture.FileCapture{}, fmt.Errorf("parse %s: %s", path, out.Failure.Reason)
+		return navcapture.FileCapture{
+			Language:        out.Language,
+			ParseFailed:     true,
+			ParseIncomplete: out.Failure.Incomplete(),
+			FailureReason:   out.Failure.Reason,
+		}, nil
 	}
 	fc := navcapture.FileCapture{
 		Language:    out.Language,

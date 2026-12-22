@@ -40,10 +40,11 @@ type Result struct {
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
 	// Definitions, Calls, Units, and Callables retain internal source facts for
 	// navigation consumers and never appear on published wire or briefing payloads.
-	Definitions []repomap.DefinitionSpan `json:"-"`
-	Calls       []repomap.CallReference  `json:"-"`
-	Units       []repomap.StructuralUnit `json:"-"`
-	Callables   []repomap.CallableFact   `json:"-"`
+	Definitions    []repomap.DefinitionSpan `json:"-"`
+	Calls          []repomap.CallReference  `json:"-"`
+	Units          []repomap.StructuralUnit `json:"-"`
+	UnitsTruncated bool                     `json:"-"`
+	Callables      []repomap.CallableFact   `json:"-"`
 }
 
 // embeddedScriptLanguages require a regex pass for inline definitions.
@@ -186,6 +187,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
 	res.Calls = append([]repomap.CallReference(nil), outcome.Calls...)
 	res.Units = append([]repomap.StructuralUnit(nil), outcome.Units...)
+	res.UnitsTruncated = outcome.UnitsTruncated
 	res.Callables = append([]repomap.CallableFact(nil), outcome.Callables...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"

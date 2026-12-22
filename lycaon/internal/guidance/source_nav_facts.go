@@ -24,6 +24,7 @@ type SourceNavParsedUnits struct {
 	Path              string
 	Revision          string
 	Units             []SourceNavStructuralUnit
+	UnitsTruncated    bool
 	DeclarationCounts map[string]int
 }
 
