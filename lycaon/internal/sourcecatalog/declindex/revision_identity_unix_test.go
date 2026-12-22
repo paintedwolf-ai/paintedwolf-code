@@ -65,7 +65,7 @@ func overwriteInPlaceSameSize(t *testing.T, target string, origInfo os.FileInfo,
 	t.Helper()
 	f, err := os.OpenFile(target, os.O_WRONLY|os.O_TRUNC, 0o644)
 	testutil.FailErr(t, "open target in-place", err)
-	_, err = f.Write([]byte(body))
+	_, err = f.WriteString(body)
 	testutil.FailErr(t, "write target in-place", err)
 	testutil.FailErr(t, "close target", f.Close())
 	testutil.FailErr(t, "restore mtime", os.Chtimes(target, origInfo.ModTime(), origInfo.ModTime()))
