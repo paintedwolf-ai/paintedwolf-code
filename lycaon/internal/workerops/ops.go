@@ -168,8 +168,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		return prior, err
 	}
 	w, view := snap.Worker, snap.View
-	// Known rosters omit closed workers; refuse closed before absent-round checks
-	// while keeping unknown rosters fail-closed.
+	// Known rosters omit closed workers, so check closure before round membership.
 	if view.State == workerstate.Closed && (in.RoundCheck == RoundCheckExact || in.RoundCheck == RoundCheckAbsent) {
 		return Receipt{}, refusal(snap, workerstate.OpInstruct)
 	}
