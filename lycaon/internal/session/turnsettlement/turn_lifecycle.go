@@ -354,10 +354,7 @@ func (m *Service) Settle(ctx context.Context, sessionID string, disposition api.
 	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{disposition: disposition})
 }
 
-// SettleBlocked settles a session idle with the catalog notice for code when
-// read recovery exhausts, so the session never strands
-// busy. If a newer turn is already active on the session, it leaves that turn
-// intact.
+// SettleBlocked reports exhausted read recovery unless a newer turn owns the session.
 func (m *Service) SettleBlocked(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, code string) error {
 	if m == nil || m.store == nil {
 		return nil
