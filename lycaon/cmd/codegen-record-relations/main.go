@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -185,9 +186,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	}
 	b.WriteString(")\n\nvar compiled = []Relation{\n")
 	for _, r := range relations {
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Requires: %s, Columns: %s, Arguments: %s},\n",
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Requires: %s, Columns: %s, Arguments: %s, Write: %s},\n",
 			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
-			strs(r.Untrusted), r.Persistable, r.Completeness, requires(r.Requires), strs(r.Columns), strs(r.Arguments))
+			strs(r.Untrusted), r.Persistable, r.Completeness, requires(r.Requires), strs(r.Columns), strs(r.Arguments), writeSpec(r.Write))
 	}
 	b.WriteString("}\n")
 	for _, r := range relations {
@@ -258,4 +259,31 @@ func requires(list []recordrelations.Require) string {
 		parts[i] = fmt.Sprintf("{Column: %q, From: Source{Relation: %q, Column: %q, Order: %q}}", q.Column, q.From.Relation, q.From.Column, q.From.Order)
 	}
 	return "[]Require{" + strings.Join(parts, ", ") + "}"
+}
+
+func writeSpec(w *recordrelations.WriteSpec) string {
+	if w == nil {
+		return "nil"
+	}
+	owners := make([]string, len(w.Owner))
+	for i, o := range w.Owner {
+		owners[i] = fmt.Sprintf("{Role: %q, RequiredColumns: %s, HostColumns: %s, ForbiddenColumns: %s}",
+			o.Role, strs(o.RequiredColumns), strs(o.HostColumns), strs(o.ForbiddenColumns))
+	}
+	forms := make([]string, len(w.Forms))
+	for i, f := range w.Forms {
+		forms[i] = fmt.Sprintf("{Kind: %q, Columns: %s}", f.Kind, strs(f.Columns))
+	}
+	colNames := make([]string, 0, len(w.Columns))
+	for col := range w.Columns {
+		colNames = append(colNames, col)
+	}
+	sort.Strings(colNames)
+	cols := make([]string, len(colNames))
+	for i, col := range colNames {
+		spec := w.Columns[col]
+		cols[i] = fmt.Sprintf("%q: {Authority: %q, Shape: %q}", col, spec.Authority, spec.Shape)
+	}
+	return fmt.Sprintf("&WriteSpec{Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Columns: map[string]WriteColumnSpec{%s}, Settles: %q, Service: %q, Effect: %q}",
+		strings.Join(owners, ", "), strings.Join(forms, ", "), strings.Join(cols, ", "), w.Settles, w.Service, w.Effect)
 }

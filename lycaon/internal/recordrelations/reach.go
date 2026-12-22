@@ -56,7 +56,11 @@ type Topology struct {
 type Reach struct {
 	// Kinds lists the allowed record kinds after profile narrowing and deny rules.
 	// Nil means all five kinds are allowed.
-	Kinds            map[Kind]bool
+	Kinds map[Kind]bool
+	// WriteKinds lists the allowed record kinds for writes after profile
+	// narrowing, overlay translation and deny rules. Nil means the default
+	// writable kinds (session and coordination) intersected with Kinds.
+	WriteKinds       map[Kind]bool
 	AskKinds         map[Kind]bool
 	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
 	CommandScope     CommandScope
@@ -91,6 +95,18 @@ func (r Reach) AllowedKind(k Kind) bool {
 		return ValidKind(k)
 	}
 	return r.Kinds[k]
+}
+
+// AllowedWriteKind reports whether k is within this actor's effective write
+// kind set. A writer must always be able to read the kind it writes.
+func (r Reach) AllowedWriteKind(k Kind) bool {
+	if !r.AllowedKind(k) {
+		return false
+	}
+	if r.WriteKinds == nil {
+		return k == SessionKind || k == CoordinationKind
+	}
+	return r.WriteKinds[k]
 }
 
 // NeedsApproval reports whether an ask approval rule applies to k.

@@ -25,6 +25,10 @@
 #               the card that types a reader whose result is built from maps:
 #               SD10 | SD11; such an entry has no fields yet
 # reader        none: no current tool reads the relation
+# write         optional write block declaring owner rules, admitted forms,
+#               column authority (agent | host) and optional shape, settle point
+#               (commit | invocation_end), qualified Go service function and
+#               effect class (host_state | workspace | egress | credential)
 # Every entry states exactly one of fields, result_untyped_until or reader.
 
 relations:
@@ -284,6 +288,22 @@ relations:
     persistable: false
     completeness: delivery_only
     result_untyped_until: SD10
+    write:
+      owner:
+        - role: worker_leg
+      forms: [insert]
+      columns:
+        finding_id: host
+        seq: host
+        worker_id: host
+        agent: host
+        summary: agent
+        body: agent
+        ref: agent
+        created_at: host
+      settles: commit
+      service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+      effect: host_state
 
   review_runs:
     database: records

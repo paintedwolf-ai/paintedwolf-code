@@ -28,7 +28,11 @@ type ToolProfile struct {
 	CommandEffects  toolcontract.CommandEffects
 	// Records narrows which of the five closed record kinds this profile reads.
 	// Nil (omitted in YAML) means all five kinds.
-	Records       []recordrelations.Kind
+	Records []recordrelations.Kind
+	// RecordWrites narrows which record kinds this profile may write. Every kind
+	// must be among Records; nil (omitted in YAML) defaults to session and
+	// coordination intersected with Records.
+	RecordWrites  []recordrelations.Kind
 	CommandScope  recordrelations.CommandScope
 	RootRelations []string
 }
@@ -125,6 +129,7 @@ type toolProfileFile struct {
 	WatchConditions []string                          `yaml:"watch_conditions"`
 	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
 	Records         []recordrelations.Kind            `yaml:"records"`
+	RecordWrites    []recordrelations.Kind            `yaml:"record_writes"`
 	CommandScope    recordrelations.CommandScope      `yaml:"command_scope"`
 	RootRelations   []string                          `yaml:"root_relations"`
 }
@@ -171,7 +176,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err := validateWatchConditions(raw.ID, tools, raw.WatchConditions); err != nil {
 		return ToolProfile{}, err
 	}
-	if err := validateRecordsContract(raw.ID, raw.Records, raw.CommandScope, raw.RootRelations); err != nil {
+	if err := validateRecordsContract(raw.ID, raw.Records, raw.RecordWrites, raw.CommandScope, raw.RootRelations); err != nil {
 		return ToolProfile{}, err
 	}
 	// Deferred profiles require request_tools.
@@ -185,6 +190,10 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	var records []recordrelations.Kind
 	if raw.Records != nil {
 		records = append([]recordrelations.Kind(nil), raw.Records...)
+	}
+	var recordWrites []recordrelations.Kind
+	if raw.RecordWrites != nil {
+		recordWrites = append([]recordrelations.Kind(nil), raw.RecordWrites...)
 	}
 	return ToolProfile{
 		ID:              raw.ID,
@@ -200,12 +209,13 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		WatchConditions: append([]string(nil), raw.WatchConditions...),
 		CommandEffects:  effects,
 		Records:         records,
+		RecordWrites:    recordWrites,
 		CommandScope:    raw.CommandScope,
 		RootRelations:   append([]string(nil), raw.RootRelations...),
 	}, nil
 }
 
-func validateRecordsContract(profileID string, records []recordrelations.Kind, scope recordrelations.CommandScope, rootRelations []string) error {
+func validateRecordsContract(profileID string, records, recordWrites []recordrelations.Kind, scope recordrelations.CommandScope, rootRelations []string) error {
 	if !recordrelations.ValidCommandScope(scope) {
 		return fmt.Errorf("profile %q has unknown command_scope %q", profileID, scope)
 	}
@@ -221,6 +231,19 @@ func validateRecordsContract(profileID string, records []recordrelations.Kind, s
 			return fmt.Errorf("profile %q repeats record kind %q", profileID, k)
 		}
 		seenKind[k] = true
+	}
+	seenWriteKind := map[recordrelations.Kind]bool{}
+	for _, k := range recordWrites {
+		if !recordrelations.ValidKind(k) {
+			return fmt.Errorf("profile %q has unknown record_writes kind %q", profileID, k)
+		}
+		if seenWriteKind[k] {
+			return fmt.Errorf("profile %q repeats record_writes kind %q", profileID, k)
+		}
+		if records != nil && !seenKind[k] {
+			return fmt.Errorf("profile %q record_writes kind %q is not in records", profileID, k)
+		}
+		seenWriteKind[k] = true
 	}
 	seenOwner := map[string]bool{}
 	for _, owner := range rootRelations {

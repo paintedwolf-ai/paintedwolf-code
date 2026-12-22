@@ -32,6 +32,7 @@ func (b *Boundary) RecordsReach(
 		return recordrelations.Reach{}, false
 	}
 	kinds := profileKinds(live)
+	writeKinds := profileWriteKinds(live, kinds)
 	if frozen != nil {
 		frozenKinds := profileKinds(*frozen)
 		for k := range kinds {
@@ -39,10 +40,17 @@ func (b *Boundary) RecordsReach(
 				delete(kinds, k)
 			}
 		}
+		frozenWriteKinds := profileWriteKinds(*frozen, frozenKinds)
+		for k := range writeKinds {
+			if !frozenWriteKinds[k] || !kinds[k] {
+				delete(writeKinds, k)
+			}
+		}
 	}
 	for k, isDenied := range denied {
 		if isDenied {
 			delete(kinds, k)
+			delete(writeKinds, k)
 		}
 	}
 	var askKinds map[recordrelations.Kind]bool
@@ -80,6 +88,7 @@ func (b *Boundary) RecordsReach(
 
 	return recordrelations.Reach{
 		Kinds:            kinds,
+		WriteKinds:       writeKinds,
 		AskKinds:         askKinds,
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
@@ -98,6 +107,27 @@ func profileKinds(p ToolProfile) map[recordrelations.Kind]bool {
 		out[k] = true
 	}
 	return out
+}
+
+func profileWriteKinds(p ToolProfile, readKinds map[recordrelations.Kind]bool) map[recordrelations.Kind]bool {
+	var base map[recordrelations.Kind]bool
+	if p.RecordWrites == nil {
+		base = recordrelations.DefaultWriteKinds()
+	} else {
+		base = make(map[recordrelations.Kind]bool, len(p.RecordWrites))
+		for _, k := range p.RecordWrites {
+			base[k] = true
+		}
+	}
+	for k := range base {
+		if !readKinds[k] {
+			delete(base, k)
+		}
+	}
+	for _, narrowed := range TranslateRetiredToolDenials(p.DenyTools, toolcontract.Retired) {
+		delete(base, narrowed)
+	}
+	return base
 }
 
 func profileHasLoopbackProbe(p ToolProfile) bool {

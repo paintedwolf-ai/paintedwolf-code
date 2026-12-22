@@ -1,0 +1,7 @@
+# Released v1.0.2 compatibility overlay fixture: denies tools retired in
+# schemas/agent-public-retirements.json, translated once at load into a
+# narrowing of record_writes.
+deny_tools:
+  - delegate_dispatch
+  - handoff_init
+  - state_update
