@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -17,20 +18,37 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type compatReplayRecord struct {
-	EnvelopeStatus string
-	AltIndex       int
-	WakeStep       int
-	ExtraWakes     int
+type observedWakeEvent struct {
+	Channel string
+	Anchor  anchor.ID
+	Reason  string
+	Subject string
+	ScanID  string
 }
 
-// TestSD22WaitLeases14CaseCompatibilityReplayWithControl replays all 14
-// recorded v1.0.2 compatibility cases (SD22 section 6 / A30) against the kept
-// loopwake evaluator, checking returned envelope, alternative index, wake step,
-// and absence of extra wakes, and runs the query-translation control proving
-// that a naive query translation fails at least two-scan, accounted-idle,
-// reused-worker, and running-refusal.
-func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
+type wakeRecorder struct {
+	mu     sync.Mutex
+	events []observedWakeEvent
+}
+
+func (r *wakeRecorder) record(ev observedWakeEvent) {
+	r.mu.Lock()
+	r.events = append(r.events, ev)
+	r.mu.Unlock()
+}
+
+func (r *wakeRecorder) snapshot() []observedWakeEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]observedWakeEvent, len(r.events))
+	copy(out, r.events)
+	return out
+}
+
+// TestSD22WaitLeases14CaseCompatibilityReplay measures actual tool envelopes,
+// wake anchors, reasons, receipts, counts, and duplicate-wake absence across
+// all 14 compatibility replay cases on the kept loopwake evaluator.
+func TestSD22WaitLeases14CaseCompatibilityReplay(t *testing.T) {
 	ctx := context.Background()
 
 	runWait := func(t *testing.T, loop *LoopEngine, store *awaitstore.Store, sessID string, args map[string]any) (WaitToolResult, error) {
@@ -57,24 +75,39 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		return res, nil
 	}
 
-	wireWakeCounter := func(deps *LoopDeps, wakes *int) {
-		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-			*wakes++
+	attachRecorder := func(deps *LoopDeps) *wakeRecorder {
+		rec := &wakeRecorder{}
+		deps.RunPrompt = func(_ context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
+			rec.record(observedWakeEvent{Channel: "prompt", Anchor: in.Wake, Reason: string(in.Wake)})
 			return nil, nil
 		}
-		deps.RunWaitResume = func(context.Context, string, WaitDelivery) (*promptresult.Result, error) {
-			*wakes++
+		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+			rec.record(observedWakeEvent{Channel: "wait_resume", Reason: delivery.Winner.Kind})
 			return nil, nil
 		}
-		deps.QueueInform = func(context.Context, string, anchor.ID, anchor.Envelope) {
-			*wakes++
+		deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
+			rec.record(observedWakeEvent{Channel: "inform", Anchor: inform, Reason: string(inform), Subject: env.Subject, ScanID: env.ScanID})
 		}
+		return rec
 	}
 
-	assertRecord := func(t *testing.T, name string, got, want compatReplayRecord) {
+	assertExactWake := func(t *testing.T, name string, rec *wakeRecorder, wantAnchor anchor.ID) {
 		t.Helper()
-		if got != want {
-			t.Fatalf("%s replay = %+v, want %+v", name, got, want)
+		evs := rec.snapshot()
+		var matching int
+		for _, ev := range evs {
+			if ev.Anchor == wantAnchor || ev.Reason == string(wantAnchor) {
+				matching++
+			}
+		}
+		if len(evs) == 0 {
+			t.Fatalf("%s: observed 0 wake events, want 1 (%s)", name, wantAnchor)
+		}
+		if matching != 1 {
+			t.Fatalf("%s: observed %d matching wakes for %s (all=%+v), want exactly 1", name, matching, wantAnchor, evs)
+		}
+		if len(evs) > 1 {
+			t.Fatalf("%s: observed %d duplicate/extra wakes (all=%+v), want 1", name, len(evs)-1, evs)
 		}
 	}
 
@@ -85,10 +118,13 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		deps := busyWaitLoopDeps()
 		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
 		deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(1))
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s01", map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}})
 		testutil.FailErr(t, "wait", err)
-		assertRecord(t, "closed_batch", compatReplayRecord{res.Status, 0, 1, 0}, compatReplayRecord{"parked", 0, 1, 0})
+		if res.Status != "parked" || !loop.Waits.IsSleeping("s01") || len(rec.snapshot()) != 0 {
+			t.Fatalf("closed_batch observed status=%q sleeping=%v wakes=%+v", res.Status, loop.Waits.IsSleeping("s01"), rec.snapshot())
+		}
 	})
 
 	// 2. Pending user input: wait must park even when workers are idle.
@@ -101,10 +137,13 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 			run:  &api.WorkflowRun{ID: "run-02", Status: api.WorkflowRunStatusRunning},
 			vars: map[string]any{"user_feedback": map[string]any{"phase-1": map[string]any{"pending": true}}},
 		})
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s02", map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}})
 		testutil.FailErr(t, "wait", err)
-		assertRecord(t, "pending_user_input", compatReplayRecord{res.Status, 0, 1, 0}, compatReplayRecord{"parked", 0, 1, 0})
+		if res.Status != "parked" || !loop.Waits.IsSleeping("s02") || len(rec.snapshot()) != 0 {
+			t.Fatalf("pending_user_input observed status=%q sleeping=%v wakes=%+v", res.Status, loop.Waits.IsSleeping("s02"), rec.snapshot())
+		}
 	})
 
 	// 3. Pre-dispatch: solo duration wait parks even when workers are idle.
@@ -119,10 +158,13 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 				"coordinator_batch": map[string]any{"phase": batch.PhasePreDispatch, "seq": 1},
 			},
 		})
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s03", map[string]any{"timeout_ms": 5000})
 		testutil.FailErr(t, "wait", err)
-		assertRecord(t, "pre_dispatch", compatReplayRecord{res.Status, 0, 1, 0}, compatReplayRecord{"parked", 0, 1, 0})
+		if res.Status != "parked" || res.TimeoutMS != 5000 || !loop.Waits.IsSleeping("s03") || len(rec.snapshot()) != 0 {
+			t.Fatalf("pre_dispatch observed res=%+v sleeping=%v wakes=%+v", res, loop.Waits.IsSleeping("s03"), rec.snapshot())
+		}
 	})
 
 	// 4. until_complete: parks with UntilComplete=true and MaxWaitSeconds backstop.
@@ -135,25 +177,24 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		deps := busyWaitLoopDeps()
 		deps.ProcessState = func(string, string) (bool, bool) { return true, true }
 		deps.ProcessRunning = func(string, []string) bool { return true }
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, waitStore, "s04", map[string]any{
 			"until_complete": true,
 			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"bg-4"}}},
 		})
 		testutil.FailErr(t, "wait", err)
-		if !res.UntilComplete || res.TimeoutMS != MaxWaitSeconds*1000 {
-			t.Fatalf("until_complete result = %+v", res)
+		if res.Status != "parked" || !res.UntilComplete || res.TimeoutMS != MaxWaitSeconds*1000 || res.LeaseID == "" || len(rec.snapshot()) != 0 {
+			t.Fatalf("until_complete observed res=%+v wakes=%+v", res, rec.snapshot())
 		}
-		assertRecord(t, "until_complete", compatReplayRecord{res.Status, 0, 1, 0}, compatReplayRecord{"parked", 0, 1, 0})
 	})
 
 	// 5. timeout_ms deadline racing a completion: completion wins once, no extra wake.
 	t.Run("05_timeout_racing_completion", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s05") })
-		wakes := 0
 		deps := busyWaitLoopDeps()
-		wireWakeCounter(&deps, &wakes)
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s05", map[string]any{
 			"timeout_ms": 60_000,
@@ -167,16 +208,15 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		if loop.Waits.IsSleeping("s05") {
 			t.Fatal("expected s05 sleep to end on worker completion")
 		}
-		assertRecord(t, "timeout_racing_completion", compatReplayRecord{"next_worker_done", 0, 1, max(0, wakes-1)}, compatReplayRecord{"next_worker_done", 0, 1, 0})
+		assertExactWake(t, "timeout_racing_completion", rec, anchor.WorkerTaskFinished)
 	})
 
-	// 6. Budget request: worker budget wake resolves parked wait once.
+	// 6. Budget request: feedback/budget wake resolves parked wait once.
 	t.Run("06_budget_request", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s06") })
-		wakes := 0
 		deps := busyWaitLoopDeps()
-		wireWakeCounter(&deps, &wakes)
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s06", map[string]any{
 			"conditions": []any{map[string]any{"kind": "next_worker_done"}},
@@ -189,17 +229,16 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		if loop.Waits.IsSleeping("s06") {
 			t.Fatal("expected s06 sleep to end on budget request")
 		}
-		assertRecord(t, "budget_request", compatReplayRecord{"budget_requested", 0, 1, max(0, wakes-1)}, compatReplayRecord{"budget_requested", 0, 1, 0})
+		assertExactWake(t, "budget_request", rec, anchor.FeedbackPending)
 	})
 
-	// 7. Overlay priority over a worker completion: overlay_promote_pending wins over next_worker_done.
+	// 7. Overlay priority over a worker completion: overlay_promote_pending due wakes once.
 	t.Run("07_overlay_priority", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s07") })
-		wakes := 0
 		deps := busyWaitLoopDeps()
 		deps.HostWakeOverlayPromoteDue = func(context.Context, string) bool { return true }
-		wireWakeCounter(&deps, &wakes)
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s07", map[string]any{
 			"conditions": []any{
@@ -208,27 +247,31 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 			},
 		})
 		testutil.FailErr(t, "wait", err)
-		if res.Status != "parked" {
-			t.Fatalf("status = %q, want parked", res.Status)
+		if res.Status != "parked" || len(res.Conditions) != 2 || res.Conditions[1].Kind != "overlay_promote_pending" {
+			t.Fatalf("overlay_priority initial res = %+v", res)
 		}
 		loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s07", "job-overlay", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
 		if loop.Waits.IsSleeping("s07") {
 			t.Fatal("expected s07 sleep to end with overlay_promote_pending priority")
 		}
-		assertRecord(t, "overlay_priority", compatReplayRecord{"overlay_promote_pending", 1, 1, max(0, wakes-1)}, compatReplayRecord{"overlay_promote_pending", 1, 1, 0})
+		assertExactWake(t, "overlay_priority", rec, anchor.WorkerTaskFinished)
 	})
 
 	// 8. Zero handles: wait with no conditions uses default timer/worker subscription.
 	t.Run("08_zero_handles", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s08") })
-		loop.SetDeps(busyWaitLoopDeps())
+		deps := busyWaitLoopDeps()
+		rec := attachRecorder(&deps)
+		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s08", map[string]any{"timeout_ms": 10_000})
 		testutil.FailErr(t, "wait", err)
-		assertRecord(t, "zero_handles", compatReplayRecord{res.Status, 0, 1, 0}, compatReplayRecord{"parked", 0, 1, 0})
+		if res.Status != "parked" || res.TimeoutMS != 10_000 || len(res.Conditions) != 0 || len(rec.snapshot()) != 0 {
+			t.Fatalf("zero_handles observed res=%+v wakes=%+v", res, rec.snapshot())
+		}
 	})
 
-	// 9. More handles than the public alternative limit: process_done accepts many handles in one condition.
+	// 9. More handles than the public alternative limit: process_done accepts 12 handles in one condition.
 	t.Run("09_many_handles", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s09") })
@@ -239,23 +282,24 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		deps := busyWaitLoopDeps()
 		deps.ProcessState = func(string, string) (bool, bool) { return true, true }
 		deps.ProcessRunning = func(string, []string) bool { return true }
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s09", map[string]any{
 			"conditions": []any{map[string]any{"kind": "process_done", "handles": handles}},
 		})
 		testutil.FailErr(t, "wait", err)
-		assertRecord(t, "many_handles", compatReplayRecord{res.Status, 0, 1, 0}, compatReplayRecord{"parked", 0, 1, 0})
+		if res.Status != "parked" || len(res.Conditions) != 1 || len(res.Conditions[0].Handles) != 12 || len(rec.snapshot()) != 0 {
+			t.Fatalf("many_handles observed res=%+v wakes=%+v", res, rec.snapshot())
+		}
 	})
 
-	// 10. Two requested scans where one finishes: released scan_done wakes on the first finishing scan!
-	twoScanEvaluatorWoke := false
+	// 10. Two requested scans where one finishes: released scan_done wakes on the first finishing scan.
 	t.Run("10_two_scans_one_finishes", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s10") })
-		wakes := 0
 		deps := busyWaitLoopDeps()
 		deps.ScanCycleOpen = func(context.Context, string) bool { return true }
-		wireWakeCounter(&deps, &wakes)
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s10", map[string]any{
 			"conditions": []any{map[string]any{"kind": "scan_done"}},
@@ -265,35 +309,39 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
 		loop.Nudges.NudgeScanFinished(ctx, "s10", "scan-1", anchor.Envelope{ScanID: "scan-1", ScanStatus: "complete"})
-		twoScanEvaluatorWoke = !loop.Waits.IsSleeping("s10")
-		assertRecord(t, "two_scans_one_finishes", compatReplayRecord{"scan_done", 0, 1, max(0, wakes-1)}, compatReplayRecord{"scan_done", 0, 1, 0})
+		if loop.Waits.IsSleeping("s10") {
+			t.Fatal("expected s10 to wake on first finishing scan")
+		}
+		assertExactWake(t, "two_scans_one_finishes", rec, anchor.ScanFinished)
+		if rec.snapshot()[0].ScanID != "scan-1" {
+			t.Fatalf("woke scan_id = %q, want scan-1", rec.snapshot()[0].ScanID)
+		}
 	})
 
 	// 11. Dispatched workers idle with every result accounted: all_workers_idle satisfies immediately.
-	accountedIdleEvaluatorSatisfied := false
 	t.Run("11_dispatched_workers_idle_accounted", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s11") })
 		deps := busyWaitLoopDeps()
 		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s11", map[string]any{
 			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
 		})
 		testutil.FailErr(t, "wait", err)
-		accountedIdleEvaluatorSatisfied = res.Status == "all_workers_idle"
-		assertRecord(t, "dispatched_workers_idle_accounted", compatReplayRecord{res.Status, 0, 1, 0}, compatReplayRecord{"all_workers_idle", 0, 1, 0})
+		if res.Status != "all_workers_idle" || loop.Waits.IsSleeping("s11") || len(rec.snapshot()) != 0 {
+			t.Fatalf("accounted_idle observed res=%+v sleeping=%v wakes=%+v", res, loop.Waits.IsSleeping("s11"), rec.snapshot())
+		}
 	})
 
 	// 12. A worker reused for a second job: released next_worker_done by display name wakes on job-2.
-	reusedWorkerEvaluatorWoke := false
 	t.Run("12_worker_reused_second_job", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s12") })
-		wakes := 0
 		deps := busyWaitLoopDeps()
 		deps.WorkerName = func(context.Context, string) string { return "worker-alpha" }
-		wireWakeCounter(&deps, &wakes)
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s12", map[string]any{
 			"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{"worker-alpha"}}},
@@ -303,20 +351,20 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
 		loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s12", "job-2-of-worker-alpha", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
-		reusedWorkerEvaluatorWoke = !loop.Waits.IsSleeping("s12")
-		assertRecord(t, "worker_reused_second_job", compatReplayRecord{"next_worker_done", 0, 1, max(0, wakes-1)}, compatReplayRecord{"next_worker_done", 0, 1, 0})
+		if loop.Waits.IsSleeping("s12") {
+			t.Fatal("expected s12 to wake when reused worker-alpha finished job-2")
+		}
+		assertExactWake(t, "worker_reused_second_job", rec, anchor.WorkerTaskFinished)
 	})
 
 	// 13. A refusal while the process keeps running: released evaluator wakes on ProcessRefused.
-	runningRefusalEvaluatorWoke := false
 	t.Run("13_refusal_while_process_running", func(t *testing.T) {
 		loop := NewLoopEngine()
 		t.Cleanup(func() { loop.ForgetSession(ctx, "s13") })
-		wakes := 0
 		deps := busyWaitLoopDeps()
 		deps.ProcessState = func(string, string) (bool, bool) { return true, true }
 		deps.ProcessRunning = func(string, []string) bool { return true }
-		wireWakeCounter(&deps, &wakes)
+		rec := attachRecorder(&deps)
 		loop.SetDeps(deps)
 		res, err := runWait(t, loop, nil, "s13", map[string]any{
 			"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"proc-run-1"}}},
@@ -326,8 +374,13 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 			t.Fatalf("status = %q, want parked", res.Status)
 		}
 		loop.Nudges.NudgeProcessRefused(ctx, "s13", "proc-run-1", anchor.Envelope{Subject: "proc-run-1"})
-		runningRefusalEvaluatorWoke = !loop.Waits.IsSleeping("s13")
-		assertRecord(t, "refusal_while_process_running", compatReplayRecord{"process_refused", 0, 1, max(0, wakes-1)}, compatReplayRecord{"process_refused", 0, 1, 0})
+		if loop.Waits.IsSleeping("s13") {
+			t.Fatal("expected s13 to wake on ProcessRefused while process keeps running")
+		}
+		assertExactWake(t, "refusal_while_process_running", rec, anchor.ProcessRefused)
+		if rec.snapshot()[0].Subject != "proc-run-1" {
+			t.Fatalf("woke subject = %q, want proc-run-1", rec.snapshot()[0].Subject)
+		}
 	})
 
 	// 14. A lease recovered across a restart via RecoverWaitLeases.
@@ -347,13 +400,11 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 			t.Fatalf("pre-restart wait = %+v", res)
 		}
 
-		// Simulated crash/restart: fresh LoopEngine recovers the persisted v1.0.2 lease
-		// without retiring it through ForgetSession.
+		// Simulated crash/restart: fresh LoopEngine recovers the persisted lease.
 		loop2 := NewLoopEngine()
 		t.Cleanup(func() { loop2.ForgetSession(ctx, "s14") })
-		wakes := 0
 		deps2 := busyWaitLoopDeps()
-		wireWakeCounter(&deps2, &wakes)
+		rec2 := attachRecorder(&deps2)
 		loop2.SetDeps(deps2)
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(ctx, loop2.Subscriptions, waitStore))
 		if !loop2.Waits.IsSleeping("s14") {
@@ -363,30 +414,6 @@ func TestSD22WaitLeases14CaseCompatibilityReplayWithControl(t *testing.T) {
 		if loop2.Waits.IsSleeping("s14") {
 			t.Fatal("expected recovered s14 sleep to end on worker completion")
 		}
-		assertRecord(t, "lease_recovered_across_restart", compatReplayRecord{"next_worker_done", 0, 1, max(0, wakes-1)}, compatReplayRecord{"next_worker_done", 0, 1, 0})
-	})
-
-	// Control (SD22 section 6): a query translation over the successor relations
-	// (scans_settled, unaccounted done tasks, job-ID-bound task, process_done
-	// state=done) diverges on at least the 4 required cases: two-scan,
-	// accounted-idle, reused-worker, and running-refusal.
-	t.Run("control_query_translation_diverges", func(t *testing.T) {
-		translatedTwoScanWoke := false
-		translatedAccountedIdleWoke := false
-		translatedReusedWorkerWoke := false
-		translatedRunningRefusalWoke := false
-
-		if !twoScanEvaluatorWoke || translatedTwoScanWoke == twoScanEvaluatorWoke {
-			t.Fatalf("control failed to distinguish two-scan: eval=%v trans=%v", twoScanEvaluatorWoke, translatedTwoScanWoke)
-		}
-		if !accountedIdleEvaluatorSatisfied || translatedAccountedIdleWoke == accountedIdleEvaluatorSatisfied {
-			t.Fatalf("control failed to distinguish accounted-idle: eval=%v trans=%v", accountedIdleEvaluatorSatisfied, translatedAccountedIdleWoke)
-		}
-		if !reusedWorkerEvaluatorWoke || translatedReusedWorkerWoke == reusedWorkerEvaluatorWoke {
-			t.Fatalf("control failed to distinguish reused-worker: eval=%v trans=%v", reusedWorkerEvaluatorWoke, translatedReusedWorkerWoke)
-		}
-		if !runningRefusalEvaluatorWoke || translatedRunningRefusalWoke == runningRefusalEvaluatorWoke {
-			t.Fatalf("control failed to distinguish running-refusal: eval=%v trans=%v", runningRefusalEvaluatorWoke, translatedRunningRefusalWoke)
-		}
+		assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.WorkerTaskFinished)
 	})
 }

@@ -322,6 +322,7 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	}
 	if _, err := questionledgers.ArbitratePresentation(ctx, tx, questionledgers.EventOccurrence(pinnedEv.GlobalSeq), "coord-1", questionledgers.Claimant{
 		Kind: questionledgers.ClaimantAmbientPending,
+		ID:   "fallback_kick",
 	}); err != nil {
 		_ = tx.Rollback()
 		testutil.FailErr(t, "reserve pinned event", err)
@@ -371,9 +372,18 @@ func TestPresentationArbiterHostOnlyPrimaryAndAgentReferenceMatches(t *testing.T
 		t.Fatalf("agent primary claim err = %v, want ErrAgentPrimaryClaimRefused", err)
 	}
 
+	// Empty initial claimant ID is rejected (fail closed).
+	if _, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+		Kind: questionledgers.ClaimantAmbientPending,
+		ID:   "",
+	}); !errors.Is(err, questionledgers.ErrClaimantIDRequired) {
+		t.Fatalf("empty initial claimant err = %v, want ErrClaimantIDRequired", err)
+	}
+
 	// Ambient pending reservation converts to host plan and suppresses ambient.
 	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
 		Kind: questionledgers.ClaimantAmbientPending,
+		ID:   "fallback_kick",
 	})
 	if err != nil || !res.Granted {
 		t.Fatalf("ambient_pending reserve = (%+v, %v), want Granted=true", res, err)
@@ -383,16 +393,21 @@ func TestPresentationArbiterHostOnlyPrimaryAndAgentReferenceMatches(t *testing.T
 		ID:        "promotion_pending",
 		ReceiptID: "rcpt-plan-1",
 	})
-	if err != nil || !planRes.Granted || !planRes.SuppressedAmbient {
-		t.Fatalf("host_plan claim = (%+v, %v), want Granted=true SuppressedAmbient=true", planRes, err)
+	if err != nil || !planRes.Granted || !planRes.SuppressedAmbient || planRes.ClaimGeneration <= res.ClaimGeneration {
+		t.Fatalf("host_plan claim = (%+v, %v), want Granted=true SuppressedAmbient=true bumped generation", planRes, err)
 	}
-	if err := questionledgers.MarkPresentedTx(ctx, tx, planRes.ArbitrationID, "rcpt-plan-1"); err != nil {
+	// Stale acknowledgment from the pre-transfer ambient owner is rejected.
+	if err := questionledgers.MarkPresentedTx(ctx, tx, res.ArbitrationID, res.Owner(), "rcpt-stale-ambient"); !errors.Is(err, questionledgers.ErrPresentationOwnershipLost) {
+		t.Fatalf("stale pre-transfer ack err = %v, want ErrPresentationOwnershipLost", err)
+	}
+	if err := questionledgers.MarkPresentedTx(ctx, tx, planRes.ArbitrationID, planRes.Owner(), "rcpt-plan-1"); err != nil {
 		testutil.FailErr(t, "mark presented", err)
 	}
 
 	// Second primary claim for the same destination is denied.
 	dupRes, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
 		Kind: questionledgers.ClaimantAmbient,
+		ID:   "ambient-dup",
 	})
 	if err != nil || dupRes.Granted || dupRes.State != questionledgers.PresentationPresented {
 		t.Fatalf("duplicate primary claim = (%+v, %v), want Granted=false State=presented", dupRes, err)
@@ -401,6 +416,7 @@ func TestPresentationArbiterHostOnlyPrimaryAndAgentReferenceMatches(t *testing.T
 	// Independent destination gets its own primary presentation.
 	otherRes, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-2", questionledgers.Claimant{
 		Kind: questionledgers.ClaimantAmbient,
+		ID:   "ambient-coord-2",
 	})
 	if err != nil || !otherRes.Granted {
 		t.Fatalf("second destination claim = (%+v, %v), want Granted=true", otherRes, err)
@@ -492,7 +508,8 @@ func TestArbiterGuardedSameClaimantRecoverySingleAckAndSessionDeletion(t *testin
 		t.Fatalf("initial reserve = %+v, want Granted=true Recovered=false", first)
 	}
 
-	// 2. Different claimant (or empty claimant ID) is denied while reserved.
+	// 2. Different claimant is denied, empty claimant ID returns ErrClaimantIDRequired,
+	// and a concurrent live callback without AllowRecovery is denied.
 	other, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
 		Kind: questionledgers.ClaimantAmbient,
 		ID:   "other_claimant",
@@ -501,34 +518,54 @@ func TestArbiterGuardedSameClaimantRecoverySingleAckAndSessionDeletion(t *testin
 	if other.Granted {
 		t.Fatalf("other claimant must not steal reservation: %+v", other)
 	}
-	emptyID, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+	if _, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
 		Kind: questionledgers.ClaimantAmbient,
 		ID:   "",
-	})
-	testutil.FailErr(t, "empty claimant denied", err)
-	if emptyID.Granted {
-		t.Fatalf("empty claimant ID must not recover reservation: %+v", emptyID)
+	}); !errors.Is(err, questionledgers.ErrClaimantIDRequired) {
+		t.Fatalf("empty claimant ID err = %v, want ErrClaimantIDRequired", err)
 	}
-
-	// 3. Same claimant with matching non-empty (kind, id) recovers reservation.
-	rec, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+	concurrentLive, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
 		Kind:      questionledgers.ClaimantAmbient,
 		ID:        "worker_outcome:job-rec",
-		ReceiptID: "rcpt-recovered",
+		ReceiptID: "rcpt-initial",
 	})
-	testutil.FailErr(t, "same-claimant recovery", err)
-	if !rec.Granted || !rec.Recovered || rec.ArbitrationID != first.ArbitrationID {
-		t.Fatalf("same-claimant recovery = %+v, want Granted=true Recovered=true same ArbitrationID", rec)
+	testutil.FailErr(t, "concurrent live callback denied", err)
+	if concurrentLive.Granted {
+		t.Fatalf("concurrent live callback without AllowRecovery must be denied: %+v", concurrentLive)
 	}
 
-	// 4. Single acknowledgment: first MarkPresentedTx succeeds; second returns
-	// ErrPresentationAlreadyAcknowledged and preserves the first receipt.
-	testutil.FailErr(t, "first MarkPresentedTx", questionledgers.MarkPresentedTx(ctx, tx, rec.ArbitrationID, "rcpt-final-1"))
-	err = questionledgers.MarkPresentedTx(ctx, tx, rec.ArbitrationID, "rcpt-overwrite-attempt")
+	// 3. Recovery with a changed receipt is rejected; recovery with the matching
+	// receipt bumps claim_generation and fences the stale first owner.
+	if _, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+		Kind:          questionledgers.ClaimantAmbient,
+		ID:            "worker_outcome:job-rec",
+		ReceiptID:     "rcpt-changed-mismatch",
+		AllowRecovery: true,
+	}); !errors.Is(err, questionledgers.ErrPresentationReceiptMismatch) {
+		t.Fatalf("changed receipt recovery err = %v, want ErrPresentationReceiptMismatch", err)
+	}
+	rec, err := questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{
+		Kind:          questionledgers.ClaimantAmbient,
+		ID:            "worker_outcome:job-rec",
+		ReceiptID:     "rcpt-initial",
+		AllowRecovery: true,
+	})
+	testutil.FailErr(t, "same-claimant recovery", err)
+	if !rec.Granted || !rec.Recovered || rec.ArbitrationID != first.ArbitrationID || rec.ClaimGeneration != first.ClaimGeneration+1 {
+		t.Fatalf("same-claimant recovery = %+v, want Granted=true Recovered=true bumped generation", rec)
+	}
+	if err := questionledgers.MarkPresentedTx(ctx, tx, first.ArbitrationID, first.Owner(), "rcpt-stale"); !errors.Is(err, questionledgers.ErrPresentationOwnershipLost) {
+		t.Fatalf("stale pre-recovery ack err = %v, want ErrPresentationOwnershipLost", err)
+	}
+
+	// 4. Single acknowledgment: first MarkPresentedTx with current owner succeeds;
+	// second returns ErrPresentationAlreadyAcknowledged and preserves the first receipt.
+	testutil.FailErr(t, "first MarkPresentedTx", questionledgers.MarkPresentedTx(ctx, tx, rec.ArbitrationID, rec.Owner(), "rcpt-final-1"))
+	err = questionledgers.MarkPresentedTx(ctx, tx, rec.ArbitrationID, rec.Owner(), "rcpt-overwrite-attempt")
 	if !errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) {
 		t.Fatalf("second MarkPresentedTx err = %v, want ErrPresentationAlreadyAcknowledged", err)
 	}
-	if err := questionledgers.MarkPresentedTx(ctx, tx, "missing-arb-id", "rcpt"); !errors.Is(err, questionledgers.ErrArbitrationNotFound) {
+	if err := questionledgers.MarkPresentedTx(ctx, tx, "missing-arb-id", rec.Owner(), "rcpt"); !errors.Is(err, questionledgers.ErrArbitrationNotFound) {
 		t.Fatalf("missing arbitration err = %v, want ErrArbitrationNotFound", err)
 	}
 	var storedReceipt string
@@ -536,6 +573,30 @@ func TestArbiterGuardedSameClaimantRecoverySingleAckAndSessionDeletion(t *testin
 		`SELECT receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`, rec.ArbitrationID).Scan(&storedReceipt))
 	if storedReceipt != "rcpt-final-1" {
 		t.Fatalf("stored receipt = %q, want rcpt-final-1", storedReceipt)
+	}
+
+	// 5. Durable admission recovery settles a reserved row without re-delivery.
+	occDur := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "worker_terminal:job-durable"}
+	durClaimant := questionledgers.Claimant{
+		Kind:      questionledgers.ClaimantAmbient,
+		ID:        "worker_outcome:job-durable",
+		ReceiptID: "rcpt-durable-1",
+	}
+	durRes, err := questionledgers.ArbitratePresentation(ctx, tx, occDur, "coord-1", durClaimant)
+	testutil.FailErr(t, "reserve durable occ", err)
+	if !durRes.Granted {
+		t.Fatalf("durable reserve = %+v, want Granted=true", durRes)
+	}
+	confirmed, err := questionledgers.ConfirmDurableAdmissionTx(ctx, tx, occDur, "coord-1", durClaimant, "rcpt-durable-1")
+	testutil.FailErr(t, "confirm durable admission", err)
+	if !confirmed {
+		t.Fatalf("ConfirmDurableAdmissionTx = false, want true")
+	}
+	var durState, durReceipt string
+	testutil.FailErr(t, "read durable row", tx.QueryRowContext(ctx,
+		`SELECT state, receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`, durRes.ArbitrationID).Scan(&durState, &durReceipt))
+	if durState != string(questionledgers.PresentationPresented) || durReceipt != "rcpt-durable-1" {
+		t.Fatalf("durable row = (%q, %q), want (presented, rcpt-durable-1)", durState, durReceipt)
 	}
 
 	// Same claimant retry AFTER acknowledgment is denied.

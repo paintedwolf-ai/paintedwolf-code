@@ -18,6 +18,19 @@ import (
 // presentation; agent watches record reference matches instead.
 var ErrAgentPrimaryClaimRefused = errors.New("agent watches cannot claim primary presentation")
 
+// ErrClaimantIDRequired is returned when ArbitratePresentation receives an
+// empty claimant ID. Every host claimant must supply a stable non-empty
+// identity so ownership can be fenced through admission and acknowledgment.
+var ErrClaimantIDRequired = errors.New("presentation claimant_id required")
+
+// ErrPresentationReceiptMismatch is returned when same-claimant recovery
+// attempts to change an already-recorded delivery receipt.
+var ErrPresentationReceiptMismatch = errors.New("presentation recovery receipt mismatch")
+
+// ErrPresentationOwnershipLost is returned when MarkPresentedTx is called by a
+// stale claimant or stale generation (for example after transfer or recovery).
+var ErrPresentationOwnershipLost = errors.New("presentation arbitration ownership lost")
+
 // ErrPresentationAlreadyAcknowledged is returned when MarkPresentedTx is called
 // for an arbitration that has already been acknowledged as presented.
 var ErrPresentationAlreadyAcknowledged = errors.New("presentation arbitration already acknowledged")
@@ -99,6 +112,19 @@ type Claimant struct {
 	Kind      ClaimantKind
 	ID        string
 	ReceiptID string
+	// AllowRecovery permits guarded same-claimant recovery of an existing
+	// reserved row when the claimant's (Kind, ID) matches and the receipt is
+	// unchanged. Live delivery callbacks must leave AllowRecovery false so a
+	// concurrent callback cannot regain an in-flight reservation.
+	AllowRecovery bool
+}
+
+// PresentationOwner fences MarkPresentedTx to the exact claimant and generation
+// that won ArbitratePresentation.
+type PresentationOwner struct {
+	Kind       ClaimantKind
+	ID         string
+	Generation int64
 }
 
 // ArbitrationResult describes the outcome of ArbitratePresentation.
@@ -107,10 +133,22 @@ type ArbitrationResult struct {
 	Granted           bool
 	Recovered         bool
 	State             PresentationState
+	ClaimantKind      ClaimantKind
+	ClaimantID        string
+	ClaimGeneration   int64
 	ExistingClaimant  ClaimantKind
 	ExistingClaimID   string
 	ExistingReceiptID string
 	SuppressedAmbient bool
+}
+
+// Owner returns the fenced PresentationOwner token for a granted arbitration.
+func (r ArbitrationResult) Owner() PresentationOwner {
+	return PresentationOwner{
+		Kind:       r.ClaimantKind,
+		ID:         r.ClaimantID,
+		Generation: r.ClaimGeneration,
+	}
 }
 
 // ArbitratePresentation decides primary presentation inside tx for one
@@ -127,6 +165,10 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 	if claimant.Kind != ClaimantAmbientPending && claimant.Kind != ClaimantAmbient && claimant.Kind != ClaimantHostPlan {
 		return ArbitrationResult{}, fmt.Errorf("questionledgers: unsupported claimant kind %q", claimant.Kind)
 	}
+	claimantID := strings.TrimSpace(claimant.ID)
+	if claimantID == "" {
+		return ArbitrationResult{}, ErrClaimantIDRequired
+	}
 	occKey, err := occurrence.Key()
 	if err != nil {
 		return ArbitrationResult{}, err
@@ -136,32 +178,37 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 		return ArbitrationResult{}, errors.New("questionledgers: destination session required")
 	}
 	now := timelayout.Format(time.Now().UTC())
+	reqReceipt := strings.TrimSpace(claimant.ReceiptID)
 
 	var existingID, existingState, existingKind, existingClaimantID, existingReceipt string
+	var existingGen int64
 	err = tx.QueryRowContext(ctx, `
-		SELECT arbitration_id, state, claimant_kind, claimant_id, receipt_id
+		SELECT arbitration_id, state, claimant_kind, claimant_id, claim_generation, receipt_id
 		FROM presentation_arbitrations
 		WHERE occurrence_key = ? AND destination_session_id = ?`,
 		occKey, dest,
-	).Scan(&existingID, &existingState, &existingKind, &existingClaimantID, &existingReceipt)
+	).Scan(&existingID, &existingState, &existingKind, &existingClaimantID, &existingGen, &existingReceipt)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		arbID := uuid.NewString()
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO presentation_arbitrations (
 				arbitration_id, occurrence_key, destination_session_id,
-				state, claimant_kind, claimant_id, receipt_id, suppressed_by,
+				state, claimant_kind, claimant_id, claim_generation, receipt_id, suppressed_by,
 				created_at, updated_at
-			) VALUES (?, ?, ?, 'reserved', ?, ?, ?, '', ?, ?)`,
-			arbID, occKey, dest, string(claimant.Kind), strings.TrimSpace(claimant.ID),
-			strings.TrimSpace(claimant.ReceiptID), now, now,
+			) VALUES (?, ?, ?, 'reserved', ?, ?, 1, ?, '', ?, ?)`,
+			arbID, occKey, dest, string(claimant.Kind), claimantID,
+			reqReceipt, now, now,
 		); err != nil {
 			return ArbitrationResult{}, fmt.Errorf("insert presentation_arbitrations: %w", err)
 		}
 		return ArbitrationResult{
-			ArbitrationID: arbID,
-			Granted:       true,
-			State:         PresentationReserved,
+			ArbitrationID:   arbID,
+			Granted:         true,
+			State:           PresentationReserved,
+			ClaimantKind:    claimant.Kind,
+			ClaimantID:      claimantID,
+			ClaimGeneration: 1,
 		}, nil
 	}
 	if err != nil {
@@ -174,6 +221,7 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 			ArbitrationID:     existingID,
 			Granted:           false,
 			State:             PresentationPresented,
+			ClaimGeneration:   existingGen,
 			ExistingClaimant:  ClaimantKind(existingKind),
 			ExistingClaimID:   existingClaimantID,
 			ExistingReceiptID: existingReceipt,
@@ -181,21 +229,23 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 	}
 
 	// An ambient_pending reservation converts to a matching host plan (suppressing
-	// ambient with a receipt naming the plan) or falls back to ambient.
+	// ambient with a receipt naming the plan) or falls back to ambient, bumping
+	// claim_generation so the previous holder's acknowledgment is fenced.
 	if ClaimantKind(existingKind) == ClaimantAmbientPending && (claimant.Kind == ClaimantHostPlan || claimant.Kind == ClaimantAmbient) {
 		suppressedBy := ""
 		if claimant.Kind == ClaimantHostPlan {
-			suppressedBy = strings.TrimSpace(claimant.ID)
+			suppressedBy = claimantID
 		}
-		nextReceipt := strings.TrimSpace(claimant.ReceiptID)
+		nextReceipt := reqReceipt
 		if nextReceipt == "" {
 			nextReceipt = existingReceipt
 		}
+		nextGen := existingGen + 1
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE presentation_arbitrations
-			SET claimant_kind = ?, claimant_id = ?, receipt_id = ?, suppressed_by = ?, updated_at = ?
-			WHERE arbitration_id = ?`,
-			string(claimant.Kind), strings.TrimSpace(claimant.ID), nextReceipt, suppressedBy, now, existingID,
+			SET claimant_kind = ?, claimant_id = ?, claim_generation = ?, receipt_id = ?, suppressed_by = ?, updated_at = ?
+			WHERE arbitration_id = ? AND state = 'reserved' AND claim_generation = ?`,
+			string(claimant.Kind), claimantID, nextGen, nextReceipt, suppressedBy, now, existingID, existingGen,
 		); err != nil {
 			return ArbitrationResult{}, fmt.Errorf("convert ambient_pending reservation: %w", err)
 		}
@@ -203,26 +253,33 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 			ArbitrationID:     existingID,
 			Granted:           true,
 			State:             PresentationReserved,
+			ClaimantKind:      claimant.Kind,
+			ClaimantID:        claimantID,
+			ClaimGeneration:   nextGen,
 			SuppressedAmbient: claimant.Kind == ClaimantHostPlan,
 		}, nil
 	}
 
-	// Guarded same-claimant crash recovery: a reserved arbitration whose
-	// claimant retries with the exact same non-empty (claimant_kind, claimant_id)
-	// before MarkPresentedTx committed may recover its reservation.
-	claimantID := strings.TrimSpace(claimant.ID)
-	if PresentationState(existingState) == PresentationReserved &&
+	// Guarded same-claimant crash recovery: only when explicitly requested with
+	// AllowRecovery=true, exact matching (claimant_kind, claimant_id), and an
+	// unchanged receipt. Bumps claim_generation to fence any prior live holder.
+	if claimant.AllowRecovery &&
+		PresentationState(existingState) == PresentationReserved &&
 		ClaimantKind(existingKind) == claimant.Kind &&
-		claimantID != "" && existingClaimantID == claimantID {
-		nextReceipt := strings.TrimSpace(claimant.ReceiptID)
-		if nextReceipt == "" {
-			nextReceipt = existingReceipt
+		existingClaimantID == claimantID {
+		if existingReceipt != "" && reqReceipt != "" && reqReceipt != existingReceipt {
+			return ArbitrationResult{}, fmt.Errorf("%w: existing=%q requested=%q", ErrPresentationReceiptMismatch, existingReceipt, reqReceipt)
 		}
+		nextReceipt := existingReceipt
+		if nextReceipt == "" {
+			nextReceipt = reqReceipt
+		}
+		nextGen := existingGen + 1
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE presentation_arbitrations
-			SET receipt_id = ?, updated_at = ?
-			WHERE arbitration_id = ? AND state = 'reserved'`,
-			nextReceipt, now, existingID,
+			SET claim_generation = ?, receipt_id = ?, updated_at = ?
+			WHERE arbitration_id = ? AND state = 'reserved' AND claim_generation = ?`,
+			nextGen, nextReceipt, now, existingID, existingGen,
 		); err != nil {
 			return ArbitrationResult{}, fmt.Errorf("recover same-claimant reservation: %w", err)
 		}
@@ -231,6 +288,9 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 			Granted:           true,
 			Recovered:         true,
 			State:             PresentationReserved,
+			ClaimantKind:      claimant.Kind,
+			ClaimantID:        claimantID,
+			ClaimGeneration:   nextGen,
 			ExistingClaimant:  ClaimantKind(existingKind),
 			ExistingClaimID:   existingClaimantID,
 			ExistingReceiptID: nextReceipt,
@@ -241,6 +301,7 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 		ArbitrationID:     existingID,
 		Granted:           false,
 		State:             PresentationState(existingState),
+		ClaimGeneration:   existingGen,
 		ExistingClaimant:  ClaimantKind(existingKind),
 		ExistingClaimID:   existingClaimantID,
 		ExistingReceiptID: existingReceipt,
@@ -248,16 +309,19 @@ func ArbitratePresentation(ctx context.Context, tx *sql.Tx, occurrence Occurrenc
 }
 
 // MarkPresentedTx transitions a reserved presentation arbitration to presented
-// inside tx. It enforces single acknowledgment: a second call for an already
-// presented arbitration returns ErrPresentationAlreadyAcknowledged without
-// modifying the stored receipt.
-func MarkPresentedTx(ctx context.Context, tx *sql.Tx, arbitrationID, receiptID string) error {
+// inside tx. It fences ownership on exact (arbitration_id, claimant_kind,
+// claimant_id, claim_generation) and enforces single acknowledgment.
+func MarkPresentedTx(ctx context.Context, tx *sql.Tx, arbitrationID string, owner PresentationOwner, receiptID string) error {
 	if tx == nil {
 		return errors.New("questionledgers: transaction required")
 	}
 	arbID := strings.TrimSpace(arbitrationID)
 	if arbID == "" {
 		return ErrArbitrationNotFound
+	}
+	ownerID := strings.TrimSpace(owner.ID)
+	if ownerID == "" || owner.Generation <= 0 || owner.Kind == "" {
+		return ErrPresentationOwnershipLost
 	}
 	now := timelayout.Format(time.Now().UTC())
 	rcpt := strings.TrimSpace(receiptID)
@@ -266,8 +330,12 @@ func MarkPresentedTx(ctx context.Context, tx *sql.Tx, arbitrationID, receiptID s
 		SET state = 'presented',
 		    receipt_id = CASE WHEN ? != '' THEN ? ELSE receipt_id END,
 		    updated_at = ?
-		WHERE arbitration_id = ? AND state = 'reserved'`,
-		rcpt, rcpt, now, arbID,
+		WHERE arbitration_id = ?
+		  AND state = 'reserved'
+		  AND claimant_kind = ?
+		  AND claimant_id = ?
+		  AND claim_generation = ?`,
+		rcpt, rcpt, now, arbID, string(owner.Kind), ownerID, owner.Generation,
 	)
 	if err != nil {
 		return err
@@ -279,11 +347,13 @@ func MarkPresentedTx(ctx context.Context, tx *sql.Tx, arbitrationID, receiptID s
 	if affected == 1 {
 		return nil
 	}
-	var currentState string
-	err = tx.QueryRowContext(ctx,
-		`SELECT state FROM presentation_arbitrations WHERE arbitration_id = ?`,
+	var currentState, currentKind, currentID string
+	var currentGen int64
+	err = tx.QueryRowContext(ctx, `
+		SELECT state, claimant_kind, claimant_id, claim_generation
+		FROM presentation_arbitrations WHERE arbitration_id = ?`,
 		arbID,
-	).Scan(&currentState)
+	).Scan(&currentState, &currentKind, &currentID, &currentGen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrArbitrationNotFound
 	}
@@ -293,7 +363,47 @@ func MarkPresentedTx(ctx context.Context, tx *sql.Tx, arbitrationID, receiptID s
 	if PresentationState(currentState) == PresentationPresented {
 		return ErrPresentationAlreadyAcknowledged
 	}
+	if ClaimantKind(currentKind) != owner.Kind || currentID != ownerID || currentGen != owner.Generation {
+		return ErrPresentationOwnershipLost
+	}
 	return fmt.Errorf("questionledgers: arbitration %s in non-reserved state %q", arbID, currentState)
+}
+
+// ConfirmDurableAdmissionTx settles a reserved arbitration from durable
+// admission evidence (for example after a crash between admitting a wake and
+// running MarkPresentedTx) without re-delivering. Returns (true, nil) when the
+// reservation was settled to presented, or (false, nil) if already presented.
+func ConfirmDurableAdmissionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	occurrence OccurrenceIdentity,
+	destinationSessionID string,
+	claimant Claimant,
+	durableReceiptID string,
+) (bool, error) {
+	if tx == nil {
+		return false, errors.New("questionledgers: transaction required")
+	}
+	durableReceiptID = strings.TrimSpace(durableReceiptID)
+	if durableReceiptID == "" {
+		return false, errors.New("questionledgers: durable admission receipt required")
+	}
+	claimant.AllowRecovery = true
+	claimant.ReceiptID = durableReceiptID
+	res, err := ArbitratePresentation(ctx, tx, occurrence, destinationSessionID, claimant)
+	if err != nil {
+		return false, err
+	}
+	if !res.Granted {
+		if res.State == PresentationPresented {
+			return false, nil
+		}
+		return false, ErrPresentationOwnershipLost
+	}
+	if err := MarkPresentedTx(ctx, tx, res.ArbitrationID, res.Owner(), durableReceiptID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ReferenceMatchInput records an agent watch's reference match without claiming

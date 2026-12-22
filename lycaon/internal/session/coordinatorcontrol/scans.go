@@ -3,6 +3,8 @@ package coordinatorcontrol
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -19,13 +21,15 @@ type ScanEvidenceRuns interface {
 	ActiveRunOwnsScanEvidence(context.Context, string) bool
 }
 type Scans struct {
-	Sessions            ScanSessions
-	Runtime             *coordinator.Runtime
-	Wait                ScanWaitState
-	Evidence            ScanEvidenceRuns
-	Arbiter             interface{ BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) }
-	WatchSessions       func(ctx context.Context) ([]string, error)
-	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) bool
+	Sessions                ScanSessions
+	Runtime                 *coordinator.Runtime
+	Wait                    ScanWaitState
+	Evidence                ScanEvidenceRuns
+	Arbiter                 interface{ BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) }
+	DurableAdmissionReceipt func(ctx context.Context, sessionID, scanID string) (receiptID string, admitted bool, err error)
+	OnArbitrationError      func(ctx context.Context, sessionID, scanID string, err error)
+	WatchSessions           func(ctx context.Context) ([]string, error)
+	OnWatchScanFinished     func(ctx context.Context, sessionID string, scan api.CodeScan) bool
 }
 
 const scanDeltaNoteLimit = 8
@@ -38,16 +42,31 @@ type ScanWaitState struct {
 }
 
 func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
+	_ = m.FinishedErr(ctx, scan)
+}
+
+// FinishedErr delivers scan completion wakes through the fenced presentation
+// arbiter, failing closed on transaction or acknowledgment errors so callers
+// can preserve the wake for retry without bypassing arbitration.
+func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 	if m == nil || m.Wait.Requested == nil {
-		return
+		return nil
 	}
 	loop := m.Runtime.CoordinatorLoop()
 	wokeWait := map[string]bool{}
+	var errs []error
 	for _, sessionID := range loop.Waits.SessionsSleepingOn(loopwake.WaitTriggerScanDone) {
 		if !m.Wait.Requested(ctx, sessionID, scan.ID) {
 			continue
 		}
-		proceed, ack := m.arbitrateScanPresentation(ctx, sessionID, scan.ID)
+		proceed, ack, err := m.arbitrateScanPresentation(ctx, sessionID, scan.ID)
+		if err != nil {
+			errs = append(errs, err)
+			if m.OnArbitrationError != nil {
+				m.OnArbitrationError(ctx, sessionID, scan.ID, err)
+			}
+			continue
+		}
 		if !proceed {
 			wokeWait[sessionID] = true
 			continue
@@ -59,7 +78,12 @@ func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 			ScanCategories:    scanCategoriesLabel(scan.Categories),
 			ScanFindingsCount: scan.FindingsCount,
 		})
-		ack()
+		if ackErr := ack(); ackErr != nil {
+			errs = append(errs, ackErr)
+			if m.OnArbitrationError != nil {
+				m.OnArbitrationError(ctx, sessionID, scan.ID, ackErr)
+			}
+		}
 	}
 	if m.WatchSessions != nil && m.OnWatchScanFinished != nil {
 		if ids, err := m.WatchSessions(ctx); err == nil {
@@ -71,49 +95,70 @@ func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 			}
 		}
 	}
+	return errors.Join(errs...)
 }
-func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID string) (bool, func()) {
+func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID string) (bool, func() error, error) {
 	if m.Arbiter == nil {
-		return true, func() {}
+		return true, func() error { return nil }, nil
+	}
+	occ := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:" + strings.TrimSpace(scanID)}
+	claimID := "scan_wait:" + strings.TrimSpace(scanID)
+	claimant := questionledgers.Claimant{
+		Kind:      questionledgers.ClaimantAmbient,
+		ID:        claimID,
+		ReceiptID: claimID,
+	}
+	if m.DurableAdmissionReceipt != nil {
+		durableReceipt, admitted, err := m.DurableAdmissionReceipt(ctx, sessionID, scanID)
+		if err != nil {
+			return false, nil, fmt.Errorf("check durable scan admission for %s: %w", scanID, err)
+		}
+		if admitted {
+			tx, err := m.Arbiter.BeginTx(ctx, nil)
+			if err != nil {
+				return false, nil, fmt.Errorf("begin durable scan admission tx for %s: %w", scanID, err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			if _, err := questionledgers.ConfirmDurableAdmissionTx(ctx, tx, occ, sessionID, claimant, durableReceipt); err != nil {
+				return false, nil, fmt.Errorf("confirm durable scan admission for %s: %w", scanID, err)
+			}
+			if err := tx.Commit(); err != nil {
+				return false, nil, fmt.Errorf("commit durable scan admission for %s: %w", scanID, err)
+			}
+			return false, nil, nil
+		}
 	}
 	tx, err := m.Arbiter.BeginTx(ctx, nil)
 	if err != nil {
-		return true, func() {}
+		return false, nil, fmt.Errorf("begin scan presentation tx for %s: %w", scanID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	claimID := "scan_wait:" + strings.TrimSpace(scanID)
-	res, err := questionledgers.ArbitratePresentation(
-		ctx,
-		tx,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:" + strings.TrimSpace(scanID)},
-		sessionID,
-		questionledgers.Claimant{
-			Kind:      questionledgers.ClaimantAmbient,
-			ID:        claimID,
-			ReceiptID: claimID,
-		},
-	)
+	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, sessionID, claimant)
 	if err != nil {
-		return true, func() {}
+		return false, nil, fmt.Errorf("arbitrate scan presentation for %s: %w", scanID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return true, func() {}
+		return false, nil, fmt.Errorf("commit scan presentation for %s: %w", scanID, err)
 	}
 	if !res.Granted {
-		return false, func() {}
+		return false, nil, nil
 	}
 	arbID := res.ArbitrationID
-	return true, func() {
+	owner := res.Owner()
+	return true, func() error {
 		ackTx, ackErr := m.Arbiter.BeginTx(ctx, nil)
 		if ackErr != nil {
-			return
+			return fmt.Errorf("begin scan presentation ack tx for %s: %w", scanID, ackErr)
 		}
 		defer func() { _ = ackTx.Rollback() }()
-		if err := questionledgers.MarkPresentedTx(ctx, ackTx, arbID, claimID); err != nil {
-			return
+		if err := questionledgers.MarkPresentedTx(ctx, ackTx, arbID, owner, claimID); err != nil {
+			return fmt.Errorf("ack scan presentation for %s: %w", scanID, err)
 		}
-		_ = ackTx.Commit()
-	}
+		if err := ackTx.Commit(); err != nil {
+			return fmt.Errorf("commit scan presentation ack for %s: %w", scanID, err)
+		}
+		return nil
+	}, nil
 }
 
 func scanCategoriesLabel(categories []api.ScanCategory) string {
