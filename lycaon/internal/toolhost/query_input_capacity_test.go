@@ -5,11 +5,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/guidancetest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
@@ -139,5 +143,61 @@ func TestCommandQueryStreamsBeyondCapturedInputCapacity(t *testing.T) {
 	}
 	if held := memory().InUse(); held.Working != 0 || held.State > 64<<10 {
 		t.Fatalf("larger query leases remain %+v", held)
+	}
+}
+
+type advanceOnQueryTimerClock struct {
+	*programtest.ManualClock
+	target  time.Duration
+	advance time.Duration
+	fired   atomic.Bool
+}
+
+func (c *advanceOnQueryTimerClock) AfterFunc(d time.Duration, f func()) func() bool {
+	stop := c.ManualClock.AfterFunc(d, f)
+	if d == c.target && c.fired.CompareAndSwap(false, true) {
+		c.Advance(c.advance)
+	}
+	return stop
+}
+
+func declaredQueryElapsedLimitMS(t *testing.T) int64 {
+	t.Helper()
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "toolcontract.ReadOnlyLanguageV1 failed", err)
+	for _, limit := range catalog.Language.Limits {
+		if limit.ID == "query_elapsed_ms" {
+			return limit.Maximum
+		}
+	}
+	t.Fatal("catalog missing query_elapsed_ms limit")
+	return 0
+}
+
+func TestCommandQueryElapsedBudgetUsesRuntimeClock(t *testing.T) {
+	maximumMS := declaredQueryElapsedLimitMS(t)
+	queryLimit := time.Duration(maximumMS) * time.Millisecond
+	clock := &advanceOnQueryTimerClock{
+		ManualClock: programtest.NewManualClock(),
+		target:      queryLimit,
+		advance:     queryLimit + time.Millisecond,
+	}
+	env := newPipeSemanticsEnvWithClock(t, clock)
+
+	path := filepath.Join(env.Dir, "one.json")
+	testutil.FailErr(t, "write fixture", os.WriteFile(path, []byte("0\n"), 0o600))
+
+	out, err := env.Call(t, t.Context(), `jq . one.json`)
+	testutil.FailErr(t, "env.Call failed", err)
+	result := decodePipeOutcome(t, out)
+	if !clock.fired.Load() {
+		t.Fatalf("jq did not arm query_elapsed_ms (%v) on Runtime.Clock", queryLimit)
+	}
+	if result.StopCode != "COMMAND_LIMIT_EXCEEDED" || result.Refusal == nil || result.Refusal.Code != "COMMAND_LIMIT_EXCEEDED" {
+		t.Fatalf("query elapsed refusal = %+v (refusal=%+v), want COMMAND_LIMIT_EXCEEDED", result, result.Refusal)
+	}
+	details := result.Refusal.Details
+	if details["limit_id"] != "query_elapsed_ms" || details["maximum"] != float64(maximumMS) || details["observed"] != float64(maximumMS+1) {
+		t.Fatalf("query elapsed refusal details = %+v, want limit_id=query_elapsed_ms maximum=%d observed=%d", details, maximumMS, maximumMS+1)
 	}
 }
