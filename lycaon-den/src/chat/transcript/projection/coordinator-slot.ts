@@ -8,6 +8,7 @@ import {
 } from "./draft-model.ts";
 import { messageGeneratingTokens } from "./generating-tokens.ts";
 import type { TranscriptItem } from "./transcript-item-model.ts";
+import { DRAFT_STATUS, MESSAGE_LIVE_STATUS } from "../../../api/vocab.generated.ts";
 
 type CoordinatorDraftItem = Extract<TranscriptItem, { kind: "draft" }>;
 type CoordinatorAssistantItem = Extract<TranscriptItem, { kind: "assistant" }>;
@@ -18,7 +19,7 @@ function draftTranscriptItem(msg: Message): CoordinatorDraftItem {
     kind: "draft",
     key: msg.id,
     text: msg.content,
-    live: msg.status === "streaming",
+    live: msg.status === MESSAGE_LIVE_STATUS.STREAMING,
     generatingTokens: messageGeneratingTokens(msg),
     ...draftWireFields(msg),
   };
@@ -42,7 +43,7 @@ function acceptedCoordinatorAnswerItem(
       navigationRefs: msg.navigation_refs,
     };
   }
-  if (msg.draft_status === "committed" && text) {
+  if (msg.draft_status === DRAFT_STATUS.COMMITTED && text) {
     return {
       kind: "assistant",
       key: msg.id,
@@ -56,7 +57,7 @@ function acceptedCoordinatorAnswerItem(
 
 /** A settled attempt the host did not accept keeps its place in the version history. */
 function retractedDraftVersionItem(msg: Message): CoordinatorDraftItem | undefined {
-  if (msg.draft_status === undefined || msg.draft_status === "committed") return undefined;
+  if (msg.draft_status === undefined || msg.draft_status === DRAFT_STATUS.COMMITTED) return undefined;
   if (!msg.content.trim() && !isCoordinatorDraftVariantB(msg)) return undefined;
   return draftTranscriptItem(msg);
 }

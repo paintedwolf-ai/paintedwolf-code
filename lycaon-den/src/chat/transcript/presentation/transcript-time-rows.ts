@@ -4,6 +4,7 @@ import { parseInstant } from "../../../time/time-copy.ts";
 import type { DisplayTranscriptItem, TranscriptTimeItem } from "../projection/transcript-item-model.ts";
 import { transcriptRowMessageIds } from "../projection/transcript-item-order.ts";
 import { transcriptRowOpensTurn } from "../projection/transcript-turns.ts";
+import { MESSAGE_KIND } from "../../../api/vocab.generated.ts";
 
 /** Same-day idle interval that gives the next prompt a timestamp. */
 const TRANSCRIPT_QUIET_GAP_MS = 60 * 60_000;
@@ -59,7 +60,7 @@ function tailPlacements(
   const placements = new Map<number, Extract<TranscriptTimeItem, { kind: "turn_tail" }>>();
   let opening: DisplayTranscriptItem | undefined;
   let last = -1;
-  const continuation = (key: string) => ctx.messageById.get(key)?.kind === "user_continuation";
+  const continuation = (key: string) => ctx.messageById.get(key)?.kind === MESSAGE_KIND.USER_CONTINUATION;
   const place = (newest: boolean) => {
     if (!opening || last < 0) return;
     const clock = ctx.turnClocks[opening.key];

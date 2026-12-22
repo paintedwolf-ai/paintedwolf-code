@@ -1,6 +1,15 @@
 import type { Message, TurnLoad, TurnLoadBoundary, TurnLoadTool } from "../../api/types.ts";
 import { formatDuration } from "../../time/time-copy.ts";
 import { isInternalTranscriptUserMessage } from "../transcript/projection/message-transcript.ts";
+import {
+  DRAFT_STATUS,
+  MESSAGE_ORIGIN,
+  MESSAGE_ROLE,
+  TURN_LOAD_CACHE_STATE,
+  TURN_LOAD_COLD_REASON,
+  TURN_LOAD_TOOL_SOURCE,
+  TURN_LOAD_TRIGGER,
+} from "../../api/vocab.generated.ts";
 
 /** A turn decision drawn in the tool activity span it established. */
 export type TurnLoadRow = {
@@ -27,11 +36,11 @@ function orderMessages(messages: readonly Message[]): Message[] {
 
 /** A person's prompt opens a turn the way the host's turn ledger keys it. */
 function messageOpensLoadTurn(message: Message): boolean {
-  return message.role === "user" && message.origin === "user" && !isInternalTranscriptUserMessage(message);
+  return message.role === MESSAGE_ROLE.USER && message.origin === MESSAGE_ORIGIN.USER && !isInternalTranscriptUserMessage(message);
 }
 
 function hasLiveToolCalls(message: Message): boolean {
-  return message.role === "assistant" && (message.tool_calls?.length ?? 0) > 0 && message.draft_status !== "withdrawn";
+  return message.role === MESSAGE_ROLE.ASSISTANT && (message.tool_calls?.length ?? 0) > 0 && message.draft_status !== DRAFT_STATUS.WITHDRAWN;
 }
 
 /** Where each turn's first tool activity and each model call live. */
@@ -47,7 +56,7 @@ function indexTurnAnchors(messages: readonly Message[]): TurnAnchors {
       opening = message.id;
       continue;
     }
-    if (message.role !== "assistant") continue;
+    if (message.role !== MESSAGE_ROLE.ASSISTANT) continue;
     if (opening && hasLiveToolCalls(message) && !firstToolAssistantByOpening.has(opening)) {
       firstToolAssistantByOpening.set(opening, message);
     }
@@ -67,7 +76,7 @@ export function turnLoadRows(
   for (const loads of Object.values(turnLoads)) {
     for (const load of loads) {
       if (load.abstained) continue;
-      if (load.trigger === "turn") {
+      if (load.trigger === TURN_LOAD_TRIGGER.TURN) {
         const anchor = anchorIndex().firstToolAssistantByOpening.get(load.opening_message_id);
         if (!anchor) continue;
         const base = {
@@ -110,9 +119,9 @@ export function turnLoadRowSummary(row: TurnLoadRow): { title: string; operation
 
 /** Explain the recorded reason a tool is offered. */
 export function turnLoadToolDetail(tool: TurnLoadTool): string {
-  if (tool.source === "requested") return "requested";
-  if (tool.source === "fallback") return "selection unavailable";
-  if (tool.source === "companion") return tool.with ? `with ${tool.with}` : "companion";
+  if (tool.source === TURN_LOAD_TOOL_SOURCE.REQUESTED) return "requested";
+  if (tool.source === TURN_LOAD_TOOL_SOURCE.FALLBACK) return "selection unavailable";
+  if (tool.source === TURN_LOAD_TOOL_SOURCE.COMPANION) return tool.with ? `with ${tool.with}` : "companion";
   return tool.p != null ? formatProbability(tool.p) : "";
 }
 
@@ -122,7 +131,7 @@ export function turnLoadToolDetail(tool: TurnLoadTool): string {
  * chose them again.
  */
 export function turnLoadBoundaryCopy(boundary: TurnLoadBoundary): string {
-  if (boundary.cache === "warm") {
+  if (boundary.cache === TURN_LOAD_CACHE_STATE.WARM) {
     const idle = boundary.idle_ms != null ? ` · idle ${formatDuration(boundary.idle_ms)}` : "";
     return `Warm${idle} · earlier tools kept`;
   }
@@ -131,19 +140,19 @@ export function turnLoadBoundaryCopy(boundary: TurnLoadBoundary): string {
 
 function coldReasonCopy(boundary: TurnLoadBoundary): string {
   switch (boundary.reason) {
-    case "first_turn":
+    case TURN_LOAD_COLD_REASON.FIRST_TURN:
       return "first turn";
-    case "uncached":
+    case TURN_LOAD_COLD_REASON.UNCACHED:
       return "this provider keeps no prompt cache";
-    case "idle": {
+    case TURN_LOAD_COLD_REASON.IDLE: {
       const idle = formatDuration(boundary.idle_ms ?? 0);
       return boundary.cold_after_ms != null
         ? `idle ${idle}, past the ${formatDuration(boundary.cold_after_ms)} the cache keeps`
         : `idle ${idle}`;
     }
-    case "model_changed":
+    case TURN_LOAD_COLD_REASON.MODEL_CHANGED:
       return "model changed";
-    case "not_resident":
+    case TURN_LOAD_COLD_REASON.NOT_RESIDENT:
       return "model unloaded";
     default:
       return "prompt cache gone";

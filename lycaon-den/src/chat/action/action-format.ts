@@ -1,4 +1,5 @@
 import type { ActionDescriptor, ActionFact, ActionFactKind } from "../../api/types.ts";
+import { ACTION_FACT_KIND } from "../../api/vocab.generated.ts";
 
 /** The label each fact kind shows; the host sends only the kind. */
 export const ACTION_FACT_LABELS: Readonly<Record<ActionFactKind, string>> = {
@@ -117,31 +118,31 @@ function stoppedBy(fact: ActionFact): string {
 /** A fact's value as a card shows it. */
 export function formatFact(fact: ActionFact): string {
   switch (fact.kind) {
-    case "result": return outcome(fact);
-    case "source_observation": return fact.source_coverage?.length ? "File observation incomplete" : fact.caption ?? "File observation incomplete";
-    case "changed": return changed(fact);
-    case "found": return found(fact);
-    case "took": return formatDuration(fact.duration_ms ?? 0);
-    case "steps": return steps(fact);
-    case "stopped_by": return stoppedBy(fact);
-    case "network": return [(fact.hosts ?? []).join(", "), fact.egress === "proxy_only" ? "proxy only" : fact.egress === "local_only" ? "local only" : fact.egress === "direct" ? "direct" : ""].filter(Boolean).join(" · ");
-    case "worker": return [fact.role, fact.state ? WORKER_STATES[fact.state] ?? fact.state : ""].filter(Boolean).join(" · ");
-    case "budget": return fact.limit ? `${Math.round(((fact.used ?? 0) / fact.limit) * 100)}% of ${fact.limit.toLocaleString()}` : (fact.used ?? 0).toLocaleString();
-    case "process": return [fact.state === "running" ? "Running" : "Finished", fact.port !== undefined ? `listening on ${fact.port}` : ""].filter(Boolean).join(" · ");
-    case "captured": return fact.caption ?? "";
-    case "containment": return fact.mode ?? "";
-    case "loaded_by": return LOADED_BY[fact.by ?? ""] ?? "";
+    case ACTION_FACT_KIND.RESULT: return outcome(fact);
+    case ACTION_FACT_KIND.SOURCE_OBSERVATION: return fact.source_coverage?.length ? "File observation incomplete" : fact.caption ?? "File observation incomplete";
+    case ACTION_FACT_KIND.CHANGED: return changed(fact);
+    case ACTION_FACT_KIND.FOUND: return found(fact);
+    case ACTION_FACT_KIND.TOOK: return formatDuration(fact.duration_ms ?? 0);
+    case ACTION_FACT_KIND.STEPS: return steps(fact);
+    case ACTION_FACT_KIND.STOPPED_BY: return stoppedBy(fact);
+    case ACTION_FACT_KIND.NETWORK: return [(fact.hosts ?? []).join(", "), fact.egress === "proxy_only" ? "proxy only" : fact.egress === "local_only" ? "local only" : fact.egress === "direct" ? "direct" : ""].filter(Boolean).join(" · ");
+    case ACTION_FACT_KIND.WORKER: return [fact.role, fact.state ? WORKER_STATES[fact.state] ?? fact.state : ""].filter(Boolean).join(" · ");
+    case ACTION_FACT_KIND.BUDGET: return fact.limit ? `${Math.round(((fact.used ?? 0) / fact.limit) * 100)}% of ${fact.limit.toLocaleString()}` : (fact.used ?? 0).toLocaleString();
+    case ACTION_FACT_KIND.PROCESS: return [fact.state === "running" ? "Running" : "Finished", fact.port !== undefined ? `listening on ${fact.port}` : ""].filter(Boolean).join(" · ");
+    case ACTION_FACT_KIND.CAPTURED: return fact.caption ?? "";
+    case ACTION_FACT_KIND.CONTAINMENT: return fact.mode ?? "";
+    case ACTION_FACT_KIND.LOADED_BY: return LOADED_BY[fact.by ?? ""] ?? "";
   }
 }
 
 /** The compact form a fact takes in the row's outcome. */
 function compactFact(fact: ActionFact): string {
   switch (fact.kind) {
-    case "result":
+    case ACTION_FACT_KIND.RESULT:
       if (fact.exit_code !== undefined && (fact.outcome === "passed" || fact.outcome === "failed")) return `Exited ${fact.exit_code}`;
       return outcome(fact);
-    case "steps": return fact.sequence?.length ? count(fact.sequence.length, "actions") : count(fact.count ?? 0, "steps");
-    case "changed": return fact.added || fact.removed ? `+${fact.added ?? 0} −${fact.removed ?? 0}` : count(fact.files ?? 0, "files");
+    case ACTION_FACT_KIND.STEPS: return fact.sequence?.length ? count(fact.sequence.length, "actions") : count(fact.count ?? 0, "steps");
+    case ACTION_FACT_KIND.CHANGED: return fact.added || fact.removed ? `+${fact.added ?? 0} −${fact.removed ?? 0}` : count(fact.files ?? 0, "files");
     default: return formatFact(fact);
   }
 }

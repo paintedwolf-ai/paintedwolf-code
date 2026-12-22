@@ -1,4 +1,5 @@
 import type { ActionDescriptor, ActionFact, ActionFactKind, ActionLink, ActionReceiptScope } from "../../api/types.ts";
+import { ACTION_FACT_KIND } from "../../api/vocab.generated.ts";
 
 /** A descriptor as a card draws it; `more` counts further distinct targets in a fold. */
 export type CardAction = ActionDescriptor & { more?: number };
@@ -19,7 +20,7 @@ export function combineSourceObservations(observations: readonly ActionFact[]): 
 }
 
 export function withSourceObservation(action: CardAction, fact: ActionFact | undefined): CardAction {
-  const facts = action.facts.filter((entry) => entry.kind !== "source_observation");
+  const facts = action.facts.filter((entry) => entry.kind !== ACTION_FACT_KIND.SOURCE_OBSERVATION);
   const row = action.row.filter((kind) => kind !== "source_observation");
   if (fact) facts.push(fact);
   return {
@@ -53,14 +54,14 @@ export function mergeActions(actions: readonly ActionDescriptor[]): CardAction |
   if (actions.length === 1) return first;
   const status = actions.some((action) => action.status === "running") ? "running"
     : actions.some((action) => action.status === "error") ? "error" : "done";
-  const sequence = actions.flatMap((action) => action.facts.find((fact) => fact.kind === "steps")?.sequence ?? []);
+  const sequence = actions.flatMap((action) => action.facts.find((fact) => fact.kind === ACTION_FACT_KIND.STEPS)?.sequence ?? []);
   const steps: ActionFact = sequence.length
     ? { kind: "steps", count: actions.length, unit: "actions", sequence: sequence.slice(-8) }
     : { kind: "steps", count: actions.length, failed: actions.filter((action) => action.status === "error").length || undefined, unit: "calls" };
-  const observations = actions.flatMap((action) => action.facts.filter((fact) => fact.kind === "source_observation"));
+  const observations = actions.flatMap((action) => action.facts.filter((fact) => fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION));
   const facts = [
     steps,
-    ...last.facts.filter((fact) => fact.kind !== "steps" && fact.kind !== "source_observation"),
+    ...last.facts.filter((fact) => fact.kind !== ACTION_FACT_KIND.STEPS && fact.kind !== ACTION_FACT_KIND.SOURCE_OBSERVATION),
   ];
   const lastRow = last.row.filter((kind) => kind !== "source_observation");
   const row = lastRow.includes("steps") ? lastRow : [...lastRow.slice(0, 1), "steps" as const];

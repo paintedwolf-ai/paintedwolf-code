@@ -3,6 +3,7 @@ import type { PendingCheckpoint } from "../checkpoint/checkpoint-model.ts";
 import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
 import { pendingWorkerApprovals } from "./worker-approval-model.ts";
 import { collapseWorkersByIdentity } from "./worker-identity.ts";
+import { WORKER_STATE, WORKER_STATUS } from "../../api/vocab.generated.ts";
 
 export type WorkersTabBadge = {
   kind: "need_you" | "running";
@@ -24,12 +25,12 @@ function runningWorkerCount(
   for (const worker of collapseWorkersByIdentity(workers)) {
     const bw = boardWorkerForTask(board, worker);
     if (bw) {
-      if (bw.state === "working" || bw.state === "asking") {
+      if (bw.state === WORKER_STATE.WORKING || bw.state === WORKER_STATE.ASKING) {
         count += 1;
       }
       continue;
     }
-    if (worker.status === "running") {
+    if (worker.status === WORKER_STATUS.RUNNING) {
       count += 1;
     }
   }

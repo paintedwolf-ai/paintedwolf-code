@@ -7,6 +7,12 @@ import type {
 import type { PendingWorkerApproval } from "./worker-approval-model.ts";
 import { workerFailureDisplay } from "./worker-failure-model.ts";
 import { workerDependencyLabel } from "./workers-model.ts";
+import {
+  WORKER_RESULT_DISPOSITION,
+  WORKER_STATE,
+  WORKER_STATE_REASON,
+  WORKER_STATUS,
+} from "../../api/vocab.generated.ts";
 
 export type WorkerDispositionBadge = {
   disposition: WorkerResultDisposition;
@@ -35,24 +41,24 @@ function derivedWorkerState(
 ): WorkerState | undefined {
   if (boardWorker?.state) return boardWorker.state;
   if (!worker) return undefined;
-  if (worker.status === "failed") return "failed";
-  if (worker.status === "canceled") return "closed";
-  if (worker.status === "running" || worker.status === "waiting" || worker.status === "held") {
+  if (worker.status === WORKER_STATUS.FAILED) return "failed";
+  if (worker.status === WORKER_STATUS.CANCELED) return "closed";
+  if (worker.status === WORKER_STATUS.RUNNING || worker.status === WORKER_STATUS.WAITING || worker.status === WORKER_STATUS.HELD) {
     return "working";
   }
-  if (worker.status === "pending") {
+  if (worker.status === WORKER_STATUS.PENDING) {
     return worker.dependencies?.some((d) => d.state !== "ready")
       ? "waiting"
       : "working";
   }
-  if (worker.status === "complete") {
+  if (worker.status === WORKER_STATUS.COMPLETE) {
     const resStatus = worker.result?.status?.trim().toLowerCase();
     if (resStatus === "needs_decision" || resStatus === "needs_input") {
       return "asking";
     }
     const disp = worker.result_disposition;
-    if (disp === "unaccounted" || disp === "open") return "delivered";
-    if (disp === "landed" || disp === "rejected" || disp === "shelved" || disp === "accounted") {
+    if (disp === WORKER_RESULT_DISPOSITION.UNACCOUNTED || disp === WORKER_RESULT_DISPOSITION.OPEN) return "delivered";
+    if (disp === WORKER_RESULT_DISPOSITION.LANDED || disp === WORKER_RESULT_DISPOSITION.REJECTED || disp === WORKER_RESULT_DISPOSITION.SHELVED || disp === WORKER_RESULT_DISPOSITION.ACCOUNTED) {
       return "idle";
     }
   }
@@ -65,40 +71,40 @@ export function workerStateBadgeLabel(
   boardWorker?: BoardWorker,
   pendingApproval?: PendingWorkerApproval,
 ): string | undefined {
-  if (pendingApproval || boardWorker?.reason === "approval_wait") {
+  if (pendingApproval || boardWorker?.reason === WORKER_STATE_REASON.APPROVAL_WAIT) {
     return "Waiting for approval";
   }
   const parkedReason =
     boardWorker?.parked_reason?.trim() || worker?.parked_reason?.trim();
   if (
-    boardWorker?.reason === "parked" ||
-    worker?.status === "waiting" ||
+    boardWorker?.reason === WORKER_STATE_REASON.PARKED ||
+    worker?.status === WORKER_STATUS.WAITING ||
     Boolean(parkedReason)
   ) {
     return "Parked";
   }
   const state = derivedWorkerState(worker, boardWorker);
   switch (state) {
-    case "planned":
+    case WORKER_STATE.PLANNED:
       return "Planned";
-    case "waiting":
+    case WORKER_STATE.WAITING:
       return "Waiting";
-    case "working":
-      return boardWorker?.reason === "queued" || worker?.status === "pending"
+    case WORKER_STATE.WORKING:
+      return boardWorker?.reason === WORKER_STATE_REASON.QUEUED || worker?.status === WORKER_STATUS.PENDING
         ? "Queued"
         : "Working";
-    case "asking":
+    case WORKER_STATE.ASKING:
       return "Asking";
-    case "delivered":
+    case WORKER_STATE.DELIVERED:
       return "Delivered";
-    case "idle":
+    case WORKER_STATE.IDLE:
       return "Idle";
-    case "failed":
+    case WORKER_STATE.FAILED:
       return "Failed";
-    case "recovering":
+    case WORKER_STATE.RECOVERING:
       return "Recovering";
-    case "closed":
-      return worker?.status === "canceled" ? undefined : "Closed";
+    case WORKER_STATE.CLOSED:
+      return worker?.status === WORKER_STATUS.CANCELED ? undefined : "Closed";
     default:
       return undefined;
   }
@@ -155,35 +161,35 @@ export function workerFactActivityLine(
     return `Waiting for approval · ${pendingApproval.commandSummary}`;
   }
   const state = derivedWorkerState(worker, boardWorker);
-  if (state === "recovering") {
+  if (state === WORKER_STATE.RECOVERING) {
     return boardWorker?.state_label?.trim() || "Recovering interrupted workspace settlement";
   }
-  if (state === "asking") {
+  if (state === WORKER_STATE.ASKING) {
     const question = clipOneLine(boardWorker?.question);
     return question ? `Asking: ${question}` : "Waiting for an answer";
   }
   const parkedReason =
     boardWorker?.parked_reason?.trim() || worker?.parked_reason?.trim();
   if (
-    boardWorker?.reason === "parked" ||
-    worker?.status === "waiting" ||
+    boardWorker?.reason === WORKER_STATE_REASON.PARKED ||
+    worker?.status === WORKER_STATUS.WAITING ||
     Boolean(parkedReason)
   ) {
     return parkedReason ? `Parked · ${parkedReason}` : "Parked — waiting for condition";
   }
-  if (state === "failed" || worker?.status === "failed") {
+  if (state === WORKER_STATE.FAILED || worker?.status === WORKER_STATUS.FAILED) {
     const failure = workerFailureDisplay(worker);
     if (failure?.message) return clipOneLine(failure.message, 120) ?? failure.message;
     return boardWorker?.state_label?.trim() || "Worker failed";
   }
-  if (state === "waiting") {
+  if (state === WORKER_STATE.WAITING) {
     return (
       (worker ? workerDependencyLabel(worker) : undefined) ??
       boardWorker?.state_label?.trim() ??
       "Waiting on prerequisites"
     );
   }
-  if (state === "working") {
+  if (state === WORKER_STATE.WORKING) {
     const round = boardWorker?.round ?? worker?.round ?? 1;
     const about = clipOneLine(boardWorker?.about);
     if (round > 1 && about) return `Round ${round} · ${about}`;
@@ -197,7 +203,7 @@ export function workerFactActivityLine(
     if (reason && summary) return `${summary} · Shelved — ${reason}`;
     return reason ? `Shelved — ${reason}` : summary ?? "Shelved";
   }
-  if (worker?.status === "complete") {
+  if (worker?.status === WORKER_STATUS.COMPLETE) {
     const summary = clipOneLine(worker.result?.summary, 120);
     if (summary) return summary;
   }

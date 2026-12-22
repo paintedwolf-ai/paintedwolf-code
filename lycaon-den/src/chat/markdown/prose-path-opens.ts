@@ -7,6 +7,7 @@ import {
 } from "./prose-path-parse.ts";
 
 import { navigationOccurrence, type ProseNavigationIndex } from "./prose-navigation-index.ts";
+import { NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
 
 export { buildProseNavigationIndex, navigationOccurrence, type ProseNavigationIndex } from "./prose-navigation-index.ts";
 
@@ -83,11 +84,11 @@ export function renderNavigationRequest(
   navigation?: ProseNavigationIndex,
 ): string | undefined {
   const ref = navigation?.mentions.get(candidate);
-  if (!ref || ref.status === "resolved") return undefined;
-  if (ref.status !== "ambiguous" && !ref.explicit) return undefined;
-  const tip = ref.status === "ambiguous" ? "Choose a referenced file" : "Open file — check availability";
-  const choice = ref.status === "ambiguous" ? " den-source-path-choice" : "";
-  return `<button type="button" class="den-source-path-link${choice}"${ref.status === "ambiguous" ? ' aria-haspopup="dialog"' : ""} data-den-navigation-reference="${escapeHtml(ref.id)}" data-tip="${escapeHtml(tip)}">${labelHtml}</button>`;
+  if (!ref || ref.status === NAVIGATION_STATUS.RESOLVED) return undefined;
+  if (ref.status !== NAVIGATION_STATUS.AMBIGUOUS && !ref.explicit) return undefined;
+  const tip = ref.status === NAVIGATION_STATUS.AMBIGUOUS ? "Choose a referenced file" : "Open file — check availability";
+  const choice = ref.status === NAVIGATION_STATUS.AMBIGUOUS ? " den-source-path-choice" : "";
+  return `<button type="button" class="den-source-path-link${choice}"${ref.status === NAVIGATION_STATUS.AMBIGUOUS ? ' aria-haspopup="dialog"' : ""} data-den-navigation-reference="${escapeHtml(ref.id)}" data-tip="${escapeHtml(tip)}">${labelHtml}</button>`;
 }
 
 /** Citation matching requires the complete path. */
@@ -113,7 +114,7 @@ export function matchProseNavigation(
 ): ProsePathTarget | undefined {
   const parsed = parseProsePathCandidate(candidate);
   const ref = index.mentions.get(candidate);
-  if (!ref || ref.status !== "resolved") return undefined;
+  if (!ref || ref.status !== NAVIGATION_STATUS.RESOLVED) return undefined;
   return {
     reference: ref.id,
     jobId: ref.worker_id,

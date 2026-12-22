@@ -1,12 +1,13 @@
 import type { Message } from "../../api/types.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 export type TranscriptToolCallRows = Record<string, Record<string, Message>>;
 
 function callKeys(row: Message): string[] {
-  if (row.role === "assistant") {
+  if (row.role === MESSAGE_ROLE.ASSISTANT) {
     return row.tool_calls?.flatMap(call => call.id.trim() ? ["$" + call.id.trim()] : []) ?? [];
   }
-  const callId = row.role === "tool" ? row.tool_result?.tool_call_id?.trim() : undefined;
+  const callId = row.role === MESSAGE_ROLE.TOOL ? row.tool_result?.tool_call_id?.trim() : undefined;
   return callId ? ["$" + callId] : [];
 }
 
@@ -40,6 +41,6 @@ export function transcriptRowsForActiveCall(
   callId: string,
   toolName: string,
 ): Message[] {
-  return Object.values(index["$" + callId] ?? {}).filter(row => row.role === "tool" ||
+  return Object.values(index["$" + callId] ?? {}).filter(row => row.role === MESSAGE_ROLE.TOOL ||
     row.tool_calls?.some(call => call.id.trim() === callId && call.name.trim().toLowerCase() === toolName));
 }

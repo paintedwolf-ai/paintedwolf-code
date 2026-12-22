@@ -43,6 +43,12 @@ import {
 } from "../progress/progress-model.ts";
 import { BATCH_PHASE_LABELS } from "../progress/batch-phase-copy.generated.ts";
 import { workflowObligationSuffix, workflowPhaseLabel, workflowTopologySuffix } from "../../workflow/workflow-phase-labels.ts";
+import {
+  ACTIVITY_KIND,
+  ACTIVITY_STATUS,
+  LLM_RETRY_REASON,
+  MESSAGE_ROLE,
+} from "../../api/vocab.generated.ts";
 
 /** Signal source breaks equal-weight ties. */
 export type ActivityLabelSource =
@@ -248,7 +254,7 @@ function compareWorkerRecency(a: WorkerTask, b: WorkerTask): number {
 export function findCurrentUserTurnStart(messages: readonly Message[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
-    if (msg?.role === "user" && !isInternalTranscriptUserMessage(msg)) {
+    if (msg?.role === MESSAGE_ROLE.USER && !isInternalTranscriptUserMessage(msg)) {
       return i;
     }
   }
@@ -282,14 +288,14 @@ export function findLatestRunningToolInTurn(
 
   for (let i = turnStart; i < messages.length; i++) {
     const msg = messages[i];
-    if (msg?.role !== "assistant" || !msg.tool_calls?.length) continue;
+    if (msg?.role !== MESSAGE_ROLE.ASSISTANT || !msg.tool_calls?.length) continue;
 
     for (const [callIndex, call] of msg.tool_calls.entries()) {
       const toolName = call.name?.trim();
       if (!toolName) continue;
       if (isCoordinatorInternalTool(toolName)) continue;
       if (activities.some((activity) =>
-        activity.status === "active" && activity.kind === "awaiting_wake" &&
+        activity.status === ACTIVITY_STATUS.ACTIVE && activity.kind === ACTIVITY_KIND.AWAITING_WAKE &&
         activity.tool_call_id?.trim() === call.id.trim() &&
         activity.tool_name?.trim().toLowerCase() === toolName.toLowerCase()
       )) continue;
@@ -334,7 +340,7 @@ function toolPartForActivity(
   if (!callID || !toolName || messages.length === 0) return undefined;
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
-    if (msg?.role !== "assistant") continue;
+    if (msg?.role !== MESSAGE_ROLE.ASSISTANT) continue;
     const index = msg.tool_calls?.findIndex(
       (candidate) =>
         candidate.id.trim() === callID &&
@@ -366,20 +372,20 @@ function singleHostActivityCandidate(
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
 ): ActivityLabelCandidate | undefined {
-  if (activity.kind === "preparing_context") {
+  if (activity.kind === ACTIVITY_KIND.PREPARING_CONTEXT) {
     return { label: "Preparing context", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
   }
   const indexingLabel = formatIndexingCredentialsActivity(activity);
   if (indexingLabel) {
     return { label: indexingLabel, weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
   }
-  if (activity.kind === "deciding") {
+  if (activity.kind === ACTIVITY_KIND.DECIDING) {
     return { label: formatDecidingActivity(activity), weight: ACTIVITY_LABEL_WEIGHTS.deciding, source: "host_activity" };
   }
-  if (activity.kind === "starting_workflow") {
+  if (activity.kind === ACTIVITY_KIND.STARTING_WORKFLOW) {
     return { label: "Starting workflow", weight: ACTIVITY_LABEL_WEIGHTS.startingWorkflow, source: "host_activity" };
   }
-  if (activity.kind === "awaiting_wake") {
+  if (activity.kind === ACTIVITY_KIND.AWAITING_WAKE) {
     // Only the host arms program_done; it is not a wait-tool condition.
     const command = activity.tool_name === "command" && activity.wait_triggers?.includes("program_done");
     const deliveryLabel = terminalWaitDeliveryLabel(activity);
@@ -397,7 +403,7 @@ function singleHostActivityCandidate(
       source: "host_activity",
     };
   }
-  if (activity.kind === "running_tool") {
+  if (activity.kind === ACTIVITY_KIND.RUNNING_TOOL) {
     if (activity.progress && activity.progress.phase !== "executing") {
       const p = activity.progress;
       return {
@@ -434,14 +440,14 @@ function hostActivityCandidates(
 ): ActivityLabelCandidate[] {
   const sid = sessionId?.trim();
   const active = (activities ?? []).filter(
-    (c) => c.status === "active" && (!sid || !c.session_id?.trim() || c.session_id.trim() === sid),
+    (c) => c.status === ACTIVITY_STATUS.ACTIVE && (!sid || !c.session_id?.trim() || c.session_id.trim() === sid),
   );
   if (!active.length) return [];
   active.sort(compareActivityRecency);
   const seenKinds = new Set<string>();
   const out: ActivityLabelCandidate[] = [];
   for (const item of active) {
-    const key = item.kind === "running_tool" && item.tool_name?.trim().toLowerCase() === "wait" ? "running_wait" : item.kind;
+    const key = item.kind === ACTIVITY_KIND.RUNNING_TOOL && item.tool_name?.trim().toLowerCase() === "wait" ? "running_wait" : item.kind;
     if (seenKinds.has(key)) continue;
     const candidate = singleHostActivityCandidate(item, messages, getResults);
     if (candidate) {
@@ -592,16 +598,16 @@ function providerRetryNote(
   retry: LlmTurnActivity["retry"],
 ): string | undefined {
   if (!retry?.attempt) return undefined;
-  if (retry.reason === "hold" || retry.reason === "cooldown") {
+  if (retry.reason === LLM_RETRY_REASON.HOLD || retry.reason === LLM_RETRY_REASON.COOLDOWN) {
     return THINKING_BUSY_VERB;
   }
-  if (retry.reason === "silent") {
+  if (retry.reason === LLM_RETRY_REASON.SILENT) {
     const quiet = formatSilence(retry.silenceMs);
     return quiet
       ? `${THINKING_WENT_QUIET_VERB} ${quiet}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`
       : `${THINKING_WENT_QUIET_VERB}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;
   }
-  if (retry.reason === "unreachable") {
+  if (retry.reason === LLM_RETRY_REASON.UNREACHABLE) {
     return `${THINKING_NO_ANSWER_VERB}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;
   }
   return `${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;

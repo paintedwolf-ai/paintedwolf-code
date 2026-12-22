@@ -18,6 +18,13 @@ import { turnLoadRows } from "../../turnload/turn-load-rows.ts";
 import { projectUserMessageParts } from "../content/user-message-parts.ts";
 import { type TranscriptItem, type RawTranscriptItem, type DisplayTranscriptItem, type TranscriptBuildOptions } from "./transcript-item-model.ts";
 import { messagePresentation } from "./message-presentation.ts";
+import {
+  DRAFT_STATUS,
+  MESSAGE_KIND,
+  MESSAGE_ROLE,
+  MESSAGE_VISIBILITY,
+  TOOL_RESULT_OUTCOME,
+} from "../../../api/vocab.generated.ts";
 
 function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "fallback" }> {
   return {
@@ -52,7 +59,7 @@ function indexToolMessages(messages: readonly Message[]): ToolMessageIndex {
   const index: ToolMessageIndex = { messages: new Map(), results: new Map() };
   for (const message of messages) {
     if (!index.messages.has(message.id)) index.messages.set(message.id, message);
-    const result = message.role === "tool" ? message.tool_result : undefined;
+    const result = message.role === MESSAGE_ROLE.TOOL ? message.tool_result : undefined;
     const parent = result?.assistant_message_id?.trim();
     const call = result?.tool_call_id?.trim();
     if (!parent || !call) continue;
@@ -72,9 +79,9 @@ function appendRunningToolsForAssistant(
 ): void {
   if (!msg.tool_calls?.length) return;
   // Calls show once the host commits their row, after its note is settled.
-  if (msg.visibility === "internal") return;
+  if (msg.visibility === MESSAGE_VISIBILITY.INTERNAL) return;
   // Withdrawn calls have no result.
-  if (msg.draft_status === "withdrawn") return;
+  if (msg.draft_status === DRAFT_STATUS.WITHDRAWN) return;
   for (let callIndex = 0; callIndex < msg.tool_calls.length; callIndex++) {
     const call = msg.tool_calls[callIndex]!;
     const wireId = call.id?.trim();
@@ -117,7 +124,7 @@ function appendToolResultRow(
   opts: TranscriptToolBuildOpts,
 ): void {
   const parent = index.messages.get(msg.tool_result?.assistant_message_id?.trim() ?? "");
-  const assistant = parent?.role === "assistant" ? parent : undefined;
+  const assistant = parent?.role === MESSAGE_ROLE.ASSISTANT ? parent : undefined;
   // The assistant row renders calls without results.
   const toolCallId = msg.tool_result?.tool_call_id?.trim();
   const toolName = msg.tool_result?.tool?.trim();
@@ -136,7 +143,7 @@ function appendToolResultRow(
   if (renderedToolKeys.has(stableId)) return;
   const decision = msg.tool_result?.checkpoint_decision;
   // A refused check-in reached no one; it stays the call it was.
-  if (toolChatItem(toolName) === "note" && msg.tool_result?.outcome === "completed") {
+  if (toolChatItem(toolName) === "note" && msg.tool_result?.outcome === TOOL_RESULT_OUTCOME.COMPLETED) {
     const recorded = assistant && callIndex >= 0 ? assistant.tool_calls![callIndex] : undefined;
     const args = recorded?.args ?? call.args;
     const textKey = checkInTextKey(toolName);
@@ -290,8 +297,8 @@ export function messagesToTranscriptItems(
     }
 
     const internalCoordinatorRow =
-      msg.role === "assistant" &&
-      msg.visibility === "internal" &&
+      msg.role === MESSAGE_ROLE.ASSISTANT &&
+      msg.visibility === MESSAGE_VISIBILITY.INTERNAL &&
       isCoordinatorDraftWire(msg);
 
     if (!isDenTranscriptMessage(msg) && !internalCoordinatorRow) {
@@ -395,7 +402,7 @@ export function messagesToTranscriptItems(
         text: msg.content,
         contentParts: msg.content_parts,
         artifactIds: artifactIds.length > 0 ? artifactIds : undefined,
-        ...(msg.kind === "worker_assignment" ? { from: "coordinator" as const } : {}),
+        ...(msg.kind === MESSAGE_KIND.WORKER_ASSIGNMENT ? { from: "coordinator" as const } : {}),
       });
       continue;
     }
