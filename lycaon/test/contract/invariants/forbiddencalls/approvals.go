@@ -17,8 +17,8 @@ var approvals = []invariants.Invariant{{
 	Claim:   "The approval face is computed only by plan construction, refacing and the checkpoint wire projection.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "ApprovalPlan.RecommendedOptionID")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/hitl/approval_plan.go", Reason: "plan construction"},
-		{Key: "internal/hitl/checkpoint_wire.go", Reason: "checkpoint wire projection"},
+		{Key: "internal/hitl/approval_plan.go:NewApprovalPlanWithPathSubjects", Reason: "plan construction"},
+		{Key: "internal/hitl/checkpoint_wire.go:wireApprovalPlan", Reason: "checkpoint wire projection"},
 		{Key: "internal/hitl/approval_offers.go:refaceAfterFilter", Reason: "refacing after the option filter"},
 	},
 	Check: func(r *invariants.Run) {
@@ -37,7 +37,7 @@ var approvals = []invariants.Invariant{{
 						}
 					}
 				}
-				if at != nil && !r.Exempt(f.Rel) {
+				if at != nil {
 					r.ReportAt(at.Pos(), f.Site(at.Pos()), "writes RecommendedOptionID outside approval plan construction")
 				}
 				return true

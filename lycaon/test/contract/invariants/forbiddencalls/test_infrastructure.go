@@ -557,7 +557,7 @@ var surveyTools = []invariants.Invariant{{
 				}
 				for _, spec := range gen.Specs {
 					for _, name := range spec.(*ast.ValueSpec).Names {
-						if !isHostCapName(name.Name) || (gen.Tok == token.VAR && r.Exempt(f.Rel+":"+name.Name)) {
+						if !isHostCapName(name.Name) {
 							continue
 						}
 						r.ReportAt(name.Pos(), f.Site(name.Pos()), "redeclares %s; use safecmd", name.Name)

@@ -21,13 +21,16 @@ var engineProcess = []invariants.Invariant{{
 	Claim:   "The shell closes the engine's stdout after startup, a later write can terminate the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/startupprotocol"), invariants.Func("internal/exec", "runBrokerRelay")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/logscli/config.go", Reason: "configuration command output"},
-		{Key: "internal/logscli/logs.go", Reason: "log viewer command output"},
-		{Key: "internal/promptattach/docext/worker.go", Reason: "returns the document extraction result"},
-		{Key: "internal/sshproxy/proxycommand.go", Reason: "forwards the SSH proxy stream"},
-		{Key: "internal/launchguard/bootstrap_linux.go", Reason: "passes the bootstrap streams to the protected launcher"},
-		{Key: "internal/launchguard/stage_linux.go", Reason: "passes the inherited streams to the entry process"},
-		{Key: "internal/layeredfs/adapter/flushhelper/flushhelper.go", Reason: "reports the flush helper result"},
+		{Key: "internal/logscli/config.go:editConfig:write", Reason: "connects the configuration editor to the command terminal"},
+		{Key: "internal/logscli/logs.go:listCaptures:write", Reason: "lists debug captures at the command line"},
+		{Key: "internal/logscli/logs.go:colorEnabled:write", Reason: "checks the log viewer terminal for color support"},
+		{Key: "internal/logscli/config.go:runConfig:write", Reason: "configuration command output"},
+		{Key: "internal/logscli/logs.go:Run:write", Reason: "log viewer command output"},
+		{Key: "internal/promptattach/docext/worker.go:runExtractionWorker:write", Reason: "returns the document extraction result"},
+		{Key: "internal/sshproxy/proxycommand.go:RunProxyCommand:write", Reason: "forwards the SSH proxy stream"},
+		{Key: "internal/launchguard/bootstrap_linux.go:RunBootstrap:write", Reason: "passes the bootstrap streams to the protected launcher"},
+		{Key: "internal/launchguard/stage_linux.go:runStage:write", Reason: "passes the inherited streams to the entry process"},
+		{Key: "internal/layeredfs/adapter/flushhelper/flushhelper.go:Serve:write", Reason: "reports the flush helper result"},
 		{Key: relayStdout, Reason: "passes the inherited streams to the launch broker"},
 		{Key: supervisorStdout, Reason: "forwards streams to the supervised command"},
 	},
@@ -41,14 +44,12 @@ var engineProcess = []invariants.Invariant{{
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				switch {
 				case ref.Object.Is("os", "Stdout"):
-					if r.Exempt(f.Rel) {
-						return
-					}
 					site := f.Site(ref.Pos)
-					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] && r.Exempt(site) {
-						return
+					key := site + ":write"
+					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] {
+						key = site
 					}
-					r.ReportAt(ref.Pos, site+":write", "writes to os.Stdout; engine stdout belongs to the startup protocol")
+					r.ReportAt(ref.Pos, key, "writes to os.Stdout; engine stdout belongs to the startup protocol")
 				case ref.Object.Is("github.com/go-chi/chi/v5/middleware", "Logger"):
 					r.ReportAt(ref.Pos, f.Site(ref.Pos)+":logger", "chi middleware.Logger binds os.Stdout; use requestLogger()")
 				}

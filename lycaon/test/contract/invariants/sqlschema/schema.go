@@ -122,8 +122,8 @@ var (
 func recordStampsAreNeverDomainTime(r *invariants.Run) {
 	check := func(rel string, text string, patterns ...*regexp.Regexp) {
 		for _, pattern := range patterns {
-			if m := pattern.FindStringIndex(text); m != nil && !exemptCache(r, rel) {
-				r.ReportInput(invariants.TextSite("lycaon/"+rel, text, m[0], rel), "uses a record stamp as domain time: %s", text[m[0]:m[1]])
+			if m := pattern.FindStringIndex(text); m != nil {
+				r.ReportInput(invariants.TextSite("lycaon/"+rel, text, m[0], stampSite(rel)), "uses a record stamp as domain time: %s", text[m[0]:m[1]])
 			}
 		}
 	}
@@ -135,10 +135,14 @@ func recordStampsAreNeverDomainTime(r *invariants.Run) {
 	}
 }
 
-// exemptCache reports a stamp-aged cache directory or file covering rel.
-func exemptCache(r *invariants.Run, rel string) bool {
-	parts := strings.Split(rel, "/")
-	return len(parts) > 1 && r.Exempt(parts[0]+"/"+parts[1]) || r.Exempt(rel)
+// stampSite uses the cache directory for a directory-wide permission.
+func stampSite(rel string) string {
+	for _, cache := range stampAgedCaches {
+		if strings.HasPrefix(rel, cache.Key+"/") {
+			return cache.Key
+		}
+	}
+	return rel
 }
 
 // The schema lives in schema.sql and migrations, never in internal/db Go.

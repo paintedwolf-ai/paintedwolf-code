@@ -27,7 +27,11 @@ func TestSourceRecorderAssertionRule(t *testing.T) {
 			files := map[string]string{
 				"lycaon/internal/fixture/source.go": "package fixture\nfunc check() { _ = tc.Source.SourceLedger; " + tc.body + " }",
 			}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), tc.want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, "internal/fixture/source.go", 2, "internal/fixture/source.go:check")
+			}
 		})
 	}
 }
@@ -54,9 +58,11 @@ func fetchDiscoveredModels() { context.WithTimeout(nil, 0) }
 `,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+	result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/project/project.go": `package project; var other struct{ WithTimeout func(any, int) }; func gitRemoteHash() { other.WithTimeout(nil, 0) }`,
-	})), check), invariantstest.Violates, 1)
+	})), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, "internal/project/project.go", 1, "internal/project/project.go:gitRemoteHash")
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/project/project.go": `package project; func renamed() {}`,
 	})), check), invariantstest.MissesAnchor, 0)
@@ -92,7 +98,7 @@ import (
 
 func TestGitDoorChecksPackageInitializers(t *testing.T) {
 	t.Parallel()
-	check := invariantstest.Rule(t, forbiddencalls.Family, "git-one-door")
+	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "git-one-door"))
 	files := map[string]string{
 		"lycaon/internal/gitexec/git.go": "package gitexec",
 		"lycaon/internal/extpacks/git.go": `package extpacks
