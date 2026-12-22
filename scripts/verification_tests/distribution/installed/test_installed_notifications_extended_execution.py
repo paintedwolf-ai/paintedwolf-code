@@ -20,6 +20,14 @@ BINDING = {
 }
 
 
+class _NativeError(Exception):
+    """Shape of a GLib.Error raised by pyatspi for a vanished accessible."""
+
+    def __init__(self, domain: str, code: int):
+        super().__init__(f'{domain}: The application no longer exists ({code})')
+        self.domain, self.code = domain, code
+
+
 class _FakeApp:
     def __init__(
         self,
@@ -581,6 +589,41 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 chat._await_activated_chat(ui, {}, 'xdotool', 'owned', {'pid': 99}, observations)
         self.assertTrue(observations['owned_window_raised'])
         self.assertFalse(observations['visible_fixture_reply'])
+
+    def test_activation_rescans_after_a_vanished_node_from_the_live_desktop(self):
+        stale = mock.MagicMock()
+        stale.name = None
+        type(stale).name = mock.PropertyMock(side_effect=_NativeError('atspi_error', 0))
+        reply = mock.MagicMock()
+        reply.name = chat._RESULT
+        ui = mock.MagicMock()
+        ui._x11_window_is_owned_active.return_value = True
+        ui.windows.return_value = [(None, object())]
+        ui.descendants.side_effect = [[stale], [reply]]
+        ui.visible.return_value = True
+        observations = {}
+        with mock.patch.object(chat, 'retry_inventory', return_value=True) as retry, \
+                mock.patch.object(chat.time, 'monotonic', return_value=0), mock.patch.object(chat.time, 'sleep'):
+            chat._await_activated_chat(ui, {}, 'xdotool', 'owned', {'pid': 99}, observations)
+        self.assertTrue(observations['visible_fixture_reply'])
+        self.assertEqual(retry.call_count, 1)
+        with mock.patch.object(chat, 'retry_inventory', return_value=False), \
+                mock.patch.object(chat.time, 'monotonic', return_value=0), mock.patch.object(chat.time, 'sleep'):
+            ui.descendants.side_effect = [[stale]]
+            with self.assertRaises(_NativeError):
+                chat._await_activated_chat(ui, {}, 'xdotool', 'owned', {'pid': 99}, {})
+
+    def test_native_desktop_error_fails_only_its_case_and_keeps_observations(self):
+        def activation(app, bus, observations):
+            observations['background'] = {'alternate_composer': True}
+            raise _NativeError('atspi_error', 0)
+        failed = self._exec("activation-token-and-chat", activation=activation)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["observations"]["reason"], "native-desktop-observation-error")
+        self.assertEqual(failed["observations"]["native_error"]["domain"], "atspi_error")
+        self.assertEqual(failed["observations"]["background"], {'alternate_composer': True})
+        with self.assertRaises(AttributeError):
+            self._exec("activation-token-and-chat", activation=AttributeError('driver defect'))
 
     def test_activation_reply_can_be_accessible_text_with_no_element_name(self):
         ui, node = mock.MagicMock(), mock.MagicMock()

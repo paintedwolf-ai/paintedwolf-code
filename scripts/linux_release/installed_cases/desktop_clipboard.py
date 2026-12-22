@@ -29,6 +29,10 @@ _ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
 _ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
 
 
+class ComposerNotFound(CaseUnavailable):
+    pass
+
+
 def _is_stale_atspi_error(error: Exception) -> bool:
     if getattr(error, "domain", None) in {"atspi_error", "g-dbus-error-quark"}:
         return True
@@ -721,7 +725,7 @@ def _find_installed_composer(
             # Only a complete pass over a settled shell can establish
             # absence. A deadline or stale inventory must never start setup.
             if probe_shell and not candidates and buttons.keys() & {"Files", "Settings", "All projects", "Open a folder…"}:
-                raise CaseUnavailable("installed-app-composer-control-not-found")
+                raise ComposerNotFound("installed-app-composer-control-not-found")
             nav_target = None
             if allow_settings_nav:
                 for lbl in ("Add AI provider", "AI providers"):
@@ -755,7 +759,7 @@ def _find_installed_composer(
         time.sleep(0.15)
     if probe_shell:
         raise CaseUnavailable("installed-app-composer-inventory-unavailable")
-    raise CaseUnavailable("installed-app-composer-control-not-found")
+    raise ComposerNotFound("installed-app-composer-control-not-found")
 
 
 def _read_atspi_text(node) -> str:
@@ -845,9 +849,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 try:
                     identity, composer = _find_installed_composer(ui, timeout=4.0, allow_settings_nav=False,
                         require_unique=True, probe_shell=True, window_out=composer_win)
-                except CaseUnavailable as first_err:
-                    if str(first_err) != "installed-app-composer-control-not-found":
-                        raise
+                except ComposerNotFound:
                     project_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="pw-clipboard-project-"))).resolve()
                     provider = stack.enter_context(ProviderFixture.gui([{"name": "command", "arguments": {"command": "true"}}]))
                     turn = stack.enter_context(GuiToolTurn(app, provider, project_dir))

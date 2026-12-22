@@ -67,10 +67,13 @@ func TestEngineWorkCountsWorkBetweenReads(t *testing.T) {
 func TestOperationCountsStartAndCompletion(t *testing.T) {
 	request := generatedOperation{ID: "countedRequestTest", Method: http.MethodGet, Path: "/v1/counted"}
 	stream := generatedOperation{ID: "countedStreamTest", Method: http.MethodGet, Path: "/v1/counted/stream", Streams: true}
+	// The counters are process-wide, so each check measures this test's own operations.
+	startedBefore, completedBefore := apiRequests.Count(request.ID), apiRequestsCompleted.Count(request.ID)
 	var startedInHandler, completedInHandler int64
 	var operationInHandler string
 	countOperation(request, func(_ http.ResponseWriter, r *http.Request) {
-		startedInHandler, completedInHandler = apiRequests.Count(request.ID), apiRequestsCompleted.Count(request.ID)
+		startedInHandler = apiRequests.Count(request.ID) - startedBefore
+		completedInHandler = apiRequestsCompleted.Count(request.ID) - completedBefore
 		operationInHandler = workcount.OperationOf(r.Context())
 	})(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/counted", nil))
 	if startedInHandler != 1 || completedInHandler != 0 {
@@ -79,11 +82,13 @@ func TestOperationCountsStartAndCompletion(t *testing.T) {
 	if operationInHandler != request.ID {
 		t.Fatalf("the handler's waits count under %q, want %q", operationInHandler, request.ID)
 	}
-	if apiRequests.Count(request.ID) != 1 || apiRequestsCompleted.Count(request.ID) != 1 {
-		t.Fatalf("an answered request counted %d started and %d completed", apiRequests.Count(request.ID), apiRequestsCompleted.Count(request.ID))
+	if started, completed := apiRequests.Count(request.ID)-startedBefore, apiRequestsCompleted.Count(request.ID)-completedBefore; started != 1 || completed != 1 {
+		t.Fatalf("an answered request counted %d started and %d completed", started, completed)
 	}
+	openedBefore, closedBefore, requestsBefore := apiStreamsOpened.Count(stream.ID), apiStreamsClosed.Count(stream.ID), apiRequests.Count(stream.ID)
 	countOperation(stream, func(http.ResponseWriter, *http.Request) {})(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/counted/stream", nil))
-	if apiStreamsOpened.Count(stream.ID) != 1 || apiStreamsClosed.Count(stream.ID) != 1 || apiRequests.Count(stream.ID) != 0 {
-		t.Fatalf("a stream counted %d opened, %d closed and %d requests", apiStreamsOpened.Count(stream.ID), apiStreamsClosed.Count(stream.ID), apiRequests.Count(stream.ID))
+	opened, closed, requests := apiStreamsOpened.Count(stream.ID)-openedBefore, apiStreamsClosed.Count(stream.ID)-closedBefore, apiRequests.Count(stream.ID)-requestsBefore
+	if opened != 1 || closed != 1 || requests != 0 {
+		t.Fatalf("a stream counted %d opened, %d closed and %d requests", opened, closed, requests)
 	}
 }

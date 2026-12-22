@@ -29,8 +29,8 @@ func TestWatchOpeningOrdersWalkUnchangedRootOnce(t *testing.T) {
 				writeIndexFile(t, root.Path, rel, "value = 1\n")
 			}
 			repochangetest.Acquire(t)
-			// The module entries themselves also predate watch registration.
-			setup := append([]string{"module_0", "module_1"}, seeds...)
+			// The root and module entries themselves also predate watch registration.
+			setup := append([]string{".", "module_0", "module_1"}, seeds...)
 			t.Cleanup(repochange.RegisterObserver(func(ctx context.Context, event repochange.Event) {
 				// FSEvents can report pre-watch writes together with the
 				// actual addition. Only the fixture knows these exact paths
@@ -108,6 +108,7 @@ func TestWatchOpeningOrdersWalkUnchangedRootOnce(t *testing.T) {
 			repochange.Notify(t.Context(), repochange.Event{
 				ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 				Changes: []repochange.WorktreeChange{
+					{Path: ".", Kind: repochange.WorktreeChangeStructural},
 					{Path: holding, Kind: repochange.WorktreeChangeStructural},
 					{Path: holding + "/file_0.py", Kind: repochange.WorktreeChangeStructural},
 					{Path: fromWatcher, Kind: repochange.WorktreeChangeStructural},

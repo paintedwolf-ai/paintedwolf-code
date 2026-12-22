@@ -67,8 +67,11 @@ type ScopeCoverageProof struct {
 	WatcherComplete   bool
 	WatcherFaulted    bool
 	AncestorsValid    bool
-	ProvenExclusion   bool
-	FrontierCount     int
+	// ProvenExclusion reports that the query's predicates can exclude rows
+	// soundly. It says nothing about completeness: only Clean, with no live
+	// frontier, makes the indexed answer the whole answer.
+	ProvenExclusion bool
+	FrontierCount   int
 }
 
 // Clean reports whether the catalog proves complete, fresh, authoritative
@@ -700,12 +703,19 @@ func (it *PathCandidateIterator) validateOneDirectory(ctx context.Context, osRoo
 	} else {
 		it.dirBaselines[dir] = info
 	}
-	f, err := osRoot.Open(rel)
+	f, err := it.openDirForCheck(osRoot, rel)
 	if err != nil {
 		return FrontierFault, err.Error()
 	}
 	_ = f.Close()
 	return "", ""
+}
+
+func (it *PathCandidateIterator) openDirForCheck(osRoot *os.Root, rel string) (*os.File, error) {
+	if it.openDirHook != nil {
+		return it.openDirHook(osRoot, rel)
+	}
+	return osRoot.Open(rel)
 }
 
 // SubtreeEntryCount returns the total count of indexed descendant entries under

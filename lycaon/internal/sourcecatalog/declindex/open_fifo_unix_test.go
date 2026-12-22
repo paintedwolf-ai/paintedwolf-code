@@ -64,13 +64,14 @@ func TestRootFileOpenerFIFOReplacementBetweenLstatAndOpen(t *testing.T) {
 				t.Fatalf("expected active rootFD, got %d", scanOpener.rootFD)
 			}
 			var scanHookRan bool
-			scanOpener.beforeOpen = func(fsPath string) {
+			scanOpener.beforeOpen = func(fsPath string) error {
 				if fsPath != scanRel {
-					return
+					return nil
 				}
 				scanHookRan = true
 				testutil.FailErr(t, "remove fifo_scan.go", os.Remove(scanAbs))
 				testutil.FailErr(t, "mkfifo fifo_scan.go", unix.Mkfifo(scanAbs, 0o600))
+				return nil
 			}
 
 			u := scanOneFile(context.Background(), osRoot, scanOpener, DiscoveredFile{Path: scanRel}, ext, mgr.stampOf, 1, 1, maxDeclarationFileBytes)
@@ -98,13 +99,14 @@ func TestRootFileOpenerFIFOReplacementBetweenLstatAndOpen(t *testing.T) {
 			recheckOpener := tc.makeOpener(osRoot)
 			defer func() { _ = recheckOpener.Close() }()
 			var recheckHookRan bool
-			recheckOpener.beforeOpen = func(fsPath string) {
+			recheckOpener.beforeOpen = func(fsPath string) error {
 				if fsPath != recheckRel {
-					return
+					return nil
 				}
 				recheckHookRan = true
 				testutil.FailErr(t, "remove fifo_recheck.go", os.Remove(recheckAbs))
 				testutil.FailErr(t, "mkfifo fifo_recheck.go", unix.Mkfifo(recheckAbs, 0o600))
+				return nil
 			}
 
 			reason, recErr := recheckFileBeforePublish(osRoot, recheckOpener, fileUpdate{

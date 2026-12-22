@@ -141,6 +141,9 @@ func (s *indexStore) runInventory(ctx context.Context) {
 		case <-retry.C:
 		case <-capacity:
 		}
+		if s.stores != nil && s.stores.Directories != nil && s.stores.Directories.onInventoryWake != nil {
+			s.stores.Directories.onInventoryWake(s.root.Path)
+		}
 		s.mu.Lock()
 		s.inventory.running = true
 		s.mu.Unlock()

@@ -535,6 +535,55 @@ class PortalFileDriverTests(unittest.TestCase):
                 pass
             kill_proc.kill.assert_called_once()
 
+    def test_gtk4_inactive_frame_requires_stable_exact_x11_focus(self):
+        actions = []
+        button = _FakeNode(1, "Cancel", on_action=lambda: actions.append("cancel"))
+        frame = _FakeNode(22, "Choose", children=[button])
+        portal = _FakeNode(0, "Portal", children=[frame])
+        desktop = _FakeNode(0, "desktop", children=[portal])
+        api = _api(lambda _: desktop)
+        frame.flags.remove(api.STATE_ACTIVE)
+        chooser = desktop_portal_files.chooser
+        env = {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"}
+        dismiss = desktop_portal_files._dismiss_portal_dialog
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": api}),
+            mock.patch.object(chooser, "backend", return_value=(1771, True)) as backend,
+            mock.patch.object(chooser, "process_identity", return_value={"start_time_ticks": 41}) as identity,
+            mock.patch.object(chooser.DesktopUI, "_active_x11_window", return_value="17") as active,
+            mock.patch.object(chooser.DesktopUI, "_x11_window_local_client_pid", return_value=1771) as pid,
+            mock.patch.object(chooser.subprocess, "run") as title,
+        ):
+            title.return_value.stdout = "Choose\n"
+            self.assertTrue(dismiss(env))
+            self.assertEqual(title.call_args.args[0], ["xdotool", "getwindowname", "17"])
+            self.assertFalse(dismiss(dict(env, WAYLAND_DISPLAY="wayland-0")))
+            self.assertFalse(dismiss(dict(env, XDG_SESSION_TYPE="wayland")))
+            self.assertFalse(dismiss({}))
+            backend.return_value = (1771, False)
+            self.assertFalse(dismiss(env))
+            backend.return_value = (1771, True)
+            pid.return_value = 1772
+            self.assertFalse(dismiss(env))
+            pid.return_value = 1771
+            title.return_value.stdout = "Choose another\n"
+            self.assertFalse(dismiss(env))
+            title.return_value.stdout = "Choose\n"
+            active.side_effect = ["17", "18"]
+            self.assertFalse(dismiss(env))
+            active.side_effect = ["17", "17", "18", "18"]
+            self.assertFalse(dismiss(env))
+            active.side_effect = None
+            identity.side_effect = [41, 41, 42, 42]
+            self.assertFalse(dismiss(env))
+            identity.side_effect = None
+            title.side_effect = OSError()
+            self.assertFalse(dismiss(env))
+            title.side_effect = None
+            portal._children.append(_FakeNode(22, "Choose"))
+            self.assertFalse(dismiss(env))
+            self.assertEqual(actions, ["cancel"])
+
     def test_dismiss_portal_dialog_uses_verified_atspi_cancel_only(self):
         actions = []
         cancel = _FakeNode(1, "Cancel", on_action=lambda: actions.append("cancel"))
@@ -987,22 +1036,34 @@ class PortalFileDriverTests(unittest.TestCase):
         )
         self.assertEqual(desktop_portal_files._parse_accepted_folder_uris(_CANCEL_SIGNAL_LOG), [])
 
-        # Refusal for unsupported environments: missing tools, Wayland host, Wayland session, missing DISPLAY,
+        # Refusal for unsupported environments: missing tools, Wayland session, missing DISPLAY,
         # xrandr --current without 800x600, and xrandr -s 800x600 failure (which must NOT restore orig_mode).
         with mock.patch.object(desktop_portal_files.shutil, "which", return_value=None):
-            with self.assertRaises(CaseUnavailable):
+            with self.assertRaises(CaseUnavailable) as missing:
                 desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+        self.assertEqual(missing.exception.precondition, "x11-tools-missing")
 
-        with (
-            mock.patch.dict(
-                desktop_portal_files.os.environ,
-                {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"},
-                clear=False,
-            ),
-            mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
-        ):
-            with self.assertRaises(CaseUnavailable):
-                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+        # The controller's own environment does not decide: the measured X11 session supplies DISPLAY.
+        ambient = {k: v for k, v in desktop_portal_files.os.environ.items() if k != "DISPLAY"}
+        for controller_env in ({**ambient, "XDG_SESSION_TYPE": "wayland"}, ambient):
+            session_app = _FakeApp()
+            session_app.observations["session"] = {"Type": "x11", "Display": ""}
+            with (
+                mock.patch.dict(desktop_portal_files.os.environ, controller_env, clear=True),
+                mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch.object(desktop_portal_files, "InstalledApp", return_value=session_app),
+                mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":1"}),
+                mock.patch.object(desktop_portal_files, "_check_portal_available", return_value=None),
+                mock.patch.object(
+                    desktop_portal_files.subprocess, "run",
+                    return_value=SimpleNamespace(returncode=0, stdout="Screen 0: current 1280 x 900\n", stderr=""),
+                ) as xrandr,
+            ):
+                with self.assertRaises(CaseUnavailable) as no_mode:
+                    desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+            self.assertEqual(no_mode.exception.precondition, "800x600-mode-unavailable")
+            self.assertEqual(xrandr.call_args.kwargs["env"]["DISPLAY"], ":1")
+            self.assertTrue(session_app.stopped)
 
         wl_app = _FakeApp()
         wl_app.observations["session"] = {"Type": "wayland", "Display": ":0"}
@@ -1016,8 +1077,9 @@ class PortalFileDriverTests(unittest.TestCase):
             mock.patch.object(desktop_portal_files, "InstalledApp", return_value=wl_app),
             mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":0"}),
         ):
-            with self.assertRaises(CaseUnavailable):
+            with self.assertRaises(CaseUnavailable) as wayland:
                 desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+        self.assertEqual(wayland.exception.precondition, "session-not-x11")
         self.assertTrue(wl_app.stopped)
 
         no_800_app = _FakeApp()

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -211,7 +212,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if req.ReviewStaged != nil && !stagingUnchanged {
 			stagedParent := *parent
 			stagedParent.name = tmpName
-			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer); err != nil {
+			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer, nil); err != nil {
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
@@ -230,22 +231,11 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageDirSynced); err != nil {
 			return result, err
 		}
-		verifiedFast := false
-		if stagingUnchanged {
-			var postStat unix.Stat_t
-			if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				verifiedFast = postStat.Dev == stagedStat.Dev &&
-					postStat.Ino == stagedStat.Ino &&
-					postStat.Mode == stagedStat.Mode &&
-					postStat.Size == result.Bytes &&
-					postStat.Mtim == stagedStat.Mtim
-			}
+		id, err := verifyPublishedTarget(parent, stagedStat, stagingUnchanged, result, req.CopyBuffer)
+		if err != nil {
+			return result, err
 		}
-		if !verifiedFast {
-			if err := verifyTarget(targetAt{parent: parent}, result, req.CopyBuffer); err != nil {
-				return result, err
-			}
-		}
+		result.Identity = id
 		result.Publication = PublicationVerified
 		return result, injectAt(inject, stageVerified)
 	}
@@ -340,9 +330,54 @@ func createTempAt(parent *openedParent, mode os.FileMode) (string, int, stagingH
 	return "", -1, stagingHold{}, fmt.Errorf("create replacement: exhausted unique names")
 }
 
-func verifyTarget(target Target, want Result, buffer []byte) error {
+func verifyPublishedTarget(parent *openedParent, stagedStat unix.Stat_t, stagingUnchanged bool, result Result, copyBuf []byte) (FileIdentity, error) {
+	if stagingUnchanged {
+		var postStat unix.Stat_t
+		if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil &&
+			postStat.Dev == stagedStat.Dev &&
+			postStat.Ino == stagedStat.Ino &&
+			postStat.Mode == stagedStat.Mode &&
+			postStat.Size == result.Bytes &&
+			postStat.Mtim == stagedStat.Mtim {
+			return fileIdentityFromStat(postStat), nil
+		}
+	}
+	var id FileIdentity
+	if err := verifyTarget(targetAt{parent: parent}, result, copyBuf, &id); err != nil {
+		return FileIdentity{}, err
+	}
+	return id, nil
+}
+
+func fileIdentityFromStat(st unix.Stat_t) FileIdentity {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return FileIdentity{}
+	}
+	return FileIdentity{
+		Valid:   true,
+		Device:  deviceID(&st),
+		Inode:   st.Ino,
+		Size:    st.Size,
+		ModTime: time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec)).UTC(),
+	}
+}
+
+// Matches reports whether info describes the same unmodified regular file as id.
+func (id FileIdentity) Matches(info os.FileInfo) bool {
+	if !id.Valid || info == nil || !info.Mode().IsRegular() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return uint64(st.Dev) == id.Device && st.Ino == id.Inode &&
+		info.Size() == id.Size && info.ModTime().Equal(id.ModTime)
+}
+
+func verifyTarget(target Target, want Result, buffer []byte, out *FileIdentity) error {
 	if ta, ok := target.(targetAt); ok {
-		fd, err := unix.Openat(ta.parent.fd, ta.parent.name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		fd, err := unix.Openat(ta.parent.fd, ta.parent.name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 		if err != nil {
 			if errors.Is(err, unix.ELOOP) {
 				err = fmt.Errorf("%w: %s", ErrSymlink, ta.parent.name)
@@ -350,6 +385,10 @@ func verifyTarget(target Target, want Result, buffer []byte) error {
 			return fmt.Errorf("%w: open destination: %w", ErrPostcondition, err)
 		}
 		defer func() { _ = unix.Close(fd) }()
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+			return fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
+		}
 		buf := buffer
 		if len(buf) == 0 {
 			var stackBuf [32 << 10]byte
@@ -361,6 +400,9 @@ func verifyTarget(target Target, want Result, buffer []byte) error {
 				sum := sha256.Sum256(buf[:n])
 				if hex.EncodeToString(sum[:]) != want.SHA256 {
 					return fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
+				}
+				if out != nil {
+					*out = fileIdentityFromStat(st)
 				}
 				return nil
 			}
@@ -392,6 +434,9 @@ func verifyTarget(target Target, want Result, buffer []byte) error {
 		}
 		if total != want.Bytes || hex.EncodeToString(hasher.Sum(nil)) != want.SHA256 {
 			return fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
+		}
+		if out != nil {
+			*out = fileIdentityFromStat(st)
 		}
 		return nil
 	}

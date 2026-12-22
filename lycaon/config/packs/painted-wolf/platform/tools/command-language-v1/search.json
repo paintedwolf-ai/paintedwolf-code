@@ -2535,7 +2535,8 @@
         "fzf-option-bind",
         "fzf-option-history",
         "fzf-option-listen"
-      ]
+      ],
+      "unresolved_mode": "effect"
     },
     {
       "name": "readtags",

@@ -198,6 +198,15 @@ func (s *Inventory) SuspendInventory(ctx context.Context, projectID string) (res
 	return resume, nil
 }
 
+// inventoryStateReusable reports whether a non-forced, non-VerifyContent
+// inventory request may reuse the last ready state for the same epoch token.
+// On platforms with an ordered watcher barrier and complete coverage, an
+// unchanged change token proves no watched file changed. Otherwise (incomplete
+// coverage or an unproven platform barrier), the change token is only a
+// scheduling hint, so reuse is intentionally bounded to
+// repochange.CoverageRevalidationInterval for non-authoritative callers;
+// authoritative boundaries (command window start/close, VerifyContent, Force)
+// bypass reuse.
 func (s *Inventory) inventoryStateReusable(state InventoryState, roots []RootSpec) bool {
 	if sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots)) {
 		return true

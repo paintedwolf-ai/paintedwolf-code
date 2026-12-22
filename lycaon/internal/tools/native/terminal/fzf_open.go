@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -17,8 +16,7 @@ import (
 func startNativeFzfPTY(
 	ctx context.Context,
 	bg *bgprocess.Registry,
-	boundary *sandbox.Boundary,
-	liveListenGrant LiveListenGrantFunc,
+	cfg openConfig,
 	tctx tools.ToolContext,
 	cwd string,
 	req hostcmd.Request,
@@ -35,7 +33,7 @@ func startNativeFzfPTY(
 	if allowedRoot == "" {
 		allowedRoot = cwd
 	}
-	paths, err := projectpaths.NewProgramPaths(ctx, boundary, tctx, cwd)
+	paths, err := projectpaths.NewProgramPaths(ctx, cfg.boundary, tctx, cwd)
 	if err != nil {
 		return "", err
 	}
@@ -73,10 +71,12 @@ func startNativeFzfPTY(
 		Launch:         req.Launch,
 		AllowedRoot:    allowedRoot,
 		OnChildReceipt: recordChild,
+		Tool:           OpenToolName,
+		WriteHistory:   cfg.writeHistory,
 	}
-	if liveListenGrant != nil {
+	if cfg.liveListenGrant != nil {
 		authCfg.LiveListenGrant = func(checkCtx context.Context) confine.LocalNetworkGrant {
-			return liveListenGrant(checkCtx, tctx)
+			return cfg.liveListenGrant(checkCtx, tctx)
 		}
 	}
 

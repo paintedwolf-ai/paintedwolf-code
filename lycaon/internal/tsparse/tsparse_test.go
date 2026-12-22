@@ -5,11 +5,12 @@ import (
 	"errors"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -128,7 +129,7 @@ func TestParseRetainsCancellationIdentityAndCause(t *testing.T) {
 	}
 }
 
-func TestWithParseObserverScopedPerContextConcurrently(t *testing.T) {
+func TestParseCountsScopedPerOperationConcurrently(t *testing.T) {
 	lang := grammars.DetectLanguageByName("go").Language()
 	src := []byte("package p\nfunc f() {}\n")
 
@@ -137,10 +138,8 @@ func TestWithParseObserverScopedPerContextConcurrently(t *testing.T) {
 		wg.Add(1)
 		go func(expected int) {
 			defer wg.Done()
-			var count atomic.Int64
-			ctx := WithParseObserver(t.Context(), func(_ *gotreesitter.Language, _ []byte) {
-				count.Add(1)
-			})
+			operation := uuid.NewString()
+			ctx := workcount.Operation(t.Context(), operation)
 			for range expected {
 				tree, err := Parse(ctx, lang, src, Analysis)
 				if err != nil {
@@ -149,8 +148,11 @@ func TestWithParseObserverScopedPerContextConcurrently(t *testing.T) {
 				}
 				tree.Release()
 			}
-			if got := int(count.Load()); got != expected {
-				t.Errorf("observed parses = %d, want %d", got, expected)
+			if got := int(Parses.Count(ParseKey(operation, lang))); got != expected {
+				t.Errorf("counted go parses = %d, want %d", got, expected)
+			}
+			if got := int(Parses.Count(ParseKey(operation, &gotreesitter.Language{Name: "python"}))); got != 0 {
+				t.Errorf("counted python parses = %d, want 0", got)
 			}
 		}(worker + 1)
 	}

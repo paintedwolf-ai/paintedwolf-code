@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
 )
 
@@ -53,9 +54,11 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 	}
 
 	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
-		ToolContext: req.ToolContext,
-		Paths:       req.Paths,
-		AllowedRoot: cwd,
+		ToolContext:  req.ToolContext,
+		Paths:        req.Paths,
+		AllowedRoot:  cwd,
+		Tool:         "fzf",
+		WriteHistory: native.WriteFzfHistory,
 	})
 
 	effectCertainty := toolcontract.NoEffect

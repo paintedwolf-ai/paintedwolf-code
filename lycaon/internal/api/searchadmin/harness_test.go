@@ -1,6 +1,7 @@
 package searchadmin
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -29,6 +31,11 @@ import (
 // TestMain installs process-global test dependencies.
 func TestMain(m *testing.M) {
 	gittestsetup.Enable()
+	// Tests watch roots only through repochangetest. Retiring the unowned
+	// registry gives every test the same unwatched start.
+	if err := repochange.AcquireWatcherLifetime()(context.Background()); err != nil {
+		panic("retire unowned watcher registry: " + err.Error())
+	}
 	os.Exit(m.Run())
 }
 

@@ -59,6 +59,7 @@ type LiveListenGrantFunc func(ctx context.Context, tctx tools.ToolContext) confi
 type openConfig struct {
 	boundary        *sandbox.Boundary
 	liveListenGrant LiveListenGrantFunc
+	writeHistory    fzfhost.HistoryWriter
 }
 
 // OpenOption configures optional host dependencies for terminal_open.
@@ -79,25 +80,21 @@ func WithLiveListenGrant(fn LiveListenGrantFunc) OpenOption {
 	}
 }
 
-// OpenHandler builds the terminal_open handler using the configured host boundary when provided.
-func OpenHandler(bg *bgprocess.Registry, boundaries ...*sandbox.Boundary) tools.ToolHandler {
-	var opts []OpenOption
-	if len(boundaries) > 0 && boundaries[0] != nil {
-		opts = append(opts, WithBoundary(boundaries[0]))
+// WithHistoryWriter wires the host write door native fzf --history publishes through.
+func WithHistoryWriter(fn fzfhost.HistoryWriter) OpenOption {
+	return func(c *openConfig) {
+		c.writeHistory = fn
 	}
-	return OpenHandlerWithOptions(bg, opts...)
 }
 
-// OpenHandlerWithOptions builds the terminal_open handler with explicit host options.
-func OpenHandlerWithOptions(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
+// OpenHandler builds the terminal_open handler with its host options.
+func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 	var cfg openConfig
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
-	hostBoundary := cfg.boundary
-	liveListenGrant := cfg.liveListenGrant
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseTerminalOpenArgs(args)
 		if err != nil {
@@ -201,7 +198,7 @@ func OpenHandlerWithOptions(bg *bgprocess.Registry, opts ...OpenOption) tools.To
 		}
 		var handle string
 		if stages[0].Name == "fzf" {
-			handle, err = startNativeFzfPTY(ctx, bg, hostBoundary, liveListenGrant, tctx, cwd, req, hostRunner, in.WinSize, facts)
+			handle, err = startNativeFzfPTY(ctx, bg, cfg, tctx, cwd, req, hostRunner, in.WinSize, facts)
 		} else {
 			handle, err = bg.Terminal.StartPTY(
 				ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,

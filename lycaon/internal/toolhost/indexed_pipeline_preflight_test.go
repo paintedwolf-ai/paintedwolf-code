@@ -18,8 +18,13 @@ import (
 )
 
 func TestIndexedPipeline100kParityAndWork(t *testing.T) {
+	dirs, filesPerDir := 1000, 100
+	wantCrossbar, wantDecls := 10, 250
+	warmups, repetitions := 2, 5
 	if testing.Short() {
-		t.Skip("100k pipeline parity runs in the full suite")
+		dirs, filesPerDir = 20, 20
+		wantCrossbar, wantDecls = 10, 25
+		warmups, repetitions = 1, 2
 	}
 	var plansMu sync.Mutex
 	var lastPlan commandprogram.TypedPipePlan
@@ -49,19 +54,19 @@ func TestIndexedPipeline100kParityAndWork(t *testing.T) {
 	ownersOff, err := ownerToolsOff.compose(env.Recorder)
 	testutil.FailErr(t, "compose ownersOff", err)
 
-	// Seed ONE 100k tree across 1,000 directories with 10 crossbar targets and 250 SearchSource declarations,
-	// shared identically by PlanModeAuto and PlanModeForceOff at the same catalog temperature.
-	for d := range 1000 {
+	// Seed one tree (100k files in full mode, 400 in -short) shared identically
+	// by PlanModeAuto and PlanModeForceOff at the same catalog temperature.
+	for d := range dirs {
 		sub := filepath.Join(env.Dir, fmt.Sprintf("d%04d", d))
 		testutil.FailErr(t, "mkdir", os.MkdirAll(sub, 0o755))
-		for f := range 100 {
-			idx := d*100 + f
+		for f := range filesPerDir {
+			idx := d*filesPerDir + f
 			name := fmt.Sprintf("item_%06d.go", idx)
 			body := fmt.Sprintf("package p\nfunc GenDecl%06d() int { return %d }\n", idx, idx)
-			if d < 10 && f == 0 {
+			if d < wantCrossbar && f == 0 {
 				name = fmt.Sprintf("crossbar_target_%02d.go", d)
 			}
-			if idx < 250 {
+			if idx < wantDecls {
 				body = fmt.Sprintf("package p\nfunc SearchSourceTarget%03d() int { return %d }\n", idx, idx)
 			}
 			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(sub, name), []byte(body), 0o644))
@@ -75,12 +80,10 @@ func TestIndexedPipeline100kParityAndWork(t *testing.T) {
 		wantMode string
 		wantHits int
 	}{
-		{name: "rg_files_fzf_100k", cmd: `rg --files | fzf -f 'crsbr'`, wantMode: "indexed_rg_fzf", wantHits: 10},
-		{name: "readtags_fzf_100k", cmd: `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSourceTarget'`, wantMode: "indexed_readtags_fzf", wantHits: 250},
+		{name: "rg_files_fzf_100k", cmd: `rg --files | fzf -f 'crsbr'`, wantMode: "indexed_rg_fzf", wantHits: wantCrossbar},
+		{name: "readtags_fzf_100k", cmd: `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSourceTarget'`, wantMode: "indexed_readtags_fzf", wantHits: wantDecls},
 	}
 
-	const warmups = 2
-	const repetitions = 5
 	for _, shape := range shapes {
 		t.Run(shape.name, func(t *testing.T) {
 			for range warmups {

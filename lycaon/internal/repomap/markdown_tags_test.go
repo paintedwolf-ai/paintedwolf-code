@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -45,7 +46,10 @@ func TestMarkdownDefinitionBlockMatrix(t *testing.T) {
 func TestMarkdownDefinitionsHandleProseAndTables(t *testing.T) {
 	src := []byte("# First\n\n" + strings.Repeat("A paragraph with a [reference](target.md), `inline code`, and ordinary prose.\n\n", 400) +
 		"## Last\n\n| Field | Description |\n|---|---|\n" + strings.Repeat("| Value | A description with **emphasis**. |\n", 300))
-	out := TagsFromBytes(t.Context(), "guide.md", src)
+	out, tree := TagsFromBytesWithGrammar(t.Context(), "guide.md", src, detectGrammar(t.Context(), "guide.md", src, filekind.DepthDeep))
+	if tree != nil {
+		tree.Release()
+	}
 	if out.Skip.ParseIncomplete != 0 || out.Skip.ParseFailed != 0 || len(out.Definitions) != 2 {
 		t.Fatalf("Markdown outline incomplete: skip=%+v definitions=%+v", out.Skip, out.Definitions)
 	}

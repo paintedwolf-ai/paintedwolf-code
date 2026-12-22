@@ -128,7 +128,7 @@ func (p findIndexPlan) buildQuery(catRel, display string, minDepth, maxDepth, pa
 		}
 	}
 	for _, pred := range p.namePreds {
-		a := analyzeGlob(pred.pattern)
+		a := analyzeGlob(pred.pattern, false)
 		switch {
 		case a.exact != "" && q.BasenameExact == "":
 			q.BasenameExact = a.exact
@@ -151,7 +151,7 @@ func (p findIndexPlan) buildQuery(catRel, display string, minDepth, maxDepth, pa
 	}
 	if !strings.Contains(display, "..") {
 		for _, pred := range p.pathPreds {
-			if lit := pathGlobNecessaryLiteral(pred.pattern); lit != "" {
+			if lit := pathGlobNecessaryLiteral(pred.pattern, false); lit != "" {
 				q.RequiredLiterals = append(q.RequiredLiterals, lit)
 				if !pred.caseSensitive {
 					q.LiteralsCaseSensitive = false

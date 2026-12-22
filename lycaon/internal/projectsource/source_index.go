@@ -55,6 +55,8 @@ type SourceIndexSnapshot struct {
 	readers    []sourceIndexReader
 	// rootPaths lists every selected root, ready or not.
 	rootPaths []string
+	// trees marks searches as foreground work for background warming.
+	trees *sourcecatalog.TreeStores
 }
 
 type sourceIndexReader struct {
@@ -96,7 +98,7 @@ func (c *SourceIndexCache) Snapshot(ctx context.Context, p ProjectSource) Source
 	if c == nil || p == nil || len(p.SourceRoots()) == 0 {
 		return SourceIndexSnapshot{State: SourceIndexFailed}
 	}
-	out := SourceIndexSnapshot{State: SourceIndexFailed}
+	out := SourceIndexSnapshot{State: SourceIndexFailed, trees: c.catalog.Trees}
 	revisions := sha256.New()
 	for _, root := range orderedRootsForSource(p) {
 		out.rootPaths = append(out.rootPaths, root.Path)

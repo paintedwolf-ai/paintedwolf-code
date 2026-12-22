@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -719,12 +720,18 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 		t.Fatalf("invalidated evicted root 1: rows=%+v scanned=%d, want [G] scanned=1", res1.Rows, res1.FilesScanned)
 	}
 
-	// ReleaseRoot on an evicted root (roots[2] has its DB closed) must still unlink DB/WAL/SHM.
+	// ReleaseRoot on an evicted root (roots[2] has its DB closed) must still
+	// unlink the database and every SQLite sidecar, including a rollback
+	// journal left by a crash.
 	s2, err := mgr.StoreFor("k-2", "p", "r-2", roots[2])
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
+	sidecars := catalogdb.StoreSidecarSuffixes()
+	for _, suffix := range sidecars {
+		testutil.FailErr(t, "plant sidecar", os.WriteFile(s2File+suffix, nil, 0o600))
+	}
 	mgr.ReleaseRoot(t.Context(), roots[2])
-	for _, suffix := range []string{"", "-wal", "-shm"} {
+	for _, suffix := range append([]string{""}, sidecars...) {
 		if _, statErr := os.Stat(s2File + suffix); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s to be unlinked after ReleaseRoot on evicted store, stat err=%v", s2File+suffix, statErr)
 		}

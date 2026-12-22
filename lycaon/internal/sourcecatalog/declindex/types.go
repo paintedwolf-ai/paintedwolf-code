@@ -152,6 +152,9 @@ type Host struct {
 	DirPath         func() (string, error)
 	IsRootFenced    func(projectID, rootPath string) bool
 	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
+	// YieldBackground runs before each background warm batch with the context
+	// AdmitBackground returned and waits while foreground work takes priority.
+	YieldBackground func(ctx context.Context) error
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
 	MaxOpenStores   int

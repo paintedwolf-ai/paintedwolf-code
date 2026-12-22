@@ -43,8 +43,6 @@ type effectAuthorizer interface {
 type PolicyConfig struct {
 	AllowedRoot       string
 	AllowExec         bool
-	AllowedCommands   []string // Optional prefix/program allowlist; empty means any when AllowExec is true.
-	DeniedCommands    []string // Explicit denylist checked even when AllowExec is true.
 	AllowListen       bool
 	AllowRemoteListen bool
 	AllowListenUnsafe bool
@@ -71,7 +69,7 @@ func (a *DefaultAuthorizer) Update(fn func(*PolicyConfig)) {
 	fn(&a.cfg)
 }
 
-// AuthorizeCommand checks command execution grants and clipboard helper rules.
+// AuthorizeCommand checks command execution grants.
 func (a *DefaultAuthorizer) AuthorizeCommand(_ context.Context, kind string, command string) error {
 	a.mu.RLock()
 	cfg := a.cfg
@@ -81,48 +79,12 @@ func (a *DefaultAuthorizer) AuthorizeCommand(_ context.Context, kind string, com
 	if trimmed == "" {
 		return &RefusalError{Code: "FZF_EFFECT_REFUSED", Effect: kind, Reason: "empty_command"}
 	}
-	if isClipboardHelperCommand(trimmed) && !cfg.AllowClipboard {
-		return &RefusalError{
-			Code:   "FZF_CLIPBOARD_REFUSED",
-			Effect: "clipboard",
-			Reason: "clipboard_not_granted",
-			Detail: "clipboard helper requires explicit clipboard grant",
-		}
-	}
 	if !cfg.AllowExec {
 		return &RefusalError{
 			Code:   "FZF_EXEC_REFUSED",
 			Effect: kind,
 			Reason: "exec_not_granted",
 			Detail: "command execution capability not granted",
-		}
-	}
-	prog := firstCommandWord(trimmed)
-	for _, denied := range cfg.DeniedCommands {
-		if denied != "" && (prog == denied || strings.Contains(trimmed, denied)) {
-			return &RefusalError{
-				Code:   "FZF_EXEC_REFUSED",
-				Effect: kind,
-				Reason: "command_denied",
-				Detail: fmt.Sprintf("command %q is denied by host policy", prog),
-			}
-		}
-	}
-	if len(cfg.AllowedCommands) > 0 {
-		matched := false
-		for _, allowed := range cfg.AllowedCommands {
-			if allowed == prog {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return &RefusalError{
-				Code:   "FZF_EXEC_REFUSED",
-				Effect: kind,
-				Reason: "command_not_allowed",
-				Detail: fmt.Sprintf("command %q is not in host allowlist", prog),
-			}
 		}
 	}
 	return nil
@@ -234,23 +196,4 @@ func resolveInsideRoot(root, target string) (string, error) {
 		return "", fmt.Errorf("path %q escapes admitted root", target)
 	}
 	return absTarget, nil
-}
-
-func firstCommandWord(cmd string) string {
-	fields := strings.Fields(cmd)
-	if len(fields) == 0 {
-		return ""
-	}
-	return filepath.Base(fields[0])
-}
-
-func isClipboardHelperCommand(cmd string) bool {
-	for _, field := range strings.Fields(cmd) {
-		base := strings.ToLower(filepath.Base(strings.Trim(field, "|;&")))
-		switch base {
-		case "pbcopy", "xclip", "xsel", "wl-copy", "clip", "clip.exe":
-			return true
-		}
-	}
-	return false
 }

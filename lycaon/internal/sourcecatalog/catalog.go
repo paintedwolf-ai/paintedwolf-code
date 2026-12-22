@@ -45,6 +45,8 @@ type record struct {
 	done                chan struct{}
 	cancel              context.CancelFunc
 	lastUsed            time.Time
+	// admissionRefused reports that the last build ended without admission.
+	admissionRefused bool
 	// validatedAt is the last successful filesystem walk. It bounds reuse when
 	// watcher coverage is incomplete and epoch equality cannot prove freshness.
 	validatedAt time.Time
@@ -302,6 +304,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 				})
 			},
+			YieldBackground: yieldProactiveBatch,
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)
 				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
@@ -407,6 +410,15 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
 	return out, nil
+}
+
+// Foreground marks one user-visible query until release, so background
+// declaration warming starts no batch beyond the broker's proactive share.
+func (c *TreeStores) Foreground() func() {
+	if c == nil || c.broker == nil {
+		return func() {}
+	}
+	return c.broker.Foreground(backgroundwork.ResourceCPU)
 }
 
 // WarmDeclarations starts or coalesces a lazy background declaration scan for
@@ -581,20 +593,4 @@ func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
 	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
 		return treeChangesForRoot(rootPath, storeRootPath, paths)
 	})
-}
-
-func (c *TreeStores) drainDeclarations(ctx context.Context) error {
-	return c.declManager().Drain(ctx)
-}
-
-func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
-	c.declManager().Clear(ctx)
-}
-
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
-	c.declManager().ReleaseRoot(ctx, rootPath)
-}
-
-func (c *TreeStores) suspendProjectDeclarations(projectID string) {
-	c.declManager().SuspendProject(projectID)
 }

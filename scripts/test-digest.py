@@ -106,6 +106,10 @@ def main(argv: list[str]) -> int:
         help="repo-relative path to the captured JSON log (shown on failure)",
     )
     parser.add_argument(
+        "--stderr-file",
+        help="optional path to captured Go stderr (non-empty lines are reported as build/setup errors)",
+    )
+    parser.add_argument(
         "--lines",
         type=int,
         default=12,
@@ -189,6 +193,14 @@ def main(argv: list[str]) -> int:
                 failed_tests.append((pkg, test))
             else:
                 failed_pkgs.add(pkg)
+
+    if args.stderr_file and os.path.isfile(args.stderr_file):
+        with open(args.stderr_file, encoding="utf-8", errors="replace") as stderr_fh:
+            for raw_line in stderr_fh:
+                stderr_line = raw_line.strip()
+                if not stderr_line or stderr_line.startswith("go: downloading "):
+                    continue
+                build_errors.append(stderr_line)
 
     if not packages_seen:
         build_errors.append("No package results were captured; verification is incomplete")

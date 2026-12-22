@@ -11,6 +11,7 @@
       "spellings": [
         "--man"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -25,6 +26,7 @@
       "spellings": [
         "--bash"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -39,6 +41,7 @@
       "spellings": [
         "--zsh"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -53,6 +56,7 @@
       "spellings": [
         "--fish"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -67,6 +71,7 @@
       "spellings": [
         "--nushell"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -83,6 +88,7 @@
         "-h",
         "--help"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -97,6 +103,7 @@
       "spellings": [
         "--version"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -111,6 +118,7 @@
       "spellings": [
         "--no-winpty"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -127,6 +135,7 @@
         "--tmux",
         "--popup"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -143,6 +152,7 @@
         "--no-tmux",
         "--no-popup"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -158,6 +168,7 @@
       "spellings": [
         "--tty-default"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -173,6 +184,7 @@
       "spellings": [
         "--no-tty-default"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -188,6 +200,7 @@
       "spellings": [
         "--force-tty-in"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -203,6 +216,7 @@
       "spellings": [
         "--no-force-tty-in"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -218,6 +232,7 @@
       "spellings": [
         "--proxy-script"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -234,6 +249,7 @@
         "-x",
         "--extended"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -250,6 +266,7 @@
         "-e",
         "--exact"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -265,6 +282,7 @@
       "spellings": [
         "--extended-exact"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -280,6 +298,7 @@
       "spellings": [
         "--no-extended"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -295,6 +314,7 @@
       "spellings": [
         "--no-exact"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -311,6 +331,7 @@
         "-q",
         "--query"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -327,6 +348,7 @@
         "-f",
         "--filter"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -342,6 +364,7 @@
       "spellings": [
         "--literal"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -357,6 +380,7 @@
       "spellings": [
         "--no-literal"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -372,6 +396,7 @@
       "spellings": [
         "--algo"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -387,6 +412,7 @@
       "spellings": [
         "--scheme"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -402,6 +428,7 @@
       "spellings": [
         "--expect"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -417,6 +444,7 @@
       "spellings": [
         "--no-expect"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -433,6 +461,7 @@
         "--enabled",
         "--no-phony"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -449,6 +478,7 @@
         "--disabled",
         "--phony"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -464,6 +494,7 @@
       "spellings": [
         "--no-input"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -479,6 +510,7 @@
       "spellings": [
         "--tiebreak"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -494,6 +526,7 @@
       "spellings": [
         "--bind"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -509,6 +542,7 @@
       "spellings": [
         "--color"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -524,6 +558,7 @@
       "spellings": [
         "--toggle-sort"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -540,6 +575,7 @@
         "-d",
         "--delimiter"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -556,6 +592,7 @@
         "-n",
         "--nth"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -571,6 +608,7 @@
       "spellings": [
         "--freeze-left"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -586,6 +624,7 @@
       "spellings": [
         "--freeze-right"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -601,6 +640,7 @@
       "spellings": [
         "--with-nth"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -616,6 +656,7 @@
       "spellings": [
         "--accept-nth"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -632,6 +673,7 @@
         "-s",
         "--sort"
       ],
+      "arg_kind": "optional_numeric",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -647,6 +689,7 @@
       "spellings": [
         "--no-sort"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -662,6 +705,7 @@
       "spellings": [
         "--raw"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -677,6 +721,7 @@
       "spellings": [
         "--no-raw"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -692,6 +737,7 @@
       "spellings": [
         "--track"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -707,6 +753,7 @@
       "spellings": [
         "--no-track"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -722,6 +769,7 @@
       "spellings": [
         "--id-nth"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -737,6 +785,7 @@
       "spellings": [
         "--no-id-nth"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -752,6 +801,7 @@
       "spellings": [
         "--tac"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -767,6 +817,7 @@
       "spellings": [
         "--no-tac"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -782,6 +833,7 @@
       "spellings": [
         "--tail"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -797,6 +849,7 @@
       "spellings": [
         "--no-tail"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -812,6 +865,7 @@
       "spellings": [
         "--smart-case"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -828,6 +882,7 @@
         "-i",
         "--ignore-case"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -843,6 +898,7 @@
       "spellings": [
         "--no-ignore-case"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -859,6 +915,7 @@
         "-m",
         "--multi"
       ],
+      "arg_kind": "optional_numeric",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -874,6 +931,7 @@
       "spellings": [
         "--no-multi"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -889,6 +947,7 @@
       "spellings": [
         "--ansi"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -904,6 +963,7 @@
       "spellings": [
         "--no-ansi"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -919,6 +979,7 @@
       "spellings": [
         "--no-mouse"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -934,6 +995,7 @@
       "spellings": [
         "--no-color"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -949,6 +1011,7 @@
       "spellings": [
         "--no-256"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -964,6 +1027,7 @@
       "spellings": [
         "--black"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -979,6 +1043,7 @@
       "spellings": [
         "--no-black"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -994,6 +1059,7 @@
       "spellings": [
         "--bold"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1009,6 +1075,7 @@
       "spellings": [
         "--no-bold"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1024,6 +1091,7 @@
       "spellings": [
         "--layout"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1039,6 +1107,7 @@
       "spellings": [
         "--reverse"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1054,6 +1123,7 @@
       "spellings": [
         "--no-reverse"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1069,6 +1139,7 @@
       "spellings": [
         "--cycle"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1084,6 +1155,7 @@
       "spellings": [
         "--highlight-line"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1099,6 +1171,7 @@
       "spellings": [
         "--no-highlight-line"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1114,6 +1187,7 @@
       "spellings": [
         "--no-cycle"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1129,6 +1203,7 @@
       "spellings": [
         "--wrap"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1144,6 +1219,7 @@
       "spellings": [
         "--no-wrap"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1159,6 +1235,7 @@
       "spellings": [
         "--wrap-word"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1174,6 +1251,7 @@
       "spellings": [
         "--no-wrap-word"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1189,6 +1267,7 @@
       "spellings": [
         "--wrap-sign"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1204,6 +1283,7 @@
       "spellings": [
         "--multi-line"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -1219,6 +1299,7 @@
       "spellings": [
         "--no-multi-line"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1234,6 +1315,7 @@
       "spellings": [
         "--keep-right"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1249,6 +1331,7 @@
       "spellings": [
         "--no-keep-right"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1264,6 +1347,7 @@
       "spellings": [
         "--hscroll"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1279,6 +1363,7 @@
       "spellings": [
         "--no-hscroll"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1294,6 +1379,7 @@
       "spellings": [
         "--hscroll-off"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1309,6 +1395,7 @@
       "spellings": [
         "--scroll-off"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1324,6 +1411,7 @@
       "spellings": [
         "--filepath-word"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1339,6 +1427,7 @@
       "spellings": [
         "--no-filepath-word"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1354,6 +1443,7 @@
       "spellings": [
         "--info"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1369,6 +1459,7 @@
       "spellings": [
         "--info-command"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1384,6 +1475,7 @@
       "spellings": [
         "--no-info-command"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1399,6 +1491,7 @@
       "spellings": [
         "--no-info"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1414,6 +1507,7 @@
       "spellings": [
         "--inline-info"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1429,6 +1523,7 @@
       "spellings": [
         "--no-inline-info"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1444,6 +1539,7 @@
       "spellings": [
         "--separator"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1459,6 +1555,7 @@
       "spellings": [
         "--no-separator"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1474,6 +1571,7 @@
       "spellings": [
         "--ghost"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1489,6 +1587,7 @@
       "spellings": [
         "--scrollbar"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1504,6 +1603,7 @@
       "spellings": [
         "--no-scrollbar"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1519,6 +1619,7 @@
       "spellings": [
         "--jump-labels"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1535,6 +1636,7 @@
         "-1",
         "--select-1"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1550,6 +1652,7 @@
       "spellings": [
         "--no-select-1"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1566,6 +1669,7 @@
         "-0",
         "--exit-0"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1581,6 +1685,7 @@
       "spellings": [
         "--no-exit-0"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1596,6 +1701,7 @@
       "spellings": [
         "--read0"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1611,6 +1717,7 @@
       "spellings": [
         "--no-read0"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1626,6 +1733,7 @@
       "spellings": [
         "--print0"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1641,6 +1749,7 @@
       "spellings": [
         "--no-print0"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1656,6 +1765,7 @@
       "spellings": [
         "--print-query"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1671,6 +1781,7 @@
       "spellings": [
         "--no-print-query"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1686,6 +1797,7 @@
       "spellings": [
         "--prompt"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1701,6 +1813,7 @@
       "spellings": [
         "--gutter"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1716,6 +1829,7 @@
       "spellings": [
         "--gutter-raw"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1731,6 +1845,7 @@
       "spellings": [
         "--pointer"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1746,6 +1861,7 @@
       "spellings": [
         "--marker"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1761,6 +1877,7 @@
       "spellings": [
         "--marker-multi-line"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1776,6 +1893,7 @@
       "spellings": [
         "--sync"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1792,6 +1910,7 @@
         "--no-sync",
         "--async"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1807,6 +1926,7 @@
       "spellings": [
         "--no-history"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1822,6 +1942,7 @@
       "spellings": [
         "--history"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -1837,6 +1958,7 @@
       "spellings": [
         "--history-size"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -1852,6 +1974,7 @@
       "spellings": [
         "--no-header"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1867,6 +1990,7 @@
       "spellings": [
         "--no-header-lines"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1882,6 +2006,7 @@
       "spellings": [
         "--header"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1897,6 +2022,7 @@
       "spellings": [
         "--header-lines"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1912,6 +2038,7 @@
       "spellings": [
         "--no-footer"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1927,6 +2054,7 @@
       "spellings": [
         "--footer"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1942,6 +2070,7 @@
       "spellings": [
         "--header-first"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1957,6 +2086,7 @@
       "spellings": [
         "--no-header-first"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -1972,6 +2102,7 @@
       "spellings": [
         "--gap"
       ],
+      "arg_kind": "optional_numeric",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -1987,6 +2118,7 @@
       "spellings": [
         "--no-gap"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2002,6 +2134,7 @@
       "spellings": [
         "--gap-line"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2017,6 +2150,7 @@
       "spellings": [
         "--no-gap-line"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2032,6 +2166,7 @@
       "spellings": [
         "--ellipsis"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2047,6 +2182,7 @@
       "spellings": [
         "--preview"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2062,6 +2198,7 @@
       "spellings": [
         "--no-preview"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2077,6 +2214,7 @@
       "spellings": [
         "--preview-window"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2092,6 +2230,7 @@
       "spellings": [
         "--no-preview-border"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2107,6 +2246,7 @@
       "spellings": [
         "--preview-border"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2122,6 +2262,7 @@
       "spellings": [
         "--preview-wrap-sign"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2137,6 +2278,7 @@
       "spellings": [
         "--height"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2152,6 +2294,7 @@
       "spellings": [
         "--min-height"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2167,6 +2310,7 @@
       "spellings": [
         "--no-height"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2182,6 +2326,7 @@
       "spellings": [
         "--no-margin"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2197,6 +2342,7 @@
       "spellings": [
         "--no-padding"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2212,6 +2358,7 @@
       "spellings": [
         "--no-border"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2227,6 +2374,7 @@
       "spellings": [
         "--border"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2242,6 +2390,7 @@
       "spellings": [
         "--list-border"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2257,6 +2406,7 @@
       "spellings": [
         "--no-list-border"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2272,6 +2422,7 @@
       "spellings": [
         "--no-list-label"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2287,6 +2438,7 @@
       "spellings": [
         "--list-label"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2302,6 +2454,7 @@
       "spellings": [
         "--list-label-pos"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2317,6 +2470,7 @@
       "spellings": [
         "--no-header-border"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2332,6 +2486,7 @@
       "spellings": [
         "--header-border"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2347,6 +2502,7 @@
       "spellings": [
         "--no-header-lines-border"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2362,6 +2518,7 @@
       "spellings": [
         "--header-lines-border"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2377,6 +2534,7 @@
       "spellings": [
         "--no-header-label"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2392,6 +2550,7 @@
       "spellings": [
         "--header-label"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2407,6 +2566,7 @@
       "spellings": [
         "--header-label-pos"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2422,6 +2582,7 @@
       "spellings": [
         "--no-footer-border"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2437,6 +2598,7 @@
       "spellings": [
         "--footer-border"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2452,6 +2614,7 @@
       "spellings": [
         "--no-footer-label"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2467,6 +2630,7 @@
       "spellings": [
         "--footer-label"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2482,6 +2646,7 @@
       "spellings": [
         "--footer-label-pos"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2497,6 +2662,7 @@
       "spellings": [
         "--no-input-border"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2512,6 +2678,7 @@
       "spellings": [
         "--input-border"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2527,6 +2694,7 @@
       "spellings": [
         "--no-input-label"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2542,6 +2710,7 @@
       "spellings": [
         "--input-label"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2557,6 +2726,7 @@
       "spellings": [
         "--input-label-pos"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2572,6 +2742,7 @@
       "spellings": [
         "--no-border-label"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2587,6 +2758,7 @@
       "spellings": [
         "--border-label"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2602,6 +2774,7 @@
       "spellings": [
         "--border-label-pos"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2617,6 +2790,7 @@
       "spellings": [
         "--no-preview-label"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2632,6 +2806,7 @@
       "spellings": [
         "--preview-label"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2647,6 +2822,7 @@
       "spellings": [
         "--preview-label-pos"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2662,6 +2838,7 @@
       "spellings": [
         "--style"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2677,6 +2854,7 @@
       "spellings": [
         "--no-unicode"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2692,6 +2870,7 @@
       "spellings": [
         "--unicode"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2707,6 +2886,7 @@
       "spellings": [
         "--ambidouble"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2722,6 +2902,7 @@
       "spellings": [
         "--no-ambidouble"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2737,6 +2918,7 @@
       "spellings": [
         "--margin"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2752,6 +2934,7 @@
       "spellings": [
         "--padding"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2767,6 +2950,7 @@
       "spellings": [
         "--tabstop"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2782,6 +2966,7 @@
       "spellings": [
         "--with-shell"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2798,6 +2983,7 @@
         "--listen",
         "--listen-unsafe"
       ],
+      "arg_kind": "optional",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2814,6 +3000,7 @@
         "--no-listen",
         "--no-listen-unsafe"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2829,6 +3016,7 @@
       "spellings": [
         "--clear"
       ],
+      "arg_kind": "none",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2844,6 +3032,7 @@
       "spellings": [
         "--no-clear"
       ],
+      "arg_kind": "none",
       "negated": true,
       "owner": "IS04",
       "modes": [
@@ -2859,6 +3048,7 @@
       "spellings": [
         "--walker"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2874,6 +3064,7 @@
       "spellings": [
         "--walker-root"
       ],
+      "arg_kind": "dirs",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2889,6 +3080,7 @@
       "spellings": [
         "--walker-skip"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS09",
       "modes": [
@@ -2904,6 +3096,7 @@
       "spellings": [
         "--threads"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2919,6 +3112,7 @@
       "spellings": [
         "--bench"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2934,6 +3128,7 @@
       "spellings": [
         "--profile-cpu"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2949,6 +3144,7 @@
       "spellings": [
         "--profile-mem"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2964,6 +3160,7 @@
       "spellings": [
         "--profile-block"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [
@@ -2979,6 +3176,7 @@
       "spellings": [
         "--profile-mutex"
       ],
+      "arg_kind": "required",
       "negated": false,
       "owner": "IS04",
       "modes": [

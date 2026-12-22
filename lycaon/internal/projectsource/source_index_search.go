@@ -61,6 +61,7 @@ func SearchSourceIndex(ctx context.Context, snapshot SourceIndexSnapshot, query 
 	if limit <= 0 || limit > 201 {
 		return nil, errors.New("source search page limit is outside its bounds")
 	}
+	defer snapshot.trees.Foreground()()
 	q := strings.ToLower(strings.TrimSpace(query.Path))
 	preferred := ""
 	if query.Remote != nil {

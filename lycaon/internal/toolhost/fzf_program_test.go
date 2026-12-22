@@ -3,12 +3,12 @@ package toolhost
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,8 +17,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -135,6 +137,8 @@ func TestToolhostFzfOptionFileRevisionMismatchRefuses(t *testing.T) {
 	testutil.FailErr(t, "write mutable.opts", os.WriteFile(optFile, []byte("--scheme=default\n"), 0o600))
 
 	var mutated atomic.Bool
+	var innerMu sync.Mutex
+	var innerInvokeErr error
 	// Wrap fzf's Prepare so the option file is modified on disk between Prepare
 	// and Invoke, proving VerifyOptionFileRevision catches the drift.
 	baseOwners := env.Runtime.Owners
@@ -156,7 +160,11 @@ func TestToolhostFzfOptionFileRevisionMismatchRefuses(t *testing.T) {
 					return toolcontract.ProducerResult{}, writeErr
 				}
 				mutated.Store(true)
-				return origInvoke(ctx, admitted, streams)
+				res, invokeErr := origInvoke(ctx, admitted, streams)
+				innerMu.Lock()
+				innerInvokeErr = invokeErr
+				innerMu.Unlock()
+				return res, invokeErr
 			}
 			return prepared, nil
 		}
@@ -168,19 +176,53 @@ func TestToolhostFzfOptionFileRevisionMismatchRefuses(t *testing.T) {
 	if !mutated.Load() {
 		t.Fatal("expected option-file mutation hook to run between Prepare and Invoke")
 	}
-	if err != nil {
-		if !strings.Contains(err.Error(), "COMMAND_OPTION_FILE_CHANGED") && !strings.Contains(err.Error(), "option file") {
-			t.Fatalf("unexpected error on option-file drift: %v", err)
-		}
-	} else {
-		res := decodePipeOutcome(t, out)
-		if res.Status == 0 || (res.StopCode != "COMMAND_OPTION_FILE_CHANGED" && !strings.Contains(res.Stderr, "option file")) {
-			t.Fatalf("expected option-file revision mismatch refusal, got %+v", res)
-		}
+	innerMu.Lock()
+	gotInnerErr := innerInvokeErr
+	innerMu.Unlock()
+	if !errors.Is(gotInnerErr, search.ErrFzfOptionFileChanged) {
+		t.Fatalf("inner owner error = %v, want %v", gotInnerErr, search.ErrFzfOptionFileChanged)
+	}
+	var innerRej *toolrejection.ToolReject
+	if !errors.As(gotInnerErr, &innerRej) || innerRej.Code != "COMMAND_OPTION_FILE_CHANGED" {
+		t.Fatalf("inner owner rejection = %v, want COMMAND_OPTION_FILE_CHANGED", gotInnerErr)
+	}
+	if !isOptionFileChangedRefusal(out, err) {
+		t.Fatalf("expected structured COMMAND_OPTION_FILE_CHANGED refusal with empty stdout, got out=%q err=%v", out, err)
 	}
 	if _, statErr := os.Stat(filepath.Join(env.Dir, "evil.hist")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("option-file drift must not produce history effect: stat err=%v", statErr)
 	}
+
+	// Negative controls: a different cause carrying similar option-file prose must not satisfy the refusal check.
+	if isOptionFileChangedRefusal("", errors.New("option file changed")) {
+		t.Fatal("untyped error containing option-file prose must not pass COMMAND_OPTION_FILE_CHANGED check")
+	}
+	similarProse, marshalErr := json.Marshal(command.ProgramOutcome{
+		Status:   2,
+		StopCode: "COMMAND_OPTION_UNSUPPORTED",
+		Refusal:  &command.ProgramRefusal{Code: "COMMAND_OPTION_UNSUPPORTED"},
+		Stderr:   "option file changed between prepare and invoke",
+	})
+	testutil.FailErr(t, "marshal negative control outcome", marshalErr)
+	if isOptionFileChangedRefusal(string(similarProse), nil) {
+		t.Fatal("different refusal code containing option-file prose must not pass COMMAND_OPTION_FILE_CHANGED check")
+	}
+}
+
+func isOptionFileChangedRefusal(out string, err error) bool {
+	if err != nil {
+		var rej *toolrejection.ToolReject
+		return errors.As(err, &rej) && rej.Code == "COMMAND_OPTION_FILE_CHANGED"
+	}
+	var res command.ProgramOutcome
+	if json.Unmarshal([]byte(out), &res) != nil {
+		return false
+	}
+	return res.Status != 0 &&
+		res.Stdout == "" &&
+		res.StopCode == "COMMAND_OPTION_FILE_CHANGED" &&
+		res.Refusal != nil &&
+		res.Refusal.Code == "COMMAND_OPTION_FILE_CHANGED"
 }
 
 func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {

@@ -3,6 +3,7 @@ package confine
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -179,6 +181,14 @@ type ProcessDelivery interface {
 	Unconfirmed()
 }
 
+// ErrLaunchAcknowledgment reports that the host lost or timed out waiting for
+// the native helper's exec acknowledgment after releasing payload execution.
+var ErrLaunchAcknowledgment = errors.New("native exec acknowledgment")
+
+// OnLaunchReleaseForTest, when non-nil, runs between releasing the native helper
+// and waiting for exec acknowledgment. Production code leaves it unset.
+var OnLaunchReleaseForTest atomic.Pointer[func(handoffCtx context.Context, cmd *exec.Cmd)]
+
 // ConfirmProcessLaunchWithDelivery prepares a delivery immediately before releasing
 // the native helper and acknowledges it only after the target exec succeeds.
 func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepare func(context.Context) (ProcessDelivery, error)) error {
@@ -227,12 +237,15 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 		return err
 	}
 	_ = state.releaseWrite.Close()
+	if hook := OnLaunchReleaseForTest.Load(); hook != nil {
+		(*hook)(ctx, cmd)
+	}
 	record, err := readLaunchRecord(ctx, state.readyRead, 16)
 	if err != nil {
 		if delivery != nil {
 			delivery.Unconfirmed()
 		}
-		return fmt.Errorf("native exec acknowledgment: %w", err)
+		return fmt.Errorf("%w: %w", ErrLaunchAcknowledgment, err)
 	}
 	if len(record) == 5 && record[0] == 2 {
 		return fmt.Errorf("native exec: %w", syscall.Errno(binary.LittleEndian.Uint32(record[1:])))
@@ -250,6 +263,10 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 }
 
 func readLaunchRecord(ctx context.Context, file *os.File, maximum int) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
 	type result struct {
 		bytes []byte
 		err   error

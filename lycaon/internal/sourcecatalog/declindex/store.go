@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
@@ -292,8 +293,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
 			e.store.mu.Unlock()
 			if doUnlink {
 				_ = os.Remove(e.store.file)
-				_ = os.Remove(e.store.file + "-wal")
-				_ = os.Remove(e.store.file + "-shm")
+				_ = catalogdb.RemoveStoreSidecars(e.store.file)
 				unlinked = true
 			}
 

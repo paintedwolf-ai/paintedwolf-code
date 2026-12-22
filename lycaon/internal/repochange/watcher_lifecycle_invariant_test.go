@@ -181,7 +181,7 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 	// registrations and directory identity changes on the test filesystem.
 	var unmounted atomic.Bool
 	reg.mu.Lock()
-	w := reg.byDir[root]
+	w := reg.byDir[rootKey(root)]
 	reg.mu.Unlock()
 	w.mu.Lock()
 	w.mountMissing = func() bool {
@@ -345,7 +345,7 @@ func TestEnsureReplacementAbortsWhenCloseRootIntervenes(t *testing.T) {
 		rootInfo: info,
 	}
 	reg.mu.Lock()
-	reg.byDir[root] = existing
+	reg.byDir[rootKey(root)] = existing
 	reg.mu.Unlock()
 
 	ensureDone := make(chan struct{})

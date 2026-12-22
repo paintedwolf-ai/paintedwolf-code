@@ -57,7 +57,8 @@ tasks:
     internal: true
     dir: scripts/commentlint
     cmds:
-      - go test -timeout 0 ./...
+      # The lane's one time limit, so t.Deadline() is set and a hang ends with Go's stacks.
+      - go test -timeout "$(python3 {{.SCRIPTS_DIR}}/test-execution.py backstop --name comments:check)s" ./...
 
   comments:check:
     desc: Test the source comment scanner and scan the repository
@@ -522,7 +523,7 @@ tasks:
     desc: CI guard — fail on bare t.Fatal(err) patterns, or tests whose verdict depends on elapsed time (Go, Python, TypeScript, Rust)
     cmds:
       - python3 {{.SCRIPTS_DIR}}/rewrite-fail-messages.py --check
-      - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout 0 ./...
+      - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout "$(python3 {{.SCRIPTS_DIR}}/test-execution.py backstop --name test:fail-messages:check)s" ./...
       - go -C {{.SCRIPTS_DIR}}/testsleep run . --root ../../lycaon
       - python3 {{.SCRIPTS_DIR}}/testclock/check.py
 

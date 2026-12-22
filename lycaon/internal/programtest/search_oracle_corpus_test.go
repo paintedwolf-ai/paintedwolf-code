@@ -79,11 +79,24 @@ func TestCompatibilityInventoriesFrozenAndComplete(t *testing.T) {
 	if fzfInv.UpstreamVersion != "v0.73.1" || fzfInv.UpstreamCommit != "ce4bef75954bebd87e0886435bcf8c6904328ab0" {
 		t.Fatalf("unexpected fzf pin: %s %s", fzfInv.UpstreamVersion, fzfInv.UpstreamCommit)
 	}
-	if len(fzfInv.Flags) < 150 {
-		t.Fatalf("expected full fzf flag inventory, got %d", len(fzfInv.Flags))
+	if len(fzfInv.Flags) != pinnedFzfFlagCount {
+		t.Fatalf("expected %d fzf flags, got %d", pinnedFzfFlagCount, len(fzfInv.Flags))
+	}
+	if len(fzfInv.Actions) != pinnedFzfActionCount {
+		t.Fatalf("expected %d fzf actions, got %d", pinnedFzfActionCount, len(fzfInv.Actions))
+	}
+	actionSpellings := 0
+	for _, a := range fzfInv.Actions {
+		actionSpellings += len(a.Spellings)
+	}
+	if actionSpellings != pinnedFzfActionSpellingCount {
+		t.Fatalf("expected %d fzf action spellings, got %d", pinnedFzfActionSpellingCount, actionSpellings)
+	}
+	if got := FzfInventoryGrammarSHA256(fzfInv); got != pinnedFzfInventoryGrammarSHA256 {
+		t.Fatalf("fzf inventory grammar digest mismatch: got %s, want %s", got, pinnedFzfInventoryGrammarSHA256)
 	}
 	for _, f := range fzfInv.Flags {
-		if f.Canonical == "" || f.Owner == "" || len(f.Modes) == 0 || f.UpstreamRef == "" || f.ComparisonID == "" {
+		if f.Canonical == "" || f.ArgKind == "" || f.Owner == "" || len(f.Modes) == 0 || f.UpstreamRef == "" || f.ComparisonID == "" {
 			t.Fatalf("incomplete fzf inventory row: %+v", f)
 		}
 	}
@@ -98,13 +111,21 @@ func TestCompatibilityInventoriesFrozenAndComplete(t *testing.T) {
 	if rtInv.UpstreamVersion != "v6.2.0" || rtInv.UpstreamCommit != "74ff528625fa9d2240e685a3b6e6eaf63c1f8430" {
 		t.Fatalf("unexpected readtags pin: %s %s", rtInv.UpstreamVersion, rtInv.UpstreamCommit)
 	}
-	if len(rtInv.Options) < 20 {
-		t.Fatalf("expected complete readtags options, got %d", len(rtInv.Options))
+	if len(rtInv.Options) != pinnedReadtagsOptionCount {
+		t.Fatalf("expected %d readtags options, got %d", pinnedReadtagsOptionCount, len(rtInv.Options))
 	}
-	for _, kind := range []string{"filter", "sorter", "formatter"} {
-		if len(rtInv.DSLTerms[kind]) < 40 {
-			t.Fatalf("expected complete readtags %s DSL terms, got %d", kind, len(rtInv.DSLTerms[kind]))
+	wantDSLCounts := map[string]int{
+		"filter":    pinnedReadtagsFilterDSLCount,
+		"sorter":    pinnedReadtagsSorterDSLCount,
+		"formatter": pinnedReadtagsFormatterDSLCount,
+	}
+	for kind, wantCount := range wantDSLCounts {
+		if len(rtInv.DSLTerms[kind]) != wantCount {
+			t.Fatalf("expected %d readtags %s DSL terms, got %d", wantCount, kind, len(rtInv.DSLTerms[kind]))
 		}
+	}
+	if got := ReadtagsInventoryGrammarSHA256(rtInv); got != pinnedReadtagsInventoryGrammarSHA256 {
+		t.Fatalf("readtags inventory grammar digest mismatch: got %s, want %s", got, pinnedReadtagsInventoryGrammarSHA256)
 	}
 
 	oracles, err := LoadUpstreamOracles()

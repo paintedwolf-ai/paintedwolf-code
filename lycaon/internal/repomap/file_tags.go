@@ -2,10 +2,7 @@ package repomap
 
 import (
 	"context"
-	"path/filepath"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/filekind"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"

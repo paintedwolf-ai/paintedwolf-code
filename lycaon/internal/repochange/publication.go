@@ -12,7 +12,7 @@ func PublicationAfter(root string, prior Epoch) <-chan struct{} {
 	if prior.BootID != epochBoot {
 		return nil
 	}
-	root = physicalDir(root)
+	root = rootKey(root)
 	epochMu.Lock()
 	defer epochMu.Unlock()
 	return publishing[publicationKey{root: root, generation: prior.Value + 1}]

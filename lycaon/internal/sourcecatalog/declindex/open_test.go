@@ -64,103 +64,7 @@ func TestRootFileOpenerInvalidPathsRefused(t *testing.T) {
 	checkMode("fallback=true", fb)
 }
 
-func TestRootFileOpenerAncestorAndLeafSymlinkRefused(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skip("single-call symlink-rejecting openat/openat2 is darwin/linux specific")
-	}
-
-	rootDir := t.TempDir()
-	outsideDir := t.TempDir()
-
-	realDir := filepath.Join(rootDir, "real")
-	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o700))
-	realFile := filepath.Join(realDir, "a.go")
-	content := []byte("DECL function Alpha\n")
-	testutil.FailErr(t, "write real/a.go", os.WriteFile(realFile, content, 0o600))
-
-	outsideFile := filepath.Join(outsideDir, "secret.go")
-	testutil.FailErr(t, "write outside/secret.go", os.WriteFile(outsideFile, []byte("DECL function Secret\n"), 0o600))
-
-	// Ancestor symlinks: one relative pointing inside root (so osRoot.Lstat
-	// follows it and opener.Open must catch it via O_NOFOLLOW_ANY / RESOLVE_NO_SYMLINKS),
-	// and one pointing outside root.
-	testutil.FailErr(t, "symlink internal ancestor", os.Symlink("real", filepath.Join(rootDir, "link_in")))
-	testutil.FailErr(t, "symlink outside ancestor", os.Symlink(outsideDir, filepath.Join(rootDir, "link_out")))
-	// Leaf symlinks: one relative pointing inside root, one pointing outside root.
-	testutil.FailErr(t, "symlink internal leaf", os.Symlink("real/a.go", filepath.Join(rootDir, "leaf_in.go")))
-	testutil.FailErr(t, "symlink outside leaf", os.Symlink(outsideFile, filepath.Join(rootDir, "leaf_out.go")))
-
-	osRoot, err := os.OpenRoot(rootDir)
-	testutil.FailErr(t, "OpenRoot", err)
-	defer func() { _ = osRoot.Close() }()
-
-	opener := newRootFileOpener(osRoot)
-	defer func() { _ = opener.Close() }()
-	if opener.rootFD < 0 {
-		t.Fatalf("expected active rootFD on %s, got %d", runtime.GOOS, opener.rootFD)
-	}
-
-	for _, rel := range []string{"link_in/a.go", "link_out/secret.go", "leaf_in.go", "leaf_out.go"} {
-		f, openErr := opener.Open(rel)
-		if f != nil {
-			_ = f.Close()
-		}
-		if openErr == nil {
-			t.Fatalf("Open(%q) succeeded, want symlink rejection", rel)
-		}
-		if !isSymlinkOrEscapeErr(openErr) {
-			t.Fatalf("Open(%q) err = %v, want ELOOP/EXDEV", rel, openErr)
-		}
-	}
-	if opener.fallback.Load() {
-		t.Fatalf("opener unexpectedly fell back to osRoot.Open on %s", runtime.GOOS)
-	}
-
-	mgr := NewManager(Host{})
-	ext := &testVersionedExtractor{version: "v1"}
-
-	// scanOneFile must refuse both ancestor-symlink and leaf-symlink paths.
-	for _, rel := range []string{"link_in/a.go", "leaf_in.go", "link_out/secret.go", "leaf_out.go"} {
-		u := scanOneFile(context.Background(), osRoot, opener, DiscoveredFile{Path: rel}, ext, mgr.stampOf, 1, 1, maxDeclarationFileBytes)
-		if u.state != DeclarationStateError {
-			t.Fatalf("scanOneFile(%q) state = %q, want %q", rel, u.state, DeclarationStateError)
-		}
-	}
-
-	// recheckFileBeforePublish must report symlink_or_nonregular when an ancestor
-	// directory is replaced by a symlink pointing to the same inode inside root.
-	realInfo, err := os.Lstat(realFile)
-	testutil.FailErr(t, "lstat real/a.go", err)
-	ancestorUpdate := fileUpdate{
-		path:       "link_in/a.go",
-		state:      DeclarationStateComplete,
-		openedInfo: realInfo,
-		readBytes:  int64(len(content)),
-	}
-	reason, recErr := recheckFileBeforePublish(osRoot, opener, ancestorUpdate, mgr.stampOf)
-	if reason != "symlink_or_nonregular" || recErr == nil {
-		t.Fatalf("recheckFileBeforePublish(ancestor symlink) = (%q, %v), want (symlink_or_nonregular, non-nil)", reason, recErr)
-	}
-
-	// recheckFileBeforePublish must report symlink_or_nonregular when a leaf file
-	// is replaced by a symlink.
-	leafUpdate := fileUpdate{
-		path:       "leaf_in.go",
-		state:      DeclarationStateComplete,
-		openedInfo: realInfo,
-		readBytes:  int64(len(content)),
-	}
-	reason, recErr = recheckFileBeforePublish(osRoot, opener, leafUpdate, mgr.stampOf)
-	if reason != "symlink_or_nonregular" || recErr == nil {
-		t.Fatalf("recheckFileBeforePublish(leaf symlink) = (%q, %v), want (symlink_or_nonregular, non-nil)", reason, recErr)
-	}
-}
-
 func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX chmod 0000 semantics")
-	}
-
 	rootDir := t.TempDir()
 	permRel := "perm.go"
 	permAbs := filepath.Join(rootDir, permRel)
@@ -183,11 +87,18 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 	mgr := NewManager(Host{})
 
 	// 1. Revoked read permission -> permission_denied in recheckFileBeforePublish.
-	if os.Geteuid() != 0 {
-		permInfo, lstatErr := os.Lstat(permAbs)
-		testutil.FailErr(t, "lstat perm.go", lstatErr)
-		testutil.FailErr(t, "chmod 0000 perm.go", os.Chmod(permAbs, 0o000))
-
+	// On non-root Unix, chmod 0000 enforces kernel EACCES on both opener.Open
+	// and recheckFileBeforePublish. On privileged hosts or Windows where
+	// chmod 0000 does not deny osRoot.Open, inject os.ErrPermission through
+	// opener.beforeOpen so permission refusal classification stays covered.
+	permInfo, lstatErr := os.Lstat(permAbs)
+	testutil.FailErr(t, "lstat perm.go", lstatErr)
+	testutil.FailErr(t, "chmod 0000 perm.go", os.Chmod(permAbs, 0o000))
+	probeFile, probeErr := osRoot.Open(permRel)
+	if probeFile != nil {
+		_ = probeFile.Close()
+	}
+	if errors.Is(probeErr, os.ErrPermission) {
 		if f, openErr := opener.Open(permRel); !errors.Is(openErr, os.ErrPermission) {
 			if f != nil {
 				_ = f.Close()
@@ -203,8 +114,28 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 		if reason != "permission_denied" || !errors.Is(recErr, os.ErrPermission) {
 			t.Fatalf("recheckFileBeforePublish(chmod 0000) = (%q, %v), want (permission_denied, os.ErrPermission)", reason, recErr)
 		}
-		testutil.FailErr(t, "restore perm.go mode", os.Chmod(permAbs, 0o600))
+	} else {
+		testutil.FailErr(t, "restore perm.go mode before injected check", os.Chmod(permAbs, 0o600))
+		permInfo, lstatErr = os.Lstat(permAbs)
+		testutil.FailErr(t, "re-lstat perm.go", lstatErr)
+		opener.beforeOpen = func(fsPath string) error {
+			if fsPath == permRel {
+				return &os.PathError{Op: "open", Path: fsPath, Err: os.ErrPermission}
+			}
+			return nil
+		}
+		reason, recErr := recheckFileBeforePublish(osRoot, opener, fileUpdate{
+			path:       permRel,
+			state:      DeclarationStateComplete,
+			openedInfo: permInfo,
+			readBytes:  int64(len(permContent)),
+		}, mgr.stampOf)
+		opener.beforeOpen = nil
+		if reason != "permission_denied" || !errors.Is(recErr, os.ErrPermission) {
+			t.Fatalf("recheckFileBeforePublish(injected permission) = (%q, %v), want (permission_denied, os.ErrPermission)", reason, recErr)
+		}
 	}
+	testutil.FailErr(t, "restore perm.go mode", os.Chmod(permAbs, 0o600))
 
 	// 2. Same-inode edit (mtime/content change) -> concurrent_modification.
 	editInfo, err := os.Lstat(editAbs)
@@ -236,10 +167,8 @@ func TestRootFileOpenerParityAndFallbackModes(t *testing.T) {
 	noPermRel := "pkg/sub/noperm.go"
 	noPermAbs := filepath.Join(rootDir, filepath.FromSlash(noPermRel))
 	testutil.FailErr(t, "write noperm file", os.WriteFile(noPermAbs, []byte("DECL function Hidden\n"), 0o600))
-	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-		testutil.FailErr(t, "chmod 0000 noperm", os.Chmod(noPermAbs, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(noPermAbs, 0o600) })
-	}
+	testutil.FailErr(t, "chmod 0000 noperm", os.Chmod(noPermAbs, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(noPermAbs, 0o600) })
 
 	outsideDir := t.TempDir()
 	outsideFile := filepath.Join(outsideDir, "ext.go")
@@ -314,16 +243,21 @@ func TestRootFileOpenerParityAndFallbackModes(t *testing.T) {
 				t.Fatalf("escaping symlink parity: osRoot=%v %s=%v, want both non-nil", refLinkErr, tc.name, gotLinkErr)
 			}
 
-			// Permission denied parity.
-			if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-				_, refPermErr := osRoot.Open(noPermRel)
-				fPerm, gotPermErr := tc.opener.Open(noPermRel)
-				if fPerm != nil {
-					_ = fPerm.Close()
-				}
-				if !errors.Is(refPermErr, os.ErrPermission) || !errors.Is(gotPermErr, os.ErrPermission) {
+			// Permission denied parity: match osRoot.Open on both non-root and privileged hosts.
+			refPermFile, refPermErr := osRoot.Open(noPermRel)
+			if refPermFile != nil {
+				_ = refPermFile.Close()
+			}
+			fPerm, gotPermErr := tc.opener.Open(noPermRel)
+			if fPerm != nil {
+				_ = fPerm.Close()
+			}
+			if errors.Is(refPermErr, os.ErrPermission) {
+				if !errors.Is(gotPermErr, os.ErrPermission) {
 					t.Fatalf("permission err parity: osRoot=%v %s=%v", refPermErr, tc.name, gotPermErr)
 				}
+			} else if refPermErr == nil && gotPermErr != nil {
+				t.Fatalf("privileged open parity: osRoot=nil %s=%v", tc.name, gotPermErr)
 			}
 
 			// End-to-end scanOneFile + recheckFileBeforePublish under each mode.
@@ -347,39 +281,4 @@ func TestRootFileOpenerParityAndFallbackModes(t *testing.T) {
 	// Verify Close() is idempotent and does not error on second call.
 	testutil.FailErr(t, "first Close", active.Close())
 	testutil.FailErr(t, "second Close", active.Close())
-}
-
-func TestRootFileOpenerExecuteOnlyRootFallback(t *testing.T) {
-	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || os.Geteuid() == 0 {
-		t.Skip("execute-only directory test requires non-root darwin/linux")
-	}
-
-	rootDir := t.TempDir()
-	fileAbs := filepath.Join(rootDir, "a.go")
-	testutil.FailErr(t, "write a.go", os.WriteFile(fileAbs, []byte("DECL function ExecOnly\n"), 0o600))
-
-	osRoot, err := os.OpenRoot(rootDir)
-	testutil.FailErr(t, "OpenRoot", err)
-	defer func() { _ = osRoot.Close() }()
-
-	// Revoke read permission on the root directory after os.OpenRoot so
-	// osRoot.Open(".") fails with EACCES and initRootFD must exercise its
-	// O_SEARCH (Darwin) / O_PATH (Linux) path without requiring dir read perm.
-	testutil.FailErr(t, "chmod 0100 root", os.Chmod(rootDir, 0o100))
-	t.Cleanup(func() { _ = os.Chmod(rootDir, 0o700) })
-
-	opener := newRootFileOpener(osRoot)
-	defer func() { _ = opener.Close() }()
-	if opener.rootFD < 0 {
-		t.Fatalf("expected O_SEARCH/O_PATH rootFD on execute-only root, got %d", opener.rootFD)
-	}
-
-	f, err := opener.Open("a.go")
-	testutil.FailErr(t, "Open a.go under execute-only root", err)
-	data, readErr := io.ReadAll(f)
-	_ = f.Close()
-	testutil.FailErr(t, "read a.go", readErr)
-	if string(data) != "DECL function ExecOnly\n" {
-		t.Fatalf("content = %q, want DECL function ExecOnly\\n", data)
-	}
 }

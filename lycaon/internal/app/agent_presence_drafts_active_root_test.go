@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,6 +35,7 @@ func TestPresenceDraftsResolveBaselineSpellingsAgainstTheSessionFolder(t *testin
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	projects := project.NewSQLRegistry(sqlDB)
 	documents := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, projects)
+	t.Cleanup(func() { testutil.FailErr(t, "close editor documents", documents.Close(context.Background())) })
 	p, err := projects.Get(t.Context(), projectID)
 	testutil.FailErr(t, "load project", err)
 	roots := project.RootRefsFrom(p)
