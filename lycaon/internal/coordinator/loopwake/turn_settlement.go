@@ -456,7 +456,9 @@ func (l *Waits) resolveIneligibleTurnComplete(
 		if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
 			!hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
 			hasActionableRemainingWork(facts, elig) {
-			l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig)
+			if next := l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig); next == UserTurnContinuationExhausted {
+				return next
+			}
 		}
 		return UserTurnSettled
 	}

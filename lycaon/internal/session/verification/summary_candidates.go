@@ -198,6 +198,10 @@ func (c *candidateCollector) addRunningBindings() {
 			continue
 		}
 		disp := b.RunDisposition
+		match := api.VerificationSourceMatchUnknown
+		if a := b.Objective.Artifact; a.Kind == progress.VerificationArtifactSourceTree {
+			match = sourceMatch(a.Version, a.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)
+		}
 		c.candidates = append(c.candidates, summaryCandidate{
 			key:       key,
 			timestamp: b.AdmittedAt,
@@ -210,7 +214,7 @@ func (c *candidateCollector) addRunningBindings() {
 				ObservedVersion: b.Objective.Artifact.Version,
 				RunDisposition:  disp,
 				ExecutionState:  api.VerificationExecutionStateRunning,
-				SourceMatch:     sourceMatch(b.Objective.Artifact.Version, b.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest),
+				SourceMatch:     match,
 				Coverage:        coverageForDisposition(disp),
 				PriorUserIntent: prior,
 			},

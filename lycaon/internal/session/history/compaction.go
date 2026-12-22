@@ -147,7 +147,7 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 
 func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {
 	var base []api.Message
-	var coveredThroughOrd, sourceSeq int64
+	var coveredThroughOrd int64
 	var coveredThroughID string
 	var viewCheckOrd, viewCheckSeq int64
 	var viewCheckID string
@@ -166,9 +166,6 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 				for _, msg := range view.Messages {
 					if msg.Ord <= 0 || msg.Ord <= effective {
 						base = append(base, msg)
-						if msg.Seq > sourceSeq {
-							sourceSeq = msg.Seq
-						}
 					}
 				}
 				coveredThroughOrd = effective
@@ -179,7 +176,6 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 				base = append(base, view.Messages...)
 				coveredThroughOrd = view.CoveredThroughOrd
 				coveredThroughID = view.CoveredThroughID
-				sourceSeq = view.SourceSeq
 				viewCheckOrd = view.CoveredThroughOrd
 				viewCheckID = view.CoveredThroughID
 				viewCheckSeq = view.SourceSeq
@@ -193,13 +189,9 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 	}
 	if repairOrd, needRepair := orphanToolRepairOrd(base, suffix); needRepair {
 		trimmedBase := make([]api.Message, 0, len(base))
-		sourceSeq = 0
 		for _, msg := range base {
 			if msg.Ord <= 0 || msg.Ord <= repairOrd {
 				trimmedBase = append(trimmedBase, msg)
-				if msg.Seq > sourceSeq {
-					sourceSeq = msg.Seq
-				}
 			}
 		}
 		base = trimmedBase
@@ -245,6 +237,8 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 			return nil, 0, "", 0, false, fmt.Errorf("compaction source changed while reading history")
 		}
 	}
+	// Edits to summarized rows still count after coverage repair.
+	sourceSeq := viewCheckSeq
 	for _, msg := range suffix {
 		if msg.Ord > coveredThroughOrd {
 			coveredThroughOrd = msg.Ord
