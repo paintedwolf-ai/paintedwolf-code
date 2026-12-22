@@ -8,7 +8,6 @@ import (
 	"hash"
 	"io"
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -51,7 +50,6 @@ type BytePipe struct {
 	digest        hash.Hash
 	completion    StreamCompletion
 	terminalError error
-	bytesRead     atomic.Int64
 	mapping       pipeMappings
 }
 
@@ -91,9 +89,6 @@ func (p *BytePipe) Read(b []byte) (int, error) {
 
 func (p *BytePipe) read(ctx context.Context, b []byte, activity *ExecutionWait) (int, error) {
 	n, err := p.stream.read(ctx, b, activity)
-	if n > 0 {
-		p.bytesRead.Add(int64(n))
-	}
 	return n, p.pipeError(err)
 }
 
@@ -249,9 +244,6 @@ type StreamPipeIdentity interface {
 // PipeIdentity implements StreamPipeIdentity.
 func (p *BytePipe) PipeIdentity() any { return p.identity }
 
-// PipeBytesRead reports how many bytes the consumer read from this pipe.
-func (p *BytePipe) PipeBytesRead() int64 { return p.bytesRead.Load() }
-
 // ConsumerEnd is the stdin endpoint for Streams.Input; Close is CloseConsumer.
 func (p *BytePipe) ConsumerEnd() io.ReadCloser { return pipeConsumer{pipe: p} }
 
@@ -281,9 +273,6 @@ func (c pipeConsumer) SettledSourceMappings(ctx context.Context) ([]toolcontract
 
 // PipeIdentity implements StreamPipeIdentity.
 func (c pipeConsumer) PipeIdentity() any { return c.pipe.identity }
-
-// PipeBytesRead reports how many bytes the consumer read from this pipe.
-func (c pipeConsumer) PipeBytesRead() int64 { return c.pipe.bytesRead.Load() }
 
 func (p *BytePipe) finish(termination StreamTermination, err error) {
 	p.once.Do(func() {
