@@ -25,18 +25,15 @@ var security = []invariants.Invariant{{
 		}
 		dirs := []string{"internal/settings", "internal/mcp", "internal/llm", "internal/standingpatterns"}
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && contains(dirs, f.Dir) }, dirs...) {
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a join function value specifies no settings file"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) < 3 {
 					return
 				}
-				dir, _ := invariants.StringLit(call.Args[len(call.Args)-2])
-				base, ok := invariants.StringLit(call.Args[len(call.Args)-1])
-				if dir == settingsoverlay.DirName() && ok && !strings.Contains(base, "/") && !contains(registered, base) {
-					r.ReportAt(call.Pos(), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
+				dynamic := invariants.AcceptUse("dynamic paths do not declare a fixed overlay file")
+				dir, _ := r.StringValue(f, r.Argument(call, len(call.Args)-2), dynamic)
+				base, status := r.StringValue(f, r.Argument(call, len(call.Args)-1), dynamic)
+				if dir == settingsoverlay.DirName() && status == invariants.StringConstant && !strings.Contains(base, "/") && !contains(registered, base) {
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
 				}
 			}, joinTargets...)
 		}

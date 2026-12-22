@@ -53,6 +53,11 @@ func TestLookupAndWriteArguments(t *testing.T) {
 		"lycaon/internal/layeredfs/core.go":         "package layeredfs\ntype Core struct{}\ntype QualifiedPath struct{RootID, Rel string}\nfunc (Core) WriteFile(QualifiedPath, []byte, int) {}\n",
 		"lycaon/internal/blobcache/blob.go":         "package blobcache\nfunc WriteFile(string, string, []byte, int, any) {}\n",
 	}
+	survey := map[string]string{
+		"lycaon/internal/tools/native/native.go": "package native\n",
+		"lycaon/internal/repomap/map.go":         "package repomap\n",
+		"lycaon/internal/workspace/work.go":      "package workspace\n",
+	}
 	for name, tc := range map[string]argumentCase{
 		"named key":           {lookup, file, "package app\nimport env \"os\"\nconst key = \"$\"\nfunc probe() { env.Getenv(key) }\n", "PATH", "HOME", 4, exec},
 		"joined path":         {write, file, "package app\nimport (\"os\"; p \"path/filepath\")\nconst leaf = \"$\"\nfunc probe(dir string) { os.WriteFile(p.Join(dir, leaf), nil, 0600) }\n", "AGENTS.md", "AGENTS.md.bak", 4, writers},
@@ -61,7 +66,109 @@ func TestLookupAndWriteArguments(t *testing.T) {
 		"unrelated writer":    {write, file, "package app\nimport \"os\"\ntype other struct{}\nfunc (other) WriteFile(string, []byte, int) {}\nfunc probe() { _ = os.Args; $.WriteFile(\"AGENTS.md\", nil, 0600) }\n", "os", "other{}", 5, writers},
 		"layered destination": {write, file, "package app\nimport fs \"github.com/lycaon/lycaon/internal/layeredfs\"\nfunc probe(c fs.Core) { c.WriteFile(fs.QualifiedPath{Rel: \"$\"}, nil, 0600) }\n", "AGENTS.md", "README.md", 3, writers},
 		"cache entry":         {write, file, "package app\nimport cache \"github.com/lycaon/lycaon/internal/blobcache\"\nfunc probe(dir string) { cache.WriteFile(dir, \"$\", nil, 42, nil) }\n", "AGENTS.md", "README.md", 3, writers},
-		"survey helper":       {"survey-walks-use-the-shared-primitive", "internal/sandbox/survey_walk.go", "package sandbox\nimport \"path/filepath\"\nfunc SurveyWalk() {}\nfunc probe() { _ = filepath.$ }\n", "WalkDir", "Base", 4, nil},
+		"survey helper":       {"survey-walks-use-the-shared-primitive", "internal/sandbox/survey_walk.go", "package sandbox\nimport \"path/filepath\"\nfunc SurveyWalk() {}\nfunc probe() { _ = filepath.$ }\n", "WalkDir", "Base", 4, survey},
+	} {
+		t.Run(name, tc.check)
+	}
+}
+
+func TestConstantArguments(t *testing.T) {
+	t.Parallel()
+	const api = "internal/api/use.go"
+	for name, tc := range map[string]argumentCase{
+		"query": {
+			"api-handlers-use-no-forbidden-query-keys", api,
+			`package api
+import "net/url"
+const key = "$"
+func probe(u *url.URL) { u.Query().Get(key) }
+`, "project", "project_id", 4, nil,
+		},
+		"field": {
+			"api-query-diagnostics-name-one-field", api,
+			`package api
+import "github.com/lycaon/lycaon/internal/api/httpio"
+const field = "$"
+func probe(r *httpio.Responder) { r.InvalidQueryParam(nil, field, "") }
+`, "project,session", "project_id", 4, map[string]string{
+				"lycaon/internal/api/httpio/response.go": "package httpio\ntype Responder struct{}\nfunc (*Responder) InvalidQueryParam(any, string, string) {}\n",
+			},
+		},
+		"route parameter": {
+			"composite-id-path-params-are-read-decoded", api,
+			`package api
+import chi "github.com/go-chi/chi/v5"
+const param = "$"
+func probe() { chi.URLParam(nil, param) }
+`, "pack_id", "project_id", 4, map[string]string{
+				"lycaon/go.mod":                        invariantstest.FixtureModule + "require github.com/go-chi/chi/v5 v5.0.0\nreplace github.com/go-chi/chi/v5 => ../chi\n",
+				"chi/go.mod":                           "module github.com/go-chi/chi/v5\n\ngo 1.26\n",
+				"chi/params.go":                        "package chi\nfunc URLParam(any, string) string { return \"\" }\n",
+				"lycaon/internal/api/httpio/params.go": "package httpio\nfunc EncodedPathID() {}\n",
+			},
+		},
+		"phase": {
+			"loop-wake-does-not-key-on-phase-names", "internal/coordinator/loopwake/wake.go",
+			`package loopwake
+const phase = "planning"
+func probe(run struct{ CurrentPhase, Other string }) bool { return phase == run.$ }
+`, "CurrentPhase", "Other", 3, nil,
+		},
+		"visual": {
+			"visual-durable-path-has-no-heuristics", "internal/visual/use.go",
+			`package visual
+import "strings"
+const marker = "$"
+func probe(s string) { strings.Contains(s, marker) }
+`, "page failed", "image/png", 4, map[string]string{
+				"lycaon/internal/report/r.go":   "package report\n",
+				"lycaon/internal/guidance/g.go": "package guidance\n",
+				"lycaon/internal/api/a.go":      "package api\n",
+			},
+		},
+		"output": {
+			"no-content-substring-tool-routing", "internal/llm/compaction/chunk_compactor.go",
+			`package compaction
+import "strings"
+const marker = "warning"
+func probe(output, tool string) { strings.Contains($, marker) }
+`, "output", "tool", 4, map[string]string{
+				"lycaon/internal/llm/compaction/overlay_promote_chunk.go": "package compaction\n",
+				"lycaon/internal/llm/compaction/tool_wire_compact.go":     "package compaction\n",
+			},
+		},
+		"dot": {
+			"dot-path-reads-have-one-authority", "internal/app/dot.go",
+			`package app
+import "strings"
+const sep = "$"
+func probe(s string, m any) { strings.Split(s, sep); _ = m.(map[string]any) }
+`, ".", "/", 4, map[string]string{
+				"lycaon/internal/conditions/get.go": "package conditions\nfunc DotPathGet() {}\n",
+			},
+		},
+		"overlay": {
+			"settings-overlay-basenames-are-registered", "internal/settings/use.go",
+			`package settings
+import "path/filepath"
+const dir, base = ".paintedwolf", "$"
+func probe(root string) { filepath.Join(root, dir, base) }
+`, "unknown.yaml", "limits.yaml", 4, map[string]string{
+				"lycaon/internal/settingsoverlay/a.go":  "package settingsoverlay\nfunc SettingsOverlayBasenames() {}\n",
+				"lycaon/internal/mcp/a.go":              "package mcp\n",
+				"lycaon/internal/llm/a.go":              "package llm\n",
+				"lycaon/internal/standingpatterns/a.go": "package standingpatterns\n",
+			},
+		},
+		"browser": {
+			"browser-never-resolves-from-path", "internal/browser/use.go",
+			`package browser
+import "os/exec"
+func probe() { _ = exec.$ }
+`, "LookPath", "Command", 3, map[string]string{
+				"lycaon/internal/browserengine/b.go": "package browserengine\n",
+			},
+		},
 	} {
 		t.Run(name, tc.check)
 	}

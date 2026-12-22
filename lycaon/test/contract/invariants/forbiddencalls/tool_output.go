@@ -57,17 +57,13 @@ var toolOutput = []invariants.Invariant{{
 		containsTarget := invariants.Identity{Pkg: "strings", Name: "Contains"}
 		for _, rel := range toolRoutingFiles {
 			f := r.GoFile(rel)
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a matcher value contains no routing marker"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) != 2 {
 					return
 				}
 				arg, ok := call.Args[0].(*ast.Ident)
-				_, literal := invariants.StringLit(call.Args[1])
-				if !ok || !literal || !contentSniffArg.MatchString(arg.Name) {
+				_, status := r.StringValue(f, r.Argument(call, 1), invariants.AcceptUse("a supplied search term does not hardcode a routing marker"))
+				if !ok || status != invariants.StringConstant || !contentSniffArg.MatchString(arg.Name) {
 					return
 				}
 				site := path.Base(rel) + ":"
@@ -75,7 +71,7 @@ var toolOutput = []invariants.Invariant{{
 					site += fn.Name.Name
 				}
 				if !r.Exempt(site) {
-					r.ReportAt(call.Pos(), "strings.Contains on %s selects by output content; route by tool identity", arg.Name)
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "strings.Contains on %s selects by output content; route by tool identity", arg.Name)
 				}
 			}, containsTarget)
 		}

@@ -64,7 +64,7 @@ var hostDoors = []invariants.Invariant{{
 			}
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if walksDotSeparatedPath(r, f, fn.Body) && !r.Exempt(f.Rel+":"+fn.Name.Name) {
-					r.ReportAt(fn.Pos(), "%s walks a dotted path; call conditions.DotPathGet", fn.Name.Name)
+					r.ReportKey(f.Site(fn.Pos()), fn.Pos(), "%s walks a dotted path; call conditions.DotPathGet", fn.Name.Name)
 				}
 			})
 		}
@@ -104,13 +104,9 @@ var hostDoors = []invariants.Invariant{{
 // "." and an assertion to map[string]any.
 func walksDotSeparatedPath(r *invariants.Run, f *invariants.GoFile, body *ast.BlockStmt) bool {
 	splitsOnDot, assertsStringMap := false, false
-	r.RefsTo(f, body, func(ref invariants.Reference) {
-		if ref.Use != invariants.RefCall {
-			return
-		}
-		call := ref.Node.(*ast.CallExpr)
+	r.CallsTo(f, body, invariants.AcceptUse("a split function value fixes no delimiter"), func(call *ast.CallExpr, _ invariants.Identity) {
 		if len(call.Args) == 2 {
-			sep, _ := invariants.StringLit(call.Args[1])
+			sep, _ := r.StringValue(f, r.Argument(call, 1), invariants.AcceptUse("runtime delimiters are not a fixed dot-path grammar"))
 			splitsOnDot = splitsOnDot || sep == "."
 		}
 	}, invariants.Identity{Pkg: "strings", Name: "Split"})

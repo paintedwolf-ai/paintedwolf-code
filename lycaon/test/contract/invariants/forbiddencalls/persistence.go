@@ -19,16 +19,12 @@ var persistence = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		urlParam := invariants.Identity{Pkg: "github.com/go-chi/chi/v5", Name: "URLParam"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a URL parameter reader has no key until called"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) != 2 {
 					return
 				}
-				if param, ok := invariants.StringLit(call.Args[1]); ok && contains(compositeIDParams, param) {
-					r.ReportAt(call.Pos(), "chi.URLParam(r, %q) returns the raw segment; read it with httpio.EncodedPathID", param)
+				if param, status := r.StringValue(f, r.Argument(call, 1), invariants.AcceptUse("dynamic parameter names come from generic readers")); status == invariants.StringConstant && contains(compositeIDParams, param) {
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "chi.URLParam(r, %q) returns the raw segment; read it with httpio.EncodedPathID", param)
 				}
 			}, urlParam)
 		}
@@ -163,18 +159,15 @@ var wireQueries = []invariants.Invariant{{
 	Name:    "api-query-diagnostics-name-one-field",
 	Anchors: []invariants.Anchor{invariants.Named("internal/api", "InvalidQueryParam")},
 	Check: func(r *invariants.Run) {
+		invalid := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/api/httpio", Recv: "Responder", Name: "InvalidQueryParam"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
-			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "InvalidQueryParam" || len(call.Args) < 2 {
-					return
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a responder method value selects no field"), func(call *ast.CallExpr, _ invariants.Identity) {
+				arg := r.Argument(call, len(call.Args)-2)
+				field, status := r.StringValue(f, arg, invariants.AcceptUse("validators forward the field selected at runtime"))
+				if status == invariants.StringConstant && !snakeCaseField.MatchString(field) {
+					r.ReportKey(f.Site(arg.Pos()), arg.Pos(), "query diagnostic must identify one snake_case field, got %q", field)
 				}
-				if lit, ok := call.Args[1].(*ast.BasicLit); ok {
-					if field, ok := invariants.StringLit(lit); !ok || !snakeCaseField.MatchString(field) {
-						r.ReportAt(lit.Pos(), "query diagnostic must identify one snake_case field, got %s", lit.Value)
-					}
-				}
-			})
+			}, invalid)
 		}
 	},
 }, {
@@ -184,11 +177,7 @@ var wireQueries = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		valuesGet := invariants.Identity{Pkg: "net/url", Recv: "Values", Name: "Get"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a getter alone does not select a retired key"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) != 1 {
 					return
 				}
@@ -203,8 +192,8 @@ var wireQueries = []invariants.Invariant{{
 				if qres := r.ResolveCall(f, query); !qres.IsResolved() || !qres.Object.IsMethod("net/url", "URL", "Query") {
 					return
 				}
-				if key, ok := invariants.StringLit(call.Args[0]); ok && contains([]string{"project", "project_dir", "session"}, key) {
-					r.ReportAt(call.Pos(), "URL.Query().Get(%q); use project_id or session_id", key)
+				if key, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("only fixed query keys identify a retired spelling")); status == invariants.StringConstant && contains([]string{"project", "project_dir", "session"}, key) {
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "URL.Query().Get(%q); use project_id or session_id", key)
 				}
 			}, valuesGet)
 		}

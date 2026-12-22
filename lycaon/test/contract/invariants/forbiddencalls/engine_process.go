@@ -201,10 +201,17 @@ var hostBounds = []invariants.Invariant{{
 	Name:    "browser-never-resolves-from-path",
 	Anchors: []invariants.Anchor{invariants.Package("internal/browser"), invariants.Package("internal/browserengine")},
 	Check: func(r *invariants.Run) {
+		target := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/browser", "internal/browserengine") {
+			seen := make(map[ast.Node]bool)
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				seen[ref.Node] = true
+				r.ReportKey(f.Site(ref.Pos), ref.Pos, "exec.LookPath searches PATH")
+			}, target)
+			// Wrappers can also search PATH under a prefixed name.
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-				if strings.HasSuffix(invariants.CalleeName(call), "LookPath") {
-					r.ReportAt(call.Pos(), "%s searches PATH", invariants.CalleeName(call))
+				if !seen[call] && strings.HasSuffix(invariants.CalleeName(call), "LookPath") {
+					r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s searches PATH", invariants.CalleeName(call))
 				}
 			})
 		}
