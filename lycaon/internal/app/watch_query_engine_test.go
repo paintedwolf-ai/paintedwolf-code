@@ -934,10 +934,10 @@ INSERT INTO session_entries (id, session_id, ord, created_at) VALUES
   ('e-1', ?1, 1, '2026-12-22T01:00:00Z'),
   ('e-2', ?1, 2, '2026-12-22T02:00:00Z'),
   ('e-3', ?1, 3, '2026-12-22T03:00:00Z');
-INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, visibility, seq, ord) VALUES
-  ('m-1', 'e-1', ?1, 'user', 'first-visible', 'user', 'user', 'trusted', 'transcript', 10, 1),
-  ('m-2', 'e-2', ?1, 'assistant', 'second-visible', 'model', 'none', 'trusted', 'transcript', 5, 2),
-  ('m-3', 'e-3', ?1, 'system', 'internal-withheld', 'host', 'system', 'trusted', 'internal', 99, 3);
+INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, visibility, seq, ord, ts) VALUES
+  ('m-1', 'e-1', ?1, 'user', 'first-visible', 'user', 'user', 'trusted', 'transcript', 10, 1, '2026-12-22T01:00:00Z'),
+  ('m-2', 'e-2', ?1, 'assistant', 'second-visible', 'model', 'none', 'trusted', 'transcript', 5, 2, '2026-12-22T02:00:00Z'),
+  ('m-3', 'e-3', ?1, 'system', 'internal-withheld', 'host', 'system', 'trusted', 'internal', 99, 3, '2026-12-22T03:00:00Z');
 `, sess.ID); err != nil {
 		t.Fatalf("seed messages: %v", err)
 	}
