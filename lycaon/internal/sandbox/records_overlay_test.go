@@ -225,7 +225,7 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	// Public successor "command" alone on an unmapped retired tool must fail closed.
 	_, err = TranslateReleasedSelectors(
 		[]string{"legacy_unmapped_tool"},
-		[]string{"legacy_unmapped_tool"},
+		append(toolcontract.ReleasedV102ToolInventory(), "legacy_unmapped_tool"),
 		catalog,
 		func(name string) (toolcontract.Retirement, bool) {
 			if name == "legacy_unmapped_tool" {
