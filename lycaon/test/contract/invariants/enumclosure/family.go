@@ -64,12 +64,21 @@ func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]string
 // referenced reports the constants of want that production code below dirs
 // refers to.
 func referenced(r *invariants.Run, want map[string]*types.Const, dirs ...string) map[string]bool {
+	targets := make([]invariants.Identity, 0, len(want))
+	for _, name := range sortedKeys(want) {
+		if id, _, ok := invariants.IdentityOf(want[name]); ok {
+			targets = append(targets, id)
+		}
+	}
 	used := map[string]bool{}
+	if len(targets) == 0 {
+		return used
+	}
 	for _, pkg := range r.TypedPackages(dirs...) {
-		for _, obj := range pkg.Info.Uses {
-			if c, ok := obj.(*types.Const); ok && want[c.Name()] == c {
-				used[c.Name()] = true
-			}
+		for _, f := range pkg.Files {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				used[ref.Object.Name] = true
+			}, targets...)
 		}
 	}
 	return used

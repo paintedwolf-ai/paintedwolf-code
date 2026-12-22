@@ -178,7 +178,7 @@ def merge_go_blocks(first, second):
     return {path: [(*key, covered) for key, covered in blocks.items()] for path, blocks in merged.items()}
 
 
-def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None):
+def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False):
     """Run short tests with coverage across packages; None when tests fail.
 
     go test points GOCOVERDIR at a directory of its own that it never merges,
@@ -193,11 +193,15 @@ def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None):
         profile = directory / "profile.out"
         children = directory / "children"
         children.mkdir()
+        env = {**os.environ, **(extra_env or {}), "PW_GO_CHILD_COVERDIR": str(children)}
+        if final:
+            env["PW_TEST_NESTED_PACKAGES"] = json.dumps(sorted(tested))
+        else:
+            env.pop("PW_TEST_NESTED_PACKAGES", None)
         code = subprocess.call(["bash", str(ROOT / "scripts" / "go-test-digest.sh"), "--name", "coverage:changes", "--",
                                 "-count=1", "-covermode=atomic", f"-coverpkg={','.join(sorted(coverpkg))}",
                                 f"-coverprofile={profile}", *selection, *sorted(tested)],
-                               cwd=GO_DIR, env={**os.environ, **(extra_env or {}),
-                                                "PW_GO_CHILD_COVERDIR": str(children)})
+                               cwd=GO_DIR, env=env)
         if code != 0 or not profile.exists():
             return None
         blocks = read_go_profile(profile, module)
@@ -257,6 +261,11 @@ def provision_go(scope):
     return int(not stage_portable_python_coverage(Path(prepared), needs_git=True))
 
 
+def has_portable_python_runs(packages, targets, module):
+    return bool(PORTABLE_PYTHON_COVERAGE_PACKAGES & {package.removeprefix(module + "/") for package in targets}
+                and any(portable_python_coverage_runs(packages, targets, module)))
+
+
 def measure_portable_python_go(packages, targets, module):
     """Measure the existing native and installed witnesses with the release-pinned pair."""
     if not PORTABLE_PYTHON_COVERAGE_PACKAGES & {package.removeprefix(module + "/") for package in targets}:
@@ -279,14 +288,15 @@ def measure_portable_python_go(packages, targets, module):
         env = {"LYCAON_ENGINE_ROOT": directory, "PW_QUAL_ENGINE_ROOT": directory, "PW_REQUIRE_NATIVE_QUAL": "1",
                PORTABLE_PYTHON_IMAGE_ENV: "", PORTABLE_PYTHON_ENGINE_ENV: ""}
         blocks = {}
-        for name, binaries, covered, witness in runs:
+        for index, (name, binaries, covered, witness) in enumerate(runs):
             if witness.get("image"):
                 runtime_env = {PORTABLE_PYTHON_IMAGE_ENV: str(root / "portable-python/image"),
                                PORTABLE_PYTHON_ENGINE_ENV: str(root / "portable-python/engine")}
             else:
                 runtime_env = {}
             native = measure_go(f"changes-go-portable-python-{name}", covered, binaries, module,
-                                selection=("-run", witness["tests"]), extra_env={**env, **runtime_env})
+                                selection=("-run", witness["tests"]), extra_env={**env, **runtime_env},
+                                final=index == len(runs) - 1)
             if native is None:
                 return None
             blocks = merge_go_blocks(blocks, native)
@@ -332,6 +342,18 @@ def go_touched(changed, packages, tiers):
     return touched
 
 
+def write_continuation(path, blocks, own):
+    """Atomically hand off first-pass coverage so the follow-up run gets a fresh reservation."""
+    target = Path(path)
+    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        temp.write_text(json.dumps({"blocks": blocks, "own": sorted(own)}), encoding="utf-8")
+        os.replace(temp, target)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+
+
 def run_go(scope):
     floor = coverage_policy.changed("go")
     package_floor = coverage_policy.percentage(coverage_policy.get("go.package"))
@@ -363,16 +385,32 @@ def run_go(scope):
     lines = change_report.changed_lines(ROOT, scope.base, changed)
     # Packages are measured by their own tests first; one that falls short is
     # measured again with the external short test binaries that reach it.
-    own = {package for package in touched if packages[package]["tested"]}
-    blocks = measure_go("changes-go", set(touched) & go_linked(packages, own), own, module) if own else {}
-    if blocks is None:
-        return [Finding("error", "go", "tests failed, so changed coverage was not measured; fix the tests above")], True, measured
+    continue_state = os.environ.get("PW_TEST_STAGE_CONTINUE_STATE")
+    continuation_out = os.environ.get("PW_TEST_STAGE_CONTINUATION")
+    if continue_state:
+        state = json.loads(Path(continue_state).read_text(encoding="utf-8"))
+        blocks = {path: [tuple(row) for row in rows] for path, rows in state["blocks"].items()}
+        own = set(state["own"])
+    else:
+        own = {package for package in touched if packages[package]["tested"]}
+        own_final = (bool(continuation_out)
+                     or (not (importers(set(touched)) - own) and not has_portable_python_runs(packages, set(touched), module)))
+        blocks = measure_go("changes-go", set(touched) & go_linked(packages, own), own, module, final=own_final) if own else {}
+        if blocks is None:
+            return [Finding("error", "go", "tests failed, so changed coverage was not measured; fix the tests above")], True, measured
     units = go_units(touched, blocks, lines, module)
     short = {p for p, unit in units.items() if unit.uncovered > floor["grace"] and unit.percent() < floor["percent"]}
     short |= set(touched) - own
     wider_tested = importers(short) - own if short else set()
+    if not continue_state and own and continuation_out and (wider_tested or has_portable_python_runs(packages, short, module)):
+        write_continuation(continuation_out, blocks, own)
+        follow_up = "importing packages" if wider_tested else "Portable Python witness tests"
+        print(f"Changed coverage (Go): own package tests did not cover all changed statements; running {follow_up} next",
+              flush=True)
+        return None, False, None
     if wider_tested:
-        wider = measure_go("changes-go-importers", short & go_linked(packages, wider_tested), wider_tested, module)
+        wider = measure_go("changes-go-importers", short & go_linked(packages, wider_tested), wider_tested, module,
+                           final=not has_portable_python_runs(packages, short, module))
         if wider is None:
             return [Finding("error", "go", "tests failed, so changed coverage was not measured; fix the tests above")], True, measured
         blocks = merge_go_blocks(blocks, wider)
@@ -528,6 +566,8 @@ def main(arguments):
         prepare_native_wea(scope)
         return 0
     findings, failed, measured = run(scope)
+    if findings is None:
+        return 0
     change_report.emit(ROOT, title, f"{scope.describe()}; {measured}", findings, failed)
     return 1 if failed else 0
 
