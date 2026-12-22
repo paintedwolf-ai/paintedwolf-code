@@ -94,47 +94,11 @@ func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 
 func (f *windowFixture) run(t *testing.T, source string) command.ProgramOutcome {
 	t.Helper()
-	out, err := f.Call(t, t.Context(), source)
-	testutil.FailErr(t, "run program", err)
-	var running command.RunningProgramResult
-	if json.Unmarshal([]byte(out), &running) == nil && running.State == "running" && running.Handle != "" {
-		return f.continued(t, running)
-	}
-	return decodeOutcome(t, out)
-}
-
-// continued follows a program that outlasted its call to its settled receipt.
-func (f *windowFixture) continued(t *testing.T, running command.RunningProgramResult) command.ProgramOutcome {
-	t.Helper()
-	_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
-	testutil.FailErr(t, "wait for continued program", err)
-	raw, err := f.Runtime.ReceiptResult(t.Context(), f.Session, running.ProgramID)
-	testutil.FailErr(t, "read continued program receipt", err)
-	outcome := decodeOutcome(t, raw)
-	outcome.Stdout, outcome.Stderr = f.retainedStreams(t, running.Handle)
-	if win := f.opener.last.Load(); win != nil && outcome.SourceWindow == nil {
+	outcome, continued := f.RunToCompletion(t, source)
+	if win := f.opener.last.Load(); continued && win != nil && outcome.SourceWindow == nil {
 		outcome.SourceWindow = &hostcmd.SourceWindow{ID: win.ID, Settled: win.IsSettled()}
 	}
 	return outcome
-}
-
-// retainedStreams reads a settled program's delivered streams the way an
-// agent's output read would; the receipt keeps the settlement separate from
-// them, so its outcome carries no stdout or stderr text.
-func (f *windowFixture) retainedStreams(t *testing.T, handle string) (string, string) {
-	t.Helper()
-	output, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, handle, 0)
-	testutil.FailErr(t, "read retained program output", err)
-	var stdout, stderr strings.Builder
-	for _, chunk := range output.Output.Chunks {
-		switch chunk.Stream {
-		case "stdout":
-			stdout.WriteString(chunk.Text)
-		case "stderr":
-			stderr.WriteString(chunk.Text)
-		}
-	}
-	return stdout.String(), stderr.String()
 }
 
 // effects reads the session's recorded effects by path.
