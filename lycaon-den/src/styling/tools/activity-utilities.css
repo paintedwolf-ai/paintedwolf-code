@@ -51,6 +51,7 @@ display: inline-flex;
 
 
 @utility den-activity-span-running {
+  line-height: 1.25;
   margin-left: auto;
   color: var(--den-text-muted);
   font-size: var(--text-den-hint);
