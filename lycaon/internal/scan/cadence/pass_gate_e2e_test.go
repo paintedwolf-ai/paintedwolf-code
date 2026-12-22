@@ -125,10 +125,21 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	// by the exact same workflow completion decision.
 	storedProofs, err := store.FullPasses.ListPassRootProofs(ctx, pass.ID)
 	testutil.FailErr(t, "ListPassRootProofs", err)
-	if len(storedProofs) != 1 {
-		t.Fatalf("stored proofs = %d, want 1", len(storedProofs))
+	var orig scanbase.PassRootProof
+	foundRecipient := false
+	foundHost := false
+	for _, pr := range storedProofs {
+		switch pr.Audience {
+		case scanbase.BoundAudience("sess-a", "workflow"):
+			orig = pr
+			foundRecipient = true
+		case scanbase.PassCompletionAudience:
+			foundHost = true
+		}
 	}
-	orig := storedProofs[0]
+	if !foundRecipient || !foundHost {
+		t.Fatalf("stored proofs = %+v, want recipient + host completion proofs", storedProofs)
+	}
 	forged := orig
 	forged.ResultDigest = scanbase.ComputeResultDigest("scan_totals_for_pass", "forged-row")
 	forged.ProofDigest = scanbase.ComputeProofDigest(scanbase.PassProof{
