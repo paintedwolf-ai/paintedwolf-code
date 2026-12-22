@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
@@ -44,7 +45,7 @@ type inotifyStream struct {
 	mu        sync.Mutex
 	nextRegID uint64
 	byPath    map[string]*inotifyWatch
-	byWd      map[uint32]*inotifyWatch
+	byWd      map[uint32][]*inotifyWatch
 	closed    bool
 }
 
@@ -62,7 +63,7 @@ func newBackendStream() (backendStream, error) {
 		closing: make(chan struct{}),
 		done:    make(chan struct{}),
 		byPath:  map[string]*inotifyWatch{},
-		byWd:    map[uint32]*inotifyWatch{},
+		byWd:    map[uint32][]*inotifyWatch{},
 	}
 	go s.readEvents()
 	return s, nil
@@ -102,16 +103,12 @@ func (s *inotifyStream) addWatch(logicalPath, watchTarget string, keepAlive *os.
 		if existing.wd == uwd {
 			return existing.regID, nil
 		}
-		delete(s.byWd, existing.wd)
-		_, _ = unix.InotifyRmWatch(s.fd, existing.wd)
-	}
-	if prev, ok := s.byWd[uwd]; ok && prev.path != path {
-		delete(s.byPath, prev.path)
+		_ = s.detach(existing)
 	}
 	s.nextRegID++
 	entry := &inotifyWatch{path: path, wd: uwd, regID: s.nextRegID}
 	s.byPath[path] = entry
-	s.byWd[uwd] = entry
+	s.byWd[uwd] = append(s.byWd[uwd], entry)
 	return entry.regID, nil
 }
 
@@ -126,9 +123,18 @@ func (s *inotifyStream) Remove(path string) error {
 	if !ok {
 		return fsnotify.ErrNonExistentWatch
 	}
-	// Remove from tables before InotifyRmWatch so the subsequent kernel
-	// IN_IGNORED for this explicit removal is recognized as expected.
-	delete(s.byPath, path)
+	return s.detach(entry)
+}
+
+// The kernel shares one descriptor across all names of an inode.
+func (s *inotifyStream) detach(entry *inotifyWatch) error {
+	delete(s.byPath, entry.path)
+	aliases := s.byWd[entry.wd]
+	if len(aliases) > 1 {
+		i := slices.Index(aliases, entry)
+		s.byWd[entry.wd] = slices.Delete(slices.Clone(aliases), i, i+1)
+		return nil
+	}
 	delete(s.byWd, entry.wd)
 	_, err := unix.InotifyRmWatch(s.fd, entry.wd)
 	if errors.Is(err, unix.EINVAL) {
@@ -229,62 +235,49 @@ func (s *inotifyStream) readEvents() {
 					return
 				}
 			}
-			ev, loss, ok := s.handleEvent(wd, mask, nameBytes)
-			if !ok {
+			if !s.handleEvent(wd, mask, nameBytes) {
 				return
-			}
-			if loss.path != "" {
-				if !s.sendLost(loss) {
-					return
-				}
-			}
-			if ev.event.Op != 0 {
-				if !s.sendEvent(ev) {
-					return
-				}
 			}
 		}
 	}
 }
 
-func (s *inotifyStream) handleEvent(wd, mask uint32, nameBytes []byte) (backendEvent, watchLoss, bool) {
+func (s *inotifyStream) handleEvent(wd, mask uint32, nameBytes []byte) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
-		return backendEvent{}, watchLoss{}, false
+		s.mu.Unlock()
+		return false
 	}
-	entry, ok := s.byWd[wd]
-	if !ok {
-		return backendEvent{}, watchLoss{}, true
-	}
-	// Unexpected kernel watch removal (IN_UNMOUNT or unexpected IN_IGNORED
-	// while still present in s.byWd; explicit Remove deletes before RmWatch).
-	if mask&(unix.IN_UNMOUNT|unix.IN_IGNORED) != 0 {
+	// Retain a stable slice while delivering events outside the lock.
+	aliases := s.byWd[wd]
+	lost := mask&(unix.IN_UNMOUNT|unix.IN_IGNORED) != 0
+	if len(aliases) > 0 && (lost || mask&(unix.IN_DELETE_SELF|unix.IN_MOVE_SELF) != 0) {
 		delete(s.byWd, wd)
-		if s.byPath[entry.path] == entry {
+		for _, entry := range aliases {
 			delete(s.byPath, entry.path)
 		}
-		return backendEvent{}, watchLoss{path: entry.path, regID: entry.regID}, true
+		if !lost && mask&unix.IN_MOVE_SELF != 0 {
+			_, _ = unix.InotifyRmWatch(s.fd, wd)
+		}
 	}
+	s.mu.Unlock()
 
-	name := entry.path
-	if len(nameBytes) > 0 {
-		name += "/" + decodeInotifyName(nameBytes)
-	}
-	if mask&unix.IN_DELETE_SELF != 0 {
-		delete(s.byWd, wd)
-		if s.byPath[entry.path] == entry {
-			delete(s.byPath, entry.path)
+	for _, entry := range aliases {
+		if lost {
+			if !s.sendLost(watchLoss{path: entry.path, regID: entry.regID}) {
+				return false
+			}
+			continue
+		}
+		name := entry.path
+		if len(nameBytes) > 0 {
+			name += "/" + decodeInotifyName(nameBytes)
+		}
+		if op := translateInotifyMask(mask); op != 0 && !s.sendEvent(backendEvent{event: fsnotify.Event{Name: name, Op: op}, regID: entry.regID}) {
+			return false
 		}
 	}
-	if mask&unix.IN_MOVE_SELF != 0 {
-		delete(s.byWd, wd)
-		if s.byPath[entry.path] == entry {
-			delete(s.byPath, entry.path)
-		}
-		_, _ = unix.InotifyRmWatch(s.fd, wd)
-	}
-	return backendEvent{event: fsnotify.Event{Name: name, Op: translateInotifyMask(mask)}, regID: entry.regID}, watchLoss{}, true
+	return true
 }
 
 func decodeInotifyName(raw []byte) string {
