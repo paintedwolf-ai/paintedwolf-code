@@ -298,6 +298,16 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	testutil.FailErr(t, "new wazero runtime for counted loop", err)
 	defer rt.Close(ctx)
 
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	stopped, err := rt.Execute(cancelled, Invocation{
+		ExecutionID: "cancelled", Mode: ModeCode, Code: "pass", Limits: ResourceLimits{MaxGuestWork: 6},
+	})
+	testutil.FailErr(t, "cancel before fuel preparation", err)
+	if stopped.Stop == nil || stopped.Stop.Code != policycode.PythonCancelled || rt.compiledMetered != nil {
+		t.Fatalf("cancelled invocation stop=%+v compiled=%v", stopped.Stop, rt.compiledMetered != nil)
+	}
+
 	// Exact at-limit (6): passes cleanly with GuestWork == 6.
 	resOK, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "loop-at-limit",
