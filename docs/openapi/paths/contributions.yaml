@@ -107,7 +107,9 @@ paths:
         '502':
           $ref: ../components/responses.yaml#/components/responses/BadGateway
         '503':
-          $ref: ../components/responses.yaml#/components/responses/ServiceUnavailable
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes: [contributions_unavailable, confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../components/schemas/common.yaml#/components/schemas/Error}}}
   /v1/sessions/{id}/commands/{command_id}/invoke:
     post:
       tags:
@@ -176,7 +178,9 @@ paths:
         '502':
           $ref: ../components/responses.yaml#/components/responses/BadGateway
         '503':
-          $ref: ../components/responses.yaml#/components/responses/ServiceUnavailable
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes: [contributions_unavailable, confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../components/schemas/common.yaml#/components/schemas/Error}}}
   /v1/projects/{id}/commands/{command_id}/choices/{step_id}:
     post:
       tags: [contributions]
@@ -216,7 +220,9 @@ paths:
         '502':
           $ref: ../components/responses.yaml#/components/responses/BadGateway
         '503':
-          $ref: ../components/responses.yaml#/components/responses/ServiceUnavailable
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes: [contributions_unavailable, confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../components/schemas/common.yaml#/components/schemas/Error}}}
   /v1/projects/{id}/contribution-search/{source_id}:
     post:
       tags: [contributions]
@@ -255,4 +261,6 @@ paths:
         '502':
           $ref: ../components/responses.yaml#/components/responses/BadGateway
         '503':
-          $ref: ../components/responses.yaml#/components/responses/ServiceUnavailable
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes: [contributions_unavailable, confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../components/schemas/common.yaml#/components/schemas/Error}}}

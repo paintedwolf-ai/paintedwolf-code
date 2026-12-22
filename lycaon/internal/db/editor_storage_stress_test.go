@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -36,7 +37,7 @@ func TestStressEditorSnapshotWorkingYear(t *testing.T) {
 	}
 	p := &project.Project{ID: testdbseed.DefaultProjectID, Roots: []project.Root{{ID: rootID, ProjectID: testdbseed.DefaultProjectID, Path: root, IsPrimary: true}}}
 	sourceHistory14 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory14, sourceHistory14.History, storageStressRoots{p})
+	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory14, sourceHistory14.History, storageStressRoots{p}, documentcore.New)
 	t.Cleanup(func() { _ = service.Close(context.Background()) })
 	type sourceSnapshot struct {
 		document *editordoc.Document
