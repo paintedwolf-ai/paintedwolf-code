@@ -26,12 +26,6 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			ctx := t.Context()
 			st := openTurnSQLStore(t)
 			st.SetEventOutbox(eventoutbox.New(st.DB(), events.NewMemoryHub()), &events.Publisher{})
-			countRows := func(query string, args ...any) int {
-				t.Helper()
-				var count int
-				testutil.FailErr(t, "count rows", st.DB().QueryRowContext(ctx, query, args...).Scan(&count))
-				return count
-			}
 			exec := func(query string, args ...any) {
 				t.Helper()
 				_, err := st.DB().ExecContext(ctx, query, args...)
@@ -74,42 +68,6 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			testutil.FailErr(t, "admit lease", err)
 			execution, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: session, ProjectID: testdbseed.DefaultProjectID, Origin: TurnOriginLoopWake, InputJSON: "{}", SubmissionIDs: []string{lease}})
 			testutil.FailErr(t, "begin turn", err)
-			stage := func(ref api.WorkerResultRef, want error) string {
-				t.Helper()
-				id := uuid.NewString()
-				beforeMsgs := countRows("SELECT COUNT(*) FROM messages WHERE session_id = ?", session)
-				beforeOutbox := countRows("SELECT COUNT(*) FROM event_outbox")
-				saved, err := st.Transcript.AppendWorkerNotice(ctx, session, api.Message{ID: id, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostKick, Content: "notice", ContentParts: []api.MessageContentPart{{Origin: api.MessageOriginHost, Source: api.ContentSourceWorkerResultData, Authority: api.ContentAuthorityNone, Content: "notice"}}}, ref)
-				if !errors.Is(err, want) {
-					t.Fatalf("stage: got %v want %v", err, want)
-				}
-				afterMsgs := countRows("SELECT COUNT(*) FROM messages WHERE session_id = ?", session)
-				afterOutbox := countRows("SELECT COUNT(*) FROM event_outbox")
-				if want != nil {
-					if saved.ID != "" {
-						t.Fatalf("rejected notice returned message identity %q", saved.ID)
-					}
-					if _, getErr := st.Transcript.GetMessage(ctx, session, id); !errors.Is(getErr, ErrMessageNotFound) {
-						t.Fatalf("rejected notice left transcript row: %v", getErr)
-					}
-					if afterMsgs != beforeMsgs || afterOutbox != beforeOutbox {
-						t.Fatalf("rejected notice mutated state: messages %d->%d outbox %d->%d", beforeMsgs, afterMsgs, beforeOutbox, afterOutbox)
-					}
-					return id
-				}
-				if saved.ID != id || saved.Seq <= 0 || saved.Ord <= 0 {
-					t.Fatalf("accepted notice returned incomplete identity: id=%q seq=%d ord=%d want id=%q", saved.ID, saved.Seq, saved.Ord, id)
-				}
-				persisted, getErr := st.Transcript.GetMessage(ctx, session, saved.ID)
-				testutil.FailErr(t, "read persisted notice", getErr)
-				if persisted.ID != saved.ID || persisted.Seq != saved.Seq || persisted.Ord != saved.Ord {
-					t.Fatalf("returned notice (%q,%d,%d) != persisted (%q,%d,%d)", saved.ID, saved.Seq, saved.Ord, persisted.ID, persisted.Seq, persisted.Ord)
-				}
-				if afterMsgs != beforeMsgs+1 || afterOutbox != beforeOutbox+1 {
-					t.Fatalf("accepted notice counts: messages %d->%d outbox %d->%d", beforeMsgs, afterMsgs, beforeOutbox, afterOutbox)
-				}
-				return saved.ID
-			}
 			check := func(ref api.WorkerResultRef, attempt int, presented bool) {
 				t.Helper()
 				got, seen, err := NewSQL(st.core.db).WorkerPresentation(ctx, session, ref.JobID)
@@ -117,10 +75,10 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 					t.Fatalf("durable ownership (%d,%v,%v), want (%d,%v)", got, seen, err, attempt, presented)
 				}
 			}
-			stage(foreign, ErrWorkerNoticeObsolete)
-			stage(stale, ErrWorkerNoticeObsolete)
-			first := stage(own, nil)
-			stage(own, ErrWorkerNoticeObsolete)
+			stageWorkerPresentationNotice(t, st, session, foreign, ErrWorkerNoticeObsolete)
+			stageWorkerPresentationNotice(t, st, session, stale, ErrWorkerNoticeObsolete)
+			first := stageWorkerPresentationNotice(t, st, session, own, nil)
+			stageWorkerPresentationNotice(t, st, session, own, ErrWorkerNoticeObsolete)
 			check(own, 2, false)
 			output := func(iter int) ModelOutput {
 				return ModelOutput{ID: uuid.NewString(), TurnAttemptID: execution.Attempt.ID, SessionID: session, Iteration: iter, MessageID: uuid.NewString(), Content: "response"}
@@ -149,7 +107,7 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 				shown.WorkerClaims = await.BatchClaims{claim(foreign): {}, claim(own): {}, claim(stale): {}}
 				shown.ResumeLease = lease
 			} else {
-				next := stage(own, nil)
+				next := stageWorkerPresentationNotice(t, st, session, own, nil)
 				history, err := st.Transcript.GetMessages(ctx, session)
 				testutil.FailErr(t, "reopen transcript", err)
 				shown.WorkerNotices = workercompletion.CurrentWorkerNotices(history)
@@ -190,7 +148,7 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			removed.WorkerResults = nil
 			removed.WorkerNotices = nil
 			settle(removed, errPresentationConflict)
-			stage(own, ErrWorkerNoticeObsolete)
+			stageWorkerPresentationNotice(t, st, session, own, ErrWorkerNoticeObsolete)
 			repeated := output(3)
 			repeated.ResumeLease = lease
 			repeated.WorkerResults = []api.WorkerResultRef{own}
@@ -211,4 +169,48 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			check(own, 0, false)
 		})
 	}
+}
+
+func stageWorkerPresentationNotice(t *testing.T, st *Repositories, session string, ref api.WorkerResultRef, want error) string {
+	t.Helper()
+	ctx := t.Context()
+	countRows := func(query string, args ...any) int {
+		t.Helper()
+		var count int
+		testutil.FailErr(t, "count rows", st.DB().QueryRowContext(ctx, query, args...).Scan(&count))
+		return count
+	}
+	id := uuid.NewString()
+	beforeMsgs := countRows("SELECT COUNT(*) FROM messages WHERE session_id = ?", session)
+	beforeOutbox := countRows("SELECT COUNT(*) FROM event_outbox")
+	saved, err := st.Transcript.AppendWorkerNotice(ctx, session, api.Message{ID: id, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostKick, Content: "notice", ContentParts: []api.MessageContentPart{{Origin: api.MessageOriginHost, Source: api.ContentSourceWorkerResultData, Authority: api.ContentAuthorityNone, Content: "notice"}}}, ref)
+	if !errors.Is(err, want) {
+		t.Fatalf("stage: got %v want %v", err, want)
+	}
+	afterMsgs := countRows("SELECT COUNT(*) FROM messages WHERE session_id = ?", session)
+	afterOutbox := countRows("SELECT COUNT(*) FROM event_outbox")
+	if want != nil {
+		if saved.ID != "" {
+			t.Fatalf("rejected notice returned message identity %q", saved.ID)
+		}
+		if _, getErr := st.Transcript.GetMessage(ctx, session, id); !errors.Is(getErr, ErrMessageNotFound) {
+			t.Fatalf("rejected notice left transcript row: %v", getErr)
+		}
+		if afterMsgs != beforeMsgs || afterOutbox != beforeOutbox {
+			t.Fatalf("rejected notice mutated state: messages %d->%d outbox %d->%d", beforeMsgs, afterMsgs, beforeOutbox, afterOutbox)
+		}
+		return id
+	}
+	if saved.ID != id || saved.Seq <= 0 || saved.Ord <= 0 {
+		t.Fatalf("accepted notice returned incomplete identity: id=%q seq=%d ord=%d want id=%q", saved.ID, saved.Seq, saved.Ord, id)
+	}
+	persisted, getErr := st.Transcript.GetMessage(ctx, session, saved.ID)
+	testutil.FailErr(t, "read persisted notice", getErr)
+	if persisted.ID != saved.ID || persisted.Seq != saved.Seq || persisted.Ord != saved.Ord {
+		t.Fatalf("returned notice (%q,%d,%d) != persisted (%q,%d,%d)", saved.ID, saved.Seq, saved.Ord, persisted.ID, persisted.Seq, persisted.Ord)
+	}
+	if afterMsgs != beforeMsgs+1 || afterOutbox != beforeOutbox+1 {
+		t.Fatalf("accepted notice counts: messages %d->%d outbox %d->%d", beforeMsgs, afterMsgs, beforeOutbox, afterOutbox)
+	}
+	return saved.ID
 }

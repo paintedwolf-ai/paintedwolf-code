@@ -30,10 +30,12 @@ func (req Request) forComparison(settle func(string) repochange.SettleStatus) Re
 func (req Request) initialRead(ctx context.Context, s *Store, root Root) (Request, deltaPlan, bool, bool) {
 	if req.Unwatched {
 		reason := SurveyIncompleteWatcher
-		if req.Verify == VerifyContent {
+		switch req.Verify {
+		case VerifyContent:
 			reason = SurveyExplicitVerifyContent
-		} else if req.Verify == VerifyContentOnLag {
+		case VerifyContentOnLag:
 			req.Verify = VerifyContent
+		case VerifyStat:
 		}
 		return req, deltaPlan{upTo: s.deltas.sequence(), reason: reason}, false, false
 	}

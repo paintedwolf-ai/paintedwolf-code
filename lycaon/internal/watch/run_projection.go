@@ -64,12 +64,12 @@ func runPriority(status WatchRunStatus) int {
 	if !status.IsUnsettled() {
 		return 0
 	}
-	switch {
-	case status == RunWaitingForOwner:
+	switch status {
+	case RunWaitingForOwner:
 		return 4
-	case status == RunRunning:
+	case RunRunning:
 		return 3
-	case status == RunQueued:
+	case RunQueued:
 		return 2
 	default:
 		return 1
