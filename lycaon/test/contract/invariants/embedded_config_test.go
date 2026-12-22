@@ -21,6 +21,8 @@ func TestEmbeddedConfigMatchesCheckout(t *testing.T) {
 	files := []config.Rel{
 		config.ScannersDir.Join("rules-provenance.yaml"),
 		config.SecretMintProvenance,
+		config.ScannersList,
+		config.Providers,
 		config.EvidenceKinds,
 		config.WebResearchProviders,
 	}
