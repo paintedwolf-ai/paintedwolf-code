@@ -184,7 +184,6 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 }
 
 func TestSynthesisAcceptsAndPersistsEarlierReferenceGapBeforeLaterSummarizedPage(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	var output bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
@@ -260,7 +259,6 @@ func TestSynthesisAcceptsAndPersistsEarlierReferenceGapBeforeLaterSummarizedPage
 }
 
 func TestSynthesisEqualCountPendingReplacementAvoidsChurnAndLostWork(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	var output bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))

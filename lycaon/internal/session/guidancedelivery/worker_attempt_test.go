@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,7 +46,7 @@ func TestWorkerGuidanceRetainsSuccessorAcrossAppendAndAck(t *testing.T) {
 	const session, job = "session", "job"
 	ctx := t.Context()
 	reader := br07CoordinatorReader(t)
-	capture := &capturingKickEngine{inner: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: br07ConfigRoot(t)})}
+	capture := &capturingKickEngine{inner: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})}
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(capture)
 	decisions := &mutableDecisions{pending: true}
