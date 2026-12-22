@@ -597,46 +597,180 @@ func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
 		t.Fatalf("recovery after failed RELEASE: reports=%+v err=%v findings=%d", reports, recErr, len(settler.findings))
 	}
 
-	// 2. Post-COMMIT ambiguous acknowledgement (CommitReservation persists then returns error):
-	// abort MUST NOT release the reservation, and recovery settles it exactly once.
-	releaseBefore := settler.releaseCalls
-	settler.commitResErr = errors.New("ambiguous commit ack")
-	settler.commitResErrOnce = true
-	settler.commitResPersistBeforeErr = true
-	_, err = Run(t.Context(), Invocation{
-		Args:               []string{recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('ambiguous-ack', 'b')"},
-		Broker:             broker,
-		Budget:             h,
-		OperationID:        "clean-ambig-ack",
-		SessionID:          "sess-1",
-		SessionIncarnation: "inc-1",
-		Principal:          "worker-1",
-		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
-		IDMinter:           minter,
-		RequestSettler:     settler,
-		Stdout:             &out,
-		Stderr:             &stderr,
-	})
-	if Kind(err) != Uncertain {
-		t.Fatalf("ambiguous CommitReservation: kind=%q err=%v, want Uncertain", Kind(err), err)
+	// 2. Records-only CommitReservation outcomes on both COMMIT and outer SAVEPOINT RELEASE:
+	// 2a. Confirmed pre-commit abort (ErrReservationNotCommitted) releases the prepared
+	// reservation immediately with zero effects.
+	for _, tc := range []struct {
+		name string
+		opID string
+		sql  string
+	}{
+		{"commit", "clean-confirmed-abort-commit", "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('aborted-commit', 'b'); COMMIT"},
+		{"release", "clean-confirmed-abort-release", "SAVEPOINT sp; INSERT INTO shared_findings(summary, body) VALUES ('aborted-release', 'b'); RELEASE sp"},
+	} {
+		relBefore := settler.releaseCalls
+		settler.commitResErr = fmt.Errorf("%w: store rejected", ErrReservationNotCommitted)
+		settler.commitResErrOnce = true
+		settler.commitResPersistBeforeErr = false
+		_, err = Run(t.Context(), Invocation{
+			Args:               []string{recordsPath, tc.sql},
+			Broker:             broker,
+			Budget:             h,
+			OperationID:        tc.opID,
+			SessionID:          "sess-1",
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+			IDMinter:           minter,
+			RequestSettler:     settler,
+			Stdout:             &out,
+			Stderr:             &stderr,
+		})
+		if err == nil || !errors.Is(err, ErrReservationNotCommitted) {
+			t.Fatalf("confirmed abort (%s): err=%v, want ErrReservationNotCommitted", tc.name, err)
+		}
+		if settler.releaseCalls != relBefore+1 || len(settler.reservations) != 0 || len(settler.findings) != 0 {
+			t.Fatalf("confirmed abort (%s): releaseCalls=%d reservations=%d findings=%d", tc.name, settler.releaseCalls, len(settler.reservations), len(settler.findings))
+		}
 	}
-	if settler.releaseCalls != releaseBefore {
-		t.Fatalf("abort released reservation after SQLite commit: releaseCalls=%d, want %d", settler.releaseCalls, releaseBefore)
+
+	// 2b. Ambiguous CommitReservation with NO persistence (crash before durable transition)
+	// on both COMMIT and outer SAVEPOINT RELEASE: returns Uncertain, never reports committed,
+	// never releases on unknown outcome; recovery discards the unwitnessed prepared row with
+	// zero effects, and an idempotent retry with the same OperationID commits once.
+	for _, tc := range []struct {
+		name    string
+		opID    string
+		summary string
+		sql     string
+	}{
+		{"commit", "clean-nopersist-commit", "nopersist-commit", "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('nopersist-commit', 'b'); COMMIT"},
+		{"release", "clean-nopersist-release", "nopersist-release", "SAVEPOINT sp; INSERT INTO shared_findings(summary, body) VALUES ('nopersist-release', 'b'); RELEASE sp"},
+	} {
+		relBefore := settler.releaseCalls
+		findingsBefore := len(settler.findings)
+		settler.commitResErr = errors.New("connection reset before persistence")
+		settler.commitResErrOnce = true
+		settler.commitResPersistBeforeErr = false
+		_, err = Run(t.Context(), Invocation{
+			Args:               []string{recordsPath, tc.sql},
+			Broker:             broker,
+			Budget:             h,
+			OperationID:        tc.opID,
+			SessionID:          "sess-1",
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+			IDMinter:           minter,
+			RequestSettler:     settler,
+			Stdout:             &out,
+			Stderr:             &stderr,
+		})
+		if Kind(err) != Uncertain {
+			t.Fatalf("no-persistence (%s): kind=%q err=%v, want Uncertain", tc.name, Kind(err), err)
+		}
+		if settler.releaseCalls != relBefore {
+			t.Fatalf("no-persistence (%s): abort must not release on unknown outcome: releaseCalls=%d, want %d", tc.name, settler.releaseCalls, relBefore)
+		}
+		if len(settler.findings) != findingsBefore {
+			t.Fatalf("no-persistence (%s): produced effects before commit: %+v", tc.name, settler.findings)
+		}
+		reports, recErr = RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-np-" + tc.name, Fence: "f-np-" + tc.name})
+		if recErr != nil || len(reports) != 1 || !reports[0].Discarded || len(settler.findings) != findingsBefore {
+			t.Fatalf("no-persistence (%s) recovery: reports=%+v err=%v findings=%d", tc.name, reports, recErr, len(settler.findings))
+		}
+		// Idempotent retry with the same OperationID now commits once.
+		_, err = Run(t.Context(), Invocation{
+			Args:               []string{recordsPath, tc.sql},
+			Broker:             broker,
+			Budget:             h,
+			OperationID:        tc.opID,
+			SessionID:          "sess-1",
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+			IDMinter:           minter,
+			RequestSettler:     settler,
+			Stdout:             &out,
+			Stderr:             &stderr,
+		})
+		if err != nil {
+			t.Fatalf("no-persistence (%s) retry failed: %v", tc.name, err)
+		}
+		if len(settler.findings) != findingsBefore+1 || settler.findings[findingsBefore].Summary != tc.summary {
+			t.Fatalf("no-persistence (%s) retry findings=%+v, want +%s", tc.name, settler.findings, tc.summary)
+		}
 	}
-	if len(settler.findings) != 0 {
-		t.Fatalf("effects applied before recovery: %+v", settler.findings)
-	}
-	// First recovery settles once; repeated recovery applies nothing twice.
-	reports, recErr = RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-3", Fence: "f-2"})
-	if recErr != nil || len(reports) != 1 || reports[0].Outcome.Status != "applied" {
-		t.Fatalf("first recovery after ambiguous ack: reports=%+v err=%v", reports, recErr)
-	}
-	if len(settler.findings) != 1 || settler.findings[0].Summary != "ambiguous-ack" {
-		t.Fatalf("findings after recovery=%+v, want [ambiguous-ack]", settler.findings)
-	}
-	reports2, recErr2 := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-4", Fence: "f-3"})
-	if recErr2 != nil || len(reports2) != 0 || settler.applyCommitCalls != 1 {
-		t.Fatalf("repeated recovery duplicated work: reports=%+v err=%v applyCalls=%d", reports2, recErr2, settler.applyCommitCalls)
+
+	// 2c. Ambiguous CommitReservation WITH persist-before-error on both COMMIT and outer
+	// SAVEPOINT RELEASE:
+	// - When LookupDecision is reachable, reconciles by stable receipt and settles once live.
+	// - When LookupDecision also fails, returns Uncertain without releasing, and recovery
+	//   settles once (repeated recovery applies nothing twice).
+	for _, tc := range []struct {
+		name      string
+		opID      string
+		summary   string
+		sql       string
+		lookupErr error
+	}{
+		{"commit-reconcile", "clean-persist-commit-live", "persist-commit-live", "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('persist-commit-live', 'b'); COMMIT", nil},
+		{"release-reconcile", "clean-persist-release-live", "persist-release-live", "SAVEPOINT sp; INSERT INTO shared_findings(summary, body) VALUES ('persist-release-live', 'b'); RELEASE sp", nil},
+		{"commit-recover", "clean-persist-commit-rec", "persist-commit-rec", "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('persist-commit-rec', 'b'); COMMIT", errors.New("lookup unavailable")},
+		{"release-recover", "clean-persist-release-rec", "persist-release-rec", "SAVEPOINT sp; INSERT INTO shared_findings(summary, body) VALUES ('persist-release-rec', 'b'); RELEASE sp", errors.New("lookup unavailable")},
+	} {
+		relBefore := settler.releaseCalls
+		findingsBefore := len(settler.findings)
+		applyBefore := settler.applyCommitCalls
+		settler.commitResErr = errors.New("ambiguous commit ack")
+		settler.commitResErrOnce = true
+		settler.commitResPersistBeforeErr = true
+		settler.lookupErr = tc.lookupErr
+		settler.lookupErrOnce = tc.lookupErr != nil
+		_, err = Run(t.Context(), Invocation{
+			Args:               []string{recordsPath, tc.sql},
+			Broker:             broker,
+			Budget:             h,
+			OperationID:        tc.opID,
+			SessionID:          "sess-1",
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+			IDMinter:           minter,
+			RequestSettler:     settler,
+			Stdout:             &out,
+			Stderr:             &stderr,
+		})
+		if settler.releaseCalls != relBefore {
+			t.Fatalf("persist-before-error (%s): abort released reservation: releaseCalls=%d, want %d", tc.name, settler.releaseCalls, relBefore)
+		}
+		if tc.lookupErr == nil {
+			if err != nil {
+				t.Fatalf("persist-before-error (%s) live reconciliation failed: %v", tc.name, err)
+			}
+			if len(settler.findings) != findingsBefore+1 || settler.applyCommitCalls != applyBefore+1 {
+				t.Fatalf("persist-before-error (%s) live reconciliation: findings=%d apply=%d", tc.name, len(settler.findings), settler.applyCommitCalls)
+			}
+		} else {
+			if Kind(err) != Uncertain {
+				t.Fatalf("persist-before-error (%s): kind=%q err=%v, want Uncertain", tc.name, Kind(err), err)
+			}
+			if len(settler.findings) != findingsBefore {
+				t.Fatalf("persist-before-error (%s): applied before recovery: %+v", tc.name, settler.findings)
+			}
+			reports, recErr = RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-" + tc.name, Fence: "f-" + tc.name})
+			if recErr != nil || len(reports) != 1 || reports[0].Outcome.Status != "applied" {
+				t.Fatalf("persist-before-error (%s) recovery: reports=%+v err=%v", tc.name, reports, recErr)
+			}
+			if len(settler.findings) != findingsBefore+1 || settler.findings[findingsBefore].Summary != tc.summary || settler.applyCommitCalls != applyBefore+1 {
+				t.Fatalf("persist-before-error (%s) after recovery: findings=%+v apply=%d", tc.name, settler.findings, settler.applyCommitCalls)
+			}
+		}
+		// Repeated recovery and idempotent retry apply nothing twice.
+		reports2, recErr2 := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-repeat-" + tc.name, Fence: "f-repeat-" + tc.name})
+		if recErr2 != nil || len(reports2) != 0 || settler.applyCommitCalls != applyBefore+1 {
+			t.Fatalf("persist-before-error (%s) repeated recovery duplicated work: reports=%+v err=%v apply=%d", tc.name, reports2, recErr2, settler.applyCommitCalls)
+		}
 	}
 }
 
@@ -730,9 +864,63 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 		t.Fatalf("after post-commit failure: reservations=%d findings=%d, want 1 and 0", len(settler.reservations), len(settler.findings))
 	}
 
-	// Simulate restart where the prepared reservation row was also lost, proving
-	// the complete outbox witness in main.howl_outbox reconstructs the payload!
+	// 2b. Simulate restart where the prepared reservation row was lost, and verify:
+	// - Non-ErrReservationNotFound promotion error (e.g., ownership conflict) NEVER
+	//   calls RestoreCommittedWitness and RETAINS the witness in main.howl_outbox.
+	// - Scope/principal mismatch NEVER restores and RETAINS the witness.
+	// - Typed ErrReservationNotFound with matching scope/principal restores and settles once.
 	clear(settler.reservations)
+	out.Reset()
+	stderr.Reset()
+	settler.commitResErr = errors.New("ownership conflict on reservation")
+	settler.commitResErrOnce = true
+	_, err = Run(t.Context(), Invocation{
+		Args:           []string{mainPath, "SELECT count(*) FROM main.t_committed"},
+		Broker:         broker,
+		Budget:         h,
+		OperationID:    "dirty-reopen-conflict",
+		SessionID:      "sess-1",
+		Principal:      "worker-1",
+		RequestSettler: settler,
+		Recovery: &RecoveryConfig{
+			Store: settler,
+			Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2a", Fence: "f-2a"},
+		},
+		Stdout: &out,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("reopen during conflict failed: %v", err)
+	}
+	if settler.restoreWitnessCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("non-ErrReservationNotFound error must not restore witness: restoreCalls=%d findings=%+v", settler.restoreWitnessCalls, settler.findings)
+	}
+
+	// Mismatched principal must reject recovery and retain the witness.
+	out.Reset()
+	_, err = Run(t.Context(), Invocation{
+		Args:           []string{mainPath, "SELECT count(*) FROM main.t_committed"},
+		Broker:         broker,
+		Budget:         h,
+		OperationID:    "dirty-reopen-wrong-principal",
+		SessionID:      "sess-1",
+		Principal:      "other-worker",
+		RequestSettler: settler,
+		Recovery: &RecoveryConfig{
+			Store: settler,
+			Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2b", Fence: "f-2b"},
+		},
+		Stdout: &out,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("reopen with wrong principal failed: %v", err)
+	}
+	if settler.restoreWitnessCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("mismatched principal must not restore witness: restoreCalls=%d findings=%+v", settler.restoreWitnessCalls, settler.findings)
+	}
+
+	// Matching session + principal with typed ErrReservationNotFound restores and settles once.
 	out.Reset()
 	stderr.Reset()
 	_, err = Run(t.Context(), Invocation{
@@ -741,6 +929,7 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 		Budget:         h,
 		OperationID:    "dirty-reopen-recover",
 		SessionID:      "sess-1",
+		Principal:      "worker-1",
 		RequestSettler: settler,
 		Recovery: &RecoveryConfig{
 			Store: settler,
@@ -755,12 +944,64 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 	if strings.TrimSpace(out.String()) != "0" {
 		t.Fatalf("root table main.t_committed not present after restart: stdout=%q", out.String())
 	}
-	if len(settler.findings) != 1 || settler.findings[0].Summary != "dirty-post-fail" || settler.applyCommitCalls != 1 {
-		t.Fatalf("witness recovery did not settle exactly once: findings=%+v applyCalls=%d", settler.findings, settler.applyCommitCalls)
+	if settler.restoreWitnessCalls != 1 || len(settler.findings) != 1 || settler.findings[0].Summary != "dirty-post-fail" || settler.applyCommitCalls != 1 {
+		t.Fatalf("witness recovery did not settle exactly once: restoreCalls=%d findings=%+v applyCalls=%d", settler.restoreWitnessCalls, settler.findings, settler.applyCommitCalls)
 	}
 	// Repeated recovery applies nothing twice.
 	reports, recErr := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-3", Fence: "f-3"})
 	if recErr != nil || len(reports) != 0 || settler.applyCommitCalls != 1 {
 		t.Fatalf("repeated recovery duplicated work: reports=%+v err=%v applyCalls=%d", reports, recErr, settler.applyCommitCalls)
+	}
+
+	// 3. Post-commit publisher error: SQLite COMMIT succeeds inside publish callback
+	// (recording markSQLiteCommitted), then publish returns an error. Abort MUST NOT
+	// release the reservation; reopen recovers and settles once.
+	releaseBefore = settler.releaseCalls
+	broker.failPublishAfterCommit = errors.New("publisher error after sqlite commit")
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_pub_err(x INT); INSERT INTO records.shared_findings(summary, body) VALUES ('dirty-pub-err', 'b'); COMMIT"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-pub-err",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		AdmitWrite:         func(context.Context, Write) error { return nil },
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if err == nil {
+		t.Fatal("expected publisher error after SQLite commit")
+	}
+	if settler.releaseCalls != releaseBefore {
+		t.Fatalf("post-commit publisher error triggered ReleaseReservation: releaseCalls=%d, want %d", settler.releaseCalls, releaseBefore)
+	}
+	if len(settler.findings) != 1 {
+		t.Fatalf("post-commit publisher error applied prematurely: %+v", settler.findings)
+	}
+	out.Reset()
+	_, err = Run(t.Context(), Invocation{
+		Args:           []string{mainPath, "SELECT count(*) FROM main.t_pub_err"},
+		Broker:         broker,
+		Budget:         h,
+		OperationID:    "dirty-pub-err-recover",
+		SessionID:      "sess-1",
+		Principal:      "worker-1",
+		RequestSettler: settler,
+		Recovery: &RecoveryConfig{
+			Store: settler,
+			Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-4", Fence: "f-4"},
+		},
+		Stdout: &out,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("reopen after post-commit publisher error failed: %v", err)
+	}
+	if len(settler.findings) != 2 || settler.findings[1].Summary != "dirty-pub-err" || settler.applyCommitCalls != 2 {
+		t.Fatalf("recovery after post-commit publisher error: findings=%+v applyCalls=%d", settler.findings, settler.applyCommitCalls)
 	}
 }

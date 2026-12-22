@@ -2,6 +2,7 @@ package portablepython
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -269,6 +270,8 @@ type deferredOnlySettler struct {
 	decisions    map[string]shell.SettlementOutcome
 	applied      []string
 	applyCalls   int
+	applyErr     error
+	applyErrOnce bool
 }
 
 func (s *deferredOnlySettler) key(r shell.CommitReceipt) string {
@@ -315,6 +318,13 @@ func (s *deferredOnlySettler) ApplyCommit(_ context.Context, r shell.Reservation
 func (s *deferredOnlySettler) ApplyDeferred(_ context.Context, r shell.Reservation) (shell.SettlementOutcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.applyErr != nil {
+		err := s.applyErr
+		if s.applyErrOnce {
+			s.applyErr = nil
+		}
+		return shell.SettlementOutcome{Receipt: r.Receipt, Status: "pending", CommitDone: true, DeferredDone: false}, err
+	}
 	s.applyCalls++
 	for _, m := range r.Deferred {
 		name, _ := m.Values["name"].(string)
@@ -324,6 +334,30 @@ func (s *deferredOnlySettler) ApplyDeferred(_ context.Context, r shell.Reservati
 	s.decisions[s.key(r.Receipt)] = out
 	delete(s.reservations, s.key(r.Receipt))
 	return out, nil
+}
+
+func (s *deferredOnlySettler) ClaimAbandoned(_ context.Context, scope shell.RecoveryScope) ([]shell.Reservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []shell.Reservation
+	for k, r := range s.reservations {
+		if scope.SessionID != "" && r.Receipt.SessionID != scope.SessionID {
+			continue
+		}
+		r.ClaimOwner = scope.OwnerID
+		r.ClaimFence = scope.Fence
+		s.reservations[k] = r
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (s *deferredOnlySettler) RecordRecoveryFailureAndRelease(_ context.Context, r shell.Reservation, out shell.SettlementOutcome, _ error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.decisions[s.key(r.Receipt)] = out
+	delete(s.reservations, s.key(r.Receipt))
+	return nil
 }
 
 func (s *deferredOnlySettler) ReleaseReservation(_ context.Context, r shell.CommitReceipt) error {
@@ -418,5 +452,114 @@ func TestWorkspaceDevicePythonCloseReopenSettlesDeferredAtOuterEnd(t *testing.T)
 	}
 	if settler.applyCalls != 2 || strings.Join(settler.applied, ",") != "py-1,py-2" {
 		t.Fatalf("outer close settlement: calls=%d applied=%v, want 2 [py-1,py-2]", settler.applyCalls, settler.applied)
+	}
+}
+
+// TestWorkspaceDevicePythonFailedSettlementSurfacesAndRecoversOnce proves that
+// a failed SettleInvocationEnd at Python workspaceDevice.close surfaces through
+// both the close error and OnInvocationEnd, preserves the durable reservation,
+// and startup recovery applies it exactly once.
+func TestWorkspaceDevicePythonFailedSettlementSurfacesAndRecoversOnce(t *testing.T) {
+	settleFail := errors.New("python deferred service temporarily unavailable")
+	settler := &deferredOnlySettler{
+		reservations: map[string]shell.Reservation{},
+		decisions:    map[string]shell.SettlementOutcome{},
+		applyErr:     settleFail,
+		applyErrOnce: true,
+	}
+	var seq int
+	minter := func(context.Context, string, string) (any, error) {
+		seq++
+		return fmt.Sprintf("py-fail-%d", seq), nil
+	}
+	spec := recordrelations.WriteSpec{
+		Relation:      recordrelations.HostResources,
+		Forms:         []recordrelations.WriteForm{recordrelations.WriteFormInsert},
+		HostColumns:   []string{"id"},
+		PermanentRows: true,
+		IDColumn:      "id",
+		Defaults:      map[string]any{"kind": "deferred", "status": "pending", "host_support": "supported", "connection_mode": "local", "access_policy": "open"},
+		Settles:       recordrelations.SettleInvocationEnd,
+		Effect:        recordrelations.EffectHostState,
+	}
+	var observedErr error
+	var observedOutcomes []shell.SettlementOutcome
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+	broker := &guestCopyBroker{readers: &recordrelations.Readers{
+		HostResources: func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
+			return nil, nil
+		},
+	}}
+	sess := newWorkspaceSession(t.Context(), Databases{
+		Namespace:   "db",
+		Order:       []string{workspace.RecordsName},
+		Roots:       map[string]string{workspace.RecordsName: "records.db"},
+		Broker:      broker,
+		Budget:      p,
+		Validate:    func(ctx context.Context) error { return ctx.Err() },
+		Refusal:     func(err error) string { return err.Error() },
+		OperationID: "py-fail-outer-1",
+		RecordRequests: &shell.RecordRequestHost{
+			SessionID:          "sess-py-fail",
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    map[string]recordrelations.WriteSpec{"host_resources": spec},
+			IDMinter:           minter,
+			RequestSettler:     settler,
+			OnInvocationEnd: func(outcomes []shell.SettlementOutcome, err error) {
+				observedOutcomes = append(observedOutcomes, outcomes...)
+				observedErr = err
+			},
+		},
+	}, pythonruntime.NewStopLatch(nil), p)
+	if sess == nil {
+		t.Fatal("newWorkspaceSession returned nil")
+	}
+	dev := &workspaceDevice{session: sess}
+
+	rep, _, err := sess.handle(workspaceRequestFrame{Action: "connect", Root: "$db/" + workspace.RecordsName})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if _, _, err = sess.handle(workspaceRequestFrame{
+		Action:     "execute",
+		Connection: rep.Connection,
+		SQL:        "INSERT INTO host_resources(name) VALUES ('py-fail-1')",
+	}); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if _, _, err = sess.handle(workspaceRequestFrame{Action: "close", Connection: rep.Connection}); err != nil {
+		t.Fatalf("close conn: %v", err)
+	}
+
+	closeErr := dev.close(t.Context())
+	if !errors.Is(closeErr, settleFail) {
+		t.Fatalf("workspaceDevice.close must surface failed SettleInvocationEnd: err=%v, want %v", closeErr, settleFail)
+	}
+	if !errors.Is(observedErr, settleFail) || len(observedOutcomes) != 1 || observedOutcomes[0].DeferredDone {
+		t.Fatalf("OnInvocationEnd did not observe pending/failed settlement: err=%v outcomes=%+v", observedErr, observedOutcomes)
+	}
+	if settler.applyCalls != 0 || len(settler.reservations) != 1 {
+		t.Fatalf("failed settlement must retain durable reservation: applyCalls=%d reservations=%d", settler.applyCalls, len(settler.reservations))
+	}
+
+	reports, recErr := shell.RecoverReservations(t.Context(), settler, settler, shell.RecoveryScope{
+		SessionID: "sess-py-fail",
+		OwnerID:   "boot-2",
+		Fence:     "fence-1",
+	})
+	if recErr != nil || len(reports) != 1 || reports[0].Outcome.Status != "applied" {
+		t.Fatalf("startup recovery after failed python settlement: reports=%+v err=%v", reports, recErr)
+	}
+	if settler.applyCalls != 1 || strings.Join(settler.applied, ",") != "py-fail-1" {
+		t.Fatalf("recovery applied=%v calls=%d, want [py-fail-1] 1", settler.applied, settler.applyCalls)
+	}
+	reports2, recErr2 := shell.RecoverReservations(t.Context(), settler, settler, shell.RecoveryScope{
+		SessionID: "sess-py-fail",
+		OwnerID:   "boot-3",
+		Fence:     "fence-2",
+	})
+	if recErr2 != nil || len(reports2) != 0 || settler.applyCalls != 1 {
+		t.Fatalf("repeated recovery duplicated work: reports=%+v err=%v calls=%d", reports2, recErr2, settler.applyCalls)
 	}
 }

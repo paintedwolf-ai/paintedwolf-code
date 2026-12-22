@@ -63,8 +63,9 @@ type programEvaluation struct {
 	verification   *programVerificationSource
 	failureAttempt *commandFailureAttempt
 	// stages carries the program's external stages into its job if it continues.
-	stages  *stageTracker
-	release func()
+	stages           *stageTracker
+	settleInvocation func(context.Context) error
+	release          func()
 	// callTC is the call's own tool context; evaluation writes its effects to
 	// run.tc's private outcome, which is merged into the call when it returns.
 	callTC tools.ToolContext
@@ -392,7 +393,11 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
-		settled <- r.settleProgram(ctx, run, result, evaluated, stopped)
+		var invErr error
+		if e.settleInvocation != nil {
+			invErr = e.settleInvocation(context.WithoutCancel(ctx))
+		}
+		settled <- errors.Join(invErr, r.settleProgram(ctx, run, result, evaluated, stopped))
 		lifetime.settled()
 	})
 	var settleErr error
@@ -411,7 +416,10 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()
-		return programSettlement{}, errors.Join(feedbackErr, settleErr)
+		if settleErr != nil {
+			return programSettlement{}, errors.Join(evalErr, feedbackErr, settleErr)
+		}
+		return programSettlement{}, feedbackErr
 	}
 	// Settlement and bounded result projection survive cancellation; they cannot
 	// start another program operation.

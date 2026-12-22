@@ -196,14 +196,13 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
-		s.settlement.markSQLiteCommitted(prepared)
 		if s.records != nil {
 			s.records.DiscardStaged()
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		if err := s.settlement.commitWitness(ctx, prepared); err != nil {
-			return classify(Uncertain, err)
+		if err := s.settlement.commitRecordsOnly(ctx, prepared); err != nil {
+			return err
 		}
 		return s.settlement.applyCommitted(ctx, prepared)
 	}
@@ -252,6 +251,7 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 		// commit with a late cancellation from the caller.
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
 		if err == nil {
+			s.settlement.markSQLiteCommitted(prepared)
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
 			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
@@ -262,7 +262,6 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 	if err != nil {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
-	s.settlement.markSQLiteCommitted(prepared)
 	s.store.releaseWriter()
 	if err := s.settlement.commitWitness(ctx, prepared); err != nil {
 		return classify(Uncertain, err)

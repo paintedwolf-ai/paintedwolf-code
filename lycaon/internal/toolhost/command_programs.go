@@ -132,7 +132,17 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
-			Natives:         map[string]command.NativeOperation{},
+			SettleInvocation: func(ctx context.Context) error {
+				if reqs := tc.Host.RecordRequests; reqs != nil && reqs.RequestSettler != nil {
+					outcomes, err := recordCopyState.RequestState().SettleInvocationEnd(context.WithoutCancel(ctx), reqs.RequestSettler)
+					if reqs.OnInvocationEnd != nil && (len(outcomes) > 0 || err != nil) {
+						reqs.OnInvocationEnd(outcomes, err)
+					}
+					return err
+				}
+				return nil
+			},
+			Natives: map[string]command.NativeOperation{},
 			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
 				return &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 			},
@@ -143,9 +153,6 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Nested: ports.Nested, Publication: builtinPub, Spills: spills}
 				release := func() {
-					if reqs := builtinTC.Host.RecordRequests; reqs != nil && reqs.RequestSettler != nil {
-						_, _ = recordCopyState.RequestState().SettleInvocationEnd(context.Background(), reqs.RequestSettler)
-					}
 					_ = baseSpills.Close()
 				}
 				builtins := textOwners.Builtins(text)

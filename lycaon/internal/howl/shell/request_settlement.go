@@ -86,6 +86,17 @@ type SettlementOutcome struct {
 // an explicit denial.
 var ErrReviewDenied = errors.New("request approval denied")
 
+// ErrReservationNotFound is a typed absence error returned by CommitReservation
+// when the prepared reservation row is missing (as distinct from an ownership
+// conflict or transient store failure).
+var ErrReservationNotFound = errors.New("record reservation not found")
+
+// ErrReservationNotCommitted marks a confirmed pre-commit abort returned by
+// CommitReservation when the store guarantees no ReservationCommitted transition
+// occurred. Any other error is treated as an unknown outcome requiring receipt
+// reconciliation or recovery without releasing the reservation.
+var ErrReservationNotCommitted = errors.New("record reservation not committed")
+
 // Reservation is the durable record held across the commit and deferred
 // invocation-end settlement lifecycle.
 type Reservation struct {
@@ -447,6 +458,9 @@ type RecordRequestHost struct {
 	IDMinter             func(ctx context.Context, relation, column string) (any, error)
 	RequestSettler       RequestSettler
 	Recovery             *RecoveryConfig
+	// OnInvocationEnd optionally observes deferred invocation_end settlement
+	// outcomes and errors at the outer command or Python invocation boundary.
+	OnInvocationEnd func([]SettlementOutcome, error)
 }
 
 // WitnessRestorer optionally reconstructs a committed reservation from a
@@ -461,6 +475,7 @@ type preparedRecordCommit struct {
 	replayed        bool
 	prior           SettlementOutcome
 	sqliteCommitted bool
+	outcomeUnknown  bool
 	committed       bool
 }
 
@@ -560,13 +575,62 @@ func (r *requestSettlement) markSQLiteCommitted(prep *preparedRecordCommit) {
 }
 
 // abort releases an uncommitted prepared reservation if SQLite COMMIT or a
-// preceding check failed before transaction completion. Never releases after
-// SQLite commit or durable promotion, and always surfaces release errors.
+// preceding check failed with a confirmed abort. Never releases after SQLite
+// commit, durable promotion, or an unknown promotion outcome, and always
+// surfaces release errors.
 func (r *requestSettlement) abort(ctx context.Context, prep *preparedRecordCommit) error {
-	if r == nil || prep == nil || prep.replayed || prep.sqliteCommitted || prep.committed || r.in.RequestSettler == nil {
+	if r == nil || prep == nil || prep.replayed || prep.sqliteCommitted || prep.outcomeUnknown || prep.committed || r.in.RequestSettler == nil {
 		return nil
 	}
 	return r.in.RequestSettler.ReleaseReservation(context.WithoutCancel(ctx), prep.receipt)
+}
+
+// commitRecordsOnly executes the sole durable commit point (CommitReservation)
+// for a records-only transaction that has no durable root SQLite change.
+//   - Confirmed abort (ErrReservationNotCommitted): leaves outcomeUnknown=false
+//     so abort releases the prepared reservation and returns the error.
+//   - Ambiguous error: reconciles by stable receipt via LookupDecision. If a
+//     matching decision already persisted, marks the commit committed; otherwise
+//     marks outcomeUnknown=true (never releasing) and returns Uncertain.
+func (r *requestSettlement) commitRecordsOnly(ctx context.Context, prep *preparedRecordCommit) error {
+	if r == nil || prep == nil || prep.replayed || prep.committed {
+		return nil
+	}
+	settler := r.in.RequestSettler
+	committed, err := settler.CommitReservation(context.WithoutCancel(ctx), prep.receipt)
+	if err == nil {
+		prep.committed = true
+		if len(committed.Mutations) == 0 && len(committed.Deferred) == 0 {
+			committed.Mutations = prep.res.Mutations
+			committed.Deferred = prep.res.Deferred
+		}
+		committed.Receipt = prep.receipt
+		committed.Phase = ReservationCommitted
+		prep.res = committed
+		return nil
+	}
+	if errors.Is(err, ErrReservationNotCommitted) {
+		return err
+	}
+	prior, ok, lookupErr := settler.LookupDecision(context.WithoutCancel(ctx), prep.receipt)
+	if lookupErr == nil && ok {
+		if matchErr := validateReceiptMatch(prep.receipt, prior.Receipt); matchErr != nil {
+			prep.outcomeUnknown = true
+			return matchErr
+		}
+		prep.committed = true
+		if prior.CommitDone && prior.DeferredDone {
+			prep.replayed = true
+			prep.prior = prior
+			return nil
+		}
+		prep.res.Phase = ReservationCommitted
+		prep.res.CommitDone = prior.CommitDone
+		prep.res.DeferredDone = prior.DeferredDone
+		return nil
+	}
+	prep.outcomeUnknown = true
+	return classify(Uncertain, err)
 }
 
 // commitWitness durably transitions the prepared reservation to

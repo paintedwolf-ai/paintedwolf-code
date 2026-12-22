@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -698,6 +699,8 @@ type outerCmdDeferredSettler struct {
 	applyCalls           int
 	reserveCalls         int
 	deferredDuringSecond int
+	applyErr             error
+	applyErrOnce         bool
 }
 
 func (s *outerCmdDeferredSettler) key(r shell.CommitReceipt) string {
@@ -748,6 +751,13 @@ func (s *outerCmdDeferredSettler) ApplyCommit(_ context.Context, r shell.Reserva
 func (s *outerCmdDeferredSettler) ApplyDeferred(_ context.Context, r shell.Reservation) (shell.SettlementOutcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.applyErr != nil {
+		err := s.applyErr
+		if s.applyErrOnce {
+			s.applyErr = nil
+		}
+		return shell.SettlementOutcome{Receipt: r.Receipt, Status: "pending", CommitDone: true, DeferredDone: false}, err
+	}
 	s.applyCalls++
 	for _, m := range r.Deferred {
 		name, _ := m.Values["name"].(string)
@@ -757,6 +767,30 @@ func (s *outerCmdDeferredSettler) ApplyDeferred(_ context.Context, r shell.Reser
 	s.decisions[s.key(r.Receipt)] = out
 	delete(s.reservations, s.key(r.Receipt))
 	return out, nil
+}
+
+func (s *outerCmdDeferredSettler) ClaimAbandoned(_ context.Context, scope shell.RecoveryScope) ([]shell.Reservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []shell.Reservation
+	for k, r := range s.reservations {
+		if scope.SessionID != "" && r.Receipt.SessionID != scope.SessionID {
+			continue
+		}
+		r.ClaimOwner = scope.OwnerID
+		r.ClaimFence = scope.Fence
+		s.reservations[k] = r
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (s *outerCmdDeferredSettler) RecordRecoveryFailureAndRelease(_ context.Context, r shell.Reservation, out shell.SettlementOutcome, _ error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.decisions[s.key(r.Receipt)] = out
+	delete(s.reservations, s.key(r.Receipt))
+	return nil
 }
 
 func (s *outerCmdDeferredSettler) ReleaseReservation(_ context.Context, r shell.CommitReceipt) error {
@@ -831,5 +865,101 @@ func TestCommandOuterInvocationSettlesTwoSQLiteProgramsAfterLaterError(t *testin
 	}
 	if settler.applyCalls != 2 || strings.Join(settler.applied, ",") != "cmd-1,cmd-2" {
 		t.Fatalf("outer command completion settlement: calls=%d applied=%v, want 2 [cmd-1,cmd-2]", settler.applyCalls, settler.applied)
+	}
+}
+
+// TestCommandOuterInvocationSurfacesFailedSettlementAndRecoversOnce proves that
+// a failed SettleInvocationEnd at outer command completion is surfaced through
+// both the command result error and OnInvocationEnd, leaves the durable
+// reservation intact, and startup recovery applies it exactly once.
+func TestCommandOuterInvocationSurfacesFailedSettlementAndRecoversOnce(t *testing.T) {
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "fixture",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+			Records:        []recordrelations.Kind{"session", "root"},
+		}}
+	})
+	settleFail := errors.New("deferred service temporarily unavailable")
+	settler := &outerCmdDeferredSettler{
+		reservations: map[string]shell.Reservation{},
+		decisions:    map[string]shell.SettlementOutcome{},
+		applyErr:     settleFail,
+		applyErrOnce: true,
+	}
+	var seq int
+	minter := func(context.Context, string, string) (any, error) {
+		seq++
+		return fmt.Sprintf("cmd-fail-%d", seq), nil
+	}
+	spec := recordrelations.WriteSpec{
+		Relation:      recordrelations.HostResources,
+		Forms:         []recordrelations.WriteForm{recordrelations.WriteFormInsert},
+		HostColumns:   []string{"id"},
+		PermanentRows: true,
+		IDColumn:      "id",
+		Defaults:      map[string]any{"kind": "deferred", "status": "pending", "host_support": "supported", "connection_mode": "local", "access_policy": "open"},
+		Settles:       recordrelations.SettleInvocationEnd,
+		Effect:        recordrelations.EffectHostState,
+	}
+	var observedErr error
+	var observedOutcomes []shell.SettlementOutcome
+	baseConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		baseConfigure(tc)
+		tc.Host.RecordReaders = &recordrelations.Readers{
+			HostResources: func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
+				return nil, nil
+			},
+		}
+		tc.Host.RecordRequests = &shell.RecordRequestHost{
+			SessionID:          f.Session,
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    map[string]recordrelations.WriteSpec{"host_resources": spec},
+			IDMinter:           minter,
+			RequestSettler:     settler,
+			OnInvocationEnd: func(outcomes []shell.SettlementOutcome, err error) {
+				observedOutcomes = append(observedOutcomes, outcomes...)
+				observedErr = err
+			},
+		}
+	}
+
+	records := `"$db/` + workspace.RecordsName + `"`
+	script := `sqlite3 ` + records + ` "INSERT INTO host_resources(name) VALUES ('cmd-fail-1')" && false`
+	_, callErr := f.Call(t, t.Context(), script)
+	if !errors.Is(callErr, settleFail) {
+		t.Fatalf("command call must surface failed SettleInvocationEnd: err=%v, want %v", callErr, settleFail)
+	}
+	if !errors.Is(observedErr, settleFail) || len(observedOutcomes) != 1 || observedOutcomes[0].DeferredDone {
+		t.Fatalf("OnInvocationEnd did not observe pending/failed settlement: err=%v outcomes=%+v", observedErr, observedOutcomes)
+	}
+	if settler.applyCalls != 0 || len(settler.reservations) != 1 {
+		t.Fatalf("failed settlement must keep durable reservation unapplied: applyCalls=%d reservations=%d", settler.applyCalls, len(settler.reservations))
+	}
+
+	// Simulate restart and startup recovery: applies exactly once.
+	reports, recErr := shell.RecoverReservations(t.Context(), settler, settler, shell.RecoveryScope{
+		SessionID: f.Session,
+		OwnerID:   "boot-2",
+		Fence:     "fence-1",
+	})
+	if recErr != nil || len(reports) != 1 || reports[0].Outcome.Status != "applied" {
+		t.Fatalf("startup recovery after failed command settlement: reports=%+v err=%v", reports, recErr)
+	}
+	if settler.applyCalls != 1 || strings.Join(settler.applied, ",") != "cmd-fail-1" {
+		t.Fatalf("recovery applied=%v calls=%d, want [cmd-fail-1] 1", settler.applied, settler.applyCalls)
+	}
+	// Repeated recovery applies nothing twice.
+	reports2, recErr2 := shell.RecoverReservations(t.Context(), settler, settler, shell.RecoveryScope{
+		SessionID: f.Session,
+		OwnerID:   "boot-3",
+		Fence:     "fence-2",
+	})
+	if recErr2 != nil || len(reports2) != 0 || settler.applyCalls != 1 {
+		t.Fatalf("repeated recovery duplicated work: reports=%+v err=%v calls=%d", reports2, recErr2, settler.applyCalls)
 	}
 }

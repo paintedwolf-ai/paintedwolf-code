@@ -16,9 +16,10 @@ import (
 
 type writableRecordsHost struct {
 	*testHost
-	readers           *recordrelations.Readers
-	failPublish       error
-	forceReadOnlyMain bool
+	readers                *recordrelations.Readers
+	failPublish            error
+	failPublishAfterCommit error
+	forceReadOnlyMain      bool
 }
 
 func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
@@ -35,10 +36,21 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 			if h.failPublish != nil {
 				return h.failPublish
 			}
+			var err error
 			if origPub != nil {
-				return origPub(ctx, gen, commit)
+				err = origPub(ctx, gen, commit)
+			} else {
+				err = commit()
 			}
-			return commit()
+			if err != nil {
+				return err
+			}
+			if h.failPublishAfterCommit != nil {
+				pubErr := h.failPublishAfterCommit
+				h.failPublishAfterCommit = nil
+				return pubErr
+			}
+			return nil
 		}
 		return l, nil
 	}
@@ -73,6 +85,8 @@ type fakeRequestSettler struct {
 	commitResErr              error
 	commitResErrOnce          bool
 	commitResPersistBeforeErr bool
+	lookupErr                 error
+	lookupErrOnce             bool
 	releaseErr                error
 	releaseErrOnce            bool
 	applyCommitErr            error
@@ -83,6 +97,7 @@ type fakeRequestSettler struct {
 	approveCalls              int
 	reserveCalls              int
 	commitResCalls            int
+	restoreWitnessCalls       int
 	applyCommitCalls          int
 	applyDeferredCalls        int
 	releaseCalls              int
@@ -107,6 +122,13 @@ func receiptKey(r CommitReceipt) string {
 func (f *fakeRequestSettler) LookupDecision(_ context.Context, receipt CommitReceipt) (SettlementOutcome, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lookupErr != nil {
+		err := f.lookupErr
+		if f.lookupErrOnce {
+			f.lookupErr = nil
+		}
+		return SettlementOutcome{}, false, err
+	}
 	out, ok := f.decisions[receiptKey(receipt)]
 	return out, ok, nil
 }
@@ -170,7 +192,7 @@ func (f *fakeRequestSettler) CommitReservation(_ context.Context, receipt Commit
 	}
 	res, ok := f.reservations[k]
 	if !ok {
-		return Reservation{}, errors.New("missing prepared reservation")
+		return Reservation{}, fmt.Errorf("%w: missing prepared reservation", ErrReservationNotFound)
 	}
 	res.Phase = ReservationCommitted
 	f.reservations[k] = res
@@ -195,6 +217,7 @@ func (f *fakeRequestSettler) CommitReservation(_ context.Context, receipt Commit
 func (f *fakeRequestSettler) RestoreCommittedWitness(_ context.Context, res Reservation) (Reservation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.restoreWitnessCalls++
 	k := receiptKey(res.Receipt)
 	res.Phase = ReservationCommitted
 	f.reservations[k] = cloneReservation(res)
