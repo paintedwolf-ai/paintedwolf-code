@@ -52,6 +52,7 @@ type Worker struct {
 	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
 	ResultsAhead      int64                 `json:"results_ahead"`
 	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
+	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
 	CreatedAt         string                `json:"created_at"`
 	UpdatedAt         string                `json:"updated_at,omitempty"`
 }
@@ -66,7 +67,7 @@ func workerFromRow(w db.Workers) Worker {
 		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String,
+		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64,
 		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
