@@ -71,9 +71,10 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 		Roots: []project.AttachRootParams{{Path: dirShared, Label: "shared"}},
 	})
 	testutil.FailErr(t, "create proj1", err)
-	attachRes, err := app.projectRegistry.AttachRoot(ctx, proj1.ID, project.AttachRootParams{Path: dirApp, Label: "app"})
+	_, err = app.projectRegistry.AttachRoot(ctx, proj1.ID, project.AttachRootParams{Path: dirApp, Label: "app"})
 	testutil.FailErr(t, "attach dirApp to proj1", err)
-	proj1 = attachRes.Project
+	proj1, err = app.projectRegistry.Get(ctx, proj1.ID)
+	testutil.FailErr(t, "reload proj1", err)
 	if len(proj1.Roots) != 2 {
 		t.Fatalf("proj1 roots = %d, want 2", len(proj1.Roots))
 	}
