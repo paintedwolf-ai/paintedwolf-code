@@ -70,7 +70,6 @@ func TestExecuteAssignmentHistoryFailureStopsPrompt(t *testing.T) {
 	}
 }
 
-
 type settlementFixture struct {
 	db      db.Handle
 	q       *SQLQueue
@@ -457,7 +456,7 @@ func (r *continuationTrackingRunner) PromptWorker(ctx context.Context, sessionID
 
 func (r *continuationTrackingRunner) PromptWorkerContinuation(ctx context.Context, sessionID, jobID, text string) (*promptresult.Result, error) {
 	r.continuationCalls = append(r.continuationCalls, text)
-	return r.assignmentHistoryRunner.Prompt(ctx, sessionID, text)
+	return r.Prompt(ctx, sessionID, text)
 }
 
 func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
