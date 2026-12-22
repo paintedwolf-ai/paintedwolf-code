@@ -57,9 +57,6 @@ func themeKeys(source releaseSource) (map[string]string, error) {
 	return keys, walk("", root)
 }
 
-// virtualRoots reads the labels the projectroot declaration lists, resolving
-// each element to its string constant. A tree without the declaration
-// predates it and declares no virtual roots to retire.
 func virtualRoots(source releaseSource) (map[string]string, error) {
 	raw, err := source.show(projectRootsPath)
 	if err != nil {
@@ -72,7 +69,11 @@ func virtualRoots(source releaseSource) (map[string]string, error) {
 	constants := map[string]string{}
 	var elements []ast.Expr
 	declared := false
+	var predicate *ast.FuncDecl
 	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "IsVirtualRootLabel" && fn.Recv == nil {
+			predicate = fn
+		}
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok {
 			continue
@@ -103,7 +104,11 @@ func virtualRoots(source releaseSource) (map[string]string, error) {
 	}
 	labels := map[string]string{}
 	if !declared {
-		return labels, nil
+		element, err := releasedVirtualRoot(predicate)
+		if err != nil {
+			return nil, err
+		}
+		elements = []ast.Expr{element}
 	}
 	for _, element := range elements {
 		ident, ok := element.(*ast.Ident)
@@ -120,4 +125,44 @@ func virtualRoots(source releaseSource) (map[string]string, error) {
 		return nil, fmt.Errorf("%s: %s declares no virtual roots", projectRootsPath, virtualRootDeclaration)
 	}
 	return labels, nil
+}
+
+// The released predicate identifies the namespace directly by comparison.
+func releasedVirtualRoot(fn *ast.FuncDecl) (ast.Expr, error) {
+	invalid := fmt.Errorf("%s: missing or unsupported virtual root declaration", projectRootsPath)
+	if fn == nil || fn.Body == nil || len(fn.Body.List) != 1 || len(fn.Type.Params.List) != 1 || len(fn.Type.Params.List[0].Names) != 1 {
+		return nil, invalid
+	}
+	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return nil, invalid
+	}
+	match := func(expr ast.Expr, name string, count int) []ast.Expr {
+		call, ok := expr.(*ast.CallExpr)
+		if !ok || len(call.Args) != count {
+			return nil
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != name {
+			return nil
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok || pkg.Name != "strings" {
+			return nil
+		}
+		return call.Args
+	}
+	equal := match(ret.Results[0], "EqualFold", 2)
+	if equal == nil {
+		return nil, invalid
+	}
+	trim := match(equal[0], "TrimSpace", 1)
+	if trim == nil {
+		return nil, invalid
+	}
+	arg, ok := trim[0].(*ast.Ident)
+	if !ok || arg.Name != fn.Type.Params.List[0].Names[0].Name {
+		return nil, invalid
+	}
+	return equal[1], nil
 }

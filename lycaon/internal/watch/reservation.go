@@ -151,3 +151,14 @@ func (s *Store) PresentWait(ctx context.Context, sessionID, jobID string, winner
 	}
 	return winner, nil
 }
+
+// A reservation may outlive further compaction. Only acknowledge the delivered snapshot.
+func acknowledgeOverflowTx(ctx context.Context, tx *sql.Tx, summary *OverflowSummary) error {
+	if summary == nil {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET overflow_count=0, overflow_summary_json=NULL
+ WHERE watch_id=? AND overflow_count=? AND json_extract(overflow_summary_json,'$.last_seq')=?`,
+		summary.WatchID, summary.CompactedCount, summary.LastSeq)
+	return err
+}

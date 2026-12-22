@@ -66,6 +66,10 @@ func TestWH08ReadbackSurvivesDeletionAndCompletion(t *testing.T) {
 	h.clock.Advance(time.Minute)
 	testutil.FailErr(t, "fire", h.store.AdvanceDue(ctx))
 	newest := h.dispatched[len(h.dispatched)-1]
+	paused, err := h.engine.Pause(ctx, h.ownerID, h.projectID, once.WatchID, once.Revision)
+	testutil.FailErr(t, "pause in flight", err)
+	_, err = h.engine.Resume(ctx, h.ownerID, h.projectID, once.WatchID, paused.Revision)
+	testutil.FailErr(t, "resume in flight", err)
 	testutil.FailErr(t, "finish one shot", h.engine.SettleRunByID(ctx, newest.RunID, newest.SessionID, RunCompleted))
 	reopenProgressStore(t, h)
 	all := inspect(ended.Add(-time.Nanosecond))
@@ -101,8 +105,13 @@ func TestWH08ReadbackSurvivesDeletionAndCompletion(t *testing.T) {
 	if previous != all[1].Sequence {
 		t.Fatal("snapshot differs from final event")
 	}
-	h.clock.Advance(CompletedRetentionWindow)
-	reopenProgressStore(t, h)
+	h.clock.Advance(CompletedRetentionWindow / 2)
+	testutil.FailErr(t, "first sweep", h.store.AdvanceDue(ctx))
+	if progressRegistration(t, h, once).Lifecycle.State != StateCompleted {
+		t.Fatal("retired within retention window")
+	}
+	h.clock.Advance(CompletedRetentionWindow / 2)
+	testutil.FailErr(t, "next sweep", h.store.AdvanceDue(ctx))
 	var retired int
 	testutil.FailErr(t, "retired tombstone", h.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM event_outbox WHERE topic='watch.updated' AND facet=? AND json_extract(data_json,'$.action')='deleted'", once.WatchID).Scan(&retired))
 	if retired != 1 {

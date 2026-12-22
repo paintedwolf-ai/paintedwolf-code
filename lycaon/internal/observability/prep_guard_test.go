@@ -322,3 +322,17 @@ func TestPrepProgressMonitorCumulativeWorkAndRunnerIsolation(t *testing.T) {
 		t.Fatalf("stalled phase = %s, want credential_wait", st.Phase)
 	}
 }
+
+func TestMonitorContextLivesThroughTransportUntilCallClose(t *testing.T) {
+	for _, phase := range []PrepPhase{PhaseTurnPreparation, PhaseOutboundGate} {
+		ctx, monitor := BeginPrepProgressMonitorWithClock(t.Context(), phase, phaseClock(newPrepClock()))
+		monitor.Stop()
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("timer stop canceled transport: %v", err)
+		}
+		monitor.Close()
+		if !errors.Is(context.Cause(ctx), context.Canceled) || t.Context().Err() != nil {
+			t.Fatal("close must cancel only the call context")
+		}
+	}
+}

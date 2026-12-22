@@ -126,10 +126,28 @@ func readSymlinkTargetBounded(path, rel string) ([]byte, error) {
 	return raw, nil
 }
 
-// validateSymlinkTarget enforces that a backup archive symlink target is relative,
-// contains no ".." component, and resolves inside root even when intermediate
-// symlink aliases exist on disk (including dangling aliases). Missing final
-// destinations under a confined prefix are allowed.
+// Only retained trees can traverse parents, and only before any alias.
+func confinedTreeLink(rel, target string) bool {
+	tree := branchTreeRoot(rel)
+	if tree == "" || strings.Contains(target, `\`) {
+		return false
+	}
+	depth := strings.Count(rel[len(tree):], "/") - 1
+	for _, part := range strings.Split(target, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			depth--
+			if depth < 0 {
+				return false
+			}
+		default:
+			depth = 0
+		}
+	}
+	return true
+}
+
 func validateSymlinkTarget(root, rel string, raw []byte) error {
 	if len(raw) == 0 || int64(len(raw)) > maxSymlinkTargetBytes || bytes.IndexByte(raw, 0) >= 0 {
 		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s is invalid", rel)}
@@ -138,7 +156,7 @@ func validateSymlinkTarget(root, rel string, raw []byte) error {
 	if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, `\`) {
 		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s must be relative", rel)}
 	}
-	if sandbox.HasParentTraversal(target) {
+	if sandbox.HasParentTraversal(target) && !confinedTreeLink(rel, target) {
 		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s must not contain parent traversal", rel)}
 	}
 	resolvedRel := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Dir(filepath.FromSlash(rel)), filepath.FromSlash(target))))

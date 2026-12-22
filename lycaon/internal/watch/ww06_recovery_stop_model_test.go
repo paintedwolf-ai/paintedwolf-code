@@ -959,7 +959,7 @@ func TestWW06C21CompactionFailureRecovery(t *testing.T) {
 	// Drain all pending matches in bounded collect batches and verify each batch <= 4096 B.
 	totalDelivered := 0
 	batchNum := 0
-	sawFailureRecoveryNotice := false
+	notices := 0
 	for {
 		batchNum++
 		batch, hasWork, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: fmt.Sprintf("c21-drain-%d", batchNum)})
@@ -974,9 +974,11 @@ func TestWW06C21CompactionFailureRecovery(t *testing.T) {
 		if batchBytes > MaxBatchBytes {
 			t.Fatalf("batch %d evidence bytes = %d > MaxBatchBytes (%d)", batchNum, batchBytes, MaxBatchBytes)
 		}
-		formatted := FormatCollectedBatch(batch)
-		if strings.Contains(formatted, "had_failure=true") && strings.Contains(formatted, "had_recovery=true") {
-			sawFailureRecoveryNotice = true
+		if summary := batch.Overflow; summary != nil {
+			if summary.WatchID != rec.WatchID || !summary.HadFailure || !summary.HadRecovery {
+				t.Fatalf("incorrect compaction summary %+v", summary)
+			}
+			notices++
 		}
 		testutil.FailErr(t, "commit drain batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch.DeliveryID))
 		totalDelivered += len(batch.Matches)
@@ -987,8 +989,8 @@ func TestWW06C21CompactionFailureRecovery(t *testing.T) {
 	if totalDelivered != MaxBufferedMatches {
 		t.Fatalf("total delivered = %d, want %d", totalDelivered, MaxBufferedMatches)
 	}
-	if !sawFailureRecoveryNotice {
-		t.Fatal("formatted batch never surfaced had_failure=true, had_recovery=true")
+	if notices != 1 {
+		t.Fatalf("delivered %d compaction summaries across %d batches", notices, batchNum-1)
 	}
 }
 

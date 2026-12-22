@@ -54,6 +54,9 @@ func commitAmbientWakeTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID st
 	if !allowed {
 		return nil, errWakeWithdrawn
 	}
+	if err := acknowledgeOverflowTx(ctx, tx, batch.Overflow); err != nil {
+		return nil, err
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE watch_matches SET reservation_state='delivered' WHERE delivery_id=? AND reservation_state='reserved'`, deliveryID)
 	if err != nil {
 		return nil, err

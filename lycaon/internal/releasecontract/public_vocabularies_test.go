@@ -82,16 +82,33 @@ func TestPublicVocabularyRefusesMissingCatalogsAndDuplicateIdentifiers(t *testin
 	}
 }
 
-func TestTreeWithoutVirtualRootDeclarationDeclaresNone(t *testing.T) {
+func TestReleasedVirtualRootRetention(t *testing.T) {
 	source := publicVocabularyFixture()
-	source[projectRootsPath] = []byte("package projectroot\n\nconst VirtualScratchLabel = \"scratch\"\n")
-	vocabulary, err := publicVocabularies(source)
-	testutil.FailErr(t, "read public vocabulary", err)
-	if len(vocabulary["virtual_roots"]) != 0 {
-		t.Fatalf("virtual roots = %v without a declaration", vocabulary["virtual_roots"])
+	current, err := publicVocabularies(source)
+	testutil.FailErr(t, "current vocabulary", err)
+	const prefix = `package projectroot
+import "strings"
+const Namespace = "scratch"
+const Unrelated = "other"
+`
+	const predicate = `func IsVirtualRootLabel(label string) bool {
+	return strings.EqualFold(strings.TrimSpace(label), Namespace)
+}`
+	source[projectRootsPath] = []byte(prefix + predicate)
+	released, err := publicVocabularies(source)
+	testutil.FailErr(t, "released vocabulary", err)
+	before := released["virtual_roots"]
+	after := current["virtual_roots"]
+	testutil.FailErr(t, "retained label", checkVocabulary("virtual_roots", before, after, nil, nil))
+	delete(after, "scratch")
+	after["replacement"] = ""
+	if err := checkVocabulary("virtual_roots", before, after, nil, nil); err == nil {
+		t.Fatal("renamed namespace passed")
 	}
-	source[projectRootsPath] = []byte("package projectroot\n\nvar virtualRootLabels = []string{}\n")
-	if _, err := publicVocabularies(source); err == nil {
-		t.Fatal("empty declaration passed")
+	for _, decl := range []string{"", "func IsVirtualRootLabel(label string) bool { return false }", predicate + "\nvar virtualRootLabels = []string{}"} {
+		source[projectRootsPath] = []byte(prefix + decl)
+		if _, err := publicVocabularies(source); err == nil {
+			t.Fatalf("missing or unsupported authority passed: %s", decl)
+		}
 	}
 }

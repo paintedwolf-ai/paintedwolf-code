@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 type reservedRequest struct {
@@ -53,9 +55,8 @@ func (r reservedRequest) reconcile(ctx context.Context, s *Store) error {
 		release = !outstanding
 	}
 	if r.worker != "" && !release {
-		var retired bool
-		err := s.db.QueryRowContext(ctx, reconcileReservedRequestWorkerSQL, r.session, r.worker).Scan(&retired)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		retired, err := workerRetired(ctx, s.db, r.session, r.worker)
+		if err != nil {
 			return err
 		}
 		release = retired
@@ -64,4 +65,13 @@ func (r reservedRequest) reconcile(ctx context.Context, s *Store) error {
 		return ReleaseCollectBatch(ctx, s, r.session, r.delivery)
 	}
 	return nil
+}
+
+func workerRetired(ctx context.Context, q db.DBTX, sessionID, jobID string) (bool, error) {
+	var retired bool
+	err := q.QueryRowContext(ctx, reconcileReservedRequestWorkerSQL, sessionID, jobID).Scan(&retired)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return retired, err
 }

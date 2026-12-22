@@ -344,3 +344,39 @@ func findWatchBlock(msgs []api.Message) string {
 	}
 	return ""
 }
+
+func TestWorkerMatchRequiresLiveAssignmentAtCommit(t *testing.T) {
+	for _, transition := range []string{"running", "complete", "failed", "canceled"} {
+		t.Run(transition, func(t *testing.T) {
+			ctx := t.Context()
+			_, clock, database, owner := openTestWatchStore(t)
+			testdbseed.InsertChildSession(t, database, "worker", owner.SessionID)
+			_, err := database.ExecContext(ctx, `INSERT INTO worker_jobs
+				(id,project_id,parent_session_id,child_session_id,agent_type,prompt,brief,status,created_at)
+				VALUES ('job',?,?,'worker','implementer','work','work','running',?)`,
+				owner.ProjectID, owner.SessionID, clock.Now().Format(time.RFC3339Nano))
+			testutil.FailErr(t, "seed assignment", err)
+			store := NewStore(database, clock, func(ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
+				if reg.WatchID != "" {
+					_, err := database.ExecContext(ctx, "UPDATE worker_jobs SET status=? WHERE id='job'", transition)
+					return true, "", err
+				}
+				return true, "", nil
+			})
+			rec, err := store.Register(ctx, RegisterRequest{
+				Owner:      ScopeOwner(owner.ProjectID, "worker", "job"),
+				Delivery:   DeliveryCollect,
+				Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd"}}},
+			})
+			testutil.FailErr(t, "watch worker", err)
+			_, inserted, err := store.RecordMatch(ctx, rec.WatchID, MatchInput{
+				SourceKind: ConditionProcessDone, OccurrenceID: "exit", Outcome: "satisfied",
+				Evidence: map[string]any{"handle": "cmd"},
+			}, nil)
+			testutil.FailErr(t, "observe worker", err)
+			if inserted != (transition == "running") {
+				t.Fatalf("assignment %s inserted=%t", transition, inserted)
+			}
+		})
+	}
+}

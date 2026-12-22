@@ -354,3 +354,39 @@ func TestObservationRespectsRetirementDuringAuthorityCheck(t *testing.T) {
 		t.Fatalf("retired=%v, published=%v", retired, published)
 	}
 }
+
+func TestCompactionAcknowledgementTracksCommittedSnapshot(t *testing.T) {
+	ctx := t.Context()
+	s, _, _, o := openTestWatchStore(t)
+	rec := deliveryWatch(t, s, o, DeliveryCollect)
+	fill := func(prefix string) {
+		for i := range MaxBufferedMatches + 1 {
+			deliveryMatch(t, s, rec, fmt.Sprintf("%s-%d", prefix, i))
+		}
+	}
+	reserve := func(key string) CollectedBatch {
+		t.Helper()
+		batch, ok, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: key})
+		testutil.FailErr(t, "reserve", err)
+		if !ok || batch.Overflow == nil {
+			t.Fatal("lost compaction summary")
+		}
+		return batch
+	}
+	fill("original")
+	first := reserve("aborted")
+	testutil.FailErr(t, "release", ReleaseCollectBatch(ctx, s, o.SessionID, first.DeliveryID))
+	second := reserve("retry")
+	fill("concurrent")
+	testutil.FailErr(t, "commit old snapshot", CommitCollectBatch(ctx, s, o.SessionID, second.DeliveryID))
+	last := reserve("updated")
+	if first.Overflow.LastSeq != second.Overflow.LastSeq || last.Overflow.LastSeq <= second.Overflow.LastSeq {
+		t.Fatal("release or commit lost compaction progress")
+	}
+	testutil.FailErr(t, "commit new snapshot", CommitCollectBatch(ctx, s, o.SessionID, last.DeliveryID))
+	view, err := s.Inspect(ctx, o, rec.Handle)
+	testutil.FailErr(t, "read back", err)
+	if view.Overflow != nil {
+		t.Fatal("committed summary still pending")
+	}
+}

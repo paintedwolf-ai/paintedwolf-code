@@ -310,7 +310,7 @@ func writeZipSource(ctx context.Context, zw *zip.Writer, fe FileEntry, source ar
 	}
 	h := sha256.New()
 	if source.kind == fileKindSymlink {
-		target, readErr := os.Readlink(source.path)
+		target, readErr := archiveLinkTarget(fe.RelPath, source.path)
 		if readErr != nil {
 			return fmt.Errorf("%w: read %s: %w", ErrCaptureIncomplete, fe.RelPath, readErr)
 		}
@@ -338,9 +338,30 @@ func writeZipSource(ctx context.Context, zw *zip.Writer, fe FileEntry, source ar
 	return nil
 }
 
+// Make absolute links within a retained checkout relocatable. An unclean
+// path could cross an alias before a parent step, changing its meaning.
+func archiveLinkTarget(rel, path string) (string, error) {
+	target, err := os.Readlink(path)
+	if err != nil || !filepath.IsAbs(target) || filepath.Clean(target) != target {
+		return target, err
+	}
+	tree := branchTreeRoot(rel)
+	if tree == "" {
+		return target, nil
+	}
+	root := path
+	for range strings.Count(rel[len(tree):], "/") {
+		root = filepath.Dir(root)
+	}
+	if !pathWithinRoot(root, target) {
+		return target, nil
+	}
+	return filepath.Rel(filepath.Dir(path), target)
+}
+
 func archiveDigest(ctx context.Context, root, rel string, source archiveSource) (string, int64, error) {
 	if source.kind == fileKindSymlink {
-		target, err := os.Readlink(source.path)
+		target, err := archiveLinkTarget(rel, source.path)
 		if err != nil {
 			return "", 0, err
 		}

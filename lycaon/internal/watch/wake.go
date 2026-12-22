@@ -285,9 +285,8 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		} else if !allowed {
 			continue
 		}
-		if overflow == nil && reg.Lifecycle.Overflow != nil {
-			cp := *reg.Lifecycle.Overflow
-			overflow = &cp
+		if overflow != nil && reg.Lifecycle.Overflow != nil {
+			continue
 		}
 		took := false
 		for _, m := range pending {
@@ -316,6 +315,9 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 			took = true
 		}
 		if took {
+			if reg.Lifecycle.Overflow != nil {
+				overflow = reg.Lifecycle.Overflow
+			}
 			watchIDs = append(watchIDs, reg.WatchID)
 		}
 	}
