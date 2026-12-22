@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -48,18 +49,24 @@ var strictConfigRows = []strictCheck{
 		glob:  "packs/painted-wolf/*/tools/profiles/*.yaml",
 		decode: func(raw []byte) error {
 			var v struct {
-				ID              string                            `yaml:"id"`
-				Description     string                            `yaml:"description"`
-				Tools           map[string]sandbox.ToolMode       `yaml:"tools"`
-				DenyTools       []string                          `yaml:"deny_tools"`
-				MCPDeny         []string                          `yaml:"mcp_deny"`
-				ReadScope       string                            `yaml:"read_scope"`
-				WriteScope      string                            `yaml:"write_scope"`
-				ReadScopes      []string                          `yaml:"read_scopes"`
-				WriteScopes     []string                          `yaml:"write_scopes"`
-				WaitConditions  []string                          `yaml:"wait_conditions"`
-				WatchConditions []string                          `yaml:"watch_conditions"`
-				CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
+				ID                        string                            `yaml:"id"`
+				Description               string                            `yaml:"description"`
+				Tools                     map[string]sandbox.ToolMode       `yaml:"tools"`
+				DenyTools                 []string                          `yaml:"deny_tools"`
+				MCPDeny                   []string                          `yaml:"mcp_deny"`
+				ReadScope                 string                            `yaml:"read_scope"`
+				WriteScope                string                            `yaml:"write_scope"`
+				ReadScopes                []string                          `yaml:"read_scopes"`
+				WriteScopes               []string                          `yaml:"write_scopes"`
+				WaitConditions            []string                          `yaml:"wait_conditions"`
+				WatchConditions           []string                          `yaml:"watch_conditions"`
+				CommandEffects            []toolcontract.CommandEffectClass `yaml:"command_effects"`
+				Records                   []recordrelations.Kind            `yaml:"records"`
+				RecordWrites              []recordrelations.Kind            `yaml:"record_writes"`
+				RecordWriteOperations     []string                          `yaml:"record_write_operations"`
+				DenyRecordWriteOperations []string                          `yaml:"deny_record_write_operations"`
+				CommandScope              recordrelations.CommandScope      `yaml:"command_scope"`
+				RootRelations             []string                          `yaml:"root_relations"`
 			}
 			return config.DecodeYAML(raw, &v)
 		},
