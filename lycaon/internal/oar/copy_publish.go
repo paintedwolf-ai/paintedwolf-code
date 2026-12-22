@@ -143,7 +143,8 @@ func resolveRuleEmittedValues(
 			switch typed := raw.(type) {
 			case hostsyntax.Encoded:
 				want := typed.String()
-				if actualStr, ok := actual.(string); !ok || actualStr != want || rendered[binding.Start:binding.End] != want {
+				actualStr, ok := encodedOrString(actual)
+				if !ok || actualStr != want || rendered[binding.Start:binding.End] != want {
 					continue
 				}
 				vals = append(vals, pongoplain.EmittedValue{
@@ -155,7 +156,7 @@ func resolveRuleEmittedValues(
 				if len(binding.Elements) != len(typed) {
 					continue
 				}
-				actualSlice, ok := actual.([]string)
+				actualSlice, ok := shellSliceStrings(actual)
 				if !ok || len(actualSlice) != len(typed) {
 					continue
 				}
@@ -188,6 +189,32 @@ func resolveRuleEmittedValues(
 		}
 	}
 	return out
+}
+
+func encodedOrString(v any) (string, bool) {
+	switch x := v.(type) {
+	case hostsyntax.Encoded:
+		return x.String(), true
+	case string:
+		return x, true
+	default:
+		return "", false
+	}
+}
+
+func shellSliceStrings(v any) ([]string, bool) {
+	switch x := v.(type) {
+	case []hostsyntax.Shell:
+		out := make([]string, len(x))
+		for i, s := range x {
+			out[i] = s.String()
+		}
+		return out, true
+	case []string:
+		return x, true
+	default:
+		return nil, false
+	}
 }
 
 func lookupRawBinding(src map[string]any, name, bare string) (any, bool) {

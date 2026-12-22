@@ -204,8 +204,9 @@ func TestSubmitVerdictInvalidEchoesSchema(t *testing.T) {
 	if !strings.Contains(expected, "APPROVED|NEEDS_REVISION") || !strings.Contains(expected, "bullets") {
 		t.Fatalf("expected_call must echo the expected schema, got %q", expected)
 	}
-	if rawJSON, err := json.Marshal(expectedShape); err != nil || string(rawJSON) != fmt.Sprintf("%q", expected) {
-		t.Fatalf("CallShape JSON = %s (err=%v), want plain string %q", rawJSON, err, expected)
+	wantJSON, _ := json.Marshal(expected)
+	if rawJSON, err := json.Marshal(expectedShape); err != nil || string(rawJSON) != string(wantJSON) {
+		t.Fatalf("CallShape JSON = %s (err=%v), want plain string JSON %s", rawJSON, err, wantJSON)
 	}
 	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode() != workflowvalidation.ReviewLoopVerdictInvalidCode {
 		t.Fatalf("facts = %+v", tctx.Effects.Out.Facts)

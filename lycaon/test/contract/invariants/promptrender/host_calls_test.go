@@ -248,10 +248,8 @@ func TestRenderedCallAuditPerOccurrenceProvenance(t *testing.T) {
 //     identical fragments in one render, including repeated calls);
 //   - missing or divergent observation (Observed=false) fails closed explicitly.
 func TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit(t *testing.T) {
-	s, err := loadStock()
-	if err != nil {
-		t.Fatalf("loadStock: %v", err)
-	}
+	s, err := LoadStock(t.Context())
+	testutil.FailErr(t, "LoadStock", err)
 	schemas := stockCallSchemas(s)
 	sealed := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
 	plain := sealed.String()
