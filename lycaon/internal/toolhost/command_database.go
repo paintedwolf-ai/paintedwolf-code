@@ -247,8 +247,20 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		IsWorker:     tc.Source.WorkerBranchRoot != "",
 		VisibleRoots: visibleRoots,
 	}
+	projectDir := ""
+	for _, r := range tc.Source.Roots {
+		if !r.Outside && r.Path != "" {
+			if r.IsPrimary || projectDir == "" {
+				projectDir = r.Path
+			}
+			if r.IsPrimary {
+				break
+			}
+		}
+	}
+	denied, asked, _ := boundary.RecordsApprovalOverrides(parent, tc.Identity.ProjectID, projectDir, tc.Identity.SessionID, tc.ProfileID())
 	var reachPtr *recordrelations.Reach
-	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
+	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), denied, asked, top); ok {
 		reachPtr = &reach
 	}
 	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Source.History.Files != nil {

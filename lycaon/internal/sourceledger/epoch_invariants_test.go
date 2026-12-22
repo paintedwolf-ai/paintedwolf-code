@@ -3,13 +3,16 @@ package sourceledger
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -297,4 +300,101 @@ func TestSourceChangesParityClassesAndLinkLifecycle(t *testing.T) {
 				i, snap.Effects[i].Op, snap.Effects[i].EntryKind, snap.Effects[i].ChangeClass, want)
 		}
 	}
+}
+
+func TestVersionVisibilityUsesFrozenWorkerBaseline(t *testing.T) {
+	store := openEpochTestStore(t, "p1")
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+
+	branchRoot := t.TempDir()
+	roots := []projectroot.RootRef{{ID: "r1", Label: "app", Path: branchRoot, IsPrimary: true}}
+
+	// 1. Trunk records v0 -> v1 on src/shared.go before the worker forks.
+	testutil.FailErr(t, "trunk v0", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/shared.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpCreate,
+		Origin: api.SourceChangeOriginUser, After: []byte("trunk-v0\n"), TS: now,
+	}))
+	v0, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/shared.go")
+	testutil.FailErr(t, "resolve v0", err)
+
+	testutil.FailErr(t, "trunk v1", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/shared.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("trunk-v0\n"), After: []byte("trunk-v1\n"), TS: now.Add(time.Second),
+	}))
+	v1, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/shared.go")
+	testutil.FailErr(t, "resolve v1", err)
+
+	// 2. Capture the worker's actual frozen baseline manifest at v1.
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(branchRoot, "src"), 0o755))
+	testutil.FailErr(t, "write baseline file", os.WriteFile(filepath.Join(branchRoot, "src", "shared.go"), []byte("trunk-v1\n"), 0o644))
+	baselinePath, err := store.Baselines.Capture(ctx, "job-pristine", workspacebaseline.Branch(roots, branchRoot))
+	testutil.FailErr(t, "capture worker baseline", err)
+
+	workerBranch, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "job-pristine")
+	testutil.FailErr(t, "worker branch", err)
+
+	// 3. Trunk commits post-fork v2 on src/shared.go AND creates src/trunk_only.go
+	// BEFORE the worker has recorded any local mutation.
+	testutil.FailErr(t, "trunk v2 post-fork", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/shared.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("trunk-v1\n"), After: []byte("trunk-v2-post-fork\n"), TS: now.Add(2 * time.Second),
+	}))
+	v2, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/shared.go")
+	testutil.FailErr(t, "resolve v2", err)
+
+	testutil.FailErr(t, "trunk post-fork file", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/trunk_only.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpCreate,
+		Origin: api.SourceChangeOriginUser, After: []byte("post-fork-only\n"), TS: now.Add(3 * time.Second),
+	}))
+	trunkOnly, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/trunk_only.go")
+	testutil.FailErr(t, "resolve trunk_only", err)
+
+	check := func(name, path, versionID, bp string, want bool) {
+		t.Helper()
+		got, err := store.History.IsVersionVisibleOnBranch(ctx, "p1", workerBranch, "r1", path, versionID, bp, roots)
+		testutil.FailErr(t, name, err)
+		if got != want {
+			t.Fatalf("%s: got visible=%v want %v", name, got, want)
+		}
+	}
+
+	// 4. Pristine worker (0 local versions):
+	//    - With frozen baseline: sees baseline v1 and authorized ancestor v0,
+	//      withholds post-fork trunk edit v2 and post-fork file trunk_only.go.
+	check("pristine baseline v1", "src/shared.go", v1.VersionID, baselinePath, true)
+	check("pristine authorized ancestor v0", "src/shared.go", v0.VersionID, baselinePath, true)
+	check("pristine post-fork trunk edit v2", "src/shared.go", v2.VersionID, baselinePath, false)
+	check("pristine post-fork file", "src/trunk_only.go", trunkOnly.VersionID, baselinePath, false)
+	//    - Without baseline: withholds everything (never falls back to MIN(seq)).
+	check("no-baseline v1 withheld", "src/shared.go", v1.VersionID, "", false)
+	check("no-baseline v0 withheld", "src/shared.go", v0.VersionID, "", false)
+
+	// 5. Worker makes its first local mutation on a different file AFTER v2.
+	//    v2 (edited on trunk between fork and first local mutation) MUST stay withheld!
+	testutil.FailErr(t, "worker first local mutation", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/worker_local.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: workerBranch, Op: api.SourceChangeOpCreate,
+		Origin: api.SourceChangeOriginAgent, SessionID: "sW", JobID: "job-pristine",
+		After: []byte("local\n"), TS: now.Add(4 * time.Second),
+	}))
+	check("after-first-mutation baseline v1", "src/shared.go", v1.VersionID, baselinePath, true)
+	check("after-first-mutation ancestor v0", "src/shared.go", v0.VersionID, baselinePath, true)
+	check("after-first-mutation trunk edit before first local write v2", "src/shared.go", v2.VersionID, baselinePath, false)
+
+	// 6. After pruning the baseline anchor version v1 from source_versions,
+	//    lineage from the frozen baseline to v0 can no longer be proved -> withheld!
+	_, err = store.sqlDB.ExecContext(ctx, `UPDATE source_versions SET parent_version_id = NULL WHERE parent_version_id = ?`, v1.VersionID)
+	testutil.FailErr(t, "clear parent refs before pruning v1", err)
+	_, err = store.sqlDB.ExecContext(ctx, `DELETE FROM source_effects WHERE before_version_id = ? OR after_version_id = ?`, v1.VersionID, v1.VersionID)
+	testutil.FailErr(t, "delete effects referencing v1", err)
+	_, err = store.sqlDB.ExecContext(ctx, `DELETE FROM source_versions WHERE id = ?`, v1.VersionID)
+	testutil.FailErr(t, "prune baseline anchor v1", err)
+
+	check("after pruning anchor v1, ancestor v0 withheld", "src/shared.go", v0.VersionID, baselinePath, false)
+	check("after pruning anchor v1, post-fork v2 still withheld", "src/shared.go", v2.VersionID, baselinePath, false)
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -95,6 +96,42 @@ func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projec
 	}
 	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
 	return settings.EvaluateWriteRootRuleLayers(layers, root)
+}
+
+// RecordsApprovalOverrides evaluates the effective device and project records
+// approval rules for an invocation. Returns ok=false when no approval store is
+// bound so callers fail closed rather than treating missing rules as a grant.
+func (r *AuthorityServices) RecordsApprovalOverrides(
+	ctx context.Context,
+	projectID, projectDir, _, _ string,
+) (denied, asked map[recordrelations.Kind]bool, ok bool) {
+	if r == nil || r.approvals == nil {
+		return nil, nil, false
+	}
+	scope := llm.SettingsScopeGlobal
+	ref := settings.ProjectRef{ID: projectID, Dir: projectDir}
+	if projectID != "" || projectDir != "" {
+		scope = llm.SettingsScopeProject
+	}
+	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
+	rules := make([]settings.ApprovalRule, 0, len(layers.Device)+len(layers.Project))
+	rules = append(rules, layers.Device...)
+	rules = append(rules, layers.Project...)
+	for kind := range recordrelations.AllKinds() {
+		switch settings.EvaluateRecordsRules(rules, kind) {
+		case settings.ApprovalEffectDeny:
+			if denied == nil {
+				denied = map[recordrelations.Kind]bool{}
+			}
+			denied[kind] = true
+		case settings.ApprovalEffectAsk:
+			if asked == nil {
+				asked = map[recordrelations.Kind]bool{}
+			}
+			asked[kind] = true
+		}
+	}
+	return denied, asked, true
 }
 
 func (r *AuthorityServices) SetMCPToolPinSource(src settings.MCPToolPinSource) {
