@@ -125,7 +125,7 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 			settings:  configuration.Runtime{SessionLimits: settings.DefaultSessionLimits()},
 			security:  &security.Runtime{Matcher: matcher},
 			execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
-			sessions:  &appsessions.Runtime{Manager: &session.Manager{Workspace: ws}},
+			sessions:  &appsessions.Runtime{Manager: &session.Host{Workspace: ws}},
 			events:    &eventing.Runtime{Hub: hub},
 		}
 		eng, err := b.wireWatchQueryEngine()
@@ -154,7 +154,7 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	}
 	port1 := &command.EngineWatchPort{
 		Engine:  eng1,
-		Arbiter: eng1.Arbiter(),
+		Arbiter: eng1.Arbiter().(*queryengine.SQLDeliveryArbiter),
 		Route:   baseRoute,
 		RouteFunc: func(c context.Context) (queryengine.RouteContext, error) {
 			return b1.resolveLiveWatchRouteForBase(c, baseRoute)
@@ -251,8 +251,8 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	if err != nil || restored < 1 {
 		t.Fatalf("eng2.RestoreFromStore = (%d, %v), want >=1", restored, err)
 	}
-	if _, ok := eng2.Subscription(subRes.WatchID); !ok {
-		t.Fatalf("restored engine missing subscription %s", subRes.WatchID)
+	if _, ok := eng2.SubscriptionByHandle(subRes.Handle); !ok {
+		t.Fatalf("restored engine missing subscription handle %s", subRes.Handle)
 	}
 	// Verify renewed binding opens cleanly after restart with a fresh live frame!
 	liveRouteAfter, err := b2.resolveLiveWatchRouteForBase(ctx, baseRoute)
@@ -269,7 +269,7 @@ func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(
 	//    ({Database: "$db/records.db", Store: "source_catalog", Table: ""})!
 	port2 := &command.EngineWatchPort{
 		Engine:  eng2,
-		Arbiter: eng2.Arbiter(),
+		Arbiter: eng2.Arbiter().(*queryengine.SQLDeliveryArbiter),
 		Route:   baseRoute,
 		RouteFunc: func(c context.Context) (queryengine.RouteContext, error) {
 			return b2.resolveLiveWatchRouteForBase(c, baseRoute)
