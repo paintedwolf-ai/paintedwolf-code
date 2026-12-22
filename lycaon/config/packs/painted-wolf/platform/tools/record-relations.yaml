@@ -689,3 +689,75 @@ relations:
       - { field: native.secretListResult.count, drop: derived }
       - { field: native.secretListResult.values_disclosed, drop: derived }
       - { field: secretcap.Metadata.chat_session_id, drop: unhomed }
+  tasks:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  events:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: ledger_window
+    reader: none
+  requirements:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  worker_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [worker, label, brief, shelve_reason]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  scan_details:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  decision_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [question, options]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  elapsed:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  calendar:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none

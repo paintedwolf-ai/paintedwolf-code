@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -119,6 +120,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		}); err != nil {
 			return JobCompletion{}, err
 		}
+		if err := appendWorkerCompletionEventsTx(ctx, tx, id, resultID, result.Status, overlayPath != "", mergeStatus); err != nil {
+			return JobCompletion{}, err
+		}
 	}
 	if mergeStatus != "" {
 		n, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
@@ -218,6 +222,9 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		}
 	}
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
+		return false, err
+	}
+	if err := appendWorkerCompletionEventsTx(ctx, tx, claimed.ID, resultID, string(api.WorkerSummaryStatusFailed), false, ""); err != nil {
 		return false, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {

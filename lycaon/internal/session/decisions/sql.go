@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SQL persists decisions in the main database.
 type SQL struct {
+	db      db.Handle
 	queries *db.Queries
 	onPut   func(ctx context.Context, decision api.WorkerDecisionRequest)
 	onClear func(ctx context.Context, childSessionID string)
@@ -24,7 +26,7 @@ func NewSQL(database db.Handle) *SQL {
 	if database == nil {
 		return &SQL{}
 	}
-	return &SQL{queries: db.New(database)}
+	return &SQL{db: database, queries: db.New(database)}
 }
 
 // SetWatchHooks attaches post-commit observers for decision creation and clearance.
@@ -48,10 +50,47 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 	if err != nil {
 		return fmt.Errorf("encode decision: %w", err)
 	}
-	if err := s.queries.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	if err := q.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
 		ChildSessionID: decision.ChildSessionID, JobID: decision.WorkerID,
-		DecisionJson: string(raw), CreatedAt: timelayout.Format(time.Now().UTC()),
+		DecisionJson: string(raw), CreatedAt: timelayout.Format(now),
 	}); err != nil {
+		return err
+	}
+	var parentSessionID string
+	var round int64
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COALESCE(j.parent_session_id, ''),
+		       COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id LIMIT 1), 0)
+		FROM worker_jobs j WHERE j.id = ?`,
+		decision.WorkerID,
+	).Scan(&parentSessionID, &round)
+	if strings.TrimSpace(parentSessionID) != "" {
+		artifactIDs := append([]string(nil), decision.ArtifactIDs...)
+		if decision.ArtifactID != "" {
+			artifactIDs = append([]string{decision.ArtifactID}, artifactIDs...)
+		}
+		if _, err := questionledgers.RecordDecisionOpenedTx(ctx, tx, questionledgers.DecisionOpenInput{
+			ParentSessionID: parentSessionID,
+			ChildSessionID:  decision.ChildSessionID,
+			JobID:           decision.WorkerID,
+			Round:           round,
+			Question:        decision.Question,
+			Options:         decision.Options,
+			BlockerClass:    string(decision.BlockerClass),
+			ArtifactIDs:     artifactIDs,
+			CreatedAt:       now,
+		}); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	if s.onPut != nil {
@@ -92,11 +131,23 @@ func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
 	if s == nil || s.queries == nil {
 		return fmt.Errorf("decision store not configured")
 	}
-	if err := s.queries.DeleteWorkerDecision(ctx, strings.TrimSpace(childSessionID)); err != nil {
+	childID := strings.TrimSpace(childSessionID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.queries.WithTx(tx).DeleteWorkerDecision(ctx, childID); err != nil {
+		return err
+	}
+	if err := questionledgers.ClearOpenDecisionsForChildTx(ctx, tx, childID, time.Now().UTC()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	if s.onClear != nil {
-		s.onClear(ctx, strings.TrimSpace(childSessionID))
+		s.onClear(ctx, childID)
 	}
 	return nil
 }
