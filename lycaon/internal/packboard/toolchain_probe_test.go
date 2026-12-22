@@ -32,6 +32,12 @@ func TestToolchainParsing(t *testing.T) {
 		{"go", "go version go1.26.6 darwin/arm64\n", "go 1.26.6"},
 		{"rustc", "rustc 1.84.0 (9fc6b4312 2025-01-07)\n", "rustc 1.84.0"},
 		{"python3", "Python 3.14.0\n", "python3 3.14.0"},
+		{"bundle", "using /tmp/build-2.3.4 as home\nBundler version 1.17.2", "bundle 1.17.2"},
+		{"mvn", "native helper 2.8.1 failed\nApache Maven 3.9.12 (build)\nJava version: 17.0.1", "mvn 3.9.12"},
+		{"mvn", "Java version: 17.0.1", ""},
+		{"mvn", "\x1b[1mApache Maven 3.8.8\x1b[m", "mvn 3.8.8"},
+		{"gradle", "launcher 1.6.7\nGradle 8.11.1\n", "gradle 8.11.1"},
+		{"java", "Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/build/2.3.4\nopenjdk version \"17.0.21.1\"", "java 17.0.21.1"},
 		{"java", "openjdk version \"21.0.2\" 2024-01-16\n", "java 21.0.2"},
 	} {
 		if got := byBinary(tc.binary).Version(tc.input); got != tc.want {
@@ -131,13 +137,15 @@ func TestToolchainsNeverBlockAssemblyAndUseResolvedPath(t *testing.T) {
 	})
 }
 
+const versionBanners = "go1.2.3\nopenjdk version \"1.2.3\"\nApache Maven 1.2.3\nGradle 1.2.3\nBundler version 1.2.3"
+
 func TestToolchainProcessesShareOneLimitAcrossConcurrentFocuses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := newFakeToolchainHost(50 * time.Millisecond)
 		catalog := toolchain.All()
 		wantTS := 0
 		for _, tc := range catalog {
-			fake.versions[tc.VersionProbe.Executable] = "go1.2.3"
+			fake.versions[tc.VersionProbe.Executable] = versionBanners
 			if slices.Contains(tc.Languages, "typescript") {
 				wantTS++
 			}
@@ -183,8 +191,7 @@ func TestToolchainProbeKeepsAnswersAndRetriesOnlyUnknowns(t *testing.T) {
 		var focus []string
 		catalog := toolchain.All()
 		for _, tc := range catalog {
-			// Both declared patterns read a version from this output.
-			fake.versions[tc.VersionProbe.Executable] = "go1.2.3"
+			fake.versions[tc.VersionProbe.Executable] = versionBanners
 			focus = append(focus, tc.Languages...)
 		}
 		probes := newToolchainProbes(fake.host())

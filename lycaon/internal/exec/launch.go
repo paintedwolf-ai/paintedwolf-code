@@ -170,7 +170,15 @@ func AgentLaunch(kind LaunchKind, subject string, confinement *confine.Confineme
 		plan.ExtraEnv = toolchain.Environment(confine.CacheConventionDir(), configuredCache)
 	}
 	if confinement != nil && strings.TrimSpace(confinement.Workspaces.SessionScratch) != "" {
-		plan.ExtraEnv = append(plan.ExtraEnv, ScratchEnv(confinement.Workspaces.SessionScratch)...)
+		scratch := confinement.Workspaces.SessionScratch
+		plan.ExtraEnv = append(plan.ExtraEnv, ScratchEnv(scratch)...)
+		if kind == LaunchAgentCommand && !confinement.HostExecution && filepath.IsAbs(scratch) {
+			// The JVM ignores TMPDIR. Quote the property as one VM argument,
+			// switching quote styles around embedded single quotes.
+			temp := enginepaths.ProgramTempUnder(scratch)
+			quoted := strings.ReplaceAll(temp, "'", `'"'"'`)
+			plan.ExtraEnv = append(plan.ExtraEnv, "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir='"+quoted+"'")
+		}
 	}
 	return plan
 }

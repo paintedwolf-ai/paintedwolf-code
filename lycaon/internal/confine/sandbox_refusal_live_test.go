@@ -14,6 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	pwexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -442,11 +444,9 @@ func TestToolchainStartupUnderConfinement(t *testing.T) {
 	testutil.FailErr(t, "resolve project", err)
 	scratch, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve session scratch", err)
-	scratchTmp := filepath.Join(scratch, ".tmp")
+	scratch = filepath.Join(scratch, `session 2.3.4 ' " scratch`)
+	scratchTmp := enginepaths.ProgramTempUnder(scratch)
 	testutil.FailErr(t, "initialize session scratch temp", os.MkdirAll(scratchTmp, 0o700))
-	t.Setenv("TMPDIR", scratchTmp)
-	t.Setenv("TMP", scratchTmp)
-	t.Setenv("TEMP", scratchTmp)
 	config := outsideTemporaryWriteRoots(t)
 	t.Setenv("HOME", config)
 	t.Setenv("XDG_CONFIG_HOME", config)
@@ -456,16 +456,16 @@ func TestToolchainStartupUnderConfinement(t *testing.T) {
 	for _, root := range toolchain.ResidualRoots() {
 		testutil.FailErr(t, "initialize residual toolchain state", os.MkdirAll(root, 0700))
 	}
-	for _, entry := range toolchain.Environment(confine.CacheConventionDir(), nil) {
-		name, value, _ := strings.Cut(entry, "=")
-		t.Setenv(name, value)
-	}
 	c := confine.Confinement{
 		Roots:      liveBoundaryRoots(project),
 		Workspaces: confine.WorkspaceRoots{SessionScratch: scratch},
 		Network:    confine.NetworkDeny,
 	}
 
+	for _, entry := range pwexec.AgentLaunch(pwexec.LaunchAgentCommand, "startup", &c).ExtraEnv {
+		name, value, _ := strings.Cut(entry, "=")
+		t.Setenv(name, value)
+	}
 	verifiedVersion := false
 	check := func(probe toolchain.Probe, writesHome bool) {
 		t.Helper()
