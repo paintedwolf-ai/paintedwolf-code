@@ -162,6 +162,112 @@ class AptOriginsTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.sources(), DEB822)
 
+    def test_update_scopes_to_active_ubuntu_entries_across_mixed_files_and_comments(self):
+        # Mixed sources.list: commented Ubuntu URL, active Ubuntu entry with options, and active third-party entry.
+        (self.root / "sources.list").write_text(
+            "# deb http://archive.ubuntu.com/ubuntu noble main\n"
+            "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu.gpg] http://azure.archive.ubuntu.com/ubuntu noble main # keep\n"
+            "deb [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n")
+        # Mixed .sources: active Ubuntu stanza with inline PGP Signed-By,
+        # mixed-URI stanza, disabled Ubuntu stanza, and third-party stanza.
+        mixed_sources = (
+            "# Comment mentioning https://archive.ubuntu.com/ubuntu/\n"
+            "Types: deb\n"
+            "URIs: http://azure.archive.ubuntu.com/ubuntu/ https://packages.microsoft.com/ubuntu/24.04/prod/\n"
+            "Suites: noble noble-updates\n"
+            "Components: main universe\n"
+            "Architectures: amd64\n"
+            "Signed-By:\n"
+            " -----BEGIN PGP PUBLIC KEY BLOCK-----\n"
+            " .\n"
+            " mQENBFexample\n"
+            " -----END PGP PUBLIC KEY BLOCK-----\n"
+            "\n"
+            "Types: deb\n"
+            "Enabled: no\n"
+            "URIs: http://security.ubuntu.com/ubuntu/\n"
+            "Suites: noble-security\n"
+            "Components: main\n"
+            "\n"
+            "Types: deb\n"
+            "URIs: https://packages.example.test/ubuntu/\n"
+            "Suites: noble\n"
+            "Components: main\n"
+        )
+        (self.root / "sources.list.d/ubuntu.sources").write_text(mixed_sources)
+        # Third-party file containing only a commented Ubuntu URL must NOT be selected.
+        (self.root / "sources.list.d/microsoft-prod.list").write_text(
+            "# mirror of http://archive.ubuntu.com/ubuntu\n" + THIRD_PARTY)
+        (self.root / "sources.list.d/extra-vendor.sources").write_text(
+            "# see https://archive.ubuntu.com/ubuntu/\n"
+            "Types: deb\nURIs: https://packages.example.test/ubuntu/\nSuites: noble\nComponents: main\n")
+        observed = []
+
+        def run(command, **_options):
+            self.calls.append(command)
+            sourcelist = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("Dir::Etc::sourcelist=")))
+            sourceparts = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("Dir::Etc::sourceparts=")))
+            entries = sorted(path.name for path in sourceparts.iterdir())
+            list_text = sourcelist.read_text()
+            deb822_text = (sourceparts / "ubuntu.sources").read_text()
+            observed.append((list_text, entries, deb822_text))
+            if "microsoft" in list_text or "microsoft" in deb822_text or "microsoft-prod.list" in entries:
+                return subprocess.CompletedProcess(
+                    command, 100,
+                    stdout="E: Failed to fetch https://packages.microsoft.com/ubuntu/24.04/prod/dists/noble/InRelease  403  Forbidden\n")
+            return subprocess.CompletedProcess(command, 0, stdout="")
+
+        with patch.object(APT.subprocess, "run", side_effect=run), patch("sys.stdout", io.StringIO()):
+            APT.update()
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("APT::Get::List-Cleanup=0", self.calls[0])
+        self.assertEqual(len(observed), 1)
+        list_text, entries, deb822_text = observed[0]
+        self.assertEqual(list_text,
+                         "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu.gpg] http://azure.archive.ubuntu.com/ubuntu noble main\n")
+        self.assertEqual(entries, ["ubuntu.sources"])
+        self.assertIn("URIs: http://azure.archive.ubuntu.com/ubuntu/\n", deb822_text)
+        self.assertIn("Architectures: amd64\n", deb822_text)
+        self.assertIn("-----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n mQENBFexample\n -----END PGP PUBLIC KEY BLOCK-----", deb822_text)
+        self.assertNotIn("packages.microsoft.com", deb822_text)
+        self.assertNotIn("packages.example.test", deb822_text)
+        self.assertNotIn("noble-security", deb822_text)
+        self.assertNotIn("# Comment", deb822_text)
+        scoped_parts = Path(next(arg.split("=", 1)[1] for arg in self.calls[0] if arg.startswith("Dir::Etc::sourceparts=")))
+        self.assertFalse(scoped_parts.exists())
+
+    def test_ubuntu_403_triggers_fallback_and_fails_closed_across_all_stages(self):
+        ubuntu_403 = ("E: Failed to fetch https://archive.ubuntu.com/ubuntu/dists/noble/InRelease  403  Forbidden\n"
+                      "E: The repository 'https://archive.ubuntu.com/ubuntu noble InRelease' is no longer signed.\n")
+        seen_uris = []
+
+        def run(command, **_options):
+            self.calls.append(command)
+            sourceparts = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("Dir::Etc::sourceparts=")))
+            self.assertEqual([path.name for path in sourceparts.iterdir()], ["ubuntu.sources"])
+            seen_uris.append((sourceparts / "ubuntu.sources").read_text())
+            return subprocess.CompletedProcess(command, 100, stdout=ubuntu_403)
+
+        attempts = len(APT.STAGES) + 1
+        with patch.object(APT.subprocess, "run", side_effect=run), patch("sys.stdout", io.StringIO()), \
+                self.assertRaisesRegex(RuntimeError, f"attempt {attempts}: exit 100, failed https://archive.ubuntu.com"):
+            APT.update()
+        self.assertEqual(len(self.calls), attempts)
+        self.assertIn("azure.archive.ubuntu.com", seen_uris[0])
+        self.assertIn("archive.ubuntu.com", seen_uris[1])
+        self.assertIn("mirrors.edge.kernel.org", seen_uris[2])
+        self.assertIn("mirrors.ocf.berkeley.edu", seen_uris[3])
+
+    def test_update_omits_scope_overrides_when_no_active_ubuntu_sources_exist(self):
+        (self.root / "sources.list.d/ubuntu.sources").unlink()
+        (self.root / "sources.list").write_text("# deb http://archive.ubuntu.com/ubuntu noble main\n")
+        (self.root / "sources.list.d/disabled.sources").write_text(
+            "Types: deb\nEnabled: no\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble\nComponents: main\n")
+        with self.apt((0, "")), patch("sys.stdout", io.StringIO()):
+            APT.update()
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(any(arg.startswith("Dir::Etc::source") for arg in self.calls[0]))
+
     def test_failure_detection_covers_runner_origin_forms(self):
         output = ("Err:1 mirror+file:/etc/apt/apt-mirrors.txt noble InRelease\n"
                   "Err:2 http://ports.ubuntu.com/ubuntu-ports noble InRelease\n"

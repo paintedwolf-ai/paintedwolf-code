@@ -1,12 +1,14 @@
 """Refresh and install Ubuntu packages on CI runners, moving off an unreachable archive origin."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as ResolveTimeout
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -132,6 +134,120 @@ def fail_over():
     return False
 
 
+LIST_ENTRY = re.compile(r"^(?:deb|deb-src)\s+(?:\[[^\]]*\]\s+)?(\S+)")
+
+
+def is_ubuntu_uri(uri):
+    """Whether a single active APT URI belongs to a managed Ubuntu origin family."""
+    return ORIGIN.match(uri) is not None
+
+
+def filter_list_entries(text):
+    """Return only active deb/deb-src lines targeting an Ubuntu origin, omitting comments and third-party entries."""
+    kept = []
+    for raw in text.splitlines():
+        active = raw.split("#", 1)[0].strip()
+        if not active:
+            continue
+        match = LIST_ENTRY.match(active)
+        if match and is_ubuntu_uri(match.group(1)):
+            kept.append(active)
+    return "\n".join(kept) + "\n" if kept else ""
+
+
+def parse_deb822_stanzas(text):
+    """Split a .sources file into stanzas of (field_name, raw_lines) pairs, ignoring comment lines."""
+    stanzas = []
+    current = []
+    for raw in text.splitlines():
+        if not raw.strip():
+            if current:
+                stanzas.append(current)
+                current = []
+            continue
+        if raw.startswith("#"):
+            continue
+        if raw[0] in (" ", "\t"):
+            if current:
+                current[-1][1].append(raw)
+            continue
+        name, sep, _ = raw.partition(":")
+        if sep:
+            current.append([name.strip(), [raw]])
+    if current:
+        stanzas.append(current)
+    return stanzas
+
+
+def filter_deb822_stanzas(text):
+    """Return only enabled Deb822 stanzas targeting Ubuntu URIs, preserving signing and source options."""
+    kept = []
+    for stanza in parse_deb822_stanzas(text):
+        enabled = True
+        ubuntu_uris = []
+        all_ubuntu = True
+        for name, lines in stanza:
+            lower = name.lower()
+            value = "\n".join([lines[0].partition(":")[2], *lines[1:]]).strip()
+            if lower == "enabled" and value.lower() in ("no", "false", "0"):
+                enabled = False
+                break
+            if lower == "uris":
+                uris = value.split()
+                ubuntu_uris = [uri for uri in uris if is_ubuntu_uri(uri)]
+                all_ubuntu = len(ubuntu_uris) == len(uris)
+        if not enabled or not ubuntu_uris:
+            continue
+        rendered = []
+        for name, lines in stanza:
+            if name.lower() == "uris" and not all_ubuntu:
+                rendered.append("URIs: " + " ".join(ubuntu_uris))
+            else:
+                rendered.extend(lines)
+        kept.append("\n".join(rendered))
+    return "\n\n".join(kept) + "\n" if kept else ""
+
+
+def ubuntu_scoped_sources():
+    """Active Ubuntu APT entries per source file; excludes comments, disabled stanzas, and third-party repos."""
+    selected = []
+    for path in source_files():
+        text = path.read_text()
+        filtered = filter_deb822_stanzas(text) if path.suffix == ".sources" else filter_list_entries(text)
+        if filtered:
+            selected.append((path, filtered))
+    return selected
+
+
+@contextmanager
+def ubuntu_update_scope():
+    """Scope apt-get update to active Ubuntu entries so unrelated third-party repositories cannot fail it.
+
+    When APT_ROOT contains no recognized active Ubuntu entries, omit source overrides explicitly.
+    """
+    selected = ubuntu_scoped_sources()
+    if not selected:
+        yield ()
+        return
+    with tempfile.TemporaryDirectory(prefix="apt-ubuntu-sources-") as directory:
+        root = Path(directory)
+        parts = root / "sources.list.d"
+        parts.mkdir(mode=0o755)
+        os.chmod(root, 0o755)
+        main_list = root / "sources.list"
+        main_list.write_text("")
+        os.chmod(main_list, 0o644)
+        for path, filtered in selected:
+            target = main_list if path == APT_ROOT / "sources.list" else parts / path.name
+            target.write_text(filtered)
+            os.chmod(target, 0o644)
+        yield (
+            "-o", f"Dir::Etc::sourcelist={main_list}",
+            "-o", f"Dir::Etc::sourceparts={parts}",
+            "-o", "APT::Get::List-Cleanup=0",
+        )
+
+
 def update():
     """Refresh indexes, moving to the next fallback stage after an Ubuntu origin fails."""
     failures = []
@@ -141,7 +257,8 @@ def update():
             failures.append(f"attempt {len(failures) + 1}: cannot resolve " + ", ".join(dead))
             print(f"Ubuntu package origin cannot be resolved: {', '.join(dead)}", flush=True)
         else:
-            result = apt_get("update")
+            with ubuntu_update_scope() as scope:
+                result = apt_get(*scope, "update")
             failed = ubuntu_failures(result.stdout)
             if result.returncode == 0 and not failed:
                 return
