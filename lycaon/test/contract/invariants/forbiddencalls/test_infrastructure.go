@@ -3,7 +3,6 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
-	"go/token"
 	"path"
 	"strings"
 
