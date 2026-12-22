@@ -733,8 +733,8 @@ func TestReceiptStoreIsolatesNestedMutationFrames(t *testing.T) {
 			store, err := portablepython.NewSettlementReceiptStore(dir)
 			testutil.FailErr(t, "new receipt store", err)
 
-			writeFrame := &pythonruntime.DeclaredFrame{File: "script.py", Line: 10, Function: "write_fn", Confidence: pythonruntime.FrameExact}
-			flushFrame := &pythonruntime.DeclaredFrame{File: "script.py", Line: 12, Function: "close_fn", Confidence: pythonruntime.FrameExact}
+			writeFrame := &pythonruntime.DeclaredFrame{File: "script.py", Line: 10, Function: "write_fn", Confidence: pythonruntime.FrameDeclared}
+			flushFrame := &pythonruntime.DeclaredFrame{File: "script.py", Line: 12, Function: "close_fn", Confidence: pythonruntime.FrameDeclared}
 			dec := portablepython.SettlementDecision{
 				ExecutionID:    "frame-iso-" + mode,
 				Kind:           portablepython.CommitKindFileOnly,
