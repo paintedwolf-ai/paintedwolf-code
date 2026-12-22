@@ -49,7 +49,11 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 				WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
-				QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
+				QueueInform: func(_ context.Context, _ string, inform anchor.ID, _ anchor.Envelope) {
+					if inform == anchor.ScanFinished {
+						wakeCount++
+					}
+				},
 				RunWaitResume: func(_ context.Context, _ string, _ loopwake.WaitDelivery) (*promptresult.Result, error) {
 					wakeCount++
 					return nil, nil
