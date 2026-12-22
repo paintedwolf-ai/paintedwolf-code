@@ -331,12 +331,22 @@ const (
 // committed dispatched-request-to-response association in either direction.
 var ErrResponseProvenanceConflict = errors.New("dispatched request and response provenance conflict")
 
+func responseProvenanceReqSessionPrefix(sessionID string) string {
+	sid := strings.TrimSpace(sessionID)
+	return fmt.Sprintf("%s%d:%s:", responseProvenanceReqPrefix, len(sid), sid)
+}
+
+func responseProvenanceRespSessionPrefix(sessionID string) string {
+	sid := strings.TrimSpace(sessionID)
+	return fmt.Sprintf("%s%d:%s:", responseProvenanceRespPrefix, len(sid), sid)
+}
+
 func responseProvenanceReqKey(sessionID, requestID string) string {
-	return responseProvenanceReqPrefix + strings.TrimSpace(sessionID) + ":" + strings.TrimSpace(requestID)
+	return responseProvenanceReqSessionPrefix(sessionID) + strings.TrimSpace(requestID)
 }
 
 func responseProvenanceRespKey(sessionID, responseID string) string {
-	return responseProvenanceRespPrefix + strings.TrimSpace(sessionID) + ":" + strings.TrimSpace(responseID)
+	return responseProvenanceRespSessionPrefix(sessionID) + strings.TrimSpace(responseID)
 }
 
 // RecordResponseProvenanceTx immutably associates (sessionID, requestID) <-> responseID
@@ -459,14 +469,26 @@ func LookupCommittedResponseForRequest(ctx context.Context, sqlDB *db.Store, ses
 	return responseID, nil
 }
 
-// ForgetSessionResponseProvenance deletes all persisted response provenance
-// bindings owned by sessionID when the session is removed.
+// ForgetSessionResponseProvenance atomically deletes both forward and reverse
+// persisted response provenance bindings owned by sessionID using exact,
+// case-sensitive length-prefixed matching. Any failure rolls back both deletes.
 func ForgetSessionResponseProvenance(ctx context.Context, sqlDB *db.Store, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sqlDB == nil || sessionID == "" {
 		return nil
 	}
-	_, err1 := sqlDB.ExecContext(ctx, `DELETE FROM store_meta WHERE key LIKE ?`, responseProvenanceReqPrefix+sessionID+":%")
-	_, err2 := sqlDB.ExecContext(ctx, `DELETE FROM store_meta WHERE key LIKE ?`, responseProvenanceRespPrefix+sessionID+":%")
-	return errors.Join(err1, err2)
+	reqPrefix := responseProvenanceReqSessionPrefix(sessionID)
+	respPrefix := responseProvenanceRespSessionPrefix(sessionID)
+	tx, err := sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM store_meta WHERE substr(key, 1, length(?)) = ?`, reqPrefix, reqPrefix); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM store_meta WHERE substr(key, 1, length(?)) = ?`, respPrefix, respPrefix); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -357,5 +358,80 @@ func TestResponseProvenanceImmutableAtSettlementAndAcrossRestart(t *testing.T) {
 	testutil.FailErr(t, "forget provenance", ForgetSessionResponseProvenance(ctx, reopened, sess.ID))
 	if gotAfter, err := LookupCommittedResponseForRequest(ctx, reopened, sess.ID, "req-1"); err != nil || gotAfter != "" {
 		t.Fatalf("lookup after forget = (%q, %v), want empty", gotAfter, err)
+	}
+}
+
+func TestResponseProvenanceCleanupIsolationAndRollback(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "provenance-cleanup.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	st := NewSQL(sqlDB)
+
+	type sessionCase struct {
+		sid, reqID, respID string
+	}
+	cases := []sessionCase{
+		{sid: "sess_a", reqID: "req-a", respID: "resp-a"},
+		{sid: "sessXa", reqID: "req-xa", respID: "resp-xa"},
+		{sid: "SESS_A", reqID: "req-upper", respID: "resp-upper"},
+		{sid: "sess_a_child", reqID: "req-child", respID: "resp-child"},
+		{sid: "sess%1", reqID: "req-pct", respID: "resp-pct"},
+		{sid: "sess11", reqID: "req-11", respID: "resp-11"},
+		{sid: "sess:a", reqID: "1", respID: "resp-colon"},
+		{sid: "sess", reqID: "a:1", respID: "resp-plain"},
+	}
+	for _, tc := range cases {
+		testdbseed.InsertSession(t, sqlDB, tc.sid, testdbseed.DefaultProjectID)
+		turn, err := st.Turns.BeginTurn(ctx, TurnStart{
+			SessionID: tc.sid, ProjectID: testdbseed.DefaultProjectID, Origin: TurnOriginUser, InputJSON: "{}",
+		})
+		testutil.FailErr(t, "begin turn "+tc.sid, err)
+		_, err = st.Turns.SettleModelOutput(ctx, ModelOutput{
+			ID: uuid.NewString(), TurnAttemptID: turn.Attempt.ID, SessionID: tc.sid,
+			Iteration: 1, MessageID: tc.respID, RequestID: tc.reqID, Content: "ok",
+		})
+		testutil.FailErr(t, "settle "+tc.sid, err)
+	}
+
+	// 1. Partial delete failure on the reverse key rolls back the forward delete atomically.
+	_, err := sqlDB.ExecContext(ctx, `
+		CREATE TRIGGER fail_resp_provenance_del BEFORE DELETE ON store_meta
+		WHEN substr(old.key, 1, length('model_response_provenance:resp:')) = 'model_response_provenance:resp:'
+		BEGIN SELECT RAISE(ABORT, 'simulated reverse delete failure'); END;`)
+	testutil.FailErr(t, "install reverse delete failure trigger", err)
+	if err := ForgetSessionResponseProvenance(ctx, sqlDB, "sess_a"); err == nil {
+		t.Fatal("ForgetSessionResponseProvenance succeeded despite reverse delete failure")
+	}
+	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER fail_resp_provenance_del`)
+	testutil.FailErr(t, "drop reverse delete failure trigger", err)
+
+	// Both forward and reverse bindings for sess_a must still be intact after rollback.
+	if got, err := LookupCommittedResponseForRequest(ctx, sqlDB, "sess_a", "req-a"); err != nil || got != "resp-a" {
+		t.Fatalf("after rollback lookup sess_a = (%q, %v), want resp-a", got, err)
+	}
+	if err := RecordResponseProvenance(ctx, sqlDB, "sess_a", "req-conflict", "resp-a"); !errors.Is(err, ErrResponseProvenanceConflict) {
+		t.Fatalf("after rollback reverse immutability = %v, want ErrResponseProvenanceConflict", err)
+	}
+
+	// 2. Forgetting sess_a, sess%1, and sess leaves every wildcard, case, prefix, and delimiter neighbor intact.
+	for _, target := range []string{"sess_a", "sess%1", "sess"} {
+		testutil.FailErr(t, "forget "+target, ForgetSessionResponseProvenance(ctx, sqlDB, target))
+	}
+	removed := map[string]bool{"sess_a": true, "sess%1": true, "sess": true}
+	for _, tc := range cases {
+		got, err := LookupCommittedResponseForRequest(ctx, sqlDB, tc.sid, tc.reqID)
+		testutil.FailErr(t, "lookup "+tc.sid, err)
+		if removed[tc.sid] {
+			if got != "" {
+				t.Fatalf("forgotten session %q still resolved to %q", tc.sid, got)
+			}
+			continue
+		}
+		if got != tc.respID {
+			t.Fatalf("sibling session %q lost provenance: got %q, want %q", tc.sid, got, tc.respID)
+		}
+		if err := RecordResponseProvenance(ctx, sqlDB, tc.sid, "req-reassign", tc.respID); !errors.Is(err, ErrResponseProvenanceConflict) {
+			t.Fatalf("sibling session %q lost reverse immutability: %v", tc.sid, err)
+		}
 	}
 }

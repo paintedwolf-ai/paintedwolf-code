@@ -3,14 +3,20 @@ package workerops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/store"
 )
 
+func inMemProvenanceSessionPrefix(sessionID string) string {
+	sid := strings.TrimSpace(sessionID)
+	return fmt.Sprintf("%d:%s:", len(sid), sid)
+}
+
 func inMemProvenanceKey(sessionID, id string) string {
-	return strings.TrimSpace(sessionID) + ":" + strings.TrimSpace(id)
+	return inMemProvenanceSessionPrefix(sessionID) + strings.TrimSpace(id)
 }
 
 // RecordCoordinationDeniedResponse records the immutable 1-to-1 association

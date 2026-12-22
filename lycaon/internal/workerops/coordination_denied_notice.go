@@ -245,7 +245,7 @@ func (t *CoordinationDeniedTracker) ForgetSession(ctx context.Context, sessionID
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.bySess, sessionID)
-	memPrefix := sessionID + ":"
+	memPrefix := inMemProvenanceSessionPrefix(sessionID)
 	for k := range t.inMemReqToResp {
 		if strings.HasPrefix(k, memPrefix) {
 			delete(t.inMemReqToResp, k)
