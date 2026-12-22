@@ -123,7 +123,7 @@ type quotaScan struct {
 type sessionQuotaEntry struct {
 	gen       uint64
 	used      int64
-	epoch     uint64
+	rev       uint64
 	diskKnown bool
 	reserved  map[string]int64
 	settled   map[string]int64
@@ -233,10 +233,10 @@ func (q *SessionQuota) refreshDiskUsed(ctx context.Context, sessionID string) (u
 		scan := &quotaScan{done: make(chan struct{})}
 		q.activeScan[sessionID] = scan
 		startGen := entry.gen
-		startEpoch := entry.epoch
+		startRev := entry.rev
 		q.mu.Unlock()
 
-		return q.runLeaderScan(ctx, sessionID, fn, scan, startGen, startEpoch)
+		return q.runLeaderScan(ctx, sessionID, fn, scan, startGen, startRev)
 	}
 	return 0, fmt.Errorf("%w: disk usage measurement superseded by cancelled scans", ErrScratchUnavailable)
 }
@@ -247,7 +247,7 @@ func (q *SessionQuota) runLeaderScan(
 	fn func(ctx context.Context, sessionID string) (int64, error),
 	scan *quotaScan,
 	startGen uint64,
-	startEpoch uint64,
+	startRev uint64,
 ) (uint64, error) {
 	const maxColdAttempts = 2
 	var finalGen uint64
@@ -285,10 +285,10 @@ func (q *SessionQuota) runLeaderScan(
 		if bytes < 0 {
 			bytes = 0
 		}
-		if cur.epoch == startEpoch {
+		if cur.rev == startRev {
 			cur.used = bytes
 			cur.diskKnown = true
-			cur.epoch++
+			cur.rev++
 			finalGen = cur.gen
 			q.mu.Unlock()
 			return finalGen, nil
@@ -297,7 +297,7 @@ func (q *SessionQuota) runLeaderScan(
 			// Cold-start scan raced with a concurrent Settle/SetUsed: keep this
 			// singleflight scan open so waiters stay blocked until the replacement
 			// scan yields a coherent measurement for startGen.
-			startEpoch = cur.epoch
+			startRev = cur.rev
 			q.mu.Unlock()
 			continue
 		}
@@ -328,7 +328,7 @@ func (q *SessionQuota) SetUsed(sessionID string, bytes int64) {
 	q.mu.Lock()
 	entry := q.ensureSessionLocked(sessionID)
 	entry.used = bytes
-	entry.epoch++
+	entry.rev++
 	q.mu.Unlock()
 }
 
@@ -507,7 +507,7 @@ func (q *SessionQuota) Settle(ctx context.Context, sessionID, occurrenceID strin
 	delete(entry.reserved, occurrenceID)
 	entry.settled[occurrenceID] = finalBytes
 	entry.used += finalBytes
-	entry.epoch++
+	entry.rev++
 	q.mu.Unlock()
 	return nil
 }

@@ -371,21 +371,18 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
 	base := map[string]string{
-		"lycaon/internal/tools/safecmd/safecmd.go":         "package safecmd\n",
-		"lycaon/internal/tools/native/toolkit/toolkit.go":  "package toolkit\n\nfunc PathEscapeReject() {}\n",
-		"lycaon/internal/tools/native/survey/find.go":      "package survey\n",
-		"lycaon/internal/tools/native/survey/find_walk.go": "package survey\n",
-		"lycaon/internal/tools/native/survey/grep.go":      "package survey\n",
-		"lycaon/internal/tools/native/jq/decode.go":        "package jq\n",
+		"lycaon/internal/tools/safecmd/safecmd.go":        "package safecmd\n",
+		"lycaon/internal/tools/native/toolkit/toolkit.go": "package toolkit\n\nfunc PathEscapeReject() {}\n",
+		"lycaon/internal/tools/native/jq/decode.go":       "package jq\n",
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
 
 	violating := invariantstest.With(base, map[string]string{
-		"lycaon/internal/tools/native/survey/find.go": "package survey\n\nimport \"github.com/lycaon/lycaon/internal/tools/native/toolkit\"\n\nfunc find() { toolkit.PathEscapeReject() }\n",
+		"lycaon/internal/tools/native/jq/decode.go": "package jq\n\nimport \"github.com/lycaon/lycaon/internal/tools/native/toolkit\"\n\nfunc decode() { toolkit.PathEscapeReject() }\n",
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "")
+	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/jq/decode.go", 5, "")
 }
 
 func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
