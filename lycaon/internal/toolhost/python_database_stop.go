@@ -22,26 +22,20 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 		return nil
 	}
 	code, reason, objects := settlementFailureDetail(ds)
-	if code == shell.CodeShapeUnsupported {
-		data := map[string]any{
-			"tool":                  "python",
-			"database_shape_reason": reason,
-		}
-		if len(objects) > 0 {
-			data["database_objects"] = objects
-		}
-		return &toolrejection.ToolReject{Code: shell.CodeShapeUnsupported, Data: data, NoFallback: true}
-	}
 	committedDB := committedDatabaseRoots(ds)
 	publishedFiles := publishedFileEffects(fileReport)
+	uncertain := ds.Outcome == portablepython.DatabaseInterrupted
+	uncertainEffects := int64(0)
+	if uncertain {
+		uncertainEffects = 1
+	}
 	data := map[string]any{
 		"tool":                      "python",
-		"database_kind":             settlementKind(ds, reason),
 		"database_commits":          int64(committedDB),
 		"database_published_files":  int64(publishedFiles),
-		"program_effects_final":     ds.Outcome != portablepython.DatabaseInterrupted,
+		"program_effects_final":     !uncertain,
 		"program_completed_effects": int64(committedDB + publishedFiles),
-		"program_uncertain_effects": int64(0),
+		"program_uncertain_effects": uncertainEffects,
 	}
 	if len(objects) > 0 {
 		data["database_objects"] = objects
@@ -55,6 +49,19 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 	if ds.RestoreAvailable {
 		data["database_restore_available"] = true
 	}
+	hasConfirmedOrUncertain := committedDB > 0 ||
+		publishedFiles > 0 ||
+		ds.OverlayPending ||
+		ds.RestoreAvailable ||
+		ds.Outcome == portablepython.DatabasePartialSettlement ||
+		uncertain
+	if code == shell.CodeShapeUnsupported {
+		data["database_shape_reason"] = reason
+		if !hasConfirmedOrUncertain {
+			return &toolrejection.ToolReject{Code: shell.CodeShapeUnsupported, Data: data, NoFallback: true}
+		}
+	}
+	data["database_kind"] = settlementKind(ds, reason)
 	switch ds.Outcome {
 	case portablepython.DatabasePartialSettlement:
 		data["database_partial_settlement"] = true
@@ -62,7 +69,6 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 		data["database_discarded"] = true
 	case portablepython.DatabaseInterrupted:
 		data["database_uncertain"] = true
-		data["program_uncertain_effects"] = int64(1)
 	case portablepython.DatabaseRefused, portablepython.DatabaseUnpublished:
 		classifyRefusedSettlement(data, reason)
 	}
@@ -109,9 +115,6 @@ func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code, reaso
 	for _, ro := range ds.RootOutcomes {
 		if ro.Outcome == portablepython.DatabasePublished {
 			continue
-		}
-		if ro.Code == shell.CodeShapeUnsupported {
-			return ro.Code, ro.Reason, slices.Clone(ro.Objects)
 		}
 		if code == "" && ro.Code != "" {
 			code = ro.Code
