@@ -1,5 +1,3 @@
-//go:build stress
-
 package search
 
 import (
@@ -18,15 +16,20 @@ func TestWarm100kBaselineVsIndexed(t *testing.T) {
 	resolved, err := filepath.EvalSymlinks(root)
 	testutil.FailErr(t, "resolve temp root", err)
 
-	// Build 200 dirs x 500 files = 100,000 files + 10 scattered targets.
-	for d := range 200 {
+	// Build 200 dirs x 500 files (100,000 files) in full mode, or 20 dirs x
+	// 50 files (1,000 files) under -short, plus 10 scattered targets.
+	dirs, filesPerDir, targetStride := 200, 500, 20
+	if testing.Short() {
+		dirs, filesPerDir, targetStride = 20, 50, 2
+	}
+	for d := range dirs {
 		dirPath := filepath.Join(resolved, fmt.Sprintf("pkg%03d", d))
 		testutil.FailErr(t, "mkdir", os.MkdirAll(dirPath, 0o755))
-		for f := range 500 {
+		for f := range filesPerDir {
 			p := filepath.Join(dirPath, fmt.Sprintf("file_%04d.txt", f))
 			testutil.FailErr(t, "write file", os.WriteFile(p, nil, 0o644))
 		}
-		if d%20 == 0 {
+		if d%targetStride == 0 {
 			p := filepath.Join(dirPath, "target_needle.go")
 			testutil.FailErr(t, "write target", os.WriteFile(p, []byte("package target\n"), 0o644))
 		}
