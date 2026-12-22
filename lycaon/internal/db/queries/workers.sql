@@ -587,3 +587,10 @@ JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.worker_id = sqlc.arg(worker_id)
   AND (d.result_id IS NULL OR (d.accounted_at IS NULL AND d.change_state = ''));
+
+-- name: IsSettlementAdmittedRoundJob :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    WHERE cur.job_id = ?
+) AS INTEGER);

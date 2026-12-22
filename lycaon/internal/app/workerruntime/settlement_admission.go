@@ -8,26 +8,26 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.SettlementAdmissionRequest) (workerstate.NextRefusal, error) {
+func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.SettlementAdmissionRequest) (wire.WorkerRoundNextRefused, error) {
 	if r.deps.Sessions != nil && r.deps.Sessions.Manager != nil && r.deps.Sessions.Manager.Submissions != nil &&
 		r.deps.Sessions.Manager.Submissions.Spend != nil && strings.TrimSpace(req.ChildSessionID) != "" {
 		sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, req.ChildSessionID)
 		if err != nil {
-			return workerstate.RefusalNone, err
+			return "", err
 		}
 		st, err := r.deps.Sessions.Manager.Submissions.Spend.State(ctx, req.ChildSessionID, sess)
 		if err != nil {
-			return workerstate.RefusalNone, err
+			return "", err
 		}
 		if st.Reached {
-			return workerstate.RefusalSpendLimit, nil
+			return wire.WorkerRoundNextRefusedSpendLimit, nil
 		}
 	}
 	if r.Plan == nil || r.Records == nil {
-		return workerstate.RefusalNone, nil
+		return "", nil
 	}
 	actor := workerrecords.Actor{
 		SessionID:   req.ParentSessionID,
@@ -36,7 +36,7 @@ func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.Settl
 	}
 	w, err := r.Records.Worker(ctx, actor, req.WorkerID)
 	if err != nil {
-		return workerstate.RefusalNone, err
+		return "", err
 	}
 	err = r.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 		Actor:      actor,
@@ -47,25 +47,25 @@ func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.Settl
 		WritePaths: req.WritePaths,
 	})
 	if err == nil {
-		return workerstate.RefusalNone, nil
+		return "", nil
 	}
 	return classifyAdmissionRefusal(err)
 }
 
-func classifyAdmissionRefusal(err error) (workerstate.NextRefusal, error) {
+func classifyAdmissionRefusal(err error) (wire.WorkerRoundNextRefused, error) {
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil {
-		return workerstate.RefusalNone, err
+		return "", err
 	}
 	reason, _ := reject.Data["reason"].(string)
 	switch reason {
 	case "blueprint_not_found", "plan_not_approved", "implement_workflow_not_ready":
-		return workerstate.RefusalApprovalWithdrawn, nil
+		return wire.WorkerRoundNextRefusedApprovalWithdrawn, nil
 	case "workflow_run_not_runnable":
-		return workerstate.RefusalWorkflowStopped, nil
+		return wire.WorkerRoundNextRefusedWorkflowStopped, nil
 	case "blueprint_write_path_overlap":
-		return workerstate.RefusalWriteOverlap, nil
+		return wire.WorkerRoundNextRefusedWriteOverlap, nil
 	default:
-		return workerstate.RefusalNone, err
+		return "", err
 	}
 }

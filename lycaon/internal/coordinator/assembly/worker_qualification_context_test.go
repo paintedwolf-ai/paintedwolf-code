@@ -163,7 +163,7 @@ func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testin
 	testutil.FailErr(t, "reject r1", err)
 	e.insertJob(t, "job-r2", "implementer")
 	_, err = e.records.AdmitRound(t.Context(), e.coord, workerrecords.Op{ID: "start-r2"}, e.workerID, workerrecords.RoundSpec{
-		JobID: "job-r2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "INSTR_R2_UTF8_FIX",
+		JobID: "job-r2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "INSTR_R2_UTF8_FIX",
 		Goal: "BRIEF_TOKEN_V2", AgentType: "implementer", ScopeMode: "write",
 	})
 	testutil.FailErr(t, "start r2", err)
