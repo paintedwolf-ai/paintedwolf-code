@@ -276,6 +276,17 @@ boot_one() {
   return 0
 }
 
+expect_boot_failure() {
+  local fixture="$1" expected="$2" status=0
+  boot_one "${fixture}" >"${fixture}.log" 2>&1 || status=$?
+  if (( status != expected )); then
+    echo "error: ${fixture##*/} expected exit ${expected}, got ${status}" >&2
+    cat "${fixture}.log" >&2
+    return 1
+  fi
+  echo "self-test: ${fixture##*/} (exit ${status}) — ok" >&2
+}
+
 run_self_test() {
   local self_root base_fix
   self_root="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-self.XXXXXX")"
@@ -283,53 +294,20 @@ run_self_test() {
   base_fix="${self_root}/current"
   bash "${ROOT}/scripts/upgrade-corpus-seed.sh" --out "${base_fix}" --sidecar "${SIDECAR}"
 
-  local d1
-  d1="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-neg-project.XXXXXX")"
-  cp -a "${base_fix}/." "${d1}/"
-  jq '.project_id = "00000000-0000-0000-0000-000000000000"' "${d1}/MANIFEST.json" >"${d1}/MANIFEST.json.tmp"
-  mv "${d1}/MANIFEST.json.tmp" "${d1}/MANIFEST.json"
-  local err1=0
-  local out1
-  boot_one "${d1}" >"${self_root}/case-1.log" 2>&1 || err1=$?
-  out1="$(cat "${self_root}/case-1.log")"
-  rm -rf "${d1}"
-  if (( err1 != 66 )); then
-    echo "error: negative missing-project expected missing-project exit 66; got ${err1}: ${out1}" >&2
-    return 1
-  fi
-  echo "self-test: missing project — ok" >&2
+  local project="${self_root}/missing-project" tool="${self_root}/missing-tool" shape="${self_root}/changed-shape"
+  local missing="00000000-0000-0000-0000-000000000000"
+  cp -a "${base_fix}" "${project}"
+  jq --arg id "${missing}" '.project_id = $id' "${base_fix}/MANIFEST.json" >"${project}/MANIFEST.json"
+  expect_boot_failure "${project}" 66
 
-  local d2
-  d2="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-neg-tool.XXXXXX")"
-  cp -a "${base_fix}/." "${d2}/"
-  jq '.tool_result_message_id = "00000000-0000-0000-0000-000000000000"' "${d2}/MANIFEST.json" >"${d2}/MANIFEST.json.tmp"
-  mv "${d2}/MANIFEST.json.tmp" "${d2}/MANIFEST.json"
-  local err2=0
-  local out2
-  boot_one "${d2}" >"${self_root}/case-2.log" 2>&1 || err2=$?
-  out2="$(cat "${self_root}/case-2.log")"
-  rm -rf "${d2}"
-  if (( err2 != 65 )); then
-    echo "error: negative missing-tool_result expected missing-tool-result exit 65; got ${err2}: ${out2}" >&2
-    return 1
-  fi
-  echo "self-test: missing tool_result — ok" >&2
+  cp -a "${base_fix}" "${tool}"
+  jq --arg id "${missing}" '.tool_result_message_id = $id' "${base_fix}/MANIFEST.json" >"${tool}/MANIFEST.json"
+  expect_boot_failure "${tool}" 65
 
-  local d3
-  d3="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-mismatch.XXXXXX")"
-  cp -a "${base_fix}/." "${d3}/"
-  sqlite3 "${d3}/store.db" 'CREATE INDEX rehearsal_extra_index ON projects(id);'
-  jq --arg digest "$(sha256_hex "${d3}/store.db")" '.store_sha256 = $digest' "${d3}/MANIFEST.json" >"${d3}/MANIFEST.json.tmp"
-  mv "${d3}/MANIFEST.json.tmp" "${d3}/MANIFEST.json"
-  local out3 err3=0
-  boot_one "${d3}" >"${self_root}/case-3.log" 2>&1 || err3=$?
-  out3="$(cat "${self_root}/case-3.log")"
-  rm -rf "${d3}"
-  if (( err3 != 67 )); then
-    echo "error: expected recovery for the changed shape; got ${err3}: ${out3}" >&2
-    return 1
-  fi
-  echo "self-test: equal-marker shape mismatch — ok" >&2
+  cp -a "${base_fix}" "${shape}"
+  sqlite3 "${shape}/store.db" 'CREATE INDEX rehearsal_extra_index ON projects(id);'
+  jq --arg digest "$(sha256_hex "${shape}/store.db")" '.store_sha256 = $digest' "${base_fix}/MANIFEST.json" >"${shape}/MANIFEST.json"
+  expect_boot_failure "${shape}" 67
 
   local before after
   before="$(sha256 "${base_fix}/store.db" | awk '{print $1}')"
