@@ -182,7 +182,7 @@ func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
 	}
 	admit := func(context.Context, Write) error { return nil }
 	_, err := Run(t.Context(), Invocation{
-		Args: []string{mainPath, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'x','better' FROM snapshot;"},
+		Args:   []string{mainPath, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'x','better' FROM snapshot;"},
 		Broker: h, Budget: h, OperationID: "mixed-durable-first", Previews: q, AdmitWrite: admit,
 	})
 	if err == nil || IsDurableOutcome(err) {
