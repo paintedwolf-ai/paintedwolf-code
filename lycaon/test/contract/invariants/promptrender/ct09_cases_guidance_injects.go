@@ -92,7 +92,8 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 	knobs := []casegen.Knob{
 		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
-		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, labels),
+		indexKnob("round", []string{"round", "workspace", "prior_change", "earlier_results"}, labels),
+		indexKnob("carried_subscriptions", []string{"carried_subscriptions"}, []string{"none", "one", "two"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-round", recipient: unscopedRecipient, knobs: knobs,
@@ -108,6 +109,12 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			if knobValue[int](knobs, set, "instructions") == 0 {
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
 			}
+			switch knobValue[int](knobs, set, "carried_subscriptions") {
+			case 1:
+				frame.CarriedSubscriptions = []string{"watch-1"}
+			case 2:
+				frame.CarriedSubscriptions = []string{"watch-1", "watch-2"}
+			}
 			block := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
 			return e.unscopedRender(block.Header), nil
 		},
@@ -121,20 +128,12 @@ func workerContinuationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		func(wr workerRep) string { return wr.ws.AgentID })
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
-		indexKnob("carried_subscriptions", []string{"has_carried_subscriptions", "carried_subscription_count", "carried_subscriptions"}, []string{"none", "one", "two"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-continuation", recipient: interactions.RecipientWorker, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			wr := reps[knobValue[int](knobs, set, "rep")]
-			var carried []string
-			switch knobValue[int](knobs, set, "carried_subscriptions") {
-			case 1:
-				carried = []string{"watch-1"}
-			case 2:
-				carried = []string{"watch-1", "watch-2"}
-			}
-			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, wr.auth.Reader, "wsess-cont", carried)
+			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, wr.auth.Reader, "wsess-cont")
 			if err != nil {
 				return guidanceRender{}, err
 			}

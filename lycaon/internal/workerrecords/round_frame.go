@@ -33,6 +33,7 @@ const (
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
 	Ordinal      int64
+	JobID        string
 	StartedBy    api.WorkerRoundStartedBy
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
@@ -66,6 +67,7 @@ type roundFrameRevKey struct {
 	NextRoundOrd    int64
 	NextMessageSeq  int64
 	RoundOrdinal    int64
+	RoundJobID      string
 	StartedBy       string
 	PrepGeneration  int64
 	PrepCreatedAt   string
@@ -189,6 +191,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		NextRoundOrd:   w.NextRoundOrdinal,
 		NextMessageSeq: w.NextMessageSeq,
 		RoundOrdinal:   current.Ordinal,
+		RoundJobID:     current.JobID,
 		StartedBy:      current.StartedBy,
 	}
 	if current.Ordinal > 1 {
@@ -231,6 +234,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	}
 	frame := RoundFrame{
 		Ordinal:         current.Ordinal,
+		JobID:           current.JobID,
 		StartedBy:       api.WorkerRoundStartedBy(current.StartedBy),
 		Charter:         w.Charter,
 		PriorChange:     rev.PriorChange,

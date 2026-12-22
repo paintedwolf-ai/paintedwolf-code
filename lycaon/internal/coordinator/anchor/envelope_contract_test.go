@@ -224,11 +224,9 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		// The worker message page counts the messages it carries.
 		"message_count": true,
 		// The worker round frame names its round, what it carries and, on a
-		// later round, its starting point and earlier results.
+		// later round, its starting point, earlier results and running subscriptions.
 		"round": true, "has_brief": true, "instruction_count": true,
 		"workspace": true, "prior_change": true, "earlier_results": true,
-		// The worker continuation entry names its carried subscriptions.
-		"has_carried_subscriptions": true, "carried_subscription_count": true,
 		"carried_subscriptions": true, "handle": true,
 	}
 	entries, err := config.List(config.PlatformGuidance)

@@ -64,26 +64,14 @@ func RenderWorkerContinuationEntry(
 	renderer *prompts.InjectRenderer,
 	reader prompts.Reader,
 	sessionID string,
-	carriedSubscriptions []string,
 ) (string, error) {
 	if renderer == nil {
 		return "", fmt.Errorf("inject renderer not configured")
 	}
-	var carried []string
-	for _, handle := range carriedSubscriptions {
-		if s := strings.TrimSpace(handle); s != "" {
-			carried = append(carried, s)
-		}
-	}
-	vars := map[string]any{
-		"has_carried_subscriptions":  len(carried) > 0,
-		"carried_subscription_count": len(carried),
-		"carried_subscriptions":      carried,
-	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerContinuation, anchor.MatchContext{
 		Surface:   "worker",
 		SessionID: sessionID,
-	}, renderer, reader, vars)
+	}, renderer, reader, nil)
 	if err != nil {
 		return "", err
 	}

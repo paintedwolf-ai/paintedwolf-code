@@ -7,21 +7,17 @@ import (
 	"time"
 )
 
-const stateReasonOwnerAccessRevoked = "owner_access_revoked"
-
 // JobTransferReceipt summarizes what happened to a settled job's watches and
 // blocking waits when its worker continued into a next round.
 type JobTransferReceipt struct {
 	CarriedHandles []string
-	RevokedHandles []string
 	RetiredHandles []string
 	CanceledLeases int
 }
 
 // TransferJobWatches hands a settled worker job's live subscriptions to the
 // next round's job in one atomic step, while retiring round-scoped blocking
-// waits and process-handle watches. Subscriptions that fail the next round's
-// authority check are ended with a typed reason and deliver nothing further.
+// waits and process-handle watches.
 func (s *Store) TransferJobWatches(ctx context.Context, sessionID, fromJobID, toJobID string) (JobTransferReceipt, error) {
 	if !s.Configured() {
 		return JobTransferReceipt{}, nil
@@ -37,33 +33,6 @@ func (s *Store) TransferJobWatches(ctx context.Context, sessionID, fromJobID, to
 	}
 
 	fromOwner := JobOwner(sessionID, fromJobID)
-	candidates, err := loadOwnerRegistrationsSnapshot(ctx, s, fromOwner)
-	if err != nil {
-		return JobTransferReceipt{}, err
-	}
-
-	// Evaluate authority outside the write transaction so authority checkers
-	// that query the same SQLite database cannot deadlock on single-conn pools.
-	type authOutcome struct {
-		allowed bool
-		reason  string
-	}
-	authByWatch := make(map[string]authOutcome, len(candidates))
-	for _, reg := range candidates {
-		if isProcessBoundWatch(reg) {
-			continue
-		}
-		if reg.Lifecycle.State != StateLive &&
-			!(reg.Lifecycle.State == StateTerminal && reg.Lifecycle.Outcome == OutcomeCompleted) {
-			continue
-		}
-		nextReg := reg
-		nextReg.Owner.WorkerJobID = toJobID
-		nextReg.Owner = nextReg.Owner.Normalized()
-		allowed, reason := checkWatchAuthority(s, ctx, nextReg)
-		authByWatch[reg.WatchID] = authOutcome{allowed: allowed, reason: reason}
-	}
-
 	now := s.clock.Now()
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -111,21 +80,6 @@ func (s *Store) TransferJobWatches(ctx context.Context, sessionID, fromJobID, to
 			carry = pending > 0
 		}
 		if !carry {
-			continue
-		}
-
-		auth, checked := authByWatch[reg.WatchID]
-		if !checked {
-			auth = authOutcome{allowed: true}
-		}
-		if !auth.allowed {
-			woke, rErr := revokeTransferredWatchTx(ctx, s, tx, reg, now)
-			if rErr != nil {
-				return JobTransferReceipt{}, rErr
-			}
-			retiredWatchIDs = append(retiredWatchIDs, reg.WatchID)
-			receipt.RevokedHandles = append(receipt.RevokedHandles, reg.Handle)
-			wokeAll = append(wokeAll, woke...)
 			continue
 		}
 
@@ -263,21 +217,4 @@ func cancelJobWaitLeasesTx(ctx context.Context, tx *sql.Tx, sessionID, workerJob
 		}
 	}
 	return ids, nil
-}
-
-func revokeTransferredWatchTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, now time.Time) ([]wokeLease, error) {
-	_, woke, err := cancelRegistrationTx(ctx, s, tx, reg, OutcomeSourceLost, now)
-	if err != nil {
-		return nil, err
-	}
-	nowStr := now.UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
-		SET state_reason = ?, updated_at = ?
-		WHERE watch_id = ?`,
-		stateReasonOwnerAccessRevoked, nowStr, reg.WatchID,
-	); err != nil {
-		return nil, err
-	}
-	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
-	return woke, nil
 }

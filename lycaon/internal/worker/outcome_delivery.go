@@ -20,9 +20,9 @@ type SessionOutcomeBridge struct {
 	State                 WorkerCycleWakeState
 	Closure               ProgressClosureArm
 	Inner                 OutcomeProjection
-	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
-	OnJobContinued        func(ctx context.Context, childSessionID, fromJobID, toJobID string)
-	NextRoundJobID        func(ctx context.Context, jobID string) string
+	OnJobRetired          func(ctx context.Context, childSessionID, jobID string) error
+	OnJobContinued        func(ctx context.Context, childSessionID, fromJobID, toJobID string) error
+	NextRoundJobID        func(ctx context.Context, jobID string) (string, error)
 	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
 }
 
@@ -60,12 +60,21 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if status != string(api.WorkerSummaryStatusNeedsDecision) {
 		nextJobID := ""
 		if b.NextRoundJobID != nil {
-			nextJobID = strings.TrimSpace(b.NextRoundJobID(ctx, jobID))
+			var err error
+			nextJobID, err = b.NextRoundJobID(ctx, jobID)
+			if err != nil {
+				return fmt.Errorf("resolve next round for %s: %w", jobID, err)
+			}
+			nextJobID = strings.TrimSpace(nextJobID)
 		}
 		if nextJobID != "" && b.OnJobContinued != nil {
-			b.OnJobContinued(ctx, task.ChildSessionID, jobID, nextJobID)
+			if err := b.OnJobContinued(ctx, task.ChildSessionID, jobID, nextJobID); err != nil {
+				return fmt.Errorf("transfer worker watches for %s: %w", jobID, err)
+			}
 		} else if b.OnJobRetired != nil {
-			b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+			if err := b.OnJobRetired(ctx, task.ChildSessionID, jobID); err != nil {
+				return fmt.Errorf("retire worker watches for %s: %w", jobID, err)
+			}
 		}
 	}
 	watchClaimed := false
@@ -110,7 +119,9 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		return errors.Join(errs...)
 	}
 	if b.OnJobRetired != nil {
-		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+		if retireErr := b.OnJobRetired(ctx, task.ChildSessionID, jobID); retireErr != nil {
+			return fmt.Errorf("retire worker watches for %s: %w", jobID, retireErr)
+		}
 	}
 	// Explicit cancellation does not wake the coordinator.
 	if !errors.Is(err, context.Canceled) {

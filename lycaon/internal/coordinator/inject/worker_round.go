@@ -38,9 +38,16 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	if renderer == nil || (brief == "" && len(frame.Instructions) == 0) {
 		return WorkerMessagesBlock{}
 	}
+	var carried []string
+	for _, handle := range frame.CarriedSubscriptions {
+		if s := strings.TrimSpace(handle); s != "" {
+			carried = append(carried, s)
+		}
+	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
 		"round": frame.Ordinal, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
 		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
+		"carried_subscriptions": carried,
 	})
 	if err != nil || strings.TrimSpace(header) == "" {
 		return WorkerMessagesBlock{}

@@ -41,20 +41,19 @@ func (e *LocalWorkerExecutor) AbortWorkerRuntime(ctx context.Context, task api.W
 }
 
 type LocalWorkerExecutor struct {
-	Sessions             WorkerExecutionSessions
-	Prompts              WorkerPromptExecution
-	Transcripts          workercloseout.WorkerSummaryResolver
-	Cancellations        WorkerPromptCancellation
-	Graceful             WorkerGracefulCloseout
-	WorkerCancellations  WorkerCancellationRuntime
-	ChildSessions        WorkerChildSessionBinder
-	Workspace            WorkerProjectRoots
-	Injects              *prompts.InjectRenderer
-	TouchPaths           session.WorkerPhaseTouchPathsSource
-	Reports              ChangeReportDeps
-	Waits                *awaitstore.Store
-	SettlementRounds     SettlementRoundReader
-	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) []string
+	Sessions            WorkerExecutionSessions
+	Prompts             WorkerPromptExecution
+	Transcripts         workercloseout.WorkerSummaryResolver
+	Cancellations       WorkerPromptCancellation
+	Graceful            WorkerGracefulCloseout
+	WorkerCancellations WorkerCancellationRuntime
+	ChildSessions       WorkerChildSessionBinder
+	Workspace           WorkerProjectRoots
+	Injects             *prompts.InjectRenderer
+	TouchPaths          session.WorkerPhaseTouchPathsSource
+	Reports             ChangeReportDeps
+	Waits               *awaitstore.Store
+	SettlementRounds    SettlementRoundReader
 }
 
 // SettlementRoundReader reports whether a job runs a round admitted at
@@ -141,11 +140,7 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	}
 	var prompt string
 	if isContinuation {
-		var carried []string
-		if e.CarriedSubscriptions != nil && strings.TrimSpace(task.ChildSessionID) != "" {
-			carried = e.CarriedSubscriptions(ctx, task.ChildSessionID, task.ID)
-		}
-		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID, carried)
+		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID)
 		if err != nil {
 			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)
 		}

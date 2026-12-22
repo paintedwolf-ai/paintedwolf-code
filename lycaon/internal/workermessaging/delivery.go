@@ -155,7 +155,11 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (inject.Wo
 		PriorLegStatus:  frame.PriorLegStatus,
 	}
 	if d.CarriedSubscriptions != nil {
-		out.CarriedSubscriptions = d.CarriedSubscriptions(ctx, sess.ID, strings.TrimSpace(workercontext.Job(ctx)))
+		jobID := strings.TrimSpace(workercontext.Job(ctx))
+		if jobID == "" {
+			jobID = strings.TrimSpace(frame.JobID)
+		}
+		out.CarriedSubscriptions = d.CarriedSubscriptions(ctx, sess.ID, jobID)
 	}
 	for _, m := range frame.Instructions {
 		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})

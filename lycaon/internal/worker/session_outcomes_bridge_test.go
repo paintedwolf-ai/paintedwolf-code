@@ -3,16 +3,13 @@ package worker
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -312,17 +309,19 @@ func TestSessionOutcomeBridgePassesWatchesOnWhenNextRoundExists(t *testing.T) {
 	var continuedFrom, continuedTo, retiredJob string
 	bridge := &SessionOutcomeBridge{
 		Results: stubWorkerWatchResultProjection{task: task},
-		NextRoundJobID: func(_ context.Context, jobID string) string {
+		NextRoundJobID: func(_ context.Context, jobID string) (string, error) {
 			if jobID == "job-1" {
-				return "job-2"
+				return "job-2", nil
 			}
-			return ""
+			return "", nil
 		},
-		OnJobContinued: func(_ context.Context, _, fromJobID, toJobID string) {
+		OnJobContinued: func(_ context.Context, _, fromJobID, toJobID string) error {
 			continuedFrom, continuedTo = fromJobID, toJobID
+			return nil
 		},
-		OnJobRetired: func(_ context.Context, _, jobID string) {
+		OnJobRetired: func(_ context.Context, _, jobID string) error {
 			retiredJob = jobID
+			return nil
 		},
 	}
 
@@ -360,20 +359,68 @@ func TestSessionOutcomeBridgePassesWatchesOnWhenNextRoundExists(t *testing.T) {
 	}
 }
 
-func TestContinuationEntryFactsCarriedSubscriptions(t *testing.T) {
-	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})
-	inj := prompts.NewInjectRenderer(pe)
-
-	reader := testPreambleReader(t)
-	withoutSubs, err := RenderWorkerContinuationEntry(t.Context(), inj, reader, "sess-1", nil)
-	testutil.FailErr(t, "render without carried subscriptions", err)
-	if strings.Contains(withoutSubs, "watch-1") {
-		t.Fatalf("expected no subscription handles when none carried, got %q", withoutSubs)
+func TestSessionOutcomeBridgePropagatesWatchHandoverErrors(t *testing.T) {
+	task := workeroutcomes.SummaryInput{
+		JobID:           "job-1",
+		ParentSessionID: "parent-1",
+		ChildSessionID:  "child-1",
 	}
+	readErr := errors.New("next round lookup failed")
+	transferErr := errors.New("watch transfer failed")
+	retireErr := errors.New("watch retire failed")
 
-	withSubs, err := RenderWorkerContinuationEntry(t.Context(), inj, reader, "sess-1", []string{"watch-1", "watch-2"})
-	testutil.FailErr(t, "render with carried subscriptions", err)
-	if !strings.Contains(withSubs, "`watch-1`, `watch-2`") {
-		t.Fatalf("expected carried subscription handles in continuation entry, got %q", withSubs)
-	}
+	t.Run("next round lookup error retires nothing", func(t *testing.T) {
+		var retired bool
+		bridge := &SessionOutcomeBridge{
+			Results: stubWorkerWatchResultProjection{task: task},
+			NextRoundJobID: func(context.Context, string) (string, error) {
+				return "", readErr
+			},
+			OnJobRetired: func(context.Context, string, string) error {
+				retired = true
+				return nil
+			},
+		}
+		err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
+		if !errors.Is(err, readErr) {
+			t.Fatalf("error = %v, want %v", err, readErr)
+		}
+		if retired {
+			t.Fatal("OnJobRetired must not run when NextRoundJobID fails")
+		}
+	})
+
+	t.Run("transfer error fails outcome delivery", func(t *testing.T) {
+		bridge := &SessionOutcomeBridge{
+			Results: stubWorkerWatchResultProjection{task: task},
+			NextRoundJobID: func(context.Context, string) (string, error) {
+				return "job-2", nil
+			},
+			OnJobContinued: func(context.Context, string, string, string) error {
+				return transferErr
+			},
+		}
+		err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
+		if !errors.Is(err, transferErr) {
+			t.Fatalf("error = %v, want %v", err, transferErr)
+		}
+	})
+
+	t.Run("retire error fails outcome delivery on complete and failure", func(t *testing.T) {
+		bridge := &SessionOutcomeBridge{
+			Results: stubWorkerWatchResultProjection{task: task},
+			NextRoundJobID: func(context.Context, string) (string, error) {
+				return "", nil
+			},
+			OnJobRetired: func(context.Context, string, string) error {
+				return retireErr
+			},
+		}
+		if err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}); !errors.Is(err, retireErr) {
+			t.Fatalf("OnWorkerComplete error = %v, want %v", err, retireErr)
+		}
+		if err := bridge.OnWorkerFailed(t.Context(), "job-1", errors.New("boom")); !errors.Is(err, retireErr) {
+			t.Fatalf("OnWorkerFailed error = %v, want %v", err, retireErr)
+		}
+	})
 }

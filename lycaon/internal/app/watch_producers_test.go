@@ -2,16 +2,21 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/app/boards"
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/server"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -20,12 +25,15 @@ import (
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -169,7 +177,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	bridge := &worker.SessionOutcomeBridge{}
 	bindWorkerOutcomeWatches(b, bridge)
-	bridge.OnJobRetired(t.Context(), "child-bridge-1", "job-1")
+	testutil.FailErr(t, "retire job-1", bridge.OnJobRetired(t.Context(), "child-bridge-1", "job-1"))
 	probe := watchIngressProbe{
 		store: ws, owner: watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID},
 		matched: map[string]bool{},
@@ -226,15 +234,13 @@ func TestBindWorkerOutcomeWatchesTransfersSubscriptionsAcrossRounds(t *testing.T
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
-	exec := &worker.LocalWorkerExecutor{}
+	msgDelivery := &workermessaging.Delivery{}
 	b := &serveBuilder{
-		startup: startupBootstrap{ctx: t.Context(), resources: newRuntimeResources()},
-		storage: persistence.Runtime{Database: database, Sessions: repos},
-		workerRuntime: &workerruntime.Runtime{
-			Cancel:   &worker.CancelService{},
-			Executor: exec,
-		},
-		server: server.Runtime{Coordinator: rt},
+		startup:       startupBootstrap{ctx: t.Context(), resources: newRuntimeResources()},
+		storage:       persistence.Runtime{Database: database, Sessions: repos},
+		boards:        &boards.Runtime{WorkerMessages: msgDelivery},
+		workerRuntime: &workerruntime.Runtime{Cancel: &worker.CancelService{}},
+		server:        server.Runtime{Coordinator: rt},
 	}
 	wireWatchProducers(b, ws)
 	bridge := &worker.SessionOutcomeBridge{}
@@ -248,22 +254,262 @@ func TestBindWorkerOutcomeWatchesTransfersSubscriptionsAcrossRounds(t *testing.T
 	})
 	testutil.FailErr(t, "register worker subscription", err)
 
-	nextID := bridge.NextRoundJobID(t.Context(), "job-round-1")
+	nextID, err := bridge.NextRoundJobID(t.Context(), "job-round-1")
+	testutil.FailErr(t, "resolve next round for job-round-1", err)
 	if nextID != "job-round-2" {
 		t.Fatalf("expected next round job-round-2, got %q", nextID)
 	}
-	bridge.OnJobContinued(t.Context(), childID, "job-round-1", nextID)
+	testutil.FailErr(t, "transfer job-round-1 watches", bridge.OnJobContinued(t.Context(), childID, "job-round-1", nextID))
 
-	carried := exec.CarriedSubscriptions(t.Context(), childID, "job-round-2")
+	carried := msgDelivery.CarriedSubscriptions(t.Context(), childID, "job-round-2")
 	if len(carried) != 1 || carried[0] != sub.Handle {
-		t.Fatalf("expected Executor.CarriedSubscriptions [%s], got %+v", sub.Handle, carried)
+		t.Fatalf("expected WorkerMessages.CarriedSubscriptions [%s], got %+v", sub.Handle, carried)
 	}
 
-	if none := bridge.NextRoundJobID(t.Context(), "job-round-2"); none != "" {
+	none, err := bridge.NextRoundJobID(t.Context(), "job-round-2")
+	testutil.FailErr(t, "resolve next round for job-round-2", err)
+	if none != "" {
 		t.Fatalf("expected no next round for job-round-2, got %q", none)
 	}
-	bridge.OnJobRetired(t.Context(), childID, "job-round-2")
-	if after := exec.CarriedSubscriptions(t.Context(), childID, "job-round-2"); len(after) != 0 {
+	testutil.FailErr(t, "retire job-round-2 watches", bridge.OnJobRetired(t.Context(), childID, "job-round-2"))
+	if after := msgDelivery.CarriedSubscriptions(t.Context(), childID, "job-round-2"); len(after) != 0 {
 		t.Fatalf("expected no carried subscriptions after retirement, got %+v", after)
+	}
+}
+
+type stubAppWatchResultProjection struct {
+	tasks map[string]workeroutcomes.SummaryInput
+}
+
+func (s stubAppWatchResultProjection) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+	task, ok := s.tasks[jobID]
+	return task, ok
+}
+
+func (s stubAppWatchResultProjection) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
+	return r.Status, nil
+}
+
+func (s stubAppWatchResultProjection) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
+	return nil
+}
+
+func (s stubAppWatchResultProjection) RecordTerminalProof(context.Context, string, string, string) error {
+	return nil
+}
+
+func (s stubAppWatchResultProjection) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
+	return anchor.Envelope{}
+}
+
+func TestBindWorkerOutcomeWatchesFaultInjectionRetiresNothingAndRetries(t *testing.T) {
+	database := testdbfixture.Open(t, "watch_round_faults.db")
+	rootDir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
+	repos := sessionstore.NewSQL(database)
+
+	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	childID := "child-fault-1"
+	testdbseed.InsertChildSession(t, database, childID, parent.ID)
+
+	for _, job := range []struct {
+		id     string
+		status string
+	}{
+		{"job-fault-1", "complete"},
+		{"job-fault-2", "pending"},
+	} {
+		_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', '2026-12-21T12:00:00Z')`,
+			job.id, testdbseed.DefaultProjectID, parent.ID, childID, job.status)
+		testutil.FailErr(t, "insert "+job.id, err)
+	}
+	_, err = database.ExecContext(t.Context(), `INSERT INTO workers
+		(id, session_id, project_id, name, agent_type, scope_mode, charter_json, child_session_id, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at)
+		VALUES ('w-fault', ?, ?, 'fixer', 'implementer', 'write', '{"goal":"work"}', ?, 3, 1, 'op-wf', '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
+		parent.ID, testdbseed.DefaultProjectID, childID)
+	testutil.FailErr(t, "insert worker", err)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
+		VALUES ('w-fault', 1, 'job-fault-1', 'local', 'op-rf1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
+		       ('w-fault', 2, 'job-fault-2', 'local', 'op-rf2', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
+	testutil.FailErr(t, "insert worker rounds", err)
+
+	clock := testutil.NewFakeClock(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+	ws := watch.NewStore(database, clock)
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
+
+	b := &serveBuilder{
+		startup:       startupBootstrap{ctx: t.Context(), resources: newRuntimeResources()},
+		storage:       persistence.Runtime{Database: database, Sessions: repos},
+		workerRuntime: &workerruntime.Runtime{Cancel: &worker.CancelService{}},
+		server:        server.Runtime{Coordinator: rt},
+	}
+	wireWatchProducers(b, ws)
+	bridge := &worker.SessionOutcomeBridge{
+		Results: stubAppWatchResultProjection{
+			tasks: map[string]workeroutcomes.SummaryInput{
+				"job-fault-1": {JobID: "job-fault-1", ParentSessionID: parent.ID, ChildSessionID: childID},
+				"job-fault-2": {JobID: "job-fault-2", ParentSessionID: parent.ID, ChildSessionID: childID},
+			},
+		},
+	}
+	bindWorkerOutcomeWatches(b, bridge)
+
+	r1Owner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: childID, WorkerJobID: "job-fault-1"}
+	r2Owner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: childID, WorkerJobID: "job-fault-2"}
+	sub, err := ws.Register(t.Context(), watch.RegisterRequest{
+		Owner:      r1Owner,
+		Delivery:   watch.DeliveryCollect,
+		Repeat:     true,
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Path: "src"}},
+	})
+	testutil.FailErr(t, "register subscription", err)
+
+	// Fault 1: resolveNextRoundJobID read error must fail delivery and retire nothing.
+	_, err = database.ExecContext(t.Context(), `ALTER TABLE worker_rounds RENAME TO worker_rounds_bak`)
+	testutil.FailErr(t, "inject read fault", err)
+	err = bridge.OnWorkerComplete(t.Context(), "job-fault-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
+	_, restoreErr := database.ExecContext(t.Context(), `ALTER TABLE worker_rounds_bak RENAME TO worker_rounds`)
+	testutil.FailErr(t, "restore worker_rounds", restoreErr)
+	if err == nil {
+		t.Fatal("expected OnWorkerComplete to fail when resolveNextRoundJobID read fails")
+	}
+	liveR1, err := ws.LiveSubscriptionHandles(t.Context(), r1Owner)
+	testutil.FailErr(t, "live handles after read fault", err)
+	if len(liveR1) != 1 || liveR1[0] != sub.Handle {
+		t.Fatalf("expected subscription %s still live on job-fault-1 after read fault, got %+v", sub.Handle, liveR1)
+	}
+
+	// Fault 2: TransferJobWatches write error must fail delivery and retire nothing.
+	_, err = database.ExecContext(t.Context(), `CREATE TRIGGER fail_watch_transfer
+		BEFORE UPDATE ON watch_registrations
+		BEGIN SELECT RAISE(ABORT, 'injected transfer write fault'); END`)
+	testutil.FailErr(t, "inject transfer fault", err)
+	err = bridge.OnWorkerComplete(t.Context(), "job-fault-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
+	_, dropErr := database.ExecContext(t.Context(), `DROP TRIGGER fail_watch_transfer`)
+	testutil.FailErr(t, "drop transfer fault", dropErr)
+	if err == nil {
+		t.Fatal("expected OnWorkerComplete to fail when TransferJobWatches write fails")
+	}
+	liveR1, err = ws.LiveSubscriptionHandles(t.Context(), r1Owner)
+	testutil.FailErr(t, "live handles after transfer fault", err)
+	if len(liveR1) != 1 || liveR1[0] != sub.Handle {
+		t.Fatalf("expected subscription %s still live on job-fault-1 after transfer fault, got %+v", sub.Handle, liveR1)
+	}
+
+	// Retry completes the transfer to job-fault-2.
+	testutil.FailErr(t, "retry OnWorkerComplete for job-fault-1", bridge.OnWorkerComplete(t.Context(), "job-fault-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}))
+	liveR2, err := ws.LiveSubscriptionHandles(t.Context(), r2Owner)
+	testutil.FailErr(t, "live handles on job-fault-2 after retry", err)
+	if len(liveR2) != 1 || liveR2[0] != sub.Handle {
+		t.Fatalf("expected subscription %s transferred to job-fault-2 on retry, got %+v", sub.Handle, liveR2)
+	}
+
+	// Fault 3: RetireOwner write error when no next round follows must fail delivery and retry.
+	_, err = database.ExecContext(t.Context(), `CREATE TRIGGER fail_watch_retire
+		BEFORE UPDATE ON watch_registrations
+		BEGIN SELECT RAISE(ABORT, 'injected retire write fault'); END`)
+	testutil.FailErr(t, "inject retire fault", err)
+	err = bridge.OnWorkerComplete(t.Context(), "job-fault-2", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+	_, dropErr = database.ExecContext(t.Context(), `DROP TRIGGER fail_watch_retire`)
+	testutil.FailErr(t, "drop retire fault", dropErr)
+	if err == nil {
+		t.Fatal("expected OnWorkerComplete to fail when RetireOwner write fails")
+	}
+	liveR2, err = ws.LiveSubscriptionHandles(t.Context(), r2Owner)
+	testutil.FailErr(t, "live handles after retire fault", err)
+	if len(liveR2) != 1 || liveR2[0] != sub.Handle {
+		t.Fatalf("expected subscription %s still live on job-fault-2 before retry, got %+v", sub.Handle, liveR2)
+	}
+
+	// Retry completes retirement.
+	testutil.FailErr(t, "retry OnWorkerComplete for job-fault-2", bridge.OnWorkerComplete(t.Context(), "job-fault-2", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
+	liveR2, err = ws.LiveSubscriptionHandles(t.Context(), r2Owner)
+	testutil.FailErr(t, "live handles after final retire retry", err)
+	if len(liveR2) != 0 {
+		t.Fatalf("expected 0 live handles on job-fault-2 after retire retry, got %+v", liveR2)
+	}
+}
+
+func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	t.Setenv("LYCAON_API_TOKEN", "test-token")
+
+	root := t.TempDir()
+	built, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
+	testutil.FailErr(t, "Build", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close built app", built.Close()) })
+
+	testdbseed.InsertProjectRoot(t, built.DB, testdbseed.DefaultProjectID, root)
+	parent, err := built.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	testutil.FailErr(t, "create parent session", err)
+
+	sqlDB, ok := built.DB.(*db.Store)
+	if !ok {
+		t.Fatalf("expected *db.Store, got %T", built.DB)
+	}
+	childID := "child-opening-1"
+	testdbseed.InsertChildSession(t, sqlDB, childID, parent.ID)
+	for _, job := range []struct {
+		id     string
+		status string
+	}{
+		{"job-open-1", "complete"},
+		{"job-open-2", "running"},
+	} {
+		_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', '2026-12-21T12:00:00Z')`,
+			job.id, testdbseed.DefaultProjectID, parent.ID, childID, job.status)
+		testutil.FailErr(t, "insert "+job.id, err)
+	}
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO workers
+		(id, session_id, project_id, name, agent_type, scope_mode, charter_json, child_session_id, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at)
+		VALUES ('w-open', ?, ?, 'fixer', 'implementer', 'write', '{"goal":"Finish the parser"}', ?, 3, 1, 'op-wo', '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
+		parent.ID, testdbseed.DefaultProjectID, childID)
+	testutil.FailErr(t, "insert worker", err)
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
+		VALUES ('w-open', 1, 'job-open-1', 'local', 'op-ro1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
+		       ('w-open', 2, 'job-open-2', 'local', 'op-ro2', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
+	testutil.FailErr(t, "insert worker rounds", err)
+
+	ws := built.CoordinatorRuntime.CoordinatorLoop().Waits.Subscriptions.WatchStore()
+	if ws == nil {
+		t.Fatal("expected watch store wired by Build")
+	}
+	sub, err := ws.Register(t.Context(), watch.RegisterRequest{
+		Owner:      watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: childID, WorkerJobID: "job-open-1"},
+		Delivery:   watch.DeliveryCollect,
+		Repeat:     true,
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Path: "src"}},
+	})
+	testutil.FailErr(t, "register round 1 subscription", err)
+	_, err = ws.TransferJobWatches(t.Context(), childID, "job-open-1", "job-open-2")
+	testutil.FailErr(t, "transfer watch to round 2", err)
+
+	childSess := &api.Session{ID: childID, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID}
+	msgDelivery := built.Sessions.Manager.Coordinator.Assembly.MessageDelivery
+	if msgDelivery == nil {
+		t.Fatal("expected MessageDelivery wired by Build")
+	}
+	frame, hasFrame, err := msgDelivery.RoundFrame(workercontext.WithJob(t.Context(), "job-open-2"), childSess)
+	testutil.FailErr(t, "RoundFrame for round 2", err)
+	if !hasFrame {
+		t.Fatal("expected round 2 frame")
+	}
+	if len(frame.CarriedSubscriptions) != 1 || frame.CarriedSubscriptions[0] != sub.Handle {
+		t.Fatalf("expected RoundFrame.CarriedSubscriptions [%s], got %+v", sub.Handle, frame.CarriedSubscriptions)
+	}
+	block := inject.RenderWorkerRoundBlock(t.Context(), built.Workers.InjectRenderer, childID, frame)
+	if !strings.Contains(block.Header, sub.Handle) {
+		t.Fatalf("expected round 2 opening to name live subscription %s, got %q", sub.Handle, block.Header)
+	}
+	if !strings.Contains(block.Header, "Background processes from the previous round have ended.") {
+		t.Fatalf("expected round 2 opening to state previous round processes ended, got %q", block.Header)
 	}
 }
