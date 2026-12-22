@@ -158,7 +158,7 @@ func runReadtags(inv *invocation) error {
 	} else if preNegotiated != nil {
 		preNegotiated.Decline("ineligible_options")
 	}
-	return emitReadtagsResults(inv, opts, limits, ledger, selected, filterAST, sorterAST, formatterAST)
+	return emitReadtagsResults(inv, opts, limits, ledger, selected, pf.fileEscaped(), filterAST, sorterAST, formatterAST)
 }
 
 func emitReadtagsResults(
@@ -167,6 +167,7 @@ func emitReadtagsResults(
 	limits readtagsExprLimits,
 	ledger *rtMemoryLedger,
 	selected []tagEntry,
+	fileEscaped bool,
 	filterAST, sorterAST, formatterAST *rtExpr,
 ) error {
 	var engine textsearch.POSIXEngine
@@ -176,9 +177,10 @@ func emitReadtagsResults(
 
 	// Apply -Q filter expression.
 	if filterAST != nil {
-		selected, err = filterReadtagsEntries(inv, selected, filterAST, limits, engine, ledger)
-		if err != nil {
-			return err
+		var filterErr error
+		selected, filterErr = filterReadtagsEntries(inv, selected, filterAST, limits, engine, ledger)
+		if filterErr != nil {
+			return filterErr
 		}
 	}
 
@@ -206,7 +208,7 @@ func emitReadtagsResults(
 			return memErr
 		}
 		defer relLine()
-		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, pf.fileEscaped())
+		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, fileEscaped)
 		return inv.out.text(line)
 	}
 
