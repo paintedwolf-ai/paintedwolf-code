@@ -421,9 +421,13 @@ func (b *serveBuilder) coordinationRecordsAuthority() (*workeradmission.Coordina
 		}
 		return evaluateCoordinationRuleDenial(ctx, b.execution.Host.Authority.ApprovalGate(), projectID, sessionID, rootSessionID)
 	}
+	var reader workerops.Reader
+	if b.boards != nil {
+		reader = b.boards.WorkerReader()
+	}
 	tracker := &workerops.CoordinationDeniedTracker{
 		DB:              b.storage.Database,
-		Reader:          b.boards.WorkerReader(),
+		Reader:          reader,
 		CheckRuleDenial: checkRuleDenial,
 	}
 	gate := &workeradmission.CoordinationRecordsGate{

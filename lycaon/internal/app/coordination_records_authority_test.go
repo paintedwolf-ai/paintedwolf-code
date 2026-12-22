@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/app/boards"
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -98,7 +97,6 @@ func TestCoordinationRecordsAuthorityWiringClosures(t *testing.T) {
 
 	b := &serveBuilder{
 		agents:    configuration.Agents{Registry: orchestrationtest.Registry(t)},
-		boards:    &boards.Runtime{},
 		execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
 	}
 	gate, tracker := b.coordinationRecordsAuthority()
