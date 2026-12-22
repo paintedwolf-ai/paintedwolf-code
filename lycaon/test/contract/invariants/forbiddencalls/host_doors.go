@@ -57,12 +57,16 @@ var hostDoors = []invariants.Invariant{{
 	Name:    "dot-path-reads-have-one-authority",
 	Claim:   "Dotted-path reads of workflow variables go through conditions.DotPathGet.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/conditions", "DotPathGet")},
-	Exempt:  []invariants.Exemption{{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"}},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/conditions/vars.go:DotPathGet", Reason: "the workflow variable reader"},
+		{Key: "internal/conditions/vars.go:DotPathSet", Reason: "walks to the parent before writing a key"},
+		{Key: "internal/conditions/vars.go:SetDotPath", Reason: "creates missing maps before writing a key"},
+		{Key: "internal/conditions/vars.go:DeleteDotPath", Reason: "walks to the parent before deleting a key"},
+		{Key: "internal/conditions/human_approval_domain.go:dotPathString", Reason: "string-only lookup with literal keys, unlike DotPathGet it neither trims the path nor rejects an empty key"},
+		{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/conditions") {
-				continue
-			}
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if walksDotSeparatedPath(r, f, fn.Body) {
 					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s walks a dotted path; call conditions.DotPathGet", fn.Name.Name)
@@ -84,9 +88,6 @@ var hostDoors = []invariants.Invariant{{
 			{Pkg: "net/http", Name: "PostForm"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/httpclient") {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "http.%s has no deadline; use internal/httpclient", ref.Object.Name)
 			}, unboundedHTTP...)
@@ -200,6 +201,9 @@ var egressSeams = []invariants.Invariant{{
 	Name:    "argv-has-one-whitespace-vocabulary",
 	Claim:   "The argv tokenizer and renderer share one whitespace vocabulary, defined in internal/argv/whitespace.go.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/argv/whitespace.go")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/argv/whitespace.go", Reason: "defines the shared tokenizer and renderer grammar"},
+	},
 	Check: func(r *invariants.Run) {
 		whitespaceTargets := []invariants.Identity{
 			{Pkg: "strings", Name: "TrimSpace"},
@@ -213,15 +217,12 @@ var egressSeams = []invariants.Invariant{{
 			{Pkg: "unicode", Name: "IsSpace"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/argv") {
-			if f.Rel == "internal/argv/whitespace.go" {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "calls %s; ask trimCommandLine, trimmedEdge or argSeparator", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Rel, "calls %s; ask trimCommandLine, trimmedEdge or argSeparator", ref.Object.Name)
 			}, whitespaceTargets...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if v, ok := n.(*ast.BasicLit); ok && v.Kind == token.CHAR && isWhitespaceRune(v.Value) {
-					r.ReportAt(v.Pos(), f.Site(v.Pos()), "names the whitespace literal %s; ask argSeparator or trimmedEdge", v.Value)
+					r.ReportAt(v.Pos(), f.Rel, "names the whitespace literal %s; ask argSeparator or trimmedEdge", v.Value)
 				}
 				return true
 			})

@@ -78,11 +78,14 @@ var concurrency = []invariants.Invariant{{
 		invariants.Func("internal/coordinator/loopwake", "Admission.loopDeps"),
 		invariants.Func("internal/coordinator/loopwake", "Admission.setDeps"),
 	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/coordinator/loopwake/admission.go:loopDeps", Reason: "reads under depsMu"},
+		{Key: "internal/coordinator/loopwake/admission.go:setDeps", Reason: "writes under depsMu"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/coordinator/loopwake") {
 			f.Funcs(func(fn *ast.FuncDecl) {
-				if invariants.ReceiverType(fn) != "Admission" || fn.Name.Name == "loopDeps" || fn.Name.Name == "setDeps" ||
-					len(fn.Recv.List[0].Names) == 0 {
+				if invariants.ReceiverType(fn) != "Admission" || len(fn.Recv.List[0].Names) == 0 {
 					return
 				}
 				recv := fn.Recv.List[0].Names[0].Name
@@ -104,14 +107,14 @@ var isolation = []invariants.Invariant{{
 	Name:    "isolation-codes-have-one-registry",
 	Claim:   "Isolation codes come from the outcome registry's constants.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/isolation/outcomes.go")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/isolation/outcomes.go", Reason: "defines the isolation outcome registry"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if f.Rel == "internal/isolation/outcomes.go" {
-				continue
-			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.HasPrefix(value, "SANDBOX_") || strings.HasPrefix(value, "REMOTE_PACKAGE_EXECUTION_") {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "isolation code %s outside internal/isolation/outcomes.go", value)
+					r.ReportAt(lit.Pos(), f.Rel, "isolation code %s outside internal/isolation/outcomes.go", value)
 				}
 			})
 		}
@@ -140,7 +143,7 @@ var isolation = []invariants.Invariant{{
 			snib.Side{Name: "allowed verdicts", Items: invariants.ValuesAt(r.Declaration("internal/gate", "Verdict").Pos, []string{"Ask", "Silent"})},
 			snib.Side{Name: "gate.Verdict constants", Items: verdicts},
 		)
-		minted := map[string]int{}
+		minted := map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
@@ -148,15 +151,13 @@ var isolation = []invariants.Invariant{{
 					return true
 				}
 				site := f.Site(lit.Pos())
-				minted[site]++
+				if minted[site] {
+					r.ReportAt(lit.Pos(), site+":duplicate", "more than one hard deny")
+				}
+				minted[site] = true
 				r.ReportAt(lit.Pos(), site, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
 				return true
 			})
-		}
-		for site, n := range minted {
-			if n > 1 {
-				r.Report("%s mints %d hard denies, want one", site, n)
-			}
 		}
 	},
 }}
@@ -239,17 +240,11 @@ var person = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		acting := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/people", Name: "Acting"}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/people") {
-				continue
-			}
 			f.Funcs(func(fn *ast.FuncDecl) {
-				calls := false
-				r.RefsTo(f, fn.Body, func(invariants.Reference) {
-					calls = true
+				key := f.Dir + ":" + invariants.FuncName(fn)
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					r.ReportAt(ref.Pos, key, "people.Acting credits the host's person outside admitted authorship")
 				}, acting)
-				if key := f.Dir + ":" + invariants.FuncName(fn); calls && !r.Exempt(key) {
-					r.Report("%s: people.Acting credits the host's person outside admitted authorship", key)
-				}
 			})
 		}
 	},

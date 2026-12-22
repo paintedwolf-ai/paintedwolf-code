@@ -31,6 +31,13 @@ var processLifetime = []invariants.Invariant{{
 	Name:    "program-lookups-use-the-resolved-path",
 	Claim:   "Program lookups use the engine's resolved PATH: a GUI-launched engine inherits a minimal process PATH that misses tools every child can run.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "LookPath"), invariants.Func("internal/exec", "EffectivePathValue")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/exec/resolved_path.go:EffectivePathValue", Reason: "process fallback when no engine path is configured"},
+		{Key: "internal/exec/resolved_path.go:<package>", Reason: "binds the executable lookup for the shared resolver"},
+		{Key: "internal/exec/protected_launch_linux.go:init", Reason: "resolves protected launch helpers before startup"},
+		{Key: "internal/exec/protected_launch_linux.go:resolveRelayedProgram", Reason: "resolves the program in the relay environment"},
+		{Key: "internal/confine/helper.go:runHelper", Reason: "resolves the target after entering confinement"},
+	},
 	Check: func(r *invariants.Run) {
 		lookPath := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
 		envTargets := []invariants.Identity{
@@ -38,9 +45,6 @@ var processLifetime = []invariants.Invariant{{
 			{Pkg: "os", Name: "LookupEnv"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/exec", "internal/confine") {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "os/exec.LookPath searches the process PATH; use internal/exec")
 			}, lookPath)

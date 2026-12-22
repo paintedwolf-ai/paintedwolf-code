@@ -17,13 +17,13 @@ var testInfrastructure = []invariants.Invariant{{
 	Name:    "goleak-through-testutil",
 	Claim:   "Leak teardown and its ignore list are shared through one seam.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/resourceguard", "VerifyNoLeaks")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/testutil/resourceguard/leakcheck.go", Reason: "central teardown and ignore list"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
-			if f.Rel == "internal/testutil/resourceguard/leakcheck.go" {
-				continue
-			}
 			r.PackageRefs(f, f.Syntax(), "go.uber.org/goleak", func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Rel, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
 			})
 		}
 	},
@@ -120,6 +120,14 @@ var testInfrastructure = []invariants.Invariant{{
 		invariants.Func("internal/testutil", "CheckoutRoot"),
 		invariants.Package("internal/testutil/gittest"),
 	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/git/manager_introspection_test.go:initGitRepo", Reason: "seeds the manager introspection repository"},
+		{Key: "internal/git/option_injection_test.go:optionInjectionRepo", Reason: "prepares the repository used to exercise option injection"},
+		{Key: "internal/git/last_touch_test.go:TestGitManagerLastTouchByPath", Reason: "sets up per-path history"},
+		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitIgnoresRepoHooksPath", Reason: "isolates repository hook configuration"},
+		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitKeepsUserIdentity", Reason: "isolates user identity configuration"},
+		{Key: "internal/git/stash_test.go:TestGitManagerPushPullAheadBehind", Reason: "creates a bare remote"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
 			f.Funcs(func(fn *ast.FuncDecl) {
@@ -129,13 +137,10 @@ var testInfrastructure = []invariants.Invariant{{
 					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
 				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
 					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use testutil.CheckoutRoot", fn.Name.Name)
-				case fn.Name.Name == "initGitRepo" && !invariants.Under(f, "internal/git"):
+				case fn.Name.Name == "initGitRepo":
 					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "initGitRepo; use internal/testutil/gittest")
 				}
 			})
-			if invariants.Under(f, "internal/git", "internal/testutil/gittest") {
-				continue
-			}
 			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a command constructor value names no repository operation"), func(call *ast.CallExpr, id invariants.Identity) {
 				first := 0
 				if id.Name == "CommandContext" {

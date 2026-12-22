@@ -9,15 +9,10 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// engineStdoutProtocols expose stdout as their output protocol.
-var engineStdoutProtocols = []string{
-	"internal/startupprotocol",
-	"internal/logscli",
-	"internal/promptattach/docext",
-	"internal/sshproxy",
-	"internal/launchguard",
-	"internal/layeredfs/adapter/flushhelper",
-}
+const (
+	relayStdout      = "internal/exec/relay_linux.go:runBrokerRelay"
+	supervisorStdout = "internal/exec/supervisor_linux.go:command"
+)
 
 var engineProcess = []invariants.Invariant{{
 	// The shell closes the engine's stdout after startup; a later write can
@@ -25,25 +20,37 @@ var engineProcess = []invariants.Invariant{{
 	Name:    "engine-serving-path-never-writes-stdout",
 	Claim:   "The shell closes the engine's stdout after startup, a later write can terminate the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/startupprotocol"), invariants.Func("internal/exec", "runBrokerRelay")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/logscli/config.go", Reason: "configuration command output"},
+		{Key: "internal/logscli/logs.go", Reason: "log viewer command output"},
+		{Key: "internal/promptattach/docext/worker.go", Reason: "returns the document extraction result"},
+		{Key: "internal/sshproxy/proxycommand.go", Reason: "forwards the SSH proxy stream"},
+		{Key: "internal/launchguard/bootstrap_linux.go", Reason: "passes the bootstrap streams to the protected launcher"},
+		{Key: "internal/launchguard/stage_linux.go", Reason: "passes the inherited streams to the entry process"},
+		{Key: "internal/layeredfs/adapter/flushhelper/flushhelper.go", Reason: "reports the flush helper result"},
+		{Key: relayStdout, Reason: "passes the inherited streams to the launch broker"},
+		{Key: supervisorStdout, Reason: "forwards streams to the supervised command"},
+	},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{
 			{Pkg: "os", Name: "Stdout"},
 			{Pkg: "github.com/go-chi/chi/v5/middleware", Name: "Logger"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "pkg") {
-			if invariants.Under(f, engineStdoutProtocols...) {
-				continue
-			}
 			forwarded := ChildStdoutForwarding(f.Rel, f.Syntax())
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				switch {
 				case ref.Object.Is("os", "Stdout"):
-					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] {
+					if r.Exempt(f.Rel) {
 						return
 					}
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "writes to os.Stdout; engine stdout belongs to the startup protocol")
+					site := f.Site(ref.Pos)
+					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] && r.Exempt(site) {
+						return
+					}
+					r.ReportAt(ref.Pos, site+":write", "writes to os.Stdout; engine stdout belongs to the startup protocol")
 				case ref.Object.Is("github.com/go-chi/chi/v5/middleware", "Logger"):
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "chi middleware.Logger binds os.Stdout; use requestLogger()")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos)+":logger", "chi middleware.Logger binds os.Stdout; use requestLogger()")
 				}
 			}, targets...)
 		}
@@ -53,12 +60,12 @@ var engineProcess = []invariants.Invariant{{
 	Name:    "env-truthy-has-one-spelling",
 	Claim:   "Environment flags are read through configdir.EnvTruthy, one grammar.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/configdir", "EnvTruthy")},
-	Exempt:  []invariants.Exemption{{Key: "internal/gitexec/signing.go:gitConfigTrue", Reason: "git's own config boolean, matched to git"}},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/configdir/configdir.go:EnvTruthy", Reason: "defines the shared environment flag grammar"},
+		{Key: "internal/gitexec/signing.go:gitConfigTrue", Reason: "git's own config boolean, matched to git"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/configdir") {
-				continue
-			}
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if !returnsOnlyBool(fn) {
 					return
@@ -92,8 +99,9 @@ func ChildStdoutForwarding(path string, file *ast.File) map[*ast.SelectorExpr]bo
 		if !ok || fn.Body == nil {
 			continue
 		}
-		relay := path == "internal/exec/relay_linux.go" && fn.Name.Name == "runBrokerRelay"
-		supervisor := path == "internal/exec/supervisor_linux.go" && fn.Name.Name == "command" && fn.Recv != nil && len(fn.Recv.List) == 1
+		site := path + ":" + fn.Name.Name
+		relay := site == relayStdout && fn.Recv == nil
+		supervisor := site == supervisorStdout && fn.Recv != nil && len(fn.Recv.List) == 1
 		if supervisor {
 			receiver, ok := fn.Recv.List[0].Type.(*ast.Ident)
 			supervisor = ok && receiver.Name == "supervisorTarget"
