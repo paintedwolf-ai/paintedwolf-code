@@ -604,24 +604,28 @@ func TestLiveOutputBudgetReleasesOnFinalizationPruningAndContendsWithRetained(t 
 	reg.jobs.mu.Lock()
 	reg.jobs.maxRecent = 1
 	p1 := &Process{
-		Handle:              "job-prune-1",
-		SessionID:           "sess-b",
-		ProjectID:           "proj-1",
-		running:             false,
-		hasExit:             true,
-		finishedAt:          time.Now().UTC().Add(-2 * time.Minute),
-		processRuntimeState: processRuntimeState{done: make(chan struct{})},
-		processIOState:      processIOState{buffer: NewRingBuffer(1024), originTool: "command"},
+		Handle:    "job-prune-1",
+		SessionID: "sess-b",
+		ProjectID: "proj-1",
+		running:   false,
+		processRuntimeState: processRuntimeState{
+			done:       make(chan struct{}),
+			hasExit:    true,
+			finishedAt: time.Now().UTC().Add(-2 * time.Minute),
+		},
+		processIOState: processIOState{buffer: NewRingBuffer(1024), originTool: "command"},
 	}
 	p2 := &Process{
-		Handle:              "job-prune-2",
-		SessionID:           "sess-b",
-		ProjectID:           "proj-1",
-		running:             false,
-		hasExit:             true,
-		finishedAt:          time.Now().UTC().Add(-time.Minute),
-		processRuntimeState: processRuntimeState{done: make(chan struct{})},
-		processIOState:      processIOState{buffer: NewRingBuffer(1024), originTool: "command"},
+		Handle:    "job-prune-2",
+		SessionID: "sess-b",
+		ProjectID: "proj-1",
+		running:   false,
+		processRuntimeState: processRuntimeState{
+			done:       make(chan struct{}),
+			hasExit:    true,
+			finishedAt: time.Now().UTC().Add(-time.Minute),
+		},
+		processIOState: processIOState{buffer: NewRingBuffer(1024), originTool: "command"},
 	}
 	reg.jobs.sessions["sess-b"] = map[string]*Process{p1.Handle: p1, p2.Handle: p2}
 	reg.jobs.mu.Unlock()

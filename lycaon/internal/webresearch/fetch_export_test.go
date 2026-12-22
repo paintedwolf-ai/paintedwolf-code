@@ -325,19 +325,25 @@ func TestFetchURLImageSaveAsReturnsExplicitExportFailureWithoutLosingVisual(t *t
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
 	reg := tools.NewDefaultRegistry()
+	crawler := NewCrawler(func(ctx context.Context, req outboundhttp.Request) (outboundhttp.Response, error) {
+		return loopbackOnlyExchange(ctx, req)
+	})
+	crawler.interval = 0
 	testutil.FailErr(t, "register fetch_url", registerFetchTool(reg, ToolDeps{
-		Crawler: &Crawler{client: srv.Client()},
+		Crawler:     crawler,
+		FetchBudget: NewFetchBudget(DefaultFetchURLLimits()),
 	}))
 
 	tc := tools.ToolContext{
-		Identity:   tools.ToolIdentity{SessionID: "sess-img", ToolCallID: "call-img-1"},
-		Invocation: tools.InvocationContext{ID: "inv-img-1"},
+		Invocation: tools.Invocation{ID: "inv-img-1"},
+		Identity:   tools.InvocationIdentity{SessionID: "sess-img", ToolCallID: "call-img-1"},
 		Effects:    tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Host: tools.HostRuntime{
+		Host: tools.InvocationHost{
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: metaRoot,
 			ScratchExport:               svc,
 			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			MaxToolSpillBytes:           64 << 20,
 		},
 	}
 

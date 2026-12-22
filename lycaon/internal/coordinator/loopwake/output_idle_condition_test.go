@@ -11,6 +11,8 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -209,8 +211,9 @@ func TestConditionMonitorMixedIdleAndProbePreservesBackoffAndEarlyWake(t *testin
 	portNum, err := strconv.Atoi(parsedURL.Port())
 	testutil.FailErr(t, "parse test server port", err)
 
-	db := openTestAwaitDB(t)
-	store := awaitstore.NewStore(db)
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, database, "sess-mixed", testdbseed.DefaultProjectID)
+	store := &awaitstore.Store{DB: database}
 	loop := NewLoopEngine()
 	t0 := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
 	clock := newWW03ManualClock(t0)
@@ -232,19 +235,18 @@ func TestConditionMonitorMixedIdleAndProbePreservesBackoffAndEarlyWake(t *testin
 	}
 	loop.SetDeps(deps)
 
-	lease := awaitstore.Lease{
-		ID:            "lease-mixed-1",
+	lease, err := store.Arm(t.Context(), awaitstore.Lease{
 		SessionID:     "sess-mixed",
+		ProjectID:     testdbseed.DefaultProjectID,
 		ToolCallID:    "tc-mixed-1",
-		State:         "active",
 		Deadline:      t0.Add(10 * time.Second),
 		LoopbackPorts: []uint16{uint16(portNum)},
 		Conditions: []awaitstore.Condition{
 			{Kind: string(WaitTriggerHTTPReady), Method: http.MethodGet, URL: srv.URL, StatusMin: 200, StatusMax: 299},
 			{Kind: string(WaitTriggerOutputIdle), Handles: []string{"job-idle"}, IdleMS: 400},
 		},
-	}
-	testutil.FailErr(t, "create mixed lease", store.CreateLease(t.Context(), lease))
+	})
+	testutil.FailErr(t, "arm mixed lease", err)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

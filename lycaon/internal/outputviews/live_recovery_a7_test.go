@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -144,7 +145,7 @@ func TestRetainLiveEndedEnforcesQuotaAndContendsWithOrdinaryViews(t *testing.T) 
 	ordinarySum := sha256.Sum256(ordinary)
 	hostDataDir := project.HostDataDir(dataDir, projectID)
 	blobRel := tooloutput.ToolOutputSpillRelPath(string(ordinary))
-	_, err := (blobstore.Store{Root: hostDataDir}).PutAt(ctx, blobRel, bytes.NewReader(ordinary), 0)
+	_, err := (blobstore.Store{Root: hostDataDir}).PutAt(ctx, blobRel, bytes.NewReader(ordinary), bytebound.Materialization(tooloutput.DefaultMaxSpillFileBytes))
 	testutil.FailErr(t, "put ordinary blob", err)
 	ordView, err := mgr.Publish(ctx, PublishRequest{
 		SessionID:      sessionID,

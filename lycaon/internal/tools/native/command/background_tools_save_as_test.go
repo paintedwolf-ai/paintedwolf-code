@@ -3,14 +3,17 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/scratchexport"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -22,29 +25,57 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 	outcomes := scratchexport.FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return metaRoot, nil }}
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
-	reg := bgprocess.NewRegistry(64)
-	handle, err := reg.Register("sess-cmd", "proj-1", "echo big", false)
-	testutil.FailErr(t, "register bg job", err)
-	// Overflow the 64-byte ring buffer so producer truncation is true.
-	reg.Output.Append(ctx, "sess-cmd", handle, "stdout", []byte(strings.Repeat("line-of-output\n", 10)))
-	reg.SetConfinement("sess-cmd", handle, bgprocess.JobConfinement{
-		Report: confine.Report{
-			BoundaryRefusal: "sandbox_refused",
-			SandboxRefusals: []confine.SandboxRefusal{{Operation: "file-read-data", Target: "/etc/secret"}},
+	cfg := bgprocess.DefaultConfig()
+	cfg.RingBufferBytes = 64
+	reg := bgprocess.NewRegistry(cfg, bgprocess.Hooks{})
+	reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	t.Cleanup(func() {
+		_ = reg.Lifecycle.Close(context.Background())
+	})
+
+	handle, err := reg.StartProgram(ctx, bgprocess.ProgramJobSpec{
+		SessionID:   "sess-cmd",
+		ProjectID:   "proj-1",
+		CommandLine: "echo big",
+		OriginTool:  "command",
+		ToolCallID:  "call-cmd-1",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			// Overflow the 64-byte ring buffer so producer truncation is true.
+			_, _ = io.WriteString(stdout, strings.Repeat("line-of-output\n", 10))
+			return bgprocess.ProgramJobResult{
+				ExitCode: 7,
+				Observation: &confine.Observation{
+					Applied: true,
+					Refusals: confine.SandboxRefusals{
+						Witness: confine.WitnessKernel,
+						Refusals: []confine.SandboxRefusal{{
+							Operation: "file-read-data",
+							Target:    "/etc/secret",
+							Process:   "cat",
+							Count:     1,
+							Recovery:  confine.RecoverReadPath,
+						}},
+					},
+				},
+			}, nil
 		},
 	})
-	reg.Finish("sess-cmd", handle, 7, bgprocess.TerminationExited)
+	testutil.FailErr(t, "start bg program", err)
+	testutil.WaitFor(t, "bg program completed", func() bool {
+		return !reg.HasRunning("sess-cmd")
+	})
 
 	tool := &CommandOutputTool{Registry: reg}
 	tc := tools.ToolContext{
-		Identity:   tools.ToolIdentity{SessionID: "sess-cmd", ToolCallID: "call-cmd-1"},
-		Invocation: tools.InvocationContext{ID: "inv-cmd-1"},
+		Invocation: tools.Invocation{ID: "inv-cmd-1"},
+		Identity:   tools.InvocationIdentity{SessionID: "sess-cmd", ToolCallID: "call-cmd-1"},
 		Effects:    tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Host: tools.HostRuntime{
+		Host: tools.InvocationHost{
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: metaRoot,
 			ScratchExport:               svc,
 			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			MaxToolSpillBytes:           64 << 20,
 		},
 	}
 
@@ -62,7 +93,6 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 		Truncated         bool                       `json:"truncated"`
 		ExitCode          *int                       `json:"exit_code"`
 		TerminationReason string                     `json:"termination_reason"`
-		BoundaryRefusal   string                     `json:"boundary_refusal"`
 		SandboxRefusals   []confine.SandboxRefusal   `json:"sandbox_refusals"`
 	}
 	testutil.FailErr(t, "decode command_output saved envelope", json.Unmarshal([]byte(raw), &env))
@@ -75,8 +105,8 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 	if env.ExitCode == nil || *env.ExitCode != 7 || env.TerminationReason != string(bgprocess.TerminationExited) {
 		t.Fatalf("exit/termination lost: exit=%v reason=%q", env.ExitCode, env.TerminationReason)
 	}
-	if env.BoundaryRefusal != "sandbox_refused" || len(env.SandboxRefusals) != 1 {
-		t.Fatalf("refusals lost inline: boundary=%q refusals=%+v", env.BoundaryRefusal, env.SandboxRefusals)
+	if len(env.SandboxRefusals) != 1 || env.SandboxRefusals[0].Operation != "file-read-data" {
+		t.Fatalf("refusals lost inline: refusals=%+v", env.SandboxRefusals)
 	}
 
 	// Saved file contains the full authoritative JSON payload.
