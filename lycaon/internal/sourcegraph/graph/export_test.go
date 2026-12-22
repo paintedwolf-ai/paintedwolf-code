@@ -139,7 +139,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	defer rollbackSlice(&releases, 0)
 	for _, f := range sorted {
 		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: f}
-		e, err := s.readSummary(ctx, k, pk)
+		e, err := s.readSummaryPass(ctx, k, pk, false)
 		if err != nil {
 			return SummaryBindOut{}, err
 		}
