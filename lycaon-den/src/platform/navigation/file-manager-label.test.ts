@@ -40,18 +40,22 @@ describe("file manager label", () => {
 });
 
 describe("device exports", () => {
-  it("routes projectless exports only through native reveal", async () => {
+  it("routes projectless exports through native reveal and the editor", async () => {
     for (const projectId of [undefined, "  "]) {
       for (const absolutePath of ["/exports/report.html", "/exports/archive.zip"]) {
         const target = { origin: "device", projectId, absolutePath, projectRoots: [absolutePath], entryKind: "file" } as const;
-        expect(localPathDestinations(target)).toEqual(["file-manager"]);
+        expect(localPathDestinations(target)).toEqual(["file-manager", "editor"]);
         invoke.mockClear();
         for (const destination of localPathDestinations({ ...target, projectId: "attached" })) {
-          if (destination === "file-manager") continue;
+          if (localPathDestinations(target).includes(destination)) continue;
           await expect(openLocalPath(target, destination)).rejects.toThrow();
         }
         await openLocalPath(target, "file-manager");
-        expect(invoke).toHaveBeenCalledTimes(1);
+        await openLocalPath(target, "editor");
+        expect(invoke).toHaveBeenCalledTimes(2);
+        expect(invoke).toHaveBeenCalledWith("open_in_editor", expect.objectContaining({
+          absPath: absolutePath, projectRoots: [absolutePath],
+        }));
         expect(invoke).toHaveBeenCalledWith("reveal_typed_path_in_file_manager", { absolutePath });
       }
     }
