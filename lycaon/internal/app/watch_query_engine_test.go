@@ -317,7 +317,7 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		t.Fatalf("BuildMatcher: %v", err)
 	}
 	bNoScreen.security.Matcher = matcher
-	secret := "ghp_1234567890abcdefghijklmnopqrstuvwxyz1234"
+	secret := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	rh, err := strictStore.StoreRetainedRows(ctx, "w-1", "r-2", []queryengine.Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("token=" + secret)},
 		Persistable: true,
