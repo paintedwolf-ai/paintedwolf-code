@@ -14,7 +14,7 @@ import (
 func bundledManifests(t *testing.T) map[string]workflowdef.Manifest {
 	reg, err := workflowdef.RegistryFromDirs("")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load workflow registry: %v", err)
 	}
 	all := reg.All()
 	if len(all) == 0 {
@@ -26,7 +26,7 @@ func bundledManifests(t *testing.T) map[string]workflowdef.Manifest {
 func productCatalog(t *testing.T) []api.WorkflowSummary {
 	rows, err := workflowcatalog.Resolver{}.ListResolved(context.Background(), "", "")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("resolve workflow catalog: %v", err)
 	}
 	return rows
 }
@@ -34,7 +34,7 @@ func productCatalog(t *testing.T) []api.WorkflowSummary {
 func TestStockScannerDiscovery(t *testing.T) {
 	packs, err := extpacks.DiscoverStock()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("discover stock packs: %v", err)
 	}
 	guidance := false
 	for _, p := range packs {
@@ -77,7 +77,7 @@ func TestAmbientRegistry(t *testing.T) {
 	catalog := bundledManifests(t)
 	ref, err := workflowdef.LoadRegistryConfig(extpacks.Bundled(config.PlatformFlows))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load bundled workflow registry: %v", err)
 	}
 	if err := workflowdef.ValidateAmbientAttachBijection(catalog, ref); err != nil {
 		t.Errorf("%v", err)

@@ -11,7 +11,7 @@ import (
 func TestToolProfilePermissions(t *testing.T) {
 	loaded, err := sandbox.LoadToolProfiles()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load tool profiles: %v", err)
 	}
 	byID := map[string]sandbox.ToolProfile{}
 	for _, p := range loaded {
@@ -46,7 +46,7 @@ func TestToolProfilePermissions(t *testing.T) {
 			if row.Effects != nil {
 				want, err := toolcontract.NewCommandEffects(row.Effects...)
 				if err != nil {
-					t.Fatal(err)
+					t.Fatalf("build expected command effects: %v", err)
 				}
 				if p.CommandEffects != want {
 					t.Errorf("command effects %v, want %v", p.CommandEffects.Classes(), want.Classes())
