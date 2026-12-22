@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -19,9 +20,6 @@ var globals = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/app")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			if invariants.Under(f, "internal/testutil") {
-				continue
-			}
 			for _, decl := range f.Syntax().Decls {
 				gen, ok := decl.(*ast.GenDecl)
 				if !ok || gen.Tok != token.VAR {
@@ -119,13 +117,21 @@ var retention = []invariants.Invariant{{
 			"internal/settings", "internal/secretharvest"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
 			check := func(name string, typ ast.Expr, pos token.Pos) {
-				if !retentionStoreType(typ) || !retentionIdentityKeyed(name, typ) && !r.Exempt(f.Rel+"#"+name) {
+				if !retentionStoreType(typ) {
 					return
 				}
-				if sel, ok := unwrapSelector(typ); ok && sel == "scopedstore.LRU" || r.Exempt(f.Rel+"#"+name) {
+				if sel, ok := unwrapSelector(typ); ok && sel == "scopedstore.LRU" {
 					return
 				}
-				r.ReportAt(pos, f.Site(pos), "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
+				// Some stores have opaque names (subs, timers). Keep their
+				// known retention contracts checked whenever the store exists.
+				key := f.Rel + "#" + name
+				if !retentionIdentityKeyed(name) && !slices.ContainsFunc(retentionAnswers, func(answer invariants.Exemption) bool {
+					return key == answer.Key
+				}) {
+					return
+				}
+				r.ReportAt(pos, key, "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
 			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {
@@ -153,10 +159,7 @@ var retention = []invariants.Invariant{{
 	},
 }}
 
-func retentionIdentityKeyed(name string, expr ast.Expr) bool {
-	if sel, ok := unwrapSelector(expr); ok && sel == "scopedstore.LRU" {
-		return true
-	}
+func retentionIdentityKeyed(name string) bool {
 	for _, key := range retentionIdentityKeys {
 		if strings.Contains(name, key) {
 			return true

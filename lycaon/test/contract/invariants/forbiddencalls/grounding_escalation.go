@@ -6,18 +6,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// modeAwareEscalationReaders are the production files that consume
-// IsEscalated on a mode-aware path (either gating directly on
-// CircuitBreaker.EscalateMode == "block" or reading through
-// AmbientGroundingCoordinator.IsEscalated, which enforces EscalateMode).
-var modeAwareEscalationReaders = map[string]bool{
-	"internal/coordinator/grounding/ambient.go":  true,
-	"internal/coordinator/loopwake/admission.go": true,
-	"internal/session/promptsource/loop.go":      true,
-	"internal/session/turnexecution/run.go":      true,
-	"internal/toolhost/grounding_service.go":     true,
-}
-
 var groundingEscalation = []invariants.Invariant{{
 	// Reads of blocking escalation state (IsEscalated) are permitted only on
 	// mode-aware paths, and AmbientGroundingCoordinator.IsEscalated itself
@@ -27,6 +15,13 @@ var groundingEscalation = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/grounding", "StateStore.IsEscalated"),
 		invariants.Func("internal/coordinator/grounding", "AmbientGroundingCoordinator.IsEscalated"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/coordinator/grounding/ambient.go", Reason: "combines local and ambient state after checking blocking mode"},
+		{Key: "internal/coordinator/loopwake/admission.go", Reason: "uses the injected mode-aware escalation predicate before admission"},
+		{Key: "internal/session/promptsource/loop.go", Reason: "delegates prompt admission to the mode-aware grounding coordinator"},
+		{Key: "internal/session/turnexecution/run.go", Reason: "checks the mode-aware grounding coordinator before starting a turn"},
+		{Key: "internal/toolhost/grounding_service.go", Reason: "tests the blocking mode alongside state before refusing the tool"},
 	},
 	Check: func(r *invariants.Run) {
 		ambientFn := r.FuncDecl("internal/coordinator/grounding", "AmbientGroundingCoordinator.IsEscalated")
@@ -51,9 +46,6 @@ var groundingEscalation = []invariants.Invariant{{
 					return
 				}
 				calls++
-				if modeAwareEscalationReaders[f.Rel] {
-					return
-				}
 				r.ReportAt(call.Pos(), f.Rel, "IsEscalated called outside registered mode-aware paths; register a mode-aware guard in GB10 I5")
 			})
 		}
