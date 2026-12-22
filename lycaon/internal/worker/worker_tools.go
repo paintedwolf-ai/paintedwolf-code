@@ -317,6 +317,13 @@ var agentChangeCodes = map[workerstate.AgentChange]string{
 	workerstate.AgentChangeOpenChanges: "INSTRUCT_WORKER_AGENT_CHANGES_OPEN",
 }
 
+// ToolRejectFromError maps a worker operation error (including a per-result
+// *workerops.Refusal) to its typed *toolrejection.ToolReject. Unmapped errors
+// pass through unchanged.
+func ToolRejectFromError(tool, worker, agent string, err error, handle ...string) error {
+	return workerToolReject(tool, worker, agent, err, handle...)
+}
+
 // workerToolReject maps operation errors to typed rejections. Unmapped errors
 // pass through unchanged.
 func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
@@ -337,6 +344,11 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 		}
 		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(ops),
 			"overlay_id": refusal.ChangedResult, "workflow_work_id": refusal.WorkflowWorkID}
+		if refusal.ResultScoped {
+			data["result_change"] = string(refusal.ResultFacts.Change)
+			data["later_round_unsettled"] = refusal.ResultFacts.LaterRoundUnsettled
+			data["promotion_in_flight"] = refusal.ResultFacts.PromotionInFlight
+		}
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
