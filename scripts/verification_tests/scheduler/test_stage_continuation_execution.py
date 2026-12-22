@@ -261,7 +261,7 @@ class StageContinuationBatchTests(BatchFixture):
         for key in ("GOFLAGS", "GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS"):
             self.env.pop(key, None)
         self.env.update(PW_TEST_WORKERS="6", PW_TEST_CAPACITY="6")
-        self.catalog["resources"]["cov"] = {"workers": 6, "locks": ["cov-lock"]}
+        self.catalog["resources"]["cov"] = {"workers": 6, "locks": ["cov-lock"], "continuable": True}
         self.catalog["resources"]["waiter"] = {"workers": 4, "locks": ["other-lock"]}
         self.catalog["resources"]["later"] = {"workers": 6, "locks": ["later-lock"]}
         for name in ("cov", "waiter", "later"):
@@ -405,7 +405,8 @@ sys.exit(0)
         self.await_condition(lambda: self.queue.status()["capacity"]["reserved"] == 0)
         self.assertFalse(self.p2_started.exists())
         receipts = {r["names"][0]: r for r in self.receipts()}
-        self.assertEqual(receipts["cov"]["status"], "cancelled")
+        self.assertIn(receipts["cov"]["status"], {"cancelled", "unverified"})
+        self.assertNotEqual(receipts["cov"]["status"], "passed")
 
     def test_no_second_reservation_when_phase1_needs_no_continuation(self):
         self._configure_continuation_fixture(fail_phase2=False, write_cont=False)

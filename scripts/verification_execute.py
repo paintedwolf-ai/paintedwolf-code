@@ -619,7 +619,7 @@ class Executor:
             prior = self.continuations.pop(key, None)
             if prior is not None:
                 env["PW_TEST_STAGE_CONTINUE_STATE"] = str(prior["path"])
-            elif not go_flags(env).fixed_width:
+            elif spec.get("continuable") and not go_flags(env).fixed_width:
                 continuation_path = self.directory / (stage_id + "-continue.json")
                 env["PW_TEST_STAGE_CONTINUATION"] = str(continuation_path)
             if not go_flags(env).fixed_width:
