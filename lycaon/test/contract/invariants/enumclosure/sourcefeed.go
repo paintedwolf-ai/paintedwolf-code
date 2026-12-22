@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 const sourcefeedDir = "internal/sourcefeed"
@@ -56,9 +57,10 @@ func checkEmitDoors(r *invariants.Run) {
 	declared := stringEnumValues(r, sourcefeedDir, "EmitDoor")
 	feedPkg := r.TypedPackage(sourcefeedDir).Types.Path()
 	seen := map[emitSite]bool{}
-	var registered []string
+	pos := r.Declaration("test/contract/invariants/enumclosure", "emitterSites").Node.Pos()
+	var registered []snib.Item
 	for _, door := range sortedKeys(emitterSites) {
-		registered = append(registered, string(door))
+		registered = append(registered, snib.GoItem(string(door), pos))
 		sites := emitterSites[door]
 		r.Expect(len(sites), "emit sites for "+string(door))
 		for _, site := range sites {
@@ -82,8 +84,8 @@ func checkEmitDoors(r *invariants.Run) {
 	for value, name := range declared {
 		family, operation, ok := strings.Cut(value, ".")
 		if !ok || family == "" || operation == "" {
-			r.Report("%s = %q must contain a door family and operation", name, value)
+			r.Report("%s = %q must contain a door family and operation", name.Name(), value)
 		}
 	}
-	r.Diff("declared source-feed doors vs registered emit sites", sortedKeys(declared), registered)
+	r.Agree(snib.Side{Name: "declared doors", Items: enumItems(declared)}, snib.Side{Name: "registered emit sites", Items: registered})
 }
