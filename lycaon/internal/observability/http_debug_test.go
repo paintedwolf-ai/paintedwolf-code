@@ -509,3 +509,55 @@ func TestDeclaredCredentialBodyRedactsEveryLeafShape(t *testing.T) {
 		t.Fatalf("declared credential body lost its shape: %s", declared)
 	}
 }
+
+func TestCredentialFieldBoundariesAcrossCaptureFormats(t *testing.T) {
+	for field, want := range map[string]string{
+		"appKey": redacted, "xApiKey": redacted, "subscriptionKey": redacted, "authorizationHeader": redacted,
+		"monkey": "ordinary", "keyboard": "ordinary", "hockeyScore": "ordinary",
+	} {
+		for _, shape := range []string{field + "=", "--" + field + " "} {
+			if got := RedactString(shape + "ordinary"); got != shape+want {
+				t.Errorf("capture %q, want %q", got, shape+want)
+			}
+		}
+		raw, err := json.Marshal(map[string]string{field: "ordinary"})
+		testutil.FailErr(t, "encode", err)
+		for _, capture := range []string{RedactCaptureText(string(raw)), RedactCaptureJSON(raw)} {
+			var fields map[string]string
+			testutil.FailErr(t, "decode", json.Unmarshal([]byte(capture), &fields))
+			if fields[field] != want {
+				t.Errorf("capture %q, want %q for %q", capture, want, field)
+			}
+		}
+	}
+}
+
+func TestCaptureProtectsEscapedValuesAndInterleavedFlags(t *testing.T) {
+	const value = "begin\\\"end-marker"
+	for _, name := range catalogFieldCredentialNames() {
+		raw, err := json.Marshal(map[string]any{"nested": []any{map[string]string{name: value}}, "ordinary": "keep"})
+		testutil.FailErr(t, "encode capture", err)
+		for _, got := range []string{RedactCaptureText(string(raw)), RedactCaptureJSON(raw), strings.TrimPrefix(RedactCaptureText("debug "+string(raw)), "debug ")} {
+			if !json.Valid([]byte(got)) || strings.Contains(got, "end-marker") || !strings.Contains(got, redacted) || !strings.Contains(got, "keep") {
+				t.Errorf("%q lost capture boundaries: %q", name, got)
+			}
+		}
+		const id = "9223372036854775807"
+		nested, err := json.Marshal(map[string]any{"id": json.Number(id), "body": string(raw)})
+		testutil.FailErr(t, "encode nested capture", err)
+		var decoded struct {
+			ID   json.Number
+			Body string
+		}
+		testutil.FailErr(t, "decode nested capture", json.Unmarshal([]byte(RedactCaptureJSON(nested)), &decoded))
+		if decoded.ID.String() != id || !json.Valid([]byte(decoded.Body)) || strings.Contains(decoded.Body, "end-marker") || !strings.Contains(decoded.Body, redacted) {
+			t.Errorf("nested capture lost identity or protection for %q: %+v", name, decoded)
+		}
+		for _, separator := range []string{" ", "="} {
+			input := "run --verbose --" + name + separator + "sensitive-marker --next"
+			if got := RedactString(input); got != strings.Replace(input, "sensitive-marker", redacted, 1) {
+				t.Errorf("%q lost flag boundaries: %q", name, got)
+			}
+		}
+	}
+}
