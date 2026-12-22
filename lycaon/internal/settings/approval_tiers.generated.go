@@ -41,8 +41,6 @@ var (
 		"source_history",
 		"state_start",
 		"submit_verdict",
-		"summarize",
-		"survey_repo",
 		"update_progress",
 		"verify",
 		"view_image",

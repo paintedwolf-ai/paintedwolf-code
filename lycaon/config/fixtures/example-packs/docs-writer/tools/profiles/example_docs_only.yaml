@@ -7,8 +7,6 @@ command_effects: [read_only, mutation]
 tools:
   command: sticky
   complete_leg: sticky
-  summarize: sticky
-  survey_repo: sticky
   update_progress: true
 deny_tools:
   - verify

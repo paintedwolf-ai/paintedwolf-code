@@ -137,12 +137,6 @@ facts:
   - name: profile_has_scan_drilldown
     type: bool
     states: At least one scan drill-down tool is offered on this turn.
-  - name: profile_has_summarize
-    type: bool
-    states: Summarize is offered directly or through command.
-  - name: profile_has_survey_repo
-    type: bool
-    states: Repository survey is offered directly or through command.
   - name: profile_has_terminal_capture
     type: bool
     states: Command admits external execution for one-shot terminal capture.

@@ -92,7 +92,6 @@ var reasonFlags = map[string]string{
 	"invalid_escape":      "paintedwolf.json_invalid_escape",
 	"reference_required":  "paintedwolf.reference_required",
 	"grounding_escalated": "paintedwolf.grounding_escalated",
-	"bare_repo_scope":     "paintedwolf.bare_repo_scope",
 	"unpaginated_survey":  "paintedwolf.unpaginated_survey",
 	"opaque_overflow":     "paintedwolf.opaque_overflow",
 }

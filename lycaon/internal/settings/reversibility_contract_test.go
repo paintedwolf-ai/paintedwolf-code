@@ -11,9 +11,17 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A retired tool keeps its tier only when command still reaches its operation.
+// A retired tool keeps an operation tier only while the shipped manifest still
+// declares it as a live native operation reached through command.
 func TestRetiredToolsHoldNoToolTier(t *testing.T) {
 	t.Parallel()
+	cfg, err := nativemanifest.Load()
+	testutil.FailErr(t, "nativemanifest.Load", err)
+	liveOps := make(map[string]bool, len(cfg.AllOperations()))
+	for _, op := range cfg.AllOperations() {
+		liveOps[op] = true
+	}
+
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "agent-public-retirements.json"))
 	testutil.FailErr(t, "read retirements", err)
 	var doc struct {
@@ -32,10 +40,14 @@ func TestRetiredToolsHoldNoToolTier(t *testing.T) {
 		if _, declared := tools[tool]; declared {
 			t.Errorf("retired tool %s holds a tool tier", tool)
 		}
-		// A successor list names tools; a content contract replaces a tool with no operation.
 		var successors []string
-		if json.Unmarshal(entry, &successors) == nil && slices.Equal(successors, []string{"command"}) && !operationDeclared {
-			t.Errorf("retired tool %s lost the operation tier command reaches", tool)
+		if json.Unmarshal(entry, &successors) == nil && slices.Equal(successors, []string{"command"}) {
+			if liveOps[tool] && !operationDeclared {
+				t.Errorf("retired tool %s lost the operation tier command reaches", tool)
+			}
+			if !liveOps[tool] && operationDeclared {
+				t.Errorf("removed operation %s must not hold an operation tier", tool)
+			}
 		}
 	}
 }

@@ -6995,60 +6995,6 @@ export interface components {
         DenPerfEventsRequest: {
             events: components["schemas"]["DenPerfEvent"][];
         };
-        SummarizeAnchor: {
-            /** @description Minted summarize#N handle after tool completion */
-            handle?: string;
-            path: string;
-            line: number;
-            /** @description Verbatim line the anchor cites */
-            excerpt: string;
-        };
-        SummarizeNextAction: {
-            tool: string;
-            /** @description Arguments accepted directly by the named tool */
-            args: {
-                /** @description Complete portable command program for an inspection action */
-                command?: string;
-                path?: string;
-                paths?: string[];
-                task?: string;
-                pattern?: string;
-                cursor?: string;
-                offset?: number;
-                limit?: number;
-            };
-            /** @enum {string} */
-            kind: "inspect" | "continue";
-            reason: string;
-        };
-        SummarizeResponse: {
-            task: string;
-            coverage: components["schemas"]["SummarizeCoverage"];
-            pack: components["schemas"]["SummarizePack"];
-            anchors?: components["schemas"]["SummarizeAnchor"][];
-            /** @description Concrete follow-up tool calls — what to do next */
-            next_actions?: components["schemas"]["SummarizeNextAction"][];
-            sources_touched?: string[];
-            /** @description Gather-phase report (operator visibility) */
-            gather?: {
-                /** @description inline | repo | hybrid */
-                mode?: string;
-                path?: string;
-                paths?: string[];
-                pattern?: string;
-                candidates?: number;
-                bytes?: number;
-                /** @description Pattern-matching lines examined when pattern is set */
-                match_count?: number;
-                /** @description First grep hit lines when pattern is set — verbatim path/line/content so agents can verify RE2 matches before trusting the pack. */
-                sample_matches?: {
-                    path: string;
-                    line: number;
-                    /** @description Verbatim matched line (may be truncated when very long) */
-                    content: string;
-                }[];
-            };
-        };
         TokenTotals: {
             /** @description Reported cache-read input tokens, included in prompt. */
             cache_read?: number;
@@ -19613,79 +19559,6 @@ export interface components {
              * @enum {string}
              */
             topic: "watch_run.updated";
-        };
-        /** @description Indexed coverage and represented material; warming views have unknown totals */
-        SummarizeCoverage: {
-            /** @description warming | ready | failed; omitted for file, pattern, or inline summaries */
-            catalog_state?: string;
-            /** @description Counts describe a completed indexed generation while reconciliation runs */
-            catalog_refreshing?: boolean;
-            complete: boolean;
-            /** Format: int64 */
-            catalog_revision?: number;
-            /** @description Indexed files for directory views */
-            files_total?: number;
-            files_represented?: number;
-            definitions_total?: number;
-            anchors_returned?: number;
-            /** @description Matching files observed across pattern pages */
-            matching_files_observed?: number;
-            /** @description Matching lines observed so far within source read budgets, including prior pattern pages */
-            matches_observed?: number;
-            match_samples_returned?: number;
-            children_total?: number;
-            children_returned?: number;
-            /** @description Cursor used for this view */
-            cursor?: string;
-            /** @description Scope-bound continuation for the next directory or pattern page */
-            next_cursor?: string;
-        };
-        /** @description Tiered briefing material the host assembles deterministically under a token budget. The coordinator synthesizes prose from this pack inline — there is no host-side LLM summary. Anchors and next_actions are derived from this same pack. */
-        SummarizePack: {
-            /** @description Per-source orientation — path, size, language */
-            identity?: {
-                path: string;
-                /** @description file | dir_map | inline */
-                kind: string;
-                line_count?: number;
-                language?: string;
-                outline_source?: string;
-                import_path?: string;
-                log_digest?: string;
-            }[];
-            /** @description Ranked definitions (or directory-map rows) */
-            skeleton?: {
-                path: string;
-                kind: string;
-                name: string;
-                line?: number;
-            }[];
-            /** @description Symbol-anchored source windows (verbatim, line-numbered) */
-            substance?: {
-                path: string;
-                /** @description Evidence handle for this source window */
-                handle?: string;
-                start_line?: number;
-                end_line?: number;
-                symbol?: string;
-                body: string;
-            }[];
-            /** @description One-hop module edges */
-            imports?: {
-                from: string;
-                to: string;
-                /** @description outbound | inbound */
-                kind?: string;
-            }[];
-            call_sites?: {
-                path: string;
-                line?: number;
-                excerpt: string;
-            }[];
-            neighbors?: {
-                path: string;
-                why?: string;
-            }[];
         };
     };
     responses: {
@@ -34092,9 +33965,6 @@ export type ProjectCostReport = components["schemas"]["ProjectCostReport"];
 export type ProjectCostSession = components["schemas"]["ProjectCostSession"];
 export type DenPerfEvent = components["schemas"]["DenPerfEvent"];
 export type DenPerfEventsRequest = components["schemas"]["DenPerfEventsRequest"];
-export type SummarizeAnchor = components["schemas"]["SummarizeAnchor"];
-export type SummarizeNextAction = components["schemas"]["SummarizeNextAction"];
-export type SummarizeResponse = components["schemas"]["SummarizeResponse"];
 export type TokenTotals = components["schemas"]["TokenTotals"];
 export type LegStatus = components["schemas"]["LegStatus"];
 export type LogDigest = components["schemas"]["LogDigest"];
@@ -35250,5 +35120,3 @@ export type SourceViewEvent = components["schemas"]["SourceViewEvent"];
 export type EventEnvelopeSourceView = components["schemas"]["EventEnvelopeSourceView"];
 export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatchUpdated"];
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
-export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
-export type SummarizePack = components["schemas"]["SummarizePack"];

@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/litprefilter"
@@ -259,19 +258,4 @@ func checkPatternBytes(patterns []string, limits Limits) error {
 		return &BudgetError{Resource: "regex_pattern_bytes", Maximum: limits.PatternBytes, Observed: total}
 	}
 	return nil
-}
-
-// RegexpSelector adapts an already compiled Go regexp (the structured grep
-// tool's RE2 contract) to the shared line scan.
-type RegexpSelector struct{ Re *regexp.Regexp }
-
-func (s RegexpSelector) Select(ctx context.Context, record []byte) (Span, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return Span{}, false, err
-	}
-	loc := s.Re.FindIndex(record)
-	if loc == nil {
-		return Span{}, false, nil
-	}
-	return Span{loc[0], loc[1]}, true, nil
 }

@@ -13,7 +13,6 @@ import (
 // coordinatorPromptlessAllowlist lists coordinator profile tools taught
 // outside coordinator prompt prose.
 var coordinatorPromptlessAllowlist = map[string]string{
-	"survey_repo":         "taught by the survey-first-pass unit",
 	"ask_user":            "taught by its schema; prompts say to ask the user",
 	"promote_overlay":     "taught by the overlay-promote partial on its surface",
 	"reject_overlay":      "taught by the overlay-promote partial on its surface",

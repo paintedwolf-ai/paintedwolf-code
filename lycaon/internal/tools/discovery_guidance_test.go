@@ -94,7 +94,6 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.command_sed_reachable",
 		"paintedwolf.command_find_reachable",
 		"paintedwolf.command_grep_reachable",
-		"paintedwolf.command_repo_map_reachable",
 	}
 
 	assemble := func(req toolreach.Request) map[string]any {
@@ -108,7 +107,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		WithPrograms(func(name string) bool {
 			return name == "external" || name == "sed" || name == "awk" || name == "unzip" || name == "tar" ||
 				name == "edit" || name == "jq-edit" || name == "rg" || name == "head" || name == "git config" ||
-				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "repo-map" || name == "cat"
+				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "cat"
 		}).
 		WithSchemas(map[string]map[string]any{
 			"command": {
