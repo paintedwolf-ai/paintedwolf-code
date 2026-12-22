@@ -158,7 +158,7 @@ type Host struct {
 	YieldBackground   func(ctx context.Context) error
 	StampOf           func(os.FileInfo) FileStamp
 	SharesKernelClock func(path string) bool
-	Now               func() time.Time
+	ObserveClock      func() (time.Time, bool)
 	PathAllowed       func(rel string, scope Scope) bool
 	MaxOpenStores     int
 }

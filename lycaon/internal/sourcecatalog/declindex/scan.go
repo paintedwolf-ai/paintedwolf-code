@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
@@ -48,7 +47,7 @@ func scanBatches(
 	batchSize int,
 	maxBytes int64,
 	backgroundWarm bool,
-	sharesKernelClock bool,
+	trust clockTrust,
 ) (int, int, uint64, []DeclarationFileError, []string, error) {
 	scanned := 0
 	verifiedReads := 0
@@ -178,7 +177,7 @@ func scanBatches(
 		}
 
 		updates, chunkScanned, chunkVerified, cancelErr := scanChunk(
-			ctx, osRoot, opener, chunk, currentFiles, priorExisting, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, m.now, sharesKernelClock, scanWorkers,
+			ctx, osRoot, opener, chunk, currentFiles, priorExisting, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, trust, scanWorkers,
 		)
 		scanned += chunkScanned
 		verifiedReads += chunkVerified
@@ -210,8 +209,7 @@ func scanChunk(
 	maxBytes int64,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
-	now func() time.Time,
-	sharesKernelClock bool,
+	trust clockTrust,
 	workers int,
 ) ([]fileUpdate, int, int, error) {
 	if workers <= 1 || len(chunk) <= 1 {
@@ -224,7 +222,7 @@ func scanChunk(
 			}
 			if rec, ok := currentFiles[f.Path]; ok {
 				if prev, hadPrev := priorExisting[f.Path]; !hadPrev || rec.writeGen > prev.writeGen {
-					out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
+					out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, trust, stampOf, maxBytes)
 					if out.verified {
 						verifiedReads++
 					}
@@ -233,7 +231,7 @@ func scanChunk(
 					}
 				}
 			}
-			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, now, verifiedSeq, scanGen, maxBytes)
+			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, trust.observe, verifiedSeq, scanGen, maxBytes)
 			if err := ctx.Err(); err != nil {
 				return updates, scanned, verifiedReads, err
 			}
@@ -264,7 +262,7 @@ func scanChunk(
 				f := chunk[i]
 				if rec, ok := currentFiles[f.Path]; ok {
 					if prev, hadPrev := priorExisting[f.Path]; !hadPrev || rec.writeGen > prev.writeGen {
-						out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
+						out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, trust, stampOf, maxBytes)
 						if out.verified {
 							verifiedReads.Add(1)
 						}
@@ -273,7 +271,7 @@ func scanChunk(
 						}
 					}
 				}
-				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, now, verifiedSeq, scanGen, maxBytes)
+				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, trust.observe, verifiedSeq, scanGen, maxBytes)
 				if ctx.Err() != nil {
 					return
 				}
@@ -444,14 +442,20 @@ func scanOneFile(
 	f DiscoveredFile,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
-	now func() time.Time,
+	observeClock func() (int64, bool),
 	verifiedSeq uint64,
 	writeGen uint64,
 	maxBytes int64,
 ) fileUpdate {
 	// Capture observation time before stat/read so a same-tick rewrite occurring
 	// after reading old bytes and before a task stall can never appear settled.
-	scannedAt := now().UnixNano()
+	// If the clock observation is unavailable, leave scannedAt=0 so reuse fails closed.
+	var scannedAt int64
+	if observeClock != nil {
+		if obs, ok := observeClock(); ok {
+			scannedAt = obs
+		}
+	}
 	fsPath := filepath.FromSlash(f.Path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {

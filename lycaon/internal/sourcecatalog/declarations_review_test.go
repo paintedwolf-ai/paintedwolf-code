@@ -699,9 +699,11 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	const totalFiles = 100_000
 	tx, err := db.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin bulk tx", err)
+	rootInfo, err := os.Stat(root.Path)
+	testutil.FailErr(t, "stat bulk seed root", err)
 	settledStampNS := time.Now().Add(-2 * time.Hour).UnixNano()
 	settledScanNS := time.Now().Add(-time.Hour).UnixNano()
-	settledRev := fmt.Sprintf("10:%d:%d:0644", settledStampNS, settledStampNS)
+	settledRev := declindex.FormatRevisionKey(rootInfo, declindex.FileStamp{Modified: settledStampNS, Changed: settledStampNS})
 	insFile, err := tx.PrepareContext(ctx,
 		`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen, content_hash, scanned_at)
 		 VALUES(?, ?, 'scale-v1', 'complete', '', 0, 1, 'settled-digest', ?)`)
