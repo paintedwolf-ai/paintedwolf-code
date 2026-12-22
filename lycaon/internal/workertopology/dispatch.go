@@ -229,11 +229,15 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	if !ok {
 		return fmt.Errorf("topology batch %q not found", batchID)
 	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "aborted"
+	}
 	var notifyWaiting func()
 	if onWaiting != nil {
 		notifyWaiting = func() { onWaiting(batchID) }
 	}
-	alreadyAborted, err := coord.beginAbort(ctx, notifyWaiting)
+	alreadyAborted, err := coord.beginAbort(ctx, reason, notifyWaiting)
 	if err != nil {
 		return err
 	}
@@ -246,9 +250,6 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 		coord.endAbort(aborted, terminalNonAborted)
 	}()
 
-	if strings.TrimSpace(reason) == "" {
-		reason = "aborted"
-	}
 	for _, pendingJobID := range coord.pendingJobsSnapshot() {
 		if r.Queue != nil {
 			won, err := r.Queue.CancelTransition(ctx, pendingJobID, nil)
@@ -301,8 +302,12 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 			}
 			if won {
 				coord.markAbortCancel()
+				continue
 			}
-			continue
+			task, ok := r.Queue.Get(u.JobID)
+			if !ok || !isNeedsDecisionTask(task) {
+				continue
+			}
 		}
 		if u.WorkerID != "" {
 			op := workerrecords.Op{ID: "topology:" + batchID + ":abort:" + u.ID}
@@ -387,7 +392,10 @@ func (r *Runtime) projectWorkerUnit(
 			case api.WorkerStatusRunning, api.WorkerStatusWaiting:
 				return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
 			case api.WorkerStatusComplete:
-				if task.Result != nil && strings.TrimSpace(task.Result.Status) == "needs_decision" {
+				if isNeedsDecisionTask(task) {
+					if w.ClosedAt != "" {
+						return api.LegStatusCanceled, "", jobID, wsID, wsRoot, nil
+					}
 					return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
 				}
 				if task.Result != nil {
@@ -427,6 +435,13 @@ func computeBatchStatus(units []orchestration.TopologyUnit, current orchestratio
 		return orchestration.TopologyBatchFailed
 	}
 	return orchestration.TopologyBatchDone
+}
+
+func isNeedsDecisionTask(task *api.WorkerTask) bool {
+	return task != nil &&
+		task.Status == api.WorkerStatusComplete &&
+		task.Result != nil &&
+		strings.TrimSpace(task.Result.Status) == "needs_decision"
 }
 
 func coordinatorActorForSession(sessionID string) workerrecords.Actor {

@@ -861,14 +861,26 @@ func TestRuntimeAbortPublishesAbortedWhenGetBatchRacesAfterQueueCancel(t *testin
 	dispatched, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
 	testutil.FailErr(t, "DispatchUnit active", err)
 
-	// Deterministically run GetBatch between AbortBatch's Queue.Cancel and final
-	// state update so GetBatch writes TopologyBatchFailed first.
+	// Deterministically race a concurrent GetBatch between AbortBatch's
+	// Queue.CancelTransition and final state update. GetBatch must wait for
+	// AbortBatch to settle and observe TopologyBatchAborted, never Failed.
 	racedGetBatch := false
+	type batchReadResult struct {
+		batch *orchestration.TopologyBatch
+		err   error
+	}
+	raceResCh := make(chan batchReadResult, 1)
 	iq.mu.Lock()
 	iq.onAfterCancel = func(c context.Context, jobID string) {
-		if jobID == dispatched.JobID {
+		if jobID == dispatched.JobID && !racedGetBatch {
 			racedGetBatch = true
-			_, _ = rt.GetBatch(c, batch.ID)
+			started := make(chan struct{})
+			go func() {
+				close(started)
+				b, gErr := rt.GetBatch(c, batch.ID)
+				raceResCh <- batchReadResult{batch: b, err: gErr}
+			}()
+			<-started
 		}
 	}
 	iq.mu.Unlock()
@@ -876,6 +888,11 @@ func TestRuntimeAbortPublishesAbortedWhenGetBatchRacesAfterQueueCancel(t *testin
 	testutil.FailErr(t, "AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
 	if !racedGetBatch {
 		t.Fatal("expected onAfterCancel to run GetBatch before AbortBatch state update")
+	}
+	raceRes := <-raceResCh
+	testutil.FailErr(t, "concurrent GetBatch during abort", raceRes.err)
+	if raceRes.batch.Status != orchestration.TopologyBatchAborted || raceRes.batch.Reason != "human_abort" {
+		t.Fatalf("concurrent GetBatch = (%q, %q), want (aborted, human_abort)", raceRes.batch.Status, raceRes.batch.Reason)
 	}
 
 	gotBatch, err := rt.GetBatch(ctx, batch.ID)

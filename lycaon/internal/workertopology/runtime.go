@@ -38,6 +38,7 @@ type batchCoord struct {
 	aborting          bool
 	aborted           bool
 	abortCausedCancel bool
+	abortReason       string
 	pendingJobs       map[string]struct{}
 }
 
@@ -133,6 +134,44 @@ func (c *batchCoord) hadAbortCancel() bool {
 	return c.abortCausedCancel
 }
 
+func (c *batchCoord) waitAbortIdle(ctx context.Context) error {
+	c.mu.Lock()
+	for c.aborting {
+		ch := c.changed
+		c.mu.Unlock()
+		select {
+		case <-ch:
+			c.mu.Lock()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *batchCoord) isActivelyAborting() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.aborting
+}
+
+func (c *batchCoord) reason() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if strings.TrimSpace(c.abortReason) == "" {
+		return "aborted"
+	}
+	return c.abortReason
+}
+
+func (c *batchCoord) markAborted() {
+	c.mu.Lock()
+	c.aborted = true
+	c.signalLocked()
+	c.mu.Unlock()
+}
+
 func (c *batchCoord) addPendingJob(jobID string) {
 	if strings.TrimSpace(jobID) == "" {
 		return
@@ -164,7 +203,7 @@ func (c *batchCoord) pendingJobsSnapshot() []string {
 	return out
 }
 
-func (c *batchCoord) beginAbort(ctx context.Context, onWaiting func()) (alreadyAborted bool, err error) {
+func (c *batchCoord) beginAbort(ctx context.Context, reason string, onWaiting func()) (alreadyAborted bool, err error) {
 	c.mu.Lock()
 	for c.aborting {
 		if c.aborted {
@@ -186,6 +225,9 @@ func (c *batchCoord) beginAbort(ctx context.Context, onWaiting func()) (alreadyA
 	}
 	c.abortRequested = true
 	c.aborting = true
+	if strings.TrimSpace(c.abortReason) == "" && strings.TrimSpace(reason) != "" {
+		c.abortReason = strings.TrimSpace(reason)
+	}
 	c.signalLocked()
 	if c.inFlight > 0 && onWaiting != nil {
 		onWaiting()
@@ -404,19 +446,50 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 
 func (r *Runtime) GetBatch(ctx context.Context, batchID string) (*orchestration.TopologyBatch, error) {
 	batchID = strings.TrimSpace(batchID)
-	units, err := r.ListUnits(ctx, batchID)
-	if err != nil {
-		return nil, err
-	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	b, ok := r.batches[batchID]
+	_, ok := r.batches[batchID]
+	var coord *batchCoord
+	if ok {
+		coord = r.batchCoordLocked(batchID)
+	}
+	r.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
 	}
-	b.Status = computeBatchStatus(units, b.Status)
-	out := *b
-	return &out, nil
+	for {
+		if err := coord.waitAbortIdle(ctx); err != nil {
+			return nil, err
+		}
+		units, err := r.ListUnits(ctx, batchID)
+		if err != nil {
+			return nil, err
+		}
+		if coord.isActivelyAborting() {
+			continue
+		}
+		r.mu.Lock()
+		b, ok := r.batches[batchID]
+		if !ok {
+			r.mu.Unlock()
+			return nil, fmt.Errorf("topology batch %q not found", batchID)
+		}
+		if coord.isActivelyAborting() {
+			r.mu.Unlock()
+			continue
+		}
+		status := computeBatchStatus(units, b.Status)
+		if status == orchestration.TopologyBatchFailed && coord.hadAbortCancel() {
+			status = orchestration.TopologyBatchAborted
+			if strings.TrimSpace(b.Reason) == "" {
+				b.Reason = coord.reason()
+			}
+			coord.markAborted()
+		}
+		b.Status = status
+		out := *b
+		r.mu.Unlock()
+		return &out, nil
+	}
 }
 
 func (r *Runtime) GetUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {

@@ -1,0 +1,378 @@
+package orchestration_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type packInterceptQueue struct {
+	worker.WorkerQueue
+
+	mu             sync.Mutex
+	onBeforeCancel func(ctx context.Context, jobID string) error
+	onAfterCancel  func(ctx context.Context, jobID string)
+}
+
+func (q *packInterceptQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error {
+	_, err := q.CancelTransition(ctx, jobID, result)
+	return err
+}
+
+func (q *packInterceptQueue) CancelTransition(ctx context.Context, jobID string, result *api.WorkerResult) (bool, error) {
+	q.mu.Lock()
+	before := q.onBeforeCancel
+	after := q.onAfterCancel
+	q.mu.Unlock()
+	if before != nil {
+		if err := before(ctx, jobID); err != nil {
+			return false, err
+		}
+	}
+	won, err := q.WorkerQueue.CancelTransition(ctx, jobID, result)
+	if err != nil {
+		return false, err
+	}
+	if after != nil {
+		after(ctx, jobID)
+	}
+	return won, nil
+}
+
+type packReadObserverWorkers struct {
+	orchestration.TopologyWorkers
+
+	mu              sync.Mutex
+	onGetBatchEnter func(batchID string)
+}
+
+func (w *packReadObserverWorkers) GetBatch(ctx context.Context, batchID string) (*orchestration.TopologyBatch, error) {
+	w.mu.Lock()
+	hook := w.onGetBatchEnter
+	w.mu.Unlock()
+	if hook != nil {
+		hook(batchID)
+	}
+	return w.TopologyWorkers.GetBatch(ctx, batchID)
+}
+
+func newStoragePackFixture(t *testing.T, name, sessionID string) (*db.Store, *worker.SQLQueue, *packInterceptQueue, *packReadObserverWorkers, *workertopology.Runtime, *orchestration.OrchestratorImpl, string) {
+	t.Helper()
+	sqlDB := testdbfixture.Open(t, name+".db")
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	projectDir := testdbseed.OrchestrationWorkspace(t, sqlDB, sessionID)
+	records := workerrecords.New(sqlDB)
+	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	iq := &packInterceptQueue{WorkerQueue: sqlQueue}
+	rt := workertopology.New(records, iq)
+	obs := &packReadObserverWorkers{TopologyWorkers: rt}
+	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+		Workers: obs,
+		Agents:  orchestrationtest.Registry(t),
+	})
+	return sqlDB, sqlQueue, iq, obs, rt, orch, projectDir
+}
+
+func storagePackSpec(count int, strategy orchestration.MergeStrategy) orchestration.TopologySpec {
+	return orchestration.TopologySpec{
+		Pattern: orchestration.TopologyPack,
+		Task:    "storage-backed pack abort verification",
+		Pack: &orchestration.PackSpec{
+			Count:         count,
+			MergeStrategy: strategy,
+		},
+	}
+}
+
+func waitForBatchAndDispatchedUnits(t *testing.T, ctx context.Context, rt *workertopology.Runtime, sessionID string, wantUnits int) (string, []orchestration.TopologyUnit) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		batchID, ok, err := rt.BatchBySession(ctx, sessionID)
+		testutil.FailErr(t, "BatchBySession", err)
+		if ok {
+			units, lErr := rt.ListUnits(ctx, batchID)
+			testutil.FailErr(t, "ListUnits", lErr)
+			if len(units) == wantUnits {
+				allDispatched := true
+				for _, u := range units {
+					if u.JobID == "" {
+						allDispatched = false
+						break
+					}
+				}
+				if allDispatched {
+					return batchID, units
+				}
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %d dispatched pack units", wantUnits)
+	return "", nil
+}
+
+func TestPackAbortStorageExcludesMergeWhenPackReadsMidAbort(t *testing.T) {
+	ctx := t.Context()
+	const sessionID = "coord-pack-mid-abort-race"
+	_, sqlQueue, iq, obs, rt, orch, projectDir := newStoragePackFixture(t, "pack-mid-abort-race", sessionID)
+
+	type packOutcome struct {
+		res *orchestration.RunResult
+		err error
+	}
+	runDone := make(chan packOutcome, 1)
+	go func() {
+		res, err := orch.Run(ctx, orchestration.RunRequest{
+			SessionID: sessionID,
+			Topology:  storagePackSpec(2, orchestration.MergeFirstValid),
+			Input:     map[string]any{"project_dir": projectDir, "project_id": testdbseed.DefaultProjectID},
+		})
+		runDone <- packOutcome{res: res, err: err}
+	}()
+
+	batchID, units := waitForBatchAndDispatchedUnits(t, ctx, rt, sessionID, 2)
+
+	// Settle probe-0 legitimately with a usable answer; leave probe-1 open.
+	claimed, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+	testutil.FailErr(t, "ClaimNext probe-0", err)
+	if claimed == nil {
+		t.Fatal("ClaimNext returned nil")
+	}
+	won, err := sqlQueue.Complete(ctx, claimed, api.WorkerResult{
+		Status:  "complete",
+		Summary: "usable leg answer",
+	})
+	testutil.FailErr(t, "Complete probe-0", err)
+	if !won {
+		t.Fatal("Complete probe-0 lost claim")
+	}
+
+	var openJobID string
+	for _, u := range units {
+		if u.JobID != claimed.ID {
+			openJobID = u.JobID
+			break
+		}
+	}
+	if openJobID == "" {
+		t.Fatalf("could not identify open job among %+v", units)
+	}
+
+	// Deterministically hold AbortBatch right after CancelTransition commits
+	// probe-1 = canceled in SQLite, until runPack's real settleUnits + GetBatch
+	// read enters GetBatch. On the buggy pre-fix code, GetBatch computes Failed
+	// immediately and runPack merges probe-0 and returns nil!
+	// Signal unconditionally once installed because runPack cannot exit
+	// settleUnits until CancelTransition commits probe-1 = canceled, and
+	// runPack may reach GetBatch in the window between the SQLite commit and
+	// onAfterCancel running.
+	packEnteredGetBatch := make(chan struct{})
+	var markPackRead sync.Once
+	var cancelHookFired sync.Once
+
+	obs.mu.Lock()
+	obs.onGetBatchEnter = func(id string) {
+		if id != batchID {
+			return
+		}
+		markPackRead.Do(func() { close(packEnteredGetBatch) })
+	}
+	obs.mu.Unlock()
+
+	iq.mu.Lock()
+	iq.onAfterCancel = func(_ context.Context, jobID string) {
+		if jobID != openJobID {
+			return
+		}
+		cancelHookFired.Do(func() {
+			select {
+			case <-packEnteredGetBatch:
+			case <-time.After(5 * time.Second):
+				t.Errorf("timed out waiting for runPack to enter GetBatch during CancelTransition")
+			}
+		})
+	}
+	iq.mu.Unlock()
+
+	runID := orchestration.RunIDForBatchForTest(orch, batchID)
+	testutil.FailErr(t, "Cancel pack run", orch.Cancel(ctx, runID, orchestration.TerminationReasonHumanAbort))
+
+	outcome := <-runDone
+	if outcome.res != nil {
+		t.Fatalf("canceled pack run returned result %+v, want nil (must not merge completed leg after abort)", outcome.res)
+	}
+	var failure *orchestration.RunFailure
+	if !errors.As(outcome.err, &failure) || failure.Code != orchestration.RunFailureCodeStageFailed || failure.Stage != orchestration.TopologyBindStagePack {
+		t.Fatalf("pack run err = %v, want *RunFailure(stage_failed, pack)", outcome.err)
+	}
+
+	gotBatch, err := rt.GetBatch(ctx, batchID)
+	testutil.FailErr(t, "GetBatch", err)
+	if gotBatch.Status != orchestration.TopologyBatchAborted {
+		t.Fatalf("batch status = %q, want aborted", gotBatch.Status)
+	}
+	status, err := orch.Status(ctx, runID)
+	testutil.FailErr(t, "Status", err)
+	if status.Active || status.Phase != string(orchestration.TerminationReasonHumanAbort) {
+		t.Fatalf("run status = %+v, want inactive %q", status, orchestration.TerminationReasonHumanAbort)
+	}
+}
+
+func TestPackAbortStorageWithMixedCompletedAndNeedsDecisionExcludesMerge(t *testing.T) {
+	ctx := t.Context()
+	const sessionID = "coord-pack-mixed-needs-decision"
+	sqlDB, sqlQueue, _, _, rt, orch, projectDir := newStoragePackFixture(t, "pack-mixed-needs-decision", sessionID)
+
+	type packOutcome struct {
+		res *orchestration.RunResult
+		err error
+	}
+	runDone := make(chan packOutcome, 1)
+	go func() {
+		res, err := orch.Run(ctx, orchestration.RunRequest{
+			SessionID: sessionID,
+			Topology:  storagePackSpec(2, orchestration.MergeFirstValid),
+			Input:     map[string]any{"project_dir": projectDir, "project_id": testdbseed.DefaultProjectID},
+		})
+		runDone <- packOutcome{res: res, err: err}
+	}()
+
+	batchID, _ := waitForBatchAndDispatchedUnits(t, ctx, rt, sessionID, 2)
+
+	// Settle first claimed job as complete ("usable leg"), second atomically as
+	// stored complete+needs_decision so settleUnits never observes a transient
+	// non-needs_decision complete row.
+	c1, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+	testutil.FailErr(t, "ClaimNext 1", err)
+	won, err := sqlQueue.Complete(ctx, c1, api.WorkerResult{Status: "complete", Summary: "usable leg"})
+	testutil.FailErr(t, "Complete 1", err)
+	if !won {
+		t.Fatal("Complete 1 lost claim")
+	}
+
+	c2, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+	testutil.FailErr(t, "ClaimNext 2", err)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tx, err := sqlDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "BeginTx needs_decision", err)
+	_, err = tx.ExecContext(ctx,
+		`UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`,
+		`{"status":"needs_decision","summary":"need coordinator choice"}`, now, c2.ID,
+	)
+	testutil.FailErr(t, "update worker_jobs needs_decision", err)
+	_, err = tx.ExecContext(ctx,
+		`UPDATE worker_rounds SET settled_at = ? WHERE job_id = ?`,
+		now, c2.ID,
+	)
+	testutil.FailErr(t, "settle worker_rounds needs_decision", err)
+	testutil.FailErr(t, "commit needs_decision", tx.Commit())
+
+	runID := orchestration.RunIDForBatchForTest(orch, batchID)
+	testutil.FailErr(t, "Cancel pack with needs_decision leg", orch.Cancel(ctx, runID, orchestration.TerminationReasonHumanAbort))
+
+	outcome := <-runDone
+	if outcome.res != nil {
+		t.Fatalf("aborted pack with needs_decision leg returned result %+v, want nil", outcome.res)
+	}
+	var failure *orchestration.RunFailure
+	if !errors.As(outcome.err, &failure) || failure.Code != orchestration.RunFailureCodeStageFailed || failure.Stage != orchestration.TopologyBindStagePack {
+		t.Fatalf("pack run err = %v, want *RunFailure(stage_failed, pack)", outcome.err)
+	}
+	gotBatch, err := rt.GetBatch(ctx, batchID)
+	testutil.FailErr(t, "GetBatch", err)
+	if gotBatch.Status != orchestration.TopologyBatchAborted {
+		t.Fatalf("batch status = %q, want aborted", gotBatch.Status)
+	}
+}
+
+func TestPackAbortStoragePreservesLegitimateCompletionThatWonFirst(t *testing.T) {
+	ctx := t.Context()
+	const sessionID = "coord-pack-legit-complete-wins"
+	_, sqlQueue, iq, _, rt, orch, projectDir := newStoragePackFixture(t, "pack-legit-complete-wins", sessionID)
+
+	type packOutcome struct {
+		res *orchestration.RunResult
+		err error
+	}
+	runDone := make(chan packOutcome, 1)
+	go func() {
+		res, err := orch.Run(ctx, orchestration.RunRequest{
+			SessionID: sessionID,
+			Topology:  storagePackSpec(2, orchestration.MergeFirstValid),
+			Input:     map[string]any{"project_dir": projectDir, "project_id": testdbseed.DefaultProjectID},
+		})
+		runDone <- packOutcome{res: res, err: err}
+	}()
+
+	batchID, units := waitForBatchAndDispatchedUnits(t, ctx, rt, sessionID, 2)
+
+	// Complete probe-0 before cancel starts.
+	c1, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+	testutil.FailErr(t, "ClaimNext 1", err)
+	won, err := sqlQueue.Complete(ctx, c1, api.WorkerResult{Status: "complete", Summary: "first legitimate answer"})
+	testutil.FailErr(t, "Complete 1", err)
+	if !won {
+		t.Fatal("Complete 1 lost claim")
+	}
+
+	var secondJobID string
+	for _, u := range units {
+		if u.JobID != c1.ID {
+			secondJobID = u.JobID
+			break
+		}
+	}
+
+	// Complete probe-1 legitimately right before AbortBatch's CancelTransition runs.
+	completedBeforeCancel := false
+	iq.mu.Lock()
+	iq.onBeforeCancel = func(c context.Context, jobID string) error {
+		if jobID == secondJobID && !completedBeforeCancel {
+			completedBeforeCancel = true
+			claimed, cErr := sqlQueue.ClaimNext(c, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+			if cErr != nil || claimed == nil {
+				t.Fatalf("ClaimNext 2 = (%+v, %v)", claimed, cErr)
+			}
+			w, compErr := sqlQueue.Complete(c, claimed, api.WorkerResult{Status: "complete", Summary: "second legitimate answer"})
+			if compErr != nil || !w {
+				t.Fatalf("Complete 2 = (%v, %v)", w, compErr)
+			}
+		}
+		return nil
+	}
+	iq.mu.Unlock()
+
+	runID := orchestration.RunIDForBatchForTest(orch, batchID)
+	testutil.FailErr(t, "Cancel racing with legitimate completion", orch.Cancel(ctx, runID, orchestration.TerminationReasonHumanAbort))
+	if !completedBeforeCancel {
+		t.Fatal("expected probe-1 to complete legitimately before CancelTransition")
+	}
+
+	outcome := <-runDone
+	testutil.FailErr(t, "pack run must preserve legitimate completion", outcome.err)
+	if outcome.res == nil || outcome.res.FinalOutput == "" || outcome.res.FinalOutput != outcome.res.StageOutputs["probe-0"] {
+		t.Fatalf("pack result = %+v, want non-empty FinalOutput matching probe-0", outcome.res)
+	}
+	if len(outcome.res.StageOutputs) != 2 {
+		t.Fatalf("StageOutputs = %+v, want 2 completed probes", outcome.res.StageOutputs)
+	}
+	gotBatch, err := rt.GetBatch(ctx, batchID)
+	testutil.FailErr(t, "GetBatch", err)
+	if gotBatch.Status != orchestration.TopologyBatchDone {
+		t.Fatalf("batch status = %q, want done", gotBatch.Status)
+	}
+}
