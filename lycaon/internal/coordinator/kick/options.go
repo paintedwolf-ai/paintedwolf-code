@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -47,6 +48,18 @@ type PresentationClaim struct {
 	ClaimantKind    string
 	ClaimantID      string
 	ClaimGeneration int64
+}
+
+// PresentationClaimFromReserved converts a fenced presentation reservation into
+// the kick-carried claim passed through admission and acknowledgment.
+func PresentationClaimFromReserved(r questionledgers.ReservedClaim) *PresentationClaim {
+	return &PresentationClaim{
+		ArbitrationID:   r.ArbitrationID,
+		OccurrenceKey:   r.OccurrenceKey,
+		ClaimantKind:    string(r.ClaimantKind),
+		ClaimantID:      r.ClaimantID,
+		ClaimGeneration: r.ClaimGeneration,
+	}
 }
 
 type kickMeta struct {

@@ -149,12 +149,10 @@ func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID
 	if m.Arbiter == nil {
 		return true, nil, noop, nil
 	}
-	occ := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:" + strings.TrimSpace(scanID)}
-	occKey, err := occ.Key()
+	occ, claimID, err := questionledgers.TaskOccurrence(questionledgers.TaskPresentationScanDone, scanID)
 	if err != nil {
 		return false, nil, noop, err
 	}
-	claimID := "scan_wait:" + strings.TrimSpace(scanID)
 	claimant := questionledgers.Claimant{
 		Kind:      questionledgers.ClaimantAmbient,
 		ID:        claimID,
@@ -202,34 +200,16 @@ func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID
 	}
 	claimant.AllowRecovery = !alreadyInFlight
 
-	tx, err := m.Arbiter.BeginTx(ctx, nil)
+	reserved, granted, err := questionledgers.ReservePresentation(ctx, m.Arbiter, occ, sessionID, claimant)
 	if err != nil {
 		releaseFlight()
-		return false, nil, noop, fmt.Errorf("begin scan presentation tx for %s: %w", scanID, err)
+		return false, nil, noop, fmt.Errorf("scan presentation for %s: %w", scanID, err)
 	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, sessionID, claimant)
-	if err != nil {
-		releaseFlight()
-		return false, nil, noop, fmt.Errorf("arbitrate scan presentation for %s: %w", scanID, err)
-	}
-	if err := tx.Commit(); err != nil {
-		releaseFlight()
-		return false, nil, noop, fmt.Errorf("commit scan presentation for %s: %w", scanID, err)
-	}
-	if !res.Granted {
+	if !granted {
 		releaseFlight()
 		return false, nil, noop, nil
 	}
-	owner := res.Owner()
-	claim := &kick.PresentationClaim{
-		ArbitrationID:   res.ArbitrationID,
-		OccurrenceKey:   occKey,
-		ClaimantKind:    string(owner.Kind),
-		ClaimantID:      owner.ID,
-		ClaimGeneration: owner.Generation,
-	}
-	return true, claim, releaseFlight, nil
+	return true, kick.PresentationClaimFromReserved(reserved), releaseFlight, nil
 }
 
 func scanFinishedEnvelope(scan api.CodeScan) anchor.Envelope {
@@ -243,16 +223,17 @@ func scanFinishedEnvelope(scan api.CodeScan) anchor.Envelope {
 }
 
 // RecoverPresentation recovers an abandoned unadmitted scan_done reservation
-// using the same ScanLookup and scanFinishedEnvelope path as first delivery.
-// If authoritative scan facts are unavailable, it returns an error before
-// mutating arbitration or committing any message so the claim stays recoverable.
+// using the same ScanLookup, occurrence codec, and scanFinishedEnvelope path as
+// first delivery. If authoritative scan facts are unavailable or do not match
+// the reserved scan identity, it returns an error before mutating arbitration
+// or committing any message so the claim stays recoverable.
 func (m *Scans) RecoverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (bool, error) {
-	if m == nil || !strings.HasPrefix(p.OccurrenceKey, "task:scan_done:") {
+	if m == nil {
 		return false, nil
 	}
-	scanID := strings.TrimSpace(strings.TrimPrefix(p.OccurrenceKey, "task:scan_done:"))
-	if scanID == "" {
-		return true, fmt.Errorf("scan recovery: empty scan_id in %q", p.OccurrenceKey)
+	kind, scanID, occ, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey)
+	if !ok || kind != questionledgers.TaskPresentationScanDone {
+		return false, nil
 	}
 	if m.ScanLookup == nil {
 		return true, fmt.Errorf("scan recovery for %s: scan lookup unavailable", scanID)
@@ -264,18 +245,14 @@ func (m *Scans) RecoverPresentation(ctx context.Context, p questionledgers.Pendi
 	if scan == nil {
 		return true, fmt.Errorf("scan recovery lookup for %s: scan not found", scanID)
 	}
+	if strings.TrimSpace(scan.ID) != scanID {
+		return true, fmt.Errorf("scan recovery lookup mismatch: got %q, want %q", scan.ID, scanID)
+	}
 	if m.Arbiter == nil || m.RecoverDeliver == nil {
 		return true, fmt.Errorf("scan recovery for %s: arbiter or delivery owner unavailable", scanID)
 	}
-	tx, err := m.Arbiter.BeginTx(ctx, nil)
-	if err != nil {
-		return true, fmt.Errorf("begin scan recovery tx for %s: %w", scanID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := questionledgers.ArbitratePresentation(
-		ctx, tx,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:" + scanID},
-		p.DestinationSessionID,
+	reserved, granted, err := questionledgers.ReservePresentation(
+		ctx, m.Arbiter, occ, p.DestinationSessionID,
 		questionledgers.Claimant{
 			Kind:          p.ClaimantKind,
 			ID:            p.ClaimantID,
@@ -284,23 +261,13 @@ func (m *Scans) RecoverPresentation(ctx context.Context, p questionledgers.Pendi
 		},
 	)
 	if err != nil {
-		return true, fmt.Errorf("arbitrate scan recovery for %s: %w", scanID, err)
+		return true, fmt.Errorf("scan recovery arbitration for %s: %w", scanID, err)
 	}
-	if err := tx.Commit(); err != nil {
-		return true, fmt.Errorf("commit scan recovery for %s: %w", scanID, err)
-	}
-	if !res.Granted {
+	if !granted {
 		return true, nil
 	}
-	owner := res.Owner()
 	env := scanFinishedEnvelope(*scan)
-	env.PresentationClaim = &kick.PresentationClaim{
-		ArbitrationID:   res.ArbitrationID,
-		OccurrenceKey:   p.OccurrenceKey,
-		ClaimantKind:    string(owner.Kind),
-		ClaimantID:      owner.ID,
-		ClaimGeneration: owner.Generation,
-	}
+	env.PresentationClaim = kick.PresentationClaimFromReserved(reserved)
 	if err := m.RecoverDeliver(ctx, p.DestinationSessionID, anchor.ScanFinished, env); err != nil {
 		return true, fmt.Errorf("deliver recovered scan %s: %w", scanID, err)
 	}

@@ -198,6 +198,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
+		CompletedAt:     task.CompletedAt,
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)

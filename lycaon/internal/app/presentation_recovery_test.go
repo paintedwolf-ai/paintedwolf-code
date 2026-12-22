@@ -113,6 +113,12 @@ func (*testWorkerResultProjection) EnvelopeForTerminal(_ context.Context, _, job
 	return anchor.Envelope{Subject: jobID}
 }
 
+type recordedInform struct {
+	SessionID string
+	Inform    anchor.ID
+	Envelope  anchor.Envelope
+}
+
 func newRealGuidanceAdmissionOwner(t *testing.T, database *db.Store, transcript *sqlTranscript, failSettlement *atomic.Bool) *guidancedelivery.Service {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
@@ -157,6 +163,7 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	var failSettlement atomic.Bool
 	guidanceSvc := newRealGuidanceAdmissionOwner(t, database, transcript, &failSettlement)
 
+	var firstInforms []recordedInform
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -167,6 +174,7 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 				WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
 				QueueInform: func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
+					firstInforms = append(firstInforms, recordedInform{SessionID: sessionID, Inform: inform, Envelope: env})
 					guidanceSvc.Emit(ctx, sessionID, inform, env)
 				},
 			}
@@ -179,13 +187,13 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 		Categories:    []api.ScanCategory{api.ScanCategorySecurity},
 		FindingsCount: 7,
 	}
-	completedAt := time.Now().UTC()
+	fixedCompletedAt := time.Date(2026, 12, 22, 14, 0, 0, 0, time.UTC)
 	legTask := api.WorkerTask{
 		ID:              "job-leg-1",
 		ParentSessionID: "coord-app",
 		LegID:           "leg-distinct-9",
 		Status:          api.WorkerStatusComplete,
-		CompletedAt:     &completedAt,
+		CompletedAt:     &fixedCompletedAt,
 	}
 
 	scans := &coordinatorcontrol.Scans{
@@ -208,6 +216,7 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 					JobID:           legTask.ID,
 					ParentSessionID: legTask.ParentSessionID,
 					LegID:           legTask.LegID,
+					CompletedAt:     legTask.CompletedAt,
 				},
 			},
 		},
@@ -252,12 +261,27 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	if state != "presented" || receipt != wantMsgID1 || countMessages("coord-app") != 1 {
 		t.Fatalf("post-admission = (state=%q, receipt=%q, msgs=%d), want (presented, %q, 1)", state, receipt, countMessages("coord-app"), wantMsgID1)
 	}
+	if len(firstInforms) != 1 {
+		t.Fatalf("first scan informs = %d, want 1", len(firstInforms))
+	}
+	firstScanInform := firstInforms[0]
+	if firstScanInform.Inform != anchor.ScanFinished ||
+		firstScanInform.Envelope.Subject != "scan-real-1" ||
+		firstScanInform.Envelope.ScanID != "scan-real-1" ||
+		firstScanInform.Envelope.ScanStatus != string(api.CodeScanStatusComplete) ||
+		firstScanInform.Envelope.ScanCategories != "security" ||
+		firstScanInform.Envelope.ScanFindingsCount != 7 ||
+		firstScanInform.Envelope.PresentationClaim == nil ||
+		firstScanInform.Envelope.PresentationClaim.OccurrenceKey != "task:scan_done:scan-real-1" ||
+		firstScanInform.Envelope.PresentationClaim.ClaimGeneration != 1 {
+		t.Fatalf("unexpected first scan typed envelope: %+v", firstScanInform)
+	}
 	firstScanContent, firstScanSignal := readMessage(wantMsgID1)
-	if !strings.Contains(firstScanContent, "7") || !strings.Contains(firstScanContent, "security") {
-		t.Fatalf("first scan delivery missing real scan facts (findings=7, security): %q", firstScanContent)
+	if firstScanSignal != "coordinator-scan-finished" || firstScanContent == "" || strings.HasPrefix(firstScanContent, "[host:") {
+		t.Fatalf("first scan committed message invalid: signal=%q content=%q", firstScanSignal, firstScanContent)
 	}
 
-	// 1b. Real worker leg first delivery with distinct leg ID (jobID != legID).
+	// 1b. Real worker leg first delivery with distinct leg ID and fixed completion time.
 	testutil.FailErr(t, "dispatch worker leg-distinct-9", workerBridge.OnWorkerComplete(ctx, legTask.ID, api.WorkerResult{
 		Status: string(api.WorkerSummaryStatusComplete),
 	}))
@@ -269,9 +293,23 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	if state != "presented" || receipt != wantLegMsgID1 || countMessages("coord-app") != 2 {
 		t.Fatalf("post-leg-admission = (state=%q, receipt=%q, msgs=%d), want (presented, %q, 2)", state, receipt, countMessages("coord-app"), wantLegMsgID1)
 	}
+	if len(firstInforms) != 2 {
+		t.Fatalf("first leg informs = %d, want 2", len(firstInforms))
+	}
+	firstLegInform := firstInforms[1]
+	if firstLegInform.Inform != anchor.LegFinished ||
+		firstLegInform.Envelope.Subject != "leg-distinct-9" ||
+		firstLegInform.Envelope.Vars["leg_id"] != "leg-distinct-9" ||
+		firstLegInform.Envelope.CompletedAt == nil ||
+		!firstLegInform.Envelope.CompletedAt.Equal(fixedCompletedAt) ||
+		firstLegInform.Envelope.PresentationClaim == nil ||
+		firstLegInform.Envelope.PresentationClaim.OccurrenceKey != "task:worker_leg:job-leg-1" ||
+		firstLegInform.Envelope.PresentationClaim.ClaimGeneration != 1 {
+		t.Fatalf("unexpected first leg typed envelope: %+v", firstLegInform)
+	}
 	firstLegContent, firstLegSignal := readMessage(wantLegMsgID1)
-	if !strings.Contains(firstLegContent, "leg-distinct-9") || strings.Contains(firstLegContent, "job-leg-1") {
-		t.Fatalf("first leg delivery should preserve distinct leg_id and not substitute job_id: %q", firstLegContent)
+	if firstLegSignal != "coordinator-leg-finished" || firstLegContent == "" || strings.HasPrefix(firstLegContent, "[host:") {
+		t.Fatalf("first leg committed message invalid: signal=%q content=%q", firstLegSignal, firstLegContent)
 	}
 
 	// Cross-destination and cross-kind isolation.
@@ -312,40 +350,29 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	// owners wired into the production PresentationRecoveryOwner (no in-memory
 	// waiters, no test-only callback).
 	restartedGuidance := newRealGuidanceAdmissionOwner(t, database, transcript, nil)
+	baseRecoverDeliver := guidanceRecoverDeliver(restartedGuidance)
+	var restartInforms []recordedInform
+	recordingRecoverDeliver := func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error {
+		restartInforms = append(restartInforms, recordedInform{SessionID: sessionID, Inform: inform, Envelope: env})
+		return baseRecoverDeliver(ctx, sessionID, inform, env)
+	}
+
 	var (
-		scanLookupErr  error
-		taskLookupErr  error
-		returnEmptyLeg bool
+		scanLookupFn func(context.Context, string) (*api.CodeScan, error)
+		taskLookupFn func(context.Context, string) (*api.WorkerTask, error)
 	)
 	restartedScans := &coordinatorcontrol.Scans{
 		Arbiter:        database,
-		RecoverDeliver: guidanceRecoverDeliver(restartedGuidance),
-		ScanLookup: func(_ context.Context, scanID string) (*api.CodeScan, error) {
-			if scanLookupErr != nil {
-				return nil, scanLookupErr
-			}
-			if scanID == scanWithFindings.ID {
-				cp := scanWithFindings
-				return &cp, nil
-			}
-			return nil, errors.New("scan not found")
+		RecoverDeliver: recordingRecoverDeliver,
+		ScanLookup: func(ctx context.Context, scanID string) (*api.CodeScan, error) {
+			return scanLookupFn(ctx, scanID)
 		},
 	}
 	restartedWorkers := &worker.SessionOutcomeBridge{
 		Arbiter:        database,
-		RecoverDeliver: guidanceRecoverDeliver(restartedGuidance),
-		TaskLookup: func(_ context.Context, jobID string) (*api.WorkerTask, error) {
-			if taskLookupErr != nil {
-				return nil, taskLookupErr
-			}
-			if jobID == legTask.ID {
-				cp := legTask
-				if returnEmptyLeg {
-					cp.LegID = ""
-				}
-				return &cp, nil
-			}
-			return nil, errors.New("task not found")
+		RecoverDeliver: recordingRecoverDeliver,
+		TaskLookup: func(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+			return taskLookupFn(ctx, jobID)
 		},
 	}
 	var surfacedErrs []error
@@ -368,116 +395,195 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	var gapMsgCount int
 	testutil.FailErr(t, "count committed messages for crash-gap occurrence", database.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM messages WHERE id = ?`, wantGapMsgID).Scan(&gapMsgCount))
-	if state != "presented" || receipt != wantGapMsgID || gapMsgCount != 1 || countMessages("coord-app") != 3 {
-		t.Fatalf("after crash-gap recovery = (state=%q, receipt=%q, gapMsgs=%d, totalMsgs=%d), want (presented, %q, 1, 3)",
-			state, receipt, gapMsgCount, countMessages("coord-app"), wantGapMsgID)
+	if state != "presented" || receipt != wantGapMsgID || gapMsgCount != 1 || countMessages("coord-app") != 3 || len(restartInforms) != 0 {
+		t.Fatalf("after crash-gap recovery = (state=%q, receipt=%q, gapMsgs=%d, totalMsgs=%d, redispatches=%d), want (presented, %q, 1, 3, 0)",
+			state, receipt, gapMsgCount, countMessages("coord-app"), len(restartInforms), wantGapMsgID)
 	}
 
 	// 3. Restart recovery for a real completed scan with nonzero findings:
-	// first prove owner lookup failure leaves the reservation recoverable with
-	// 0 messages/receipts committed, then prove successful recovery delivers the
-	// exact same payload/identifiers/counts as first delivery.
-	txScanPre, err := database.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin scan pre-append reserve", err)
-	resScanPre, err := questionledgers.ArbitratePresentation(ctx, txScanPre,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:" + scanWithFindings.ID},
-		"coord-restart",
-		questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: "scan_wait:" + scanWithFindings.ID, ReceiptID: "scan_wait:" + scanWithFindings.ID},
-	)
+	// prove both owner failure and wrong-scan-object lookup fail closed before
+	// mutating arbitration or committing any message, then prove successful
+	// retry emits the exact same typed envelope and rendered message.
+	scanOcc, scanClaimID, err := questionledgers.TaskOccurrence(questionledgers.TaskPresentationScanDone, scanWithFindings.ID)
+	testutil.FailErr(t, "build scan occurrence", err)
+	resScanPre, granted, err := questionledgers.ReservePresentation(ctx, database, scanOcc, "coord-restart", questionledgers.Claimant{
+		Kind: questionledgers.ClaimantAmbient, ID: scanClaimID, ReceiptID: scanClaimID,
+	})
 	testutil.FailErr(t, "reserve scan pre-append", err)
-	testutil.FailErr(t, "commit scan pre-append reserve", txScanPre.Commit())
+	if !granted {
+		t.Fatal("expected scan pre-append reservation to be granted")
+	}
 
-	scanLookupErr = errors.New("scan store unavailable")
+	assertScanStillReserved := func(label string) {
+		t.Helper()
+		var gen int64
+		var admissions int
+		testutil.FailErr(t, "query scan reservation "+label, database.QueryRowContext(ctx,
+			`SELECT state, claim_generation FROM presentation_arbitrations WHERE arbitration_id = ?`,
+			resScanPre.ArbitrationID).Scan(&state, &gen))
+		testutil.FailErr(t, "count scan admissions "+label, database.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM presentation_admissions
+			WHERE destination_session_id = 'coord-restart' AND occurrence_key = ?`, resScanPre.OccurrenceKey).Scan(&admissions))
+		if state != "reserved" || gen != 1 || admissions != 0 || countMessages("coord-restart") != 0 || len(restartInforms) != 0 {
+			t.Fatalf("%s = (state=%q, gen=%d, admissions=%d, msgs=%d, informs=%d), want (reserved, 1, 0, 0, 0)",
+				label, state, gen, admissions, countMessages("coord-restart"), len(restartInforms))
+		}
+	}
+
+	scanLookupFn = func(context.Context, string) (*api.CodeScan, error) {
+		return nil, errors.New("scan store unavailable")
+	}
 	if err := productionOwner.RecoverOnce(ctx); err == nil {
 		t.Fatal("expected RecoverOnce to return error when scan fact owner fails")
 	}
-	var scanPreGen int64
-	var scanPreAdmissions int
-	testutil.FailErr(t, "query scan reservation after owner failure", database.QueryRowContext(ctx,
-		`SELECT state, claim_generation FROM presentation_arbitrations WHERE arbitration_id = ?`,
-		resScanPre.ArbitrationID).Scan(&state, &scanPreGen))
-	testutil.FailErr(t, "count scan admissions after owner failure", database.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM presentation_admissions
-		WHERE destination_session_id = 'coord-restart' AND occurrence_key = 'task:scan_done:scan-real-1'`).Scan(&scanPreAdmissions))
-	if state != "reserved" || scanPreGen != 1 || scanPreAdmissions != 0 || countMessages("coord-restart") != 0 {
-		t.Fatalf("after scan owner failure = (state=%q, gen=%d, admissions=%d, msgs=%d), want (reserved, 1, 0, 0)",
-			state, scanPreGen, scanPreAdmissions, countMessages("coord-restart"))
-	}
+	assertScanStillReserved("after scan owner failure")
 
-	scanLookupErr = nil
+	scanLookupFn = func(context.Context, string) (*api.CodeScan, error) {
+		wrong := scanWithFindings
+		wrong.ID = "scan-wrong-999"
+		return &wrong, nil
+	}
+	if err := productionOwner.RecoverOnce(ctx); err == nil {
+		t.Fatal("expected RecoverOnce to reject mismatched scan object")
+	}
+	assertScanStillReserved("after wrong scan object")
+
+	scanLookupFn = func(_ context.Context, scanID string) (*api.CodeScan, error) {
+		if scanID != scanWithFindings.ID {
+			return nil, errors.New("scan not found")
+		}
+		cp := scanWithFindings
+		return &cp, nil
+	}
 	testutil.FailErr(t, "production RecoverOnce for scan after owner recovers", productionOwner.RecoverOnce(ctx))
-	wantRestartScanMsgID := questionledgers.DeterministicPresentationMessageID("coord-restart", "task:scan_done:"+scanWithFindings.ID)
+	wantRestartScanMsgID := questionledgers.DeterministicPresentationMessageID("coord-restart", resScanPre.OccurrenceKey)
+	var scanPreGen int64
 	testutil.FailErr(t, "query scan reservation after recovery", database.QueryRowContext(ctx,
 		`SELECT state, claim_generation, receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`,
 		resScanPre.ArbitrationID).Scan(&state, &scanPreGen, &receipt))
-	if state != "presented" || scanPreGen != 2 || receipt != wantRestartScanMsgID || countMessages("coord-restart") != 1 {
-		t.Fatalf("after scan recovery = (state=%q, gen=%d, receipt=%q, msgs=%d), want (presented, 2, %q, 1)",
-			state, scanPreGen, receipt, countMessages("coord-restart"), wantRestartScanMsgID)
+	if state != "presented" || scanPreGen != 2 || receipt != wantRestartScanMsgID || countMessages("coord-restart") != 1 || len(restartInforms) != 1 {
+		t.Fatalf("after scan recovery = (state=%q, gen=%d, receipt=%q, msgs=%d, informs=%d), want (presented, 2, %q, 1, 1)",
+			state, scanPreGen, receipt, countMessages("coord-restart"), len(restartInforms), wantRestartScanMsgID)
+	}
+	restartScanInform := restartInforms[0]
+	if restartScanInform.Inform != firstScanInform.Inform ||
+		restartScanInform.Envelope.Subject != firstScanInform.Envelope.Subject ||
+		restartScanInform.Envelope.ScanID != firstScanInform.Envelope.ScanID ||
+		restartScanInform.Envelope.ScanStatus != firstScanInform.Envelope.ScanStatus ||
+		restartScanInform.Envelope.ScanCategories != firstScanInform.Envelope.ScanCategories ||
+		restartScanInform.Envelope.ScanFindingsCount != firstScanInform.Envelope.ScanFindingsCount ||
+		restartScanInform.Envelope.PresentationClaim == nil ||
+		restartScanInform.Envelope.PresentationClaim.OccurrenceKey != resScanPre.OccurrenceKey ||
+		restartScanInform.Envelope.PresentationClaim.ClaimGeneration != 2 {
+		t.Fatalf("restart scan typed envelope mismatch:\nfirst:   %+v\nrestart: %+v", firstScanInform, restartScanInform)
 	}
 	restartScanContent, restartScanSignal := readMessage(wantRestartScanMsgID)
-	if restartScanContent != firstScanContent || restartScanSignal != firstScanSignal {
-		t.Fatalf("restart scan delivery differed from first delivery:\nfirst:   signal=%q content=%q\nrestart: signal=%q content=%q",
+	if restartScanSignal != firstScanSignal || restartScanContent != firstScanContent {
+		t.Fatalf("restart scan rendered message differed from first delivery:\nfirst:   signal=%q content=%q\nrestart: signal=%q content=%q",
 			firstScanSignal, firstScanContent, restartScanSignal, restartScanContent)
 	}
 
-	// 4. Restart recovery for a worker leg with distinct leg ID:
-	// prove both task-lookup failure and missing leg_id fail closed (leaving the
-	// reservation recoverable at gen=1 with 0 messages/receipts and never
-	// substituting jobID), then prove successful recovery delivers the exact
-	// same payload/identifiers as first delivery.
-	txLegPre, err := database.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin leg pre-append reserve", err)
-	resLegPre, err := questionledgers.ArbitratePresentation(ctx, txLegPre,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "worker_leg:" + legTask.ID},
-		"coord-restart",
-		questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: "worker_leg_outcome:" + legTask.ID, ReceiptID: "worker_leg_outcome:" + legTask.ID},
-	)
+	// 4. Restart recovery for a worker leg with distinct leg ID and fixed completion time:
+	// prove owner failure, wrong parent destination, wrong task ID, and empty leg_id
+	// all fail closed (leaving reservation recoverable at gen=1 with 0 messages/receipts),
+	// then prove successful retry delivers the exact same typed envelope and rendered message.
+	restartLegTask := legTask
+	restartLegTask.ParentSessionID = "coord-restart"
+	legOcc, legClaimID, err := questionledgers.TaskOccurrence(questionledgers.TaskPresentationWorkerLeg, restartLegTask.ID)
+	testutil.FailErr(t, "build leg occurrence", err)
+	resLegPre, granted, err := questionledgers.ReservePresentation(ctx, database, legOcc, "coord-restart", questionledgers.Claimant{
+		Kind: questionledgers.ClaimantAmbient, ID: legClaimID, ReceiptID: legClaimID,
+	})
 	testutil.FailErr(t, "reserve leg pre-append", err)
-	testutil.FailErr(t, "commit leg pre-append reserve", txLegPre.Commit())
+	if !granted {
+		t.Fatal("expected leg pre-append reservation to be granted")
+	}
 
-	taskLookupErr = errors.New("worker task store unavailable")
+	assertLegStillReserved := func(label string) {
+		t.Helper()
+		var gen int64
+		var admissions int
+		testutil.FailErr(t, "query leg reservation "+label, database.QueryRowContext(ctx,
+			`SELECT state, claim_generation FROM presentation_arbitrations WHERE arbitration_id = ?`,
+			resLegPre.ArbitrationID).Scan(&state, &gen))
+		testutil.FailErr(t, "count leg admissions "+label, database.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM presentation_admissions
+			WHERE destination_session_id = 'coord-restart' AND occurrence_key = ?`, resLegPre.OccurrenceKey).Scan(&admissions))
+		if state != "reserved" || gen != 1 || admissions != 0 || countMessages("coord-restart") != 1 || len(restartInforms) != 1 {
+			t.Fatalf("%s = (state=%q, gen=%d, admissions=%d, msgs=%d, informs=%d), want (reserved, 1, 0, 1, 1)",
+				label, state, gen, admissions, countMessages("coord-restart"), len(restartInforms))
+		}
+	}
+
+	taskLookupFn = func(context.Context, string) (*api.WorkerTask, error) {
+		return nil, errors.New("worker task store unavailable")
+	}
 	if err := productionOwner.RecoverOnce(ctx); err == nil {
 		t.Fatal("expected RecoverOnce to return error when worker task owner fails")
 	}
-	var legPreGen int64
-	var legPreAdmissions int
-	testutil.FailErr(t, "query leg reservation after task owner failure", database.QueryRowContext(ctx,
-		`SELECT state, claim_generation FROM presentation_arbitrations WHERE arbitration_id = ?`,
-		resLegPre.ArbitrationID).Scan(&state, &legPreGen))
-	testutil.FailErr(t, "count leg admissions after task owner failure", database.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM presentation_admissions
-		WHERE destination_session_id = 'coord-restart' AND occurrence_key = 'task:worker_leg:job-leg-1'`).Scan(&legPreAdmissions))
-	if state != "reserved" || legPreGen != 1 || legPreAdmissions != 0 || countMessages("coord-restart") != 1 {
-		t.Fatalf("after worker owner failure = (state=%q, gen=%d, admissions=%d, msgs=%d), want (reserved, 1, 0, 1)",
-			state, legPreGen, legPreAdmissions, countMessages("coord-restart"))
-	}
+	assertLegStillReserved("after worker owner failure")
 
-	taskLookupErr = nil
-	returnEmptyLeg = true
+	taskLookupFn = func(context.Context, string) (*api.WorkerTask, error) {
+		wrongParent := restartLegTask
+		wrongParent.ParentSessionID = "coord-other"
+		return &wrongParent, nil
+	}
 	if err := productionOwner.RecoverOnce(ctx); err == nil {
-		t.Fatal("expected RecoverOnce to return error when worker leg_id is empty instead of substituting jobID")
+		t.Fatal("expected RecoverOnce to reject worker task with wrong parent destination")
 	}
-	testutil.FailErr(t, "query leg reservation after empty leg_id", database.QueryRowContext(ctx,
-		`SELECT state, claim_generation FROM presentation_arbitrations WHERE arbitration_id = ?`,
-		resLegPre.ArbitrationID).Scan(&state, &legPreGen))
-	if state != "reserved" || legPreGen != 1 || countMessages("coord-restart") != 1 {
-		t.Fatalf("after empty leg_id = (state=%q, gen=%d, msgs=%d), want (reserved, 1, 1)",
-			state, legPreGen, countMessages("coord-restart"))
-	}
+	assertLegStillReserved("after wrong worker parent")
 
-	returnEmptyLeg = false
+	taskLookupFn = func(context.Context, string) (*api.WorkerTask, error) {
+		wrongID := restartLegTask
+		wrongID.ID = "job-wrong-999"
+		return &wrongID, nil
+	}
+	if err := productionOwner.RecoverOnce(ctx); err == nil {
+		t.Fatal("expected RecoverOnce to reject worker task with wrong task ID")
+	}
+	assertLegStillReserved("after wrong worker task ID")
+
+	taskLookupFn = func(context.Context, string) (*api.WorkerTask, error) {
+		emptyLeg := restartLegTask
+		emptyLeg.LegID = ""
+		return &emptyLeg, nil
+	}
+	if err := productionOwner.RecoverOnce(ctx); err == nil {
+		t.Fatal("expected RecoverOnce to reject worker leg with empty leg_id instead of substituting jobID")
+	}
+	assertLegStillReserved("after empty worker leg_id")
+
+	taskLookupFn = func(_ context.Context, jobID string) (*api.WorkerTask, error) {
+		if jobID != restartLegTask.ID {
+			return nil, errors.New("task not found")
+		}
+		cp := restartLegTask
+		return &cp, nil
+	}
 	testutil.FailErr(t, "production RecoverOnce for worker leg after owner recovers", productionOwner.RecoverOnce(ctx))
-	wantRestartLegMsgID := questionledgers.DeterministicPresentationMessageID("coord-restart", "task:worker_leg:"+legTask.ID)
+	wantRestartLegMsgID := questionledgers.DeterministicPresentationMessageID("coord-restart", resLegPre.OccurrenceKey)
+	var legPreGen int64
 	testutil.FailErr(t, "query leg reservation after recovery", database.QueryRowContext(ctx,
 		`SELECT state, claim_generation, receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`,
 		resLegPre.ArbitrationID).Scan(&state, &legPreGen, &receipt))
-	if state != "presented" || legPreGen != 2 || receipt != wantRestartLegMsgID || countMessages("coord-restart") != 2 {
-		t.Fatalf("after leg recovery = (state=%q, gen=%d, receipt=%q, msgs=%d), want (presented, 2, %q, 2)",
-			state, legPreGen, receipt, countMessages("coord-restart"), wantRestartLegMsgID)
+	if state != "presented" || legPreGen != 2 || receipt != wantRestartLegMsgID || countMessages("coord-restart") != 2 || len(restartInforms) != 2 {
+		t.Fatalf("after leg recovery = (state=%q, gen=%d, receipt=%q, msgs=%d, informs=%d), want (presented, 2, %q, 2, 2)",
+			state, legPreGen, receipt, countMessages("coord-restart"), len(restartInforms), wantRestartLegMsgID)
+	}
+	restartLegInform := restartInforms[1]
+	if restartLegInform.Inform != firstLegInform.Inform ||
+		restartLegInform.Envelope.Subject != firstLegInform.Envelope.Subject ||
+		restartLegInform.Envelope.Vars["leg_id"] != firstLegInform.Envelope.Vars["leg_id"] ||
+		restartLegInform.Envelope.CompletedAt == nil ||
+		!restartLegInform.Envelope.CompletedAt.Equal(fixedCompletedAt) ||
+		restartLegInform.Envelope.PresentationClaim == nil ||
+		restartLegInform.Envelope.PresentationClaim.OccurrenceKey != resLegPre.OccurrenceKey ||
+		restartLegInform.Envelope.PresentationClaim.ClaimGeneration != 2 {
+		t.Fatalf("restart leg typed envelope mismatch:\nfirst:   %+v\nrestart: %+v", firstLegInform, restartLegInform)
 	}
 	restartLegContent, restartLegSignal := readMessage(wantRestartLegMsgID)
-	if restartLegContent != firstLegContent || restartLegSignal != firstLegSignal {
-		t.Fatalf("restart leg delivery differed from first delivery:\nfirst:   signal=%q content=%q\nrestart: signal=%q content=%q",
+	if restartLegSignal != firstLegSignal || restartLegContent != firstLegContent {
+		t.Fatalf("restart leg rendered message differed from first delivery:\nfirst:   signal=%q content=%q\nrestart: signal=%q content=%q",
 			firstLegSignal, firstLegContent, restartLegSignal, restartLegContent)
 	}
 

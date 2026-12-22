@@ -87,15 +87,15 @@ func lookupDurableDestinationAdmission(ctx context.Context, database *db.Store, 
 // evidence for worker_terminal:<jobID> or worker_leg:<jobID>.
 func durableWorkerAdmissionLookup(database *db.Store) func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (string, bool, error) {
 	return func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (string, bool, error) {
-		jobID = strings.TrimSpace(jobID)
-		if jobID == "" {
+		kind := questionledgers.TaskPresentationWorkerTerminal
+		if isLeg {
+			kind = questionledgers.TaskPresentationWorkerLeg
+		}
+		occ, _, err := questionledgers.TaskOccurrence(kind, jobID)
+		if err != nil {
 			return "", false, nil
 		}
-		occTaskID := "worker_terminal:" + jobID
-		if isLeg {
-			occTaskID = "worker_leg:" + jobID
-		}
-		return lookupDurableDestinationAdmission(ctx, database, parentSessionID, occTaskID)
+		return lookupDurableDestinationAdmission(ctx, database, parentSessionID, occ.TaskID)
 	}
 }
 
@@ -103,11 +103,11 @@ func durableWorkerAdmissionLookup(database *db.Store) func(ctx context.Context, 
 // evidence for scan_done:<scanID>.
 func durableScanAdmissionLookup(database *db.Store) func(ctx context.Context, sessionID, scanID string) (string, bool, error) {
 	return func(ctx context.Context, sessionID, scanID string) (string, bool, error) {
-		scanID = strings.TrimSpace(scanID)
-		if scanID == "" {
+		occ, _, err := questionledgers.TaskOccurrence(questionledgers.TaskPresentationScanDone, scanID)
+		if err != nil {
 			return "", false, nil
 		}
-		return lookupDurableDestinationAdmission(ctx, database, sessionID, "scan_done:"+scanID)
+		return lookupDurableDestinationAdmission(ctx, database, sessionID, occ.TaskID)
 	}
 }
 
@@ -205,11 +205,11 @@ func RecoverPendingPresentations(
 
 	var errs []error
 	for _, p := range pending {
-		occTaskID := strings.TrimPrefix(p.OccurrenceKey, "task:")
-		if occTaskID == p.OccurrenceKey {
+		_, _, occ, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey)
+		if !ok {
 			continue
 		}
-		durableReceipt, admitted, err := lookupDurableDestinationAdmission(ctx, database, p.DestinationSessionID, occTaskID)
+		durableReceipt, admitted, err := lookupDurableDestinationAdmission(ctx, database, p.DestinationSessionID, occ.TaskID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -221,8 +221,7 @@ func RecoverPendingPresentations(
 				continue
 			}
 			_, confirmErr := questionledgers.ConfirmDurableAdmissionTx(
-				ctx, tx,
-				questionledgers.OccurrenceIdentity{Kind: "task", TaskID: occTaskID},
+				ctx, tx, occ,
 				p.DestinationSessionID,
 				questionledgers.Claimant{Kind: p.ClaimantKind, ID: p.ClaimantID, ReceiptID: p.ReceiptID},
 				durableReceipt,
