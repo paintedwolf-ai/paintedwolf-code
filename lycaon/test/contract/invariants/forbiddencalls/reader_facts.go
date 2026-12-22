@@ -12,11 +12,17 @@ const promptsPkg = "github.com/lycaon/lycaon/internal/prompts"
 // readerFactsDoors are the one place each way into a reader's raw facts may
 // appear: buildReaderFacts builds and projects them, and Vars merges them
 // with occurrence data.
-var readerFactsDoors = map[string]string{
-	"(" + promptsPkg + ".Reader).Facts":    "internal/prompts/reader_facts_vocab.go:Vars",
-	"(" + promptsPkg + ".ReaderFacts).Map": "internal/prompts/reader_facts.go:buildReaderFacts",
-	promptsPkg + ".ReaderFacts{}":          "internal/prompts/reader_facts.go:buildReaderFacts",
+var readerFactsMethodDoors = map[invariants.Identity]string{
+	{Pkg: promptsPkg, Recv: "Reader", Name: "Facts"}:    "internal/prompts/reader_facts_vocab.go:Vars",
+	{Pkg: promptsPkg, Recv: "ReaderFacts", Name: "Map"}: "internal/prompts/reader_facts.go:buildReaderFacts",
 }
+
+var readerFactsMethodTargets = []invariants.Identity{
+	{Pkg: promptsPkg, Recv: "Reader", Name: "Facts"},
+	{Pkg: promptsPkg, Recv: "ReaderFacts", Name: "Map"},
+}
+
+const readerFactsLitDoor = "internal/prompts/reader_facts.go:buildReaderFacts"
 
 var readerFacts = []invariants.Invariant{{
 	// Template variables are built by prompts.Vars, which rejects occurrence
@@ -28,25 +34,29 @@ var readerFacts = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				ast.Inspect(syntax[i], func(n ast.Node) bool {
-					var key string
-					switch n := n.(type) {
-					case *ast.SelectorExpr:
-						if sel := pkg.Info.Selections[n]; sel != nil {
-							if fn, ok := sel.Obj().(*types.Func); ok {
-								key = fn.FullName()
-							}
-						}
-					case *ast.CompositeLit:
-						if named, ok := types.Unalias(pkg.Info.TypeOf(n)).(*types.Named); ok && named.Obj().Pkg() != nil {
-							key = named.Obj().Pkg().Path() + "." + named.Obj().Name() + "{}"
-						}
+				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
+					door := readerFactsMethodDoors[ref.Object]
+					if f.Site(ref.Pos) == door || r.Exempt(f.Site(ref.Pos)) {
+						return
 					}
-					door, guarded := readerFactsDoors[key]
-					if !guarded || f.Site(n.Pos()) == door || r.Exempt(f.Site(n.Pos())) {
+					r.ReportAt(ref.Pos, "%s outside %s; build template variables with prompts.Vars", ref.Object, door)
+				}, readerFactsMethodTargets...)
+				ast.Inspect(syntax[i], func(n ast.Node) bool {
+					lit, ok := n.(*ast.CompositeLit)
+					if !ok {
 						return true
 					}
-					r.ReportAt(n.Pos(), "%s outside %s; build template variables with prompts.Vars", key, door)
+					named, ok := types.Unalias(pkg.Info.TypeOf(lit)).(*types.Named)
+					if !ok || named.Obj().Pkg() == nil {
+						return true
+					}
+					if named.Obj().Pkg().Path() != promptsPkg || named.Obj().Name() != "ReaderFacts" {
+						return true
+					}
+					if f.Site(lit.Pos()) == readerFactsLitDoor || r.Exempt(f.Site(lit.Pos())) {
+						return true
+					}
+					r.ReportAt(lit.Pos(), "%s.ReaderFacts{} outside %s; build template variables with prompts.Vars", promptsPkg, readerFactsLitDoor)
 					return true
 				})
 			}

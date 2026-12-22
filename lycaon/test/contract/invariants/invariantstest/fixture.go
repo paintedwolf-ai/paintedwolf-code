@@ -18,6 +18,7 @@ type Outcome = snibtest.Outcome
 const (
 	Passes         = snibtest.Passes
 	Violates       = snibtest.Violates
+	Unresolved     = snibtest.Unresolved
 	MissesAnchor   = snibtest.MissesAnchor
 	StaleExemption = snibtest.StaleExemption
 	Fails          = snibtest.Fails
@@ -25,10 +26,12 @@ const (
 
 // Re-exported helpers from github.com/paintedwolf-ai/snib/snibtest.
 var (
-	With   = snibtest.With
-	Rule   = snibtest.Rule
-	Bare   = snibtest.Bare
-	Expect = snibtest.Expect
+	With        = snibtest.With
+	Rule        = snibtest.Rule
+	Bare        = snibtest.Bare
+	Expect      = snibtest.Expect
+	ExpectSite  = snibtest.ExpectSite
+	ExpectSites = snibtest.ExpectSites
 )
 
 // Fixture writes a repository tree, keyed by repository-relative path, and
