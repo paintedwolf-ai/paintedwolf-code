@@ -75,7 +75,7 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	if keptCheckpoint != "" {
 		mergeStatus = api.WorkerMergeStatusPending
 	}
-	next, err := s.settleWorkerRoundTx(ctx, tx, q, id, "", *result, mergeStatus, "", keptCheckpoint, completedAt)
+	next, err := s.settleWorkerRoundTx(ctx, tx, q, id, *result, mergeStatus, "", keptCheckpoint, completedAt)
 	if err != nil {
 		return false, settlementOutcome{}, err
 	}

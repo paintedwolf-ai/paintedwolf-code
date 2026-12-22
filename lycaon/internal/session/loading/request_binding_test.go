@@ -76,4 +76,10 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	if !ok || text != "Implement the parser cleanly" {
 		t.Fatalf("continuation worker request = (%q, %v), want standing brief", text, ok)
 	}
+	// If records lookup fails or returns no brief for a continuation job,
+	// WorkerRequest returns no request rather than falling back to job.Brief.
+	cont.SetWorkerBriefs(func(string) (string, bool) { return "", false })
+	if text, ok = cont.WorkerRequest(child, "job-cont", "", nil); ok || text != "" {
+		t.Fatalf("continuation worker request on brief miss = (%q, %v), want empty/false", text, ok)
+	}
 }

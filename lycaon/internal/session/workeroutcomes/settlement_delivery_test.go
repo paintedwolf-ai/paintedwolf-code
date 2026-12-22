@@ -62,7 +62,7 @@ type controllableResources struct {
 	calls int
 }
 
-func (r *controllableResources) DisposeRuntime(context.Context, string) error {
+func (r *controllableResources) ResetRuntime(context.Context, string) error {
 	r.calls++
 	return r.err
 }
@@ -241,5 +241,85 @@ func TestDeliveryRuleEnvelopeRewriteDoesNotChangeSettlementOrNextRound(t *testin
 	testutil.FailErr(t, "claim round 2", err)
 	if claimed2.ID != wantNextID {
 		t.Fatalf("claimed2 = %s, want %s", claimed2.ID, wantNextID)
+	}
+}
+
+// Must-fix 2: when runtime release fails after a complete result, a round
+// started by a coordinator instruction cannot be claimed until the retried
+// release succeeds and the earlier outcome is delivered.
+func TestCompleteResultReleaseFailureBlocksInstructedRoundUntilRetrySucceeds(t *testing.T) {
+	f := newDeliveryFixture(t, nil)
+
+	// Run and settle round 1 with complete (no automatic next_round).
+	task1 := api.WorkerTask{
+		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		AgentType: "implementer", Prompt: "part 1", Brief: "Ship the parser", ExecutionTarget: api.ExecutionTargetLocal,
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}
+	testutil.FailErr(t, "enqueue job-1", func() error { _, err := f.q.Enqueue(t.Context(), task1); return err }())
+	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-1"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-1", StartedBy: api.WorkerRoundStartedByDispatch, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round 1", err)
+	claimed1, err := f.q.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim job-1", err)
+	ok, err := f.q.Complete(t.Context(), claimed1, api.WorkerResult{
+		Status:     string(api.WorkerSummaryStatusComplete),
+		Provenance: api.WorkerResultProvenanceCompleteLeg,
+		Summary:    "done",
+		CompletionReport: &api.WorkerCompletionReport{
+			LegStatus: "complete",
+			Brief:     "done",
+		},
+	})
+	testutil.FailErr(t, "complete job-1", err)
+	if !ok {
+		t.Fatal("complete job-1 did not commit")
+	}
+
+	// Summary delivery fails because runtime release fails.
+	releaseErr := errors.New("background process failed to exit")
+	f.res.err = releaseErr
+	_, err = f.sums.Append(t.Context(), "coord", workeroutcomes.SummaryInput{
+		JobID: "job-1", ChildSessionID: "child", AgentType: "implementer",
+		Status: string(api.WorkerSummaryStatusComplete), Summary: "done",
+		Report: workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
+	})
+	if !errors.Is(err, releaseErr) {
+		t.Fatalf("Summaries.Append with failing release = %v, want %v", err, releaseErr)
+	}
+
+	// Coordinator starts round 2 via an instruction (round 1 has next_round = NULL).
+	task2 := api.WorkerTask{
+		ID: "job-2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		AgentType: "implementer", Prompt: "follow up", Brief: "Ship the parser", ExecutionTarget: api.ExecutionTargetLocal,
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}
+	testutil.FailErr(t, "enqueue job-2", func() error { _, err := f.q.Enqueue(t.Context(), task2); return err }())
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-2"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "add edge case test",
+	})
+	testutil.FailErr(t, "admit instructed round 2", err)
+
+	// Round 2 must NOT be claimable while round 1's outcome is undelivered.
+	_, claimErr := f.q.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	if !errors.Is(claimErr, worker.ErrNoPendingJobs) {
+		t.Fatalf("ClaimNext for instructed round before release retry = %v, want ErrNoPendingJobs", claimErr)
+	}
+
+	// Once release succeeds on retry and round 1 is acknowledged, round 2 opens.
+	f.res.err = nil
+	_, err = f.sums.Append(t.Context(), "coord", workeroutcomes.SummaryInput{
+		JobID: "job-1", ChildSessionID: "child", AgentType: "implementer",
+		Status: string(api.WorkerSummaryStatusComplete), Summary: "done",
+		Report: workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
+	})
+	testutil.FailErr(t, "retry Summaries.Append", err)
+	testutil.FailErr(t, "mark round 1 delivered", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
+
+	claimed2, err := f.q.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim instructed round 2 after retry", err)
+	if claimed2.ID != "job-2" {
+		t.Fatalf("claimed2 = %s, want job-2", claimed2.ID)
 	}
 }

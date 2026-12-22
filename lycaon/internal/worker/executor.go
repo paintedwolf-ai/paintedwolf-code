@@ -246,7 +246,6 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	}, nil
 }
 
-// Retries reuse the job's persisted assignment or continuation entry.
 func (e *LocalWorkerExecutor) settlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
 	if e.SettlementRounds == nil {
 		return "", false, nil
@@ -254,6 +253,7 @@ func (e *LocalWorkerExecutor) settlementRoundStartedBy(ctx context.Context, jobI
 	return e.SettlementRounds.SettlementRoundStartedBy(ctx, jobID)
 }
 
+// Retries reuse the job's persisted assignment or continuation entry.
 func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {

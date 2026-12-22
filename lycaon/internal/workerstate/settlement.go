@@ -2,17 +2,6 @@ package workerstate
 
 import "github.com/lycaon/lycaon/pkg/api"
 
-// AllNextRefusals lists the closed set of settlement refusal codes currently
-// active in the decision table.
-var AllNextRefusals = []api.WorkerRoundNextRefused{
-	api.WorkerRoundNextRefusedSpendLimit,
-	api.WorkerRoundNextRefusedWorkflowStopped,
-	api.WorkerRoundNextRefusedApprovalWithdrawn,
-	api.WorkerRoundNextRefusedResultsWaiting,
-	api.WorkerRoundNextRefusedResultUnsealed,
-	api.WorkerRoundNextRefusedWriteOverlap,
-}
-
 // SettlementFacts are the typed host facts inspected when a round settles.
 // A suspended (asking) job parks in needs_decision without settling, and a job
 // committing under a live claim token cannot be in recovering state, so neither

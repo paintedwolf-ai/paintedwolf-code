@@ -201,3 +201,17 @@ func TestDecideSettlementArchitectureTable(t *testing.T) {
 		})
 	}
 }
+
+func TestDecideSettlementAllWireRefusalsStop(t *testing.T) {
+	for _, ref := range api.AllWorkerRoundNextRefusedValues() {
+		got := workerstate.DecideSettlement(workerstate.SettlementFacts{
+			Provenance: api.WorkerResultProvenanceCompleteLeg,
+			LegStatus:  "partial",
+			Refusal:    ref,
+		})
+		want := workerstate.SettlementDecision{Refused: ref}
+		if got != want {
+			t.Fatalf("DecideSettlement(refusal=%q) = %+v, want %+v", ref, got, want)
+		}
+	}
+}

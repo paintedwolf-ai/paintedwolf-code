@@ -143,18 +143,18 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 		if q.store.settlementCheck != nil && q.store.records != nil {
 			admitted, recErr := q.store.records.AdmittedBySettlement(ctx, task.ID)
 			if recErr != nil {
-				if _, retryErr := q.Retry(ctx, task, recErr); retryErr != nil {
+				if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: recErr}); retryErr != nil {
 					return nil, errors.Join(recErr, fmt.Errorf("retry continuation claim after record error: %w", retryErr))
 				}
-				return nil, recErr
+				continue
 			}
 			if admitted {
 				refusal, checkErr := recheckContinuationAdmission(ctx, q.store, task)
 				if checkErr != nil {
-					if _, retryErr := q.Retry(ctx, task, checkErr); retryErr != nil {
+					if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: checkErr}); retryErr != nil {
 						return nil, errors.Join(checkErr, fmt.Errorf("retry refused continuation claim: %w", retryErr))
 					}
-					return nil, checkErr
+					continue
 				}
 				if refusal != "" {
 					if _, failErr := q.Fail(ctx, task, &ClaimRefusalError{Refusal: refusal}); failErr != nil {

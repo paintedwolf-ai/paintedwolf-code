@@ -107,6 +107,11 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 		if err := applyPrivateGitSnapshotToView(ctx, c, view, req.ChildWorkerID, manifests[0].PrivateGit); err != nil {
 			return abort(err)
 		}
+		if c.cfg.GitManager != nil {
+			if err := c.cfg.GitManager.RecordInitialState(ctx, view.ViewID); err != nil {
+				return abort(err)
+			}
+		}
 	}
 	// A materialized child has no view to rebuild; its claim alone keeps the chain retained.
 	if _, jErr := c.LoadWorkerJournal(req.ChildWorkerID); view.Facts.PreparationKind == adapter.PreparationMounted || jErr == nil {
