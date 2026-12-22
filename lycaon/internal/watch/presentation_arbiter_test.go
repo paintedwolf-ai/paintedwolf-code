@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -108,11 +109,10 @@ func TestWatchCollectTransferBetweenCollectionAndAckRejectsStaleReceipt(t *testi
 	ctx := t.Context()
 	store, _, database, owner := openTestWatchStore(t)
 
-	_, err := store.Register(ctx, owner, RegisterInput{
-		Handle:       "proc-transfer",
-		Delivery:     DeliveryCollect,
-		Watch:        "process",
-		TargetHandle: "cmd-transfer",
+	_, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-transfer"}}},
 	})
 	testutil.FailErr(t, "register watch", err)
 
@@ -174,11 +174,10 @@ func TestWatchSimultaneousCollectorsThroughReserveCollectBatch(t *testing.T) {
 	ctx := t.Context()
 	store, _, database, owner := openTestWatchStore(t)
 
-	_, err := store.Register(ctx, owner, RegisterInput{
-		Handle:       "proc-race",
-		Delivery:     DeliveryCollect,
-		Watch:        "process",
-		TargetHandle: "cmd-race",
+	_, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-race"}}},
 	})
 	testutil.FailErr(t, "register watch", err)
 
