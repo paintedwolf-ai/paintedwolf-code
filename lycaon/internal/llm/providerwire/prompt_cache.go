@@ -56,13 +56,6 @@ type PromptCacheProjection struct {
 	CoveredBoundaryID string
 }
 
-// ProjectPromptCache derives the cache controls one request sends from the
-// provider's policy, refined for the routed model, and the model's catalog
-// capabilities using the currently active catalog-rules generation.
-func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities) PromptCacheProjection {
-	return ProjectPromptCacheForRouteWith(providerprofile.ActiveCatalogRules(), "", req, policy, caps)
-}
-
 // ProjectPromptCacheWith derives the cache controls one request sends against
 // one pinned catalog-rules generation.
 func ProjectPromptCacheWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities) PromptCacheProjection {

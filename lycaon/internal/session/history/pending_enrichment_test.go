@@ -638,5 +638,5 @@ func publishTestSynthesis(ctx context.Context, svc *Service, info compaction.Ses
 	if err != nil {
 		return err
 	}
-	return svc.publishSynthesisWithRevision(ctx, info, snapshot, enriched, chunkRevision)
+	return svc.continuationEnricher().publishWithRevision(ctx, info, snapshot, enriched, chunkRevision)
 }

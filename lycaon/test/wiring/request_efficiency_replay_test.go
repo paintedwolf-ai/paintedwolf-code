@@ -145,7 +145,7 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 	projReq.Model = "claude-sonnet-4-5"
 	projReq.Debug.SessionID = sessionID
 
-	proj := providerwire.ProjectPromptCache(projReq, policy, modelinfo.ModelCapabilities{})
+	proj := providerwire.ProjectPromptCacheForRoute("", projReq, policy, modelinfo.ModelCapabilities{})
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
 	wireReq := provider.Prepare(projReq, false)
 

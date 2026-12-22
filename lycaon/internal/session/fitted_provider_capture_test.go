@@ -359,7 +359,7 @@ func inspectFittedRequest(t *testing.T, branch string, req modelcall.CompletionR
 			m.evidenceBytes += len(msg.Content)
 		}
 	}
-	sysBlocks, wireMsgs := anthropic.ProjectMessages(req.Messages, bps, false, "sess-fitted", "anthropic", "claude-sonnet-4-5")
+	sysBlocks, wireMsgs := anthropic.ProjectMessagesWith(nil, req.Messages, bps, false, "sess-fitted", "anthropic", "claude-sonnet-4-5")
 	wireTools := anthropic.ProjectTools(req.Tools)
 	schemaJSON, err := json.Marshal(wireTools)
 	testutil.FailErr(t, "marshal wire tools", err)

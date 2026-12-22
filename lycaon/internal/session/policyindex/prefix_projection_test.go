@@ -91,7 +91,7 @@ func prefixAssemblyEngineWithIndex(t *testing.T, m *Service, indexFn func(contex
 
 func projectAnthropicWire(t *testing.T, msgs []api.Message) (string, string) {
 	t.Helper()
-	proj := providerwire.ProjectPromptCache(modelcall.CompletionRequest{Messages: msgs}, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{})
+	proj := providerwire.ProjectPromptCacheForRoute("", modelcall.CompletionRequest{Messages: msgs}, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{})
 	sys, wireMsgs := anthropic.ProjectMessagesWith(nil, msgs, proj.Breakpoints, false, "sess", "anthropic", "claude-sonnet-4-5")
 	sysRaw, err := json.Marshal(sys)
 	testutil.FailErr(t, "marshal anthropic system", err)

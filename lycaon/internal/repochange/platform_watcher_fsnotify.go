@@ -87,7 +87,7 @@ type fsnotifyPlatformWatcher struct {
 	closed bool
 }
 
-func newPlatformWatcher(string) (platformWatcher, error) { return sharedFsnotify.subscribe() }
+func newPlatformWatcher(string) (PlatformWatcher, error) { return sharedFsnotify.subscribe() }
 
 func (m *fsnotifyMux) subscribe() (*fsnotifyPlatformWatcher, error) {
 	m.ops.Lock()
