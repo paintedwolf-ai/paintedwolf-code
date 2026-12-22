@@ -166,7 +166,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	e.call.detach()
 	if out := e.callTC.Effects.Out; out != nil {
 		program := e.run.tc.Effects.Out
-		out.MergeChild(program, tools.MergeProgram)
+		out.MergeChild(context.WithoutCancel(callCtx), program, tools.MergeProgram)
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
 	}
@@ -237,7 +237,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}()
 	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
 	if out := e.callTC.Effects.Out; out != nil {
-		out.MergeChild(run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
+		out.MergeChild(settleCtx, run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
 		if receipt, err := r.Recorder.ActivitySummary(callCtx, run.tc.Identity.SessionID, programID); err == nil {
 			out.CommandProgram = &receipt
 		}

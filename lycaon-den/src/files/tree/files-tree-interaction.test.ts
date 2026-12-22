@@ -129,3 +129,34 @@ it("opens live rows through their location and retained deletions by their histo
   expect(f.state().byKey[f.state().activeKey!]?.path).toBe(deleted);
   expect(openChatLocationFile).toHaveBeenCalledTimes(1);
 });
+
+it("waits for outside chat locations before applying a cold-start folder reveal", () => {
+  const f = fixture();
+  const rootId = "outside";
+  const locationId = "loc-scratch";
+  recordOutsideRoot(f.projectId, rootId);
+  f.setSettled(true);
+  flush();
+
+  f.interaction.revealInTree(rootId, "home/me/scratch/prometheus", true);
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  // An initial empty list before select_chat completes must not drop the reveal.
+  recordChatLocations(f.projectId, []);
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  recordChatLocations(f.projectId, [{
+    id: locationId, root_id: rootId, session_id: "chat", kind: "folder",
+    anchor: "home/me/scratch", path: "/home/me/scratch", label: "@scratch", hidden: false, available: true,
+  }]);
+  flush();
+  expect(f.tree.revealPath).toHaveBeenCalledExactlyOnceWith(locationId, "prometheus", true);
+
+  // Revealing the chat location root itself targets "." under the location ID.
+  f.tree.revealPath.mockClear();
+  f.interaction.revealInTree(rootId, "home/me/scratch", true);
+  flush();
+  expect(f.tree.revealPath).toHaveBeenCalledExactlyOnceWith(locationId, ".", true);
+});

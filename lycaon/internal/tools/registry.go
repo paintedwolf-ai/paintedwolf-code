@@ -74,6 +74,9 @@ type ToolInvocationOut struct {
 	mu              sync.Mutex
 	sourceLocations map[string]struct{}
 	SourceContext   *api.SourceContext
+	// ChangedFiles tracks observed completed file effect paths in effect order,
+	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
+	ChangedFiles ChangedFilesState
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.

@@ -72,11 +72,69 @@ func openOutsideFile(rel string, binding projectroot.OutsideBinding) (*os.File, 
 	return file, parentID, outsideOpenError(err)
 }
 
+// OutsideEntry is the result of opening a canonical outside file or folder.
+type OutsideEntry struct {
+	File     *os.File
+	ParentID string
+	IsDir    bool
+}
+
+// OpenCanonicalOutsideEntry opens a regular file or verifies a directory under
+// a bound outside directory, refusing symlink traversal and identity replacement.
+// When allowDir is false (e.g., exact-file chat location), a directory is refused
+// with ErrSourcePathDenied.
+func OpenCanonicalOutsideEntry(rel string, binding projectroot.OutsideBinding, allowDir bool) (OutsideEntry, error) {
+	if !filepath.IsLocal(rel) || rel == "." || filepath.Clean(rel) != rel {
+		return OutsideEntry{}, ErrSourcePathDenied
+	}
+	if binding.Directory == "" || binding.Identity == "" {
+		return OutsideEntry{}, ErrSourcePathDenied
+	}
+	inside, err := filepath.Rel(binding.Directory, projectroot.OutsideAbs(rel))
+	if err != nil || !filepath.IsLocal(inside) {
+		return OutsideEntry{}, ErrSourcePathDenied
+	}
+	if inside == "." && !allowDir {
+		return OutsideEntry{}, ErrSourcePathDenied
+	}
+	root, err := fseffect.OpenReadRoot(binding.Directory)
+	if err != nil {
+		return OutsideEntry{}, ErrSourcePathDenied
+	}
+	defer func() { _ = root.Close() }()
+	if root.Path() != binding.Directory {
+		return OutsideEntry{}, ErrSourcePathDenied
+	}
+	held, err := root.Open(".")
+	if err != nil {
+		return OutsideEntry{}, ErrSourcePathDenied
+	}
+	identity, idErr := fspath.FileIdentity(held)
+	_ = held.Close()
+	if idErr != nil || identity != binding.Identity {
+		return OutsideEntry{}, ErrSourcePathDenied
+	}
+	if inside == "." {
+		return OutsideEntry{IsDir: true}, nil
+	}
+	file, parentID, isDir, err := root.OpenCanonicalEntry(inside)
+	if err != nil {
+		return OutsideEntry{}, outsideOpenError(err)
+	}
+	if isDir {
+		if !allowDir {
+			return OutsideEntry{}, ErrSourcePathDenied
+		}
+		return OutsideEntry{IsDir: true}, nil
+	}
+	return OutsideEntry{File: file, ParentID: parentID}, nil
+}
+
 func outsideOpenError(err error) error {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return ErrSourceNotFound
-	case errors.Is(err, fseffect.ErrSymlink), errors.Is(err, fseffect.ErrPredicateChanged):
+	case errors.Is(err, fseffect.ErrSymlink), errors.Is(err, fseffect.ErrPredicateChanged), errors.Is(err, fseffect.ErrInvalidPath):
 		return ErrSourcePathDenied
 	default:
 		return err

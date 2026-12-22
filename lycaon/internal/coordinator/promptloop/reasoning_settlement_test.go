@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -55,7 +56,7 @@ func TestSettlementPreservesReasoningAndPresentationBoundaries(t *testing.T) {
 				ReasoningDetails: []json.RawMessage{json.RawMessage(`{"type":"reasoning.encrypted","data":"opaque"}`)}, ToolCalls: tc.calls,
 			}
 			state := &promptLoopTurnState{attemptID: execution.Attempt.ID}
-			_, err = loop.Projection.settleAssistantStreamTurn(ctx, sess.ID, state, message, completion, nil, uuid.NewString(), nextModelIteration(state), false)
+			_, err = loop.Projection.settleAssistantStreamTurn(ctx, sess.ID, state, message, completion, nil, uuid.NewString(), nextModelIteration(state), false, projectroot.SessionAreas{})
 			testutil.FailErr(t, "settle output", err)
 			pending, err := store.NewSQL(db).Turns.ListPendingModelOutputProjections(ctx)
 			testutil.FailErr(t, "reload canonical output", err)

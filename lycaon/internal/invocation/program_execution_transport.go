@@ -88,7 +88,7 @@ func validateExecutionTransport(t api.CommandExecutionTransport) error {
 	return nil
 }
 
-func readExecutionTransports(ctx context.Context, tx *sql.Tx, program string, executions []api.CommandExecutionReceipt) error {
+func readExecutionTransportsWithVisibility(ctx context.Context, tx *sql.Tx, program string, executions []api.CommandExecutionReceipt, includePending bool) error {
 	if len(executions) == 0 {
 		return nil
 	}
@@ -102,7 +102,11 @@ func readExecutionTransports(ctx context.Context, tx *sql.Tx, program string, ex
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT o.execution_id,o.reference,o.preview,o.preview_truncated,o.complete,length(CAST(o.preview AS BLOB)),json_extract(o.blob_json,'$.Size') FROM invocation_program_outputs o WHERE o.program_id=? AND o.execution_id IN (SELECT value FROM json_each(?)) AND o.stream='detail' AND o.reference='output:'||o.execution_id||':transport'`+publishedProgramOutput+` ORDER BY o.execution_id`, program, string(encoded))
+	visibility := publishedProgramOutput
+	if includePending {
+		visibility = ""
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT o.execution_id,o.reference,o.preview,o.preview_truncated,o.complete,length(CAST(o.preview AS BLOB)),json_extract(o.blob_json,'$.Size') FROM invocation_program_outputs o WHERE o.program_id=? AND o.execution_id IN (SELECT value FROM json_each(?)) AND o.stream='detail' AND o.reference='output:'||o.execution_id||':transport'`+visibility+` ORDER BY o.execution_id`, program, string(encoded))
 	if err != nil {
 		return err
 	}

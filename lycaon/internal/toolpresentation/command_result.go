@@ -66,6 +66,10 @@ type commandResultMetadata struct {
 	OmittedNonzeroExecutions int                            `json:"omitted_nonzero_executions,omitempty"`
 	CompletedEffects         int                            `json:"completed_effects,omitempty"`
 	UncertainEffects         int                            `json:"uncertain_effects,omitempty"`
+	ChangedFiles             []string                       `json:"changed_files,omitempty"`
+	OmittedChangedFiles      int                            `json:"omitted_changed_files,omitempty"`
+	ChangedFilesPath         string                         `json:"changed_files_path,omitempty"`
+	ChangedFilesTruncated    bool                           `json:"changed_files_truncated,omitempty"`
 	CPUTimeUnmeasured        bool                           `json:"cpu_time_unmeasured,omitempty"`
 	Refusal                  *commandRefusalMetadata        `json:"refusal,omitempty"`
 }

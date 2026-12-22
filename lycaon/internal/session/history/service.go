@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/scopedstore"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/limits"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -48,6 +49,7 @@ type Service struct {
 	Runner            *Runner
 	router            *llm.StaticModelRouter
 	dataDir           string
+	scratch           *scratch.Folders
 	calibration       scopedstore.LRU[tokenCalibration]
 	synthesisAttempts scopedstore.LRU[synthesisSource]
 	cutoffs           cutoffTracker
@@ -61,7 +63,8 @@ func (m *Service) SetCompactor(compactor compaction.ContextCompactor) {
 	m.Compactor = compactor
 	m.Limits.SetFallback(compactor)
 }
-func (m *Service) SetDataDir(dir string) { m.dataDir = dir }
+func (m *Service) SetDataDir(dir string)               { m.dataDir = dir }
+func (m *Service) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 
 // ForgetSessionState releases calibration, cutoff, and attempt records after a reset or eviction.
 func (m *Service) ForgetSessionState(sessionID string) {

@@ -4,24 +4,34 @@ import (
 	"context"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/api/outsideaccess"
 	"github.com/lycaon/lycaon/internal/api/secretview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Workspace) ResolveNavigationPaths(ctx context.Context, p *project.Project, branch sourcebranch.ID, refs []wire.NavigationReference) []wire.NavigationReference {
+func (s *Workspace) ResolveNavigationPaths(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, refs []wire.NavigationReference) []wire.NavigationReference {
+	return s.resolveNavigationPaths(ctx, p, branch, sessionID, refs, true)
+}
+
+// ResolveNavigationPathsForVisibility re-verifies live admission and entry kind
+// without reading or importing file contents into the ledger.
+func (s *Workspace) ResolveNavigationPathsForVisibility(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, refs []wire.NavigationReference) []wire.NavigationReference {
+	return s.resolveNavigationPaths(ctx, p, branch, sessionID, refs, false)
+}
+
+func (s *Workspace) resolveNavigationPaths(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, refs []wire.NavigationReference, trackOnOpen bool) []wire.NavigationReference {
 	out := make([]wire.NavigationReference, 0, len(refs))
 	for _, ref := range refs {
-		out = append(out, s.resolveNavigationPath(ctx, p, branch, ref))
+		out = append(out, s.resolveNavigationPath(ctx, p, branch, sessionID, ref, trackOnOpen))
 	}
 	return out
 }
 
-func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Project, branch sourcebranch.ID, ref wire.NavigationReference) wire.NavigationReference {
+func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Project, branch sourcebranch.ID, sessionID string, ref wire.NavigationReference, trackOnOpen bool) wire.NavigationReference {
 	ref.Deleted = false
 	var file sourceledger.BranchHead
 	if ref.FileID != "" {
@@ -39,21 +49,25 @@ func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Projec
 	scoped := p
 	if p != nil && p.Outside.ID != "" && ref.RootID == p.Outside.ID {
 		if ref.FileID == "" {
+			return s.resolveOutsideLocationNavigation(ctx, p, sessionID, ref, trackOnOpen)
+		}
+		heldRoot, heldPath, err := s.SourceLedger.HeldFileAddress(ctx, p.ID, ref.FileID)
+		if err != nil || heldRoot != p.Outside.ID || heldPath != ref.Path {
 			ref.Status = wire.NavigationUnavailable
 			return ref
 		}
-		var address outsideaccess.Address
-		var err error
-		scoped, address, err = outsideaccess.Resolve(ctx, s.SourceLedger, p, outsideaccess.Address{FileID: ref.FileID})
-		if err != nil {
+		location, admitted := s.admitOutsideNavigationLocation(ctx, p, sessionID, ref.Path, ref.LocationID)
+		if !admitted {
 			ref.Status = wire.NavigationUnavailable
 			return ref
 		}
-		ref.RootID, ref.Path = address.RootID, address.Path
-		file, err := projectsource.OpenOutsideSourceFile(ref.Path, scoped.OutsideReadBinding())
+		ref.LocationID = location.ID
+		binding := projectroot.OutsideBinding{Directory: location.Directory(), Identity: location.AnchorIdentity}
+		scoped = project.WithOutsideRead(p, binding)
+		opened, err := projectsource.OpenOutsideSourceFile(ref.Path, binding)
 		switch {
 		case err == nil:
-			_ = file.Close()
+			_ = opened.Close()
 			ref.Status, ref.EntryKind = wire.NavigationResolved, wire.NavigationEntryKindFile
 		case errors.Is(err, projectsource.ErrSourceNotFound):
 			ref.Status = wire.NavigationMissing
@@ -82,6 +96,66 @@ func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Projec
 		ref.Status = wire.NavigationUnavailable
 	}
 	return ref
+}
+
+func (s *Workspace) resolveOutsideLocationNavigation(ctx context.Context, p *project.Project, sessionID string, ref wire.NavigationReference, trackOnOpen bool) wire.NavigationReference {
+	// An explicit authored link that had no covering location at parse time stays
+	// unavailable and must never acquire an unrelated later location.
+	if ref.Status == wire.NavigationUnavailable && ref.LocationID == "" {
+		return ref
+	}
+	location, admitted := s.admitOutsideNavigationLocation(ctx, p, sessionID, ref.Path, ref.LocationID)
+	if !admitted {
+		ref.Status = wire.NavigationUnavailable
+		return ref
+	}
+	ref.LocationID = location.ID
+	binding := projectroot.OutsideBinding{Directory: location.Directory(), Identity: location.AnchorIdentity}
+	allowDir := location.Kind != sourceledger.ChatLocationFile
+	entry, err := projectsource.OpenCanonicalOutsideEntry(ref.Path, binding, allowDir)
+	switch {
+	case err == nil && entry.IsDir:
+		ref.Status = wire.NavigationResolved
+		ref.EntryKind = wire.NavigationEntryKindFolder
+		return ref
+	case err == nil && entry.File != nil:
+		defer func() { _ = entry.File.Close() }()
+		if s.isOutsideProgramTempPath(ctx, entry.File.Name()) {
+			ref.Status = wire.NavigationUnavailable
+			return ref
+		}
+		if !trackOnOpen {
+			info, statErr := entry.File.Stat()
+			if statErr != nil || !info.Mode().IsRegular() {
+				ref.Status = wire.NavigationUnavailable
+				return ref
+			}
+			ref.Status = wire.NavigationResolved
+			ref.EntryKind = wire.NavigationEntryKindFile
+			return ref
+		}
+		observed, obsErr := observeOutsideFile(entry.File)
+		if obsErr != nil {
+			ref.Status = wire.NavigationUnavailable
+			return ref
+		}
+		observed.ProjectID, observed.RootID, observed.Path = p.ID, p.Outside.ID, ref.Path
+		tracked, trackErr := s.SourceLedger.TrackChatLocationFile(ctx, observed, location)
+		if trackErr != nil {
+			ref.Status = wire.NavigationUnavailable
+			return ref
+		}
+		ref.FileID = tracked.FileID
+		ref.Status = wire.NavigationResolved
+		ref.EntryKind = wire.NavigationEntryKindFile
+		return ref
+	case errors.Is(err, projectsource.ErrSourceNotFound):
+		ref.Status = wire.NavigationMissing
+		return ref
+	default:
+		ref.Status = wire.NavigationUnavailable
+		return ref
+	}
 }
 
 // readDeletedSource serves retained content only while the exact address is absent.
