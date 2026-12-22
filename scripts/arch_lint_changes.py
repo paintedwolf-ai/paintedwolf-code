@@ -28,6 +28,7 @@ import analysis_tools
 from artifact_paths import bin_dir
 import change_report
 from change_report import Finding
+from verification_lifecycle.go_flags import cgo_analysis_environment
 
 ROOT = Path(__file__).resolve().parent.parent
 POLICY = ROOT / "scripts" / "arch-lint-policy.json"
@@ -141,6 +142,7 @@ def checks(binary, tree, policy, go=True, den=False, refs=True, env=None):
         index.write(run(["git", "-C", str(tree), "ls-files", "-s", "-z"]))
         index.flush()
         if go:
+            go_env = cgo_analysis_environment(go_env, go_dir)
             for command in go_commands:
                 for finding in json.loads(run([str(part) for part in command], env=go_env) or "null") or []:
                     found[(finding["kind"], finding["key"])] = finding
@@ -226,6 +228,7 @@ def unparam(root, base, linter, packages, env=None):
     if not packages:
         return []
     run_env = analysis_tools.toolchain_env(root) if env is None else env
+    run_env = cgo_analysis_environment(run_env, root / "lycaon")
     result = subprocess.run(
         [str(linter), "run", "--concurrency", os.environ.get("GOMAXPROCS", "0"), "--no-config", "--default=none", "--enable=unparam", "--tests=false",
          f"--new-from-rev={base}", "--output.json.path=stdout", "--output.text.path=stderr", *packages],
