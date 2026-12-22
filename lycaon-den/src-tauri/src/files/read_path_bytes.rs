@@ -68,7 +68,7 @@ pub(crate) fn path_kind_for_project(
     abs_path: &str,
     project_id: &str,
 ) -> Result<String, String> {
-    let project_roots = cache.roots_for_project(sidecar, project_id)?;
+    let project_roots = cache.roots_for_project(sidecar, project_id, None)?;
     path_kind_at(abs_path, &project_roots).map_err(|e| e.to_string())
 }
 
@@ -191,7 +191,7 @@ pub(crate) fn read_path_bytes_for_project(
     max_bytes: u64,
 ) -> Result<Vec<u8>, PathBytesError> {
     let project_roots = cache
-        .roots_for_project(sidecar, project_id)
+        .roots_for_project(sidecar, project_id, None)
         .map_err(|e| PathBytesError::new("unsupported_attachment", e))?;
     read_path_bytes_at(abs_path, &project_roots, max_bytes)
 }

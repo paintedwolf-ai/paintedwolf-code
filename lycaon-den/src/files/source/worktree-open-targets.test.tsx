@@ -245,6 +245,7 @@ describe("worktree and revision open targets", () => {
     if (!workerBuf) throw new Error("expected worker buffer");
     const localTarget = fileOpenTarget(workerBuf, ROOTS, 12, undefined, PROJECT_ID);
     expect(localTarget?.absolutePath).toBe("/repos/wt-worker/src/app.ts");
+    expect(localTarget?.worktreeId).toBe(WORKER_WT);
     expect(localTarget?.projectRoots).toContain("/repos/wt-worker");
   });
 
