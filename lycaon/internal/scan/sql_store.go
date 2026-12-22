@@ -58,6 +58,7 @@ type IgnoreStore struct {
 type FullPassStore struct {
 	tx     *transactions
 	series *SeriesStore
+	reads  *ReadStore
 }
 
 type SeriesStore struct {
@@ -83,7 +84,7 @@ func NewSQLStore(database db.Handle) *SQLStore {
 		Runs:       &RunStore{tx: tx, reads: reads, Changed: tx.queueChanged},
 		Findings:   findings,
 		Ignores:    &IgnoreStore{tx: tx},
-		FullPasses: &FullPassStore{tx: tx, series: series},
+		FullPasses: &FullPassStore{tx: tx, series: series, reads: reads},
 		Series:     series,
 		tx:         tx,
 	}

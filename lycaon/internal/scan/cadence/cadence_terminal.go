@@ -221,9 +221,6 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 			boundSessions = append(boundSessions, sid)
 		}
 	}
-	if len(boundSessions) == 0 {
-		return nil
-	}
 	existingByAudience := map[string]bool{}
 	if missingOnly {
 		existingProofs, lErr := c.fullPasses.ListPassRootProofs(ctx, passID)
@@ -237,20 +234,13 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 		}
 	}
 	var firstErr error
-	for _, sid := range boundSessions {
-		audience := ""
-		if c.ProofAudience != nil {
-			audience = c.ProofAudience(ctx, sid, passID)
-		} else {
-			audience = scanbase.BoundAudience(sid, "workflow")
-		}
+	persistProof := func(audience string, visible bool) {
 		if audience == "" {
-			continue
+			return
 		}
 		if missingOnly && existingByAudience[audience] {
-			continue
+			return
 		}
-		visible := c.RootVisible == nil || c.RootVisible(ctx, sid, root.RootID)
 		withheld := !visible
 		scopeComplete := allComplete && visible
 		proof := scanbase.PassProof{
@@ -283,12 +273,25 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 				if firstErr == nil {
 					firstErr = hookErr
 				}
-				continue
+				return
 			}
 		}
 		if err := c.fullPasses.RecordPassRootProof(ctx, row); err != nil && firstErr == nil {
 			firstErr = err
 		}
+	}
+	// Persist host-level completion independently of any recipient binding so
+	// scanadmin, cadence, and merge passes settle cleanly without a session.
+	persistProof(scanbase.PassCompletionAudience, true)
+	for _, sid := range boundSessions {
+		audience := ""
+		if c.ProofAudience != nil {
+			audience = c.ProofAudience(ctx, sid, passID)
+		} else {
+			audience = scanbase.BoundAudience(sid, "workflow")
+		}
+		visible := c.RootVisible == nil || c.RootVisible(ctx, sid, root.RootID)
+		persistProof(audience, visible)
 	}
 	return firstErr
 }

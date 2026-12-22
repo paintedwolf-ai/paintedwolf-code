@@ -28,6 +28,7 @@ type WorkflowRunPassLister interface {
 type PassRecordLister interface {
 	ListAllPasses(ctx context.Context) ([]PassRecord, error)
 	ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error)
+	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
 }
 
 // RootPathIdentity maps a scan's canonical path to its logical project root ID.
@@ -310,7 +311,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		out.Status = api.ObligationStatusFailed
 		out.Error = errMsg
 	default:
-		if err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes, scans); err != nil {
+		if err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes); err != nil {
 			out.Status = api.ObligationStatusFailed
 			out.Error = err.Error()
 		} else {
@@ -326,7 +327,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 // computed per-root expectations before allowing completion. Missing listers or
 // pass records fail closed; genuine historical rows without frozen required
 // roots remain distinguishable.
-func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass, scans []api.CodeScan) error {
+func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass) error {
 	if len(passes) == 0 {
 		return nil
 	}
@@ -406,11 +407,12 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		for _, req := range passRec.RequiredRoots {
 			frozenSet[req.RootID] = true
 		}
+		passScans, err := lister.PassScans(ctx, passID)
+		if err != nil {
+			return err
+		}
 		scansByRoot := map[string][]api.CodeScan{}
-		for _, sc := range scans {
-			if sc.AssessmentID != passID {
-				continue
-			}
+		for _, sc := range passScans {
 			if rootID, found := o.resolveScanRootForPass(ctx, sc.CanonicalPath, frozenSet); found {
 				scansByRoot[rootID] = append(scansByRoot[rootID], sc)
 			}

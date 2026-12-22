@@ -19,6 +19,10 @@ import (
 // malformed or contains empty or contradictory root entries.
 var ErrCorruptPassRoots = errors.New("corrupt scan pass required roots")
 
+// PassCompletionAudience identifies host-level root completion proofs persisted
+// independently of any bound session/workflow recipient.
+const PassCompletionAudience = "host:pass_completion"
+
 // RequiredRoot identifies one logical project root frozen into a scan pass at
 // start time. Physical filesystem paths are never used as root IDs.
 type RequiredRoot struct {
@@ -302,7 +306,8 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID, scannersJ
 	proofByRoot := make(map[string]PassRootProof, len(proofs))
 	for _, pr := range proofs {
 		prev, exists := proofByRoot[pr.RootID]
-		if !exists || (!prev.Complete || prev.Withheld) && (pr.Complete && !pr.Withheld) {
+		if !exists || pr.Audience == PassCompletionAudience ||
+			(prev.Audience != PassCompletionAudience && (!prev.Complete || prev.Withheld) && (pr.Complete && !pr.Withheld)) {
 			proofByRoot[pr.RootID] = pr
 		}
 	}

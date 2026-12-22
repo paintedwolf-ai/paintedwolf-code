@@ -293,9 +293,42 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		t.Fatalf("unknown pass: err=%v kind=%v", err, shell.Kind(err))
 	}
 
-	_, err = runSQL(ctx, readers, false, "SELECT * FROM scan_findings WHERE scan_id = 'scan-running'")
-	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotComplete {
-		t.Fatalf("incomplete scan: err=%v kind=%v", err, shell.Kind(err))
+	// 6. Pushdown equivalence across incomplete scans: joining scan_runs to
+	//    scan_findings, scan_groups, and scan_coverage must return identical
+	//    rows with and without scan_id pushdown even when an incomplete scan exists.
+	for _, tc := range []struct {
+		name     string
+		pushed   string
+		unpushed string
+	}{
+		{
+			name:     "scan_findings",
+			pushed:   "SELECT r.scan_id, f.fingerprint FROM scan_runs r JOIN scan_findings f ON f.scan_id = r.scan_id ORDER BY r.scan_id, f.fingerprint",
+			unpushed: "SELECT r.scan_id, f.fingerprint FROM scan_runs r JOIN scan_findings f ON f.scan_id || '' = r.scan_id || '' ORDER BY r.scan_id, f.fingerprint",
+		},
+		{
+			name:     "scan_groups",
+			pushed:   "SELECT r.scan_id, g.group_id FROM scan_runs r JOIN scan_groups g ON g.scan_id = r.scan_id ORDER BY r.scan_id, g.group_id",
+			unpushed: "SELECT r.scan_id, g.group_id FROM scan_runs r JOIN scan_groups g ON g.scan_id || '' = r.scan_id || '' ORDER BY r.scan_id, g.group_id",
+		},
+		{
+			name:     "scan_coverage",
+			pushed:   "SELECT r.scan_id, c.warning_kind FROM scan_runs r JOIN scan_coverage c ON c.scan_id = r.scan_id ORDER BY r.scan_id, c.warning_kind",
+			unpushed: "SELECT r.scan_id, c.warning_kind FROM scan_runs r JOIN scan_coverage c ON c.scan_id || '' = r.scan_id || '' ORDER BY r.scan_id, c.warning_kind",
+		},
+		{
+			name:     "incomplete_scan_findings_filter",
+			pushed:   "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-running'",
+			unpushed: "SELECT fingerprint FROM scan_findings WHERE scan_id || '' = 'scan-running'",
+		},
+	} {
+		pushedOut, pErr := runSQL(ctx, readers, false, tc.pushed)
+		testutil.FailErr(t, tc.name+" pushed", pErr)
+		unpushedOut, uErr := runSQL(ctx, readers, false, tc.unpushed)
+		testutil.FailErr(t, tc.name+" unpushed", uErr)
+		if pushedOut != unpushedOut {
+			t.Fatalf("%s pushdown mismatch:\npushed:\n%s\nunpushed:\n%s", tc.name, pushedOut, unpushedOut)
+		}
 	}
 
 	// Outside workflow -> SCAN_ACCOUNTING_NOT_IN_WORKFLOW.
@@ -324,22 +357,42 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		Passes: &stubPassStore{
 			passes: []scanrecords.PassRecord{
 				{PassID: "pass-1", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1"}}, State: "settled", Complete: true},
+				{PassID: "pass-other-project", StartedAt: "2026-12-22T01:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-foreign", Incarnation: "inc-f1"}}, State: "settled", Complete: true},
+				{PassID: "pass-partial-access", StartedAt: "2026-12-22T02:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1"}, {RootID: "root-b", Incarnation: "inc-2"}}, State: "settled", Complete: true},
 			},
 		},
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindSession(readers, []scanrecords.RootScope{{RootID: "root-a", CanonicalPath: "/repo/a"}})
-	out, err := runSQL(t.Context(), readers, true, "SELECT severity, open_count, current_assessment, latest_attempt FROM scan_status WHERE pass_id = 'pass-1' ORDER BY severity")
+	out, err := runSQL(t.Context(), readers, true, "SELECT pass_id, severity, open_count, current_assessment, latest_attempt FROM scan_status ORDER BY pass_id, severity")
 	testutil.FailErr(t, "scan_status", err)
 	want := strings.Join([]string{
-		"critical|1|1|1",
-		"high|0|1|1",
-		"info|0|1|1",
-		"low|0|1|1",
-		"medium|2|1|1",
-		"unknown|0|1|1",
+		"pass-1|critical|1|1|1",
+		"pass-1|high|0|1|1",
+		"pass-1|info|0|1|1",
+		"pass-1|low|0|1|1",
+		"pass-1|medium|2|1|1",
+		"pass-1|unknown|0|1|1",
 	}, "\n")
 	if out != want {
 		t.Fatalf("scan_status mismatch:\ngot:\n%s\nwant:\n%s", out, want)
+	}
+
+	// With no accessible roots (empty or withheld), scan_status must return zero
+	// rows instead of emitting false zeros.
+	for _, tc := range []struct {
+		name  string
+		roots []scanrecords.RootScope
+	}{
+		{name: "no_roots", roots: nil},
+		{name: "withheld_root", roots: []scanrecords.RootScope{{RootID: "root-a", CanonicalPath: "/repo/a", Withheld: true}}},
+	} {
+		emptyReaders := &recordrelations.Readers{}
+		prov.BindSession(emptyReaders, tc.roots)
+		emptyOut, err := runSQL(t.Context(), emptyReaders, true, "SELECT pass_id, severity, open_count FROM scan_status")
+		testutil.FailErr(t, "scan_status "+tc.name, err)
+		if emptyOut != "" {
+			t.Fatalf("scan_status %s emitted false rows:\n%s", tc.name, emptyOut)
+		}
 	}
 }

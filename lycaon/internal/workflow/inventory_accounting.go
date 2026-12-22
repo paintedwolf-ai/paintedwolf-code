@@ -154,21 +154,7 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID, 
 	scopedGroups := inventory.Groups
 	if rootCanonicalPath != "" {
 		scopedFindings := scanfindings.InventoryFindings(scopedScans)
-		built := scanfindings.GroupFindings(scopedFindings, 10)
-		scopedGroups = make([]scanfindings.InventoryGroup, 0, len(built))
-		for _, g := range built {
-			paths := make([]string, 0, len(g.Locations))
-			for _, loc := range g.Locations {
-				if loc.URI != "" {
-					paths = append(paths, loc.URI)
-				}
-			}
-			scopedGroups = append(scopedGroups, scanfindings.InventoryGroup{
-				ID:      g.ID,
-				Scanner: g.Scanner,
-				Paths:   paths,
-			})
-		}
+		scopedGroups = scanfindings.InventoryGroups(scopedFindings)
 	}
 	verdicts, err := workflowpresentation.ReviewVerdicts(ctx, m.Verdicts, run, manifest)
 	if err != nil {

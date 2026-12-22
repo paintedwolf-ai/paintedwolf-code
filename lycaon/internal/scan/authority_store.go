@@ -230,10 +230,11 @@ func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeSca
 		}
 		// Secondary roots of a multi-root project pass carry their own
 		// canonical path and source snapshot while sharing the pass's
-		// assessment_id and target kind.
+		// assessment_id and target kind. Both root membership and snapshot
+		// consistency must match the pass's frozen membership.
 		if identity.CanonicalPath != scan.CanonicalPath &&
 			identity.TargetKind == string(scan.TargetKind) &&
-			s.isMultiRootFullPass(ctx, scan.AssessmentID) {
+			s.matchesMultiRootPassMember(ctx, scan) {
 			return nil
 		}
 		return fmt.Errorf("security assessment %s does not match scan", scan.AssessmentID)
@@ -250,16 +251,60 @@ func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeSca
 	return err
 }
 
-func (s *RunStore) isMultiRootFullPass(ctx context.Context, passID string) bool {
-	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
+func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.CodeScan) bool {
+	passID := strings.TrimSpace(scan.AssessmentID)
+	canonical := strings.TrimSpace(scan.CanonicalPath)
+	snapshotID := strings.TrimSpace(scan.SourceSnapshotID)
+	if s == nil || s.tx.db == nil || passID == "" || canonical == "" || snapshotID == "" {
 		return false
 	}
-	var count int
-	err := s.tx.db.QueryRowContext(ctx,
-		`SELECT json_array_length(required_roots_json) FROM security_full_passes WHERE id = ?`,
-		strings.TrimSpace(passID),
-	).Scan(&count)
-	return err == nil && count > 1
+	var rawRoots string
+	if err := s.tx.db.QueryRowContext(ctx,
+		`SELECT required_roots_json FROM security_full_passes WHERE id = ?`,
+		passID,
+	).Scan(&rawRoots); err != nil {
+		return false
+	}
+	var parsed []RequiredRoot
+	if err := json.Unmarshal([]byte(rawRoots), &parsed); err != nil {
+		return false
+	}
+	validated, err := ValidateRequiredRoots(parsed)
+	if err != nil || len(validated) <= 1 {
+		return false
+	}
+	var seriesMatch int
+	if err := s.tx.db.QueryRowContext(ctx, `
+		SELECT COUNT(1) FROM scan_cadence_series
+		WHERE canonical_path = ? AND (requested_pass_id = ? OR dispatch_pass_id = ?)
+	`, canonical, passID, passID).Scan(&seriesMatch); err != nil {
+		return false
+	}
+	rows, err := s.tx.db.QueryContext(ctx, `
+		SELECT cs.source_snapshot_id
+		FROM code_scans cs
+		JOIN scan_run_facts srf ON srf.scan_id = cs.id
+		WHERE srf.assessment_id = ? AND cs.canonical_path = ?
+	`, passID, canonical)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = rows.Close() }()
+	existingCount := 0
+	for rows.Next() {
+		var pinned string
+		if err := rows.Scan(&pinned); err != nil {
+			return false
+		}
+		existingCount++
+		if pinned != snapshotID {
+			return false
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false
+	}
+	return seriesMatch > 0 || existingCount > 0
 }
 
 func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSnapshotID string) error {

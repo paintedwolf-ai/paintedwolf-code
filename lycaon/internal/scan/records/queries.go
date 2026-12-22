@@ -97,11 +97,8 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 		if err != nil {
 			return nil, err
 		}
-		if rec == nil || rec.CanonicalPath != scope.CanonicalPath {
-			return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": wantScanID}}
-		}
-		if rec.Status != api.CodeScanStatusComplete {
-			return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotComplete, Data: map[string]any{"scan_id": wantScanID, "status": string(rec.Status)}}
+		if rec == nil || rec.CanonicalPath != scope.CanonicalPath || rec.Status != api.CodeScanStatusComplete {
+			return nil, nil
 		}
 		targetScans = []api.CodeScan{*rec}
 	} else {
@@ -214,11 +211,8 @@ func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, req reco
 		if err != nil {
 			return nil, err
 		}
-		if rec == nil || rec.CanonicalPath != scope.CanonicalPath {
-			return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": wantScanID}}
-		}
-		if rec.Status != api.CodeScanStatusComplete {
-			return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotComplete, Data: map[string]any{"scan_id": wantScanID, "status": string(rec.Status)}}
+		if rec == nil || rec.CanonicalPath != scope.CanonicalPath || rec.Status != api.CodeScanStatusComplete {
+			return nil, nil
 		}
 		scans = []api.CodeScan{*rec}
 	} else {
@@ -286,11 +280,8 @@ func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, req re
 		if err != nil {
 			return nil, err
 		}
-		if rec == nil || rec.CanonicalPath != scope.CanonicalPath {
-			return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": wantScanID}}
-		}
-		if rec.Status != api.CodeScanStatusComplete {
-			return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotComplete, Data: map[string]any{"scan_id": wantScanID, "status": string(rec.Status)}}
+		if rec == nil || rec.CanonicalPath != scope.CanonicalPath || rec.Status != api.CodeScanStatusComplete {
+			return nil, nil
 		}
 		scans = []api.CodeScan{*rec}
 	} else {

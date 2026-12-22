@@ -33,8 +33,9 @@ type Projects interface {
 // SessionRecordReaderBinder binds session-level relations (records.db) onto readers.
 type SessionRecordReaderBinder func(ctx context.Context, sess *api.Session, tctx tools.ToolContext, readers *recordrelations.Readers)
 
-// RootRecordReaderBinder binds root-scoped relations (<root>.db) for rootID onto readers.
-type RootRecordReaderBinder func(ctx context.Context, sess *api.Session, tctx tools.ToolContext, rootID string, readers *recordrelations.Readers)
+// RootRecordReaderBinder binds root-scoped relations (<root>.db) for an
+// authenticated logical rootID and incarnation onto readers.
+type RootRecordReaderBinder func(ctx context.Context, sess *api.Session, tctx tools.ToolContext, rootID, incarnation string, readers *recordrelations.Readers)
 
 // Service binds invocation context to structured session and source facts.
 type Service struct {
