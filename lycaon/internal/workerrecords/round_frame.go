@@ -46,6 +46,9 @@ type RoundFrame struct {
 
 func cloneRoundFrame(f RoundFrame) RoundFrame {
 	f.Instructions = append([]Message(nil), f.Instructions...)
+	for i := range f.Instructions {
+		f.Instructions[i].ReplyTo = append([]int64(nil), f.Instructions[i].ReplyTo...)
+	}
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
 	f.Charter = normalizeCharter(f.Charter)
 	return f
