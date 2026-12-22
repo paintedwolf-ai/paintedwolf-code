@@ -177,7 +177,8 @@ func AgentLaunch(kind LaunchKind, subject string, confinement *confine.Confineme
 			// switching quote styles around embedded single quotes.
 			temp := enginepaths.ProgramTempUnder(scratch)
 			quoted := strings.ReplaceAll(temp, "'", `'"'"'`)
-			plan.ExtraEnv = append(plan.ExtraEnv, "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir='"+quoted+"'")
+			// HotSpot's shared performance counters bypass java.io.tmpdir.
+			plan.ExtraEnv = append(plan.ExtraEnv, "JAVA_TOOL_OPTIONS=-XX:+PerfDisableSharedMem -Djava.io.tmpdir='"+quoted+"'")
 		}
 	}
 	return plan

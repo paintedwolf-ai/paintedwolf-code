@@ -33,7 +33,7 @@ version: 1
 
 version_patterns:
   semver: 'v?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)'
-  bundler: '(?m)^Bundler version ([0-9]+\.[0-9]+\.[0-9]+(?:[.-][0-9A-Za-z.-]+)?)\b'
+  bundler: '(?m)^(?:Bundler version )?([0-9]+\.[0-9]+\.[0-9]+(?:[.-][0-9A-Za-z]+)*)[ \t]*\r?$'
   java_runtime: '(?m)^(?:openjdk|java) version "([0-9][^"]*)"'
   apache_maven: '(?m)^(?:\x1b\[[0-9;]*m)*Apache Maven ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\b'
   gradle_release: '(?m)^Gradle ([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z.-]+)?)\b'
