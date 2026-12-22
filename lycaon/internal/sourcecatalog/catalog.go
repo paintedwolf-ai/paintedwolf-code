@@ -591,19 +591,3 @@ func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
 		return treeChangesForRoot(rootPath, storeRootPath, paths)
 	})
 }
-
-func (c *TreeStores) drainDeclarations(ctx context.Context) error {
-	return c.declManager().Drain(ctx)
-}
-
-func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
-	c.declManager().Clear(ctx)
-}
-
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
-	c.declManager().ReleaseRoot(ctx, rootPath)
-}
-
-func (c *TreeStores) suspendProjectDeclarations(projectID string) {
-	c.declManager().SuspendProject(projectID)
-}

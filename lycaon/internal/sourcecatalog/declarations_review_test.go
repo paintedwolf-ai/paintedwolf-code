@@ -681,7 +681,7 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	store, err := cat.Trees.declarationStoreFor("p-100k", root)
 	testutil.FailErr(t, "declarationStoreFor", err)
 	dbFile := store.File()
-	cat.Trees.clearDeclarationStores(ctx)
+	cat.Trees.declManager().Clear(ctx)
 
 	ext := &stubDeclExtractor{version: "scale-v1"}
 
