@@ -242,21 +242,29 @@ if [[ -n "${PW_TEST_STAGE_EVENTS:-}" ]]; then
   export PW_TEST_SCRATCH_ROOT="${RUN_DIR}" PW_TEST_MODULE_ROOT="${GO_DIR}"
 fi
 
+GO_STDERR="${RUN_DIR}/go-test.stderr"
 set +e
 set -m
 GO_RC=0
-LYCAON_LLM_MOCK="${EFFECTIVE_LLM_MOCK}" GOMAXPROCS="${EFFECTIVE_GOMAXPROCS}" go test ${EXEC_ARGS[@]+"${EXEC_ARGS[@]}"} "${TEST_ARGS[@]}" >"${GO_RAW}" 2>&1 &
+LYCAON_LLM_MOCK="${EFFECTIVE_LLM_MOCK}" GOMAXPROCS="${EFFECTIVE_GOMAXPROCS}" go test ${EXEC_ARGS[@]+"${EXEC_ARGS[@]}"} "${TEST_ARGS[@]}" >"${GO_RAW}" 2>"${GO_STDERR}" &
 GO_PGID=$!
+GO_PGID_CAPTURED="${GO_PGID}"
 TIMEOUT_FLAG="${RUN_DIR}/go-test-timeout"
 python3 "${ROOT}/scripts/process-group-watchdog.py" \
   "${GO_TEST_TIMEOUT_SECONDS}" "${GO_PGID}" "${TIMEOUT_FLAG}" "${NAME}" &
 GO_WATCHDOG_PID=$!
 wait "${GO_PGID}"
 GO_RC=$?
-reap_watchdog
+WATCHDOG_ALIVE=0
+if [[ -n "${GO_WATCHDOG_PID}" ]] && kill -0 "${GO_WATCHDOG_PID}" 2>/dev/null; then
+  WATCHDOG_ALIVE=1
+fi
+TIMEOUT_FLAG_PRESENT=0
 if [[ -f "${TIMEOUT_FLAG}" ]]; then
+  TIMEOUT_FLAG_PRESENT=1
   GO_RC=124
 fi
+reap_watchdog
 reap_test_group
 set +m
 GO_PGID=""
@@ -267,7 +275,7 @@ if [[ "${GO_RAW}" != "${TMP_RAW}" ]]; then
 fi
 
 set +e
-python3 "${DIGEST}" --name "${NAME}" --process-rc "${GO_RC}" --raw-log "${RAW#${ARTIFACT_ROOT}/}" <"${TMP_RAW}"
+python3 "${DIGEST}" --name "${NAME}" --process-rc "${GO_RC}" --stderr-file "${GO_STDERR}" --raw-log "${RAW#${ARTIFACT_ROOT}/}" <"${TMP_RAW}"
 DIGEST_RC=$?
 set -e
 
@@ -281,6 +289,9 @@ if [[ ${GO_RC} -ne 0 ]] || [[ ${DIGEST_RC} -ne 0 ]]; then
   FAILURE_STAGE="${RUN_DIR}/failure"
   mkdir -p "${FAILURE_STAGE}"
   cp -f "${TMP_RAW}" "${FAILURE_STAGE}/go-test.json"
+  if [[ -s "${GO_STDERR}" ]]; then
+    cp -f "${GO_STDERR}" "${FAILURE_STAGE}/go-test.stderr"
+  fi
   cp -f "${MANIFEST}" "${FAILURE_STAGE}/manifest.json"
   if [[ -s "${RUN_FAILED_PKGS}" ]]; then
     cp -f "${RUN_FAILED_PKGS}" "${FAILURE_STAGE}/failed-packages.txt"
@@ -289,7 +300,12 @@ fi
 
 if [[ -n "${PW_TEST_STAGE_RESULT:-}" ]]; then
   python3 "$ROOT/scripts/verification_results.py" "${PW_TEST_STAGE_RESULT}" "${TMP_RAW}" \
-    "${GO_RC}" "${DIGEST_RC}" "${MANIFEST}"
+    "${GO_RC}" "${DIGEST_RC}" "${MANIFEST}" \
+    --stderr-file "${GO_STDERR}" \
+    --events-file "${PW_TEST_STAGE_EVENTS:-}" \
+    --go-pgid "${GO_PGID_CAPTURED}" \
+    --watchdog-alive "${WATCHDOG_ALIVE}" \
+    --timeout-flag "${TIMEOUT_FLAG_PRESENT}"
 fi
 
 digest_acquire_lock "${LOCKDIR}" || exit 1
