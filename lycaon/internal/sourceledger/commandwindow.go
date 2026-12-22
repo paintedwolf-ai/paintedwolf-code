@@ -225,7 +225,7 @@ func (s *Commands) anchorStart(ctx context.Context, projectID string, roots []Ro
 	// skips timed waits and forces an authoritative content-verified baseline.
 	deliveryProven := true
 	for _, root := range roots {
-		if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
+		if s.settleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
 			deliveryProven = false
 		}
 	}
@@ -440,7 +440,7 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 			deliveryProven := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots))
 			if deliveryProven && s.startQuietWait > 0 {
 				for _, root := range w.roots {
-					if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
+					if s.settleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
 						deliveryProven = false
 					}
 				}
@@ -658,6 +658,7 @@ type Commands struct {
 	retention   *startRetention
 	// startQuietWait bounds a window start's watcher barrier settle.
 	startQuietWait   time.Duration
+	settleRoot       func(context.Context, string, time.Duration) repochange.SettleStatus
 	sqlDB            db.Handle
 	windowRecoveryMu sync.Mutex
 	windowsRecovered bool
@@ -679,4 +680,11 @@ type commandsInventoryPort interface {
 type commandsGitPort interface {
 	lockObservations(ctx context.Context, projectID string, roots []RootSpec) (func(), error)
 	observeGitState(ctx context.Context, projectID string, roots []RootSpec) (map[string]string, error)
+}
+
+func (s *Commands) settleRootStatus(ctx context.Context, root string, wait time.Duration) repochange.SettleStatus {
+	if s.settleRoot != nil {
+		return s.settleRoot(ctx, root, wait)
+	}
+	return repochange.SettleRootStatus(ctx, root, wait)
 }

@@ -1,6 +1,7 @@
 package search
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -116,4 +117,73 @@ func TestRepeatedUnchangedCodeSearchWarmCatalogCost(t *testing.T) {
 		repochange.PlatformBarrierOrdered, iDur, len(iRep.CoverageIssues(ExecutorCode)),
 		cDur1, len(cRep1.CoverageIssues(ExecutorCode)),
 		cDur2, len(cRep2.CoverageIssues(ExecutorCode)))
+}
+
+// TestResolveSearchCodeGenerationFailsClosedAcrossAllNonQuietSettleStatuses
+// proves that every non-quiet repochange.SettleStatus in [0, SettleStatusCount)
+// invalidates the cached catalog root so complete search sees unnotified writes,
+// while SettleQuiet with complete watch coverage reuses the warm generation.
+func TestResolveSearchCodeGenerationFailsClosedAcrossAllNonQuietSettleStatuses(t *testing.T) {
+	if repochange.SettleStatusCount <= 1 {
+		t.Fatalf("incomplete SettleStatus domain discovery: count=%d", repochange.SettleStatusCount)
+	}
+	ctx := t.Context()
+	catalog := sourcecatalog.Process()
+	completeCoverage := func(string) repochange.WatchCoverage {
+		return repochange.WatchCoverage{Watching: true, Complete: true}
+	}
+
+	checkedNonQuiet := 0
+	for status := repochange.SettleStatus(0); status < repochange.SettleStatusCount; status++ {
+		path := t.TempDir()
+		testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(path, "seed.txt"), []byte("seed\n"), 0o600))
+		root := CodeRoot{ProjectID: fmt.Sprintf("p-settle-%d", status), RootID: fmt.Sprintf("r-settle-%d", status), Path: path}
+		testutil.FailErr(t, "warm initial catalog", catalogtest.AwaitIndex(ctx, catalog, root.ProjectID,
+			sourcecatalog.Root{ID: root.RootID, Path: root.Path}))
+
+		// Write a new file on an unwatched temp dir so the warm catalog only
+		// discovers it if resolveSearchCodeGenerationWith invalidates the root.
+		probe := fmt.Sprintf("probe_%d.txt", status)
+		testutil.FailErr(t, "write probe file", os.WriteFile(filepath.Join(path, probe), []byte("probe\n"), 0o600))
+
+		gen, err := resolveSearchCodeGenerationWith(
+			ctx, catalog, root, time.Now().Add(30*time.Second), BudgetComplete, codeIndexSelection{},
+			func(context.Context, string, time.Duration) repochange.SettleStatus { return status },
+			completeCoverage,
+		)
+		if err != nil {
+			// Awaiting the invalidated refresh is valid; open once ready.
+			if err != errCodeCatalogWarming {
+				t.Fatalf("status %d resolveSearchCodeGenerationWith: %v", status, err)
+			}
+			testutil.FailErr(t, "await invalidated refresh", catalogtest.AwaitIndex(ctx, catalog, root.ProjectID,
+				sourcecatalog.Root{ID: root.RootID, Path: root.Path}))
+			gen, err = openCodeGeneration(ctx, catalog, root, time.Now().Add(30*time.Second), 0)
+			testutil.FailErr(t, "open refreshed generation", err)
+		}
+		entries, err := gen.reader.Entries(ctx)
+		gen.reader.Close()
+		testutil.FailErr(t, "read entries", err)
+
+		foundProbe := false
+		for _, entry := range entries {
+			if entry.Path == probe {
+				foundProbe = true
+				break
+			}
+		}
+		if status == repochange.SettleQuiet {
+			if foundProbe {
+				t.Fatalf("SettleQuiet unexpectedly invalidated warm catalog and discovered unnotified %s", probe)
+			}
+			continue
+		}
+		checkedNonQuiet++
+		if !foundProbe {
+			t.Fatalf("non-quiet status %d failed open: did not invalidate warm catalog to discover %s", status, probe)
+		}
+	}
+	if checkedNonQuiet != int(repochange.SettleStatusCount)-1 {
+		t.Fatalf("checked %d non-quiet SettleStatus values, want %d", checkedNonQuiet, int(repochange.SettleStatusCount)-1)
+	}
 }

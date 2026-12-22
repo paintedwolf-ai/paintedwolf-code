@@ -261,6 +261,7 @@ func (s *structuralCheckpoint) recordedAt(ctx context.Context, file string, head
 	}
 	return rec.identity.ModTime, true
 }
+
 // The recursive range fingerprint excludes generation and observation clocks.
 func structuralCheckpointFingerprint(ctx context.Context, generation *structuralGeneration) (pagedview.Fingerprint, error) {
 	root, _, err := generation.directories.Get(ctx, ".")

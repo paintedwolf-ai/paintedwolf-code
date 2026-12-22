@@ -66,25 +66,23 @@ resolves four roots (exported by `scripts/artifact-paths.sh`):
 - **tool directory**: pinned third-party tools shared across checkouts;
 - **lock root**: snapshot and capture locks.
 
-`pw-document-core` builds are shared by source digest. Per-checkout roots key on
+`pw-document-core` builds share by source digest. Per-checkout roots key on
 checkout name and path hash so scratch worktrees never overwrite main builds.
-Print any root with `python3 scripts/artifact_paths.py artifacts|build|bin|locks`
+Print a root with `python3 scripts/artifact_paths.py artifacts|build|bin|locks`
 (`--help` lists overrides).
 
 ### Credentials in development
 
-Credential values live in one age-encrypted vault in the configuration
-directory. Development builds keep its identity in a `0600` file beside it, so
-tests and development never touch the Keychain or ask for a password. Release
-builds keep the identity in the macOS data protection Keychain or the Linux
-`pw-vault-identity` service ([secrets](secrets.md#credential-vault)).
-`lycaon-dev credentials where` reports the vault and identity, and
-`credentials purge --yes` removes both; purge refuses while an engine holds them.
+Credentials live in one age-encrypted vault in the configuration directory.
+Development builds store its identity in a `0600` file beside it (never touching
+Keychain); release builds use macOS data protection Keychain or Linux
+`pw-vault-identity` ([secrets](secrets.md#credential-vault)). `lycaon-dev
+credentials where` reports both paths, and `credentials purge --yes` removes
+them (refusing while an engine holds them).
 
-Development executables are signed with the same hardened runtime releases use
-(`scripts/sign-dev-binary.sh`), so code that would be killed in a release is
-killed here too. Development entitlements additionally allow debuggers and load
-the pinned Python engine library without a matching team ID.
+Development executables are signed with the release hardened runtime
+(`scripts/sign-dev-binary.sh`); development entitlements additionally permit
+debuggers and loading the pinned Python engine library without a matching team ID.
 
 ## Den local dev
 
@@ -100,23 +98,20 @@ agents verifying their own work use the
 ./task den:sidecar:fresh  # wipe development session state first
 ```
 
-- **One engine per store.** `den:sidecar` refuses when a live engine already
-  answers on its address; `den:sidecar:stop` selects engines only through the
-  development store locks or the configured listener, never by executable name.
-- **Fresh pair.** Every fresh variant stops the engine first, because an engine
-  takes its store lock at startup, too late to protect a store the wipe already
-  deleted. `db:wipe` clears the store and every store-keyed tree but keeps
-  device configuration, credentials, app preferences and recovery archives.
-  Quit any open Den window before `den:dev` so it reads the cleared state.
-- **Attach mode.** In-app "restart backend" spawns a new engine with stderr
-  discarded; restart terminal 1 instead. Managed-secret reveal is unavailable,
-  because the shell did not start the engine with its ephemeral proof key. For
-  reveal testing, build `./task den:app -- --debug` and launch it with a scratch
-  `LYCAON_CONFIG_DIR`; it starts its own engine without disturbing the shared one.
+- **One engine per store.** `den:sidecar` refuses if a live engine answers on
+  its address; `den:sidecar:stop` targets engines via store locks or configured
+  listener, never by executable name.
+- **Fresh pair.** Fresh variants stop the engine before wiping so the store lock
+  cannot race deletion. `db:wipe` clears the store and store-keyed trees while
+  keeping device config, credentials, preferences, and recovery archives. Quit
+  open Den windows before `den:dev` to read cleared state.
+- **Attach mode.** In-app "restart backend" discards stderr; restart terminal 1
+  instead. Managed-secret reveal is unavailable without the shell's ephemeral
+  proof key; for reveal testing, build `./task den:app -- --debug` and launch
+  with a scratch `LYCAON_CONFIG_DIR`.
 
-`./task den:app` builds a release-profile app outside the verification queue.
-It is the build to profile, since `tauri dev` adds hot-reload wrappers to
-everything being measured; `--debug` needs no signing provisioning.
+`./task den:app` builds a release-profile app outside the verification queue
+(profile this build rather than `tauri dev`; `--debug` skips signing).
 
 ### Isolated sidecar verification
 
@@ -158,27 +153,22 @@ the Vite proxy, so there are no cross-origin preflights. Ports are derived per
 process, so concurrent stacks never collide; the banner prints the URL, token
 and project id.
 
-- **Preparation queues, the session does not.** Startup builds the engine and
-  stages its resources through normal queue admission, then releases it before
-  the stack starts, so an interactive session holds no queue slot. Run it
-  separately from other targets.
-- **The stack owns its processes.** A supervisor runs the engine, Vite and tests
-  in their own process group and stops that group when the run ends or is
-  interrupted, never selecting processes by port or name. A lifetime limit
-  (`LYCAON_HARNESS_TIMEOUT_SECONDS`) is a backstop for a forgotten run, not a
-  completion signal. `HARNESS_KEEP_STATE=1` keeps the state directory, and
-  `-- --reuse-built` restarts it without compiling.
-- **A semantic driver.** In harness mode `window.__harness` drives the whole UI
-  with real DOM actions and JSON results (`help()` lists them), so an agent never
-  hunts selectors or polls screenshots. It is compiled out of production builds.
-  Assert on its structured `state` and the console, then keep one screenshot as
-  evidence.
-- **Model modes.** The mock is the default. `LYCAON_HARNESS_REAL=1` copies the
-  development provider settings and credentials into the throwaway config for
-  real completions. `LYCAON_LLM_MANUAL=1` lets a test or a person author the
-  assistant's turns through `__harness.llm`, and `scripts/harness/manual.py`
-  sends typed programs as real `command` calls through the ordinary model
-  boundary.
+- **Preparation queues, the session does not.** Startup builds and stages
+  through normal queue admission, then releases the slot before starting the
+  stack. Run it separately from other targets.
+- **The stack owns its processes.** A supervisor runs the engine, Vite, and
+  tests in one process group and stops that group on exit or interrupt, never
+  matching by port or name. `LYCAON_HARNESS_TIMEOUT_SECONDS` is a backstop, not
+  a completion signal. `HARNESS_KEEP_STATE=1` retains state; `-- --reuse-built`
+  skips recompiling.
+- **A semantic driver.** In harness mode `window.__harness` drives the UI via
+  real DOM actions and JSON results (`help()` lists them), compiled out of
+  production builds. Assert on structured `state` and console, keeping one
+  screenshot as evidence.
+- **Model modes.** Mock is default. `LYCAON_HARNESS_REAL=1` copies dev provider
+  settings and credentials for real completions. `LYCAON_LLM_MANUAL=1` authors
+  turns through `__harness.llm`; `scripts/harness/manual.py` sends typed
+  programs as `command` calls through the ordinary model boundary.
 
 A change to a Den surface or an observable session flow is driven through the
 harness before it is called done; unit and contract tests are necessary but not
@@ -227,16 +217,14 @@ sessions before you open the large provider log.
 
 ## Scanner and engine pins
 
-Application builds use a pinned prebuilt Opengrep release from its own
-repository; `./task scan:opengrep:stage` fetches or reuses it and verifies the
-whole payload, and `scan:opengrep:select` adopts a new release only after
-authenticating it against the reviewed producer commit. Ordinary builds never
-select a moving latest version, and a download failure never starts a source
-build. A consumer that changes scanner bytes, such as the Nix ELF relocation,
-needs its own finalization identity and qualification, produced only after the
-product cases pass under confinement. `pw scan engines verify-installed` checks
-an installed payload against the executable's embedded identity and never
-repairs it. The Git toolchain, OCR engine and browser follow the same
+Application builds use a pinned prebuilt Opengrep release: `./task
+scan:opengrep:stage` fetches or reuses and verifies the full payload;
+`scan:opengrep:select` adopts a release only after authenticating its reviewed
+producer commit. Ordinary builds never pick a moving latest version or fall back
+to source builds. Consumers that modify scanner bytes (such as Nix ELF
+relocation) require their own finalization identity and confined qualification.
+`pw scan engines verify-installed` checks installed payloads against embedded
+identity without repairing them. Git, OCR, and browser follow the same
 bundled-or-absent rule ([dependencies](dependencies.md)).
 
 ## Generated-surface write paths
