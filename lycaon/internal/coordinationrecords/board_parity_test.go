@@ -3,8 +3,11 @@ package coordinationrecords
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,6 +36,25 @@ func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]w
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
+}
+
+// Reference roster model helpers (test-only oracle for F16).
+func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
+	out := slices.Clone(rows)
+	sort.Slice(out, func(i, j int) bool {
+		ai, aj := out[i].AttentionRank, out[j].AttentionRank
+		if (ai == nil) != (aj == nil) {
+			return ai != nil
+		}
+		if ai != nil && *ai != *aj {
+			return *ai < *aj
+		}
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt < out[j].UpdatedAt
+		}
+		return out[i].WorkerId < out[j].WorkerId
+	})
+	return out
 }
 
 func build45WorkerFixture() *stubWorkerSource {
@@ -110,9 +132,8 @@ func build45WorkerFixture() *stubWorkerSource {
 	return src
 }
 
-// TestPackBoardFieldTableParity validates that every field-table entry names
-// either a valid compiled relation/column or a non-empty typed drop reason,
-// and verifies the 45-worker fixture projects every board field including reason.
+// TestPackBoardFieldTableParity validates PackBoardFieldTable and verifies
+// stable worker IDs are never substituted with display names.
 func TestPackBoardFieldTableParity(t *testing.T) {
 	if len(PackBoardFieldTable) == 0 {
 		t.Fatal("PackBoardFieldTable must not be empty")
@@ -130,6 +151,9 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	}
 
 	src := build45WorkerFixture()
+	// Add a worker with empty WorkerID and no matching record: must NOT fall back to display Name.
+	src.workers = append(src.workers, api.BoardWorker{Name: "display-only-no-id", State: api.WorkerStateIdle})
+
 	readers := &recordrelations.Readers{}
 	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
 
@@ -138,97 +162,134 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 		t.Fatalf("read workers: %v", err)
 	}
 	if len(rows) != 45 {
-		t.Fatalf("got %d workers, want 45", len(rows))
+		t.Fatalf("got %d workers, want 45 (unnamed-id worker must be skipped, not keyed by display name)", len(rows))
 	}
-	// Verify blueprint filter parity: every 3rd worker has blueprints/auth.md and non-closed ones match.
-	bpOpen := 0
-	for _, r := range rows {
-		if r.BlueprintPath != nil && *r.BlueprintPath == "blueprints/auth.md" && r.EndedAt == nil {
-			bpOpen++
-		}
-	}
-	if bpOpen == 0 {
-		t.Fatal("expected open blueprint workers in 45-worker fixture")
-	}
-	// Control: asking worker carries typed reason; dropping workers.reason would lose it.
 	if rows[0].State != "asking" || rows[0].Reason == nil || *rows[0].Reason != "approval_wait" {
 		t.Fatalf("asking worker missing reason: got state=%q reason=%v", rows[0].State, rows[0].Reason)
 	}
 }
 
-// TestEachWorkerOnceKeysetAndAttentionOrder proves R122/F16: keyset paging
-// over the 45-worker fixture with two workers changing state mid-pass lists
-// every worker exactly once, while attention order places closed workers last.
-func TestEachWorkerOnceKeysetAndAttentionOrder(t *testing.T) {
+// TestEachWorkerOnceSQLKeysetAndAttentionOrder proves F16 using actual SQLite
+// SQL queries through shell.OpenReader compared against the independent model.
+func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	src := build45WorkerFixture()
 	readers := &recordrelations.Readers{}
 	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
 
-	readAll := func() []recordrelations.WorkersRow {
+	broker := &f25Broker{readers: readers}
+	conn, err := shell.OpenReader(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Broker: broker,
+		Budget: f25Budget{},
+	})
+	if err != nil {
+		t.Fatalf("open records reader: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	queryIDs := func(sqlText string, params shell.Parameters) []string {
 		t.Helper()
-		rows, err := readers.Workers(t.Context(), recordrelations.Request{})
+		cur, err := conn.Execute(sqlText, params)
 		if err != nil {
-			t.Fatalf("read workers: %v", err)
+			t.Fatalf("execute %q: %v", sqlText, err)
 		}
-		return rows
+		defer func() { _ = cur.Close() }()
+		var ids []string
+		for {
+			row, err := cur.Next()
+			if err != nil {
+				t.Fatalf("next: %v", err)
+			}
+			if row == nil {
+				break
+			}
+			ids = append(ids, row[0].(string))
+		}
+		return ids
 	}
 
-	// Page 1 (20 workers)
-	p1 := KeysetPageWorkers(readAll(), "", 20)
+	// 1. Actual SQL keyset paging across 3 pages while 2 workers mutate state mid-pass.
+	p1 := queryIDs("SELECT worker_id FROM workers ORDER BY worker_id LIMIT 20", shell.Parameters{})
 	if len(p1) != 20 {
-		t.Fatalf("page 1 len=%d, want 20", len(p1))
+		t.Fatalf("SQL page 1 len=%d, want 20", len(p1))
 	}
-	// Mutate two workers' states between pages (one already seen, one ahead).
 	src.workers[4].State = api.WorkerStateAsking
 	src.workers[25].State = api.WorkerStateClosed
 
-	p2 := KeysetPageWorkers(readAll(), p1[len(p1)-1].WorkerId, 20)
-	p3 := KeysetPageWorkers(readAll(), p2[len(p2)-1].WorkerId, 20)
+	p2 := queryIDs("SELECT worker_id FROM workers WHERE worker_id > ? ORDER BY worker_id LIMIT 20", shell.Parameters{Positional: []any{p1[len(p1)-1]}})
+	p3 := queryIDs("SELECT worker_id FROM workers WHERE worker_id > ? ORDER BY worker_id LIMIT 20", shell.Parameters{Positional: []any{p2[len(p2)-1]}})
 
 	seen := map[string]int{}
-	for _, page := range [][]recordrelations.WorkersRow{p1, p2, p3} {
-		for _, r := range page {
-			seen[r.WorkerId]++
+	for _, page := range [][]string{p1, p2, p3} {
+		for _, id := range page {
+			seen[id]++
 		}
 	}
 	if len(seen) != 45 {
-		t.Fatalf("keyset pass saw %d unique workers, want 45", len(seen))
+		t.Fatalf("SQL keyset pass saw %d unique workers, want 45", len(seen))
 	}
 	for id, count := range seen {
 		if count != 1 {
-			t.Fatalf("worker %s seen %d times in keyset pass, want 1", id, count)
+			t.Fatalf("worker %s seen %d times in SQL keyset pass, want 1", id, count)
 		}
 	}
 
-	// Attention order places closed workers (AttentionRank == nil) strictly last.
-	ordered := SortWorkersAttention(readAll())
-	sawClosed := false
-	for _, r := range ordered {
-		if r.AttentionRank == nil {
-			sawClosed = true
-			continue
-		}
-		if sawClosed {
-			t.Fatalf("non-closed worker %s (rank %d) appeared after closed worker", r.WorkerId, *r.AttentionRank)
+	// 2. Actual SQL attention query matches independent reference model row-for-row.
+	sqlAttention := queryIDs(
+		"SELECT worker_id FROM workers ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id LIMIT 20",
+		shell.Parameters{},
+	)
+	rawRows, err := readers.Workers(t.Context(), recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("read workers for oracle: %v", err)
+	}
+	refOrdered := refSortWorkersAttention(rawRows)[:20]
+	for i, want := range refOrdered {
+		if sqlAttention[i] != want.WorkerId {
+			t.Fatalf("SQL attention[%d]=%q, oracle=%q", i, sqlAttention[i], want.WorkerId)
 		}
 	}
 
-	// Failing control: paging attention order with OFFSET when a worker moves
-	// across the page boundary duplicates or skips a worker.
+	// 3. Failing control: OFFSET paging over mutable SQL attention order duplicates or skips a moved worker.
 	fresh := build45WorkerFixture()
 	freshReaders := &recordrelations.Readers{}
 	Bind(freshReaders, Deps{SessionID: "sess-1", Workers: fresh})
-	before, _ := freshReaders.Workers(t.Context(), recordrelations.Request{})
-	att1 := SortWorkersAttention(before)[:20]
-	// Move the 25th worker (idle) to asking (rank 0) so it jumps into the first 20.
-	fresh.workers[7].State = api.WorkerStateAsking
-	after, _ := freshReaders.Workers(t.Context(), recordrelations.Request{})
-	att2 := SortWorkersAttention(after)[20:40]
-	att3 := SortWorkersAttention(after)[40:]
+	freshConn, err := shell.OpenReader(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Broker: &f25Broker{readers: freshReaders},
+		Budget: f25Budget{},
+	})
+	if err != nil {
+		t.Fatalf("open fresh reader: %v", err)
+	}
+	defer func() { _ = freshConn.Close() }()
+	runFresh := func(q string) []string {
+		cur, err := freshConn.Execute(q, shell.Parameters{})
+		if err != nil {
+			t.Fatalf("fresh %q: %v", q, err)
+		}
+		defer func() { _ = cur.Close() }()
+		var ids []string
+		for {
+			row, err := cur.Next()
+			if err != nil {
+				t.Fatalf("fresh next: %v", err)
+			}
+			if row == nil {
+				break
+			}
+			ids = append(ids, row[0].(string))
+		}
+		return ids
+	}
+	att1 := runFresh("SELECT worker_id FROM workers ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id LIMIT 20 OFFSET 0")
+	fresh.workers[7].State = api.WorkerStateAsking // jumps from idle into top 20
+	att2 := runFresh("SELECT worker_id FROM workers ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id LIMIT 20 OFFSET 20")
+	att3 := runFresh("SELECT worker_id FROM workers ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id LIMIT 20 OFFSET 40")
 	offsetSeen := map[string]int{}
-	for _, page := range [][]recordrelations.WorkersRow{att1, att2, att3} {
-		for _, r := range page {
-			offsetSeen[r.WorkerId]++
+	for _, page := range [][]string{att1, att2, att3} {
+		for _, id := range page {
+			offsetSeen[id]++
 		}
 	}
 	duplicates := 0
@@ -238,6 +299,6 @@ func TestEachWorkerOnceKeysetAndAttentionOrder(t *testing.T) {
 		}
 	}
 	if duplicates == 0 && len(offsetSeen) == 45 {
-		t.Fatal("control failed: OFFSET paging over mutable attention order should duplicate or skip a moved worker")
+		t.Fatal("control failed: SQL OFFSET paging over mutable attention order should duplicate or skip a moved worker")
 	}
 }

@@ -2,6 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -20,6 +21,9 @@ func (d Deps) readReviewRuns(ctx context.Context, req recordrelations.Request) (
 	filterRun, _ := req.Equal["run_id"].(string)
 	out := make([]recordrelations.ReviewRunsRow, 0, len(runs))
 	for _, r := range runs {
+		if d.ActiveRunID != "" && r.RunID != d.ActiveRunID {
+			continue
+		}
 		if filterRun != "" && r.RunID != filterRun {
 			continue
 		}
@@ -48,6 +52,9 @@ func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Req
 	filterRun, _ := req.Equal["run_id"].(string)
 	out := make([]recordrelations.ReviewAssignmentsRow, 0, len(items))
 	for _, a := range items {
+		if d.ActiveRunID != "" && a.RunID != d.ActiveRunID {
+			continue
+		}
 		if filterAssign != "" && a.AssignmentID != filterAssign {
 			continue
 		}
@@ -70,6 +77,15 @@ func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Req
 }
 
 func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewSubjectsRow, error) {
+	if d.IsWorker {
+		// Fail closed: missing required worker identities must never broaden scope.
+		if strings.TrimSpace(d.WorkerID) == "" && strings.TrimSpace(d.WorkerJobID) == "" {
+			return nil, nil
+		}
+		if len(d.ReviewAssignments) == 0 {
+			return nil, nil
+		}
+	}
 	items, err := d.Reviews.Subjects(ctx, d.effectiveRootSession())
 	if err != nil {
 		return nil, err
@@ -77,42 +93,105 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 	filterAssign, _ := req.Equal["assignment_id"].(string)
 	out := make([]recordrelations.ReviewSubjectsRow, 0, len(items))
 	for _, s := range items {
+		if !d.reviewSubjectPermitted(s) {
+			continue
+		}
 		if filterAssign != "" && s.AssignmentID != filterAssign {
 			continue
 		}
-		if d.IsWorker && (d.ReviewAssignments == nil || !d.ReviewAssignments[s.AssignmentID]) {
-			continue
+		authFacts := d.projectAuthorizedFacts(s.Facts)
+		authCandidate := d.projectAuthorizedCandidate(s.Candidate)
+		var rendered string
+		if s.RenderSubject != nil {
+			rendered = s.RenderSubject(authFacts, authCandidate)
+		} else {
+			rendered = defaultRenderSubject(authFacts, authCandidate)
 		}
-		subjectText := d.redactUnreadableSubjectPaths(s.Subject, s.ReferencedPaths)
 		out = append(out, recordrelations.ReviewSubjectsRow{
 			AssignmentId:     s.AssignmentID,
 			Purpose:          strPtr(s.Purpose),
 			CoverageRequired: boolInt64Ptr(s.CoverageRequired),
 			Revision:         strPtr(s.Revision),
-			Facts:            jsonPtr(s.Facts),
-			Candidate:        jsonPtr(s.Candidate),
-			Subject:          subjectText,
+			Facts:            jsonPtr(authFacts),
+			Candidate:        jsonPtr(authCandidate),
+			Subject:          rendered,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AssignmentId < out[j].AssignmentId })
 	return out, nil
 }
 
-// redactUnreadableSubjectPaths removes referenced source paths whose root the
-// reader cannot read: a visible parent review never exposes a path in a
-// withheld root.
-func (d Deps) redactUnreadableSubjectPaths(subject string, refs []RootedPath) string {
-	if d.VisibleRoots == nil || len(refs) == 0 {
-		return subject
+func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
+	if strings.TrimSpace(s.RunID) == "" || strings.TrimSpace(s.AssignmentID) == "" {
+		return false
 	}
-	out := subject
-	for _, ref := range refs {
-		if ref.RootID == "" || d.VisibleRoots[ref.RootID] {
+	if d.ActiveRunID != "" && s.RunID != d.ActiveRunID {
+		return false
+	}
+	if !d.IsWorker {
+		return true
+	}
+	if !d.ReviewAssignments[s.AssignmentID] {
+		return false
+	}
+	if d.WorkerJobID != "" && (s.JobID == "" || s.JobID != d.WorkerJobID) {
+		return false
+	}
+	return true
+}
+
+func (d Deps) rootVisible(rootID string) bool {
+	rootID = strings.TrimSpace(rootID)
+	if rootID == "" {
+		return true
+	}
+	if d.VisibleRoots == nil {
+		return false
+	}
+	return d.VisibleRoots[rootID]
+}
+
+func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectFact {
+	out := make([]ReviewSubjectFact, 0, len(facts))
+	for _, f := range facts {
+		if f.Path != "" && !d.rootVisible(f.RootID) {
 			continue
 		}
-		if p := strings.TrimSpace(ref.Path); p != "" {
-			out = strings.ReplaceAll(out, p, "")
+		if f.RootID != "" && !d.rootVisible(f.RootID) {
+			continue
 		}
+		out = append(out, f)
 	}
 	return out
+}
+
+func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubjectCandidate {
+	out := ReviewSubjectCandidate{Summary: c.Summary}
+	for _, item := range c.Items {
+		if (item.Path != "" || item.RootID != "") && !d.rootVisible(item.RootID) {
+			continue
+		}
+		out.Items = append(out.Items, item)
+	}
+	return out
+}
+
+func defaultRenderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string {
+	var lines []string
+	if strings.TrimSpace(candidate.Summary) != "" {
+		lines = append(lines, strings.TrimSpace(candidate.Summary))
+	}
+	for _, f := range facts {
+		if f.Path != "" {
+			lines = append(lines, fmt.Sprintf("%s:%s (%s)", f.RootID, f.Path, f.Kind))
+		} else if f.Detail != "" {
+			lines = append(lines, f.Detail)
+		}
+	}
+	for _, item := range candidate.Items {
+		if item.Path != "" {
+			lines = append(lines, fmt.Sprintf("%s:%s", item.RootID, item.Path))
+		}
+	}
+	return strings.Join(lines, "\n")
 }

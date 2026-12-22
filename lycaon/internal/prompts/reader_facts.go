@@ -269,7 +269,7 @@ func buildReaderFacts(
 		CanGitBisect:                  canGitBisect,
 		CanGitCommit:                  canGitCommit,
 		CanGitRead:                    canGitRead,
-		CanOrient:                     (offeredSet["command"] && sandbox.ProfileRecordKinds(profile)[recordrelations.CoordinationKind]) || offeredSet["list_dir"],
+		CanOrient:                     (offeredSet["command"] && sandbox.ProfileRecordKinds(profile)[recordrelations.CoordinationKind] && !host.DeniedRecordKinds[recordrelations.CoordinationKind]) || offeredSet["list_dir"],
 		CanRequestCommandVerify:       loadableCommand.externalExec,
 		CanRequestGitBisect:           canRequestGitBisect,
 		CanRequestGitCommit:           canRequestGitCommit,

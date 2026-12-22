@@ -2,15 +2,15 @@ package coordinationrecords
 
 import (
 	"context"
-	"fmt"
 	"sort"
 
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // FindingID formats the stable finding_id text key for a session finding sequence.
 func FindingID(rootSession string, seq int64) string {
-	return fmt.Sprintf("%s:%d", rootSession, seq)
+	return findings.FormatFindingID(rootSession, seq)
 }
 
 func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {

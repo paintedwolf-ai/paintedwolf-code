@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RootedOverlap describes a path changed by two or more overlays in the same root.
@@ -52,24 +51,28 @@ func OverlapsByRoot(rows []recordrelations.OverlayPathsRow) []RootedOverlap {
 }
 
 func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.OverlayPathsRow, error) {
-	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
+		// Fail closed: missing worker identity never broadens overlay reach.
+		return nil, nil
+	}
+	entries, err := d.Overlays.OverlayPaths(ctx, d.effectiveRootSession())
 	if err != nil {
 		return nil, err
 	}
 	filterOverlay, _ := req.Equal["overlay_id"].(string)
 	filterWorker, _ := req.Equal["worker_id"].(string)
+	filterRoot, _ := req.Equal["root_id"].(string)
 	type key struct{ overlayID, rootID, path string }
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
 
-	for _, task := range tasks {
-		overlayID := strings.TrimSpace(task.ResultHandle)
-		if overlayID == "" {
+	for _, e := range entries {
+		overlayID := strings.TrimSpace(e.OverlayID)
+		workerID := strings.TrimSpace(e.WorkerID)
+		rootID := strings.TrimSpace(e.RootID)
+		p := cleanOverlayPath(e.Path)
+		if overlayID == "" || workerID == "" || p == "" {
 			continue
-		}
-		workerID := strings.TrimSpace(task.WorkerRecordID)
-		if workerID == "" {
-			workerID = strings.TrimSpace(task.WorkerName)
 		}
 		if filterOverlay != "" && overlayID != filterOverlay {
 			continue
@@ -77,55 +80,36 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		if filterWorker != "" && workerID != filterWorker {
 			continue
 		}
-		if d.IsWorker && d.WorkerID != "" && workerID != d.WorkerID {
+		if filterRoot != "" && rootID != filterRoot {
 			continue
 		}
-		rootID := strings.TrimSpace(task.WorkspaceRootID)
+		if d.IsWorker && workerID != d.WorkerID {
+			continue
+		}
 		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
 			continue
 		}
-		diffByPath := map[string]api.WorkerDiffStat{}
-		var rawPaths []string
-		complete := int64(1)
-		if task.Result != nil && task.Result.ChangeReport != nil {
-			rawPaths = task.Result.ChangeReport.ChangedPaths
-			for _, st := range task.Result.ChangeReport.DiffStat {
-				p := cleanOverlayPath(st.Path)
-				if p != "" {
-					diffByPath[p] = st
-				}
-			}
+		k := key{overlayID: overlayID, rootID: rootID, path: p}
+		if seen[k] {
+			continue
 		}
-		if len(rawPaths) == 0 {
-			rawPaths = task.TouchedPaths
+		seen[k] = true
+		changeKind := strings.TrimSpace(e.ChangeKind)
+		if changeKind == "" {
+			changeKind = "unknown"
 		}
-		for _, raw := range rawPaths {
-			p := cleanOverlayPath(raw)
-			if p == "" {
-				continue
-			}
-			k := key{overlayID: overlayID, rootID: rootID, path: p}
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-			var added, deleted *int64
-			if st, ok := diffByPath[p]; ok {
-				added = int64Ptr(int64(st.Insertions))
-				deleted = int64Ptr(int64(st.Deletions))
-			}
-			out = append(out, recordrelations.OverlayPathsRow{
-				OverlayId:    overlayID,
-				WorkerId:     workerID,
-				RootId:       rootID,
-				Path:         p,
-				ChangeKind:   "modified",
-				Added:        added,
-				Deleted:      deleted,
-				Complete:     complete,
-				RowUntrusted: true,
-			})
-		}
+		out = append(out, recordrelations.OverlayPathsRow{
+			OverlayId:    overlayID,
+			WorkerId:     workerID,
+			RootId:       rootID,
+			Path:         p,
+			ChangeKind:   changeKind,
+			RenamedFrom:  strPtr(cleanOverlayPath(e.RenamedFrom)),
+			Added:        e.Added,
+			Deleted:      e.Deleted,
+			Complete:     boolInt64(e.Complete),
+			RowUntrusted: true,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].OverlayId != out[j].OverlayId {

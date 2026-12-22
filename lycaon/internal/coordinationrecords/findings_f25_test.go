@@ -6,9 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -73,12 +76,15 @@ func (b *f25Broker) Guard(_ context.Context, _ []string, fn func() error) error 
 func (b *f25Broker) Publish(_ context.Context, _ []string, fn func() error) error { return fn() }
 
 // TestSharedFindingsTransactionBoundariesF25 satisfies Decision 189's joint
-// F25 proof: shared_findings staged through the real shell transaction path
-// at COMMIT, SAVEPOINT ROLLBACK, ROLLBACK, validation refusal, and CopyState
-// refusal boundaries, verified via a second open peer connection.
+// F25 proof on a real SQLite findings.SQLStore: shared_findings staged through
+// the real shell transaction path at COMMIT, SAVEPOINT ROLLBACK, ROLLBACK,
+// validation refusal, and CopyState refusal boundaries, verified via a second
+// open peer connection.
 func TestSharedFindingsTransactionBoundariesF25(t *testing.T) {
-	store := newMemoryFindingsStore()
-	outbox := NewMemoryFindingOutbox()
+	sqlDB := testdbfixture.Open(t, "f25.db")
+	testdbseed.InsertSession(t, sqlDB, "sess-f25", testdbseed.DefaultProjectID)
+	store := findings.NewSQLStore(sqlDB)
+
 	readers := &recordrelations.Readers{
 		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
 			return []recordrelations.MessagesRow{{
@@ -96,15 +102,15 @@ func TestSharedFindingsTransactionBoundariesF25(t *testing.T) {
 
 	fs := NewFindingsSettlement(FindingsSettlementConfig{
 		ReceiptID:     "rcpt-f25",
+		ProjectID:     testdbseed.DefaultProjectID,
 		RootSessionID: "sess-f25",
 		WorkerID:      "worker-a",
 		Mode:          GroundingBlock,
 		ObservedRef:   func(_ context.Context, ref string) bool { return ref == "src/seen.go" },
-		Store:         store,
-		Outbox:        outbox,
+		AuditFinding:  func(context.Context, string, string) error { return nil },
+		Applier:       store,
 	})
 
-	// Peer connection B stays open on records.db to observe committed findings.
 	peerConn, err := shell.OpenReader(t.Context(), shell.Invocation{
 		Args:   []string{"records.db"},
 		Broker: broker,
@@ -146,7 +152,7 @@ func TestSharedFindingsTransactionBoundariesF25(t *testing.T) {
 	}
 	defer func() { _ = writerConn.Close() }()
 
-	// 1. Stage inside BEGIN + SAVEPOINT, roll back savepoint, verify peer sees 0 before COMMIT and 1 after COMMIT.
+	// 1. BEGIN + SAVEPOINT + ROLLBACK TO s1 + COMMIT: peer sees 0 before COMMIT, 1 after COMMIT.
 	if _, err := writerConn.Execute("BEGIN", shell.Parameters{}); err != nil {
 		t.Fatalf("BEGIN: %v", err)
 	}

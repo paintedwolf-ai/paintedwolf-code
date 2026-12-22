@@ -2,7 +2,6 @@ package coordinationrecords
 
 import (
 	"context"
-	"slices"
 	"sort"
 	"strings"
 
@@ -39,45 +38,10 @@ func AttentionRank(state string) *int64 {
 	}
 }
 
-// SortWorkersAttention orders workers by the board's attention view:
-// ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id.
-func SortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
-	out := slices.Clone(rows)
-	sort.Slice(out, func(i, j int) bool {
-		ai, aj := out[i].AttentionRank, out[j].AttentionRank
-		if (ai == nil) != (aj == nil) {
-			return ai != nil
-		}
-		if ai != nil && *ai != *aj {
-			return *ai < *aj
-		}
-		if out[i].UpdatedAt != out[j].UpdatedAt {
-			return out[i].UpdatedAt < out[j].UpdatedAt
-		}
-		return out[i].WorkerId < out[j].WorkerId
-	})
-	return out
-}
-
-// KeysetPageWorkers returns one keyset page ordered by worker_id strictly
-// greater than afterWorkerID, bounded by limit.
-func KeysetPageWorkers(rows []recordrelations.WorkersRow, afterWorkerID string, limit int) []recordrelations.WorkersRow {
-	sorted := slices.Clone(rows)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].WorkerId < sorted[j].WorkerId })
-	var out []recordrelations.WorkersRow
-	for _, r := range sorted {
-		if afterWorkerID != "" && r.WorkerId <= afterWorkerID {
-			continue
-		}
-		out = append(out, r)
-		if limit > 0 && len(out) >= limit {
-			break
-		}
-	}
-	return out
-}
-
 func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, error) {
+	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
+		return nil, nil
+	}
 	sessionID := d.effectiveRootSession()
 	boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
 	if err != nil {
@@ -88,20 +52,28 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		return nil, err
 	}
 	recByID := make(map[string]workerrecords.Worker, len(recs))
+	recByChild := make(map[string]workerrecords.Worker, len(recs))
 	for _, rec := range recs {
 		recByID[rec.ID] = rec
+		if rec.ChildSessionID != "" {
+			recByChild[rec.ChildSessionID] = rec
+		}
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
 	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
 	for _, bw := range boardWorkers {
 		wid := strings.TrimSpace(bw.WorkerID)
+		if wid == "" && bw.ChildSessionID != "" {
+			wid = strings.TrimSpace(recByChild[bw.ChildSessionID].ID)
+		}
 		if wid == "" {
-			wid = strings.TrimSpace(bw.Name)
+			// Stable worker_id is required; never substitute display Name.
+			continue
 		}
 		if filterID != "" && wid != filterID {
 			continue
 		}
-		if d.IsWorker && d.WorkerID != "" && wid != d.WorkerID {
+		if d.IsWorker && wid != d.WorkerID {
 			continue
 		}
 		rec := recByID[wid]

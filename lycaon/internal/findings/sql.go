@@ -14,14 +14,15 @@ import (
 
 // SQLStore is the durable Store backed by the findings table.
 type SQLStore struct {
-	queries *db.Queries
+	database db.Handle
+	queries  *db.Queries
 }
 
 var _ Store = (*SQLStore)(nil)
 
 // NewSQLStore returns a findings store backed by database.
 func NewSQLStore(database db.Handle) *SQLStore {
-	return &SQLStore{queries: db.New(database)}
+	return &SQLStore{database: database, queries: db.New(database)}
 }
 
 func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, body string) (bool, error) {

@@ -8,30 +8,30 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestOverlapsPerRoot proves identical relative paths in two roots are distinct
-// overlay_paths rows and never overlap; keying by path alone fails the control.
+type stubOverlaySource struct {
+	entries []OverlayPathEntry
+}
+
+func (s *stubOverlaySource) OverlayPaths(_ context.Context, _ string) ([]OverlayPathEntry, error) {
+	return s.entries, nil
+}
+
+// TestOverlapsPerRoot proves overlay_paths resolves each path's own selected
+// root from OverlaySource so identical relative paths in distinct roots never
+// overlap; keying by path alone fails the control.
 func TestOverlapsPerRoot(t *testing.T) {
-	src := &stubWorkerSource{
-		tasks: []api.WorkerTask{
-			{
-				ID: "job-a", WorkerRecordID: "w-a", ResultHandle: "ov-a", WorkspaceRootID: "root-1",
-				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"main.go", "shared.go"}}},
-			},
-			{
-				ID: "job-b", WorkerRecordID: "w-b", ResultHandle: "ov-b", WorkspaceRootID: "root-2",
-				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"main.go"}}},
-			},
-			{
-				ID: "job-c", WorkerRecordID: "w-c", ResultHandle: "ov-c", WorkspaceRootID: "root-1",
-				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}},
-			},
+	ovSrc := &stubOverlaySource{
+		entries: []OverlayPathEntry{
+			{OverlayID: "ov-a", WorkerID: "w-a", RootID: "root-1", Path: "main.go", ChangeKind: "modified", Complete: true},
+			{OverlayID: "ov-a", WorkerID: "w-a", RootID: "root-1", Path: "shared.go", ChangeKind: "modified", Complete: true},
+			{OverlayID: "ov-b", WorkerID: "w-b", RootID: "root-2", Path: "main.go", ChangeKind: "modified", Complete: true},
+			{OverlayID: "ov-c", WorkerID: "w-c", RootID: "root-1", Path: "shared.go", ChangeKind: "modified", Complete: true},
 		},
 	}
 	readers := &recordrelations.Readers{}
-	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
+	Bind(readers, Deps{SessionID: "sess-1", Overlays: ovSrc})
 
 	rows, err := readers.OverlayPaths(t.Context(), recordrelations.Request{})
 	if err != nil {
@@ -45,7 +45,7 @@ func TestOverlapsPerRoot(t *testing.T) {
 		t.Fatalf("got overlaps %+v, want only (root-1, shared.go)", overlaps)
 	}
 
-	// Failing control: keying by path alone falsely reports main.go as overlapping across root-1 and root-2.
+	// Failing control: keying by path alone falsely collides on main.go across root-1 and root-2.
 	byPathOnly := map[string]map[string]bool{}
 	for _, r := range rows {
 		if byPathOnly[r.Path] == nil {
@@ -74,86 +74,126 @@ func (s *stubReviewSource) Subjects(_ context.Context, _ string) ([]ReviewSubjec
 	return s.subjects, nil
 }
 
-// TestJointReviewAuthorityAndScopedReferencedSources satisfies Decision 181's
-// joint review proof and verifies that referenced source paths in unreadable
-// roots are withheld while the parent review stays visible.
-func TestJointReviewAuthorityAndScopedReferencedSources(t *testing.T) {
+// TestJointReviewAuthorityAndStructuredRootProjection satisfies Decision 181
+// and Decision 259 item 1: structured Facts, Candidate, and rendered Subject
+// are projected per root before rendering; repeated relative paths under
+// visible and excluded roots preserve the visible entry and opaque text without
+// string replacement; mismatched runs and missing worker identities fail closed.
+func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 	revSrc := &stubReviewSource{
 		runs: []ReviewRunRecord{
 			{RunID: "run-1", Phase: "review", Revision: "rev-1"},
+			{RunID: "run-foreign", Phase: "review", Revision: "rev-2"},
 		},
 		assignments: []ReviewAssignmentRecord{
 			{AssignmentID: "assign-1", RunID: "run-1", WorkID: "wk-1", Agent: "reviewer"},
 			{AssignmentID: "assign-2", RunID: "run-1", WorkID: "wk-2", Agent: "reviewer"},
+			{AssignmentID: "assign-foreign", RunID: "run-foreign", WorkID: "wk-9", Agent: "reviewer"},
 		},
 		subjects: []ReviewSubjectRecord{
 			{
 				AssignmentID: "assign-1",
 				RunID:        "run-1",
+				JobID:        "job-rev-1",
 				Purpose:      "check auth",
-				Subject:      "Inspect visible.go and secret-root/private.go",
-				ReferencedPaths: []RootedPath{
-					{RootID: "root-visible", Path: "visible.go"},
-					{RootID: "root-hidden", Path: "secret-root/private.go"},
+				Facts: []ReviewSubjectFact{
+					{ID: "f-vis", Kind: "obligation", RootID: "root-visible", Path: "main.go", Detail: "visible root"},
+					{ID: "f-hid", Kind: "obligation", RootID: "root-hidden", Path: "main.go", Detail: "hidden root"},
+					{ID: "f-opaque", Kind: "note", Detail: "opaque prose mentioning main.go must survive intact"},
+				},
+				Candidate: ReviewSubjectCandidate{
+					Summary: "review candidate mentions main.go",
+					Items: []ReviewCandidateItem{
+						{RootID: "root-visible", Path: "main.go", Note: "ok"},
+						{RootID: "root-hidden", Path: "secret.go", Note: "withheld"},
+					},
 				},
 			},
 			{
 				AssignmentID: "assign-2",
 				RunID:        "run-1",
+				JobID:        "job-rev-2",
 				Purpose:      "unassigned sibling",
-				Subject:      "Sibling subject",
+			},
+			{
+				AssignmentID: "assign-foreign",
+				RunID:        "run-foreign",
+				JobID:        "job-rev-1",
+				Purpose:      "foreign run",
 			},
 		},
 	}
 
-	// Coordinator sees run, both assignments, and redacted subject (root-hidden withheld).
+	// Coordinator scoped to run-1 and root-visible.
 	coordReaders := &recordrelations.Readers{}
 	Bind(coordReaders, Deps{
 		SessionID:    "sess-coord",
+		ActiveRunID:  "run-1",
 		VisibleRoots: map[string]bool{"root-visible": true},
 		Reviews:      revSrc,
 	})
 	coordRuns, err := coordReaders.ReviewRuns(t.Context(), recordrelations.Request{})
-	if err != nil || len(coordRuns) != 1 {
-		t.Fatalf("coordinator review_runs: len=%d err=%v", len(coordRuns), err)
+	if err != nil || len(coordRuns) != 1 || coordRuns[0].RunId != "run-1" {
+		t.Fatalf("coordinator review_runs: got %+v err=%v", coordRuns, err)
 	}
 	coordSubjs, err := coordReaders.ReviewSubjects(t.Context(), recordrelations.Request{})
 	if err != nil || len(coordSubjs) != 2 {
 		t.Fatalf("coordinator review_subjects: len=%d err=%v", len(coordSubjs), err)
 	}
-	if !strings.Contains(coordSubjs[0].Subject, "visible.go") {
-		t.Fatalf("visible root path unexpectedly stripped: %q", coordSubjs[0].Subject)
+	s0 := coordSubjs[0]
+	if s0.Facts == nil || strings.Contains(*s0.Facts, "root-hidden") || !strings.Contains(*s0.Facts, "root-visible") {
+		t.Fatalf("Facts failed structured root projection: %v", s0.Facts)
 	}
-	if strings.Contains(coordSubjs[0].Subject, "secret-root/private.go") {
-		t.Fatalf("unreadable root path leaked through review_subjects: %q", coordSubjs[0].Subject)
+	if s0.Candidate == nil || strings.Contains(*s0.Candidate, "secret.go") || !strings.Contains(*s0.Candidate, "root-visible") {
+		t.Fatalf("Candidate failed structured root projection: %v", s0.Candidate)
+	}
+	if strings.Contains(s0.Subject, "root-hidden") || strings.Contains(s0.Subject, "secret.go") {
+		t.Fatalf("Subject leaked excluded root: %q", s0.Subject)
+	}
+	if !strings.Contains(s0.Subject, "opaque prose mentioning main.go must survive intact") {
+		t.Fatalf("opaque text mangled by subject rendering: %q", s0.Subject)
+	}
+	if !strings.Contains(s0.Subject, "root-visible:main.go") {
+		t.Fatalf("repeated relative path under visible root missing: %q", s0.Subject)
 	}
 
-	// Assigned reviewer sees ONLY assign-1 subject, never assign-2 or review_runs.
+	// Assigned reviewer sees ONLY assign-1 in run-1 for job-rev-1.
 	workerReaders := &recordrelations.Readers{}
 	Bind(workerReaders, Deps{
 		SessionID:         "sess-worker-1",
 		RootSessionID:     "sess-coord",
 		IsWorker:          true,
 		WorkerID:          "w-rev-1",
+		WorkerJobID:       "job-rev-1",
+		ActiveRunID:       "run-1",
 		VisibleRoots:      map[string]bool{"root-visible": true},
-		ReviewAssignments: map[string]bool{"assign-1": true},
+		ReviewAssignments: map[string]bool{"assign-1": true, "assign-foreign": true},
 		Reviews:           revSrc,
 	})
-	wRuns, err := workerReaders.ReviewRuns(t.Context(), recordrelations.Request{})
-	if err != nil || len(wRuns) != 0 {
-		t.Fatalf("worker review_runs should be empty: got %d err=%v", len(wRuns), err)
-	}
 	wSubjs, err := workerReaders.ReviewSubjects(t.Context(), recordrelations.Request{})
 	if err != nil || len(wSubjs) != 1 || wSubjs[0].AssignmentId != "assign-1" {
 		t.Fatalf("worker review_subjects: got %+v err=%v", wSubjs, err)
 	}
-	if strings.Contains(wSubjs[0].Subject, "secret-root/private.go") {
-		t.Fatalf("worker saw withheld root path: %q", wSubjs[0].Subject)
+
+	// Missing required worker identity MUST fail closed (never broaden scope).
+	missingIDReaders := &recordrelations.Readers{}
+	Bind(missingIDReaders, Deps{
+		SessionID:         "sess-worker-anon",
+		RootSessionID:     "sess-coord",
+		IsWorker:          true,
+		ActiveRunID:       "run-1",
+		VisibleRoots:      map[string]bool{"root-visible": true},
+		ReviewAssignments: map[string]bool{"assign-1": true},
+		Reviews:           revSrc,
+	})
+	anonSubjs, err := missingIDReaders.ReviewSubjects(t.Context(), recordrelations.Request{})
+	if err != nil || len(anonSubjs) != 0 {
+		t.Fatalf("worker with missing identity must see 0 review_subjects, got %d err=%v", len(anonSubjs), err)
 	}
 }
 
 // TestPushedEqualityNeverWidensWorkerReach verifies that a worker querying
-// WHERE worker_id = 'other-worker' receives zero rows.
+// WHERE worker_id = 'other-worker' receives zero rows, and missing worker_id fails closed.
 func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 	src := build45WorkerFixture()
 	readers := &recordrelations.Readers{}
@@ -167,11 +207,15 @@ func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 	rows, err := readers.Workers(t.Context(), recordrelations.Request{
 		Equal: map[string]any{"worker_id": "w-02"},
 	})
-	if err != nil {
-		t.Fatalf("read workers: %v", err)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("pushed equality widened worker reach: got %d rows err=%v", len(rows), err)
 	}
-	if len(rows) != 0 {
-		t.Fatalf("pushed equality widened worker reach: got %d rows", len(rows))
+
+	// Missing WorkerID on worker must fail closed.
+	anon := &recordrelations.Readers{}
+	Bind(anon, Deps{SessionID: "child-anon", RootSessionID: "sess-1", IsWorker: true, Workers: src})
+	if anonRows, err := anon.Workers(t.Context(), recordrelations.Request{}); err != nil || len(anonRows) != 0 {
+		t.Fatalf("worker with missing WorkerID saw %d rows, want 0", len(anonRows))
 	}
 }
 

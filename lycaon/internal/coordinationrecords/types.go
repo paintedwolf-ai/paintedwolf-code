@@ -41,24 +41,59 @@ type ReviewAssignmentRecord struct {
 	PredecessorJobIDs []string
 }
 
-// ReviewSubjectRecord is the typed projection of one review subject, carrying
-// optional root-scoped referenced paths so unreadable roots are withheld.
+// ReviewSubjectFact is one structured fact inside a review subject, bound to
+// its owning root when it references a repository path.
+type ReviewSubjectFact struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	RootID string `json:"root_id,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// ReviewCandidateItem is one structured candidate entry bound to its root.
+type ReviewCandidateItem struct {
+	RootID string `json:"root_id,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Note   string `json:"note,omitempty"`
+}
+
+// ReviewSubjectCandidate is the structured candidate summary of a review subject.
+type ReviewSubjectCandidate struct {
+	Summary string                `json:"summary,omitempty"`
+	Items   []ReviewCandidateItem `json:"items,omitempty"`
+}
+
+// ReviewSubjectRecord is the typed projection of one review subject.
+// Authorization projects Facts and Candidate by root before rendering Subject.
 type ReviewSubjectRecord struct {
 	AssignmentID     string
 	RunID            string
+	JobID            string
 	Purpose          string
 	CoverageRequired bool
 	Revision         string
-	Facts            any
-	Candidate        any
-	Subject          string
-	ReferencedPaths  []RootedPath
+	Facts            []ReviewSubjectFact
+	Candidate        ReviewSubjectCandidate
+	RenderSubject    func(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string
 }
 
-// RootedPath pairs a root ID with a root-relative path.
-type RootedPath struct {
-	RootID string
-	Path   string
+// OverlayPathEntry is one root-resolved overlay path from the overlay plan owner.
+type OverlayPathEntry struct {
+	OverlayID   string
+	WorkerID    string
+	RootID      string
+	Path        string
+	ChangeKind  string
+	RenamedFrom string
+	Added       *int64
+	Deleted     *int64
+	Complete    bool
+}
+
+// OverlaySource supplies root-resolved overlay paths from the overlay owner.
+type OverlaySource interface {
+	OverlayPaths(ctx context.Context, sessionID string) ([]OverlayPathEntry, error)
 }
 
 // WorkflowPhaseRecord is one phase of a workflow run's resolved manifest.
@@ -115,10 +150,13 @@ type Deps struct {
 	ActiveRootPath    string
 	IsWorker          bool
 	WorkerID          string
+	WorkerJobID       string
+	ActiveRunID       string
 	VisibleRoots      map[string]bool
 	ReviewAssignments map[string]bool
 
 	Workers           WorkerRosterSource
+	Overlays          OverlaySource
 	Findings          findings.Store
 	Reviews           ReviewSource
 	Costs             CostSource
@@ -142,6 +180,8 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.WorkerReports = deps.readWorkerReports
 		target.WorkerPaths = deps.readWorkerPaths
 		target.PathReservations = deps.readPathReservations
+	}
+	if deps.Overlays != nil {
 		target.OverlayPaths = deps.readOverlayPaths
 	}
 	if deps.Findings != nil {
