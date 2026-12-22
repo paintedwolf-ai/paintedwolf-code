@@ -1,6 +1,8 @@
 package forbiddencalls
 
 import (
+	"go/ast"
+
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -20,8 +22,6 @@ var typedProofNotFSShape = []invariants.Invariant{{
 			{Pkg: "path/filepath", Name: "Walk"},
 			{Pkg: "path/filepath", Name: "WalkDir"},
 			{Pkg: "io/fs", Name: "WalkDir"},
-			{Pkg: "os", Recv: "File", Name: "Readdir"},
-			{Pkg: "os", Recv: "File", Name: "Readdirnames"},
 		}
 		files := r.GoFiles(invariants.Production,
 			"internal/session/workercompletion",
@@ -35,6 +35,18 @@ var typedProofNotFSShape = []invariants.Invariant{{
 				}
 				r.ReportAt(ref.Pos, "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", ref.Object)
 			}, targets...)
+			// Match Readdir and Readdirnames by name because interfaces and other
+			// file-like types share these method names beyond *os.File.
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				name := invariants.CalleeName(call)
+				if name != "Readdir" && name != "Readdirnames" {
+					return
+				}
+				if r.Exempt(f.Rel) {
+					return
+				}
+				r.ReportAt(call.Pos(), "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", name)
+			})
 		}
 	},
 }}

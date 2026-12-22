@@ -516,7 +516,7 @@ var surveyTools = []invariants.Invariant{{
 		bannedTargets := []invariants.Identity{
 			{Pkg: "github.com/lycaon/lycaon/internal/tools/projectpaths", Name: "ResolveRead"},
 			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
-			{Pkg: "github.com/lycaon/lycaon/internal/tools/toolkit", Name: "PathEscapeReject"},
+			{Pkg: "github.com/lycaon/lycaon/internal/tools/native/toolkit", Name: "PathEscapeReject"},
 		}
 		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/survey", "internal/tools/native/jq") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {

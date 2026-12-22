@@ -239,7 +239,7 @@ var extensionHandlerBanTargets = []invariants.Identity{
 	{Pkg: extpacksPkg, Name: "EncodeDesired"},
 	{Pkg: extpacksPkg, Name: "EncodeLock"},
 	{Pkg: extpacksPkg, Name: "AcquireIntentLocks"},
-	{Pkg: extpacksPkg, Name: "WithOmitted"},
+	{Pkg: extpacksPkg, Recv: "EffectiveCatalog", Name: "WithOmitted"},
 }
 
 // packWalkTargets enumerate pack directories.

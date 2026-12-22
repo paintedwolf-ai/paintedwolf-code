@@ -363,3 +363,45 @@ func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
 	}
 }
+
+func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
+	base := map[string]string{
+		"lycaon/internal/tools/safecmd/safecmd.go":          "package safecmd\n",
+		"lycaon/internal/tools/native/toolkit/toolkit.go":   "package toolkit\n\nfunc PathEscapeReject() {}\n",
+		"lycaon/internal/tools/native/survey/find.go":       "package survey\n",
+		"lycaon/internal/tools/native/survey/find_walk.go":  "package survey\n",
+		"lycaon/internal/tools/native/survey/grep.go":       "package survey\n",
+		"lycaon/internal/tools/native/jq/decode.go":         "package jq\n",
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+
+	violating := invariantstest.With(base, map[string]string{
+		"lycaon/internal/tools/native/survey/find.go": "package survey\n\nimport \"github.com/lycaon/lycaon/internal/tools/native/toolkit\"\n\nfunc find() { toolkit.PathEscapeReject() }\n",
+	})
+	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "")
+}
+
+func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "extension-handlers-submit-one-intent")
+	base := map[string]string{
+		"lycaon/internal/extpacks/extpacks.go": "package extpacks\n\n" +
+			"func PrepareInstall() {}\n" +
+			"func AcquireIntentLocks() {}\n" +
+			"type EffectiveCatalog struct{}\n" +
+			"func (*EffectiveCatalog) WithOmitted() *EffectiveCatalog { return nil }\n",
+		"lycaon/internal/api/extensionadmin/extensions.go": "package extensionadmin\n",
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+
+	violating := invariantstest.With(base, map[string]string{
+		"lycaon/internal/api/extensionadmin/extensions.go": "package extensionadmin\n\nimport \"github.com/lycaon/lycaon/internal/extpacks\"\n\nfunc handle(c *extpacks.EffectiveCatalog) { _ = c.WithOmitted() }\n",
+	})
+	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/api/extensionadmin/extensions.go", 5, "")
+}

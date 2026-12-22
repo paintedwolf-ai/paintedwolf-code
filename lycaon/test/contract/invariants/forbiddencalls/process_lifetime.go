@@ -199,15 +199,14 @@ var workerViews = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/workspace", "internal/worker", "internal/session", "internal/tools", "internal/toolhost",
 			"internal/layeredfs/consumer", "internal/api/sourceapi"}
-		targets := []invariants.Identity{
-			{Pkg: "os", Recv: "File", Name: "Sync"},
-			{Pkg: "syscall", Name: "Mmap"},
-			{Pkg: "golang.org/x/sys/unix", Name: "Mmap"},
-		}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "%s on a view path consumer; flush through internal/fssync and map nothing", ref.Object.Name)
-			}, targets...)
+			// Match zero-arg Sync and Mmap by name so interfaces and other types
+			// carrying these methods are caught alongside os.File and syscall/unix.
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				if name := invariants.CalleeName(call); name == "Sync" && len(call.Args) == 0 || name == "Mmap" {
+					r.ReportAt(call.Pos(), "%s on a view path consumer; flush through internal/fssync and map nothing", name)
+				}
+			})
 		}
 	},
 }}

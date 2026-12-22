@@ -359,6 +359,8 @@ func (prog *outboxProgram) indexMethods(pkg *types.Package) {
 
 // callTargets resolves one call to the functions it can run.
 func (prog *outboxProgram) callTargets(r *invariants.Run, file *invariants.GoFile, info *types.Info, call *ast.CallExpr) []*types.Func {
+	// Ask the run first so any unresolved call is recorded on r before fanning
+	// out interface receivers.
 	r.ResolveCall(file, call)
 	fun := ast.Unparen(call.Fun)
 	switch index := fun.(type) {
