@@ -27,31 +27,44 @@ func (f25StaticSource) Load(context.Context, []string) (relation.Snapshot, error
 
 type f25Budget struct{}
 
-func (f25Budget) Reserve(context.Context, int64) (func(), error) { return func() {}, nil }
+func (f25Budget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
 type f25Broker struct {
 	rootPath string
 	readers  *recordrelations.Readers
+	newDB    bool
 }
 
 func (b *f25Broker) Open(_ context.Context, operand string, readonly bool) (*shell.Lease, error) {
 	if operand == "records.db" {
 		return &shell.Lease{
 			RootID:        "rec-f25",
+			ReadOnly:      true,
+			New:           true,
+			Memory:        true,
 			Records:       true,
 			RecordReaders: b.readers,
 			Validate:      func(context.Context) error { return nil },
-			Release:       func() {},
+			Authorize:     func(context.Context, string) error { return nil },
+			Close:         func() error { return nil },
 		}, nil
 	}
 	return &shell.Lease{
 		RootID:        "root-f25",
 		Path:          b.rootPath,
-		Writable:      !readonly,
+		ReadOnly:      readonly,
+		New:           b.newDB,
 		Source:        f25StaticSource{},
 		RecordReaders: b.readers,
-		Validate:      func(context.Context) error { return nil },
-		Release:       func() {},
+		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
+		Publish:       func(_ context.Context, _ int64, commit func() error) error { return commit() },
+		Initialized: func(context.Context) error {
+			b.newDB = false
+			return nil
+		},
+		Validate:  func(context.Context) error { return nil },
+		Authorize: func(context.Context, string) error { return nil },
+		Close:     func() error { return nil },
 	}, nil
 }
 
@@ -78,6 +91,7 @@ func TestSharedFindingsTransactionBoundariesF25(t *testing.T) {
 	broker := &f25Broker{
 		rootPath: filepath.Join(t.TempDir(), "root.db"),
 		readers:  readers,
+		newDB:    true,
 	}
 
 	fs := NewFindingsSettlement(FindingsSettlementConfig{

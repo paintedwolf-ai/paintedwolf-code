@@ -15,7 +15,7 @@ func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 	}
 	reader, err := NewReader(
 		HostFacts{Profiles: []sandbox.ToolProfile{coordProfile}, RootCount: 1},
-		TurnProjection{ProfileID: "coordinator", Offered: []string{"command"}},
+		TurnProjection{ProfileID: "coordinator", Offered: []string{"command"}, Declared: true},
 	)
 	if err != nil {
 		t.Fatalf("NewReader coordinator: %v", err)
@@ -31,7 +31,7 @@ func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 	}
 	limited, err := NewReader(
 		HostFacts{Profiles: []sandbox.ToolProfile{noCoordProfile}, RootCount: 1},
-		TurnProjection{ProfileID: "limited", Offered: []string{"command"}},
+		TurnProjection{ProfileID: "limited", Offered: []string{"command"}, Declared: true},
 	)
 	if err != nil {
 		t.Fatalf("NewReader limited: %v", err)
