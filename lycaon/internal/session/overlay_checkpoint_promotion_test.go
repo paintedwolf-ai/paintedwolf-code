@@ -433,4 +433,3 @@ func TestCheckpointTargetsNameThePrimaryRootByIdentity(t *testing.T) {
 		t.Errorf("a task with no roots and no root id resolved: %v", err)
 	}
 }
-

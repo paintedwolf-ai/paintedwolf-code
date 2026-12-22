@@ -62,7 +62,7 @@ func TestI34LandedAncestorIsRecordedFactPerTarget(t *testing.T) {
 
 	childPub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 		Core: childSess.PreparedView.Core, Store: fx.cpStore, WorkerID: "worker-child", TaskID: "task-child", ProjectID: "proj-i34",
-		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+		SelectedRoots:     []layeredfs.RootSpec{{ID: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
 		ParentCheckpoints: []string{"cp-parent-i34"},
 	})
 	testutil.FailErr(t, "new child publisher", err)
