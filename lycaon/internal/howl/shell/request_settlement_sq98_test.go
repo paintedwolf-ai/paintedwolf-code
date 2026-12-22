@@ -655,6 +655,20 @@ func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testin
 	minter := newSequentialMinter("f")
 	var out, stderr bytes.Buffer
 
+	// Initialize mainPath before injecting the pre-commit publish failure so
+	// bootstrap succeeds and the failure hits the mixed root+records COMMIT.
+	if _, err := Run(t.Context(), Invocation{
+		Args:           []string{mainPath, "SELECT 1"},
+		Broker:         broker,
+		Budget:         h,
+		OperationID:    "dirty-init",
+		AdmitWrite:     func(context.Context, Write) error { return nil },
+		Stdout:         &out,
+		Stderr:         &stderr,
+	}); err != nil {
+		t.Fatalf("init mainPath: %v", err)
+	}
+
 	// 1. Pre-commit failure on dirty root + release error surfaced.
 	pubErr := errors.New("publish aborted before commit")
 	relErr := errors.New("release failed after pre-commit abort")

@@ -144,7 +144,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Nested: ports.Nested, Publication: builtinPub, Spills: spills}
 				release := func() {
 					if reqs := builtinTC.Host.RecordRequests; reqs != nil && reqs.RequestSettler != nil {
-						_, _ = recordCopyState.RequestState().SettleInvocationEnd(context.WithoutCancel(ctx), reqs.RequestSettler)
+						_, _ = recordCopyState.RequestState().SettleInvocationEnd(context.Background(), reqs.RequestSettler)
 					}
 					_ = baseSpills.Close()
 				}
