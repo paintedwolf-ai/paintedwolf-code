@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -811,7 +812,9 @@ CREATE TABLE watch_test_items (id TEXT PRIMARY KEY, state TEXT NOT NULL);
 		default:
 		}
 	})
-	evCh, unsub, err := hub.Subscribe(ctx, events.Subscription{})
+	evCh, unsub, err := hub.Subscribe(ctx, events.Subscription{
+		Viewer: people.Person{ID: "watch-query-engine", Role: wire.PersonRoleOwner},
+	})
 	if err != nil {
 		t.Fatalf("hub.Subscribe: %v", err)
 	}
