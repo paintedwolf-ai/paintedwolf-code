@@ -665,7 +665,14 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			}
 			comp, err := f.q.store.CompleteJob(t.Context(), "job-1", res, claimed.ClaimToken, "", false, "", "", "")
 			testutil.FailErr(t, "complete job-1", err)
-			if !comp.Committed {
+			if tc.cancelRequested {
+				if comp.Committed {
+					t.Fatal("I5 violated: CompleteJob committed after cancel was requested")
+				}
+				testutil.FailErr(t, "finish canceled job-1", f.q.FinishCanceled(t.Context(), "job-1", &api.WorkerResult{
+					Status: string(api.WorkerStatusCanceled),
+				}))
+			} else if !comp.Committed {
 				t.Fatal("completion did not commit")
 			}
 			if comp.NextRound != tc.wantNextRound || comp.NextRefused != tc.wantNextRefused {
