@@ -304,6 +304,9 @@ func (c *TreeStores) declManager() *declindex.Manager {
 				stamp := directoryStampOf(info)
 				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
 			},
+			SharesKernelClock: func(path string) bool {
+				return treeStoresSharesKernelClock(c, path)
+			},
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
 					return false
