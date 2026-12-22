@@ -85,12 +85,8 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 		}
 	}
 
-	allowed, err := checkPersonAccess(ctx, e, projectID, sw.OwnerPersonID)
-	if err != nil {
+	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
 		return err
-	}
-	if !allowed {
-		return disableWatchOnRevokedOwner(ctx, e, sw, run.RunID, now)
 	}
 	if sw.Target.Kind == "existing_chat" {
 		exists, busy, tErr := checkSessionTarget(ctx, e, projectID, sw.Target.SessionID)
@@ -98,7 +94,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 			return tErr
 		}
 		if !exists {
-			return pauseStandingTargetUnavailableWithRun(ctx, e, sw, run.RunID, now)
+			return suspendStanding(ctx, e, sw, "target_unavailable")
 		}
 		if busy {
 			return nil
@@ -114,6 +110,9 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	if tx.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = ?`, runID).Scan(&curStatus) != nil ||
 		(curStatus != string(RunPending) && curStatus != string(RunQueued)) {
 		return nil
+	}
+	if _, err := e.reviewedWatch(ctx, tx, sw.OwnerPersonID, projectID, sw.WatchID, sw.Revision, runWatch); err != nil {
+		return err
 	}
 	var runningCount int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch_runs WHERE project_id = ? AND status = 'running'`, projectID).Scan(&runningCount); err != nil {
@@ -515,70 +514,13 @@ func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessi
 	return nil
 }
 
-func pauseStandingTargetUnavailable(ctx context.Context, e *StandingEngine, watchID string) error {
-	var projectID string
-	if err := e.store.db.QueryRowContext(ctx, `SELECT project_id FROM watch_registrations WHERE watch_id = ?`, watchID).Scan(&projectID); err != nil {
-		return err
-	}
-	sw, err := e.Get(ctx, projectID, watchID)
-	if err != nil {
-		return err
-	}
-	return pauseStandingTargetUnavailableWithRun(ctx, e, sw, "", e.store.clock.Now())
-}
-
-func pauseStandingTargetUnavailableWithRun(ctx context.Context, e *StandingEngine, sw StandingWatch, runID string, now time.Time) error {
-	nowStr := now.UTC().Format(time.RFC3339Nano)
+func suspendStanding(ctx context.Context, e *StandingEngine, sw StandingWatch, reason string) error {
 	tx, err := e.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	nextRev := sw.Revision + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state = 'paused', state_reason = 'target_unavailable', revision = ?, updated_at = ? WHERE watch_id = ?`, nextRev, nowStr, sw.WatchID); err != nil {
-		return err
-	}
-	if runID != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', ended_at = ? WHERE run_id = ?`, nowStr, runID); err != nil {
-			return err
-		}
-		publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, nextRev)
-	}
-	_, _ = cancelPendingAndQueuedRunsTx(ctx, tx, sw.WatchID, nowStr)
-	publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", nextRev)
-	if err := commitStandingTx(e, tx); err != nil {
-		return err
-	}
-	retireWatchRuntime(e.store, sw.WatchID)
-	emitStandingNotice(ctx, e, sw.ProjectID, sw.WatchID, sw.Name, NoticeStandingWatchPaused, "target_unavailable", false)
-	return nil
-}
-
-func disableWatchOnRevokedOwner(ctx context.Context, e *StandingEngine, sw StandingWatch, runID string, now time.Time) error {
-	nowStr := now.UTC().Format(time.RFC3339Nano)
-	tx, err := e.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	nextRev := sw.Revision + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state = 'disabled', state_reason = 'owner_access_revoked', revision = ?, updated_at = ? WHERE watch_id = ?`, nextRev, nowStr, sw.WatchID); err != nil {
-		return err
-	}
-	if runID != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', ended_at = ? WHERE run_id = ?`, nowStr, runID); err != nil {
-			return err
-		}
-		publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, nextRev)
-	}
-	_, _ = cancelPendingAndQueuedRunsTx(ctx, tx, sw.WatchID, nowStr)
-	publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", nextRev)
-	if err := commitStandingTx(e, tx); err != nil {
-		return err
-	}
-	retireWatchRuntime(e.store, sw.WatchID)
-	emitStandingNotice(ctx, e, sw.ProjectID, sw.WatchID, sw.Name, NoticeStandingWatchDisabled, "owner_access_revoked", false)
-	return nil
+	return suspendStandingTx(ctx, e, tx, sw, reason)
 }
 
 func markStandingWatchCompleted(ctx context.Context, e *StandingEngine, watchID, projectID string, now time.Time) error {
@@ -814,13 +756,6 @@ func checkModelPriced(ctx context.Context, e *StandingEngine, projectID, modelID
 	return true, nil
 }
 
-func checkPersonAccess(ctx context.Context, e *StandingEngine, projectID, personID string) (bool, error) {
-	if fn := e.callbacks().PersonAccessCheck; fn != nil {
-		return fn(ctx, projectID, personID)
-	}
-	return true, nil
-}
-
 func checkSessionTarget(ctx context.Context, e *StandingEngine, projectID, sessionID string) (bool, bool, error) {
 	if fn := e.callbacks().SessionTargetCheck; fn != nil {
 		return fn(ctx, projectID, sessionID)
@@ -836,38 +771,11 @@ func checkSessionTarget(ctx context.Context, e *StandingEngine, projectID, sessi
 	return true, status == "busy" || status == "preparing", nil
 }
 
-func lookupProjectDefaults(ctx context.Context, e *StandingEngine, projectID string) (string, string, string, Authority) {
+func lookupProjectDefaults(ctx context.Context, e *StandingEngine, roots []string) (string, string, string) {
 	if fn := e.callbacks().ProjectDefaults; fn != nil {
-		return fn(ctx, projectID)
+		return fn(ctx, roots)
 	}
-	return "", "", "UTC", queryFallbackProjectRoots(ctx, e.store, projectID)
-}
-
-func queryFallbackProjectRoots(ctx context.Context, s *Store, projectID string) Authority {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, label, path FROM project_roots WHERE project_id = ? ORDER BY created_at ASC`, strings.TrimSpace(projectID))
-	if err != nil {
-		return Authority{}
-	}
-	defer func() { _ = rows.Close() }()
-	var auth Authority
-	for rows.Next() {
-		var id, label, p string
-		if rows.Scan(&id, &label, &p) == nil {
-			cleanLabel := strings.TrimPrefix(strings.TrimSpace(label), "@")
-			if cleanLabel == "" {
-				cleanLabel = id
-			}
-			if auth.ProjectDir == "" {
-				auth.ProjectDir = p
-			}
-			auth.RootPaths = append(auth.RootPaths, p)
-			auth.Roots = append(auth.Roots, WatchRootGrant{Label: cleanLabel, RootID: id, Path: p})
-		}
-	}
-	if rows.Err() != nil {
-		return Authority{}
-	}
-	return auth
+	return "", "", "UTC"
 }
 
 func emitStandingNotice(ctx context.Context, e *StandingEngine, projectID, watchID, watchName, code, reason string, clear bool) {

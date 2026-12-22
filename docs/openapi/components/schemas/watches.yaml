@@ -495,6 +495,7 @@ components:
           - person
           - consecutive_failures
           - target_unavailable
+          - source_unavailable
           - owner_access_revoked
           - null
         kept_from:
@@ -727,7 +728,6 @@ components:
           type: string
           enum:
           - enabled
-          - paused
     StandingWatchRevisionRequest:
       x-go-generate: true
       type: object
@@ -800,8 +800,13 @@ components:
           type: string
           minLength: 1
         revision:
+          description: Required when replacing a standing watch. Use the revision reviewed by the person.
           type: integer
           minimum: 1
+        enable:
+          description: Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch.
+          type: boolean
+          x-go-pointer: true
     KeepWatchResponse:
       x-go-generate: true
       type: object

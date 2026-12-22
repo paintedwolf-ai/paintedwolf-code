@@ -16,22 +16,6 @@ func gitRefCursorKey(altIdx int) string {
 	return fmt.Sprintf("git_ref:state:%d", altIdx)
 }
 
-func resolveWatchRootGrant(auth Authority, rootLabel string) (WatchRootGrant, bool) {
-	want := strings.TrimPrefix(strings.TrimSpace(rootLabel), "@")
-	for _, r := range auth.Roots {
-		if r.Label == want || r.RootID == want {
-			return r, true
-		}
-	}
-	if len(auth.RootPaths) == 1 && auth.RootPaths[0] != "" {
-		return WatchRootGrant{Label: want, Path: auth.RootPaths[0]}, true
-	}
-	if auth.ProjectDir != "" && len(auth.Roots) == 0 {
-		return WatchRootGrant{Label: want, Path: auth.ProjectDir}, true
-	}
-	return WatchRootGrant{}, false
-}
-
 func formatGitRefState(oid string, exists bool) string {
 	if !exists || strings.TrimSpace(oid) == "" {
 		return "missing"
@@ -149,17 +133,22 @@ func emitSourceWatchMatch(s *Store, ctx context.Context, reg Registration, match
 
 func markSourceWatchUnavailable(s *Store, ctx context.Context, reg Registration) error {
 	if reg.Owner.Kind == OwnerPerson {
-		return pauseStandingTargetUnavailable(ctx, s.Standing(), reg.WatchID)
+		sw, err := s.Standing().Get(ctx, reg.Owner.ProjectID, reg.WatchID)
+		if err != nil || sw.Revision != reg.Lifecycle.Revision {
+			return err
+		}
+		return suspendStanding(ctx, s.Standing(), sw, "source_unavailable")
 	}
 	return s.MarkSourceLost(ctx, reg.WatchID)
 }
 
 func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool, error) {
-	if allowed, reason := checkWatchAuthority(s, ctx, reg); !allowed {
-		return true, revokeWatchAuthority(s, ctx, reg, "file_change", reason)
-	}
 	changed := false
 	for altIdx, cond := range reg.Conditions {
+		if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+			return true, err
+		}
+
 		switch cond.Kind {
 		case "git_ref":
 			ok, err := reconcileGitRefAlternative(s, ctx, reg, altIdx, cond)
@@ -189,13 +178,16 @@ func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool
 }
 
 func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration, altIdx int, cond awaitstore.Condition) (bool, error) {
-	grant, ok := resolveWatchRootGrant(reg.Authority, cond.Root)
+	grant, ok := boundWatchRoot(reg.Authority, cond.Root)
 	if !ok || grant.Path == "" {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
 	oid, exists, err := git.ResolveFullRef(grant.Path, cond.Ref)
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
+	}
+	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+		return true, err
 	}
 	curState := formatGitRefState(oid, exists)
 	key := gitRefCursorKey(altIdx)

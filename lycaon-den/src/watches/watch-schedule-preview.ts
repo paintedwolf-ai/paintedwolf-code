@@ -313,6 +313,7 @@ export function buildEditorSeedFromAgentWatch(
       mode: "keep",
       watchId: existingReplaced.watch_id,
       revision: existingReplaced.revision,
+      enableDisabledTakeover: existingReplaced.state === "disabled",
       keepSource: { sessionId: watch.session_id, handle: watch.handle },
       name: draft.name,
       prompt: draft.prompt,

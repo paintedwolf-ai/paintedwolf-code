@@ -43,6 +43,7 @@ func newWatchToolsHarness(t *testing.T, standingExists map[string]bool) *watchTo
 	testutil.FailErr(t, "NewCatalogRegistry", err)
 
 	rootDir := t.TempDir()
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "repo", rootDir)
 	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(rootDir, ".git", "refs", "heads"), 0o755))
 	testutil.FailErr(t, "write .git/HEAD", os.WriteFile(filepath.Join(rootDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 

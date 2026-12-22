@@ -138,14 +138,21 @@ func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (Wo
 	return snap, true, err
 }
 
-func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, string) {
+func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, string, error) {
 	s.mu.RLock()
 	fn := s.authorityChecker
 	s.mu.RUnlock()
-	if fn == nil {
-		return true, ""
+	if fn != nil {
+		return fn(ctx, reg)
 	}
-	return fn(ctx, reg)
+	if !hasStandingSourceCondition(reg.Conditions) {
+		return true, "", nil
+	}
+	current, err := ProjectAuthority(ctx, s.db, reg.Owner.ProjectID)
+	if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
+		return false, "SOURCE_UNAVAILABLE", err
+	}
+	return true, "", nil
 }
 
 func retireWatchRuntime(s *Store, watchID string) {

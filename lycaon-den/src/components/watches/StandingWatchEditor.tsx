@@ -80,7 +80,7 @@ export function StandingWatchEditor(props: Props) {
     setAllowUnpriced(s.allowUnpriced);
     setDailyRunCap(s.dailyRunCap);
     setTimeZone(s.timeZone);
-    setEnableWatch(Boolean(s.enableDisabledTakeover || existingState === "disabled"));
+    setEnableWatch(s.mode !== "keep" && Boolean(s.enableDisabledTakeover || existingState === "disabled"));
     setError(null);
   });
 
@@ -130,6 +130,10 @@ export function StandingWatchEditor(props: Props) {
     try {
       let saved: StandingWatch;
       if (props.seed.mode === "keep" && props.seed.keepSource) {
+        if (props.seed.enableDisabledTakeover && !enableWatch()) {
+          setError("Confirm that you want to enable this watch and take ownership.");
+          return;
+        }
         const res = await keepSessionWatchAction(
           client,
           props.seed.keepSource.sessionId,
@@ -147,6 +151,7 @@ export function StandingWatchEditor(props: Props) {
             allow_unpriced: allowUnpriced(),
             daily_run_cap: dailyRunCap(),
             time_zone: tz,
+            ...(props.seed.enableDisabledTakeover ? { enable: true } : {}),
             ...(props.seed.revision !== undefined
               ? { revision: props.seed.revision }
               : {}),
@@ -154,7 +159,11 @@ export function StandingWatchEditor(props: Props) {
         );
         saved = res.standing_watch;
       } else if (props.seed.mode === "edit" && props.seed.watchId) {
-        const rev = props.existingWatch?.revision ?? props.seed.revision ?? 1;
+        const rev = props.seed.revision;
+        if (!rev) {
+          setError("Reopen the watch to review the current revision.");
+          return;
+        }
         saved = await updateProjectStandingWatchAction(
           client,
           props.projectId,
@@ -430,7 +439,7 @@ export function StandingWatchEditor(props: Props) {
           Allow unpriced models
         </DenCheckbox>
 
-        <Show when={props.existingWatch?.state === "disabled"}>
+        <Show when={props.seed.enableDisabledTakeover || props.existingWatch?.state === "disabled"}>
           <DenCheckbox
             class="py-den-1 text-den-caption"
             data-testid="standing-watch-enable-takeover"

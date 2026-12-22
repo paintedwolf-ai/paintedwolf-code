@@ -53,6 +53,15 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
+	if preReg.Lifecycle.State != StateLive {
+		return RecordedMatch{}, false, nil
+	}
+	if allowed, _, err := checkWatchAuthority(s, ctx, preReg); err != nil {
+		return RecordedMatch{}, false, err
+	} else if !allowed {
+		_ = tx.Rollback()
+		return RecordedMatch{}, false, s.MarkSourceLost(ctx, watchID)
+	}
 	if isTreeStopping(s, preReg.Owner.SessionID) {
 		return RecordedMatch{}, false, nil
 	}

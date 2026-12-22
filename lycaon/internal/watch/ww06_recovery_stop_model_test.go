@@ -754,11 +754,12 @@ func checkWW06SamplerConcurrencyAndRelease(t *testing.T, base time.Time) {
 		if i == 5 {
 			o = otherOwner
 		}
+		id := testdbseed.InsertProjectRoot(t, store.db, o.ProjectID, dir)
 		rec, err := store.Register(t.Context(), RegisterRequest{
 			Owner: o,
 			Authority: Authority{
 				RootSessionID: o.SessionID,
-				Roots:         []WatchRootGrant{{Label: "repo", RootID: "repo", Path: dir}},
+				Roots:         []WatchRootGrant{{Label: "repo", RootID: id, Path: dir}},
 			},
 			Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "."}},
 		})

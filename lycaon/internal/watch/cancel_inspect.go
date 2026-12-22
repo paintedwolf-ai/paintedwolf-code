@@ -110,7 +110,7 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 	if err != nil {
 		return InspectView{}, err
 	}
-	if allowed, reason := checkWatchAuthority(s, ctx, reg); !allowed && latest != nil {
+	if allowed, reason, _ := checkWatchAuthority(s, ctx, reg); !allowed && latest != nil {
 		redacted := redactRecordedMatch(*latest, reg.WatchID, reason)
 		latest = &redacted
 		if redacted.RetainedRef != "" && !containsHandle(refs, redacted.RetainedRef) {
@@ -210,6 +210,9 @@ func (s *Store) MarkSourceLost(ctx context.Context, watchID string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if reg.Owner.Kind == OwnerPerson || reg.Lifecycle.State != StateLive {
+		return nil
 	}
 	if err := transitionTerminalTx(ctx, tx, reg, OutcomeSourceLost, now); err != nil {
 		return err

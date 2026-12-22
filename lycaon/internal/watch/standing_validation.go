@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"math"
 	"path"
@@ -52,11 +52,11 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: "conditions must contain 1 to 8 items"}
 	}
 
-	defWorkflow, defModel, defTZ, defAuth := lookupProjectDefaults(ctx, e, projectID)
-	auth := in.Authority
-	if len(auth.Roots) == 0 && len(defAuth.Roots) > 0 {
-		auth = defAuth
+	auth, err := ProjectAuthority(ctx, e.store.db, projectID)
+	if err != nil {
+		return preparedStandingInput{}, err
 	}
+	defWorkflow, defModel, defTZ := lookupProjectDefaults(ctx, e, auth.RootPaths)
 	tz := strings.TrimSpace(in.TimeZone)
 	if tz == "" {
 		tz = defTZ
@@ -228,11 +228,11 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 		if root == "" {
 			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "git_ref requires root"}
 		}
-		if len(auth.Roots) > 0 {
-			if _, ok := resolveWatchRootGrant(auth, root); !ok {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "unauthorized root label"}
-			}
+		grant, ok := resolveWatchRootGrant(auth, root)
+		if !ok {
+			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "unauthorized root label"}
 		}
+		root = grant.RootID
 		if !strings.HasPrefix(ref, "refs/") || len(ref) <= len("refs/") || strings.Contains(ref, "..") {
 			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".ref", Message: "git_ref requires a full ref beginning refs/"}
 		}
@@ -249,11 +249,11 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 		if strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(path.Clean(rel), "../") {
 			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".path", Message: "file_change path must be root-relative"}
 		}
-		if len(auth.Roots) > 0 {
-			if _, ok := resolveWatchRootGrant(auth, root); !ok {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "unauthorized root label"}
-			}
+		grant, ok := resolveWatchRootGrant(auth, root)
+		if !ok {
+			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "unauthorized root label"}
 		}
+		root = grant.RootID
 		glob := strings.TrimSpace(c.Glob)
 		if len(glob) > 256 {
 			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".glob", Message: "glob exceeds 256 characters"}
@@ -387,29 +387,15 @@ func applyReplacesKeepTx(
 	tx *sql.Tx,
 	actorPersonID string,
 	in preparedStandingInput,
-	replacesID string,
-	baseRevision int,
+	basis StandingWatch,
 	cursors map[string]string,
 	gateBaselineJSON string,
 	now time.Time,
 ) (int, error) {
-	var ownerID, curState string
-	var curRev int
-	err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(owner_person_id, ''), state, revision FROM watch_registrations
-		 WHERE watch_id = ? AND project_id = ? AND owner_kind = 'person'`,
-		replacesID, in.ProjectID).Scan(&ownerID, &curState, &curRev)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, &UnknownHandleError{Handle: replacesID}
-	}
+	replacesID, ownerID, curState, curRev := basis.WatchID, basis.OwnerPersonID, string(basis.State), basis.Revision
+	authBytes, err := json.Marshal(in.Authority)
 	if err != nil {
 		return 0, err
-	}
-	if ownerID != actorPersonID && curState != string(StateDisabled) {
-		return 0, &NotOwnerError{WatchID: replacesID}
-	}
-	if baseRevision > 0 && curRev != baseRevision {
-		return 0, &RevisionConflictError{WatchID: replacesID, CurrentRevision: curRev}
 	}
 	if err := checkUniqueStandingNameTx(ctx, tx, in.ProjectID, in.Name, replacesID); err != nil {
 		return 0, err
@@ -447,11 +433,11 @@ func applyReplacesKeepTx(
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
-		SET owner_person_id = ?, conditions_json = ?, cursors_json = ?, state = ?,
+		SET owner_person_id = ?, authority_json = ?, conditions_json = ?, cursors_json = ?, state = ?,
 		    state_reason = CASE WHEN ? = 'enabled' THEN NULL ELSE state_reason END,
 		    revision = ?, updated_at = ?
 		WHERE watch_id = ?`,
-		ownerID, string(condBytes), string(cursorBytes), nextState, nextState, nextRev, nowStr, replacesID); err != nil {
+		ownerID, string(authBytes), string(condBytes), string(cursorBytes), nextState, nextState, nextRev, nowStr, replacesID); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE standing_watch_settings

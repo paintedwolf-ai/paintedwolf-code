@@ -102,7 +102,9 @@ func watchStanding(purpose string) func(context.Context, *conformanceSweep, *con
 		case "update":
 			name := "Updated conformance timer"
 			return sessionJSON(params, wire.UpdateStandingWatchRequest{Revision: revision, Name: &name}), nil
-		case "pause", "resume":
+		case "delete":
+			return successInputs{params: params, query: map[string]string{"revision": fmt.Sprint(revision)}}, nil
+		case "pause", "resume", "run":
 			return sessionJSON(params, wire.StandingWatchRevisionRequest{Revision: revision}), nil
 		default:
 			return successInputs{params: params}, nil

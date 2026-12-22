@@ -116,6 +116,7 @@ type WatchRootGrant struct {
 	Path          string `json:"path"`
 	BranchID      string `json:"branch_id,omitempty"`
 	PrivateBranch bool   `json:"private_branch,omitempty"`
+	SourcePath    string `json:"source_path,omitempty"`
 }
 
 // Authority captures workspace and capability scope frozen at registration.

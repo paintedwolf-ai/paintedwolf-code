@@ -139,7 +139,9 @@ export const API_OPERATIONS = {
   deleteProviderCredential: { method: "DELETE", path: "/v1/providers/{provider_id}/credential" },
   deleteScanner: { method: "DELETE", path: "/v1/scanners/{scanner_id}" },
   deleteSession: { method: "DELETE", path: "/v1/sessions/{id}" },
-  deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}" },
+  deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}", query: [
+    {"name":"revision","type":"integer","required":true,"minimum":1},
+  ] },
   deleteWebResearchCredential: { method: "DELETE", path: "/v1/web-research/providers/{provider_id}/credential" },
   detachProjectRoot: { method: "DELETE", path: "/v1/projects/{id}/roots/{root_id}", query: [
     {"name":"force","type":"boolean"},

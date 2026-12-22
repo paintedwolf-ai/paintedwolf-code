@@ -91,7 +91,7 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 			if reg.Lifecycle.State == StateTerminal {
 				retireWatchRuntime(s, reg.WatchID)
 			}
-			if allowed, reason := checkWatchAuthority(s, ctx, reg); !allowed {
+			if allowed, reason, _ := checkWatchAuthority(s, ctx, reg); !allowed {
 				for idx := range immediate.Matches {
 					if immediate.Matches[idx].WatchID == reg.WatchID {
 						immediate.Matches[idx] = redactRecordedMatch(immediate.Matches[idx], reg.WatchID, reason)

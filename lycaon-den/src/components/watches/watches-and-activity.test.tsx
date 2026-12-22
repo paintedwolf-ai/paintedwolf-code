@@ -917,11 +917,13 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
+      disabledSW.revision,
     );
     await deleteProjectStandingWatchAction(
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
+      disabledSW.revision,
     );
 
     stopDisabledNotices();

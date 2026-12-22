@@ -52,6 +52,10 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		}
 	}
 
+	if ok, err := authorizeWakeBatch(ctx, s, batch); !ok || err != nil {
+		_ = releaseAmbientWakeBatch(ctx, s, sessionID, batch.DeliveryID)
+		return false, err
+	}
 	admitted := false
 	err = gate.DispatchTurn(ctx, sessionID, batch.DeliveryID, FormatCollectedBatch(batch), func() error {
 		admitted = true
@@ -251,6 +255,11 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 			return CollectedBatch{}, false, err
 		}
 		if len(pending) == 0 {
+			continue
+		}
+		if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
+			return CollectedBatch{}, false, err
+		} else if !allowed {
 			continue
 		}
 		if overflow == nil && reg.Lifecycle.Overflow != nil {

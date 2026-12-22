@@ -135,6 +135,11 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 	}
 
 	for _, reg := range regs {
+		if ok, err := authorizeSourceRead(ctx, s, reg); err != nil {
+			return err
+		} else if !ok {
+			continue
+		}
 		key := processOutputCursorKey(handle)
 		since, _ := strconv.ParseInt(reg.Cursors[key], 10, 64)
 		state, ok, err := lookupProcessOutput(s, ctx, sessionID, handle, since)

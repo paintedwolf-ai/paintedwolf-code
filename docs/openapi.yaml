@@ -15869,6 +15869,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/WatchId'
+        - name: revision
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '204':
           description: Standing watch deleted
@@ -15980,6 +15986,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/WatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingWatchRevisionRequest'
       responses:
         '200':
           description: Created and dispatched standing-watch run
@@ -15997,6 +16009,10 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         default:
@@ -30386,6 +30402,7 @@ components:
             - person
             - consecutive_failures
             - target_unavailable
+            - source_unavailable
             - owner_access_revoked
             - null
         kept_from:
@@ -30620,7 +30637,6 @@ components:
           type: string
           enum:
             - enabled
-            - paused
     StandingWatchRevisionRequest:
       x-go-generate: true
       type: object
@@ -30693,8 +30709,13 @@ components:
           type: string
           minLength: 1
         revision:
+          description: Required when replacing a standing watch. Use the revision reviewed by the person.
           type: integer
           minimum: 1
+        enable:
+          description: Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch.
+          type: boolean
+          x-go-pointer: true
     KeepWatchResponse:
       x-go-generate: true
       type: object

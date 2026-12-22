@@ -61,7 +61,7 @@ type WorkerWatchEvent struct {
 type CoordinatorStateLookup func(ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, error)
 
 // AuthorityChecker rechecks whether a watch owner still holds the grants and scope required by reg.
-type AuthorityChecker func(ctx context.Context, reg Registration) (allowed bool, reason string)
+type AuthorityChecker func(ctx context.Context, reg Registration) (allowed bool, reason string, err error)
 
 func DecisionOccurrenceID(jobID string, req api.WorkerDecisionRequest) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(jobID) + "\x00" + strings.TrimSpace(req.Question) + "\x00" + strings.Join(req.Options, "\x1f")))

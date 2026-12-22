@@ -17,7 +17,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 	if b == nil || watchStore == nil {
 		return
 	}
-	watchStore.SetAuthorityChecker(func(ctx context.Context, reg watch.Registration) (bool, string) {
+	watchStore.SetAuthorityChecker(func(ctx context.Context, reg watch.Registration) (bool, string, error) {
 		return checkWatchAuthority(b, ctx, reg)
 	})
 	watchStore.SetCoordinatorStateLookup(func(ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
@@ -170,23 +170,6 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		})
 		return claimed
 	}
-}
-
-func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registration) (bool, string) {
-	if reg.Owner.Kind == watch.OwnerPerson {
-		return true, ""
-	}
-	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
-		return true, ""
-	}
-	sess, err := b.storage.Sessions.Sessions.Get(ctx, reg.Owner.SessionID)
-	if err != nil || sess == nil {
-		return false, "SESSION_UNAVAILABLE"
-	}
-	if reg.Owner.ProjectID != "" && sess.ProjectID != "" && sess.ProjectID != reg.Owner.ProjectID {
-		return false, "PROJECT_MISMATCH"
-	}
-	return true, ""
 }
 
 func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
