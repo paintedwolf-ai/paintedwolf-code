@@ -48,6 +48,7 @@ type Config struct {
 	RootID             string
 	RootDir            string
 	BranchRef          string
+	ViewUnavailable    bool
 	PathVisible        func(relPath string) bool
 	DraftPaths         func(ctx context.Context) (map[string]bool, error)
 	MaxCommits         int
@@ -196,6 +197,10 @@ type actorView struct {
 // cancellation, budget stops, unborn branches, detached HEAD, and failures.
 func (r *Reader) resolveView(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) (actorView, error) {
 	view := actorView{state: gitstate.State{Repo: state}}
+	if r.cfg.ViewUnavailable {
+		view.unreadable = true
+		return view, nil
+	}
 	if state != gitstate.RepoPresent {
 		view.unreadable = state == gitstate.RepoUnreadable
 		return view, nil

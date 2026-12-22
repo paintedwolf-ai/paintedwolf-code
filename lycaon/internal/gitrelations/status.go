@@ -23,32 +23,35 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	if err != nil {
 		return nil, nil, err
 	}
-	if state == gitstate.RepoUnreadable {
+	if state == gitstate.RepoUnreadable || r.cfg.ViewUnavailable {
+		if r.cfg.ViewUnavailable && len(gaps) == 0 {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: r.cfg.RootID,
+				Count:   1,
+			})
+		}
 		return nil, gaps, nil
 	}
 
-	var pathFilter, repoPathFilter string
+	var pathFilter string
 	hasPathFilter := false
 	if pv, ok := req.Equal["path"]; ok {
 		s, isStr := pv.(string)
 		if !isStr {
 			return nil, gaps, nil
 		}
-		mapped, ok := r.toRepoPath(s, subPrefix)
-		if !ok {
+		if _, ok := r.toRepoPath(s, subPrefix); !ok {
 			return nil, gaps, nil
 		}
 		pathFilter = s
-		repoPathFilter = mapped
 		hasPathFilter = true
 	}
 
+	// Never restrict git status by destination pathspec before rename detection:
+	// excluding the source path turns a staged rename into an addition and
+	// interprets pathspec metacharacters. Filter post-parse instead.
 	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
-	if hasPathFilter {
-		args = append(args, "--", repoPathFilter)
-	} else if subPrefix != "" {
-		args = append(args, "--", subPrefix)
-	}
 	out, code, err := r.runBounded(ctx, repo.Root, args)
 	if err != nil {
 		if isFatalError(ctx, err) {

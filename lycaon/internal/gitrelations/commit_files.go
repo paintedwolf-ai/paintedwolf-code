@@ -82,7 +82,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		if !reachable {
 			return nil, gaps, nil
 		}
-		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, repoPathFilter, hasPathFilter, r.cfg.MaxCommitFileRows)
+		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter, r.cfg.MaxCommitFileRows)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -99,9 +99,9 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	limitArg := fmt.Sprintf("%d", r.cfg.MaxCommitFilesWork+1)
 	revArgs := []string{"rev-list", "-n", limitArg, view.tipSHA}
 	if hasPathFilter {
-		revArgs = append(revArgs, "--", repoPathFilter)
+		revArgs = append(revArgs, "--", ":(literal)"+repoPathFilter)
 	} else if subPrefix != "" {
-		revArgs = append(revArgs, "--", subPrefix)
+		revArgs = append(revArgs, "--", ":(literal)"+subPrefix)
 	}
 	out, code, err := r.runBounded(ctx, repo.Root, revArgs)
 	if err != nil {
@@ -142,7 +142,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 			continue
 		}
 		remaining := r.cfg.MaxCommitFileRows - len(all)
-		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, repoPathFilter, hasPathFilter, remaining)
+		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter, remaining)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -171,12 +171,12 @@ type numstatEntry struct {
 	deleted int64
 }
 
-func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter, repoPathFilter string, hasPathFilter bool, rowBudget int) ([]recordrelations.GitCommitFilesRow, bool, error) {
+func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool, rowBudget int) ([]recordrelations.GitCommitFilesRow, bool, error) {
+	// Never pass a destination pathspec to diff-tree before -M -C rename/copy
+	// detection: excluding the source path turns renames into additions and
+	// alters old_path and line counts. Filter post-detection instead.
 	baseArgs := []string{"diff-tree", "--root", "-m", "--first-parent", "--no-commit-id", "-r", "-M", "-C", "-z"}
 	statusArgs := append(append([]string(nil), baseArgs...), "--name-status", sha)
-	if hasPathFilter {
-		statusArgs = append(statusArgs, "--", repoPathFilter)
-	}
 	statusOut, statusCode, err := r.runBounded(ctx, repoRoot, statusArgs)
 	if err != nil {
 		if isFatalError(ctx, err) {
@@ -197,9 +197,6 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 	}
 
 	numArgs := append(append([]string(nil), baseArgs...), "--numstat", sha)
-	if hasPathFilter {
-		numArgs = append(numArgs, "--", repoPathFilter)
-	}
 	numOut, numCode, err := r.runBounded(ctx, repoRoot, numArgs)
 	if err != nil {
 		if isFatalError(ctx, err) {
