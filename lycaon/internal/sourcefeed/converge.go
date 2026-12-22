@@ -30,28 +30,32 @@ type pendingExternalBatch struct {
 	headMoved bool
 }
 
+type convergerTimer interface {
+	Stop() bool
+}
+
 // changeConverger batches path states until quiet or the maximum delay.
 // Active holds extend the window up to holdCeiling.
 type changeConverger struct {
-	mu           sync.Mutex
-	quiet        time.Duration
-	maxDelay     time.Duration
-	hold         func() bool
-	holdCeiling  time.Duration
-	pending      map[string]pendingExternalChange
-	first        time.Time
-	timer        *time.Timer
-	generation   uint64
-	overflow     bool
-	headMoved    bool
-	closed       bool
-	flush        func(context.Context, pendingExternalBatch)
-	onAdmit      *atomic.Uint64
-	active       int
-	idle         chan struct{}
-	timers       int
-	timersIdle   chan struct{}
-	onTimerEnter func()
+	mu          sync.Mutex
+	quiet       time.Duration
+	maxDelay    time.Duration
+	hold        func() bool
+	holdCeiling time.Duration
+	pending     map[string]pendingExternalChange
+	first       time.Time
+	timer       convergerTimer
+	afterFunc   func(time.Duration, func()) convergerTimer
+	generation  uint64
+	overflow    bool
+	headMoved   bool
+	closed      bool
+	flush       func(context.Context, pendingExternalBatch)
+	onAdmit     *atomic.Uint64
+	active      int
+	idle        chan struct{}
+	timers      int
+	timersIdle  chan struct{}
 }
 
 func newChangeConverger(quiet, maxDelay time.Duration, flush func(context.Context, pendingExternalBatch)) *changeConverger {
@@ -178,12 +182,14 @@ func (c *changeConverger) scheduleTimerLocked(delay time.Duration, ctx context.C
 		c.timersIdle = make(chan struct{})
 	}
 	c.timers++
-	hook := c.onTimerEnter
-	c.timer = time.AfterFunc(delay, func() {
-		defer c.finishTimer()
-		if hook != nil {
-			hook()
+	after := c.afterFunc
+	if after == nil {
+		after = func(d time.Duration, fn func()) convergerTimer {
+			return time.AfterFunc(d, fn)
 		}
+	}
+	c.timer = after(delay, func() {
+		defer c.finishTimer()
 		c.fire(ctx, generation)
 	})
 }
@@ -293,6 +299,7 @@ func (c *changeConverger) release() {
 		c.flush = nil
 		c.hold = nil
 		c.onAdmit = nil
+		c.afterFunc = nil
 	}
 	c.mu.Unlock()
 }
