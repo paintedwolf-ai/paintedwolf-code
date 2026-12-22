@@ -2,12 +2,15 @@ package records_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -399,5 +402,143 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 	}
 	if resFull.IncompleteEvidence || resFull.Status != 0 {
 		t.Fatalf("complete scan_runs result = {IncompleteEvidence:%v Status:%d}, want {false 0}", resFull.IncompleteEvidence, resFull.Status)
+	}
+}
+
+// TestResolveScanPassForScopeBoundedWorkStructuredMetrics proves via real
+// SQLite runtime counters (DBStatusCacheHit + DBStatusCacheMiss page accesses
+// and SetStatementProgress 1000-VM-step ticks — never elapsed time or EXPLAIN
+// prose) that ResolveScanPassForScope drives lookups from the indexed scan_id
+// tables and does not scan unrelated security_full_passes history as unrelated
+// passes grow from 10 to 2,010 rows.
+func TestResolveScanPassForScopeBoundedWorkStructuredMetrics(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "bounded_work.db")
+	initStore, err := db.Open(dbPath)
+	testutil.FailErr(t, "init db", err)
+	testutil.FailErr(t, "close init db", initStore.Close())
+
+	rawDB, err := sql.Open("sqlite", dbPath)
+	testutil.FailErr(t, "open raw sqlite", err)
+	rawDB.SetMaxOpenConns(1)
+	rawDB.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = rawDB.Close() })
+
+	sqlStore := scanbase.NewSQLStore(rawDB)
+	t0 := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
+
+	authScanID := seedCompletedScan(t, ctx, sqlStore, "/repo/bounded", "opengrep", "fp-bounded-metrics", "rule.bounded")
+	testutil.FailErr(t, "insert auth pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-auth-metrics", CanonicalPath: "/repo/bounded", Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0,
+		RequiredRoots: []scanbase.RequiredRoot{{
+			RootID: "root-auth-m", Incarnation: "inc-1", ProjectID: "proj-auth-m", CanonicalPath: "/repo/bounded",
+		}},
+		StartOrder: 1,
+	}))
+	bindScanToPass(t, ctx, rawDB, "pass-auth-metrics", "/repo/bounded", authScanID, t0)
+
+	seedUnrelatedPasses := func(start, count int) {
+		tx, bErr := rawDB.BeginTx(ctx, nil)
+		testutil.FailErr(t, "begin unrelated passes", bErr)
+		for i := start; i < start+count; i++ {
+			id := fmt.Sprintf("pass-unrelated-%05d", i)
+			ts := t0.Add(time.Duration(i+1) * time.Second).UTC().Format(time.RFC3339)
+			rootsJSON := fmt.Sprintf(`[{"root_id":"root-unrel-%05d","incarnation":"inc-1","project_id":"proj-unrel-%05d","canonical_path":"/repo/unrelated/%05d"}]`, i, i, i)
+			_, eErr := tx.ExecContext(ctx, `
+				INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order)
+				VALUES (?, '/repo/unrelated', '["opengrep"]', 'manual', ?, ?, ?, ?)`,
+				id, ts, ts, rootsJSON, i+10)
+			testutil.FailErr(t, "insert unrelated pass", eErr)
+		}
+		testutil.FailErr(t, "commit unrelated passes", tx.Commit())
+	}
+
+	measure := func(fn func()) (pageAccesses int, vmTicks int64) {
+		var ticks atomic.Int64
+		conn, cErr := rawDB.Conn(ctx)
+		testutil.FailErr(t, "acquire conn pre", cErr)
+		testutil.FailErr(t, "arm counters", conn.Raw(func(dc any) error {
+			st := dc.(sqlite.DBStatus)
+			if _, _, err := st.Status(sqlite.DBStatusCacheHit, true); err != nil {
+				return err
+			}
+			if _, _, err := st.Status(sqlite.DBStatusCacheMiss, true); err != nil {
+				return err
+			}
+			dc.(interface{ SetStatementProgress(func() bool) }).SetStatementProgress(func() bool {
+				ticks.Add(1)
+				return false
+			})
+			return nil
+		}))
+		testutil.FailErr(t, "release conn pre", conn.Close())
+
+		fn()
+
+		conn, cErr = rawDB.Conn(ctx)
+		testutil.FailErr(t, "acquire conn post", cErr)
+		testutil.FailErr(t, "read counters", conn.Raw(func(dc any) error {
+			dc.(interface{ SetStatementProgress(func() bool) }).SetStatementProgress(nil)
+			st := dc.(sqlite.DBStatus)
+			hits, _, err := st.Status(sqlite.DBStatusCacheHit, true)
+			if err != nil {
+				return err
+			}
+			misses, _, err := st.Status(sqlite.DBStatusCacheMiss, true)
+			if err != nil {
+				return err
+			}
+			pageAccesses = hits + misses
+			return nil
+		}))
+		testutil.FailErr(t, "release conn post", conn.Close())
+		return pageAccesses, ticks.Load()
+	}
+
+	// Small history: 10 unrelated passes.
+	seedUnrelatedPasses(0, 10)
+	pagesSmall, ticksSmall := measure(func() {
+		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", authScanID)
+		testutil.FailErr(t, "resolve small", rErr)
+		if !ok || pid != "pass-auth-metrics" {
+			t.Fatalf("resolve small = (%q, %v), want (pass-auth-metrics, true)", pid, ok)
+		}
+	})
+
+	// Large history: grow unrelated security_full_passes by 2,000 rows (2,010 total).
+	seedUnrelatedPasses(10, 2000)
+	pagesLarge, ticksLarge := measure(func() {
+		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", authScanID)
+		testutil.FailErr(t, "resolve large", rErr)
+		if !ok || pid != "pass-auth-metrics" {
+			t.Fatalf("resolve large = (%q, %v), want (pass-auth-metrics, true)", pid, ok)
+		}
+	})
+
+	if ticksSmall != 0 || ticksLarge != 0 {
+		t.Fatalf("ResolveScanPassForScope exceeded 1000-VM-step threshold: small=%d large=%d", ticksSmall, ticksLarge)
+	}
+	if delta := pagesLarge - pagesSmall; delta > 10 {
+		t.Fatalf("ResolveScanPassForScope page accesses grew linearly with unrelated passes: small=%d large=%d delta=%d", pagesSmall, pagesLarge, delta)
+	}
+
+	// Positive control: prove our SQLite instrumentation fires decisively on a
+	// full scan over the exact same 2,010-row security_full_passes table.
+	controlPages, controlTicks := measure(func() {
+		var n int
+		qErr := rawDB.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM security_full_passes p
+			WHERE EXISTS (
+				SELECT 1 FROM json_each(p.required_roots_json) je
+				WHERE json_extract(je.value, '$.project_id') = 'proj-auth-m'
+			)`).Scan(&n)
+		testutil.FailErr(t, "full-scan control", qErr)
+		if n != 1 {
+			t.Fatalf("full-scan control count = %d, want 1", n)
+		}
+	})
+	if controlPages < 50 || controlTicks < 10 {
+		t.Fatalf("instrumentation control did not observe full-table scan: pages=%d ticks=%d", controlPages, controlTicks)
 	}
 }
