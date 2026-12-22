@@ -1530,3 +1530,7 @@ values:
     status: 422
     comment: >-
       standing watch condition, gate, or field failed domain validation
+  - id: watch_capacity_reached
+    status: 409
+    comment: >-
+      the shared watch sampler cannot reserve all requested probes

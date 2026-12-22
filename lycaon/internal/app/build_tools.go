@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -170,6 +171,9 @@ func wireCoordinatorWatchDelivery(
 		return
 	}
 	mgr := sessRuntime.Manager
+	if mgr.Submissions != nil {
+		mgr.Submissions.WatchStore = watchStore
+	}
 	mgr.SetWatchDelivery(&watch.Delivery{
 		Store: watchStore,
 		WorkerJobID: func(ctx context.Context, childSessionID string) string {
@@ -184,9 +188,9 @@ func wireCoordinatorWatchDelivery(
 		watchStore.SetAmbientWakeGate(watch.AmbientWakeGate{
 			SessionEligible: mgr.Submissions.AmbientWakeEligible,
 			WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
-			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, onAdmitted func() error) error {
+			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
 				return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
-					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, onAdmitted)
+					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)
 					return err
 				})
 			},

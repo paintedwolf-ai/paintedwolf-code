@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -59,6 +61,19 @@ func newReceiptTestEnv(t *testing.T) (*watch.Store, *store.Repositories, *testut
 	ws := watch.NewStore(database, clock)
 	ws.SetMatchReceiptMint(repos.Evidence.MintWatchMatchReceiptTx)
 	return ws, repos, clock, dataDir
+}
+
+func receiptSourceAuthority(t *testing.T, ws *watch.Store) watch.Authority {
+	t.Helper()
+	root := t.TempDir()
+	testdbseed.InsertProjectRootWithID(t, ws.Database(), testdbseed.DefaultProjectID, "repo", root)
+	gitDir := filepath.Join(root, ".git")
+	testutil.FailErr(t, "initialize refs", os.MkdirAll(filepath.Join(gitDir, "refs", "heads"), 0700))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	testutil.FailErr(t, "write ref", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "main"), []byte(strings.Repeat("a", 40)+"\n"), 0600))
+	auth, err := watch.ProjectAuthority(t.Context(), ws.Database(), testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "load receipt source grants", err)
+	return auth
 }
 
 func verifyLedgerWatchMatch(t *testing.T, repos *store.Repositories, sessionID, handle string, delivered watch.RecordedMatch) {
@@ -116,15 +131,16 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 				testdbseed.InsertSession(t, ws.Database(), sessID, testdbseed.DefaultProjectID)
 				owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
+				auth := receiptSourceAuthority(t, ws)
 				deliveryMode := watch.DeliveryCollect
 				if dest == watch.DestinationAmbientWake {
 					deliveryMode = watch.DeliveryWake
 				}
 				cond := testConditionForKind(sourceKind)
 				reg, err := ws.Register(t.Context(), watch.RegisterRequest{
-					Owner:      owner,
-					Conditions: []awaitstore.Condition{cond},
-					Delivery:   deliveryMode,
+					Owner:     owner,
+					Authority: auth, Conditions: []awaitstore.Condition{cond},
+					Delivery: deliveryMode,
 				})
 				testutil.FailErr(t, "register watch", err)
 
@@ -158,9 +174,9 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 
 					// Sub-case 2: immediate wait via executeWatchWait.
 					reg2, err := ws.Register(t.Context(), watch.RegisterRequest{
-						Owner:      owner,
-						Conditions: []awaitstore.Condition{cond},
-						Delivery:   watch.DeliveryCollect,
+						Owner:     owner,
+						Authority: auth, Conditions: []awaitstore.Condition{cond},
+						Delivery: watch.DeliveryCollect,
 					})
 					testutil.FailErr(t, "register watch 2", err)
 					_, inserted, err = ws.RecordMatch(t.Context(), reg2.WatchID, watch.MatchInput{
@@ -284,9 +300,17 @@ func verifyAmbientWakeReceipt(t *testing.T, ws *watch.Store, repos *store.Reposi
 	}
 	var dispatchedText string
 	ok, err := watch.TryScheduleAmbientWake(t.Context(), ws, sessID, watch.AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
+		DispatchTurn: func(ctx context.Context, _, submissionID, text string, admission *store.SubmissionAdmission) error {
 			dispatchedText = text
-			return onAdmitted()
+			var projectID string
+			if err := ws.Database().QueryRowContext(ctx, "SELECT project_id FROM sessions WHERE id=?", sessID).Scan(&projectID); err != nil {
+				return err
+			}
+			_, created, err := repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{ID: submissionID, ProjectID: projectID, SessionID: sessID, InputDigest: submissionID, InputJSON: "{}", Origin: store.PromptSubmissionOriginLoopWake, Admission: admission})
+			if err != nil || !created {
+				return err
+			}
+			return admission.AfterCommit()
 		},
 	})
 	testutil.FailErr(t, "schedule ambient wake", err)
@@ -327,9 +351,9 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 		owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
 		reg, err := ws.Register(t.Context(), watch.RegisterRequest{
-			Owner:      owner,
-			Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "app.go"}},
-			Repeat:     true,
+			Owner:     owner,
+			Authority: receiptSourceAuthority(t, ws), Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "app.go"}},
+			Repeat: true,
 		})
 		testutil.FailErr(t, "register repeating watch", err)
 
@@ -623,9 +647,9 @@ func TestWatchMatchReceiptInvariantI8AndTracedCloseout(t *testing.T) {
 	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
 	reg, err := ws.Register(t.Context(), watch.RegisterRequest{
-		Owner:      owner,
-		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "server.pid"}},
-		Repeat:     true,
+		Owner:     owner,
+		Authority: receiptSourceAuthority(t, ws), Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "server.pid"}},
+		Repeat: true,
 	})
 	testutil.FailErr(t, "register watch", err)
 
@@ -763,8 +787,8 @@ func TestWatchMatchReceiptMintEmptyHandleAndDamagedCommittedRows(t *testing.T) {
 		return "", nil
 	})
 	reg, err := ws.Register(t.Context(), watch.RegisterRequest{
-		Owner:      owner,
-		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "err.go"}},
+		Owner:     owner,
+		Authority: receiptSourceAuthority(t, ws), Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "err.go"}},
 	})
 	testutil.FailErr(t, "register watch", err)
 	_, _, err = ws.RecordMatch(t.Context(), reg.WatchID, watch.MatchInput{

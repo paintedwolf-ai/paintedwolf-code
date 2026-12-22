@@ -39,7 +39,7 @@ type utilityAttempt struct {
 }
 
 // beginUtilityCall budgets a call and opens its receipt.
-func (r *RegistrySummarizer) beginUtilityCall(ctx context.Context, p modelcall.Provider, model string) *utilityAttempt {
+func (r *RegistrySummarizer) beginUtilityCall(ctx context.Context, p modelcall.Provider, model string) (*utilityAttempt, error) {
 	budget := NewCallBudget(resolveUtilityAttemptTimeout(p, r.utilityClass()))
 	attempt := &utilityAttempt{
 		summarizer: r, model: model, ctx: WithCallBudget(ctx, budget), budget: budget,
@@ -48,12 +48,13 @@ func (r *RegistrySummarizer) beginUtilityCall(ctx context.Context, p modelcall.P
 	if p != nil {
 		attempt.provider = p.ID()
 	}
-	if ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
 		attempt.settled = true
-		return attempt
+		return attempt, err
 	}
-	attempt.callID = r.openSummarizerReceipt(attempt.books, attempt.provider, model) //nolint:contextcheck // books is ctx with cancellation stripped
-	return attempt
+	var err error
+	attempt.callID, err = r.openSummarizerReceipt(attempt.books, attempt.provider, model) //nolint:contextcheck // books is ctx with cancellation stripped
+	return attempt, err
 }
 
 // utilityRequest stamps the same ownership and composition on streaming and blocking calls.
@@ -95,8 +96,11 @@ func (r *RegistrySummarizer) completeUtility(ctx context.Context, p modelcall.Pr
 		return nil, ErrLiteUnavailable
 	}
 	adm := r.newUtilityAdmission(p, class)
-	attempt := r.beginUtilityCall(ctx, p, model)
+	attempt, err := r.beginUtilityCall(ctx, p, model)
 	defer attempt.close()
+	if err != nil {
+		return nil, err
+	}
 	callID, occupy := r.beginLaneCall(ctx, attempt.callID, attempt.provider, model)
 	defer r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &err)
 	resp, err = completeWithAdmission(attempt.ctx, p, req, adm) //nolint:contextcheck // attempt.ctx carries the call budget.
@@ -256,25 +260,17 @@ func (a *utilityAttempt) ledger() (cost.CallLedger, bool) {
 }
 
 // openSummarizerReceipt records a call before I/O.
-func (r *RegistrySummarizer) openSummarizerReceipt(ctx context.Context, providerID, model string) string {
-	if r == nil || r.Cost == nil {
-		return ""
-	}
-	ledger, ok := r.Cost.(cost.CallLedger)
-	if !ok {
-		return ""
+func (r *RegistrySummarizer) openSummarizerReceipt(ctx context.Context, providerID, model string) (string, error) {
+	if r == nil {
+		return "", nil
 	}
 	sess := curationctx.SessionFrom(ctx)
 	id := uuid.NewString()
-	if err := ledger.BeginCall(ctx, cost.UsageEvent{
+	return cost.OpenReceipt(ctx, r.Cost, cost.UsageEvent{
 		ID: id, SessionID: strings.TrimSpace(sess.SessionID), ParentSessionID: strings.TrimSpace(sess.ParentSessionID),
 		ProjectID: strings.TrimSpace(firstNonEmpty(r.ProjectID, sess.ProjectID)), ProviderID: providerID,
 		Model: model, Caller: cost.CallerSummarizer, StartedAt: time.Now().UTC(),
-	}); err != nil {
-		slog.WarnContext(ctx, "open llm call receipt", "provider", providerID, "model", model, "error", err)
-		return ""
-	}
-	return id
+	})
 }
 
 func (r *RegistrySummarizer) recordSummarizerUsage(

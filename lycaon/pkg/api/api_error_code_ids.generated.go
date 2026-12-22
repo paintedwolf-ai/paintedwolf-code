@@ -1039,6 +1039,9 @@ const (
 	// ApiErrorCodeWatchConditionInvalid standing watch condition, gate, or field
 	// failed domain validation
 	ApiErrorCodeWatchConditionInvalid ApiErrorCode = "watch_condition_invalid"
+	// ApiErrorCodeWatchCapacityReached the shared watch sampler cannot reserve all
+	// requested probes
+	ApiErrorCodeWatchCapacityReached ApiErrorCode = "watch_capacity_reached"
 )
 
 var allApiErrorCodeValues = []ApiErrorCode{
@@ -1417,6 +1420,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWatchNotPersonOwned,
 	ApiErrorCodeWatchKeepUnavailable,
 	ApiErrorCodeWatchConditionInvalid,
+	ApiErrorCodeWatchCapacityReached,
 }
 
 // AllApiErrorCodeValues returns every ApiErrorCode in vocab order.
@@ -1703,7 +1707,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWatchDailyCapReached,
 		ApiErrorCodeWatchNameTaken,
 		ApiErrorCodeWatchNotPersonOwned,
-		ApiErrorCodeWatchKeepUnavailable:
+		ApiErrorCodeWatchKeepUnavailable,
+		ApiErrorCodeWatchCapacityReached:
 		return 409
 	case ApiErrorCodeArtifactUnavailable,
 		ApiErrorCodeArtifactDeleted,

@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"database/sql"
+	"github.com/google/uuid"
+
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -13,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -24,8 +27,18 @@ import (
 )
 
 type standingDispatchTracker struct {
-	mu     sync.Mutex
-	active map[string]int
+	lifetime context.Context
+	mu       sync.Mutex
+	active   map[string]int
+}
+
+// A checkpoint can outlive the request that started the run. Host shutdown
+// still has to release any resume waiting on a project slot.
+func (t *standingDispatchTracker) onShutdown(cancel context.CancelFunc) func() bool {
+	if t == nil || t.lifetime == nil {
+		return func() bool { return false }
+	}
+	return context.AfterFunc(t.lifetime, cancel)
 }
 
 func (t *standingDispatchTracker) enter(sessionID string) {
@@ -78,8 +91,8 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	engine := watchStore.Standing()
 	if b.sessions != nil && b.sessions.Manager != nil {
 		mgr := b.sessions.Manager
-		if mgr.Limits != nil {
-			mgr.Limits.SetRunSpendLookup(engine.ActiveRunSpendLimit)
+		if mgr.Runner != nil && mgr.Runner.Spend != nil {
+			mgr.Runner.Spend.SetRunSpendLookup(engine.ActiveRunSpend)
 		}
 		if mgr.Chats != nil {
 			mgr.Chats.SetOnSessionUnavailable(func(ctx context.Context, sessionID string) {
@@ -89,19 +102,19 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	}
 
 	var wg sync.WaitGroup
-	tracker := &standingDispatchTracker{}
+	tracker := &standingDispatchTracker{lifetime: b.startup.ctx}
 	engine.SetCallbacks(watch.StandingCallbacks{
+		ResolveExecution: func(ctx context.Context, sw watch.StandingWatch) (string, error) {
+			return resolveWatchExecution(ctx, b, sw)
+		},
 		ModelPriceCheck: func(ctx context.Context, projectID, modelID string) (bool, error) {
 			return standingModelPriceCheck(b, ctx, projectID, modelID)
-		},
-		PersonAccessCheck: func(ctx context.Context, projectID, personID string) (bool, error) {
-			return standingPersonAccessCheck(b, ctx, projectID, personID)
 		},
 		SessionTargetCheck: func(ctx context.Context, projectID, sessionID string) (bool, bool, error) {
 			return standingSessionTargetCheck(b, ctx, projectID, sessionID)
 		},
-		ProjectDefaults: func(ctx context.Context, projectID string) (string, string, string, watch.Authority) {
-			return standingProjectDefaults(b, ctx, projectID)
+		ProjectDefaults: func(_ context.Context, roots []string) (string, string, string) {
+			return standingProjectDefaults(b, roots)
 		},
 		RunDispatcher: func(ctx context.Context, sw watch.StandingWatch, run watch.WatchRun, promptText string) (watch.StandingRunDispatchOutcome, error) {
 			return dispatchStandingWatchRun(b, ctx, &wg, engine, tracker, sw, run, promptText)
@@ -138,7 +151,10 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		}
 	}
 	if b.startup.resources != nil {
+		lifetime, stopHost := context.WithCancel(b.startup.ctx)
+		tracker.lifetime = lifetime
 		b.startup.resources.Track("standing-watch-events", 89, func(context.Context) error {
+			stopHost()
 			if stopCh != nil {
 				close(stopCh)
 			}
@@ -157,10 +173,11 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if json.Unmarshal(env.Data, &ev) != nil || strings.TrimSpace(ev.SessionID) == "" {
 			return
 		}
-		if ev.Status == api.CheckpointStatusPending {
-			_ = engine.MarkWaitingForOwner(ctx, ev.SessionID)
-		} else {
-			_ = engine.MarkResumed(ctx, ev.SessionID)
+		if tracker.isActive(ev.SessionID) {
+			return
+		}
+		if err := engine.ReconcileSession(ctx, ev.SessionID); err != nil {
+			slog.WarnContext(ctx, "checkpoint reconciliation deferred", "error", err)
 		}
 		return
 	}
@@ -176,35 +193,21 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if ev.Action == api.SessionEventActionCreated {
 			return
 		}
-		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) && !sessionHasOpenCheckpoint(b, ctx, ev.ID) {
-			status := watch.RunCompleted
-			switch ev.IdleDisposition {
-			case api.SessionIdleDispositionCompleted:
-			case api.SessionIdleDispositionTurnError:
-				status = watch.RunFailed
-			case api.SessionIdleDispositionUserStopped, api.SessionIdleDispositionInterrupted:
-				status = watch.RunCanceled
+		if ev.Status == api.SessionStatusIdle {
+			b.watchStore().OfferAmbientWake(ev.ID)
+		}
+		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) {
+			if err := engine.ReconcileSession(ctx, ev.ID); err != nil {
+				slog.WarnContext(ctx, "watch reconciliation deferred", "error", err)
 			}
-			_ = engine.SettleRun(ctx, ev.ID, status)
 		}
 	}
-}
-
-func sessionHasOpenCheckpoint(b *serveBuilder, ctx context.Context, sessionID string) bool {
-	if b.storage.Database == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	var count int
-	err := b.storage.Database.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND status = 'pending'`,
-		strings.TrimSpace(sessionID)).Scan(&count)
-	return err == nil && count > 0
 }
 
 func standingModelPriceCheck(b *serveBuilder, ctx context.Context, _, modelID string) (bool, error) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" || b.providers.Costs == nil {
-		return true, nil
+		return false, nil
 	}
 	providerID, model := splitProviderModelID(modelID)
 	if est, estErr := b.providers.Costs.Estimate(ctx, providerID, model, cost.TokenUsage{PromptTokens: 1000, CompletionTokens: 1000}); estErr == nil {
@@ -220,46 +223,33 @@ func splitProviderModelID(modelID string) (string, string) {
 	return "", strings.TrimSpace(modelID)
 }
 
-func standingPersonAccessCheck(b *serveBuilder, ctx context.Context, _, personID string) (bool, error) {
-	if b.storage.Database == nil || strings.TrimSpace(personID) == "" {
-		return false, nil
-	}
-	var role string
-	err := b.storage.Database.QueryRowContext(ctx,
-		`SELECT role FROM people WHERE id = ?`, strings.TrimSpace(personID)).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return role == string(api.PersonRoleOwner), nil
-}
-
 func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID, sessionID string) (bool, bool, error) {
 	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
 		return false, false, nil
 	}
 	sess, getErr := b.storage.Sessions.Sessions.Get(ctx, strings.TrimSpace(sessionID))
+	if getErr != nil && !errors.Is(getErr, sessionstore.ErrSessionNotFound) {
+		return false, false, getErr
+	}
 	if getErr == nil && sess != nil && sess.ProjectID == strings.TrimSpace(projectID) && sess.ArchivedAt == nil && !sess.IsWorkerChild() {
 		if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Submissions != nil {
-			eligible, _ := b.sessions.Manager.Submissions.AmbientWakeEligible(ctx, sess.ID)
-			return true, !eligible, nil
+			eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(ctx, sess.ID)
+			return eligible || retryable, !eligible && retryable, nil
 		}
 		return true, sess.Status != api.SessionStatusIdle, nil
 	}
 	return false, false, nil
 }
 
-func standingProjectDefaults(b *serveBuilder, ctx context.Context, projectID string) (string, string, string, watch.Authority) {
+func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, string) {
 	tz := time.Local.String()
 	if tz == "" || strings.EqualFold(tz, "Local") {
 		tz = "UTC"
 	}
-	auth := loadStandingProjectAuthority(b, ctx, projectID)
+
 	modelID := ""
-	if b.providers.Service != nil && len(auth.RootPaths) > 0 {
-		if policy, err := b.providers.Service.Policy.GetForProjectRoots(auth.RootPaths); err == nil {
+	if b.providers.Service != nil && b.providers.Service.Policy != nil {
+		if policy, err := b.providers.Service.Policy.GetForProjectRoots(roots); err == nil {
 			if policy.Coordinator.ProviderID != "" && policy.Coordinator.Model != "" {
 				modelID = policy.Coordinator.ProviderID + ":" + policy.Coordinator.Model
 			} else if policy.Coordinator.Model != "" {
@@ -267,39 +257,7 @@ func standingProjectDefaults(b *serveBuilder, ctx context.Context, projectID str
 			}
 		}
 	}
-	return "default", modelID, tz, auth
-}
-
-func loadStandingProjectAuthority(b *serveBuilder, ctx context.Context, projectID string) watch.Authority {
-	if b.storage.Database == nil {
-		return watch.Authority{}
-	}
-	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT id, label, path FROM project_roots WHERE project_id = ? AND kind != 'outside' ORDER BY is_primary DESC, added_at ASC`,
-		strings.TrimSpace(projectID))
-	if err != nil {
-		return watch.Authority{}
-	}
-	defer func() { _ = rows.Close() }()
-	var auth watch.Authority
-	for rows.Next() {
-		var id, label, p string
-		if rows.Scan(&id, &label, &p) == nil {
-			clean := strings.TrimPrefix(strings.TrimSpace(label), "@")
-			if clean == "" {
-				clean = id
-			}
-			if auth.ProjectDir == "" {
-				auth.ProjectDir = p
-			}
-			auth.RootPaths = append(auth.RootPaths, p)
-			auth.Roots = append(auth.Roots, watch.WatchRootGrant{Label: clean, RootID: id, Path: p})
-		}
-	}
-	if rows.Err() != nil {
-		return watch.Authority{}
-	}
-	return auth
+	return "default", modelID, tz
 }
 
 func dispatchStandingWatchRun(
@@ -313,34 +271,23 @@ func dispatchStandingWatchRun(
 	promptText string,
 ) (watch.StandingRunDispatchOutcome, error) {
 	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Submissions == nil || b.storage.Sessions == nil {
-		return watch.StandingRunDispatchOutcome{}, nil
+		return watch.StandingRunDispatchOutcome{}, errors.New("standing watch host unavailable")
 	}
 	providerID, model := splitProviderModelID(sw.ModelID)
 	sessionID := strings.TrimSpace(run.SessionID)
 	ownerCtx := people.WithCaller(ctx, people.Person{ID: sw.OwnerPersonID, Role: api.PersonRoleOwner})
 	if sw.Target.Kind == "new_chat" {
 		if sessionID == "" {
-			sess, err := b.storage.Sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{
-				ProjectID:  sw.ProjectID,
-				Posture:    api.SessionPostureBuild,
-				ProviderID: providerID,
-				Model:      model,
-			}, sw.ProjectID)
+			sessionID = uuid.NewString()
+			_, err := b.storage.Sessions.Sessions.CreateReserved(ownerCtx, sessionID, api.CreateSessionRequest{
+				ProjectID: sw.ProjectID, Posture: api.SessionPostureBuild, ProviderID: providerID, Model: model,
+			}, sw.ProjectID, api.SessionStatusIdle, func(txCtx context.Context, tx *sql.Tx) error {
+				return engine.LinkRunSessionTx(txCtx, tx, run.RunID, sessionID)
+			})
 			if err != nil {
 				return watch.StandingRunDispatchOutcome{}, err
 			}
-			sessionID = sess.ID
-			_ = engine.RecordChatProvenance(ctx, watch.StandingChatProvenance{
-				SessionID: sessionID,
-				ProjectID: sw.ProjectID,
-				WatchID:   sw.WatchID,
-				WatchName: sw.Name,
-				RunID:     run.RunID,
-			})
-			if linkErr := engine.LinkRunSession(ctx, run.RunID, sessionID); linkErr != nil {
-				slog.WarnContext(ctx, "link standing watch run session before dispatch", "run_id", run.RunID, "session_id", sessionID, "err", linkErr)
-				return watch.StandingRunDispatchOutcome{SessionID: sessionID}, linkErr
-			}
+			watch.NotifyEvents(b.watchStore())
 		}
 	} else {
 		sessionID = strings.TrimSpace(sw.Target.SessionID)
@@ -349,11 +296,11 @@ func dispatchStandingWatchRun(
 			if retryable {
 				return watch.StandingRunDispatchOutcome{SessionID: sessionID, BusyRetry: true}, nil
 			}
-			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, errors.New("target chat is not eligible for automatic admission")
+			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, engine.TargetUnavailable(ctx, sw)
 		}
 	}
 	if b.workflows != nil && b.workflows.Manager != nil && b.workflows.Manager.Ambient != nil {
-		if _, wfErr := b.workflows.Manager.Ambient.EnsureSessionWorkflow(ownerCtx, sessionID); wfErr != nil {
+		if wfErr := attachWatchWorkflow(ownerCtx, b.workflows.Manager.Ambient, sessionID, sw); wfErr != nil {
 			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, wfErr
 		}
 	}
@@ -372,11 +319,33 @@ func dispatchStandingWatchRun(
 	}
 	runCtx := people.WithoutCaller(context.WithoutCancel(ctx))
 	runCtx, releaseOutcome := actionoutcome.Producer(runCtx)
+	if !sw.AllowUnpriced {
+		runCtx = cost.WithRequiredLedger(runCtx, run.RunID)
+	}
+	runCtx = hitl.WithCheckpointExecution(runCtx, func(waitCtx context.Context, checkpointID string) (func(context.Context) error, error) {
+		if err := engine.MarkWaitingForOwnerByID(waitCtx, run.RunID, sessionID, checkpointID); err != nil {
+			return nil, err
+		}
+		return func(resumeCtx context.Context) error {
+			resumeCtx, cancel := context.WithCancel(resumeCtx)
+			defer cancel()
+			detach := tracker.onShutdown(cancel)
+			defer detach()
+			return engine.AwaitResume(resumeCtx, sw.ProjectID, run.RunID, sessionID)
+		}, nil
+	})
 	existingChat := sw.Target.Kind == "existing_chat"
 	tracker.enter(sessionID)
 	wg.Add(1)
 	go func(runID, sid string) {
 		defer wg.Done()
+		finish := func(status watch.WatchRunStatus) error {
+			err := engine.FinishDispatch(runCtx, runID, sid, status)
+			if err != nil {
+				slog.WarnContext(runCtx, "watch outcome deferred", "run_id", runID, "error", err)
+			}
+			return err
+		}
 		defer releaseOutcome()
 		leftTracker := false
 		leaveTracker := func() {
@@ -393,7 +362,7 @@ func dispatchStandingWatchRun(
 			eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(turnCtx, sid)
 			if !eligible {
 				if retryable {
-					requeueErr := engine.RequeueBusyRunByID(runCtx, runID)
+					requeueErr := finish(watch.RunPending)
 					unlockDispatch()
 					leaveTracker()
 					if requeueErr == nil {
@@ -405,7 +374,7 @@ func dispatchStandingWatchRun(
 				}
 				unlockDispatch()
 				slog.WarnContext(runCtx, "standing watch existing_chat target ineligible at admission", "run_id", runID, "session_id", sid)
-				_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
+				_ = engine.TargetUnavailable(runCtx, sw)
 				return
 			}
 			defer unlockDispatch()
@@ -414,10 +383,10 @@ func dispatchStandingWatchRun(
 		var resp *promptresult.Result
 		dispatch := func(ctx context.Context) error {
 			var err error
-			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, func() error {
-				admitted = true
-				return nil
-			})
+			if err := engine.ValidateRunExecution(ctx, sw); err != nil {
+				return err
+			}
+			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, engine.RunAdmission(runID, sid, func() { admitted = true }))
 			return err
 		}
 		var runErr error
@@ -426,21 +395,26 @@ func dispatchStandingWatchRun(
 		} else {
 			runErr = dispatch(turnCtx)
 		}
+		var daily *watch.DailyCapReachedError
 		switch {
-		case errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFenced)
+		case errors.Is(runErr, watch.ErrStandingBusy):
+			_ = finish(watch.RunPending)
+		case errors.As(runErr, &daily):
+			_ = finish(watch.RunSkippedDailyCap)
+		case errors.Is(runErr, watch.ErrStandingWithdrawn) || errors.Is(runErr, watch.ErrSessionStopped):
+			_ = finish(watch.RunCanceled)
+		case errors.Is(runErr, cost.ErrWatchAccounting) || errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
+			_ = finish(watch.RunFenced)
 		case errors.Is(runErr, lifecycle.ErrStopping):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCanceled)
+			_ = finish(watch.RunCanceled)
 		case runErr != nil:
 			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "err", runErr)
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
+			_ = finish(watch.RunFailed)
 		case !admitted:
 			slog.WarnContext(runCtx, "standing watch run turn blocked before admission", "run_id", runID, "session_id", sid)
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
-		case sessionHasOpenCheckpoint(b, runCtx, sid):
-			_ = engine.MarkWaitingForOwnerByID(runCtx, runID, sid)
+			_ = finish(watch.RunFailed)
 		default:
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCompleted)
+			_ = finish(watch.RunCompleted)
 		}
 	}(run.RunID, sessionID)
 	return watch.StandingRunDispatchOutcome{SessionID: sessionID}, nil

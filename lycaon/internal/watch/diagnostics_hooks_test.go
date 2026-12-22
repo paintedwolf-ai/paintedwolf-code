@@ -2,7 +2,9 @@ package watch
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -68,8 +71,8 @@ func TestWatchDiagProductionHooksCleanCollectAndAmbientWake(t *testing.T) {
 	}
 
 	woke, err := TryScheduleAmbientWake(t.Context(), store, owner.SessionID, AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
-			return onAdmitted()
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
+			return admitTestWake(ctx, store, admission)
 		},
 	})
 	testutil.FailErr(t, "schedule ambient wake", err)
@@ -254,7 +257,18 @@ func TestWatchDiagHistoricalStopFencePreservedAfterSessionResume(t *testing.T) {
 
 	testutil.FailErr(t, "fence session", store.FenceSessions(t.Context(), []string{owner.SessionID}))
 	clk.Advance(2 * time.Second)
-	testutil.FailErr(t, "commit post-fence ambient wake", commitAmbientWakeAdmission(t.Context(), store, owner.SessionID, batch.DeliveryID))
+	tx, err := database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin admission", err)
+	_, err = commitAmbientWakeTx(t.Context(), store, tx, owner.SessionID, batch)
+	_ = tx.Rollback()
+	if !errors.Is(err, errWakeWithdrawn) {
+		t.Fatalf("stop did not revoke admission: %v", err)
+	}
+	// Inject a contradictory observation directly at the diagnostics boundary.
+	var seq int64
+	var stopped sql.NullString
+	testutil.FailErr(t, "read fence", database.QueryRowContext(t.Context(), "SELECT stop_fence_seq,stopped_at FROM watch_session_state WHERE session_id=?", owner.SessionID).Scan(&seq, &stopped))
+	observeCommittedDeliveryBoundary(store, store.diagnostics, owner.SessionID, "", batch.DeliveryID, "ambient_wake", true, nil, parseHistoricalStopFence(owner.SessionID, seq, stopped, diagClockDomain(clk)), batch, clk.Now())
 
 	// Resume session (clear stopped_at) BEFORE releasing the async diagnostic worker.
 	_, err = database.ExecContext(t.Context(), `UPDATE watch_session_state SET stopped_at = NULL WHERE session_id = ?`, owner.SessionID)

@@ -239,12 +239,11 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	turn := e.cache.LoadTurn(sess.ID)
-	hadWatchReservation := turn.PendingWatches.DeliveryID != ""
 	if err := contextAssembler.prepareWatchDelivery(ctx, sess, turn); err != nil {
 		return nil, err
 	}
 	defer func() {
-		if retErr != nil && !hadWatchReservation && turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
+		if retErr != nil && turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
 			_ = deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sess.ID, turn.PendingWatches)
 			turn.PendingWatches = inject.WatchDelivery{}
 		}
@@ -464,7 +463,6 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 			return err
 		}
 		turn.PendingWatches = inject.WatchDelivery{}
-		turn.WatchRequestSeq++
 	}
 	return nil
 }

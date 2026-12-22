@@ -35,13 +35,13 @@ func hostSignalForOrigin(origin store.PromptSubmissionOrigin) *promptinput.HostS
 	}
 }
 
-// HostTurnWithAdmission admits and executes one host receipt; onAdmitted, when set, runs once it is admitted.
+// HostTurnWithAdmission admits and executes one host receipt.
 func (m *Service) HostTurnWithAdmission(
 	ctx context.Context,
 	sessionID string,
 	origin store.PromptSubmissionOrigin,
 	in promptinput.Input,
-	onAdmitted func() error,
+	admission *store.SubmissionAdmission,
 ) (*promptresult.Result, error) {
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, fmt.Errorf("prompt manager unavailable")
@@ -58,12 +58,18 @@ func (m *Service) HostTurnWithAdmission(
 	if operationID == "" {
 		operationID = uuid.NewString()
 	}
-	row, _, err := m.admitPrompt(ctx, sessionID, operationID, origin, in, in)
+	if admission != nil && admission.Eligible != nil && !admission.Eligible(ctx) {
+		return nil, nil
+	}
+	row, created, err := m.admitPrompt(ctx, sessionID, operationID, origin, in, in, admission)
 	if err != nil {
 		return nil, err
 	}
-	if onAdmitted != nil {
-		if err := onAdmitted(); err != nil {
+	if admission != nil && admission.BeforeCommit != nil && !created {
+		return nil, nil
+	}
+	if admission != nil && admission.AfterCommit != nil {
+		if err := admission.AfterCommit(); err != nil {
 			return nil, err
 		}
 	}

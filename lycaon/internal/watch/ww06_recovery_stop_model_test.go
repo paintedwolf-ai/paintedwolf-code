@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -292,8 +293,8 @@ func checkWW06RestartAtAdmission(t *testing.T, base time.Time) {
 	wireGate := func(st *Store) {
 		st.SetAmbientWakeGate(AmbientWakeGate{
 			SessionEligible: func(context.Context, string) (bool, bool) { return eligible, !eligible },
-			DispatchTurn: func(_ context.Context, _, submissionID, _ string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
+			DispatchTurn: func(ctx context.Context, _, submissionID, _ string, admission *sessionstore.SubmissionAdmission) error {
+				if err := admitTestWake(ctx, st, admission); err != nil {
 					return err
 				}
 				admittedIDs = append(admittedIDs, submissionID)
@@ -474,8 +475,8 @@ func TestWW06C20StopFenceSessionsInProcess(t *testing.T) {
 		var admitted []string
 		store.SetAmbientWakeGate(AmbientWakeGate{
 			SessionEligible: func(context.Context, string) (bool, bool) { return eligible, !eligible },
-			DispatchTurn: func(_ context.Context, _, subID, _ string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
+			DispatchTurn: func(ctx context.Context, _, subID, _ string, admission *sessionstore.SubmissionAdmission) error {
+				if err := admitTestWake(ctx, store, admission); err != nil {
 					return err
 				}
 				admitted = append(admitted, subID)
@@ -501,6 +502,7 @@ func TestWW06C20StopFenceSessionsInProcess(t *testing.T) {
 			Evidence:     map[string]any{"turn": 1},
 		}, nil)
 		testutil.FailErr(t, "record turn-1 match", err)
+		driveWake(t, store)
 		if !ok || len(admitted) != 1 {
 			t.Fatalf("expected turn-1 wake admission: ok=%v admitted=%v", ok, admitted)
 		}
@@ -572,9 +574,9 @@ func checkWW06StopWhileRootAndWorkerWatchesPark(t *testing.T, base time.Time) {
 		leaseWakes.Add(1)
 	})
 	store.SetAmbientWakeGate(AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
 			wakeAdmissions.Add(1)
-			return onAdmitted()
+			return admitTestWake(ctx, store, admission)
 		},
 	})
 
@@ -754,11 +756,12 @@ func checkWW06SamplerConcurrencyAndRelease(t *testing.T, base time.Time) {
 		if i == 5 {
 			o = otherOwner
 		}
+		id := testdbseed.InsertProjectRoot(t, store.db, o.ProjectID, dir)
 		rec, err := store.Register(t.Context(), RegisterRequest{
 			Owner: o,
 			Authority: Authority{
 				RootSessionID: o.SessionID,
-				Roots:         []WatchRootGrant{{Label: "repo", RootID: "repo", Path: dir}},
+				Roots:         []WatchRootGrant{{Label: "repo", RootID: id, Path: dir}},
 			},
 			Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "."}},
 		})
@@ -817,8 +820,8 @@ func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 
 	admittedBySession := map[string][]string{}
 	gate := AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, sessionID, _, text string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, sessionID, _, text string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			admittedBySession[sessionID] = append(admittedBySession[sessionID], text)
@@ -853,6 +856,7 @@ func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 			Evidence:     map[string]any{"burst": i},
 		}, nil)
 		testutil.FailErr(t, "record noisy burst match", err)
+		driveWake(t, store)
 	}
 	if got := len(admittedBySession[owner.SessionID]); got != DefaultHourlyWakeBudget {
 		t.Fatalf("session-1 wakes = %d, want %d", got, DefaultHourlyWakeBudget)
@@ -866,6 +870,7 @@ func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 		Evidence:     map[string]any{"session": "session-2"},
 	}, nil)
 	testutil.FailErr(t, "record quiet session-2 match", err)
+	driveWake(t, store)
 	if got := len(admittedBySession[otherOwner.SessionID]); got != 1 {
 		t.Fatalf("session-2 starved during session-1 noisy burst: wakes=%d, want 1", got)
 	}
@@ -880,6 +885,7 @@ func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 	// Advance 1 hour -> coalesced retry admits remaining matches 13..15 in one batch.
 	clock.Advance(time.Hour)
 	testutil.FailErr(t, "advance due after 1h window", store.AdvanceDue(t.Context()))
+	driveWake(t, store)
 	if got := len(admittedBySession[owner.SessionID]); got != DefaultHourlyWakeBudget+1 {
 		t.Fatalf("coalesced retry count = %d, want %d", got, DefaultHourlyWakeBudget+1)
 	}
@@ -1108,7 +1114,7 @@ func (m *ww06RefModel) tryAmbientWake(sess *ww06RefSession) int {
 			claimed++
 		}
 		w.PendingOccs = nil
-		if w.State == StateTerminal && w.Outcome == OutcomeCompleted {
+		if w.State == StateTerminal {
 			w.SlotReleased = true
 		}
 	}
@@ -1137,7 +1143,7 @@ func (m *ww06RefModel) settleSelectedLeaseIfReady(sess *ww06RefSession) bool {
 			claimed++
 		}
 		w.PendingOccs = nil
-		if w.State == StateTerminal && w.Outcome == OutcomeCompleted {
+		if w.State == StateTerminal {
 			w.SlotReleased = true
 		}
 	}
@@ -1232,8 +1238,8 @@ type ww06Divergence struct {
 func wireWW06ReplayCallbacks(st *Store) {
 	st.SetLeaseWakeHandler(func(context.Context, awaitstore.Lease, awaitstore.Condition) {})
 	st.SetAmbientWakeGate(AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
-			return onAdmitted()
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
+			return admitTestWake(ctx, st, admission)
 		},
 	})
 }
@@ -1297,6 +1303,12 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 					Deadline:   clock.Now().Add(5 * time.Minute),
 				},
 			})
+			if sess.Stopped {
+				if !errors.Is(err, ErrSessionStopped) || res.Parked || len(res.Matches) != 0 {
+					return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("stopped wait admitted result=%+v error=%v", res, err), Choices: ops, SourceFacts: map[string]any{"watch": w.Handle}}
+				}
+				break
+			}
 			if err != nil {
 				return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("SelectOrPark error: %v", err), Choices: ops, SourceFacts: map[string]any{"watch": w.Handle}}
 			}
@@ -1315,7 +1327,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 					w.DeliveredOcc[occ] = true
 				}
 				w.PendingOccs = nil
-				if w.State == StateTerminal && w.Outcome == OutcomeCompleted {
+				if w.State == StateTerminal {
 					w.SlotReleased = true
 				}
 			} else if w.State == StateTerminal {
@@ -1382,6 +1394,11 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 			}
 		}
 
+		for len(store.wakes.queue) > 0 {
+			id := <-store.wakes.queue
+			store.runWake(ctx, id)
+			model.tryAmbientWake(model.Sessions[id])
+		}
 		if divergence := replay.checkStoreParity(ctx, store, model, sessionIDs); divergence != nil {
 			return divergence
 		}
@@ -1509,7 +1526,7 @@ func (r ww06ReplayStep) collect(ctx context.Context, store *Store, owner Owner, 
 					w.DeliveredOcc[occ] = true
 				}
 				w.PendingOccs = nil
-				if w.State == StateTerminal && w.Outcome == OutcomeCompleted {
+				if w.State == StateTerminal {
 					w.SlotReleased = true
 				}
 			}
@@ -1570,9 +1587,9 @@ func (r ww06ReplayStep) interrupt(ctx context.Context, store *Store, sid string,
 		if w.State == StateLive {
 			w.State = StateTerminal
 			w.Outcome = OutcomeCanceled
-			w.SlotReleased = true
-			w.PendingOccs = nil
 		}
+		w.SlotReleased = true
+		w.PendingOccs = nil
 	}
 	if clearFence {
 		if err := store.ClearSessionStopFence(ctx, sid); err != nil {

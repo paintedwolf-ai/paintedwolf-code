@@ -167,6 +167,7 @@ var (
 	operationGetProjectSourceWalkSummary        = generatedOperation{ID: "getProjectSourceWalkSummary", Method: "GET", Path: "/v1/projects/{id}/source/walk-summary", Params: []string{"id"}}
 	operationGetProjectTrust                    = generatedOperation{ID: "getProjectTrust", Method: "GET", Path: "/v1/projects/{id}/trust", Params: []string{"id"}}
 	operationGetProjectWatch                    = generatedOperation{ID: "getProjectWatch", Method: "GET", Path: "/v1/projects/{id}/watches/{watch_id}", Params: []string{"id", "watch_id"}}
+	operationGetProjectWatchSnapshot            = generatedOperation{ID: "getProjectWatchSnapshot", Method: "GET", Path: "/v1/projects/{id}/watches", Params: []string{"id"}}
 	operationGetReviewSettings                  = generatedOperation{ID: "getReviewSettings", Method: "GET", Path: "/v1/settings/review"}
 	operationGetSecretIgnoreCandidate           = generatedOperation{ID: "getSecretIgnoreCandidate", Method: "GET", Path: "/v1/projects/{id}/secret-ignore-candidates/{candidate_id}", Params: []string{"id", "candidate_id"}}
 	operationGetSecurityScannersSettings        = generatedOperation{ID: "getSecurityScannersSettings", Method: "GET", Path: "/v1/settings/security-scanners"}
@@ -231,7 +232,6 @@ var (
 	operationListProjectSourceSymbols           = generatedOperation{ID: "listProjectSourceSymbols", Method: "GET", Path: "/v1/projects/{id}/source/symbols", Params: []string{"id"}}
 	operationListProjectSourceVersions          = generatedOperation{ID: "listProjectSourceVersions", Method: "GET", Path: "/v1/projects/{id}/source/versions", Params: []string{"id"}}
 	operationListProjectSourceWalk              = generatedOperation{ID: "listProjectSourceWalk", Method: "GET", Path: "/v1/projects/{id}/source/walk", Params: []string{"id"}}
-	operationListProjectWatches                 = generatedOperation{ID: "listProjectWatches", Method: "GET", Path: "/v1/projects/{id}/watches", Params: []string{"id"}}
 	operationListProjects                       = generatedOperation{ID: "listProjects", Method: "GET", Path: "/v1/projects"}
 	operationListProviderKinds                  = generatedOperation{ID: "listProviderKinds", Method: "GET", Path: "/v1/provider-kinds"}
 	operationListProviders                      = generatedOperation{ID: "listProviders", Method: "GET", Path: "/v1/providers"}
@@ -541,6 +541,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationGetProjectSourceWalkSummary,
 	operationGetProjectTrust,
 	operationGetProjectWatch,
+	operationGetProjectWatchSnapshot,
 	operationGetReviewSettings,
 	operationGetSecretIgnoreCandidate,
 	operationGetSecurityScannersSettings,
@@ -605,7 +606,6 @@ var allGeneratedOperations = []generatedOperation{
 	operationListProjectSourceSymbols,
 	operationListProjectSourceVersions,
 	operationListProjectSourceWalk,
-	operationListProjectWatches,
 	operationListProjects,
 	operationListProviderKinds,
 	operationListProviders,

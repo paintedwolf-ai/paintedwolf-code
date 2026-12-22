@@ -11,6 +11,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -193,8 +194,8 @@ func TestAmbientWakeNoWorkflowActiveWorkflowHoldsAndWorkerExclusion(t *testing.T
 			}
 			return workflowRunning, true
 		},
-		DispatchTurn: func(_ context.Context, _, submissionID, text string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, _, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			admittedTurns = append(admittedTurns, submissionID+":"+text)
@@ -216,6 +217,7 @@ func TestAmbientWakeNoWorkflowActiveWorkflowHoldsAndWorkerExclusion(t *testing.T
 		Evidence: map[string]any{"step": "no_workflow"},
 	}, nil)
 	testutil.FailErr(t, "match idle no workflow", err)
+	driveWake(t, store)
 	if len(admittedTurns) != 1 || !strings.Contains(admittedTurns[0], "no_workflow") {
 		t.Fatalf("expected 1 ambient wake with no workflow, got %v", admittedTurns)
 	}
@@ -227,6 +229,7 @@ func TestAmbientWakeNoWorkflowActiveWorkflowHoldsAndWorkerExclusion(t *testing.T
 		Evidence: map[string]any{"step": "held"},
 	}, nil)
 	testutil.FailErr(t, "match during pending input", err)
+	driveWake(t, store)
 	if len(admittedTurns) != 1 {
 		t.Fatalf("pending input failed to block ambient wake: %v", admittedTurns)
 	}
@@ -280,8 +283,8 @@ func TestAmbientWakeRollingHourlyBudgetAndRestartedCoalescedRetry(t *testing.T) 
 	store, clock, database, owner := openTestWatchStore(t)
 	var admittedBatches []string
 	gate := AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, _, _, text string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			admittedBatches = append(admittedBatches, text)
@@ -307,6 +310,7 @@ func TestAmbientWakeRollingHourlyBudgetAndRestartedCoalescedRetry(t *testing.T) 
 			Evidence:     map[string]any{"tick": i},
 		}, nil)
 		testutil.FailErr(t, "record budget tick", err)
+		driveWake(t, store)
 	}
 	if len(admittedBatches) != DefaultHourlyWakeBudget {
 		t.Fatalf("admitted wakes in 1h = %d, want %d", len(admittedBatches), DefaultHourlyWakeBudget)
@@ -322,6 +326,7 @@ func TestAmbientWakeRollingHourlyBudgetAndRestartedCoalescedRetry(t *testing.T) 
 
 	clock.Advance(time.Hour)
 	testutil.FailErr(t, "advance due after budget window", restarted.AdvanceDue(t.Context()))
+	driveWake(t, restarted)
 	if len(admittedBatches) != DefaultHourlyWakeBudget+1 {
 		t.Fatalf("coalesced retry did not admit exactly once: got %d", len(admittedBatches))
 	}

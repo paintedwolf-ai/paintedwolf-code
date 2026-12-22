@@ -591,7 +591,7 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 			}
 		}
 		admitted := false
-		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{}, func() error { admitted = true; return nil })
+		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{}, &store.SubmissionAdmission{AfterCommit: func() error { admitted = true; return nil }})
 		testutil.FailErr(t, "held automatic turn", err)
 		if admitted || failures != attempt {
 			t.Fatalf("automatic retry: admitted=%v failures=%d", admitted, failures)

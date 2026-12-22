@@ -209,11 +209,11 @@ func TestParkedProgramInterruptions(t *testing.T) {
 			if status != "interrupted" || winner.Kind != "program_done" || winner.Outcome != "interrupted" || winner.Code != toolrejection.ToolOwnerInterruptedCode || winner.Report != partial {
 				t.Fatalf("lease %s winner %+v", status, winner)
 			}
-			ended := f.loop.Deliveries.TakeEndedWaits(parkSession)
+			ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), parkSession)
 			if len(ended) != 1 || WaitEndedText(ended[0]) != "Wait ended: program_done (interrupted). Code: TOOL_OWNER_INTERRUPTED\n\n"+partial {
 				t.Fatalf("ended waits %+v", ended)
 			}
-			if again := f.loop.Deliveries.TakeEndedWaits(parkSession); len(again) != 0 {
+			if again := f.loop.Deliveries.TakeEndedWaits(t.Context(), parkSession); len(again) != 0 {
 				t.Fatalf("ended waits delivered twice: %+v", again)
 			}
 			call.parked.Settle(t.Context(), "late result", nil)
@@ -233,7 +233,7 @@ func TestForgottenSessionStopsItsParkedProgram(t *testing.T) {
 	if status, _ := f.lease(t, call.parked.LeaseID()); status != "interrupted" {
 		t.Fatalf("forgotten session lease %s", status)
 	}
-	if ended := f.loop.Deliveries.TakeEndedWaits(parkSession); len(ended) != 0 {
+	if ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), parkSession); len(ended) != 0 {
 		t.Fatalf("a forgotten session kept ended waits %+v", ended)
 	}
 }
@@ -384,7 +384,7 @@ func TestParkedPromotionSerializesAnInterruptionOrProgramEnd(t *testing.T) {
 				switch event {
 				case "interrupt":
 					if status != "interrupted" || winner.Outcome != "interrupted" || winner.Report != "interrupted result" ||
-						len(call.interrupted) != 1 || len(f.loop.Deliveries.TakeEndedWaits(parkSession)) != 1 {
+						len(call.interrupted) != 1 || len(f.loop.Deliveries.TakeEndedWaits(t.Context(), parkSession)) != 1 {
 						t.Fatalf("interruption status %q winner %+v, calls %d", status, winner, len(call.interrupted))
 					}
 				case "end":

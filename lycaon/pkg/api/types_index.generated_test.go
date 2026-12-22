@@ -508,7 +508,7 @@ var generatedDTOs = map[string]any{
 	"ProjectTrustReview":                    api.ProjectTrustReview{},
 	"ProjectTrustSurface":                   api.ProjectTrustSurface{},
 	"ProjectWatch":                          api.ProjectWatch{},
-	"ProjectWatchListResponse":              api.ProjectWatchListResponse{},
+	"ProjectWatchSnapshot":                  api.ProjectWatchSnapshot{},
 	"PromoteProjectRequest":                 api.PromoteProjectRequest{},
 	"PromptAcceptedResponse":                api.PromptAcceptedResponse{},
 	"PromptAttachmentPart":                  api.PromptAttachmentPart{},

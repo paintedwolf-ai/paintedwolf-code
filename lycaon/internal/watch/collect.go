@@ -31,10 +31,9 @@ type redactedMatchEvidence struct {
 }
 
 func redactRecordedMatch(m RecordedMatch, watchID, reason string) RecordedMatch {
-	ref := strings.TrimSpace(m.RetainedRef)
-	if ref == "" {
-		ref = "restricted:" + strings.TrimSpace(watchID)
-	}
+	ref := "restricted:" + strings.TrimSpace(watchID)
+	m.ReceiptHandle = ""
+	m.OccurrenceID = ""
 	raw, err := json.Marshal(redactedMatchEvidence{
 		Kind:        m.SourceKind,
 		Outcome:     "redacted",
@@ -72,9 +71,17 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if existing, ok, err := findRequestBatchTx(ctx, tx, owner.SessionID, requestKey); err != nil || ok {
+	if stopped, err := isStoppedTx(ctx, tx, owner.SessionID); err != nil || stopped || isTreeStopping(s, owner.SessionID) {
+		return CollectedBatch{}, false, err
+	}
+	if existing, ok, err := findRequestBatchTx(ctx, tx, owner, requestKey); err != nil || ok {
 		if err != nil {
 			return CollectedBatch{}, false, err
+		}
+		if hidden, err := filterDeliveryTx(ctx, s, tx, owner, existing.Matches, existing.DecisionStatus); err != nil {
+			return CollectedBatch{}, false, err
+		} else if hidden {
+			existing.Overflow = nil
 		}
 		if err := tx.Commit(); err != nil {
 			return CollectedBatch{}, false, err
@@ -100,15 +107,18 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 		if len(pending) == 0 {
 			continue
 		}
-		allowed, revokeReason := checkWatchAuthority(s, ctx, reg)
-		if overflow == nil && reg.Lifecycle.Overflow != nil {
+		allowed, revokeReason, err := checkWatchAuthority(s, ctx, reg)
+		if err != nil {
+			return CollectedBatch{}, false, err
+		}
+		if allowed && overflow == nil && reg.Lifecycle.Overflow != nil {
 			cp := *reg.Lifecycle.Overflow
 			overflow = &cp
 		}
 		tookFromWatch := false
 		for _, m := range pending {
 			m.Handle = reg.Handle
-			if !allowed {
+			if !allowed || m.Restricted {
 				m = redactRecordedMatch(m, reg.WatchID, revokeReason)
 			}
 			entryBytes := len(m.Evidence) + 64
@@ -122,7 +132,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 		}
 		if tookFromWatch {
 			watchIDs = append(watchIDs, reg.WatchID)
-			if ds := extractDecisionStatusMap(reg.Cursors); len(ds) > 0 {
+			if ds := extractDecisionStatusMap(reg.Cursors); allowed && len(ds) > 0 {
 				if decisionStatus == nil {
 					decisionStatus = make(map[string]map[string]string)
 				}
@@ -172,11 +182,13 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 		string(mJSON), string(wJSON), string(pJSON), nowStr); err != nil {
 		return CollectedBatch{}, false, err
 	}
+	for _, m := range claimed {
+		if _, err := claimPresentationTx(ctx, tx, now, owner, m.OccurrenceID, ClaimCollectedFrame, false, deliveryID); err != nil {
+			return CollectedBatch{}, false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return CollectedBatch{}, false, err
-	}
-	for _, m := range claimed {
-		_, _ = ClaimPresentation(ctx, s, owner, m.OccurrenceID, ClaimCollectedFrame, false, deliveryID)
 	}
 	return batch, true, nil
 }
@@ -193,11 +205,14 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil || stopped || isTreeStopping(s, sessionID) {
+		return err
+	}
 	var watchIDsJSON, payloadJSON, workerJobID, state string
 	err = tx.QueryRowContext(ctx,
-		`SELECT watch_ids_json, payload_json, COALESCE(worker_job_id, ''), state FROM watch_deliveries WHERE delivery_id = ? AND session_id = ?`,
+		`SELECT watch_ids_json, payload_json, COALESCE(worker_job_id, ''), state FROM watch_deliveries WHERE delivery_id = ? AND session_id = ? AND destination_kind='request'`,
 		strings.TrimSpace(deliveryID), strings.TrimSpace(sessionID)).Scan(&watchIDsJSON, &payloadJSON, &workerJobID, &state)
-	if errors.Is(err, sql.ErrNoRows) || state == "committed" {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && state != "reserved") {
 		return nil
 	}
 	if err != nil {
@@ -215,14 +230,18 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	}
 	diagEnabled := s.diagnostics.Enabled()
 	var watchIDs []string
-	_ = json.Unmarshal([]byte(watchIDsJSON), &watchIDs)
+	if err := json.Unmarshal([]byte(watchIDsJSON), &watchIDs); err != nil {
+		return err
+	}
 	var regOwners map[string]regOwnerFact
 	if diagEnabled {
 		regOwners = make(map[string]regOwnerFact, len(watchIDs))
 	}
 	for _, wID := range watchIDs {
 		reg, err := loadRegistrationByIDTx(ctx, tx, wID)
-		if err == nil {
+		if err != nil {
+			return err
+		} else {
 			if diagEnabled {
 				regOwners[reg.WatchID] = regOwnerFact{
 					watchID:     reg.WatchID,
@@ -231,26 +250,29 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 					workerJobID: reg.Owner.WorkerJobID,
 				}
 			}
-			if err := releaseCompletedOneShotSlotTx(ctx, tx, &reg, nowStr); err != nil {
+			if err := releaseTerminalSlotTx(ctx, tx, &reg, nowStr); err != nil {
 				return err
 			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
 	}
 	owner := SessionOwner(sessionID)
 	if workerJobID != "" {
 		owner = JobOwner(sessionID, workerJobID)
 	}
 	var batch CollectedBatch
-	if json.Unmarshal([]byte(payloadJSON), &batch) == nil {
-		for _, m := range batch.Matches {
-			_ = MarkPresentationAdmitted(ctx, s, owner, m.OccurrenceID, deliveryID)
+	if err := json.Unmarshal([]byte(payloadJSON), &batch); err != nil {
+		return err
+	}
+	for _, m := range batch.Matches {
+		if err := admitPresentation(ctx, tx, owner, m.OccurrenceID, deliveryID); err != nil {
+			return err
 		}
-		if diagEnabled {
-			observeCommittedDeliveryBoundary(s, s.diagnostics, sessionID, workerJobID, deliveryID, "collected_frame", false, regOwners, nil, batch, s.clock.Now().UTC())
-		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if diagEnabled {
+		observeCommittedDeliveryBoundary(s, s.diagnostics, sessionID, workerJobID, deliveryID, "collected_frame", false, regOwners, nil, batch, s.clock.Now().UTC())
 	}
 	return nil
 }
@@ -266,38 +288,24 @@ func ReleaseCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID st
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var state, payloadJSON, workerJobID string
+	var state, workerJobID string
 	err = tx.QueryRowContext(ctx,
-		`SELECT state, payload_json, COALESCE(worker_job_id, '') FROM watch_deliveries WHERE delivery_id = ? AND session_id = ?`,
-		strings.TrimSpace(deliveryID), strings.TrimSpace(sessionID)).Scan(&state, &payloadJSON, &workerJobID)
-	if errors.Is(err, sql.ErrNoRows) || state != "reserved" {
+		`SELECT state, COALESCE(worker_job_id, '') FROM watch_deliveries WHERE delivery_id = ? AND session_id = ? AND destination_kind='request'`,
+		strings.TrimSpace(deliveryID), strings.TrimSpace(sessionID)).Scan(&state, &workerJobID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && state != "reserved") {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_matches SET reservation_state = 'pending', delivery_id = NULL WHERE delivery_id = ? AND reservation_state = 'reserved'`,
-		deliveryID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM watch_deliveries WHERE delivery_id = ? AND state = 'reserved'`,
-		deliveryID); err != nil {
+	if err := releaseReservationTx(ctx, tx, sessionID, deliveryID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	owner := SessionOwner(sessionID)
-	if workerJobID != "" {
-		owner = JobOwner(sessionID, workerJobID)
-	}
-	var batch CollectedBatch
-	if json.Unmarshal([]byte(payloadJSON), &batch) == nil {
-		for _, m := range batch.Matches {
-			_, _ = ClaimPresentation(ctx, s, owner, m.OccurrenceID, ClaimWatchEvidence, false, "")
-		}
+	if workerJobID == "" {
+		s.OfferAmbientWake(sessionID)
 	}
 	return nil
 }
@@ -345,11 +353,11 @@ func FormatCollectedBatch(batch CollectedBatch) string {
 	return b.String()
 }
 
-func findRequestBatchTx(ctx context.Context, tx *sql.Tx, sessionID, requestKey string) (CollectedBatch, bool, error) {
+func findRequestBatchTx(ctx context.Context, tx *sql.Tx, owner Owner, requestKey string) (CollectedBatch, bool, error) {
 	var payload, state string
 	err := tx.QueryRowContext(ctx,
-		`SELECT payload_json, state FROM watch_deliveries WHERE session_id = ? AND destination_kind = 'request' AND destination_id = ?`,
-		sessionID, requestKey).Scan(&payload, &state)
+		`SELECT payload_json, state FROM watch_deliveries WHERE session_id = ? AND destination_kind = 'request' AND destination_id = ? AND COALESCE(worker_job_id,'')=?`,
+		owner.SessionID, requestKey, owner.WorkerJobID).Scan(&payload, &state)
 	if errors.Is(err, sql.ErrNoRows) || state == "released" {
 		return CollectedBatch{}, false, nil
 	}

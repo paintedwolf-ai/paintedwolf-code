@@ -47,7 +47,7 @@ func TestRealEvaluatorSleepInterruptsAtTheWaitingStatement(t *testing.T) {
 	f, clock := newRealEvaluatorFixture(t)
 	parked := f.parkCall(t, "external -- /bin/echo start; sleep 600; external -- /bin/echo never")
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(f.Session)
+	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
 	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != toolrejection.ToolOwnerInterruptedCode {
 		t.Fatalf("ended waits %+v", ended)
 	}
@@ -93,7 +93,7 @@ func TestRealEvaluatorOutputSubstitutionInterruptsThroughTheLease(t *testing.T) 
 	f, clock := newRealEvaluatorFixture(t)
 	parked := f.parkCall(t, "true >(sleep 600)")
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(f.Session)
+	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
 	if len(ended) != 1 {
 		t.Fatalf("ended waits %+v", ended)
 	}

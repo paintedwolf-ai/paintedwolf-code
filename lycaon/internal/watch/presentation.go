@@ -56,24 +56,34 @@ func ClaimPresentation(
 	if owner.SessionID == "" || occurrenceID == "" {
 		return PresentationDecision{Granted: true}, nil
 	}
-	scope := owner.Destination()
-	if owner.WorkerJobID != "" {
-		scope = "job:" + owner.WorkerJobID
-	}
-	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
-	desiredState := "queued"
-	if admitted {
-		desiredState = "admitted"
-	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return PresentationDecision{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	decision, err := claimPresentationTx(ctx, tx, s.clock.Now(), owner, occurrenceID, kind, admitted, receiptID)
+	if err != nil {
+		return PresentationDecision{}, err
+	}
+	return decision, tx.Commit()
+}
+func claimPresentationTx(ctx context.Context, tx *sql.Tx, now time.Time, owner Owner, occurrenceID string, kind PresentationKind, admitted bool, receiptID string) (PresentationDecision, error) {
+	if occurrenceID == "" {
+		return PresentationDecision{Granted: true}, nil
+	}
+	scope := owner.Destination()
+	if owner.WorkerJobID != "" {
+		scope = "job:" + owner.WorkerJobID
+	}
+	nowStr := now.UTC().Format(time.RFC3339Nano)
+	desiredState := "queued"
+	if admitted {
+		desiredState = "admitted"
+	}
+
 	var existingID, existingKind, existingState, existingReceipt string
-	err = tx.QueryRowContext(ctx, `SELECT claim_id, claim_kind, state, receipt_id
+	err := tx.QueryRowContext(ctx, `SELECT claim_id, claim_kind, state, receipt_id
 		FROM watch_presentation_claims
 		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
 		owner.SessionID, scope, occurrenceID).Scan(&existingID, &existingKind, &existingState, &existingReceipt)
@@ -84,9 +94,6 @@ func ClaimPresentation(
 			VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
 			claimID, owner.SessionID, owner.WorkerJobID, scope, occurrenceID,
 			string(kind), desiredState, strings.TrimSpace(receiptID), nowStr); err != nil {
-			return PresentationDecision{}, err
-		}
-		if err := tx.Commit(); err != nil {
 			return PresentationDecision{}, err
 		}
 		return PresentationDecision{Granted: true}, nil
@@ -116,9 +123,6 @@ func ClaimPresentation(
 			string(kind), desiredState, nextReceipt, existingID); err != nil {
 			return PresentationDecision{}, err
 		}
-		if err := tx.Commit(); err != nil {
-			return PresentationDecision{}, err
-		}
 		return PresentationDecision{Granted: true, TransferredKick: true}, nil
 	}
 
@@ -133,9 +137,6 @@ func ClaimPresentation(
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_presentation_claims
 			SET claim_kind = ?, state = ?, receipt_id = ? WHERE claim_id = ?`,
 			string(kind), desiredState, nextReceipt, existingID); err != nil {
-			return PresentationDecision{}, err
-		}
-		if err := tx.Commit(); err != nil {
 			return PresentationDecision{}, err
 		}
 		return PresentationDecision{Granted: true}, nil
@@ -163,17 +164,13 @@ func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, 
 	return err
 }
 
-// MarkPresentationAdmitted marks a queued claim admitted with its receipt ID.
-func MarkPresentationAdmitted(ctx context.Context, s *Store, owner Owner, occurrenceID, receiptID string) error {
-	if !s.Configured() {
-		return nil
-	}
+func admitPresentation(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID, receiptID string) error {
 	owner = owner.Normalized()
 	scope := owner.Destination()
 	if owner.WorkerJobID != "" {
 		scope = "job:" + owner.WorkerJobID
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE watch_presentation_claims
+	_, err := tx.ExecContext(ctx, `UPDATE watch_presentation_claims
 		SET state = 'admitted', receipt_id = CASE WHEN ? != '' THEN ? ELSE receipt_id END
 		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
 		strings.TrimSpace(receiptID), strings.TrimSpace(receiptID), owner.SessionID, scope, strings.TrimSpace(occurrenceID))

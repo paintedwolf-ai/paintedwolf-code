@@ -26,6 +26,9 @@ func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registr
 		}
 	}
 
+	if err := releaseWatchReservationsTx(ctx, tx, reg); err != nil {
+		return CancelReceipt{}, nil, err
+	}
 	unclaimed, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
 	if err != nil {
 		return CancelReceipt{}, nil, err
@@ -45,6 +48,8 @@ func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registr
 	var matchIDs []string
 	var bounded []RecordedMatch
 	usedBytes := 0
+	var omitted []string
+	var omittedCount int
 	for _, m := range unclaimed {
 		m.Handle = reg.Handle
 		matchIDs = append(matchIDs, m.MatchID)
@@ -52,6 +57,11 @@ func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registr
 		if len(bounded) == 0 || usedBytes+entryBytes <= MaxBatchBytes {
 			bounded = append(bounded, m)
 			usedBytes += entryBytes
+		} else {
+			omittedCount++
+			if len(omitted) < MaxBufferedMatches {
+				omitted = append(omitted, m.MatchID)
+			}
 		}
 	}
 	for _, id := range matchIDs {
@@ -63,12 +73,13 @@ func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registr
 	}
 
 	receipt := CancelReceipt{
-		ReceiptID:         receiptID,
-		WatchID:           reg.WatchID,
-		Handle:            reg.Handle,
-		State:             StateTerminal,
-		Outcome:           finalOutcome,
-		UnclaimedMatches:  bounded,
+		ReceiptID:        receiptID,
+		WatchID:          reg.WatchID,
+		Handle:           reg.Handle,
+		State:            StateTerminal,
+		Outcome:          finalOutcome,
+		UnclaimedMatches: bounded,
+		OmittedMatches:   omittedCount, OmittedMatchRefs: omitted,
 		Overflow:          reg.Lifecycle.Overflow,
 		PriorDeliveryRefs: priorRefs,
 	}
@@ -151,10 +162,23 @@ func expireWatch(ctx context.Context, s *Store, watchID string, now time.Time) e
 		}
 		return nil
 	}
-	if err := transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now); err != nil {
+	return commitExpiry(ctx, s, tx, reg, now)
+}
+
+func expiredAgent(reg Registration, now time.Time) bool {
+	return reg.Owner.Kind != OwnerPerson && reg.Lifecycle.State == StateLive && !reg.Lifecycle.ExpiresAt.After(now)
+}
+
+func commitExpiry(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, now time.Time) error {
+	return commitTerminalObservation(ctx, s, tx, reg, OutcomeExpired, now)
+}
+func commitTerminalObservation(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, outcome TerminalOutcome, now time.Time) error {
+	if err := transitionTerminalTx(ctx, tx, reg, outcome, now); err != nil {
 		return err
 	}
-	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+	if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+		return err
+	}
 	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
 	if err != nil {
 		return err
@@ -195,12 +219,15 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 	var retiredIDs []string
 	var wokeAll []wokeLease
 	for _, reg := range regs {
-		if reg.Lifecycle.State != StateLive {
+		if reg.Lifecycle.State != StateLive && reg.Lifecycle.SlotReleased {
 			continue
 		}
 		_, woke, cErr := cancelRegistrationTx(ctx, s, tx, reg, OutcomeCanceled, now)
 		if cErr != nil {
 			return cErr
+		}
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+			return err
 		}
 		retiredIDs = append(retiredIDs, reg.WatchID)
 		wokeAll = append(wokeAll, woke...)
@@ -211,6 +238,7 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	NotifyEvents(s)
 	for _, wID := range retiredIDs {
 		retireWatchRuntime(s, wID)
 	}
@@ -220,6 +248,38 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 		if !stopped {
 			notifyLeaseWake(s, ctx, w.lease, w.winner)
 		}
+	}
+	return nil
+}
+
+func expireSelectedTx(ctx context.Context, s *Store, tx *sql.Tx, regs []Registration, now time.Time) (bool, error) {
+	changed := false
+	for i, reg := range regs {
+		if !expiredAgent(reg, now) {
+			continue
+		}
+		if err := transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now); err != nil {
+			return false, err
+		}
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+			return false, err
+		}
+		updated, err := loadRegistrationByIDTx(ctx, tx, reg.WatchID)
+		if err != nil {
+			return false, err
+		}
+		regs[i] = updated
+		changed = true
+	}
+	return changed, nil
+}
+
+func commitSelection(s *Store, tx *sql.Tx, expired bool) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if expired {
+		NotifyEvents(s)
 	}
 	return nil
 }
@@ -247,16 +307,9 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 	if err != nil {
 		return err
 	}
-	for i := range regs {
-		if regs[i].Lifecycle.State == StateLive && !regs[i].Lifecycle.ExpiresAt.After(now) {
-			if err := transitionTerminalTx(ctx, tx, regs[i], OutcomeExpired, now); err != nil {
-				return err
-			}
-			regs[i], err = loadRegistrationByIDTx(ctx, tx, regs[i].WatchID)
-			if err != nil {
-				return err
-			}
-		}
+	expired, err := expireSelectedTx(ctx, s, tx, regs, now)
+	if err != nil {
+		return err
 	}
 
 	nowStr := now.UTC().Format(time.RFC3339Nano)
@@ -277,7 +330,7 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 			if err != nil {
 				return err
 			}
-			if err := tx.Commit(); err != nil {
+			if err := commitSelection(s, tx, expired); err != nil {
 				return err
 			}
 			for _, r := range regs {
@@ -317,7 +370,7 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 		if err != nil {
 			return err
 		}
-		if err := tx.Commit(); err != nil {
+		if err := commitSelection(s, tx, expired); err != nil {
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 1 {
@@ -335,7 +388,7 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 			nextDue = r.Lifecycle.ExpiresAt
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commitSelection(s, tx, expired); err != nil {
 		return err
 	}
 	if !nextDue.IsZero() {

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -45,6 +46,7 @@ func newWW04ToolRegistry(t *testing.T, store *Store) (*tools.DefaultRegistry, st
 	testutil.FailErr(t, "NewCatalogRegistry", err)
 
 	rootDir := t.TempDir()
+	testdbseed.InsertProjectRootWithID(t, store.db, testdbseed.DefaultProjectID, "repo", rootDir)
 	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(rootDir, ".git", "refs", "heads"), 0o755))
 	testutil.FailErr(t, "write .git/HEAD", os.WriteFile(filepath.Join(rootDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 
@@ -361,8 +363,8 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 		trialStore.SetAmbientWakeGate(AmbientWakeGate{
 			SessionEligible: func(_ context.Context, _ string) (bool, bool) { return true, false },
 			WorkflowAdmit:   func(_ context.Context, _ string) (bool, bool) { return true, false },
-			DispatchTurn: func(_ context.Context, _, submissionID, _ string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
+			DispatchTurn: func(ctx context.Context, _, submissionID, _ string, admission *sessionstore.SubmissionAdmission) error {
+				if err := admitTestWake(ctx, trialStore, admission); err != nil {
 					return err
 				}
 				wakeDeliveryID.Store(submissionID)
@@ -377,8 +379,8 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 		trialStore.SetAmbientWakeGate(AmbientWakeGate{
 			SessionEligible: func(_ context.Context, _ string) (bool, bool) { return allowWake.Load(), true },
 			WorkflowAdmit:   func(_ context.Context, _ string) (bool, bool) { return true, false },
-			DispatchTurn: func(_ context.Context, _, submissionID, _ string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
+			DispatchTurn: func(ctx context.Context, _, submissionID, _ string, admission *sessionstore.SubmissionAdmission) error {
+				if err := admitTestWake(ctx, trialStore, admission); err != nil {
 					return err
 				}
 				wakeDeliveryID.Store(submissionID)
@@ -913,8 +915,8 @@ func checkWW04WatchRolesAndHolds(t *testing.T, base time.Time) {
 		WorkflowAdmit: func(_ context.Context, _ string) (bool, bool) {
 			return !approvalHold, true
 		},
-		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, _, _, text string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			admittedCount++

@@ -519,9 +519,23 @@ func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 
 		var wakeText string
 		ok, err := watch.TryScheduleAmbientWake(t.Context(), h.watches, h.session.ID, watch.AmbientWakeGate{
-			DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
+			DispatchTurn: func(ctx context.Context, _, _, text string, admission *store.SubmissionAdmission) error {
+				if !admission.Eligible(ctx) {
+					t.Fatal("wake refused")
+				}
+				tx, err := h.store.DB().BeginTx(ctx, nil)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = tx.Rollback() }()
+				if err := admission.BeforeCommit(ctx, tx); err != nil {
+					return err
+				}
+				if err := tx.Commit(); err != nil {
+					return err
+				}
 				wakeText = text
-				return onAdmitted()
+				return admission.AfterCommit()
 			},
 		})
 		testutil.FailErr(t, "schedule wake", err)

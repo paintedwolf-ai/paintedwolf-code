@@ -2,9 +2,9 @@ package assembly
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,12 +24,16 @@ func (e *turnContextAssembler) prepareWatchDelivery(ctx context.Context, sess *a
 	if recorder == nil || sess == nil || turn == nil || turn.PromptTurnSeq <= 0 {
 		return nil
 	}
-	if turn.PendingWatches.DeliveryID != "" {
-		return nil
+	requestKey, err := inject.WatchRequestKey(ctx)
+	if err != nil {
+		return err
 	}
-	seq := turn.PromptTurnSeq
-	reqSeq := turn.WatchRequestSeq
-	requestKey := fmt.Sprintf("req:%s:%d:%d", strings.TrimSpace(sess.ID), seq, reqSeq)
+	if requestKey == "" {
+		requestKey = turn.PendingWatches.RequestKey
+	}
+	if requestKey == "" {
+		requestKey = "render:" + uuid.NewString()
+	}
 	delivery, err := recorder.PrepareWatches(ctx, sess, requestKey)
 	if err != nil {
 		return err

@@ -174,14 +174,23 @@ func (l *WaitDeliveries) rememberEndedWait(sessionID string, winner awaitstore.C
 
 // TakeEndedWaits returns, once, the wait ends the session's next turn opens
 // with, oldest first.
-func (l *WaitDeliveries) TakeEndedWaits(sessionID string) []awaitstore.Condition {
+func (l *WaitDeliveries) TakeEndedWaits(ctx context.Context, sessionID string) []awaitstore.Condition {
 	if l == nil {
 		return nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	l.endedMu.Lock()
-	defer l.endedMu.Unlock()
 	ended := l.endedWaits[sessionID]
 	delete(l.endedWaits, sessionID)
+	l.endedMu.Unlock()
+	for i, winner := range ended {
+		presented, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", winner)
+		if err != nil {
+			winner.Report = ""
+			ended[i] = winner
+			continue
+		}
+		ended[i] = presented
+	}
 	return ended
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -26,8 +27,8 @@ func TestSessionTreeStopFencesAndCancelsExplicitDerivedAndChildWatches(t *testin
 
 	var wakeAdmissions atomic.Int32
 	store.SetAmbientWakeGate(AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			wakeAdmissions.Add(1)
@@ -170,9 +171,9 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 	var ambientWakes int
 	store.SetAmbientWakeGate(AmbientWakeGate{
 		SessionEligible: func(context.Context, string) (bool, bool) { return false, true },
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
 			ambientWakes++
-			return onAdmitted()
+			return admitTestWake(ctx, store, admission)
 		},
 	})
 
@@ -217,9 +218,9 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 	testutil.FailErr(t, "cancel wake watch in idle chat", err)
 	store.SetAmbientWakeGate(AmbientWakeGate{
 		SessionEligible: func(context.Context, string) (bool, bool) { return true, false },
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
 			ambientWakes++
-			return onAdmitted()
+			return admitTestWake(ctx, store, admission)
 		},
 	})
 	if woke, err := store.TriggerAmbientWake(t.Context(), owner.SessionID); err != nil || woke || ambientWakes != 0 {
@@ -261,9 +262,9 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 	var postRestartWakes atomic.Int32
 	restarted := NewStore(database, clock)
 	restarted.SetAmbientWakeGate(AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
 			postRestartWakes.Add(1)
-			return onAdmitted()
+			return admitTestWake(ctx, restarted, admission)
 		},
 	})
 	testutil.FailErr(t, "recover stopped session on restart", restarted.Recover(t.Context()))

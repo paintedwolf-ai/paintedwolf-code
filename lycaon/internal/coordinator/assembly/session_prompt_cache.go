@@ -20,7 +20,6 @@ type TurnAssemblyScratch struct {
 	PendingKickIDs             []string
 	PendingMessages            MessageDelivery
 	PendingWatches             inject.WatchDelivery
-	WatchRequestSeq            int
 	StablePrompt               string
 	StablePromptKey            string
 	BoardBlock                 string

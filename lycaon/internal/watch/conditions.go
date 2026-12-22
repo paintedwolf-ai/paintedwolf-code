@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
+
 	"path"
-	"path/filepath"
+
 	"sort"
 	"strconv"
 	"strings"
@@ -76,7 +76,7 @@ func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, 
 		if allowed != nil && !allowed[kind] {
 			return nil, notAllowedReject(kind, profileID, allowed)
 		}
-		cond, err := parseSingleWatchCondition(prefix, kind, obj, now, effectiveExpiry, deps, sessionID, roots)
+		cond, err := parseSingleWatchCondition(prefix, kind, obj, now, effectiveExpiry, deps, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +103,7 @@ func allowedConditionsForCall(profiles map[string]map[string]bool, profileID str
 	return out
 }
 
-func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string, roots []projectroot.RootRef) (awaitstore.Condition, error) {
+func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string) (awaitstore.Condition, error) {
 	if err := checkAllowedConditionKeys(prefix, kind, obj); err != nil {
 		return awaitstore.Condition{}, err
 	}
@@ -143,9 +143,9 @@ func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, eff
 	case "port_ready":
 		return parsePortWatchCondition(prefix, obj)
 	case "file_change":
-		return parseFileChangeCondition(prefix, obj, roots)
+		return parseFileChangeCondition(prefix, obj)
 	case "git_ref":
-		return parseGitRefCondition(prefix, obj, roots)
+		return parseGitRefCondition(prefix, obj)
 	case "timer":
 		return parseTimerCondition(prefix, obj, now, effectiveExpiry)
 	default:
@@ -311,8 +311,8 @@ func parsePortWatchCondition(prefix string, obj map[string]any) (awaitstore.Cond
 	return awaitstore.Condition{Kind: "port_ready", Host: host, Port: uint16(portVal)}, nil
 }
 
-func parseFileChangeCondition(prefix string, obj map[string]any, roots []projectroot.RootRef) (awaitstore.Condition, error) {
-	rootLabel, _, err := resolveRootArg(prefix+".root", obj["root"], roots, false)
+func parseFileChangeCondition(prefix string, obj map[string]any) (awaitstore.Condition, error) {
+	rootLabel, err := rootSelector(prefix+".root", obj["root"])
 	if err != nil {
 		return awaitstore.Condition{}, err
 	}
@@ -339,15 +339,10 @@ func parseFileChangeCondition(prefix string, obj map[string]any, roots []project
 	return cond, nil
 }
 
-func parseGitRefCondition(prefix string, obj map[string]any, roots []projectroot.RootRef) (awaitstore.Condition, error) {
-	rootLabel, rootPath, err := resolveRootArg(prefix+".root", obj["root"], roots, true)
+func parseGitRefCondition(prefix string, obj map[string]any) (awaitstore.Condition, error) {
+	rootLabel, err := rootSelector(prefix+".root", obj["root"])
 	if err != nil {
 		return awaitstore.Condition{}, err
-	}
-	if rootPath != "" {
-		if _, statErr := os.Stat(filepath.Join(rootPath, ".git")); statErr != nil {
-			return awaitstore.Condition{}, invalidField(prefix+".root", fmt.Sprintf("root %q is not a Git repository or worktree", rootLabel))
-		}
 	}
 	ref, ok := obj["ref"].(string)
 	ref = strings.TrimSpace(ref)
@@ -386,8 +381,8 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 		}
 		delay, ok := strictInt64(obj["delay_ms"])
 		maxDelay := effectiveExpiry.Sub(now).Milliseconds()
-		if !ok || delay < 1000 || delay > maxDelay {
-			return awaitstore.Condition{}, invalidField(prefix+".delay_ms", "delay_ms must be between 1000 and remaining time before expires_at")
+		if !ok || delay < 1000 || delay > maxDelay || time.Duration(delay)*time.Millisecond >= effectiveExpiry.Sub(now) {
+			return awaitstore.Condition{}, invalidField(prefix+".delay_ms", "delay_ms must be at least 1000 and fire before expires_at")
 		}
 		return awaitstore.Condition{Kind: "timer", DelayMS: delay}, nil
 	}
@@ -398,7 +393,7 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 	if hasAt {
 		atStr, ok := obj["at"].(string)
 		atStr = strings.TrimSpace(atStr)
-		parsedAt, parseErr := time.ParseInLocation("2006-01-02T15:04", atStr, loc)
+		parsedAt, parseErr := resolveCivilMinute(atStr, loc)
 		if !ok || parseErr != nil {
 			return awaitstore.Condition{}, invalidField(prefix+".at", "timer.at must be local YYYY-MM-DDTHH:MM to the minute")
 		}
@@ -582,26 +577,12 @@ func nonOutsideRoots(roots []projectroot.RootRef) []projectroot.RootRef {
 	return out
 }
 
-func resolveRootArg(field string, raw any, roots []projectroot.RootRef, _ bool) (string, string, error) {
+func rootSelector(field string, raw any) (string, error) {
 	label, ok := raw.(string)
-	label = strings.TrimPrefix(strings.TrimSpace(label), "@")
-	if !ok || label == "" {
-		return "", "", invalidField(field, "root label is required")
+	if !ok || strings.TrimSpace(label) == "" {
+		return "", invalidField(field, "root label is required")
 	}
-	candidates := nonOutsideRoots(roots)
-	if len(candidates) == 0 {
-		return label, "", nil
-	}
-	for _, r := range candidates {
-		cand := strings.TrimPrefix(strings.TrimSpace(r.Label), "@")
-		if cand == label || strings.TrimSpace(r.ID) == label {
-			if cand != "" {
-				return cand, r.Path, nil
-			}
-			return label, r.Path, nil
-		}
-	}
-	return "", "", invalidField(field, fmt.Sprintf("unauthorized or unknown root label %q", label))
+	return label, nil
 }
 
 func cleanRelativeWatchPath(field string, raw any, allowDot bool) (string, error) {
