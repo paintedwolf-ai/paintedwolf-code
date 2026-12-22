@@ -563,6 +563,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			path := "lycaon/" + tc.file
 			row := argumentCase{
 				tc.rule, tc.file, strings.Replace(tc.files[path], tc.bad, "$", 1),

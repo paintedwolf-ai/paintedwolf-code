@@ -30,10 +30,11 @@ func probe(command, label string) bool { return strings.HasPrefix($, "git") }
 			policyPackages("conditions", "confine", "guidance", "hitl", "llm/providers", "mcp", "oar", "secretmint", "settings", "toolexecution", "toolhost", "tools"),
 		},
 	} {
-		t.Run(tc.rule, tc.check)
+		tc.run(t, tc.rule)
 	}
 	for _, method := range []string{"Match", "MatchCovering"} {
 		t.Run(method, func(t *testing.T) {
+			t.Parallel()
 			tc := argumentCase{
 				"sensitive-path-classification-has-one-source", "internal/sensitivepath/check.go",
 				`package sensitivepath
@@ -48,6 +49,7 @@ func probe(c *Catalog) { c.$("file") }
 		})
 	}
 	t.Run("publication", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"compaction-has-one-writer", "internal/session/history/view.go",
 			`package history
@@ -77,7 +79,10 @@ func probe() { _ = hitl.CheckpointRequest{Kind: api.$} }
 			"package security\nconst suite = \"$\"\n", "installedhelper", "http", 2, map[string]string{"lycaon/internal/app/app.go": "package app\n"},
 		},
 	} {
-		t.Run(tc.rule, func(t *testing.T) { tc.checkKey(t, forbiddencalls.Family, tc.file) })
+		t.Run(tc.rule, func(t *testing.T) {
+			t.Parallel()
+			tc.checkKey(t, forbiddencalls.Family, tc.file)
+		})
 	}
 }
 
@@ -93,6 +98,7 @@ func policyPackages(dirs ...string) map[string]string {
 func TestGuidanceSites(t *testing.T) {
 	t.Parallel()
 	t.Run("emission", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"guidance-no-inline-emission", "internal/coordinator/kick/emission.go",
 			`package kick
@@ -108,6 +114,7 @@ func probe(k KickEngine) { k.$() }
 		tc.checkKey(t, forbiddencalls.Family, "QueuePendingText")
 	})
 	t.Run("hint", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"tool-envelope-no-inline-hint-consts", "internal/scan/hints.go",
 			"package scan\nconst result$ = \"No matches\"\n", "Hint", "Label", 2, map[string]string{
@@ -118,6 +125,7 @@ func probe(k KickEngine) { k.$() }
 		tc.checkKey(t, forbiddencalls.Family, tc.file+":<package>")
 	})
 	t.Run("copy", func(t *testing.T) {
+		t.Parallel()
 		const message = "Select an existing workspace before editing files in this repository."
 		tc := argumentCase{
 			"production-go-holds-no-catalog-copy", "internal/app/message.go",
@@ -139,6 +147,6 @@ func probe(err error, tag string) bool { return strings.Contains($, "timeout") }
 `, "err.Error()", "tag", 3, policyPackages("coordinator/loopwake", "workflow"),
 		},
 	} {
-		t.Run(tc.rule, tc.check)
+		tc.run(t, tc.rule)
 	}
 }

@@ -45,7 +45,7 @@ func probe(value string) { fmt.Sprintf(format, value) }
 			context, file,
 			`package db
 import "database/sql"
-const q = "SEL" + "ECT 1"
+const q = "SELECT " + "1"
 func probe(db *sql.DB) { db.$ }
 `, "Query(q)", "QueryContext(nil, q)", 4, nil,
 		},
@@ -91,7 +91,10 @@ func probe(db *sql.DB) { $.QueryContext(nil, "SELECT 1") }
 `, "db", "index{}", 5, stores,
 		},
 	} {
-		t.Run(name, func(t *testing.T) { tc.checkFamily(t, sqlschema.Family) })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.checkFamily(t, sqlschema.Family)
+		})
 	}
 }
 
@@ -119,6 +122,7 @@ func probe() string { return "$ FROM sessions WHERE id = ?" }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			key := file
 			if name == "session" {
 				key += ":probe"
@@ -145,6 +149,9 @@ func IsNoRows(error) bool { return false }
 			prelude + "func probe(err error) bool { return err == $ }\n", "sql.ErrNoRows", "sql.ErrTxDone", 4, nil,
 		},
 	} {
-		t.Run(name, func(t *testing.T) { tc.checkFamily(t, sqlschema.Family) })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.checkFamily(t, sqlschema.Family)
+		})
 	}
 }

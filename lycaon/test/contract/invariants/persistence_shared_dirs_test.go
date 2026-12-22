@@ -110,3 +110,34 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectoryRoleFollowsTheOperand(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]argumentCase{
+		"local alias": {
+			"persistence-no-shared-dir-removal-outside-pruners", "internal/blobstore/paths.go",
+			`package blobstore
+import ("os"; "path/filepath")
+func probe(path string) {
+ parent := filepath.$(path)
+ alias := parent
+ _ = os.Remove(alias)
+}
+`, "Dir", "Base", 6, persistenceSharedDirsTree,
+		},
+		"caller": {
+			"persistence-no-shared-dir-removal-outside-pruners", "internal/blobstore/paths.go",
+			`package blobstore
+import ("os"; "path/filepath")
+func visit(path string) { probe(filepath.$(path)) }
+func probe(dir string) { _ = os.Remove(dir) }
+`, "Dir", "Base", 4, persistenceSharedDirsTree,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
+			tc.checkRule(t, rule, tc.file+":probe")
+		})
+	}
+}
