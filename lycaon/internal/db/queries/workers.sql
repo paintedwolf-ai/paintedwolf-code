@@ -109,18 +109,18 @@ WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 -- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-    body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    body, artifact_ref, needs_reply, operation_id, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorkerMessageBySeq :one
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
 
 -- name: ListOutstandingWorkerMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
   ON o.worker_id = m.worker_id AND o.round = m.round_ordinal AND o.seq = m.seq
@@ -138,7 +138,7 @@ ORDER BY m.seq LIMIT sqlc.arg(page_limit);
 
 -- name: ListUnappliedRoundInstructions :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
@@ -188,7 +188,7 @@ WHERE m.worker_id = sqlc.arg(worker_id)
 
 -- name: ListWorkerRoundOpeningMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_round_openings o
 JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
 WHERE o.worker_id = sqlc.arg(worker_id) AND o.round = sqlc.arg(round)
@@ -205,7 +205,7 @@ WHERE id = sqlc.arg(id) AND parent_session_id = sqlc.arg(parent_session_id);
 
 -- name: ListWorkerMessagesBefore :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);

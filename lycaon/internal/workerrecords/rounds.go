@@ -159,7 +159,6 @@ type RoundStart struct {
 	Goal            string          `json:"goal,omitempty"`
 	AgentType       string          `json:"agent_type,omitempty"`
 	ScopeMode       string          `json:"scope_mode,omitempty"`
-	ReplyTo         []int64         `json:"reply_to,omitempty"`
 }
 
 // RoundStartReceipt names the round and its starting instruction.
@@ -183,11 +182,6 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != "read" && start.ScopeMode != "write") {
 		return RoundStartReceipt{}, ErrInvalidProfile
 	}
-	replyTargets, err := normalizeReplyTargets(0, start.ReplyTo)
-	if err != nil {
-		return RoundStartReceipt{}, err
-	}
-	start.ReplyTo = replyTargets
 	return run(ctx, s, actor, op, "start_round", []any{workerID, start}, func(q *db.Queries, _ *sql.Tx) (RoundStartReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
@@ -196,9 +190,6 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
 			return RoundStartReceipt{}, ErrRoundUnsettled
 		} else if !db.IsNoRows(err) {
-			return RoundStartReceipt{}, err
-		}
-		if err := validateReplyTargets(ctx, q, w, sideCoordinator, replyTargets); err != nil {
 			return RoundStartReceipt{}, err
 		}
 		job, err := q.GetWorkerJobBinding(ctx, start.JobID)
@@ -263,16 +254,13 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
 			ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
 			RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: start.Instruction,
-			ReplyToSeq: nullInt(firstReplySeq(replyTargets)), OperationID: op.ID, CreatedAt: now,
+			OperationID: op.ID, CreatedAt: now,
 		}); err != nil {
 			return RoundStartReceipt{}, err
 		}
 		if err := q.InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
 			WorkerID: w.ID, Round: ordinal, Seq: seq,
 		}); err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if err := recordMessageReplies(ctx, q, w, actor, seq, false, replyTargets, now); err != nil {
 			return RoundStartReceipt{}, err
 		}
 		return RoundStartReceipt{RoundReceipt: RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID}, InstructionSeq: seq}, nil

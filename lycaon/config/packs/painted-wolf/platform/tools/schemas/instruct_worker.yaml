@@ -1,5 +1,5 @@
 tags: [workers]
-description: Direct an existing worker. A running worker gets the instruction before its next model call; a stopped worker starts a new round in the same conversation. Use answer_decision when it is asking.
+description: Direct a worker you already started. A working worker gets the instruction before its next model call; a worker that delivered, finished or failed starts one new round in the same conversation, with what it already knows. Send related follow-up work here rather than starting a new worker. A worker that is asking a question needs answer_decision instead.
 schema:
   type: object
   properties:
@@ -11,19 +11,9 @@ schema:
       description: What to do next. Corrections need no restated brief.
     brief:
       type: string
-      description: New standing goal, only when the goal changes.
+      description: A new standing goal, only when the goal itself changes.
     agent_type:
       type: string
-      description: Change the worker's agent between rounds; scope follows the agent. Refused while working, for reviewers/plan-bound workers, or from write to read with open changes.
-    reply_to:
-      description: Earlier worker message seq(s) this answers.
-      anyOf:
-        - type: integer
-          minimum: 1
-        - type: array
-          minItems: 1
-          items:
-            type: integer
-            minimum: 1
+      description: Change the worker's agent between rounds, such as a surveyor becoming the implementer. Scope follows the agent. Refused while it works, for reviewers and plan-bound workers, and from write to read while its changes are open.
   required: [worker, instructions]
   additionalProperties: false

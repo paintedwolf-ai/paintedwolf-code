@@ -1393,12 +1393,6 @@
       "emit": "guard:instruct_worker",
       "summary": "The worker's workspace needs recovery first."
     },
-    "INSTRUCT_WORKER_REPLY_UNKNOWN": {
-      "branch_instruction": "Branch on Code INSTRUCT_WORKER_REPLY_UNKNOWN; use message numbers from this worker, or omit reply_to",
-      "category": "recoverable",
-      "emit": "guard:instruct_worker",
-      "summary": "reply_to names no earlier message from this worker."
-    },
     "INSTRUCT_WORKER_WAITING": {
       "branch_instruction": "Branch on Code INSTRUCT_WORKER_WAITING; do not retry the same call",
       "category": "recoverable",

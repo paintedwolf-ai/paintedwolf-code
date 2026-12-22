@@ -2,7 +2,6 @@ package workerrecords
 
 import (
 	"context"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
@@ -37,46 +36,25 @@ func replyRequestFromRow(r db.WorkerReplyRequests) ReplyRequest {
 	}
 }
 
-// normalizeReplyTargets combines single and list reply targets, rejects
-// non-positive sequence numbers, and deduplicates while preserving order.
-func normalizeReplyTargets(single int64, list []int64) ([]int64, error) {
-	if single < 0 {
-		return nil, ErrReplyUnknown
-	}
-	if single == 0 && len(list) == 0 {
+// normalizeReplyTargets rejects non-positive sequence numbers and deduplicates
+// targets while preserving order.
+func normalizeReplyTargets(list []int64) ([]int64, error) {
+	if len(list) == 0 {
 		return nil, nil
 	}
-	seen := make(map[int64]struct{}, len(list)+1)
-	out := make([]int64, 0, len(list)+1)
-	add := func(seq int64) error {
+	seen := make(map[int64]struct{}, len(list))
+	out := make([]int64, 0, len(list))
+	for _, seq := range list {
 		if seq <= 0 {
-			return ErrReplyUnknown
+			return nil, ErrReplyUnknown
 		}
 		if _, ok := seen[seq]; ok {
-			return nil
+			continue
 		}
 		seen[seq] = struct{}{}
 		out = append(out, seq)
-		return nil
-	}
-	if single > 0 {
-		if err := add(single); err != nil {
-			return nil, err
-		}
-	}
-	for _, seq := range list {
-		if err := add(seq); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
-}
-
-func firstReplySeq(targets []int64) int64 {
-	if len(targets) == 0 {
-		return 0
-	}
-	return targets[0]
 }
 
 // validateReplyTargets confirms that every target is an earlier message on the
@@ -145,8 +123,9 @@ func recordMessageReplies(ctx context.Context, q *db.Queries, w db.Workers, acto
 	return nil
 }
 
-// attachReplyMetadata hydrates ReplyTo and ReplyState on a bounded slice of
-// messages from the same worker.
+// attachReplyMetadata hydrates ReplyTo from worker_message_replies and
+// ReplyState from worker_reply_requests on a bounded slice of messages from
+// the same worker.
 func attachReplyMetadata(ctx context.Context, q *db.Queries, workerID string, msgs []Message) error {
 	if len(msgs) == 0 {
 		return nil
@@ -187,34 +166,12 @@ func attachReplyMetadata(ctx context.Context, q *db.Queries, workerID string, ms
 	for i := range msgs {
 		if targets := repliesByMsg[msgs[i].Seq]; len(targets) > 0 {
 			msgs[i].ReplyTo = targets
-		} else if msgs[i].ReplyToSeq > 0 {
-			msgs[i].ReplyTo = []int64{msgs[i].ReplyToSeq}
 		}
 		if st, ok := stateBySeq[msgs[i].Seq]; ok {
 			msgs[i].ReplyState = st
 		}
 	}
 	return nil
-}
-
-// ValidateReplyTargets checks reply_to references for actor on workerID
-// without storing anything.
-func (s *Store) ValidateReplyTargets(ctx context.Context, actor Actor, workerID string, replyTo []int64) error {
-	if err := actor.check(); err != nil {
-		return err
-	}
-	targets, err := normalizeReplyTargets(0, replyTo)
-	if err != nil {
-		return err
-	}
-	if len(targets) == 0 {
-		return nil
-	}
-	w, sd, err := loadWorker(ctx, s.q, actor, strings.TrimSpace(workerID))
-	if err != nil {
-		return err
-	}
-	return validateReplyTargets(ctx, s.q, w, sd, targets)
 }
 
 // ReplyRequests lists all reply request rows for a worker in sequence order.
