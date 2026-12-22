@@ -19,7 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
-//go:embed testdata/compatibility-inventory/*.json
+//go:embed testdata/compatibility-inventory/*.json testdata/compatibility-inventory/reference.tags
 var compatibilityInventoryFS embed.FS
 
 // ScaleCorpusSeed is the fixed deterministic seed for the IS01/acceptance scale corpus.
@@ -385,9 +385,12 @@ type UpstreamOracleCase struct {
 
 // UpstreamOracleSuite holds the pinned upstream reference suite from IS01.
 type UpstreamOracleSuite struct {
-	SchemaVersion string               `json:"schema_version"`
-	Note          string               `json:"note"`
-	Oracles       []UpstreamOracleCase `json:"oracles"`
+	SchemaVersion     string               `json:"schema_version"`
+	Note              string               `json:"note"`
+	Versions          map[string]any       `json:"versions"`
+	ReplayEnv         map[string]string    `json:"replay_env"`
+	ReferenceTagsFile string               `json:"reference_tags_file"`
+	Oracles           []UpstreamOracleCase `json:"oracles"`
 }
 
 // LoadFzfInventory loads the frozen fzf v0.73.1 compatibility inventory.
@@ -479,4 +482,9 @@ func LoadUpstreamOracles() (UpstreamOracleSuite, error) {
 		return UpstreamOracleSuite{}, err
 	}
 	return suite, nil
+}
+
+// LoadReferenceTagsFile loads the frozen reference.tags fixture used by the upstream oracle suite.
+func LoadReferenceTagsFile() ([]byte, error) {
+	return compatibilityInventoryFS.ReadFile("testdata/compatibility-inventory/reference.tags")
 }
