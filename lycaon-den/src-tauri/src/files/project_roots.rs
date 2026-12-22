@@ -102,10 +102,11 @@ impl ProjectRootsCache {
     where
         F: FnMut(&SidecarInfo, &str, Option<&str>) -> Result<Vec<String>, String>,
     {
-        let project_id = validate_root_id(project_id, "project_id")?;
-        let worktree_id = worktree_id
-            .map(|id| validate_root_id(id, "worktree_id"))
-            .transpose()?;
+        let project_id = validate_project_id(project_id)?;
+        let worktree_id = worktree_id.map(str::trim);
+        if worktree_id.is_some_and(|id| uuid::Uuid::parse_str(id).is_err()) {
+            return Err("worktree_id is invalid".to_string());
+        }
         let endpoint = (sidecar.port, sidecar.generation);
 
         for _ in 0..MAX_REFRESH_ATTEMPTS {
@@ -207,19 +208,19 @@ pub(crate) fn active_sidecar(state: &SidecarState) -> Result<SidecarInfo, String
         .ok_or_else(|| "project root verification requires a running engine".to_string())
 }
 
-fn validate_root_id<'a>(raw: &'a str, field: &str) -> Result<&'a str, String> {
+fn validate_project_id(raw: &str) -> Result<&str, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(format!("{field} is required"));
+        return Err("project_id is required".to_string());
     }
     if trimmed.len() > MAX_PROJECT_ID_LEN {
-        return Err(format!("{field} is invalid"));
+        return Err("project_id is invalid".to_string());
     }
     if !trimmed
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
-        return Err(format!("{field} is invalid"));
+        return Err("project_id is invalid".to_string());
     }
     Ok(trimmed)
 }
@@ -246,7 +247,7 @@ fn fetch_project_roots(
         Ok(resp) => {
             let project: ProjectRootsResponse = serde_json::from_reader(resp.into_reader())
                 .map_err(|e| format!("decode project roots from engine: {e}"))?;
-            if worktree_id.is_none() && project.id.as_deref() != Some(project_id) {
+            if project.id.as_deref().map_or(worktree_id.is_none(), |id| id != project_id) {
                 return Err("engine returned mismatched project_id".to_string());
             }
             Ok(project
