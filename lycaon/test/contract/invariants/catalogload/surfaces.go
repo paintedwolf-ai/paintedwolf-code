@@ -51,9 +51,6 @@ var surfaces = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		seen := map[string]string{}
 		for id, label := range surfaceLabels(r) {
-			if r.Exempt(id) {
-				continue
-			}
 			site := surfaceSite(r, id)
 			first, _ := utf8.DecodeRuneInString(label)
 			switch {

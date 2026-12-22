@@ -30,7 +30,7 @@ func TestBindingInputs(t *testing.T) {
 	const kick = "on: gate.blocked\neffect: inform\nrender: coordinator-example\ninvariants: {trigger_class: "
 	const templates = platformPack + "guidance/"
 	guide := catalogPair("guidance-templates-have-inform-bindings", templates+"orphan.md", 0, "orphan", "Example", "", map[string]string{
-		templates + "coordinator-compose-done.md": "Done",
+		templates + "coordinator-closeout.md": "Done",
 	})
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("anchor-bindings-close-over-catalog-and-templates", anchorsFile, 2, "extra", base+suffix, base+", envelope: {}"+suffix, nil),
