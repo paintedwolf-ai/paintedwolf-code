@@ -160,7 +160,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 
 	// Failing control 4: missing expected root result (pass freezes two roots,
 	// only one root has scans/proof).
-	_, err = reopened.SQL().ExecContext(ctx,
+	_, err = reopened.ExecContext(ctx,
 		`UPDATE security_full_passes SET required_roots_json = ? WHERE id = ?`,
 		`[{"root_id":"root-app","incarnation":"inc-1"},{"root_id":"root-lib","incarnation":"inc-2"}]`, pass.ID,
 	)
@@ -173,7 +173,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 
 	// Failing control 5: historical row without frozen required roots stays
 	// incomplete and is distinguished from frozen passes.
-	_, err = reopened.SQL().ExecContext(ctx,
+	_, err = reopened.ExecContext(ctx,
 		`INSERT INTO security_full_passes (id, canonical_path, trigger, requested_at, started_at, required_roots_json, start_order)
 		 VALUES ('hist-1', ?, 'manual', ?, ?, '[]', 0)`,
 		canonical, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano),
@@ -195,7 +195,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	}
 
 	// Failing control 6: corrupt required_roots_json fails closed (never ignored).
-	_, err = reopened.SQL().ExecContext(ctx,
+	_, err = reopened.ExecContext(ctx,
 		`UPDATE security_full_passes SET required_roots_json = '{corrupt' WHERE id = 'hist-1'`,
 	)
 	testutil.FailErr(t, "corrupt required_roots_json", err)
