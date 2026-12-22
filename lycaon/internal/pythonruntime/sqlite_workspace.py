@@ -9,6 +9,7 @@ import json as _json
 import math as _math
 import os as _os
 import re as _re
+import sys as _sys
 
 from _sqlite3 import DatabaseError, ProgrammingError, Row, connect as _connect
 
@@ -51,8 +52,28 @@ def _request(action, **fields):
     if result.get("error") == "partial":
         raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
     if result.get("error"):
-        raise DatabaseError(result["error"])
+        exc = DatabaseError(result["error"])
+        refusal = result.get("refusal")
+        if type(refusal) is str and refusal:
+            exc._pw_refusal = refusal
+        raise exc
     return result
+
+
+_prev_excepthook = _sys.excepthook
+
+
+def _pw_excepthook(exc_type, exc_value, exc_tb):
+    refusal = getattr(exc_value, "_pw_refusal", None)
+    if type(refusal) is str and refusal:
+        try:
+            _request("unhandled_refusal", refusal=refusal)
+        except Exception:
+            pass
+    _prev_excepthook(exc_type, exc_value, exc_tb)
+
+
+_sys.excepthook = _pw_excepthook
 
 
 def _encode(value):

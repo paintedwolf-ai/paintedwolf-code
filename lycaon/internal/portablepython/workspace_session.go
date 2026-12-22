@@ -27,7 +27,8 @@ type workspaceSession struct {
 	copyState              *shell.CopyState
 	connectionID, cursorID string
 	cursor                 *shell.Cursor
-	recordsRefusal         error
+	refusals               map[string]error
+	unhandledRefusal       error
 	usage                  WorkspaceUsage
 }
 
@@ -96,18 +97,24 @@ func (s *workspaceSession) closeReader() error {
 	return err
 }
 
-func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
+func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	s.usage.Requests++
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{HostWorkCharged: 1 + uint64(len(b)/1024)})
 	if !s.alive() {
 		s.failed = true
-		return nil, nil
+		return nil, nil, false
 	}
 	req, err := parseWorkspaceFrame(b)
 	var reply workspaceReply
 	var guard *shell.Cursor
 	revoked := false
-	if validateErr := s.access.Validate(s.ctx); validateErr != nil {
+	if err == nil && req.Action == "unhandled_refusal" {
+		if refErr, ok := s.refusals[req.Refusal]; ok {
+			s.unhandledRefusal = refErr
+		} else {
+			err = errWorkspace
+		}
+	} else if validateErr := s.access.Validate(s.ctx); validateErr != nil {
 		// Root or authority revocation ends any open cursor immediately so no
 		// buffered rows can drain, while returning the typed host refusal code.
 		s.failed = true
@@ -129,39 +136,46 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	} else {
 		err = errWorkspace
 	}
+	isError := false
 	if err != nil {
+		isError = true
 		s.usage.Refused++
-		if isRecordsRefusal(err) {
-			s.recordsRefusal = err
+		var refusalToken string
+		if isRecordsRefusal(err) && len(s.refusals) < shell.MaxStatements {
+			if s.refusals == nil {
+				s.refusals = map[string]error{}
+			}
+			refusalToken = workspaceID()
+			s.refusals[refusalToken] = err
 		}
 		reason := s.access.Refusal(err)
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
 			reason = "partial"
 		}
-		reply = workspaceReply{Error: reason}
+		reply = workspaceReply{Error: reason, Refusal: refusalToken}
 		guard = nil
 	}
 	data, err := json.Marshal(reply)
 	if err != nil || len(data) > workspaceResponse || len(data) > workspaceTotal-s.usage.Bytes {
 		s.usage.Refused++
 		_ = s.closeReader()
-		return []byte(`{"error":"limit"}`), nil
+		return []byte(`{"error":"limit"}`), nil, true
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
 		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
 	})
 	if !s.alive() {
 		s.failed = true
-		return nil, nil
+		return nil, nil, false
 	}
-	if !revoked && reply.Error == "" && !s.valid() {
+	if !revoked && !isError && !s.valid() {
 		s.failed = true
 		_ = s.closeReader()
-		return nil, nil
+		return nil, nil, false
 	}
 	s.usage.Bytes += len(data)
-	return data, guard
+	return data, guard, isError
 }
 
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {

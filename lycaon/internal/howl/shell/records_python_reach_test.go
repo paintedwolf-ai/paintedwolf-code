@@ -126,6 +126,77 @@ func TestRecordsCountStarRecordsNonPersistableRead(t *testing.T) {
 	}
 }
 
+// TestRecordsOmittedSchemaAuthReadRespectsDatabaseKind verifies that omitted-
+// schema AuthRead (such as count(*) and EXISTS) maps records-database relations
+// only to records aliases and root-database relations only to root aliases,
+// including when both are attached and when one kind is withheld.
+func TestRecordsOmittedSchemaAuthReadRespectsDatabaseKind(t *testing.T) {
+	recReaders := &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{{MessageId: "m1", Ord: 1, Role: "user", CreatedAt: "2026-12-20T00:00:00Z", Body: "hello"}}, nil
+		},
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+			return []recordrelations.ObservationsRow{{HandleId: "h1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", CreatedAt: "2026-12-20T00:00:00Z"}}, nil
+		},
+	}
+	rootReaders := &recordrelations.Readers{
+		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+			return []recordrelations.ScanFindingsRow{{FindingId: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Message: "m"}}, nil
+		},
+	}
+	// Hold session + root, withhold sandbox.
+	reach := &recordrelations.Reach{
+		Kinds: map[recordrelations.Kind]bool{
+			recordrelations.SessionKind: true,
+			recordrelations.RootKind:    true,
+		},
+		Topology: recordrelations.Topology{SessionID: "s1"},
+	}
+	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", recReaders, reach),
+		"root.db":    newRootLease("root-1", staticSource{}, rootReaders, reach),
+	}}
+	cs := shell.NewCopyState()
+	rdr, err := shell.OpenReader(t.Context(), shell.Invocation{Args: []string{"records.db"}, Broker: broker, Budget: unlimitedBudget{}, CopyState: cs})
+	testutil.FailErr(t, "open reader", err)
+	defer func() { testutil.FailErr(t, "close reader", rdr.Close()) }()
+
+	att, err := rdr.Execute("ATTACH DATABASE ? AS app", shell.Parameters{Positional: []any{"root.db"}})
+	testutil.FailErr(t, "attach root", err)
+	testutil.FailErr(t, "close attach", att.Close())
+
+	for _, tc := range []struct {
+		sql  string
+		want int64
+	}{
+		{"SELECT count(*) FROM observations", 1},
+		{"SELECT EXISTS(SELECT 1 FROM messages)", 1},
+		{"SELECT count(*) FROM app.scan_findings", 1},
+		{"SELECT EXISTS(SELECT 1 FROM app.scan_findings)", 1},
+	} {
+		cur, err := rdr.Execute(tc.sql, shell.Parameters{})
+		testutil.FailErr(t, tc.sql, err)
+		row, err := cur.Next()
+		testutil.FailErr(t, "fetch "+tc.sql, err)
+		if len(row) != 1 || row[0] != tc.want {
+			t.Fatalf("%s: got %v, want [%d]", tc.sql, row, tc.want)
+		}
+		testutil.FailErr(t, "close "+tc.sql, cur.Close())
+	}
+	if !cs.HasNonPersistable() {
+		t.Fatal("CopyState did not record EXISTS read of non-persistable messages")
+	}
+
+	// Withheld sandbox relation under count(*) must still fail RecordsNotAvailable.
+	deniedCur, err := rdr.Execute("SELECT count(*) FROM processes", shell.Parameters{})
+	if err == nil {
+		_ = deniedCur.Close()
+	}
+	if shell.Kind(err) != shell.RecordsNotAvailable {
+		t.Fatalf("count(*) on withheld processes: kind=%q err=%v, want RecordsNotAvailable", shell.Kind(err), err)
+	}
+}
+
 // TestRecordsGitRelationsRemainReadOnlyInWritableSession verifies that Git
 // relations reject writes with RecordsReadOnly even on a writable root session.
 func TestRecordsGitRelationsRemainReadOnlyInWritableSession(t *testing.T) {

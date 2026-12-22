@@ -109,6 +109,7 @@ type workspaceFile struct {
 	request  bytes.Buffer
 	response []byte
 	guard    *shell.Cursor
+	isError  bool
 	offset   int
 	release  func()
 }
@@ -140,6 +141,7 @@ func (f *workspaceFile) clear() {
 	f.request = bytes.Buffer{}
 	f.response = nil
 	f.guard = nil
+	f.isError = false
 	f.d.active = nil
 	f.release()
 	f.release = nil
@@ -184,7 +186,7 @@ func (f *workspaceFile) Seek(offset int64, whence int) (int64, w.Errno) {
 	if offset != 0 || whence != io.SeekStart || f.response != nil {
 		return 0, w.EINVAL
 	}
-	f.response, f.guard = f.d.session.exchange(f.request.Bytes())
+	f.response, f.guard, f.isError = f.d.session.exchange(f.request.Bytes())
 	return 0, 0
 }
 func (f *workspaceFile) Read(p []byte) (int, w.Errno) {
@@ -201,6 +203,10 @@ func (f *workspaceFile) Read(p []byte) (int, w.Errno) {
 	return n, 0
 }
 func (f *workspaceFile) publish(send func() error) bool {
+	if !f.isError && f.d.session.access.Validate(f.d.session.ctx) != nil {
+		f.d.session.failed = true
+		return false
+	}
 	if f.guard == nil {
 		return send() == nil
 	}

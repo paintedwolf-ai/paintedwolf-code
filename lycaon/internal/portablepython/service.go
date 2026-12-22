@@ -785,7 +785,7 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 	}
 	resp.Workspace = workspace.session.usage
 	resp.Untrusted = workspace.session.copyState.Untrusted()
-	resp.RecordsRefusal = workspace.session.recordsRefusal
+	resp.RecordsRefusal = workspace.session.unhandledRefusal
 	if ref, refused := workspace.session.copyState.Refused(); refused {
 		resp.CopyRefused = ref
 		resp.CleanCompletion = false
