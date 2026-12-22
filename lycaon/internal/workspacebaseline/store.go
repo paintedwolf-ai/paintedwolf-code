@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +47,10 @@ type Walk func(context.Context, func(CaptureFile) error) error
 
 // Capture seals a manifest before its reference may be attached to a worker.
 func (s *Store) Capture(ctx context.Context, jobID string, walk Walk) (path string, err error) {
+	var projectID string
+	if s.db != nil && strings.TrimSpace(jobID) != "" {
+		_ = s.db.QueryRowContext(ctx, `SELECT project_id FROM worker_jobs WHERE id = ?`, jobID).Scan(&projectID)
+	}
 	return s.seal(ctx, jobID, func(ctx context.Context, w *manifestWriter) error {
 		return walk(ctx, func(file CaptureFile) error {
 			rootID, scopeRel, display, err := captureIdentity(file)
@@ -56,9 +61,52 @@ func (s *Store) Capture(ctx context.Context, jobID string, walk Walk) (path stri
 			if err != nil {
 				return err
 			}
-			return w.insert(ctx, rootID, scopeRel, display, f)
+			if err := w.insert(ctx, rootID, scopeRel, display, f); err != nil {
+				return err
+			}
+			if s.db != nil && projectID != "" && !f.Deleted && !f.Opaque && f.SHA256 != "" {
+				anchor, ok, anchorErr := s.lookupTrunkVersionAnchor(ctx, projectID, rootID, scopeRel, f.SHA256)
+				if anchorErr != nil {
+					return anchorErr
+				}
+				if ok {
+					if err := w.insertSourceVersion(ctx, rootID, scopeRel, anchor); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		})
 	})
+}
+
+// lookupTrunkVersionAnchor validates and returns the exact current trunk
+// ledger identity for (projectID, rootID, scopeRel) matching wantSHA at
+// baseline capture time.
+func (s *Store) lookupTrunkVersionAnchor(ctx context.Context, projectID, rootID, scopeRel, wantSHA string) (SourceVersionAnchor, bool, error) {
+	var anchor SourceVersionAnchor
+	var state string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT h.file_id, h.version_id, v.state, v.content_sha256
+		FROM source_head_entries h
+		JOIN source_versions v ON v.id = h.version_id
+		WHERE h.project_id = ?
+		  AND h.branch_id = ''
+		  AND h.root_id = ?
+		  AND v.path = ?
+		  AND h.state = 'content'
+		LIMIT 1
+	`, projectID, rootID, scopeRel).Scan(&anchor.FileID, &anchor.VersionID, &state, &anchor.SHA256)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SourceVersionAnchor{}, false, nil
+	}
+	if err != nil {
+		return SourceVersionAnchor{}, false, err
+	}
+	if state != "content" || anchor.FileID == "" || anchor.VersionID == "" || !strings.EqualFold(anchor.SHA256, wantSHA) {
+		return SourceVersionAnchor{}, false, nil
+	}
+	return anchor, true, nil
 }
 
 // DefaultMaxOverlayFiles caps the number of changed files in an overlay.
@@ -315,12 +363,18 @@ func (s *Store) captureOverlayFiles(
 }
 
 type manifestWriter struct {
-	stmt *sql.Stmt
-	pins *baselinePins
+	stmt    *sql.Stmt
+	verStmt *sql.Stmt
+	pins    *baselinePins
 }
 
 func (w *manifestWriter) insert(ctx context.Context, rootID, scopeRel, display string, f File) error {
 	_, err := w.stmt.ExecContext(ctx, rootID, scopeRel, display, f.Size, f.MtimeNano, f.SHA256, f.Opaque, f.Mode, f.LinkTarget, f.Deleted)
+	return err
+}
+
+func (w *manifestWriter) insertSourceVersion(ctx context.Context, rootID, scopeRel string, anchor SourceVersionAnchor) error {
+	_, err := w.verStmt.ExecContext(ctx, rootID, scopeRel, anchor.FileID, anchor.VersionID, anchor.SHA256)
 	return err
 }
 
@@ -363,7 +417,12 @@ func (s *Store) seal(ctx context.Context, jobID string, fill func(context.Contex
 		return "", err
 	}
 	defer func() { _ = stmt.Close() }()
-	writer := &manifestWriter{stmt: stmt, pins: &baselinePins{store: s, id: id}}
+	verStmt, err := tx.PrepareContext(ctx, "INSERT INTO source_versions(root_id,scope_rel,file_id,version_id,sha256) VALUES (?,?,?,?,?)")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = verStmt.Close() }()
+	writer := &manifestWriter{stmt: stmt, verStmt: verStmt, pins: &baselinePins{store: s, id: id}}
 	if err := fill(ctx, writer); err != nil {
 		return "", err
 	}
@@ -402,6 +461,7 @@ func createManifest(ctx context.Context, path string) (*sql.DB, error) {
 	_, err = d.ExecContext(ctx, `PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA; PRAGMA cache_size=-4096;
  CREATE TABLE manifest(version INTEGER PRIMARY KEY CHECK(version=2)) STRICT;
  CREATE TABLE files(root_id TEXT NOT NULL CHECK(root_id <> ''), scope_rel TEXT NOT NULL CHECK(scope_rel <> ''), path TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, sha256 TEXT NOT NULL, opaque INTEGER NOT NULL, mode INTEGER NOT NULL, link_target TEXT NOT NULL, deleted INTEGER NOT NULL, PRIMARY KEY(root_id, scope_rel)) STRICT, WITHOUT ROWID;
+ CREATE TABLE source_versions(root_id TEXT NOT NULL CHECK(root_id <> ''), scope_rel TEXT NOT NULL CHECK(scope_rel <> ''), file_id TEXT NOT NULL CHECK(file_id <> ''), version_id TEXT NOT NULL CHECK(version_id <> ''), sha256 TEXT NOT NULL CHECK(sha256 <> ''), PRIMARY KEY(root_id, scope_rel)) STRICT, WITHOUT ROWID;
  CREATE INDEX files_path ON files(path);`)
 	if err == nil {
 		_, err = d.ExecContext(ctx, "INSERT INTO manifest VALUES(2)")

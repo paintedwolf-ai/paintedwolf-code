@@ -400,3 +400,160 @@ func TestVersionVisibilityUsesFrozenWorkerBaseline(t *testing.T) {
 	check("after pruning anchor v1, ancestor v0 withheld", "src/shared.go", v0.VersionID, baselinePath, false)
 	check("after pruning anchor v1, post-fork v2 still withheld", "src/shared.go", v2.VersionID, baselinePath, false)
 }
+
+func TestVersionVisibilityRepeatedContentSequencesAndRestart(t *testing.T) {
+	ctx := t.Context()
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "repeat.db")
+	blobsDir := filepath.Join(tmp, "blobs")
+
+	sqlDB, err := db.Open(dbPath)
+	testutil.FailErr(t, "open db", err)
+	now := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO projects (id, name, last_opened_at, created_at) VALUES ('p1', 'demo', ?, ?)`,
+		now.Format(time.RFC3339), now.Format(time.RFC3339))
+	testutil.FailErr(t, "seed project", err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at) VALUES ('r1', 'p1', ?, 'app', 1, ?)`,
+		filepath.Join(tmp, "repo"), now.Format(time.RFC3339))
+	testutil.FailErr(t, "seed root", err)
+
+	store := New(sqlDB, blobsDir, Timing{})
+
+	// Sequence 1: trunk A -> B -> A BEFORE capture.
+	// Earliest-matching-content would pick the first A and hide B and the second A.
+	// Frozen version identity binds the second A (v3) so v3, v2 (B), and v1 (first A)
+	// are all visible, while any post-fork v4 is withheld.
+	testutil.FailErr(t, "seq1 v1 A", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/repeat.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpCreate,
+		Origin: api.SourceChangeOriginUser, After: []byte("A\n"), TS: now,
+	}))
+	v1, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/repeat.go")
+	testutil.FailErr(t, "resolve seq1 v1", err)
+
+	testutil.FailErr(t, "seq1 v2 B", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/repeat.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("A\n"), After: []byte("B\n"), TS: now.Add(time.Second),
+	}))
+	v2, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/repeat.go")
+	testutil.FailErr(t, "resolve seq1 v2", err)
+
+	testutil.FailErr(t, "seq1 v3 A", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/repeat.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("B\n"), After: []byte("A\n"), TS: now.Add(2 * time.Second),
+	}))
+	v3, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/repeat.go")
+	testutil.FailErr(t, "resolve seq1 v3", err)
+
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs(id, project_id, agent_type, prompt, brief, created_at) VALUES('job-seq1', 'p1', 'implementer', 'work', 'work', ?)`, now.Format(time.RFC3339))
+	testutil.FailErr(t, "seed job-seq1", err)
+	branch1Dir := filepath.Join(tmp, "branch-seq1")
+	roots1 := []projectroot.RootRef{{ID: "r1", Label: "app", Path: branch1Dir, IsPrimary: true}}
+	testutil.FailErr(t, "mkdir branch1", os.MkdirAll(filepath.Join(branch1Dir, "src"), 0o755))
+	testutil.FailErr(t, "write seq1 file", os.WriteFile(filepath.Join(branch1Dir, "src", "repeat.go"), []byte("A\n"), 0o644))
+	baseline1, err := store.Baselines.Capture(ctx, "job-seq1", workspacebaseline.Branch(roots1, branch1Dir))
+	testutil.FailErr(t, "capture seq1 baseline", err)
+
+	// Post-fork trunk edit v4 after seq1 capture.
+	testutil.FailErr(t, "seq1 v4 C", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/repeat.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("A\n"), After: []byte("C\n"), TS: now.Add(3 * time.Second),
+	}))
+	v4, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/repeat.go")
+	testutil.FailErr(t, "resolve seq1 v4", err)
+
+	// Sequence 2: capture at first A (u1), then trunk B (u2) -> A (u3) AFTER capture,
+	// then original A (u1) is PRUNED. u3 has identical content "A\n", so a content
+	// lookup would erroneously re-anchor on u3 and admit u3 and u2; frozen version
+	// identity must withhold u3, u2, and u0 once u1 is pruned.
+	testutil.FailErr(t, "seq2 u0 Z", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/revert.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpCreate,
+		Origin: api.SourceChangeOriginUser, After: []byte("Z\n"), TS: now.Add(4 * time.Second),
+	}))
+	u0, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/revert.go")
+	testutil.FailErr(t, "resolve seq2 u0", err)
+
+	testutil.FailErr(t, "seq2 u1 A", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/revert.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("Z\n"), After: []byte("A\n"), TS: now.Add(5 * time.Second),
+	}))
+	u1, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/revert.go")
+	testutil.FailErr(t, "resolve seq2 u1", err)
+
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs(id, project_id, agent_type, prompt, brief, created_at) VALUES('job-seq2', 'p1', 'implementer', 'work', 'work', ?)`, now.Format(time.RFC3339))
+	testutil.FailErr(t, "seed job-seq2", err)
+	branch2Dir := filepath.Join(tmp, "branch-seq2")
+	roots2 := []projectroot.RootRef{{ID: "r1", Label: "app", Path: branch2Dir, IsPrimary: true}}
+	testutil.FailErr(t, "mkdir branch2", os.MkdirAll(filepath.Join(branch2Dir, "src"), 0o755))
+	testutil.FailErr(t, "write seq2 file", os.WriteFile(filepath.Join(branch2Dir, "src", "revert.go"), []byte("A\n"), 0o644))
+	baseline2, err := store.Baselines.Capture(ctx, "job-seq2", workspacebaseline.Branch(roots2, branch2Dir))
+	testutil.FailErr(t, "capture seq2 baseline", err)
+
+	// Post-capture trunk edits B (u2) -> A (u3).
+	testutil.FailErr(t, "seq2 u2 B", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/revert.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("A\n"), After: []byte("B\n"), TS: now.Add(6 * time.Second),
+	}))
+	u2, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/revert.go")
+	testutil.FailErr(t, "resolve seq2 u2", err)
+
+	testutil.FailErr(t, "seq2 u3 A", store.Record(ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "src/revert.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("B\n"), After: []byte("A\n"), TS: now.Add(7 * time.Second),
+	}))
+	u3, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "src/revert.go")
+	testutil.FailErr(t, "resolve seq2 u3", err)
+
+	// Simulate host restart: close and reopen SQLite DB and store.
+	testutil.FailErr(t, "close db for restart", sqlDB.Close())
+	reopenedDB, err := db.Open(dbPath)
+	testutil.FailErr(t, "reopen db after restart", err)
+	t.Cleanup(func() { _ = reopenedDB.Close() })
+	reopenedStore := New(reopenedDB, blobsDir, Timing{})
+
+	w1, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "job-seq1")
+	testutil.FailErr(t, "branch w1", err)
+	w2, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "job-seq2")
+	testutil.FailErr(t, "branch w2", err)
+
+	assertVis := func(label string, br sourcebranch.ID, path, vid, bp string, roots []projectroot.RootRef, want bool) {
+		t.Helper()
+		got, err := reopenedStore.History.IsVersionVisibleOnBranch(ctx, "p1", br, "r1", path, vid, bp, roots)
+		testutil.FailErr(t, label, err)
+		if got != want {
+			t.Fatalf("%s: got visible=%v want %v", label, got, want)
+		}
+	}
+
+	// Verify Sequence 1 survives restart: v3 (second A), v2 (B), and v1 (first A) are all visible; v4 withheld.
+	assertVis("seq1 post-restart v3 (actual baseline second A)", w1, "src/repeat.go", v3.VersionID, baseline1, roots1, true)
+	assertVis("seq1 post-restart v2 (ancestor B)", w1, "src/repeat.go", v2.VersionID, baseline1, roots1, true)
+	assertVis("seq1 post-restart v1 (ancestor first A)", w1, "src/repeat.go", v1.VersionID, baseline1, roots1, true)
+	assertVis("seq1 post-restart v4 (post-fork C)", w1, "src/repeat.go", v4.VersionID, baseline1, roots1, false)
+
+	// Verify Sequence 2 before pruning: u1 and u0 visible; post-capture u2 (B) and u3 (later A) withheld.
+	assertVis("seq2 pre-prune u1 (baseline first A)", w2, "src/revert.go", u1.VersionID, baseline2, roots2, true)
+	assertVis("seq2 pre-prune u0 (ancestor Z)", w2, "src/revert.go", u0.VersionID, baseline2, roots2, true)
+	assertVis("seq2 pre-prune u2 (post-capture B)", w2, "src/revert.go", u2.VersionID, baseline2, roots2, false)
+	assertVis("seq2 pre-prune u3 (post-capture second A)", w2, "src/revert.go", u3.VersionID, baseline2, roots2, false)
+
+	// Prune original A (u1) from source_versions while later A (u3) remains retained.
+	_, err = reopenedDB.ExecContext(ctx, `UPDATE source_versions SET parent_version_id = NULL WHERE parent_version_id = ?`, u1.VersionID)
+	testutil.FailErr(t, "unlink u1 parent refs", err)
+	_, err = reopenedDB.ExecContext(ctx, `DELETE FROM source_effects WHERE before_version_id = ? OR after_version_id = ?`, u1.VersionID, u1.VersionID)
+	testutil.FailErr(t, "delete u1 effects", err)
+	_, err = reopenedDB.ExecContext(ctx, `DELETE FROM source_versions WHERE id = ?`, u1.VersionID)
+	testutil.FailErr(t, "prune original A u1", err)
+
+	// After pruning u1, later A (u3) MUST NOT become the anchor; u3, u2, and u0 are all withheld.
+	assertVis("seq2 post-prune u3 (later A must not become anchor)", w2, "src/revert.go", u3.VersionID, baseline2, roots2, false)
+	assertVis("seq2 post-prune u2 (post-capture B withheld)", w2, "src/revert.go", u2.VersionID, baseline2, roots2, false)
+	assertVis("seq2 post-prune u0 (unverifiable ancestor withheld)", w2, "src/revert.go", u0.VersionID, baseline2, roots2, false)
+}

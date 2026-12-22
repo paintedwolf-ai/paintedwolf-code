@@ -259,9 +259,16 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			}
 		}
 	}
-	denied, asked, _ := boundary.RecordsApprovalOverrides(parent, tc.Identity.ProjectID, projectDir, tc.Identity.SessionID, tc.ProfileID())
-	var reachPtr *recordrelations.Reach
-	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), denied, asked, top); ok {
+	// Fail closed on record relations whenever effective approval rules or
+	// profile resolution are unavailable (a nil Reach skips enforcement in
+	// howl/shell). Ordinary non-record sourcegraph tables stay governed by
+	// their own read scope.
+	closedReach := recordrelations.Reach{
+		Kinds:    map[recordrelations.Kind]bool{},
+		Topology: top,
+	}
+	reachPtr := &closedReach
+	if reach, ok := boundary.EffectiveRecordsReach(parent, tc.Identity.ProjectID, projectDir, tc.Identity.SessionID, tc.ProfileID(), top); ok {
 		reachPtr = &reach
 	}
 	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Source.History.Files != nil {
