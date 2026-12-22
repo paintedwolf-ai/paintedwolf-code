@@ -249,12 +249,12 @@ var runVars = []invariants.Invariant{{
 }}
 
 type runVarsWriter struct {
-	decl      *ast.FuncDecl
-	writePos  token.Pos
-	loadPos   token.Pos
-	lockPos   token.Pos
-	hasLoad   bool
-	hasLock   bool
+	decl     *ast.FuncDecl
+	writePos token.Pos
+	loadPos  token.Pos
+	lockPos  token.Pos
+	hasLoad  bool
+	hasLock  bool
 }
 
 // runVarsWritingFuncs returns each function that commits the vars row, with the

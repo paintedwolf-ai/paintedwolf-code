@@ -37,7 +37,7 @@ func TestAuthorityBoundaries(t *testing.T) {
 			"package client\nimport \"github.com/lycaon/lycaon/internal/confine\"\nfunc construct() { _ = confine.${} }\n",
 			"Confinement", "Options", 3, map[string]string{
 				"lycaon/internal/confine/default.go":       "package confine\ntype Confinement struct{}\ntype Options struct{}\nfunc DefaultConfinement() {}\n",
-				"lycaon/internal/tools/roots.go": "package tools\nfunc ConfineRootsForAction() {}\n",
+				"lycaon/internal/tools/roots.go":           "package tools\nfunc ConfineRootsForAction() {}\n",
 				"lycaon/internal/mcp/stdio.go":             "package mcp\nfunc stdioConfinement() {}\n",
 				"lycaon/internal/tools/safecmd/confine.go": "package safecmd\nfunc Confine() {}\n",
 			},
@@ -74,7 +74,7 @@ func TestProjectBoundaries(t *testing.T) {
 			"tools-join-no-single-root", "internal/tools/use.go",
 			"package tools\nimport \"path/filepath\"\nfunc probe(root, resolved string) { _ = filepath.Join($, \"input\") }\n",
 			"root", "resolved", 3, map[string]string{
-				"lycaon/internal/tools/context.go": "package tools\ntype ToolContext struct{}\nfunc (ToolContext) ActiveRootPath() string { return \"\" }\n",
+				"lycaon/internal/tools/context.go":                   "package tools\ntype ToolContext struct{}\nfunc (ToolContext) ActiveRootPath() string { return \"\" }\n",
 				"lycaon/internal/tools/projectpaths/projectpaths.go": "package projectpaths\n",
 			},
 		}
@@ -86,10 +86,10 @@ func TestProjectBoundaries(t *testing.T) {
 			"project-walk-names-no-ecosystem-directories", "internal/project/walk.go",
 			"package project\nfunc probe(name string) bool { return name == \"$\" }\n",
 			"node_modules", ".git", 2, map[string]string{
-				"lycaon/internal/sandbox/walk.go": "package sandbox\nfunc ShouldSkipDir() {}\n",
-				"lycaon/internal/repochange/repo.go": "package repochange\n",
-				"lycaon/internal/sourcefeed/feed.go": "package sourcefeed\n",
-				"lycaon/internal/session/session.go": "package session\n",
+				"lycaon/internal/sandbox/walk.go":        "package sandbox\nfunc ShouldSkipDir() {}\n",
+				"lycaon/internal/repochange/repo.go":     "package repochange\n",
+				"lycaon/internal/sourcefeed/feed.go":     "package sourcefeed\n",
+				"lycaon/internal/session/session.go":     "package session\n",
 				"lycaon/internal/workspace/workspace.go": "package workspace\n",
 			},
 		}
