@@ -97,7 +97,10 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		return JobCompletion{}, fmt.Errorf("running worker %s missing active attempt", id)
 	}
 	curJob, curErr := q.GetWorkerJob(ctx, id)
-	alreadyOrphaned := curErr == nil && api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(curJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
+	if curErr != nil {
+		return JobCompletion{}, curErr
+	}
+	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(curJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
 	if alreadyOrphaned {
 		mergeStatus = api.WorkerMergeStatusOrphaned
 	}
@@ -190,7 +193,10 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		}
 	}
 	priorJob, priorErr := q.GetWorkerJob(ctx, claimed.ID)
-	alreadyOrphaned := priorErr == nil && api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(priorJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
+	if priorErr != nil {
+		return false, priorErr
+	}
+	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(priorJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
 	n, err := q.FailWorkerJob(ctx, db.FailWorkerJobParams{
 		PartialResult:  resultJSON,
 		Error:          db.NullString(errMsg),

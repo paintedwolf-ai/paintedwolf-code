@@ -184,16 +184,20 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
-// anything, and whether the view could answer.
-func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (bool, bool) {
+// anything since its previous published checkpoint (or lane base), whether a previous checkpoint exists
+// on the lane, and whether the view could answer.
+func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (diverges, hasPrevCP, handled bool) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return false, false
+		return false, false, false
 	}
-	paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
-	if !handled {
-		return false, false
+	if changed, prev, ok, err := workspace.HasBranchChangesSinceCheckpoint(ctx, task.WorkspaceRoot); ok {
+		return err != nil || changed, prev, true
 	}
-	return err != nil || len(paths) > 0, true
+	paths, ok, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
+	if !ok {
+		return false, false, false
+	}
+	return err != nil || len(paths) > 0, false, true
 }
 
 func (q *SQLQueue) evaluateRoundCriteria(

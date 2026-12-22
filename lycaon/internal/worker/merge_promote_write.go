@@ -175,7 +175,10 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
-	fullPaths := s.jobPromotePaths(ctx, in.task, in.checkpointID)
+	fullPaths, err := s.jobPromotePaths(ctx, in.task, in.checkpointID)
+	if err != nil {
+		return err
+	}
 	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID)
 	if err != nil {
 		return err

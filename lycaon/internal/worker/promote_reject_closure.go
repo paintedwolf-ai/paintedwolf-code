@@ -65,13 +65,17 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 		return nil
 	}
 
-	enqueueLater := func(parentTask *api.WorkerTask, laterIDs []string, asRejected bool) {
+	enqueueLater := func(parentTask *api.WorkerTask, laterIDs []string, asRejected bool) error {
 		for _, id := range laterIDs {
 			if seen[id] {
 				continue
 			}
 			laterTask := lookupTask(id)
-			if !s.sameLaneDependent(parentTask, laterTask) {
+			dep, err := s.sameLaneDependent(parentTask, laterTask)
+			if err != nil {
+				return err
+			}
+			if !dep {
 				continue
 			}
 			seen[id] = true
@@ -84,6 +88,7 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 			}
 			queue = append(queue, id)
 		}
+		return nil
 	}
 
 	for len(queue) > 0 {
@@ -93,14 +98,18 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 
 		// 1. Follow the worker's own later rounds that carried curID's changes.
 		if curID == overlayID {
-			enqueueLater(curTask, directLater, true)
+			if err := enqueueLater(curTask, directLater, true); err != nil {
+				return rejectClosure{}, err
+			}
 		} else {
 			if s.Store != nil {
 				pending, _, err := s.Store.LaterRounds(ctx, curID)
 				if err != nil {
 					return rejectClosure{}, err
 				}
-				enqueueLater(curTask, pending, false)
+				if err := enqueueLater(curTask, pending, false); err != nil {
+					return rejectClosure{}, err
+				}
 			}
 			// Also catch not-yet-delivered later rounds of an orphaned worker.
 			if curTask != nil && strings.TrimSpace(curTask.ChildSessionID) != "" {
@@ -114,7 +123,9 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 					}
 					inflightLater = append(inflightLater, peer.ID)
 				}
-				enqueueLater(curTask, inflightLater, false)
+				if err := enqueueLater(curTask, inflightLater, false); err != nil {
+					return rejectClosure{}, err
+				}
 			}
 		}
 
@@ -137,24 +148,30 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 // the same lane (or through checkpoint ancestry). A result rebuilt from the
 // project after a lane refresh has a different workspace root and no checkpoint
 // ancestry edge back to earlierTask, so it is not dependent.
-func (s *MergeService) sameLaneDependent(earlierTask, laterTask *api.WorkerTask) bool {
+func (s *MergeService) sameLaneDependent(earlierTask, laterTask *api.WorkerTask) (bool, error) {
 	if earlierTask == nil || laterTask == nil {
-		return true
+		return true, nil
 	}
 	earlyRoot := strings.TrimSpace(earlierTask.WorkspaceRoot)
 	laterRoot := strings.TrimSpace(laterTask.WorkspaceRoot)
 	if earlyRoot == "" || laterRoot == "" || earlyRoot == laterRoot {
-		return true
+		return true, nil
 	}
 	// Different workspace roots mean a lane switch (refresh or reset) happened.
 	// Check whether laterTask's checkpoint chain still reaches earlierTask's checkpoint.
 	store, earlyManifest, hasEarly, err := session.OpenTaskCheckpointStore(earlierTask, "")
-	if err != nil || !hasEarly || earlyManifest.CheckpointID == "" {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if !hasEarly || earlyManifest.CheckpointID == "" {
+		return false, nil
 	}
 	_, laterManifest, hasLater, err := session.OpenTaskCheckpointStore(laterTask, "")
-	if err != nil || !hasLater || laterManifest.CheckpointID == "" {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if !hasLater || laterManifest.CheckpointID == "" {
+		return false, nil
 	}
 	seen := map[string]bool{}
 	walk := []string{laterManifest.CheckpointID}
@@ -165,14 +182,14 @@ func (s *MergeService) sameLaneDependent(earlierTask, laterTask *api.WorkerTask)
 			continue
 		}
 		if id == earlyManifest.CheckpointID {
-			return true
+			return true, nil
 		}
 		seen[id] = true
 		m, lErr := store.LoadManifest(id)
 		if lErr != nil {
-			continue
+			return false, lErr
 		}
 		walk = append(walk, m.ParentCheckpoints...)
 	}
-	return false
+	return false, nil
 }

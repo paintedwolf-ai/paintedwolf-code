@@ -23,22 +23,14 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 			task = loaded
 		}
 	}
-	layeredDiverges, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
-	if layeredHandled && !layeredDiverges {
-		// On a retained lane, reverting or deleting an earlier round's change can
-		// bring the working tree back to the lane's original base while still
-		// diverging from the previous published checkpoint.
-		if _, prevCP, ok := workspace.BranchCheckpoint(task.WorkspaceRoot); ok && prevCP != "" {
-			layeredDiverges = true
-		}
-	}
+	layeredDiverges, hasPrevCP, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
 	switch {
 	case strings.TrimSpace(result.Status) == "needs_decision":
 		return task, "", false
 	case layeredHandled && layeredDiverges:
 		return task, api.WorkerMergeStatusPending, false
 	case layeredHandled:
-		return task, api.WorkerMergeStatusAborted, true
+		return task, api.WorkerMergeStatusAborted, !hasPrevCP
 	case session.OverlayAwaitingPromote(ctx, task):
 		return task, api.WorkerMergeStatusPending, false
 	case b.overlayDivergesFromProject(ctx, task):

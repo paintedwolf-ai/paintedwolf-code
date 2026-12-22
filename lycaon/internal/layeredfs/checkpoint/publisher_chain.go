@@ -2,6 +2,10 @@ package checkpoint
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -9,6 +13,77 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
+
+// HasChangesSinceParent reports whether the view's current non-Git changes
+// differ from the lane's cumulative state at parentID (or from the lane base
+// when parentID is empty), without writing blobs or staging a manifest.
+func (p *Publisher) HasChangesSinceParent(ctx context.Context, parentID string) (bool, error) {
+	cb := p.cfg.Callbacks
+	var releaseBar func() error
+	if cb.AcquireAdapterBarrier != nil {
+		_, rel, err := cb.AcquireAdapterBarrier(ctx)
+		if err != nil {
+			return false, err
+		}
+		releaseBar = rel
+	} else {
+		token, err := p.cfg.Core.BeginCheckpointBarrier(ctx)
+		if err != nil {
+			return false, err
+		}
+		releaseBar = func() error { return p.cfg.Core.EndCheckpointBarrier(token) }
+	}
+	defer func() { _ = releaseBar() }()
+
+	enumerated, err := p.cfg.Core.EnumerateChanges(true)
+	if err != nil {
+		return false, err
+	}
+	entries := make([]ManifestEntry, 0, len(enumerated))
+	for _, ce := range enumerated {
+		if layeredfs.IsGitMetadataPath(ce.Path.Rel) {
+			continue
+		}
+		if !ce.Deleted && ce.Kind == layeredfs.EntryRegular && ce.Final.SHA256 == "" {
+			sha, hErr := p.hashWorkingNode(ce)
+			if hErr != nil {
+				return false, hErr
+			}
+			ce.Final.SHA256 = sha
+		}
+		entries = append(entries, ManifestEntry{
+			Path:              ce.Path,
+			Kind:              ce.Kind,
+			Deleted:           ce.Deleted,
+			DirectoryReplaced: ce.DirectoryReplaced,
+			ContentChanged:    ce.ContentChanged,
+			MetadataChanged:   ce.MetadataChanged,
+			Final:             ce.Final,
+			Base:              ce.Base,
+		})
+	}
+	if strings.TrimSpace(parentID) == "" {
+		return len(entries) > 0, nil
+	}
+	rebased, _, err := p.rebaseEntriesAgainstParent(parentID, entries)
+	if err != nil {
+		return false, err
+	}
+	return len(rebased) > 0, nil
+}
+
+func (p *Publisher) hashWorkingNode(ce layeredfs.ChangeEntry) (string, error) {
+	rc, err := p.cfg.Core.OpenBackingReader(ce.NodeID, ce.Generation)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rc.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, rc); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
 
 // rebaseEntriesAgainstParent computes the delta between the lane's cumulative
 // state at parentID and the current workspace entries (both measured from the

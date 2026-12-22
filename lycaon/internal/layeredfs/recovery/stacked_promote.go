@@ -167,7 +167,7 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 		return err
 	}
 	promotedDigests := buildPromotedTargetDigests(plan.EffectiveManifest, req.TargetRoots)
-	recordedTargets := canonicalTargetRoots(req.TargetRoots)
+	recordedTargets := checkpoint.NormalizeTargetRoots(req.TargetRoots)
 	for _, landedCP := range landed {
 		if err := c.RecordCheckpointLanded(LandingReceipt{
 			FormatVersion:     FormatVersion,
@@ -230,29 +230,9 @@ func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoo
 	return false
 }
 
-func canonicalTargetRoots(roots map[string]string) map[string]string {
-	if len(roots) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(roots))
-	for id, dir := range roots {
-		id = strings.TrimSpace(id)
-		dir = strings.TrimSpace(dir)
-		if id == "" || dir == "" {
-			continue
-		}
-		if abs, err := filepath.Abs(dir); err == nil {
-			out[id] = filepath.Clean(abs)
-		} else {
-			out[id] = filepath.Clean(dir)
-		}
-	}
-	return out
-}
-
 func landingMatchesTarget(recorded, target map[string]string) bool {
-	want := canonicalTargetRoots(target)
-	got := canonicalTargetRoots(recorded)
+	want := checkpoint.NormalizeTargetRoots(target)
+	got := checkpoint.NormalizeTargetRoots(recorded)
 	if len(want) == 0 || len(got) == 0 {
 		return false
 	}

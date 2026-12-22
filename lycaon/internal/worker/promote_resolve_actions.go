@@ -129,7 +129,7 @@ func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef,
 		}
 		queue = append(queue, m.ParentCheckpoints...)
 	}
-	return nil, false, nil
+	return nil, true, fmt.Errorf("checkpoint %s does not contain path %q: %w", manifest.CheckpointID, want, os.ErrNotExist)
 }
 
 func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution) ([]byte, error) {

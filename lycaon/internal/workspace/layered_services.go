@@ -307,7 +307,11 @@ func publishWithPrivateGit(ctx context.Context, branchRoot string, view *branchL
 	req := checkpoint.PublishRequest{
 		CheckpointID: checkpointID, Trigger: checkpoint.TriggerWorkerCompletion, PrivateGit: git,
 	}
-	if prevCP := retainedLaneParentCheckpoint(branchRoot, store); prevCP != "" {
+	prevCP, err := retainedLaneParentCheckpoint(branchRoot, store)
+	if err != nil {
+		return checkpoint.PublishResult{}, err
+	}
+	if prevCP != "" {
 		req.ParentCheckpointID = prevCP
 		req.CommitRetention = func(cCtx context.Context, cpID string, blobs, gitObjects []string) error {
 			return view.services.recovery.CommitCheckpointRetention(cCtx, view.workerID, cpID, blobs, gitObjects, []string{prevCP})
@@ -316,24 +320,70 @@ func publishWithPrivateGit(ctx context.Context, branchRoot string, view *branchL
 	return view.publisher.Publish(ctx, req)
 }
 
-// retainedLaneParentCheckpoint returns the previous non-rejected checkpoint
-// published on branchRoot if it exists in store, so a subsequent round on the
-// retained lane publishes its checkpoint as a child of that checkpoint.
-func retainedLaneParentCheckpoint(branchRoot string, store *checkpoint.Store) string {
-	if store == nil {
-		return ""
+// HasBranchChangesSinceCheckpoint reports whether branchRoot's live layered
+// view differs from its previous published checkpoint (or from its lane base
+// when no checkpoint has been published yet).
+func HasBranchChangesSinceCheckpoint(ctx context.Context, branchRoot string) (hasChanges, hasPrevCP, handled bool, err error) {
+	clean := filepath.Clean(strings.TrimSpace(branchRoot))
+	if clean == "" || clean == "." {
+		return false, false, false, nil
 	}
-	_, prevCP, ok := BranchCheckpoint(branchRoot)
-	if !ok || prevCP == "" {
-		return ""
+	branchClaimsMu.RLock()
+	rec, ok := branchClaimStates[clean]
+	branchClaimsMu.RUnlock()
+	if ok && rec.layered == nil && rec.reopen != nil {
+		layered, rErr := rec.reopen(ctx)
+		if rErr != nil {
+			return false, false, true, fmt.Errorf("reopen materialized view: %w", rErr)
+		}
+		rec.layered = layered
+	}
+	if !ok || rec.layered == nil || rec.layered.publisher == nil {
+		return false, false, false, nil
+	}
+	store := rec.layered.services.recovery.CheckpointStore()
+	prevCP, err := retainedLaneParentCheckpoint(clean, store)
+	if err != nil {
+		return false, false, true, err
+	}
+	changed, err := rec.layered.publisher.HasChangesSinceParent(ctx, prevCP)
+	if err != nil {
+		return false, prevCP != "", true, err
+	}
+	return changed, prevCP != "", true, nil
+}
+
+// retainedLaneParentCheckpoint returns the previous checkpoint published on
+// branchRoot if it exists in store, so a subsequent round on the retained lane
+// publishes its checkpoint as a child of that checkpoint. Only a missing
+// metadata or manifest record means no parent; any read or corruption error is
+// returned.
+func retainedLaneParentCheckpoint(branchRoot string, store *checkpoint.Store) (string, error) {
+	if store == nil {
+		return "", nil
+	}
+	clean := strings.TrimSpace(branchRoot)
+	if clean == "" {
+		return "", nil
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(clean)))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	prevCP := strings.TrimSpace(meta.LastPublishedCheckpointID)
+	if prevCP == "" {
+		return "", nil
 	}
 	if _, err := store.LoadManifest(prevCP); err != nil {
-		return ""
+		if errors.Is(err, checkpoint.ErrCheckpointNotFound) || errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
 	}
-	if rec, exists, err := store.LoadPromotionRecord("tx-" + prevCP); err == nil && exists && rec.State == checkpoint.PromotionStateRejected {
-		return ""
-	}
-	return prevCP
+	return prevCP, nil
 }
 
 func checkpointManifestExists(storeDir, checkpointID string) bool {

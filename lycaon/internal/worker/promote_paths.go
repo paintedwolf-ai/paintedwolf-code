@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
@@ -70,30 +72,60 @@ func remainingPromoteWork(assessment PromoteAssessment, applied []string) Promot
 	return out
 }
 
-func (s *MergeService) stackedEffectivePromotePaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]string, bool) {
-	if s == nil || task == nil {
-		return nil, false
-	}
-	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
-	if err != nil || !ok || len(manifest.ParentCheckpoints) == 0 {
-		return nil, false
-	}
-	plan, _, pErr := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter)
-	if pErr != nil || plan == nil {
-		return nil, false
-	}
-	return session.CheckpointManifestChangedPaths(plan.EffectiveManifest, roots), true
+// composedPromoteResult is the single composed view of a checkpoint-backed
+// result (folding any unlanded parent checkpoints) or legacy overlay paths,
+// shared by preview, paths, change list, and drop closure.
+type composedPromoteResult struct {
+	hasCheckpoint bool
+	manifest      checkpoint.Manifest
+	paths         []string
+	entries       []workercompletion.ChangedEntry
 }
 
-func (s *MergeService) jobPromotePaths(ctx context.Context, task *api.WorkerTask, checkpointID string) []string {
+func (s *MergeService) resolveComposedResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (composedPromoteResult, error) {
 	if s == nil || task == nil {
-		return nil
+		return composedPromoteResult{}, nil
+	}
+	_, manifest, promoter, hasCP, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	if err != nil {
+		return composedPromoteResult{}, err
+	}
+	if !hasCP {
+		paths, pErr := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
+		if pErr != nil {
+			return composedPromoteResult{}, pErr
+		}
+		return composedPromoteResult{hasCheckpoint: false, paths: paths}, nil
+	}
+	effective := manifest
+	if len(manifest.ParentCheckpoints) > 0 {
+		plan, _, pErr := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter)
+		if pErr != nil {
+			return composedPromoteResult{}, pErr
+		}
+		effective = plan.EffectiveManifest
+	}
+	return composedPromoteResult{
+		hasCheckpoint: true,
+		manifest:      effective,
+		paths:         session.CheckpointManifestChangedPaths(effective, roots),
+		entries:       session.CheckpointManifestChangedEntries(effective, roots),
+	}, nil
+}
+
+func (s *MergeService) jobPromotePaths(ctx context.Context, task *api.WorkerTask, checkpointID string) ([]string, error) {
+	if s == nil || task == nil {
+		return nil, nil
 	}
 	roots := s.taskRootRefs(ctx, task)
-	if paths, ok := s.stackedEffectivePromotePaths(ctx, task, roots, checkpointID); ok {
-		return paths
+	composed, err := s.resolveComposedResult(ctx, task, roots, checkpointID)
+	if err != nil {
+		return nil, err
 	}
-	return normalizeMergePaths(ctx, nil, *task, roots, checkpointID)
+	if composed.hasCheckpoint {
+		return composed.paths, nil
+	}
+	return normalizeMergePaths(ctx, nil, *task, roots, checkpointID), nil
 }
 
 func unionPromotePaths(groups ...[]string) []string {

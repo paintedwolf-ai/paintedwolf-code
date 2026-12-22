@@ -187,7 +187,12 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, paths, checkpointID)
+	roots := s.taskRootRefs(ctx, task)
+	composed, err := s.resolveComposedResult(ctx, task, roots, checkpointID)
+	if err != nil {
+		return api.WorkerMergeResult{}, err
+	}
+	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, roots, paths, checkpointID, composed.paths)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -195,7 +200,9 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.SpillHostDir = s.hostDataDirFor(task)
 	out.SuggestedPaths = taskSuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
-	if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, s.taskRootRefs(ctx, task), checkpointID); entriesErr == nil {
+	if composed.hasCheckpoint {
+		attachOverlayChangedEntries(&out, composed.entries, mergePaths)
+	} else if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, roots, checkpointID); entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, mergePaths)
 	}
 	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID)
@@ -214,15 +221,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	return out, nil
 }
 
-func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, paths []string, checkpointID string) ([]string, error) {
-	roots := s.taskRootRefs(ctx, task)
-	changed, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
-	if err != nil {
-		return nil, err
-	}
-	if stackedPaths, ok := s.stackedEffectivePromotePaths(ctx, task, roots, checkpointID); ok {
-		changed = stackedPaths
-	}
+func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, roots []projectroot.RootRef, paths []string, checkpointID string, changed []string) ([]string, error) {
 	var mergePaths []string
 	if len(paths) > 0 {
 		mergePaths = normalizeMergePaths(ctx, paths, *task, roots, checkpointID)
