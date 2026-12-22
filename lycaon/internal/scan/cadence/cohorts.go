@@ -43,10 +43,11 @@ func dispatchCohorts(claimed []scanbase.SeriesRow) []dispatchCohort {
 }
 
 type cohortAssessment struct {
-	id       string
-	required []string
-	trigger  api.ScanTrigger
-	draft    *scanbase.AssessmentDraft
+	id                 string
+	required           []string
+	trigger            api.ScanTrigger
+	draft              *scanbase.AssessmentDraft
+	multiRootSecondary bool
 }
 
 func hasExecutableMember(rows []scanbase.SeriesRow, executionErrors map[string]error) bool {
@@ -109,6 +110,7 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 			AssessmentID: assessment.id, RequiredScanners: assessment.required,
 			ExecutionManifest: &execution.Manifest, ExecutionFingerprint: execution.Fingerprint,
 			BaseSnapshotID: selection.BaseSnapshotID, Assessment: assessment.draft,
+			MultiRootPass: assessment.multiRootSecondary,
 		})
 		if enqueueErr != nil {
 			failures = append(failures, newDispatchFailure(row.ScannerID, enqueueErr))
@@ -154,6 +156,7 @@ func (d rootDispatcher) ensureCohortAssessment(ctx context.Context, generation d
 				// pass's existing assessment without overwriting the primary
 				// root's snapshot identity.
 				assessment.draft = nil
+				assessment.multiRootSecondary = true
 				return assessment, nil
 			}
 		}
