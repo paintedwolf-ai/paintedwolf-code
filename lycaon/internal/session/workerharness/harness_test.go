@@ -10,18 +10,21 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type preparationFixture struct {
-	t        *testing.T
-	call     tools.ToolContext
-	messages []api.Message
-	receipts []workercompletion.WorkerInvocationReceipt
-	run      tools.SourceRunCapture
-	retain   bool
-	runErr   error
+	t          *testing.T
+	call       tools.ToolContext
+	messages   []api.Message
+	receipts   []workercompletion.WorkerInvocationReceipt
+	run        tools.SourceRunCapture
+	retain     bool
+	clean      bool
+	inspectErr error
+	runErr     error
 }
 
 func (f *preparationFixture) PromptToolProfile(context.Context, *api.Session) (string, error) {
@@ -71,12 +74,12 @@ func (f *preparationFixture) AppendMessages(_ context.Context, id string, msgs .
 	f.messages = append(f.messages, msgs...)
 	return nil
 }
-func (f *preparationFixture) RecordSourceRunEvidence(_ context.Context, id string, s *api.Session, name string, r tools.SourceRunCapture) {
-	if id != s.ID || name != "verify" {
+func (f *preparationFixture) RecordSourceRunEvidence(ctx context.Context, id string, s *api.Session, name string, r tools.SourceRunCapture) {
+	if id != s.ID || name != "verify" || workercontext.Job(ctx) != f.call.Identity.WorkerJobID {
 		f.t.Fatalf("verification association %s %+v %s", id, s, name)
 	}
 	if f.retain {
-		f.receipts = []workercompletion.WorkerInvocationReceipt{{ID: "receipt", CheckID: r.CheckID, IsCheck: r.IsCheck, Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: string(r.Verdict), SourceRevision: "revision", SourceRootDigest: r.SourceRootDigest}}
+		f.receipts = []workercompletion.WorkerInvocationReceipt{{ID: "receipt", CheckID: r.CheckID, IsCheck: r.IsCheck, Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: string(r.Verdict), SourceRevision: r.SourceRevision, SourceRootDigest: r.SourceRootDigest}}
 	}
 }
 func (f *preparationFixture) WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) {
@@ -87,8 +90,15 @@ func (f *preparationFixture) WorkerRevision(context.Context, *api.WorkerTask) wo
 	return workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"}
 }
 func (f *preparationFixture) service() *Service {
-	return New(f, f, f, f, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, _ []api.Message, _ string, r workercompletion.SourceRevision) workercompletion.WorkerCompletionProof {
-		return workercompletion.WorkerCompletionProof{ChangedPaths: []string{"material.txt"}, SourceRevision: r.Revision, SourceRootDigest: r.RootDigest}
+	return New(f, f, f, f, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+		if f.inspectErr != nil {
+			return workercompletion.WorkerCompletionProof{}, f.inspectErr
+		}
+		var entries []workercompletion.ChangedEntry
+		if !f.clean {
+			entries = []workercompletion.ChangedEntry{{Path: "material.txt", Kind: workercompletion.ChangedEntryKindFile}}
+		}
+		return workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, nil, r).WithSourceRuns(runs), nil
 	})
 }
 
@@ -112,24 +122,40 @@ func TestReadRetainsLinkedWorkerEvidence(t *testing.T) {
 func TestVerifyRequiresRetainedCurrentTerminalReceipt(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
-	for _, tc := range []struct {
-		name    string
-		verdict string
-		retain  bool
-		digest  string
-		want    string
-	}{{"passed", api.SourceVerdictPassed, true, "root", ""}, {"failed", api.SourceVerdictFailed, true, "root", ""}, {"not retained", api.SourceVerdictPassed, false, "root", "not retained"}, {"stale source", api.SourceVerdictPassed, true, "stale", "prepared overlay validation"}, {"not source bound", api.SourceVerdictPassed, true, "", "source-bound terminal receipt"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &preparationFixture{t: t, retain: tc.retain, run: tools.SourceRunCapture{CheckID: "check", IsCheck: true, SourceRootDigest: tc.digest, Verdict: tc.verdict}}
-			run, err := f.service().Verify(t.Context(), &api.Session{ID: "child"}, &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}, "check")
-			if tc.want == "" {
-				if err != nil || run != &f.run {
-					t.Fatalf("verify terminal receipt: %v %+v", err, run)
+	for _, clean := range []bool{false, true} {
+		state := "changed"
+		if clean {
+			state = "clean"
+		}
+		for _, tc := range []struct {
+			name   string
+			setup  func(*preparationFixture)
+			accept bool
+		}{
+			{"passed", func(*preparationFixture) {}, true},
+			{"failed", func(f *preparationFixture) { f.run.Verdict = api.SourceVerdictFailed }, true},
+			{"not retained", func(f *preparationFixture) { f.retain = false }, false},
+			{"unbound", func(f *preparationFixture) { f.run.SourceRootDigest = "" }, false},
+			{"stale content", func(f *preparationFixture) { f.run.SourceRootDigest = "stale" }, false},
+			{"stale revision", func(f *preparationFixture) { f.run.SourceRevision = "old" }, false},
+			{"inspection failed", func(f *preparationFixture) { f.inspectErr = context.Canceled }, false},
+			{"different outcome", func(f *preparationFixture) {
+				f.retain = false
+				f.receipts = []workercompletion.WorkerInvocationReceipt{
+					{CheckID: "check", Tool: "verify", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictFailed},
+					{CheckID: "other", Tool: "verify", IsCheck: true, Status: api.InvocationStatusCompleted, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed},
 				}
-			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("verify refusal=%v, want %q", err, tc.want)
-			}
-		})
+			}, false},
+		} {
+			t.Run(state+"/"+tc.name, func(t *testing.T) {
+				f := &preparationFixture{t: t, retain: true, clean: clean, run: tools.SourceRunCapture{CheckID: "check", IsCheck: true, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed}}
+				tc.setup(f)
+				run, err := f.service().Verify(t.Context(), &api.Session{ID: "child"}, &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}, "check")
+				if tc.accept && (err != nil || run != &f.run) || !tc.accept && (err == nil || run != nil) {
+					t.Fatalf("verify terminal receipt: %v %+v, accept %v", err, run, tc.accept)
+				}
+			})
+		}
 	}
 }
 
@@ -165,7 +191,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 	t.Setenv(configdir.EnvHarness, "1")
 
 	t.Run("passed", func(t *testing.T) {
-		f := &preparationFixture{t: t, retain: true, run: tools.SourceRunCapture{CheckID: "check", IsCheck: true, SourceRootDigest: "root", Verdict: api.SourceVerdictPassed}}
+		f := &preparationFixture{t: t, retain: true, run: tools.SourceRunCapture{CheckID: "check", IsCheck: true, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed}}
 		rec := &fakeInvocationRecorder{}
 		svc := f.service()
 		svc.SetInvocations(rec)
@@ -201,7 +227,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 	})
 
 	t.Run("settlement_failure_surfaced", func(t *testing.T) {
-		f := &preparationFixture{t: t, retain: true, run: tools.SourceRunCapture{CheckID: "check", IsCheck: true, SourceRootDigest: "root", Verdict: api.SourceVerdictPassed}}
+		f := &preparationFixture{t: t, retain: true, run: tools.SourceRunCapture{CheckID: "check", IsCheck: true, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed}}
 		rec := &fakeInvocationRecorder{settleErr: context.DeadlineExceeded}
 		svc := f.service()
 		svc.SetInvocations(rec)

@@ -301,7 +301,6 @@ func TestExecutorCommandStopApprovalShowsRecordedCommand(t *testing.T) {
 
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
 	executor := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
-		Allowed:          true,
 		RequiresApproval: true,
 	}}, reg, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), mgr, nil)

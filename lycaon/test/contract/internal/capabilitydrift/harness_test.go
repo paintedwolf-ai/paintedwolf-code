@@ -140,7 +140,7 @@ func witnessFrom(state fixture.HostState, res turnResult) (rejectinventory.Witne
 type boundaryPolicy struct{ ask bool }
 
 func (p boundaryPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
-	return &platform.PolicyDecision{Allowed: true, RequiresApproval: p.ask}, nil
+	return &platform.PolicyDecision{Allowed: !p.ask, RequiresApproval: p.ask}, nil
 }
 
 // projectedPolicy lists the tools the projection put on the request.

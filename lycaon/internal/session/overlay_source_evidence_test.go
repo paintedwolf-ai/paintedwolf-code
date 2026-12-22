@@ -532,7 +532,11 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("expected unobserved lower change to keep Verification.GateState passed")
 	}
-	proofFresh := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, "selected-check", curRev)
+	proofFresh, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, nil, "selected-check", curRev)
+	testutil.FailErr(t, "inspect fresh worker proof", err)
+	if proofFresh.Changed == nil || proofFresh.Changed.Empty() {
+		t.Fatal("dirty overlay did not create a validation obligation")
+	}
 	if status, _, _ := workercompletion.SourceEvidenceView(proofFresh); status != workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("expected unobserved lower change to preserve a satisfied source proof, got %s", status)
 	}
@@ -688,7 +692,11 @@ func assertObservedChangeInvalidatesProof(
 	depPath layeredfs.QualifiedPath,
 ) {
 	t.Helper()
-	proofStale := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, "selected-check", curRev)
+	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, nil, "selected-check", curRev)
+	testutil.FailErr(t, "inspect stale worker proof", err)
+	if proofStale.Changed == nil || proofStale.Changed.Empty() {
+		t.Fatal("dirty overlay did not create a validation obligation")
+	}
 	if status, _, _ := workercompletion.SourceEvidenceView(proofStale); status == workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("expected observed dependency change via repochange.Notify to invalidate the source proof receipt, got %s", status)
 	}
@@ -826,4 +834,32 @@ func hostRequestReader(t *testing.T, mgr *session.Host, sess *api.Session) promp
 	reader, err := mgr.Coordinator.Context.NextRequestReader(t.Context(), sess, nil)
 	testutil.FailErr(t, "next request reader", err)
 	return reader
+}
+
+func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	corruptBaseline := filepath.Join(dir, "corrupt-baseline.db")
+	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-baseline"), 0o600))
+	task := &api.WorkerTask{
+		ID:                    "job-corrupt",
+		ChildSessionID:        "child-corrupt",
+		WorkspacePath:         dir,
+		WorkspaceRoot:         dir,
+		WorkspaceBaselinePath: corruptBaseline,
+	}
+	runs := []workercompletion.WorkerInvocationReceipt{{
+		ID:               "receipt-1",
+		CheckID:          "check-1",
+		IsCheck:          true,
+		Tool:             "verify",
+		Status:           api.InvocationStatusCompleted,
+		Verdict:          api.SourceVerdictPassed,
+		SourceRevision:   "rev-1",
+		SourceRootDigest: "digest-1",
+	}}
+	rev := workercompletion.SourceRevision{Revision: "rev-1", RootDigest: "digest-1"}
+	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, runs, "", rev); err == nil {
+		t.Fatal("expected unreadable baseline to fail proof inspection rather than certify a clean overlay")
+	}
 }

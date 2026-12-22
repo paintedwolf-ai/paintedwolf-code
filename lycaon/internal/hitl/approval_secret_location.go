@@ -23,8 +23,10 @@ func secretDestinationKind(kind secretmatch.DestinationKind) api.ApprovalSecretD
 		return api.ApprovalSecretDestinationProcess
 	case secretmatch.DestinationFile:
 		return api.ApprovalSecretDestinationFile
-	default:
+	case secretmatch.DestinationService:
 		return api.ApprovalSecretDestinationService
+	default:
+		return ""
 	}
 }
 

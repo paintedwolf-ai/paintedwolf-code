@@ -99,6 +99,8 @@ type PolicyDecision struct {
 }
 
 // PolicyEngine evaluates tool invocations against rules, guidance, and profiles.
+// A successful invocation evaluation must return a non-nil decision with a
+// single disposition (Allowed, Blocked, or RequiresApproval).
 type PolicyEngine interface {
 	Evaluate(ctx context.Context, eval PolicyContext) (*PolicyDecision, error)
 }

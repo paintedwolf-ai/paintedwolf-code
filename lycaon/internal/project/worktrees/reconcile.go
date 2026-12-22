@@ -131,7 +131,10 @@ func (inv *Inventory) reconcileRepository(ctx context.Context, spec RepoSpec) ([
 	out := make([]Checkout, 0, len(activeRows))
 	nextWitnesses := make(map[string]liveWitness, len(activeRows))
 	for _, row := range activeRows {
-		c := checkoutFromRow(row)
+		c, err := checkoutFromRow(row)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, c)
 		nextWitnesses[c.ID] = liveWitness{
 			worktreePath:     c.WorktreePath,

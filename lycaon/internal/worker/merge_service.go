@@ -258,14 +258,19 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace observations are unavailable."}
 		return
 	}
-	proof := session.OverlaySourceProofWithWorkspaces(ctx, s.Evidence.Workspaces, task, s.overlayMessages(ctx, task), s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
+	var runs []workercompletion.WorkerInvocationReceipt
 	if s.Reports.SourceRuns != nil {
-		runs, err := s.Reports.SourceRuns(ctx, task.ChildSessionID)
+		var err error
+		runs, err = s.Reports.SourceRuns(ctx, task.ChildSessionID)
 		if err != nil {
 			out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Validation evidence could not be loaded."}
 			return
 		}
-		proof = proof.WithSourceRuns(runs)
+	}
+	proof, err := session.OverlaySourceProofWithWorkspaces(ctx, s.Evidence.Workspaces, task, s.overlayMessages(ctx, task), runs, s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
+	if err != nil {
+		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace changes could not be inspected."}
+		return
 	}
 	status, reason, refs := workercompletion.SourceEvidenceView(proof)
 	ev := &api.WorkerSourceEvidence{

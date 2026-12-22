@@ -36,6 +36,7 @@ type SelectEngineReleaseRequest struct {
 	ArtifactBaseURL string
 	Tag             string
 	ExpectedCommit  string
+	License         string // Explicitly reviewed license for a descriptor without a declaration.
 	ManifestPath    string
 	HTTPClient      *http.Client
 }
@@ -91,30 +92,20 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 
 	upstreamVer := strings.TrimSpace(desc.CPython.Version)
 	if upstreamVer == "" {
-		upstreamVer = "3.12.0"
+		return nil, fmt.Errorf("release descriptor cpython.version required")
 	}
 	rev := desc.Revision
 	if rev == 0 {
 		rev = 1
 	}
 	version := fmt.Sprintf("%s+paintedwolf.%d", upstreamVer, rev)
-	license := strings.TrimSpace(desc.License)
-	if license == "" {
-		license = "PSF-2.0 AND Apache-2.0"
+	license, err := resolveReleaseLicense(desc.License, req.License)
+	if err != nil {
+		return nil, err
 	}
 
 	// Determine default base location for resolving archive_name -> url/path.
-	baseDir := ""
-	baseURL := strings.TrimRight(strings.TrimSpace(req.ArtifactBaseURL), "/")
-	if baseURL == "" {
-		if isHTTPSURL(req.DescriptorSource) {
-			if idx := strings.LastIndex(req.DescriptorSource, "/"); idx > len("https://") {
-				baseURL = req.DescriptorSource[:idx]
-			}
-		} else if abs, absErr := filepath.Abs(req.DescriptorSource); absErr == nil {
-			baseDir = filepath.Dir(abs)
-		}
-	}
+	baseURL, baseDir := resolveArtifactBaseLocation(req)
 
 	keys := make([]string, 0, len(desc.Artifacts))
 	for k := range desc.Artifacts {
@@ -190,10 +181,11 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 			Artifacts:             arts,
 		},
 		Selection: &EngineSelectionReference{
-			Tag:              desc.EngineTag,
-			ProducerCommit:   strings.ToLower(strings.TrimSpace(desc.SourceCommit)),
-			DescriptorSHA256: descriptorSHA,
-			EvidenceSHA256:   strings.ToLower(strings.TrimSpace(desc.EvidenceSHA256)),
+			LicenseFromSelector: desc.License == "",
+			Tag:                 desc.EngineTag,
+			ProducerCommit:      strings.ToLower(strings.TrimSpace(desc.SourceCommit)),
+			DescriptorSHA256:    descriptorSHA,
+			EvidenceSHA256:      strings.ToLower(strings.TrimSpace(desc.EvidenceSHA256)),
 		},
 	}
 	if err := ValidateBundledEngineManifest(manifest); err != nil {
@@ -208,12 +200,47 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 	return manifest, nil
 }
 
+func resolveReleaseLicense(descLicense ReleaseLicense, rawSupplied string) (string, error) {
+	license := string(descLicense)
+	supplied := strings.TrimSpace(rawSupplied)
+	if rawSupplied != "" && supplied == "" {
+		return "", errors.New("empty selector license")
+	}
+	if license == "" {
+		if supplied == "" {
+			return "", errors.New("release descriptor omits license, supply --license for this tag and commit")
+		}
+		return supplied, nil
+	}
+	if supplied != "" && supplied != license {
+		return "", errors.New("selector license conflicts with release descriptor")
+	}
+	return license, nil
+}
+
+func resolveArtifactBaseLocation(req SelectEngineReleaseRequest) (baseURL, baseDir string) {
+	baseURL = strings.TrimRight(strings.TrimSpace(req.ArtifactBaseURL), "/")
+	if baseURL != "" {
+		return baseURL, ""
+	}
+	if isHTTPSURL(req.DescriptorSource) {
+		if idx := strings.LastIndex(req.DescriptorSource, "/"); idx > len("https://") {
+			return req.DescriptorSource[:idx], ""
+		}
+		return "", ""
+	}
+	if abs, err := filepath.Abs(req.DescriptorSource); err == nil {
+		return "", filepath.Dir(abs)
+	}
+	return "", ""
+}
+
 func writeSelectedEngineManifest(path string, manifest *BundledEngineManifest) error {
 	out, err := yaml.Marshal(manifest)
 	if err != nil {
 		return fmt.Errorf("encode bundled manifest yaml: %w", err)
 	}
-	header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/select-portable-python-engine.sh.\n"
+	header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/portable-python/select-engine.sh.\n"
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- The staged engine and its manifest are public installation resources.
 		return fmt.Errorf("create manifest parent dir: %w", err)
 	}

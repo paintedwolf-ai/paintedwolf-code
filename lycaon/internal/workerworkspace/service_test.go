@@ -87,7 +87,8 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	branchA := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branchA, p, true)
 	jobA, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		AgentType: "implementer",
+		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue A", err)
@@ -95,7 +96,8 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 
 	// Shared-scope job: must be excluded.
 	_, err = q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "shared", Brief: "shared", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		AgentType: "repo-researcher",
+		Prompt:    "shared", Brief: "shared", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue shared", err)
@@ -108,7 +110,8 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	})
 	testutil.FailErr(t, "create reviewer record", err)
 	revJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "rev", Brief: "rev", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		AgentType: "reviewer",
+		Prompt:    "rev", Brief: "rev", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue reviewer", err)
@@ -122,7 +125,8 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	branchOther := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branchOther, p, true)
 	jobOther, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "other", Brief: "other", ProjectID: p.ID, ParentSessionID: otherSess.ID, WorkspacePath: primary,
+		AgentType: "implementer",
+		Prompt:    "other", Brief: "other", ProjectID: p.ID, ParentSessionID: otherSess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue other", err)
@@ -153,7 +157,8 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	writeBranchMeta(t, branch, p, true)
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(branch, "a.txt"), []byte("hello"), 0o600))
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		AgentType: "implementer",
+		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue", err)
@@ -204,7 +209,8 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	}
 
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-sf", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		ID:        "job-sf", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: b.Root,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -282,7 +288,8 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 		t.Fatal("expected PublishBranchCheckpoint to handle cancel branch")
 	}
 	cancelJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-sf-cancel", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		ID:        "job-sf-cancel", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: bCancel.Root,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -435,7 +442,8 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	testutil.FailErr(t, "publish restore checkpoint", err)
 
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-restore", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		ID:        "job-restore", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: bRestore.Root,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -561,7 +569,8 @@ func TestMembershipFailsClosedOnPerson(t *testing.T) {
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "a", Brief: "secret-brief", WorkerName: "secret-worker",
+		AgentType: "implementer",
+		Prompt:    "a", Brief: "secret-brief", WorkerName: "secret-worker",
 		ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -637,7 +646,8 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		AgentType: "implementer",
+		Prompt:    "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue", err)
@@ -737,7 +747,8 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 		branch := workertest.NewBranch(t, database)
 		writeBranchMeta(t, branch, p, true)
 		jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-			Prompt: "fam", Brief: "fam", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+			AgentType: "implementer",
+			Prompt:    "fam", Brief: "fam", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 		})
 		testutil.FailErr(t, "enqueue family job", err)
@@ -750,7 +761,8 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 	// 497 jobs in another chat of the same project (500 total project jobs).
 	for range 497 {
 		_, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-			Prompt: "other", Brief: "other", ProjectID: p.ID, ParentSessionID: otherSess.ID, WorkspacePath: primary,
+			AgentType: "implementer",
+			Prompt:    "other", Brief: "other", ProjectID: p.ID, ParentSessionID: otherSess.ID, WorkspacePath: primary,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 		})
 		testutil.FailErr(t, "enqueue background project job", err)
@@ -812,7 +824,8 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	}
 
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-close", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		ID:        "job-close", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: b.Root,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})

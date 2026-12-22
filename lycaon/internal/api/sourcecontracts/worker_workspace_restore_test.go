@@ -67,9 +67,8 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	}
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-restore-http", Prompt: "edit", Brief: "edit", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branch.Root,
-		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		AgentType: "implementer", ID: "job-restore-http", Prompt: "edit", Brief: "edit", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkspaceRoot: branch.Root, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 	workertest.BindBranch(t, database, jobID, branch.Root)
@@ -177,7 +176,8 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 		SnapshotComplete: true,
 	}))
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "gone", Brief: "gone", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "gone", Brief: "gone", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: goneBranch,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -242,7 +242,8 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 	testutil.FailErr(t, "seed branch big-missing.bin", os.WriteFile(filepath.Join(branchRoot, "big-missing.bin"), large, 0o600))
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-opaque-restore", Prompt: "opaque", Brief: "opaque", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		ID:        "job-opaque-restore", Prompt: "opaque", Brief: "opaque", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branchRoot,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})

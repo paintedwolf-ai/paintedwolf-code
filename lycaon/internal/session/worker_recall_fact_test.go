@@ -30,7 +30,7 @@ func TestCanceledWorkerProjectionPreservesProofOnRetry(t *testing.T) {
 	testutil.FailErr(t, "create cancellation child", err)
 	task := workeroutcomes.SummaryInput{JobID: "job-cancel", ChildSessionID: child.ID, ParentSessionID: parent.ID, AgentType: "implementer"}
 	result := api.WorkerResult{Status: "canceled", Response: "canceled", Summary: "Canceled after a bounded edit", ChangeReport: &api.WorkerChangeReport{
-		ChangedPaths: []string{"README.md"}, ReceiptCount: 1, MutationTools: []string{"edit"},
+		ChangedPaths: []string{"README.md"}, Changed: &api.ChangedPathSummary{Files: 1, Sample: []string{"README.md"}}, ReceiptCount: 1, MutationTools: []string{"edit"},
 	}}
 	for attempt := 0; attempt < 2; attempt++ {
 		status, err := mgr.Workers.Results.ProjectResult(t.Context(), task, result)

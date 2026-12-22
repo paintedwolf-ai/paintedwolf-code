@@ -53,7 +53,7 @@ type OverlayToolResult struct {
 	SpillPath                 string                               `json:"spill_path,omitempty"`
 	Error                     string                               `json:"error,omitempty"`
 
-	Changed *workercompletion.ChangedPathSummary `json:"changed,omitempty"`
+	Changed *api.ChangedPathSummary `json:"changed,omitempty"`
 
 	NotClean        []api.WorkerPromotePathStatus `json:"not_clean,omitempty"`
 	NotCleanOmitted int                           `json:"not_clean_omitted,omitempty"`
@@ -156,7 +156,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 			cand.SpillPath = spillRel
 		}
 		if cand.Changed != nil && pathsRel != "" {
-			fitted := cand.Changed.WithPathsRef(pathsRel)
+			fitted := workercompletion.WithPathsRef(*cand.Changed, pathsRel)
 			cand.Changed = &fitted
 		}
 		return cand
@@ -288,7 +288,7 @@ func persistOverlayResultSpill(
 			if err != nil {
 				pathsErr = err
 			} else if rel != "" && proj.Changed != nil {
-				fitted := proj.Changed.WithPathsRef(rel)
+				fitted := workercompletion.WithPathsRef(*proj.Changed, rel)
 				proj.Changed = &fitted
 			}
 		}
@@ -596,7 +596,11 @@ func effectiveChangedEntries(out api.WorkerMergeResult, statuses []api.WorkerPro
 		}
 		return entries
 	}
-	return workercompletion.ChangedEntriesFromPaths(out.Paths)
+	entries := make([]workercompletion.ChangedEntry, 0, len(out.Paths))
+	for _, p := range out.Paths {
+		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+	}
+	return entries
 }
 
 func buildPromotePathManifestRows(

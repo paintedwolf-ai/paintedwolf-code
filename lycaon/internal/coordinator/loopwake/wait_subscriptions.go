@@ -271,15 +271,12 @@ func (l *WaitSubscriptions) processCycleOpen(sessionID string, handles []string)
 }
 
 // workerName names the worker a wake's job belongs to.
-func (l *WaitSubscriptions) workerName(ctx context.Context, completingJobID, subject string) string {
+func (l *WaitSubscriptions) workerName(ctx context.Context, completingJobID, _ string) string {
 	deps := l.loopDeps()
 	if deps.WorkerName == nil {
 		return ""
 	}
 	job := strings.TrimSpace(completingJobID)
-	if job == "" {
-		job = strings.TrimSpace(subject)
-	}
 	if job == "" {
 		return ""
 	}

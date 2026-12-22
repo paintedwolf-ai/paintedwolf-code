@@ -245,6 +245,7 @@ func coverageRank(status api.ScanCoverageStatus) int {
 		return 2
 	case api.ScanCoverageComplete:
 		return 3
+	default:
+		return -1
 	}
-	return 3
 }

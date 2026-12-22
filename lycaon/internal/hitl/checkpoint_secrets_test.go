@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -24,7 +25,8 @@ func TestManagerSecretRedactionRequiresHostCapability(t *testing.T) {
 			},
 		},
 		SecretScreen: &hitl.SecretScreen{
-			Surface: "fetch_url", SurfaceLabel: "page fetch",
+			DestinationKind: secretmatch.SurfaceFetchURL.DestinationKind(),
+			Surface:         string(secretmatch.SurfaceFetchURL), SurfaceLabel: "page fetch",
 			RedactionNote: "Redaction is not offered here: no reviewed rewrite exists.",
 			DestinationID: "example.com",
 			RuleID:        "gitleaks:github-pat", RuleTitle: "GitHub Personal Access Token",
@@ -88,7 +90,8 @@ func TestManagerSecretRedactionRequiresHostCapability(t *testing.T) {
 			},
 		},
 		SecretScreen: &hitl.SecretScreen{
-			Surface: "model_request", CanRedact: true, DestinationID: "fireworks-main",
+			DestinationKind: secretmatch.SurfaceModel.DestinationKind(),
+			Surface:         string(secretmatch.SurfaceModel), CanRedact: true, DestinationID: "fireworks-main",
 			RuleID:       "gitleaks:github-pat",
 			RuleTitle:    "GitHub Personal Access Token",
 			GenericShape: "abc-a1b2c3a1b2c3a1b2c3a1b2c3a1b2c3a1b2c3 (40 characters)",
@@ -118,7 +121,8 @@ func TestManagerUnrewritableSecretNamesHeldStandingRedaction(t *testing.T) {
 			},
 		},
 		SecretScreen: &hitl.SecretScreen{
-			Surface: "command", SurfaceLabel: "command",
+			DestinationKind: secretmatch.SurfaceCommand.DestinationKind(),
+			Surface:         string(secretmatch.SurfaceCommand), SurfaceLabel: "command",
 			RedactionNote:         note,
 			StandingRedactionHeld: true,
 			DestinationID:         "proxy",
@@ -155,7 +159,8 @@ func TestManagerSecretReleaseQuietSendsUnredacted(t *testing.T) {
 			},
 		},
 		SecretScreen: &hitl.SecretScreen{
-			Surface: "model_request", CanRedact: true, DestinationID: "fireworks-main",
+			DestinationKind: secretmatch.SurfaceModel.DestinationKind(),
+			Surface:         string(secretmatch.SurfaceModel), CanRedact: true, DestinationID: "fireworks-main",
 			DestinationLabel: "Fireworks", RuleID: "gitleaks:github-pat",
 			RuleTitle:    "GitHub Personal Access Token",
 			GenericShape: "abc-a1b2c3a1b2c3a1b2c3a1b2c3a1b2c3a1b2c3 (40 characters)",
@@ -195,7 +200,8 @@ func TestManagerSecretLocationFileOrigin(t *testing.T) {
 			},
 		},
 		SecretScreen: &hitl.SecretScreen{
-			Surface: "model_request", SurfaceLabel: "model request", CanRedact: true,
+			DestinationKind: secretmatch.SurfaceModel.DestinationKind(),
+			Surface:         string(secretmatch.SurfaceModel), SurfaceLabel: "model request", CanRedact: true,
 			DestinationID: "fireworks-main", DestinationLabel: "Fireworks",
 			RuleID: "gitleaks:github-pat", RuleTitle: "GitHub Personal Access Token",
 			GenericShape: "abc-a1b2c3a1b2c3a1b2c3a1b2c3a1b2c3a1b2c3 (40 characters)",

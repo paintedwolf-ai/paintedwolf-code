@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -89,7 +88,7 @@ type Source struct {
 	Touches Touches
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
-	ChangedSummary func(jobID string) (*workercompletion.ChangedPathSummary, bool)
+	ChangedSummary func(jobID string) (*api.ChangedPathSummary, bool)
 }
 
 // Build returns the roster for a coordinator session, bounded to MaxRows.

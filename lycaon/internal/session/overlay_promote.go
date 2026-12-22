@@ -354,7 +354,11 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	if err != nil {
 		return nil, err
 	}
-	return workercompletion.ChangedEntriesFromPaths(paths), nil
+	entries := make([]workercompletion.ChangedEntry, 0, len(paths))
+	for _, p := range paths {
+		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+	}
+	return entries, nil
 }
 
 func checkpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projectroot.RootRef) []string {
@@ -384,26 +388,32 @@ func checkpointManifestChangedEntries(manifest checkpoint.Manifest, roots []proj
 		} else if promotionstate.OmitOverlayPromotePath(rel) {
 			continue
 		}
+		kind, ok := changedEntryKindFromLayeredFS(e.Kind, e.Base.Kind, e.Deleted)
+		if !ok {
+			continue
+		}
 		entries = append(entries, workercompletion.ChangedEntry{
 			Path:    rel,
-			Kind:    changedEntryKindFromLayeredFS(e.Kind, e.Base.Kind, e.Deleted),
+			Kind:    kind,
 			Deleted: e.Deleted,
 		})
 	}
 	return entries
 }
 
-func changedEntryKindFromLayeredFS(kind, baseKind layeredfs.EntryKind, deleted bool) workercompletion.ChangedEntryKind {
+func changedEntryKindFromLayeredFS(kind, baseKind layeredfs.EntryKind, deleted bool) (workercompletion.ChangedEntryKind, bool) {
 	k := kind
 	if deleted && (k == "" || k == layeredfs.EntryAbsent) {
 		k = baseKind
 	}
 	switch k {
 	case layeredfs.EntryDirectory:
-		return workercompletion.ChangedEntryKindDirectory
+		return workercompletion.ChangedEntryKindDirectory, true
 	case layeredfs.EntrySymlink:
-		return workercompletion.ChangedEntryKindSymlink
+		return workercompletion.ChangedEntryKindSymlink, true
+	case layeredfs.EntryRegular:
+		return workercompletion.ChangedEntryKindFile, true
 	default:
-		return workercompletion.ChangedEntryKindFile
+		return "", false
 	}
 }

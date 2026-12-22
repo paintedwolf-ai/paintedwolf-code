@@ -26,18 +26,17 @@ func (m *Cards) Hold(ctx context.Context, parentID string, in HoldInput) error {
 	if parentID == "" {
 		return fmt.Errorf("parent session id required")
 	}
+	var changed *api.ChangedPathSummary
+	if in.Report.Changed != nil && !in.Report.Changed.Empty() {
+		changed = in.Report.Changed.Clone()
+	}
 	proof := workercompletion.WorkerCompletionProof{
 		ChangedPaths:   append([]string(nil), in.Report.ChangedPaths...),
+		Changed:        changed,
 		WorkspaceDirty: in.Report.WorkspaceDirty,
 		MutationTools:  append([]string(nil), in.Report.MutationTools...),
 		SurveyTools:    append([]string(nil), in.Report.SurveyTools...),
 		ReceiptCount:   in.Report.ReceiptCount,
-	}
-	if len(proof.ChangedPaths) > 0 {
-		s := workercompletion.SummarizeChangedEntries(workercompletion.ChangedEntriesFromPaths(proof.ChangedPaths), nil)
-		if !s.Empty() {
-			proof.Changed = &s
-		}
 	}
 	report := workercompletion.WorkerCompletionReport{
 		LegStatus:     "partial",

@@ -749,7 +749,7 @@ func TestEvaluateWorkerSummaryNoBriefStillChecksCitations(t *testing.T) {
 	}
 	var hasCitationCheck bool
 	for _, c := range eval.Grounding.Checks {
-		if c.ID == "evidence_handle_unknown" || c.ID == "finding_grounding" || c.ID == "typed_citations" {
+		if c.ID == "evidence_handle_unknown" || c.ID == "worker_evidence_handle_unknown" || c.ID == "finding_grounding" || c.ID == "typed_citations" {
 			hasCitationCheck = true
 			break
 		}

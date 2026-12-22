@@ -16,6 +16,9 @@ import (
 
 // SetMergeStatus records coordinator merge state for a worker branch.
 func (s *SQLStore) SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error {
+	if err := api.ValidateWorkerMergeStatus(status); err != nil {
+		return err
+	}
 	jobID = strings.TrimSpace(jobID)
 	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		n, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
@@ -36,6 +39,9 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		seen := make(map[string]struct{}, len(updates))
 		for _, update := range updates {
+			if err := api.ValidateWorkerMergeStatus(update.Status); err != nil {
+				return err
+			}
 			jobID := strings.TrimSpace(update.JobID)
 			if jobID == "" {
 				return fmt.Errorf("merge status job id required")

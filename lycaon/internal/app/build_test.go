@@ -151,7 +151,8 @@ func TestBuildWithSeparateStoreDirectorySupportsWorkers(t *testing.T) {
 	projectDir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, projectDir)
 	jobID, err := app.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
-		Prompt: "fixture", Brief: "fixture", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer",
+		Prompt:    "fixture", Brief: "fixture", ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: projectDir, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
@@ -336,7 +337,8 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	testutil.FailErr(t, "create child session", err)
 
 	jobID, err := app.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
-		Prompt: "fixture", Brief: "fixture", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer",
+		Prompt:    "fixture", Brief: "fixture", ProjectID: testdbseed.DefaultProjectID,
 		ChildSessionID: child.ID, WorkspacePath: projectDir,
 	})
 	testutil.FailErr(t, "enqueue worker", err)

@@ -377,8 +377,20 @@ func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmissi
 				Reason:    fmt.Sprintf("%s not permitted by default python session policy", op.Family),
 			}
 
-		default:
+		case pythonruntime.EffectFilesystemRead,
+			pythonruntime.EffectFilesystemWrite,
+			pythonruntime.EffectFilesystemMetadata,
+			pythonruntime.EffectImport,
+			pythonruntime.EffectHTTP,
+			pythonruntime.EffectHostWork:
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
+
+		default:
+			return pythonadmission.PolicyDecision{
+				Kind:      pythonruntime.DecisionStop,
+				Condition: pythonadmission.ConditionEffectDenied,
+				Reason:    fmt.Sprintf("unknown python effect family %q stopped by default session policy", op.Family),
+			}
 		}
 	}
 }

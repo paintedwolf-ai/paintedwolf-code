@@ -1,9 +1,11 @@
 package loopwake
 
 import (
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 )
 
 // Wait subscription invariants: trigger parsing edges, match matrix exhaustiveness,
@@ -84,14 +86,30 @@ func TestWaitEventMatchesOverlayPromoteDue(t *testing.T) {
 	}
 }
 
-func TestWaitEventMatchesNonWorkerNudgeAlwaysMatches(t *testing.T) {
-	// Other loop nudges (e.g. PhaseAdvanced, CompactionResume, GateBlocked) are not
-	// gated by the trigger subscription matrix — they always wake the loop.
-	if !waitEventMatches([]WaitTrigger{WaitTriggerTimer}, waitMatchInput{Wake: anchor.PhaseAdvanced}) {
-		t.Fatal("phase advance must always match")
-	}
-	if !waitEventMatches([]WaitTrigger{}, waitMatchInput{Wake: anchor.PhaseAdvanced}) {
-		t.Fatal("empty triggers default to full subscription and must match phase advance")
+func TestSleepingSubscriptionDistinguishesWakeAdmissionFromSatisfaction(t *testing.T) {
+	loop := NewLoopEngine()
+	loop.SetDeps(leaseTestDeps(newLeaseRecorder()))
+	ctx := t.Context()
+	const sessionID = "sleeping"
+	loop.Waits.EnterSleep(ctx, sessionID, time.Now().Add(time.Hour), "scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost)
+	defer loop.Waits.StopSleep(ctx, sessionID)
+	for _, tc := range []struct {
+		wake, inform      anchor.ID
+		accepted, matched bool
+	}{
+		{anchor.PhaseAdvanced, "", true, false},
+		{"", anchor.GateBlocked, true, false},
+		{anchor.ScanFinished, "", true, true},
+		{anchor.ProcessFinished, "", false, false},
+		{anchor.GateBlocked, "", false, false},
+		{"undeclared.nudge", "undeclared.inform", false, false},
+	} {
+		event := pendingLoopWake{wake: tc.wake, inform: tc.inform}
+		accepted := loop.Subscriptions.waitWakeAccepted(ctx, sessionID, tc.wake, tc.inform, "", "", event.env)
+		matched := loop.Subscriptions.matchesActiveWait(ctx, sessionID, event)
+		if accepted != tc.accepted || matched != tc.matched || !loop.Waits.IsSleeping(sessionID) {
+			t.Fatalf("wake %q inform %q: admitted=%v matched=%v sleeping=%v, want %v/%v/true", tc.wake, tc.inform, accepted, matched, loop.Waits.IsSleeping(sessionID), tc.accepted, tc.matched)
+		}
 	}
 }
 

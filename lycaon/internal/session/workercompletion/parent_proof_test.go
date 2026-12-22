@@ -11,8 +11,10 @@ import (
 
 func TestParentProofFromOmitsHostLedger(t *testing.T) {
 	declaredCommand := "check"
+	changed := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{{Path: "src/a.go", Kind: workercompletion.ChangedEntryKindFile}}, nil)
 	host := workercompletion.WorkerCompletionProof{
 		ChangedPaths:      []string{"src/a.go"},
+		Changed:           &changed,
 		WorkspaceDirty:    true,
 		MutationTools:     []string{"write"},
 		SurveyTools:       []string{"grep"},
@@ -78,24 +80,5 @@ func TestParentProofParseIgnoresReceiptJSON(t *testing.T) {
 	proof := parent.Proof()
 	if len(proof.InvocationReceipts) != 0 || proof.SourceRevision != "" {
 		t.Fatalf("Proof() = %+v", proof)
-	}
-}
-
-func TestParentProofUnmarshalLegacyChangedPaths(t *testing.T) {
-	const raw = `{"changed_paths":["src/a.go","src/b.go"],"workspace_dirty":true,"receipt_count":3}`
-	var parent workercompletion.ParentProof
-	if err := json.Unmarshal([]byte(raw), &parent); err != nil {
-		t.Fatalf("unmarshal legacy proof: %v", err)
-	}
-	if parent.Changed == nil || parent.Changed.Files != 2 || len(parent.Changed.Sample) != 2 ||
-		parent.Changed.Sample[0] != "src/a.go" || parent.Changed.Sample[1] != "src/b.go" {
-		t.Fatalf("legacy parent.Changed = %+v", parent.Changed)
-	}
-	reEncoded, err := json.Marshal(parent)
-	if err != nil {
-		t.Fatalf("marshal legacy parent: %v", err)
-	}
-	if strings.Contains(string(reEncoded), "changed_paths") {
-		t.Fatalf("re-marshaled parent proof leaked changed_paths: %s", reEncoded)
 	}
 }
