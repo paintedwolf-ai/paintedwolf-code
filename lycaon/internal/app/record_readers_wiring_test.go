@@ -138,7 +138,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	}
 
 	// 2. Verify real WorkflowPhases (not nil, nil) and Workers through assembled SQL (shell.OpenReader).
-	openRecords := func(reach *recordrelations.Reach) *shell.Session {
+	openRecords := func(reach *recordrelations.Reach) *shell.Reader {
 		t.Helper()
 		sessConn, err := shell.OpenReader(ctx, shell.Invocation{
 			Args:   []string{"records.db"},
@@ -198,8 +198,8 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewReader authorized: %v", err)
 	}
-	if !authReader.Facts().CanOrient {
-		t.Fatal("authorized recipient CanOrient = false, want true")
+	if canOrient, _ := authReader.Facts()["can_orient"].(bool); !canOrient {
+		t.Fatal("authorized recipient can_orient = false, want true")
 	}
 
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{coordProfile})
@@ -245,8 +245,8 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewReader narrow: %v", err)
 	}
-	if narrowReader.Facts().CanOrient {
-		t.Fatal("narrower recipient with denied coordination has CanOrient = true, want false")
+	if canOrient, _ := narrowReader.Facts()["can_orient"].(bool); canOrient {
+		t.Fatal("narrower recipient with denied coordination has can_orient = true, want false")
 	}
 	narrowReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, narrowDenied, nil, recordrelations.Topology{SessionID: sess.ID})
 	if !ok || narrowReach.Kinds[recordrelations.CoordinationKind] {
@@ -281,9 +281,11 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewReader worker: %v", err)
 	}
-	if !workerReader.Facts().CanOrient || workerReader.Facts().CanSpawnWorkers {
-		t.Fatalf("worker coordination read vs spawn distinction broken: CanOrient=%v CanSpawnWorkers=%v",
-			workerReader.Facts().CanOrient, workerReader.Facts().CanSpawnWorkers)
+	workerCanOrient, _ := workerReader.Facts()["can_orient"].(bool)
+	workerCanSpawn, _ := workerReader.Facts()["can_spawn_workers"].(bool)
+	if !workerCanOrient || workerCanSpawn {
+		t.Fatalf("worker coordination read vs spawn distinction broken: can_orient=%v can_spawn_workers=%v",
+			workerCanOrient, workerCanSpawn)
 	}
 }
 
