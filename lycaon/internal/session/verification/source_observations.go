@@ -47,6 +47,16 @@ type SourceCheckObservations struct {
 // SourceObservations compares all displayed checks with one exact source observation.
 // Historical verdicts remain unchanged, independently of current workflow requirements.
 func (m *Service) SourceObservations(ctx context.Context, sess *api.Session, history []api.Message) *SourceCheckObservations {
+	return m.projectSourceObservations(ctx, sess, history, m.Revision)
+}
+
+// AssemblySourceObservations preserves recorded verdicts and observed invalidations.
+// A published manifest alone cannot exclude pending watcher delivery.
+func (m *Service) AssemblySourceObservations(ctx context.Context, sess *api.Session, history []api.Message) *SourceCheckObservations {
+	return m.projectSourceObservations(ctx, sess, history, nil)
+}
+
+func (m *Service) projectSourceObservations(ctx context.Context, sess *api.Session, history []api.Message, readRevision func(context.Context, string) (string, string)) *SourceCheckObservations {
 	if m == nil || sess == nil || m.evidenceStore == nil {
 		return nil
 	}
@@ -54,7 +64,10 @@ func (m *Service) SourceObservations(ctx context.Context, sess *api.Session, his
 	if err != nil {
 		return &SourceCheckObservations{RecordsUnavailable: true, RequiredByWorkflow: m.RequiresPhaseVerify(ctx, sess.ID)}
 	}
-	revision, root := m.Revision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	var revision, root string
+	if readRevision != nil && len(records) > 0 {
+		revision, root = readRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	}
 	out := sourceCheckObservations(records, boundaryTime(history), revision, root)
 	if len(out.Checks) == 0 {
 		return nil
