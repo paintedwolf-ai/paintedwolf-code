@@ -4,6 +4,7 @@ package repochangetest
 import (
 	"context"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -117,4 +118,55 @@ func HoldDelivery(t testing.TB, root string) (release func()) {
 	}
 	t.Cleanup(release)
 	return release
+}
+
+// RebindableWatch opens a workspace through an alias. Its replacement has a
+// different physical directory and registration, but the same initial epoch.
+func RebindableWatch(t testing.TB) (root string, replace func()) {
+	t.Helper()
+	dir := t.TempDir()
+	parent := RecordDeliveries(t, dir)
+	Watch(t, dir)
+	binding := filepath.Join(dir, "current")
+	root = filepath.Join(binding, "project")
+	bind := func(name string) {
+		t.Helper()
+		// The parent stream delivering the new workspace proves its creation
+		// precedes the workspace stream, so no setup event can look like an edit.
+		fixture := parent.Begin()
+		fixture.Mkdir(t, filepath.Join(name, "project"))
+		fixture.Symlink(t, filepath.Join(dir, name), "current")
+		fixture.Await(t)
+		// Opening advances the physical epoch. Initialize both physical targets
+		// before that event, independent of concurrent observer lookups.
+		if current := repochange.CurrentEpoch(root); current.Value != 1 {
+			t.Fatalf("new physical root already used: %+v", current)
+		}
+		Watch(t, root)
+		SettleWatch(t, root)
+	}
+	bind("first")
+	epoch := repochange.CurrentEpoch(root)
+	watch := repochange.Coverage(root)
+	return root, func() {
+		t.Helper()
+		repochange.CloseRoot(root)
+		detach := parent.Begin()
+		detach.Remove(t, "current")
+		detach.Await(t)
+		bind("second")
+		after := repochange.Coverage(root)
+		if !after.Complete || after.Continuity() == 0 || watch.SameContinuity(after) || !repochange.EpochCurrent(root, epoch) {
+			t.Fatalf("replacement did not preserve epoch %v with a different stream: before=%+v after=%+v", epoch, watch, after)
+		}
+	}
+}
+
+// SettleWatch requires the platform barrier and observer delivery. The
+// harness controls cancellation, including tests without a wall deadline.
+func SettleWatch(t testing.TB, root string) {
+	t.Helper()
+	if status := repochange.SettleRootStatus(t.Context(), root, time.Duration(math.MaxInt64)); status != repochange.SettleQuiet {
+		t.Fatalf("settle %q: %v", root, status)
+	}
 }

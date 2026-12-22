@@ -24,8 +24,7 @@ func TestAnalyzeSkipsLycaonSandboxes(t *testing.T) {
 	}
 
 	p := repotest.NewProvider(t)
-	brief, err := repotest.AwaitBrief(t.Context(), p, dir)
-	testutil.FailErr(t, "AwaitBrief", err)
+	brief := repotest.AwaitBrief(t, p, dir)
 	if brief.FileCount != 1 {
 		t.Fatalf("FileCount = %d want 1 (overlay sandboxes skipped)", brief.FileCount)
 	}
