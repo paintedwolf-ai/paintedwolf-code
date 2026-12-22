@@ -9,15 +9,10 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// engineStdoutProtocols expose stdout as their output protocol.
-var engineStdoutProtocols = []string{
-	"internal/startupprotocol",
-	"internal/logscli",
-	"internal/promptattach/docext",
-	"internal/sshproxy",
-	"internal/launchguard",
-	"internal/layeredfs/adapter/flushhelper",
-}
+const (
+	relayStdout      = "internal/exec/relay_linux.go:runBrokerRelay"
+	supervisorStdout = "internal/exec/supervisor_linux.go:command"
+)
 
 var engineProcess = []invariants.Invariant{{
 	// The shell closes the engine's stdout after startup; a later write can
@@ -25,25 +20,37 @@ var engineProcess = []invariants.Invariant{{
 	Name:    "engine-serving-path-never-writes-stdout",
 	Claim:   "The shell closes the engine's stdout after startup, a later write can terminate the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/startupprotocol"), invariants.Func("internal/exec", "runBrokerRelay")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/logscli/config.go", Reason: "configuration command output"},
+		{Key: "internal/logscli/logs.go", Reason: "log viewer command output"},
+		{Key: "internal/promptattach/docext/worker.go", Reason: "returns the document extraction result"},
+		{Key: "internal/sshproxy/proxycommand.go", Reason: "forwards the SSH proxy stream"},
+		{Key: "internal/launchguard/bootstrap_linux.go", Reason: "passes the bootstrap streams to the protected launcher"},
+		{Key: "internal/launchguard/stage_linux.go", Reason: "passes the inherited streams to the entry process"},
+		{Key: "internal/layeredfs/adapter/flushhelper/flushhelper.go", Reason: "reports the flush helper result"},
+		{Key: relayStdout, Reason: "passes the inherited streams to the launch broker"},
+		{Key: supervisorStdout, Reason: "forwards streams to the supervised command"},
+	},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{
 			{Pkg: "os", Name: "Stdout"},
 			{Pkg: "github.com/go-chi/chi/v5/middleware", Name: "Logger"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "pkg") {
-			if invariants.Under(f, engineStdoutProtocols...) {
-				continue
-			}
 			forwarded := ChildStdoutForwarding(f.Rel, f.Syntax())
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				switch {
 				case ref.Object.Is("os", "Stdout"):
-					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] {
+					if r.Exempt(f.Rel) {
 						return
 					}
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "writes to os.Stdout; engine stdout belongs to the startup protocol")
+					site := f.Site(ref.Pos)
+					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] && r.Exempt(site) {
+						return
+					}
+					r.ReportAt(ref.Pos, site+":write", "writes to os.Stdout; engine stdout belongs to the startup protocol")
 				case ref.Object.Is("github.com/go-chi/chi/v5/middleware", "Logger"):
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "chi middleware.Logger binds os.Stdout; use requestLogger()")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos)+":logger", "chi middleware.Logger binds os.Stdout; use requestLogger()")
 				}
 			}, targets...)
 		}
@@ -53,12 +60,12 @@ var engineProcess = []invariants.Invariant{{
 	Name:    "env-truthy-has-one-spelling",
 	Claim:   "Environment flags are read through configdir.EnvTruthy, one grammar.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/configdir", "EnvTruthy")},
-	Exempt:  []invariants.Exemption{{Key: "internal/gitexec/signing.go:gitConfigTrue", Reason: "git's own config boolean, matched to git"}},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/configdir/configdir.go:EnvTruthy", Reason: "defines the shared environment flag grammar"},
+		{Key: "internal/gitexec/signing.go:gitConfigTrue", Reason: "git's own config boolean, matched to git"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/configdir") {
-				continue
-			}
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if !returnsOnlyBool(fn) {
 					return
@@ -92,8 +99,9 @@ func ChildStdoutForwarding(path string, file *ast.File) map[*ast.SelectorExpr]bo
 		if !ok || fn.Body == nil {
 			continue
 		}
-		relay := path == "internal/exec/relay_linux.go" && fn.Name.Name == "runBrokerRelay"
-		supervisor := path == "internal/exec/supervisor_linux.go" && fn.Name.Name == "command" && fn.Recv != nil && len(fn.Recv.List) == 1
+		site := path + ":" + fn.Name.Name
+		relay := site == relayStdout && fn.Recv == nil
+		supervisor := site == supervisorStdout && fn.Recv != nil && len(fn.Recv.List) == 1
 		if supervisor {
 			receiver, ok := fn.Recv.List[0].Type.(*ast.Ident)
 			supervisor = ok && receiver.Name == "supervisorTarget"
@@ -130,7 +138,7 @@ const gotreesitterPkg = "github.com/odvcencio/gotreesitter"
 
 // parsingTaggerMethods parse internally and bypass the budget like a raw
 // parser. TagTree tags a tree the caller already parsed, so it is absent.
-var parsingTaggerMethods = []string{"Tag", "TagUTF16", "TagUTF16Bytes", "TagIncremental", "TagIncrementalUTF16", "TagIncrementalUTF16Bytes"}
+var parsingTaggerMethods = []string{"Tag", "TagStrict", "TagUTF16", "TagUTF16Bytes", "TagIncremental", "TagIncrementalStrict", "TagIncrementalUTF16", "TagIncrementalUTF16Bytes"}
 
 // timeoutClaims are functions whose callers rely on their own internal
 // deadline, as their contextcheck exemptions say.
@@ -145,24 +153,19 @@ var hostBounds = []invariants.Invariant{{
 	Name:    "parses-go-through-the-bounded-seam",
 	Claim:   "Tree-sitter parses go through internal/tsparse, which applies the budget.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/tsparse", "Parse")},
+	Exempt:  []invariants.Exemption{{Key: "internal/tsparse/tsparse.go:ParseWithin", Reason: "sets the parser budget and cancellation handler before parsing"}},
 	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{{Pkg: gotreesitterPkg, Name: "NewParser"}}
+		for _, name := range parsingTaggerMethods {
+			targets = append(targets, invariants.Identity{Pkg: gotreesitterPkg, Recv: "Tagger", Name: name})
+		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/tsparse") || !f.Imports(gotreesitterPkg) {
+			if !f.Imports(gotreesitterPkg) {
 				continue
 			}
-			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-				resolved := r.ResolveCall(f, call)
-				if !resolved.IsResolved() {
-					return
-				}
-				id := resolved.Object
-				switch {
-				case id.Is(gotreesitterPkg, "NewParser"):
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "gotreesitter.NewParser is unbounded; use tsparse.Parse")
-				case id.Pkg == gotreesitterPkg && contains(parsingTaggerMethods, id.Name):
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "Tagger.%s parses unbounded; parse with tsparse.Parse and use TagTree", id.Name)
-				}
-			})
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("unbounded parser used as a value"), func(call *ast.CallExpr, id invariants.Identity) {
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s parses unbounded, use tsparse.Parse and tag the resulting tree", id)
+			}, targets...)
 		}
 	},
 }, {
@@ -212,9 +215,16 @@ var hostBounds = []invariants.Invariant{{
 	Claim:   "The browser resolves from the environment, the bundle or the managed cache and refuses otherwise, it never searches PATH.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/browser"), invariants.Package("internal/browserengine")},
 	Check: func(r *invariants.Run) {
+		target := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/browser", "internal/browserengine") {
+			seen := make(map[ast.Node]bool)
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				seen[ref.Node] = true
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "exec.LookPath searches PATH")
+			}, target)
+			// Wrappers can also search PATH under a prefixed name.
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-				if strings.HasSuffix(invariants.CalleeName(call), "LookPath") {
+				if !seen[call] && strings.HasSuffix(invariants.CalleeName(call), "LookPath") {
 					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s searches PATH", invariants.CalleeName(call))
 				}
 			})
@@ -253,7 +263,7 @@ var confineHelper = []invariants.Invariant{{
 			})
 		}
 		if !initDispatches {
-			r.Report("no init in internal/confine calls runHelperIfInvoked")
+			r.ReportAt(r.FuncDecl("internal/confine", "runHelperIfInvoked").Pos(), "runHelperIfInvoked", "no init in internal/confine calls runHelperIfInvoked")
 		}
 		command := r.FuncDecl("internal/confine/confinetest", "Command")
 		if !mentions(command.Body, "CommandWithLaunchMark") {

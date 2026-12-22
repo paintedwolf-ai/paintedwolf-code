@@ -82,9 +82,16 @@ var sessions = []invariants.Invariant{{
 				if !ok || bin.Op != token.EQL && bin.Op != token.NEQ {
 					return true
 				}
-				_, xLit := invariants.LiteralString(bin.X)
-				_, yLit := invariants.LiteralString(bin.Y)
-				if (isCurrentPhase(bin.X) && yLit) || (isCurrentPhase(bin.Y) && xLit) {
+				var other ast.Expr
+				switch {
+				case isCurrentPhase(bin.X):
+					other = bin.Y
+				case isCurrentPhase(bin.Y):
+					other = bin.X
+				default:
+					return true
+				}
+				if _, status := r.StringValue(f, other, invariants.AcceptUse("comparing two live phases does not hardcode a name")); status == invariants.StringConstant {
 					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "compares CurrentPhase with a phase name")
 				}
 				return true
@@ -113,14 +120,10 @@ var sessions = []invariants.Invariant{{
 			if !gated || strings.Contains(base, "fixture") {
 				continue
 			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a matcher value has no prose needle"), func(call *ast.CallExpr, id invariants.Identity) {
 				for _, arg := range call.Args {
-					if needle, ok := invariants.LiteralString(arg); ok && looksLikeProseNeedle(needle) {
-						r.ReportAt(arg.Pos(), f.Site(arg.Pos()), "prose matcher strings.%s(%q); branch on machine state", ref.Object.Name, needle)
+					if needle, status := r.StringValue(f, arg, invariants.AcceptUse("runtime text does not embed a heuristic")); status == invariants.StringConstant && looksLikeProseNeedle(needle) {
+						r.ReportAt(arg.Pos(), f.Site(arg.Pos()), "prose matcher strings.%s(%q); branch on machine state", id.Name, needle)
 					}
 				}
 			}, matcherTargets...)
@@ -136,7 +139,7 @@ var sessions = []invariants.Invariant{{
 }}
 
 func isCurrentPhase(expr ast.Expr) bool {
-	sel, ok := expr.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
 	return ok && sel.Sel.Name == "CurrentPhase"
 }
 

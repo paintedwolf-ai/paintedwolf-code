@@ -31,6 +31,13 @@ var processLifetime = []invariants.Invariant{{
 	Name:    "program-lookups-use-the-resolved-path",
 	Claim:   "Program lookups use the engine's resolved PATH: a GUI-launched engine inherits a minimal process PATH that misses tools every child can run.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "LookPath"), invariants.Func("internal/exec", "EffectivePathValue")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/exec/resolved_path.go:EffectivePathValue", Reason: "process fallback when no engine path is configured"},
+		{Key: "internal/exec/resolved_path.go:<package>", Reason: "binds the executable lookup for the shared resolver"},
+		{Key: "internal/exec/protected_launch_linux.go:init", Reason: "resolves protected launch helpers before startup"},
+		{Key: "internal/exec/protected_launch_linux.go:resolveRelayedProgram", Reason: "resolves the program in the relay environment"},
+		{Key: "internal/confine/helper.go:runHelper", Reason: "resolves the target after entering confinement"},
+	},
 	Check: func(r *invariants.Run) {
 		lookPath := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
 		envTargets := []invariants.Identity{
@@ -38,22 +45,13 @@ var processLifetime = []invariants.Invariant{{
 			{Pkg: "os", Name: "LookupEnv"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/exec", "internal/confine") {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "os/exec.LookPath searches the process PATH; use internal/exec")
 			}, lookPath)
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					// Call-only: value uses (such as an injected lookup) have no argument to inspect.
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
-				if len(call.Args) > 0 {
-					if value, _ := invariants.LiteralString(call.Args[0]); value == "PATH" {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.%s(\"PATH\") reads the process PATH; use exec.EffectivePathValue", ref.Object.Name)
-					}
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("an injected lookup does not select an environment key"), func(call *ast.CallExpr, id invariants.Identity) {
+				key, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("runtime keys do not hardcode PATH"))
+				if status == invariants.StringConstant && key == "PATH" {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.%s(\"PATH\") reads the process PATH, use exec.EffectivePathValue", id.Name)
 				}
 			}, envTargets...)
 		}

@@ -85,11 +85,11 @@ var prompts = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		scan := func(f *invariants.GoFile, fn *ast.FuncDecl) {
 			invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-				resolved := r.ResolveCall(f, call)
-				if !resolved.IsResolved() {
+				res := r.ResolveCall(f, call)
+				if !res.IsResolved() {
 					return
 				}
-				id := resolved.Object
+				id := res.Object
 				if id.Recv != "" {
 					return
 				}

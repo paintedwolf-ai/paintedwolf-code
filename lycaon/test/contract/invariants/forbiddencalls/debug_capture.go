@@ -95,11 +95,7 @@ var debugSwitch = []invariants.Invariant{{
 				if invariants.Under(f, "internal/debugpaths") {
 					continue
 				}
-				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, syntax[i], invariants.AcceptUse("an environment reader alone does not select a debug toggle"), func(call *ast.CallExpr, _ invariants.Identity) {
 					if len(call.Args) != 1 {
 						return
 					}

@@ -19,7 +19,9 @@ import (
 var schema = invariants.File(invariants.SchemaPath)
 
 var schemaRules = []invariants.Invariant{
-	{Name: "session-delete-has-one-write-path", Claim: "Session deletion statements live in the one deletion implementation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Check: sessionDeleteHasOneWritePath},
+	{Name: "session-delete-has-one-write-path", Claim: "Session deletion statements live in the one deletion implementation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Exempt: []invariants.Exemption{
+		{Key: "internal/db/session_delete.go:DeleteSessionTreeOnly", Reason: "owns the transaction that deletes a session and records reclamation"},
+	}, Check: sessionDeleteHasOneWritePath},
 	{Name: "no-trigger-writes-the-event-outbox", Claim: "Only explicit writers populate the event outbox.", Anchors: []invariants.Anchor{schema}, Check: noTriggerWritesTheOutbox},
 	{Name: "event-tables-have-no-inserting-triggers", Claim: "Event tables have no triggers that insert rows.", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
 	{Name: "record-stamps-are-never-domain-time", Claim: "Domain chronology comes from event timestamps rather than record or file update stamps.", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
@@ -34,36 +36,33 @@ var schemaRules = []invariants.Invariant{
 	{Name: "enum-columns-match-go", Claim: "Schema constraints admit exactly the declared Go enum values.", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
 }
 
-// Session deletion spans rows without shared foreign keys, so one function
-// writes it: db.DeleteSessionTree.
+// SQLite reports object names without source positions. Anchor a finding
+// to the defining statement in the schema that was loaded.
+func schemaObject(r *invariants.Run, kind, name, key string) snib.InputSite {
+	text := r.Text(invariants.SchemaPath)
+	pattern := `(?im)^[ \t]*CREATE\s+` + kind + `\s+(?:IF\s+NOT\s+EXISTS\s+)?["\[]?` + regexp.QuoteMeta(name) + `\b`
+	at := regexp.MustCompile(pattern).FindStringIndex(text)
+	if at == nil {
+		r.Fatalf("cannot locate %s %s in schema.sql", kind, name)
+	}
+	return invariants.TextSite(invariants.SchemaPath, text, at[0], key)
+}
+
+// Session deletion spans rows without shared foreign keys. Only the
+// deletion transaction may issue these statements.
 func sessionDeleteHasOneWritePath(r *invariants.Run) {
-	const door = "lycaon/internal/db/session_delete.go"
-	statements := []*regexp.Regexp{
-		regexp.MustCompile(`(?i)DELETE\s+FROM\s+sessions\s+WHERE`),
-		regexp.MustCompile(`(?i)DELETE\s+FROM\s+evidence_index\s+WHERE\s+session_id\s*=`),
-	}
-	var sources []struct{ rel, text string }
+	statements := regexp.MustCompile(`(?i)DELETE\s+FROM\s+(sessions\s+WHERE|evidence_index\s+WHERE\s+session_id\s*=)`)
 	for _, f := range r.GoFiles(invariants.Production, "internal", "pkg") {
-		sources = append(sources, struct{ rel, text string }{"lycaon/" + f.Rel, string(f.Bytes())})
-	}
-	for _, f := range r.Tree("lycaon/internal", ".sql") {
-		sources = append(sources, struct{ rel, text string }{"lycaon/internal/" + f.Rel, f.Text()})
-	}
-	found := false
-	for _, src := range sources {
-		for _, re := range statements {
-			if !re.MatchString(src.text) {
-				continue
-			}
-			if src.rel == door {
-				found = true
-				continue
-			}
-			r.Report("%s deletes sessions outside db.DeleteSessionTree: %s", src.rel, re)
+		for _, match := range statements.FindAllIndex(f.Bytes(), -1) {
+			pos := r.Go().Fset.File(f.Syntax().Pos()).Pos(match[0])
+			r.ReportAt(pos, f.Site(pos), "deletes sessions outside db.DeleteSessionTreeOnly")
 		}
 	}
-	if !found {
-		r.Report("%s holds no session delete statement", door)
+	for _, f := range r.Tree("lycaon/internal", ".sql") {
+		for _, match := range statements.FindAllStringIndex(f.Text(), -1) {
+			file := "lycaon/internal/" + f.Rel
+			r.ReportInput(invariants.TextSite(file, f.Text(), match[0], file), "deletes sessions outside db.DeleteSessionTreeOnly")
+		}
 	}
 }
 
@@ -72,7 +71,7 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 func noTriggerWritesTheOutbox(r *invariants.Run) {
 	for _, trigger := range outbox.Triggers(r) {
 		if strings.Contains(strings.ToLower(trigger.SQL), "event_outbox") {
-			r.Report("trigger %s writes event_outbox", trigger.Name)
+			r.ReportInput(schemaObject(r, "TRIGGER", trigger.Name, trigger.Name), "trigger %s writes event_outbox", trigger.Name)
 		}
 	}
 }
@@ -96,7 +95,7 @@ func eventTablesHaveNoInsertingTriggers(r *invariants.Run) {
 		}
 		for _, into := range outbox.TriggerInserts(trigger.SQL) {
 			if !strings.Contains(into, "_fts") && !housekeepingTables[into] {
-				r.Report("trigger %s on event table %s inserts into %s", trigger.Name, trigger.Table, into)
+				r.ReportInput(schemaObject(r, "TRIGGER", trigger.Name, trigger.Name), "trigger %s on event table %s inserts into %s", trigger.Name, trigger.Table, into)
 			}
 		}
 	}
@@ -124,8 +123,8 @@ var (
 func recordStampsAreNeverDomainTime(r *invariants.Run) {
 	check := func(rel string, text string, patterns ...*regexp.Regexp) {
 		for _, pattern := range patterns {
-			if match := pattern.FindString(text); match != "" && !exemptCache(r, rel) {
-				r.Report("lycaon/%s: %s", rel, match)
+			if m := pattern.FindStringIndex(text); m != nil && !exemptCache(r, rel) {
+				r.ReportInput(invariants.TextSite("lycaon/"+rel, text, m[0], rel), "uses a record stamp as domain time: %s", text[m[0]:m[1]])
 			}
 		}
 	}
@@ -149,9 +148,6 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 		base := f.Rel[strings.LastIndexByte(f.Rel, '/')+1:]
 		return !f.IsTest && !strings.HasSuffix(base, ".sql.go") && base != "models.go"
 	}, "internal/db") {
-		if r.Exempt(f.Rel) {
-			continue
-		}
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 			lit, ok := n.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
@@ -159,7 +155,7 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 			}
 			for _, ddl := range []string{"ALTER TABLE", "CREATE TABLE", "CREATE INDEX", "DROP COLUMN"} {
 				if strings.Contains(lit.Value, ddl) {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "contains %q; edit schema.sql instead", ddl)
+					r.ReportAt(lit.Pos(), f.Rel, "contains %q, edit schema.sql instead", ddl)
 					break
 				}
 			}
@@ -205,7 +201,7 @@ func enumColumnsMatchGo(r *invariants.Run) {
 	for _, c := range enumColumns {
 		values, ok := checkValues(r, tableSQL(r, c.table), c.column)
 		if !ok {
-			r.Report("%s.%s has no CHECK listing its values", c.table, c.column)
+			r.ReportInput(schemaObject(r, "TABLE", c.table, c.table+"."+c.column), "%s.%s has no CHECK listing its values", c.table, c.column)
 			continue
 		}
 		r.Agree(snib.Side{Name: "stored Go values", Items: c.items}, snib.Side{Name: c.table + "." + c.column, Items: values})
@@ -247,20 +243,20 @@ func everyTableDeclaresItsLifetime(r *invariants.Run) {
 	for _, table := range sortedKeys(parents) {
 		lifetime, ok := lifetimes[table]
 		if !ok {
-			r.Report("%s has no entry in tableLifetimes", table)
+			r.ReportInput(schemaObject(r, "TABLE", table, table), "%s has no entry in tableLifetimes", table)
 			continue
 		}
 		switch lifetime.Class {
 		case lifetimeCascadeOwned:
 			if !parents[table][lifetime.Owner] {
-				r.Report("%s has no ON DELETE CASCADE foreign key to its owner %s", table, lifetime.Owner)
+				r.ReportInput(schemaObject(r, "TABLE", table, table), "%s has no ON DELETE CASCADE foreign key to its owner %s", table, lifetime.Owner)
 			}
 		case lifetimeForever, lifetimeReceiptWithRetention, lifetimeProjection, lifetimeCache:
 			if lifetime.Reason == "" || lifetime.Owner != "" {
-				r.Report("%s: %s needs a reason and no owner", table, lifetime.Class)
+				r.ReportInput(schemaObject(r, "TABLE", table, table), "%s: %s needs a reason and no owner", table, lifetime.Class)
 			}
 		default:
-			r.Report("%s: unknown lifetime class %s", table, lifetime.Class)
+			r.ReportInput(schemaObject(r, "TABLE", table, table), "%s: unknown lifetime class %s", table, lifetime.Class)
 		}
 	}
 	for _, table := range sortedKeys(lifetimes) {

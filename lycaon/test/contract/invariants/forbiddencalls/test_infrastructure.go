@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"go/token"
 	"path"
 	"strings"
 
@@ -17,13 +18,13 @@ var testInfrastructure = []invariants.Invariant{{
 	Name:    "goleak-through-testutil",
 	Claim:   "Leak teardown and its ignore list are shared through one seam.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/resourceguard", "VerifyNoLeaks")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/testutil/resourceguard/leakcheck.go", Reason: "central teardown and ignore list"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
-			if f.Rel == "internal/testutil/resourceguard/leakcheck.go" {
-				continue
-			}
 			r.PackageRefs(f, f.Syntax(), "go.uber.org/goleak", func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Rel, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
 			})
 		}
 	},
@@ -59,20 +60,20 @@ var testInfrastructure = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		const gittest = "github.com/lycaon/lycaon/internal/testutil/gittest"
 		gitEnable := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/testsetup/git", Name: "Enable"}
-		uses, enables := map[string]string{}, map[string]bool{}
+		uses, enables := map[string]token.Pos{}, map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
-			r.PackageRefs(f, f.Syntax(), gittest, func(invariants.Reference) {
-				if uses[f.Dir] == "" {
-					uses[f.Dir] = f.Rel
+			r.PackageRefs(f, f.Syntax(), gittest, func(ref invariants.Reference) {
+				if !uses[f.Dir].IsValid() {
+					uses[f.Dir] = ref.Pos
 				}
 			})
 			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
 				enables[f.Dir] = true
 			}, gitEnable)
 		}
-		for dir, file := range uses {
+		for dir, pos := range uses {
 			if !enables[dir] {
-				r.Report("%s uses Git fixtures without gittestsetup.Enable in the package TestMain", file)
+				r.ReportAt(pos, dir, "uses Git fixtures without gittestsetup.Enable in the package TestMain")
 			}
 		}
 	},
@@ -120,6 +121,14 @@ var testInfrastructure = []invariants.Invariant{{
 		invariants.Func("internal/testutil", "CheckoutRoot"),
 		invariants.Package("internal/testutil/gittest"),
 	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/git/manager_introspection_test.go:initGitRepo", Reason: "seeds the manager introspection repository"},
+		{Key: "internal/git/option_injection_test.go:optionInjectionRepo", Reason: "prepares the repository used to exercise option injection"},
+		{Key: "internal/git/last_touch_test.go:TestGitManagerLastTouchByPath", Reason: "sets up per-path history"},
+		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitIgnoresRepoHooksPath", Reason: "isolates repository hook configuration"},
+		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitKeepsUserIdentity", Reason: "isolates user identity configuration"},
+		{Key: "internal/git/stash_test.go:TestGitManagerPushPullAheadBehind", Reason: "creates a bare remote"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
 			f.Funcs(func(fn *ast.FuncDecl) {
@@ -129,26 +138,17 @@ var testInfrastructure = []invariants.Invariant{{
 					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
 				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
 					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use testutil.CheckoutRoot", fn.Name.Name)
-				case fn.Name.Name == "initGitRepo" && !invariants.Under(f, "internal/git"):
+				case fn.Name.Name == "initGitRepo":
 					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "initGitRepo; use internal/testutil/gittest")
 				}
 			})
-			if invariants.Under(f, "internal/git", "internal/testutil/gittest") {
-				continue
-			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a command constructor value names no repository operation"), func(call *ast.CallExpr, id invariants.Identity) {
+				first := 0
+				if id.Name == "CommandContext" {
+					first++
 				}
-				call := ref.Node.(*ast.CallExpr)
-				hasGit, hasInit := false, false
-				for _, arg := range call.Args {
-					value, _ := invariants.LiteralString(arg)
-					hasGit = hasGit || value == "git"
-					hasInit = hasInit || value == "init"
-				}
-				if hasGit && hasInit {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "runs git init; use internal/testutil/gittest")
+				if initializesRepository(r, f, call, first) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "runs git init, use internal/testutil/gittest")
 				}
 			},
 				invariants.Identity{Pkg: "os/exec", Name: "Command"},
@@ -175,6 +175,32 @@ var testInfrastructure = []invariants.Invariant{{
 	}},
 	Check: checkHostStateAuthorityHolds,
 }}
+
+func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr, first int) bool {
+	dynamic := invariants.AcceptUse("only fixed git init invocations identify fixture construction")
+	program, _ := r.StringValue(f, r.Argument(call, first), dynamic)
+	if path.Base(program) != "git" {
+		return false
+	}
+	args := call.Args[first+1:]
+	if call.Ellipsis.IsValid() {
+		list := ast.Unparen(args[0])
+		if id, ok := list.(*ast.Ident); ok {
+			list = localSingleAssignments(f.Syntax())[id.Name]
+		}
+		lit, ok := list.(*ast.CompositeLit)
+		if !ok {
+			return false
+		}
+		args = lit.Elts
+	}
+	for _, arg := range args {
+		if value, _ := r.StringValue(f, arg, dynamic); value == "init" {
+			return true
+		}
+	}
+	return false
+}
 
 const hoststateImportPath = "github.com/lycaon/lycaon/test/contract/internal/hoststate"
 
@@ -552,11 +578,8 @@ var surveyTools = []invariants.Invariant{{
 			{Pkg: "io/fs", Name: "WalkDir"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native", "internal/repomap", "internal/workspace", "internal/sandbox") {
-			if f.Rel == "internal/sandbox/survey_walk.go" {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "raw %s; walk through sandbox.SurveyWalk", ref.Object)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "raw %s, walk through sandbox.SurveyWalk", ref.Object)
 			}, walkDirTargets...)
 		}
 	},
@@ -583,31 +606,18 @@ func goPaths(rels []string) []invariants.Anchor {
 }
 
 var toolIngest = []invariants.Invariant{{
-	// A tool reads a whole file only after bounding it: a stat of its size
-	// or a spill to disk in the same function.
+	// A whole-file read needs a size check on that file before the read.
 	Name:    "tool-file-ingest-is-size-bounded",
-	Claim:   "A tool reads a whole file only after bounding it: a stat of its size or a spill to disk in the same function.",
+	Claim:   "Whole-file reads in tools follow a size guard on the same file.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/tools")},
 	Check: func(r *invariants.Run) {
 		readFile := invariants.Identity{Pkg: "os", Name: "ReadFile"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				var slurps []token.Pos
-				bounded := false
-				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					slurps = append(slurps, ref.Pos)
-				}, readFile)
-				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-					if callee := invariants.CalleeName(call); callee == "Size" || strings.HasSuffix(callee, "SpillBytes") {
-						bounded = true
-					}
-				})
-				for _, pos := range slurps {
-					if !bounded {
-						r.ReportAt(pos, f.Site(pos), "%s reads a whole file without bounding its size", fn.Name.Name)
-					}
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("os.ReadFile used as a value cannot prove a size bound"), func(call *ast.CallExpr, _ invariants.Identity) {
+				if !boundedRead(r, f, call) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "reads a whole file without bounding its size")
 				}
-			})
+			}, readFile)
 		}
 	},
 }}

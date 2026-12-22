@@ -14,7 +14,10 @@ import (
 )
 
 var goleakTree = map[string]string{
-	"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\n\nfunc VerifyNoLeaks() {}\n",
+	"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\nimport \"go.uber.org/goleak\"\nfunc VerifyNoLeaks() { goleak.VerifyNone(nil) }\n",
+	"lycaon/go.mod":                       "module github.com/lycaon/lycaon\n\ngo 1.26\n\nrequire go.uber.org/goleak v0.0.0\n\nreplace go.uber.org/goleak => ./third_party/goleak\n",
+	"lycaon/third_party/goleak/go.mod":    "module go.uber.org/goleak\n\ngo 1.26\n",
+	"lycaon/third_party/goleak/goleak.go": "package goleak\n\nfunc VerifyNone(any) {}\n",
 	"lycaon/internal/app/app_test.go":                     "package app\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
 }
 
@@ -40,9 +43,6 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 			"lycaon/internal/app/app_test.go": "package app\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
 		"shared helper outside the guard": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
-			"lycaon/go.mod":                       "module github.com/lycaon/lycaon\n\ngo 1.26\n\nrequire go.uber.org/goleak v0.0.0\n\nreplace go.uber.org/goleak => ./third_party/goleak\n",
-			"lycaon/third_party/goleak/go.mod":    "module go.uber.org/goleak\n\ngo 1.26\n",
-			"lycaon/third_party/goleak/goleak.go": "package goleak\n\nfunc VerifyNone(any) {}\n",
 			"lycaon/internal/testutil/helper.go":  "package testutil\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
 		"renamed anchor": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
@@ -430,7 +430,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 		files map[string]string
 		file  string
 		line  int
-		key   string
+		fn    string
+		bad   string
+		good  string
 	}{
 		{
 			name: "pongoplain.Compile value use",
@@ -440,7 +442,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/p/p.go",
 			line: 5,
-			key:  "<package>",
+			fn:   "<package>",
+			bad:  "var fn = pongoplain.Compile",
+			good: "var _, _ = pongoplain.Compile(\"body\")",
 		},
 		{
 			name: "pongo2.FromString value use",
@@ -450,7 +454,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/p/p.go",
 			line: 5,
-			key:  "<package>",
+			fn:   "<package>",
+			bad:  "var fn = pongo2.FromString",
+			good: "var _ *pongo2.Template",
 		},
 		{
 			name: "pongo2 Template.Execute value use",
@@ -460,7 +466,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/p/p.go",
 			line: 5,
-			key:  "f",
+			fn:   "f",
+			bad:  "_ = t.Execute",
+			good: "_ = t",
 		},
 		{
 			name: "exec.HostLaunch value use",
@@ -471,7 +479,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/fixture/launch.go",
 			line: 5,
-			key:  "<package>",
+			fn:   "<package>",
+			bad:  "var fn = exec.HostLaunch",
+			good: "func f(subject string) { exec.HostLaunch(subject) }",
 		},
 		{
 			name: "exec.HostLaunch non-constant subject outside forwarder",
@@ -482,7 +492,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/fixture/launch.go",
 			line: 6,
-			key:  "f",
+			fn:   "f",
+			bad:  "func f() { exec.HostLaunch(subject) }",
+			good: "func f(subject string) { exec.HostLaunch(subject) }",
 		},
 		{
 			name: "gitexec.Run value use",
@@ -494,7 +506,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/git/cmd.go",
 			line: 6,
-			key:  "<package>",
+			fn:   "<package>",
+			bad:  "var fn = gitexec.Run",
+			good: "var fn = ok",
 		},
 		{
 			name: "trust-chain os function value use",
@@ -504,7 +518,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/confine/confine.go",
 			line: 5,
-			key:  "CommandWithLaunchMark",
+			fn:   "CommandWithLaunchMark",
+			bad:  "os.ReadFile",
+			good: "os.Args",
 		},
 		{
 			name: "registerRootOperation value use",
@@ -514,7 +530,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/api/api.go",
 			line: 6,
-			key:  "<package>",
+			fn:   "<package>",
+			bad:  "var fn = registerRootOperation",
+			good: "func f() { registerRootOperation(nil, getOp) }",
 		},
 		{
 			name: "Waits.EnterSleep value use",
@@ -524,7 +542,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/coordinator/loopwake/waits.go",
 			line: 7,
-			key:  "bad",
+			fn:   "bad",
+			bad:  "_ = w.EnterSleep",
+			good: "_ = w",
 		},
 		{
 			name: "context.WithValue value use",
@@ -536,17 +556,19 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/fixture/ctx.go",
 			line: 5,
-			key:  "<package>",
+			fn:   "<package>",
+			bad:  "context.WithValue",
+			good: "context.Background",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
-			rule.Exempt = nil
-			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
-			invariantstest.Expect(t, res, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, tc.file+":"+tc.key)
+			path := "lycaon/" + tc.file
+			row := argumentCase{
+				tc.rule, tc.file, strings.Replace(tc.files[path], tc.bad, "$", 1),
+				tc.bad, tc.good, tc.line, tc.files,
+			}
+			row.checkKey(t, forbiddencalls.Family, tc.file+":"+tc.fn)
 		})
 	}
 }
