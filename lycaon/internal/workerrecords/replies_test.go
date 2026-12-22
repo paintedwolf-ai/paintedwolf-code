@@ -400,31 +400,15 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 								m.answerSeq = seq
 							}
 						}
-					} else if len(workerSeqs) > 0 && rng.Intn(2) == 0 {
-						// Queue a coordinator reply instruction and open the next round with it.
-						targets := pickTargets(workerSeqs)
-						needsReply := rng.Intn(3) == 0
-						msgRec, err := f.store.AppendMessage(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.MessageSpec{
-							Body: fmt.Sprintf("c-open-%d", step), NeedsReply: needsReply, ReplyTo: targets,
-						})
-						testutil.FailErr(t, "coord open msg", err)
-						seq := msgRec.Seq
-						replyTargets[seq] = normalizeTargets(targets)
-						if needsReply {
-							model[seq] = &modelReq{state: workerrecords.ReplyStateWaiting, forCoord: false}
-						}
-						coordSeqs = append(coordSeqs, seq)
-						for _, tSeq := range targets {
-							if m := model[tSeq]; m != nil && m.state == workerrecords.ReplyStateWaiting {
-								m.state = workerrecords.ReplyStateAnswered
-								m.answerSeq = seq
-							}
-						}
+					} else if len(coordSeqs) > 0 && rng.Intn(2) == 0 {
+						// Open the next round with existing coordinator instructions (including any with ReplyTo / NeedsReply).
+						firstSeq := coordSeqs[rng.Intn(len(coordSeqs))]
+						lastSeq := coordSeqs[len(coordSeqs)-1]
 						roundNum++
 						jobID := fmt.Sprintf("job-%d", roundNum)
 						f.insertJob(t, jobID, coordSession, "child-1", "pending")
-						_, err = f.store.AdmitRound(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.RoundSpec{
-							JobID: jobID, ExecutionTarget: "local", InstructionFirstSeq: seq, InstructionLastSeq: seq,
+						_, err := f.store.AdmitRound(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.RoundSpec{
+							JobID: jobID, ExecutionTarget: "local", InstructionFirstSeq: firstSeq, InstructionLastSeq: lastSeq,
 						})
 						testutil.FailErr(t, "admit round", err)
 						running = true
