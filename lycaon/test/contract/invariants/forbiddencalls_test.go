@@ -125,28 +125,131 @@ func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 }
 
 // Comparing an epoch with nil asks whether one exists; comparing two
-// epochs trusts freshness and needs watch coverage.
+// repochange epochs (directly, stored in structs, or via .Value) trusts
+// freshness and needs watch coverage, while unrelated int64 counters do not.
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	for expression, freshness := range map[string]bool{
-		"epoch != nil":                         false,
-		"nil == state.epoch":                   false,
-		"(epoch) != (nil)":                     false,
+		"epochPtr != nil":                      false,
+		"nil == state.epochPtr":                false,
+		"(epochPtr) != (nil)":                  false,
+		"replicaEpoch != otherReplicaEpoch":    false,
+		"snap.state == wantState":              false,
 		"epoch == observed":                    true,
 		"state.epoch != captured.epoch":        true,
+		"epoch.Value == observed.Value":        true,
+		"ev.WorktreeEpoch == rawEpoch":         true,
+		"localA == localB":                     true,
 		"repochange.EpochCurrent(root, epoch)": true,
 	} {
 		t.Run(expression, func(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{
-				"lycaon/internal/repochange/notify.go": "package repochange\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\n",
-				"lycaon/internal/probe/probe.go":       "package probe\n\nfunc probe() {\n\tif " + expression + " {\n\t}\n}\n",
+				"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{ Value uint64 }\ntype Event struct{ WorktreeEpoch uint64 }\nfunc EpochCurrent(root string, epoch Epoch) bool { return false }\n",
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type epochState struct {\n\tepoch    repochange.Epoch\n\tepochPtr *repochange.Epoch\n}\n\n" +
+					"type snapshot struct {\n\tstate  int\n\tepochs map[string]repochange.Epoch\n}\n\n" +
+					"func probe(root string, epoch, observed repochange.Epoch, epochPtr *repochange.Epoch, state, captured epochState, ev repochange.Event, rawEpoch uint64, replicaEpoch, otherReplicaEpoch int64, wantState int) {\n" +
+					"\tlocalA, localB := epoch.Value, observed.Value\n" +
+					"\tsnap := snapshot{state: wantState, epochs: make(map[string]repochange.Epoch)}\n" +
+					"\t_, _, _, _, _, _, _, _, _, _, _ = repochange.EpochCurrent, epoch, observed, epochPtr, state, captured, ev, rawEpoch, replicaEpoch, otherReplicaEpoch, localA\n" +
+					"\t_, _, _ = localB, snap, wantState\n" +
+					"\tif " + expression + " {\n\t}\n}\n",
 			}
 			want := invariantstest.Passes
 			if freshness {
 				want = invariantstest.Violates
 			}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))), want, 1)
+		})
+	}
+}
+
+// An unrelated receiver method in an unimported package must never satisfy
+// watch-coverage consultation for a time.Time comparison, regardless of how
+// many unrelated packages declare that method name. Genuine same-package and
+// imported cross-package coverage delegation still pass.
+func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
+	base := map[string]string{
+		"lycaon/internal/repochange/notify.go": "package repochange\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\n",
+		"lycaon/internal/hooks/hooks.go": "package hooks\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+			"type Service struct{}\n\nfunc (*Service) After() { _ = repochange.Coverage(\"\") }\n",
+		"lycaon/internal/guard/guard.go": "package guard\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+			"func Check(root string) bool { return repochange.Coverage(root) }\n\n" +
+			"type Checker struct{}\n\nfunc (*Checker) Verify(root string) bool { return repochange.Coverage(root) }\n",
+	}
+	timeProbe := map[string]string{
+		"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"time\"\n\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+			"func stale(root string, epoch any, deadline, now time.Time) bool {\n\tif deadline.After(now) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+	}
+	for name, tc := range map[string]struct {
+		extra map[string]string
+		want  invariantstest.Outcome
+	}{
+		"time.After with single unrelated After": {
+			extra: timeProbe,
+			want:  invariantstest.Violates,
+		},
+		"time.After with two unrelated Afters": {
+			extra: invariantstest.With(timeProbe, map[string]string{
+				"lycaon/internal/listener/listener.go": "package listener\n\ntype Listener struct{}\n\nfunc (*Listener) After() {}\n",
+			}),
+			want: invariantstest.Violates,
+		},
+		"time.After while importing unrelated After package": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"time\"\n\n\t\"github.com/lycaon/lycaon/internal/hooks\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"var _ *hooks.Service\n\n" +
+					"func stale(root string, epoch any, deadline, now time.Time) bool {\n\tif deadline.After(now) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+			},
+			want: invariantstest.Violates,
+		},
+		"same-package unrelated receiver sharing method name": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type coveredSvc struct{}\n\nfunc (*coveredSvc) After(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"type clockLike struct{}\n\nfunc (*clockLike) After(root string) bool { return root != \"\" }\n\n" +
+					"func stale(c *clockLike, root string, epoch any) bool {\n\tif c.After(root) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+			},
+			want: invariantstest.Violates,
+		},
+		"same-package helper delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"func covered(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"func fresh(root string, epoch any) bool { return covered(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+		"same-package receiver method delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type svc struct{}\n\nfunc (*svc) covered(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"func (s *svc) fresh(root string, epoch any) bool { return s.covered(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+		"imported package function delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/guard\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"func fresh(root string, epoch any) bool { return guard.Check(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+		"imported package method delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/guard\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"func fresh(g *guard.Checker, root string, epoch any) bool { return g.Verify(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := invariantstest.With(base, tc.extra)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
 		})
 	}
 }
