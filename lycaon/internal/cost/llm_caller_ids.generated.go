@@ -5,7 +5,8 @@ package cost
 
 // LLMCaller — Caller bucket tags for usage events.
 const (
-	CallerCoordinator = "coordinator"
-	CallerWorker      = "worker"
-	CallerSummarizer  = "summarizer"
+	CallerCoordinator  = "coordinator"
+	CallerWorker       = "worker"
+	CallerSummarizer   = "summarizer"
+	CallerCacheRefresh = "cache_refresh"
 )

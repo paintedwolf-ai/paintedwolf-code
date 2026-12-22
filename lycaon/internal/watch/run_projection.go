@@ -60,18 +60,8 @@ func readWatchRun(ctx context.Context, q db.DBTX, id string) (WatchRun, error) {
 	return scanWatchRun(q.QueryRowContext(ctx, watchRunSelect+" WHERE run_id=?", strings.TrimSpace(id)))
 }
 
-var unsettledRunPriority = map[WatchRunStatus]int{
-	RunPending:         1,
-	RunQueued:          2,
-	RunRunning:         3,
-	RunWaitingForOwner: 4,
-}
-
 func runPriority(status WatchRunStatus) int {
-	if !status.IsUnsettled() {
-		return 0
-	}
-	return unsettledRunPriority[status]
+	return slices.Index(WatchRunStatusUnsettledValues(), status) + 1
 }
 
 // ProjectRunWindow preserves outcomes even when there is no editable parent.
