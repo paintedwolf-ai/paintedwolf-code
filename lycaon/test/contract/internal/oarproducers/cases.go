@@ -216,7 +216,8 @@ type CaseProducer struct {
 	without  map[string]*Harness
 
 	// sshCauses is every declared SSH failure cause other than none.
-	sshCauses []confine.SSHFailureCause
+	sshCauses     []confine.SSHFailureCause
+	outsideRoutes []any
 }
 
 // SetDisabledCatalog supplies harnesses over the catalog with policy units
@@ -271,6 +272,15 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 		return nil, err
 	}
 	p.sshCauses = slices.DeleteFunc(sshCauses, func(c confine.SSHFailureCause) bool { return c == confine.SSHFailureNone })
+	routes, err := enumvalues.Of[oar.PythonOutsideReadRoute]()
+	if err != nil {
+		return nil, err
+	}
+	p.outsideRoutes = []any{oar.PythonOutsideReadRoute("")}
+	for _, route := range routes {
+		p.outsideRoutes = append(p.outsideRoutes, route)
+	}
+	p.outsideRoutes = append(p.outsideRoutes, oar.PythonOutsideReadRoute("invalid"))
 	for _, r := range h.Rules.All() {
 		if r != nil {
 			p.rules[r.Qualified()] = r
@@ -463,7 +473,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 					"paintedwolf.python_outside_route_command",
 					"paintedwolf.python_outside_route_read",
 				},
-				Values: []any{"", "command", "read", "attach", "invalid"},
+				Values: p.outsideRoutes,
 			})
 	case entryPublication:
 		knobs = append(knobs, casegen.Knob{
@@ -771,7 +781,7 @@ type occurrence struct {
 	args                  map[string]any
 	worktree              string
 	pythonOutsideAttempts int32
-	pythonOutsideRoute    string
+	pythonOutsideRoute    oar.PythonOutsideReadRoute
 	referenceStream       string
 	count                 int
 	content               string
@@ -863,7 +873,7 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "python_outside_attempts":
 			o.pythonOutsideAttempts = v.(int32)
 		case name == "python_outside_read_route":
-			o.pythonOutsideRoute = v.(string)
+			o.pythonOutsideRoute = v.(oar.PythonOutsideReadRoute)
 		case name == "reference_stream":
 			o.referenceStream = v.(string)
 		case name == "content":
@@ -1003,10 +1013,11 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 	case entryAfterTool:
 		if o.pythonOutsideRoute != "" {
 			_, _, _ = h.Policy.Block(cctx, oar.AnchorToolPost, sess, o.tool, maps.Clone(o.args), func(gc *oar.GuardContext) error {
-				gc.PutRejectData("PYTHON_PATH_OUTSIDE_FOLDERS", map[string]any{
-					"python_outside_attempts":   int64(o.pythonOutsideAttempts),
-					"python_outside_read_route": o.pythonOutsideRoute,
-				})
+				gc.Invocation.PythonOutsideAttempts = int64(o.pythonOutsideAttempts)
+				gc.Invocation.PythonOutsideReadRoute = o.pythonOutsideRoute
+				if gc.ObservationData == nil {
+					gc.ObservationData = map[string]any{}
+				}
 				gc.ObservationData["python_outside_paths_display"] = `"/etc/hosts"`
 				gc.ObservationData["python_outside_withheld"] = false
 				gc.ObservationData["python_folders_display"] = "$repo"
