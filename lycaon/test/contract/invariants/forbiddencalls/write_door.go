@@ -13,6 +13,7 @@ var writeDoor = []invariants.Invariant{{
 	// Durable writes go through internal/fseffect, which stages a whole
 	// replacement and commits it atomically.
 	Name:    "durable-writes-go-through-one-door",
+	Claim:   "Durable writes go through internal/fseffect, which stages a whole replacement and commits it atomically.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Exempt:  doorExemptions,
 	Check: func(r *invariants.Run) {
@@ -188,6 +189,7 @@ var runVars = []invariants.Invariant{{
 	// Scaffold vars are written only by the primitive, which loads the run
 	// under its lock immediately before the compare-and-set.
 	Name:    "run-vars-written-by-the-primitive",
+	Claim:   "Scaffold vars are written only by the primitive, which loads the run under its lock immediately before the compare-and-set.",
 	Anchors: []invariants.Anchor{invariants.GoPath(runVarsHome), invariants.Func("internal/workflow/runstate", "Variables."+runVarsCallerHoldsLock)},
 	Exempt: []invariants.Exemption{{
 		Key:    "internal/workflow/approval_service.go",
@@ -222,6 +224,7 @@ var runVars = []invariants.Invariant{{
 	// A writer that accepts a run could commit against a stale revision; it
 	// takes a RunVarsMutation instead.
 	Name:    "run-vars-primitive-takes-no-run",
+	Claim:   "A writer that accepts a run could commit against a stale revision, it takes a RunVarsMutation instead.",
 	Anchors: []invariants.Anchor{invariants.GoPath(runVarsHome)},
 	Check: func(r *invariants.Run) {
 		f := r.GoFile(runVarsHome)

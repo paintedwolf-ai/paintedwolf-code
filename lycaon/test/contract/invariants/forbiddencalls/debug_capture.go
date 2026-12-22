@@ -16,6 +16,7 @@ var debugCapture = []invariants.Invariant{{
 	// Capture filenames and their redirect variables are spelled once, in
 	// internal/debugpaths.
 	Name:    "debug-capture-names-live-in-debugpaths",
+	Claim:   "Capture filenames and their redirect variables are spelled once, in internal/debugpaths.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files"), invariants.Decl("internal/debugpaths", "FullDebugEnv")},
 	Check: func(r *invariants.Run) {
 		names := map[string]bool{debugpaths.FullDebugEnv: true, debugpaths.SessionDirEnv: true}
@@ -45,6 +46,7 @@ var debugSwitch = []invariants.Invariant{{
 	// Every *DebugEnabled gate delegates to debugpaths.Enabled, which honours
 	// the main switch, so LYCAON_DEBUG_ALL reaches every capture.
 	Name:    "debug-gates-delegate-to-the-chokepoint",
+	Claim:   "Every *DebugEnabled gate delegates to debugpaths.Enabled, which honours the main switch, so LYCAON_DEBUG_ALL reaches every capture.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Enabled"), invariants.Func("internal/debugpaths", "FullDebugEnabled")},
 	Check: func(r *invariants.Run) {
 		enabledDecl := r.Declaration("internal/debugpaths", "Enabled")
@@ -83,6 +85,7 @@ var debugSwitch = []invariants.Invariant{{
 	// Debug toggles are read through debugpaths, never os.Getenv.
 	// Call-only: value uses (such as an injected lookup) have no argument to inspect.
 	Name:    "no-direct-debug-toggle-getenv",
+	Claim:   "Debug toggles are read through debugpaths, never os.Getenv.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/debugpaths", "FullDebugEnv")},
 	Check: func(r *invariants.Run) {
 		getenv := invariants.Identity{Pkg: "os", Name: "Getenv"}
@@ -117,6 +120,7 @@ var debugSwitch = []invariants.Invariant{{
 var overlayDir = []invariants.Invariant{{
 	// Protected settings paths share one overlay directory definition.
 	Name:    "overlay-dir-name-has-one-definition",
+	Claim:   "Protected settings paths share one overlay directory definition.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/settingsoverlay", "DirName"), invariants.GoPath("internal/settingsoverlay/basenames.go")},
 	Check: func(r *invariants.Run) {
 		name := settingsoverlay.DirName()
@@ -143,6 +147,7 @@ const markerBoundaries = "\"`'^"
 
 var frontendText = []invariants.Invariant{{
 	Name:    "host-markers-have-one-spelling",
+	Claim:   "Host markers have one spelling in internal/hostmarker so producers and consumers agree.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/hostmarker")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -160,6 +165,7 @@ var frontendText = []invariants.Invariant{{
 	// Display text is cut by internal/runeclamp, on rune boundaries; a slice
 	// with a marker appended can emit invalid UTF-8.
 	Name:    "elision-markers-come-from-runeclamp",
+	Claim:   "Display text is cut by internal/runeclamp, on rune boundaries, a slice with a marker appended can emit invalid UTF-8.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/runeclamp", "Clamp")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
@@ -178,6 +184,7 @@ var frontendText = []invariants.Invariant{{
 }, {
 	// The visual store writes under the injected artifacts directory only.
 	Name:    "visual-store-has-no-home-paths",
+	Claim:   "The visual store writes under the injected artifacts directory only.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/visual")},
 	Check: func(r *invariants.Run) {
 		needles := []string{

@@ -19,12 +19,12 @@ const rulesDir = "lycaon/config/runtime/scanners/rules"
 
 // Family is the vendor-pin rule table.
 var Family = invariants.Family{Name: "vendor-pin", Invariants: []invariants.Invariant{
-	{Name: "scan-rule-vendors-are-pinned", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsArePinned},
-	{Name: "scan-rule-patches-are-pinned", Anchors: []invariants.Anchor{provenance}, Check: scanRulePatchesArePinned},
-	{Name: "scan-rule-vendors-carry-rule-files", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsCarryRuleFiles},
-	{Name: "scan-rule-trees-hold-only-regular-files", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleTreesHoldOnlyRegularFiles},
-	{Name: "scan-rule-files-are-tracked", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleFilesAreTracked},
-	{Name: "zxcvbn-passwords-are-pinned", Anchors: []invariants.Anchor{invariants.Decl("config", "SecretMintProvenance")}, Check: zxcvbnPasswordsArePinned},
+	{Name: "scan-rule-vendors-are-pinned", Claim: "Each vendor declares an HTTPS source, immutable commit, tree digest and included paths.", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsArePinned},
+	{Name: "scan-rule-patches-are-pinned", Claim: "Patch and vendored digests accompany exactly patched vendors and reflect a changed tree.", Anchors: []invariants.Anchor{provenance}, Check: scanRulePatchesArePinned},
+	{Name: "scan-rule-vendors-carry-rule-files", Claim: "Each vendored catalog contains rule YAML.", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsCarryRuleFiles},
+	{Name: "scan-rule-trees-hold-only-regular-files", Claim: "Vendored rule trees contain only directories and regular files without nested Git metadata.", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleTreesHoldOnlyRegularFiles},
+	{Name: "scan-rule-files-are-tracked", Claim: "Git tracks every vendored rule file as an ordinary file.", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleFilesAreTracked},
+	{Name: "zxcvbn-passwords-are-pinned", Claim: "Password dictionary provenance names a pinned HTTPS source, tree digest and included paths.", Anchors: []invariants.Anchor{invariants.Decl("config", "SecretMintProvenance")}, Check: zxcvbnPasswordsArePinned},
 }}
 
 var (

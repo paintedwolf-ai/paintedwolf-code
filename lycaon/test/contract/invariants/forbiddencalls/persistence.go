@@ -16,6 +16,7 @@ var persistence = []invariants.Invariant{{
 	// chi returns a raw path segment; composite ids are read with
 	// httpio.EncodedPathID, the one reader that decodes them.
 	Name:    "composite-id-path-params-are-read-decoded",
+	Claim:   "chi returns a raw path segment, composite ids are read with httpio.EncodedPathID, the one reader that decodes them.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/api/httpio", "EncodedPathID")},
 	Check: func(r *invariants.Run) {
 		urlParam := invariants.Identity{Pkg: "github.com/go-chi/chi/v5", Name: "URLParam"}
@@ -38,6 +39,7 @@ var persistence = []invariants.Invariant{{
 	// A mutation nobody observes cannot report that it stopped working: Exec
 	// results are returned, logged or counted.
 	Name:    "no-unobserved-database-mutations",
+	Claim:   "Database Exec results must be observed because blank assignments can hide write failures.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/db")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
@@ -61,6 +63,7 @@ var serveWiring = []invariants.Invariant{{
 	// A nil Live callback would let scheduled warming run without an active
 	// app; the boards wiring sets it.
 	Name:    "warm-runner-wired-with-presence-gate",
+	Claim:   "A nil Live callback would let scheduled warming run without an active app, the boards wiring sets it.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/webresearch", "WarmRunner.Live"), invariants.GoPath("internal/app/boards/build.go")},
 	Check: func(r *invariants.Run) {
 		f := r.GoFile("internal/app/boards/build.go")
@@ -95,6 +98,7 @@ func allBlank(lhs []ast.Expr) bool {
 var projectFiles = []invariants.Invariant{{
 	// AGENTS.md changes go through the reviewed file-change path.
 	Name:    "no-hardcoded-agents-md-writes",
+	Claim:   "AGENTS.md changes go through the reviewed file-change path.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -112,6 +116,7 @@ var projectFiles = []invariants.Invariant{{
 	// Source recording receives its history, command and checkpoint ports
 	// explicitly; it never recovers them from the recorder by assertion.
 	Name: "source-recording-port-recovers-no-peer-capabilities",
+	Claim:   "Source recording receives its history, command and checkpoint ports explicitly, it never recovers them from the recorder by assertion.",
 	Anchors: []invariants.Anchor{invariants.AnchorFunc("a SourceLedger field", func(c *invariants.Corpus) error {
 		return anyProductionSelector(c, "internal", "SourceLedger")
 	})},
@@ -173,6 +178,7 @@ var snakeCaseField = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 var wireQueries = []invariants.Invariant{{
 	// A query diagnostic names the one snake_case field it refuses.
 	Name:    "api-query-diagnostics-name-one-field",
+	Claim:   "A query diagnostic names the one snake_case field it refuses.",
 	Anchors: []invariants.Anchor{invariants.Named("internal/api", "InvalidQueryParam")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
@@ -192,6 +198,7 @@ var wireQueries = []invariants.Invariant{{
 }, {
 	// Handlers read project_id and session_id, never the retired keys.
 	Name:    "api-handlers-use-no-forbidden-query-keys",
+	Claim:   "Handlers read project_id and session_id, never the retired keys.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/api")},
 	Check: func(r *invariants.Run) {
 		valuesGet := invariants.Identity{Pkg: "net/url", Recv: "Values", Name: "Get"}

@@ -19,19 +19,19 @@ import (
 var schema = invariants.File(invariants.SchemaPath)
 
 var schemaRules = []invariants.Invariant{
-	{Name: "session-delete-has-one-write-path", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Check: sessionDeleteHasOneWritePath},
-	{Name: "no-trigger-writes-the-event-outbox", Anchors: []invariants.Anchor{schema}, Check: noTriggerWritesTheOutbox},
-	{Name: "event-tables-have-no-inserting-triggers", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
-	{Name: "record-stamps-are-never-domain-time", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
-	{Name: "no-inline-ddl-in-internal-db", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
+	{Name: "session-delete-has-one-write-path", Claim: "Session deletion statements live in the one deletion implementation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Check: sessionDeleteHasOneWritePath},
+	{Name: "no-trigger-writes-the-event-outbox", Claim: "Only explicit writers populate the event outbox.", Anchors: []invariants.Anchor{schema}, Check: noTriggerWritesTheOutbox},
+	{Name: "event-tables-have-no-inserting-triggers", Claim: "Event tables have no triggers that insert rows.", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
+	{Name: "record-stamps-are-never-domain-time", Claim: "Domain chronology comes from event timestamps rather than record or file update stamps.", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
+	{Name: "no-inline-ddl-in-internal-db", Claim: "Schema definitions live in migrations and schema files outside Go code.", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
 		{Key: "internal/db/migrations/recovery_format.go", Reason: "registered conversion of two frozen prerelease table layouts into the current schema"},
 		{Key: "internal/db/migrations/authority_kinds.go", Reason: "a registered migration step that rebuilds chat_grants with re-encoded authority rows"},
 		{Key: "internal/db/migrations/retire.go", Reason: "a registered migration step; migrations are where a released schema changes"},
 	}, Check: noInlineDDLInInternalDB},
-	{Name: "person-columns-are-keyed-constrained-and-indexed", Anchors: []invariants.Anchor{schema}, Check: personColumnsAreKeyedConstrainedAndIndexed},
-	{Name: "person-actor-vocabulary-names-the-person", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
-	{Name: "every-table-declares-its-lifetime", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
-	{Name: "enum-columns-match-go", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
+	{Name: "person-columns-are-keyed-constrained-and-indexed", Claim: "Person columns have foreign keys and leading indexes and constrain nullable references.", Anchors: []invariants.Anchor{schema}, Check: personColumnsAreKeyedConstrainedAndIndexed},
+	{Name: "person-actor-vocabulary-names-the-person", Claim: "Actor values that designate a person have a corresponding person reference.", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
+	{Name: "every-table-declares-its-lifetime", Claim: "Each table declares its lifetime and a cascading reference to its owner when required.", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
+	{Name: "enum-columns-match-go", Claim: "Schema constraints admit exactly the declared Go enum values.", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
 }
 
 // Session deletion spans rows without shared foreign keys, so one function

@@ -18,8 +18,8 @@ const settingsNavModel = "lycaon-den/src/settings/settings-nav-model.ts"
 
 // Family is the den-source rule table.
 var Family = invariants.Family{Name: "den-source", Invariants: []invariants.Invariant{
-	{Name: "den-names-no-closeout-surface", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "SurfaceDeliversReport")}, Check: denNamesNoCloseoutSurface},
-	{Name: "settings-pointers-name-real-sections", Anchors: []invariants.Anchor{invariants.File(settingsNavModel)}, Check: settingsPointersNameRealSections},
+	{Name: "den-names-no-closeout-surface", Claim: "Production Den source does not branch on either host closeout identifier.", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "SurfaceDeliversReport")}, Check: denNamesNoCloseoutSurface},
+	{Name: "settings-pointers-name-real-sections", Claim: "User-facing settings references name sections and tabs declared in the navigation model.", Anchors: []invariants.Anchor{invariants.File(settingsNavModel)}, Check: settingsPointersNameRealSections},
 }}
 
 // Den branches on CoordinatorLoopProgress.provisional_hidden, never on a

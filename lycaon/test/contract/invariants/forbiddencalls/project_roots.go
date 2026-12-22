@@ -14,6 +14,7 @@ var projectRoots = []invariants.Invariant{{
 	// Tools address files through the resolver hub, which joins every
 	// project root with a validated relative path.
 	Name:    "tools-join-no-single-root",
+	Claim:   "Tools address files through the resolver hub, which joins every project root with a validated relative path.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/tools/projectpaths/projectpaths.go"), invariants.Func("internal/tools", "ToolContext.ActiveRootPath")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/tools/native/gitcmd/file_entries.go:entryAbs:direct-return", Reason: "git index entries are relative to the repository resolved from the reached directory, -C included"},
@@ -71,6 +72,7 @@ var evidenceSubstrate = []invariants.Invariant{{
 	// Runtime evidence has one record type: rows carrying observed handles
 	// or typed gate outcomes.
 	Name:    "one-runtime-evidence-record",
+	Claim:   "Runtime evidence has one record type: rows carrying observed handles or typed gate outcomes.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/evidence", "Record"), invariants.Func("internal/evidence", "Resolve")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -118,6 +120,7 @@ var projectWalk = []invariants.Invariant{{
 	// Walk eligibility is decided by path facts: sandbox.ShouldSkipDir prunes
 	// VCS and engine metadata by path segment and budgets bound the rest.
 	Name:    "project-walk-names-no-ecosystem-directories",
+	Claim:   "Walk eligibility is decided by path facts: sandbox.ShouldSkipDir prunes VCS and engine metadata by path segment and budgets bound the rest.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "ShouldSkipDir")},
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/repochange", "internal/sourcefeed", "internal/session", "internal/sandbox", "internal/workspace", "internal/project"}
@@ -141,6 +144,7 @@ var projectWalk = []invariants.Invariant{{
 }, {
 	// Session code reaches workflow capabilities through their typed port.
 	Name: "session-has-no-workflow-type-assertions",
+	Claim:   "Session code reaches workflow capabilities through their typed port.",
 	Anchors: []invariants.Anchor{invariants.AnchorFunc("a workflows field in internal/session", func(c *invariants.Corpus) error {
 		return anyProductionSelector(c, "internal/session", "workflows")
 	})},

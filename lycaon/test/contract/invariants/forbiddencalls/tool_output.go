@@ -30,6 +30,7 @@ var toolOutput = []invariants.Invariant{{
 	// JSON that can reach model context keeps HTML-unsafe characters literal,
 	// through literaljson.Marshal.
 	Name:    "model-context-json-uses-literaljson",
+	Claim:   "JSON that can reach model context keeps HTML-unsafe characters literal, through literaljson.Marshal.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/literaljson", "Marshal")},
 	Exempt:  literalJSONExempt,
 	Check: func(r *invariants.Run) {
@@ -50,6 +51,7 @@ var toolOutput = []invariants.Invariant{{
 	// Tool results echo repository bytes, so compaction routes by tool
 	// identity, never by sentinel strings the output may quote.
 	Name:    "no-content-substring-tool-routing",
+	Claim:   "Tool results echo repository bytes, so compaction routes by tool identity, never by sentinel strings the output may quote.",
 	Anchors: goPaths(toolRoutingFiles),
 	Check: func(r *invariants.Run) {
 		containsTarget := invariants.Identity{Pkg: "strings", Name: "Contains"}
@@ -80,6 +82,7 @@ var toolOutput = []invariants.Invariant{{
 	// Tool visuals attach in one place, promptloop, through AttachToolResult,
 	// whose returned content the tool result carries.
 	Name:    "tool-visuals-attach-only-in-promptloop",
+	Claim:   "Tool visuals attach in one place, promptloop, through AttachToolResult, whose returned content the tool result carries.",
 	Anchors: append(goPaths(visualProducers), invariants.Func("internal/visual", "AttachToolResult")),
 	Exempt:  []invariants.Exemption{{Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"}},
 	Check: func(r *invariants.Run) {

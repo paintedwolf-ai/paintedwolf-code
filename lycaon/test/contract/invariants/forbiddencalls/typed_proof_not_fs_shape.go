@@ -11,6 +11,7 @@ var typedProofNotFSShape = []invariants.Invariant{{
 	// emptiness (os.ReadDir, filepath.Walk, filepath.WalkDir, io/fs.WalkDir) as
 	// proof of work (GB10 I8, first case GB06-F2 / #2911).
 	Name: "completion-and-gates-never-read-dir-as-proof",
+	Claim:   "Completion and gate code use typed evidence because directory contents cannot prove work.",
 	Anchors: []invariants.Anchor{
 		invariants.Package("internal/session/workercompletion"),
 		invariants.Package("internal/session/closeoutassembly"),

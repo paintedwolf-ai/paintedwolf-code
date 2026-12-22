@@ -233,6 +233,7 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 	var details detailEmissions
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
+		Claim:   "Each handler error maps to a declared response so clients can interpret it.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
 		Check:   func(r *invariants.Run) { handlers, details = handlerScan(r, tree) },
 	})
@@ -350,6 +351,7 @@ func (s *Server) handlePut(w http.ResponseWriter, _ *http.Request) {
 	var details detailEmissions
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
+		Claim:   "Each handler error maps to a declared response so clients can interpret it.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
 		Check:   func(r *invariants.Run) { handlers, details = handlerScan(r, tree) },
 	})

@@ -15,6 +15,7 @@ var watchCoverage = []invariants.Invariant{{
 	// equality is trusted only after consulting repochange.Coverage or
 	// DirWatched at the grain of the claim.
 	Name:    "epoch-fast-paths-consult-watch-coverage",
+	Claim:   "A truncated watch stops the epoch moving without reporting it, so epoch equality is trusted only after consulting repochange.Coverage or DirWatched at the grain of the claim.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/repochange", "EpochCurrent")},
 	Exempt:  epochTrustExemptions,
 	Check: func(r *invariants.Run) {

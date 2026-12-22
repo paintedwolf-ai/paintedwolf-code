@@ -20,6 +20,7 @@ var surfaces = []invariants.Invariant{{
 	// Every selectable surface has a short, capitalised, distinct activity
 	// label without its own trailing marker; Den adds the marker.
 	Name:    "coordinator-surfaces-declare-activity-labels",
+	Claim:   "Each coordinator surface needs a unique display label within the composition limits.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "LoadCoordinatorSurfaceActivityLabel")},
 	Check: func(r *invariants.Run) {
 		plans, err := surface.CompileToolPlans(1)
@@ -51,6 +52,7 @@ var surfaces = []invariants.Invariant{{
 }, {
 	// A surface and the batch-phase chip for the same phase share one label.
 	Name:    "batch-phase-labels-twin-their-surfaces",
+	Claim:   "Batch phase labels must agree with their coordinator surface labels.",
 	Anchors: []invariants.Anchor{invariants.File("docs/openapi/vocab/CoordinatorBatchPhase.yaml")},
 	Check: func(r *invariants.Run) {
 		var doc struct {
@@ -73,6 +75,7 @@ var surfaces = []invariants.Invariant{{
 }, {
 	// Every implement surface maps to an execution-mode family.
 	Name:    "implement-surfaces-map-to-an-execution-mode-family",
+	Claim:   "Implementation surfaces must declare a supported execution mode family.",
 	Anchors: []invariants.Anchor{invariants.File("lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml")},
 	Check: func(r *invariants.Run) {
 		var all map[string]any
@@ -91,6 +94,7 @@ var surfaces = []invariants.Invariant{{
 }, {
 	// SKILL.md frontmatter carries only documented keys.
 	Name:    "stock-skill-frontmatter-is-documented",
+	Claim:   "Each stock skill frontmatter key must be documented.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
 	Check: func(r *invariants.Run) {
 		skills := 0
@@ -115,6 +119,7 @@ var surfaces = []invariants.Invariant{{
 }, {
 	// Every role that may wait supports HTTP and port readiness.
 	Name:    "wait-roles-publish-readiness-conditions",
+	Claim:   "Wait profiles must declare both HTTP and port readiness conditions.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "LoadToolProfiles")},
 	Check: func(r *invariants.Run) {
 		profiles, err := sandbox.LoadToolProfiles()
@@ -128,6 +133,7 @@ var surfaces = []invariants.Invariant{{
 }, {
 	// A notice with conditional copy ships a scenario for each branch to render.
 	Name:    "conditional-notices-carry-scenarios",
+	Claim:   "Conditional notices must declare scenarios.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},
 	Check: func(r *invariants.Run) {
 		for code, entry := range notices(r).UserNotices {

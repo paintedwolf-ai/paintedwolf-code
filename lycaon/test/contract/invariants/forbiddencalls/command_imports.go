@@ -13,6 +13,7 @@ const commandDir = nativeDir + "/command"
 
 var commandImports = []invariants.Invariant{{
 	Name:    "command-imports-only-declared-native-seams",
+	Claim:   "Command adapters import only declared native interfaces to keep the evaluator independent of host internals.",
 	Anchors: []invariants.Anchor{invariants.Package(commandDir)},
 	Check: func(r *invariants.Run) {
 		native := r.Go().Pkg(nativeDir)

@@ -19,13 +19,13 @@ import (
 
 // Family is the prompt-render rule table.
 var Family = invariants.Family{Name: "prompt-render", Invariants: append([]invariants.Invariant{
-	{Name: "agent-personas-render", Anchors: []invariants.Anchor{personaRenderer}, Check: agentPersonasRender},
-	{Name: "agent-templates-render", Anchors: []invariants.Anchor{personaRenderer}, Check: agentTemplatesRender},
-	{Name: "coordinator-kicks-render-non-empty", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksRenderNonEmpty},
-	{Name: "read-only-profiles-never-name-mutation-subcommands", Anchors: []invariants.Anchor{personaRenderer, kickRenderer}, Check: readOnlyProfilesNeverNameMutations},
-	{Name: "skills-fit-their-budgets", Anchors: []invariants.Anchor{invariants.Decl("internal/skills", "BundledBodyBudget")}, Check: skillsFitTheirBudgets},
-	{Name: "skill-prose-stays-intact", Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "RenderedProseStructureDrift")}, Check: skillProseStaysIntact},
-	{Name: "templates-render-no-host-paths", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/guidance")}, Exempt: []invariants.Exemption{
+	{Name: "agent-personas-render", Claim: "Every stock persona renders so each role can start with its instructions.", Anchors: []invariants.Anchor{personaRenderer}, Check: agentPersonasRender},
+	{Name: "agent-templates-render", Claim: "Every bundled template renders under its supported gate settings so selected roles remain usable.", Anchors: []invariants.Anchor{personaRenderer}, Check: agentTemplatesRender},
+	{Name: "coordinator-kicks-render-non-empty", Claim: "Coordinator kicks carry instructions in every supported state so turns cannot start empty.", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksRenderNonEmpty},
+	{Name: "read-only-profiles-never-name-mutation-subcommands", Claim: "Read-only instructions must exclude commands that change files so the advertised actions match granted access.", Anchors: []invariants.Anchor{personaRenderer, kickRenderer}, Check: readOnlyProfilesNeverNameMutations},
+	{Name: "skills-fit-their-budgets", Claim: "Bundled skills fit the context allocated to them so no instructions are lost.", Anchors: []invariants.Anchor{invariants.Decl("internal/skills", "BundledBodyBudget")}, Check: skillsFitTheirBudgets},
+	{Name: "skill-prose-stays-intact", Claim: "Rendered skills preserve their prose structure so instructions survive template expansion.", Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "RenderedProseStructureDrift")}, Check: skillProseStaysIntact},
+	{Name: "templates-render-no-host-paths", Claim: "Template output expressions in config files must exclude host path variables outside the documented display-path exception.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/guidance")}, Exempt: []invariants.Exemption{
 		{Key: "config/packs/painted-wolf/platform/guidance/curator/user.md: c.path", Reason: "the curator's evidence path is a display path, not a host root"},
 	}, Check: templatesRenderNoHostPaths},
 }, append(reachInvariants, cartesianInvariants...)...)}

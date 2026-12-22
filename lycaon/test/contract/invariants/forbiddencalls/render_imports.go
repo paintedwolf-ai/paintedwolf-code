@@ -19,6 +19,7 @@ var renderIOImports = []string{"net", "net/http", "database/sql", "os/exec", "sy
 
 var renderImports = []invariants.Invariant{{
 	Name:    "render-path-files-avoid-io-imports",
+	Claim:   "Render paths avoid I/O imports to keep rendering independent of the host.",
 	Anchors: renderAnchors(),
 	Check: func(r *invariants.Run) {
 		packages := map[string]map[string][]renderFunction{}

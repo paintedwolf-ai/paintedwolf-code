@@ -507,6 +507,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 	// even when the calling package does not directly import pongo2.
 	typedCeilingRule := invariants.Invariant{
 		Name:    "typed-template-execute-ceiling",
+		Claim:   "Template execution uses the bounded host wrapper so renders cannot exceed the ceiling.",
 		Anchors: []invariants.Anchor{invariants.Func("internal/pongoplain", "Compile")},
 		Check: func(r *invariants.Run) {
 			for _, pkg := range r.TypedPackages("internal/target") {
@@ -561,6 +562,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 	// 3. Valid requested subtree with a malformed sibling vs error inside scope.
 	scopedRule := invariants.Invariant{
 		Name:    "scoped-subtree-forced-gc",
+		Claim:   "Contract tests avoid forced collection so they can share a process.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/target")},
 		Check: func(r *invariants.Run) {
 			astCorpus, err := contractcheck.LoadGoASTCorpus(r.Path("lycaon/internal/target"))
