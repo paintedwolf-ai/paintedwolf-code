@@ -103,9 +103,9 @@ selections fail the check.
 Prove each rule can fail. Select it with `snibtest.Rule` and build the smallest
 fixture that violates its claim. Declare the local targets it queries. Assert
 the violation and its file, line and key, then change one thing and check the
-passing control. Enroll complete families with `snibtest.Run` in the fixture
-package's `TestMain`. Run the whole package to check coverage. Use ordinary
-tests for behavior that can be checked by calling the product directly.
+passing control. Enroll each family with `snibtest.Run` in the fixture
+package's `TestMain` so a rule without a demonstrated violation fails the
+full suite. Unit and behavior tests belong with the code they exercise.
 
 ### Contract organization
 
