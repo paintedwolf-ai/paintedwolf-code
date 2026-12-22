@@ -15,13 +15,15 @@ const (
 	noticeDir   = hostConfig + "user-notices/"
 	apiIDs      = "lycaon/pkg/api/api_error_code_ids.generated.go"
 	apiHandlers = "internal/api/handler.go"
-	noticeCopy  = "title: Failed\nmessage: Try again\n"
+	defaultCopy = "title: Failed\nmessage: Try again\n"
+	notification = "notification: {tier: non_catastrophic, scope: app}\n"
+	noticeCopy = defaultCopy + notification
 	hiddenCopy  = "user_visible: false"
 )
 
 func noticeFiles() map[string]string {
 	return map[string]string{
-		noticeDir + "defaults.yaml": noticeCopy,
+		noticeDir + "defaults.yaml": defaultCopy,
 		apiIDs: "package api\nconst Failed = \"failed\"\nfunc AllApiErrorCodeValues() {}\n",
 		"lycaon/pkg/api/notice_codes.generated.go": "package api\nconst Notice = \"failed\"\n",
 		"lycaon/internal/worker/failure.go": "package worker\nfunc ExecuteFailureCode() string { return \"failed\" }\n",
