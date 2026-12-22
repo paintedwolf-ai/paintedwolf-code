@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -194,9 +193,7 @@ func wireCoordinatorWatchDelivery(
 	}
 	if mgr.Coordinator.Guidance != nil {
 		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
-			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				_ = watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
-			}
+			settleAdmittedKickPresentation(ctx, database, watchStore, sessionID, kickID, subject, receiptID)
 		})
 	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {

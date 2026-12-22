@@ -28,6 +28,14 @@ func JobOwner(sessionID, workerJobID string) Owner {
 	return Owner{SessionID: sessionID, WorkerJobID: workerJobID}.Normalized()
 }
 
+// PresentationClaim carries the exact fenced arbitration ownership returned at
+// reservation time through delivery and into MarkPresentedTx.
+type PresentationClaim struct {
+	ArbitrationID string                            `json:"arbitration_id"`
+	OccurrenceID  string                            `json:"occurrence_id"`
+	Owner         questionledgers.PresentationOwner `json:"owner"`
+}
+
 // PresentationDecision describes how one producer occurrence may be presented to a destination.
 type PresentationDecision struct {
 	Granted           bool
@@ -35,6 +43,7 @@ type PresentationDecision struct {
 	AlreadyAdmitted   bool
 	ExistingClaimKind PresentationKind
 	ExistingReceiptID string
+	Claim             PresentationClaim
 }
 
 func presentationOccurrence(owner Owner, occurrenceID string) questionledgers.OccurrenceIdentity {
@@ -59,14 +68,24 @@ func presentationClaimant(kind PresentationKind, receiptID string) questionledge
 			ID:        string(ClaimDirectWait),
 			ReceiptID: receiptID,
 		}
-	default:
-		// ClaimWatchEvidence and ClaimCollectedFrame share one host watch-delivery
-		// claimant identity so queued watch claims promote in place on collection.
+	case ClaimCollectedFrame:
+		rcpt := strings.TrimSpace(receiptID)
+		claimID := "watch_delivery"
+		if rcpt != "" {
+			claimID = "watch_delivery:" + rcpt
+		}
 		return questionledgers.Claimant{
-			Kind:          questionledgers.ClaimantHostPlan,
-			ID:            "watch_delivery",
-			ReceiptID:     receiptID,
-			AllowRecovery: true,
+			Kind:      questionledgers.ClaimantHostPlan,
+			ID:        claimID,
+			ReceiptID: rcpt,
+		}
+	default:
+		// ClaimWatchEvidence reserves the occurrence for watch delivery without
+		// granting open-ended recovery to subsequent collectors.
+		return questionledgers.Claimant{
+			Kind:      questionledgers.ClaimantHostPlan,
+			ID:        string(ClaimWatchEvidence),
+			ReceiptID: strings.TrimSpace(receiptID),
 		}
 	}
 }
@@ -79,10 +98,58 @@ func presentationKindFromArbiter(kind questionledgers.ClaimantKind, claimantID s
 		if claimantID == string(ClaimDirectWait) {
 			return ClaimDirectWait
 		}
+		if strings.HasPrefix(claimantID, "watch_delivery:") || claimantID == "watch_delivery" {
+			return ClaimCollectedFrame
+		}
 		return ClaimWatchEvidence
 	default:
 		return PresentationKind(claimantID)
 	}
+}
+
+func claimPresentationTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	owner Owner,
+	occurrenceID string,
+	kind PresentationKind,
+	admitted bool,
+	receiptID string,
+) (PresentationDecision, error) {
+	owner = owner.Normalized()
+	occurrenceID = strings.TrimSpace(occurrenceID)
+	if owner.SessionID == "" || occurrenceID == "" {
+		return PresentationDecision{Granted: true}, nil
+	}
+	occ := presentationOccurrence(owner, occurrenceID)
+	claimant := presentationClaimant(kind, receiptID)
+	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, owner.SessionID, claimant)
+	if err != nil {
+		return PresentationDecision{}, err
+	}
+	if !res.Granted {
+		return PresentationDecision{
+			Granted:           false,
+			AlreadyAdmitted:   res.State == questionledgers.PresentationPresented,
+			ExistingClaimKind: presentationKindFromArbiter(res.ExistingClaimant, res.ExistingClaimID),
+			ExistingReceiptID: res.ExistingReceiptID,
+		}, nil
+	}
+	claim := PresentationClaim{
+		ArbitrationID: res.ArbitrationID,
+		OccurrenceID:  occurrenceID,
+		Owner:         res.Owner(),
+	}
+	if admitted {
+		if err := questionledgers.MarkPresentedTx(ctx, tx, claim.ArbitrationID, claim.Owner, receiptID); err != nil {
+			return PresentationDecision{}, err
+		}
+	}
+	return PresentationDecision{
+		Granted:         true,
+		TransferredKick: res.SuppressedAmbient,
+		Claim:           claim,
+	}, nil
 }
 
 // ClaimPresentation records or transfers a single presentation claim per
@@ -104,62 +171,39 @@ func ClaimPresentation(
 	if owner.SessionID == "" || occurrenceID == "" {
 		return PresentationDecision{Granted: true}, nil
 	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return PresentationDecision{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	occ := presentationOccurrence(owner, occurrenceID)
-	claimant := presentationClaimant(kind, receiptID)
-	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, owner.SessionID, claimant)
+	dec, err := claimPresentationTx(ctx, tx, owner, occurrenceID, kind, admitted, receiptID)
 	if err != nil {
 		return PresentationDecision{}, err
-	}
-	if !res.Granted {
-		return PresentationDecision{
-			Granted:           false,
-			AlreadyAdmitted:   res.State == questionledgers.PresentationPresented,
-			ExistingClaimKind: presentationKindFromArbiter(res.ExistingClaimant, res.ExistingClaimID),
-			ExistingReceiptID: res.ExistingReceiptID,
-		}, nil
-	}
-	if admitted {
-		if err := questionledgers.MarkPresentedTx(ctx, tx, res.ArbitrationID, res.Owner(), receiptID); err != nil {
-			return PresentationDecision{}, err
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return PresentationDecision{}, err
 	}
-	return PresentationDecision{
-		Granted:         true,
-		TransferredKick: res.SuppressedAmbient,
-	}, nil
+	return dec, nil
 }
 
-// MarkPresentationAdmittedOccurrences marks ONLY the exact delivered occurrence
-// set presented for owner with receiptID, fenced by each row's exact owner and
-// generation. Never uses prefix or LIKE matching.
-func MarkPresentationAdmittedOccurrences(ctx context.Context, s *Store, owner Owner, occurrenceIDs []string, receiptID string) error {
-	return markPresentationAdmittedOccurrences(ctx, s, owner, occurrenceIDs, receiptID, "", "")
-}
-
-func markPresentationAdmittedOccurrences(
-	ctx context.Context,
-	s *Store,
-	owner Owner,
-	occurrenceIDs []string,
-	receiptID string,
-	expectedKind questionledgers.ClaimantKind,
-	expectedID string,
-) error {
-	if !s.Configured() || len(occurrenceIDs) == 0 {
-		return nil
+func markPresentationAdmittedClaimsTx(ctx context.Context, tx *sql.Tx, claims []PresentationClaim, receiptID string) error {
+	for _, claim := range claims {
+		if strings.TrimSpace(claim.ArbitrationID) == "" {
+			continue
+		}
+		if err := questionledgers.MarkPresentedTx(ctx, tx, claim.ArbitrationID, claim.Owner, receiptID); err != nil {
+			return err
+		}
 	}
-	owner = owner.Normalized()
-	if owner.SessionID == "" {
+	return nil
+}
+
+// MarkPresentationAdmittedClaims acknowledges each claim using the exact fenced
+// owner and generation returned at reservation time. It never reads the current
+// claimant/generation from storage to forge caller credentials.
+func MarkPresentationAdmittedClaims(ctx context.Context, s *Store, claims []PresentationClaim, receiptID string) error {
+	if !s.Configured() || len(claims) == 0 {
 		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -167,55 +211,23 @@ func markPresentationAdmittedOccurrences(
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	for _, rawOcc := range occurrenceIDs {
-		occID := strings.TrimSpace(rawOcc)
-		if occID == "" {
-			continue
-		}
-		occKey, err := presentationOccurrence(owner, occID).Key()
-		if err != nil {
-			return err
-		}
-		var arbID, kind, claimID string
-		var gen int64
-		err = tx.QueryRowContext(ctx, `
-			SELECT arbitration_id, claimant_kind, claimant_id, claim_generation
-			FROM presentation_arbitrations
-			WHERE occurrence_key = ?
-			  AND destination_session_id = ?
-			  AND state = 'reserved'`,
-			occKey, owner.SessionID,
-		).Scan(&arbID, &kind, &claimID, &gen)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if expectedKind != "" && (questionledgers.ClaimantKind(kind) != expectedKind || claimID != expectedID) {
-			continue
-		}
-		presOwner := questionledgers.PresentationOwner{
-			Kind:       questionledgers.ClaimantKind(kind),
-			ID:         claimID,
-			Generation: gen,
-		}
-		if err := questionledgers.MarkPresentedTx(ctx, tx, arbID, presOwner, receiptID); err != nil {
-			if errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) {
-				continue
-			}
-			return err
-		}
+	if err := markPresentationAdmittedClaimsTx(ctx, tx, claims, receiptID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
 
+// MarkPresentationAdmitted acknowledges a single reserved presentation claim
+// using the exact owner and generation returned by ClaimPresentation.
+func MarkPresentationAdmitted(ctx context.Context, s *Store, claim PresentationClaim, receiptID string) error {
+	return MarkPresentationAdmittedClaims(ctx, s, []PresentationClaim{claim}, receiptID)
+}
+
 // MarkPresentationAdmittedByHandle marks ONLY the exact delivered fallback-kick
-// occurrence for handle presented with receiptID. If handle already carries the
-// full process_done:<handle>[:<generation>] occurrence identity it is matched
-// verbatim; otherwise it matches ONLY the exact "process_done:<handle>"
-// occurrence (never a prefix or LIKE wildcard across generations or handles).
+// occurrence for handle presented with receiptID, fenced strictly to the initial
+// fallback_kick owner (ClaimantAmbientPending, "fallback_kick", generation 1).
+// If ownership transferred to a host plan or bumped generation, acknowledgment
+// is rejected without touching the replacement reservation.
 func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, handle, receiptID string) error {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" {
 		return nil
@@ -224,14 +236,41 @@ func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, 
 	if !strings.HasPrefix(occID, "process_done:") {
 		occID = "process_done:" + occID
 	}
-	return markPresentationAdmittedOccurrences(
-		ctx, s, SessionOwner(sessionID), []string{occID}, receiptID,
-		questionledgers.ClaimantAmbientPending, string(ClaimFallbackKick),
-	)
-}
+	owner := SessionOwner(sessionID)
+	occKey, err := presentationOccurrence(owner, occID).Key()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
 
-// MarkPresentationAdmitted marks a reserved presentation arbitration presented
-// with its receipt ID, fenced by its exact occurrence identity and owner.
-func MarkPresentationAdmitted(ctx context.Context, s *Store, owner Owner, occurrenceID, receiptID string) error {
-	return MarkPresentationAdmittedOccurrences(ctx, s, owner, []string{occurrenceID}, receiptID)
+	var arbID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT arbitration_id
+		FROM presentation_arbitrations
+		WHERE occurrence_key = ?
+		  AND destination_session_id = ?`,
+		occKey, owner.SessionID,
+	).Scan(&arbID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	fallbackOwner := questionledgers.PresentationOwner{
+		Kind:       questionledgers.ClaimantAmbientPending,
+		ID:         string(ClaimFallbackKick),
+		Generation: 1,
+	}
+	if err := questionledgers.MarkPresentedTx(ctx, tx, arbID, fallbackOwner, receiptID); err != nil {
+		if errors.Is(err, questionledgers.ErrPresentationOwnershipLost) || errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) {
+			return nil
+		}
+		return err
+	}
+	return tx.Commit()
 }

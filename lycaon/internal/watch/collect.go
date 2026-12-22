@@ -10,16 +10,18 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 )
 
 // CollectedBatch holds matches reserved for one model request and committed after its response.
 type CollectedBatch struct {
-	DeliveryID     string                       `json:"delivery_id"`
-	RequestKey     string                       `json:"request_key"`
-	Matches        []RecordedMatch              `json:"matches"`
-	Overflow       *OverflowSummary             `json:"overflow,omitempty"`
-	ActiveHandles  []string                     `json:"active_handles,omitempty"`
-	DecisionStatus map[string]map[string]string `json:"decision_status,omitempty"`
+	DeliveryID         string                       `json:"delivery_id"`
+	RequestKey         string                       `json:"request_key"`
+	Matches            []RecordedMatch              `json:"matches"`
+	PresentationClaims []PresentationClaim          `json:"presentation_claims,omitempty"`
+	Overflow           *OverflowSummary             `json:"overflow,omitempty"`
+	ActiveHandles      []string                     `json:"active_handles,omitempty"`
+	DecisionStatus     map[string]map[string]string `json:"decision_status,omitempty"`
 }
 
 type redactedMatchEvidence struct {
@@ -138,6 +140,32 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	}
 
 	deliveryID := uuid.NewString()
+	var (
+		grantedMatches []RecordedMatch
+		grantedIDs     []string
+		presClaims     []PresentationClaim
+	)
+	for i, m := range claimed {
+		if strings.TrimSpace(m.OccurrenceID) != "" {
+			dec, err := claimPresentationTx(ctx, tx, owner, m.OccurrenceID, ClaimCollectedFrame, false, deliveryID)
+			if err != nil {
+				return CollectedBatch{}, false, err
+			}
+			if !dec.Granted {
+				continue
+			}
+			if dec.Claim.ArbitrationID != "" {
+				presClaims = append(presClaims, dec.Claim)
+			}
+		}
+		grantedMatches = append(grantedMatches, m)
+		grantedIDs = append(grantedIDs, matchIDs[i])
+	}
+	if len(grantedMatches) == 0 {
+		return CollectedBatch{}, false, nil
+	}
+	claimed = grantedMatches
+	matchIDs = grantedIDs
 	for _, id := range matchIDs {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE watch_matches SET reservation_state = 'reserved', delivery_id = ? WHERE match_id = ? AND reservation_state = 'pending'`,
@@ -146,12 +174,13 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 		}
 	}
 	batch := CollectedBatch{
-		DeliveryID:     deliveryID,
-		RequestKey:     requestKey,
-		Matches:        claimed,
-		Overflow:       overflow,
-		ActiveHandles:  activeHandleNames(regs),
-		DecisionStatus: decisionStatus,
+		DeliveryID:         deliveryID,
+		RequestKey:         requestKey,
+		Matches:            claimed,
+		PresentationClaims: presClaims,
+		Overflow:           overflow,
+		ActiveHandles:      activeHandleNames(regs),
+		DecisionStatus:     decisionStatus,
 	}
 	mJSON, err := json.Marshal(matchIDs)
 	if err != nil {
@@ -174,9 +203,6 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	}
 	if err := tx.Commit(); err != nil {
 		return CollectedBatch{}, false, err
-	}
-	for _, m := range claimed {
-		_, _ = ClaimPresentation(ctx, s, owner, m.OccurrenceID, ClaimCollectedFrame, false, deliveryID)
 	}
 	return batch, true, nil
 }
@@ -236,21 +262,18 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 			}
 		}
 	}
+	var batch CollectedBatch
+	batchParsed := json.Unmarshal([]byte(payloadJSON), &batch) == nil
+	if batchParsed && len(batch.PresentationClaims) > 0 {
+		if err := markPresentationAdmittedClaimsTx(ctx, tx, batch.PresentationClaims, deliveryID); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	owner := SessionOwner(sessionID)
-	if workerJobID != "" {
-		owner = JobOwner(sessionID, workerJobID)
-	}
-	var batch CollectedBatch
-	if json.Unmarshal([]byte(payloadJSON), &batch) == nil {
-		for _, m := range batch.Matches {
-			_ = MarkPresentationAdmitted(ctx, s, owner, m.OccurrenceID, deliveryID)
-		}
-		if diagEnabled {
-			observeCommittedDeliveryBoundary(s, s.diagnostics, sessionID, workerJobID, deliveryID, "collected_frame", false, regOwners, nil, batch, s.clock.Now().UTC())
-		}
+	if batchParsed && diagEnabled {
+		observeCommittedDeliveryBoundary(s, s.diagnostics, sessionID, workerJobID, deliveryID, "collected_frame", false, regOwners, nil, batch, s.clock.Now().UTC())
 	}
 	return nil
 }
@@ -286,19 +309,20 @@ func ReleaseCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID st
 		deliveryID); err != nil {
 		return err
 	}
+	var batch CollectedBatch
+	if json.Unmarshal([]byte(payloadJSON), &batch) == nil {
+		for _, c := range batch.PresentationClaims {
+			if err := questionledgers.ReleasePresentationTx(ctx, tx, c.ArbitrationID, c.Owner, presentationClaimant(ClaimWatchEvidence, "")); err != nil &&
+				!errors.Is(err, questionledgers.ErrPresentationOwnershipLost) &&
+				!errors.Is(err, questionledgers.ErrArbitrationNotFound) {
+				return err
+			}
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	owner := SessionOwner(sessionID)
-	if workerJobID != "" {
-		owner = JobOwner(sessionID, workerJobID)
-	}
-	var batch CollectedBatch
-	if json.Unmarshal([]byte(payloadJSON), &batch) == nil {
-		for _, m := range batch.Matches {
-			_, _ = ClaimPresentation(ctx, s, owner, m.OccurrenceID, ClaimWatchEvidence, false, "")
-		}
-	}
+	_ = workerJobID
 	return nil
 }
 

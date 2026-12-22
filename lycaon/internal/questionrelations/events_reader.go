@@ -41,9 +41,9 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	if basisKey == "" {
 		return nil, nil
 	}
-	visEpoch := questionledgers.DeriveVisibilityEpoch(activeLedgerEpoch, sessionID, basisKey)
+	visWindow := questionledgers.DeriveVisibilityEpoch(activeLedgerEpoch, sessionID, basisKey)
 
-	if epochFilter := stringFilter(req, "epoch"); epochFilter != "" && epochFilter != visEpoch {
+	if reqWindow := stringFilter(req, "epoch"); reqWindow != "" && reqWindow != visWindow {
 		// Intersect with active visibility epoch: an explicit old or foreign
 		// epoch returns no rows and never overrides the active view.
 		return nil, nil
@@ -133,7 +133,7 @@ func allowedEventKinds(rc ReaderContext, kindFilter string) ([]string, error) {
 		return []string{spec.Kind}, nil
 	}
 	var allowed []string
-	for kind, spec := range questionledgers.EventCatalog {
+	for kind, spec := range questionledgers.EventKindSpecs() {
 		if rc.canReadKind(recordrelations.Kind(spec.PermissionKind)) {
 			allowed = append(allowed, kind)
 		}

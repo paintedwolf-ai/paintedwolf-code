@@ -30,8 +30,8 @@ const (
 	OutcomeSucceeded  TaskOutcome = "succeeded"
 )
 
-// TaskOutcomePrecedence orders outcomes from worst to best for aggregates.
-var TaskOutcomePrecedence = []TaskOutcome{
+// taskOutcomePrecedence orders outcomes from worst to best for aggregates.
+var taskOutcomePrecedence = []TaskOutcome{
 	OutcomeLost,
 	OutcomeFailed,
 	OutcomeNotRun,
@@ -41,9 +41,17 @@ var TaskOutcomePrecedence = []TaskOutcome{
 	OutcomeSucceeded,
 }
 
+// TaskOutcomePrecedence returns a copy of the outcome precedence order from
+// worst to best for aggregates.
+func TaskOutcomePrecedence() []TaskOutcome {
+	out := make([]TaskOutcome, len(taskOutcomePrecedence))
+	copy(out, taskOutcomePrecedence)
+	return out
+}
+
 // ValidTaskOutcome reports whether o is in the closed tasks.outcome vocabulary.
 func ValidTaskOutcome(o string) bool {
-	for _, candidate := range TaskOutcomePrecedence {
+	for _, candidate := range taskOutcomePrecedence {
 		if string(candidate) == o {
 			return true
 		}
@@ -62,12 +70,20 @@ const (
 	ReqVoid    RequirementState = "void"
 )
 
-// RequirementStatePrecedence orders non-void requirement states worst first.
-var RequirementStatePrecedence = []RequirementState{
+// requirementStatePrecedence orders non-void requirement states worst first.
+var requirementStatePrecedence = []RequirementState{
 	ReqBlocked,
 	ReqUnknown,
 	ReqOpen,
 	ReqMet,
+}
+
+// RequirementStatePrecedence returns a copy of the non-void requirement state
+// precedence order, worst first.
+func RequirementStatePrecedence() []RequirementState {
+	out := make([]RequirementState, len(requirementStatePrecedence))
+	copy(out, requirementStatePrecedence)
+	return out
 }
 
 // ValidRequirementState reports whether s is in the closed requirements.state
@@ -192,9 +208,9 @@ type EventKindSpec struct {
 	SinceOpenTarget     string
 }
 
-// EventCatalog is the single authoritative catalog of closed event kinds,
+// eventCatalog is the single authoritative catalog of closed event kinds,
 // shared by AppendEventTx and ReadEvents.
-var EventCatalog = map[string]EventKindSpec{
+var eventCatalog = map[string]EventKindSpec{
 	"worker_finished": {
 		Kind:           "worker_finished",
 		PermissionKind: "coordination",
@@ -300,16 +316,25 @@ var EventCatalog = map[string]EventKindSpec{
 
 // LookupEventKind returns the catalog specification for kind.
 func LookupEventKind(kind string) (EventKindSpec, bool) {
-	spec, ok := EventCatalog[strings.TrimSpace(kind)]
+	spec, ok := eventCatalog[strings.TrimSpace(kind)]
 	return spec, ok
 }
 
+// EventKindSpecs returns a copy of the closed event catalog specifications.
+func EventKindSpecs() map[string]EventKindSpec {
+	out := make(map[string]EventKindSpec, len(eventCatalog))
+	for k, v := range eventCatalog {
+		out[k] = v
+	}
+	return out
+}
+
 // CatalogPermissionKinds returns the sorted distinct permission kinds declared
-// across EventCatalog. Nothing hand-enumerates permission subsets.
+// across eventCatalog. Nothing hand-enumerates permission subsets.
 func CatalogPermissionKinds() []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, spec := range EventCatalog {
+	for _, spec := range eventCatalog {
 		pk := strings.TrimSpace(spec.PermissionKind)
 		if pk != "" && !seen[pk] {
 			seen[pk] = true

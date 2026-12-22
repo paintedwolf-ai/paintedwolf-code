@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -31,6 +32,9 @@ type SessionOutcomeBridge struct {
 	DurableAdmissionReceipt func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (receiptID string, admitted bool, err error)
 	OnJobRetired            func(ctx context.Context, childSessionID, jobID string)
 	OnWorkerWatchTerminal   func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
+
+	inFlightMu sync.Mutex
+	inFlight   map[string]struct{}
 }
 
 // OnWorkerComplete projects the result before waking its parent.
@@ -192,7 +196,7 @@ func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID
 		ReceiptID: claimID,
 	}
 
-	// Recover from durable admission evidence if a prior run crashed between
+	// 1. Recover from durable admission evidence if a prior run crashed between
 	// admitting the wake and committing MarkPresentedTx.
 	if b.DurableAdmissionReceipt != nil {
 		durableReceipt, admitted, err := b.DurableAdmissionReceipt(ctx, parentID, jobID, isLeg)
@@ -215,24 +219,54 @@ func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID
 		}
 	}
 
+	// 2. Distinguish concurrent live callbacks (AllowRecovery=false) from a
+	// restart after crash-before-admission (AllowRecovery=true, bumping
+	// claim_generation to fence out any stale pre-crash owner).
+	flightKey := parentID + "|" + occTaskID
+	alreadyInFlight := false
+	b.inFlightMu.Lock()
+	if b.inFlight == nil {
+		b.inFlight = make(map[string]struct{})
+	}
+	if _, ok := b.inFlight[flightKey]; ok {
+		alreadyInFlight = true
+	} else {
+		b.inFlight[flightKey] = struct{}{}
+	}
+	b.inFlightMu.Unlock()
+	releaseFlight := func() {
+		if alreadyInFlight {
+			return
+		}
+		b.inFlightMu.Lock()
+		delete(b.inFlight, flightKey)
+		b.inFlightMu.Unlock()
+	}
+	claimant.AllowRecovery = !alreadyInFlight
+
 	tx, err := b.Arbiter.BeginTx(ctx, nil)
 	if err != nil {
+		releaseFlight()
 		return false, nil, fmt.Errorf("begin presentation arbitration tx for %s: %w", jobID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, parentID, claimant)
 	if err != nil {
+		releaseFlight()
 		return false, nil, fmt.Errorf("arbitrate presentation for %s: %w", jobID, err)
 	}
 	if err := tx.Commit(); err != nil {
+		releaseFlight()
 		return false, nil, fmt.Errorf("commit presentation arbitration for %s: %w", jobID, err)
 	}
 	if !res.Granted {
+		releaseFlight()
 		return false, nil, nil
 	}
 	arbID := res.ArbitrationID
 	owner := res.Owner()
 	return true, func() error {
+		defer releaseFlight()
 		ackTx, ackErr := b.Arbiter.BeginTx(ctx, nil)
 		if ackErr != nil {
 			return fmt.Errorf("begin presentation ack tx for %s: %w", jobID, ackErr)

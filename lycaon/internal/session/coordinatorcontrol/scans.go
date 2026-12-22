@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -30,6 +31,10 @@ type Scans struct {
 	OnArbitrationError      func(ctx context.Context, sessionID, scanID string, err error)
 	WatchSessions           func(ctx context.Context) ([]string, error)
 	OnWatchScanFinished     func(ctx context.Context, sessionID string, scan api.CodeScan) bool
+
+	mu           sync.Mutex
+	inFlight     map[string]struct{}
+	pendingRetry map[string]api.CodeScan
 }
 
 const scanDeltaNoteLimit = 8
@@ -42,7 +47,54 @@ type ScanWaitState struct {
 }
 
 func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
-	_ = m.FinishedErr(ctx, scan)
+	if err := m.FinishedErr(ctx, scan); err != nil && m != nil && strings.TrimSpace(scan.ID) != "" {
+		m.mu.Lock()
+		if m.pendingRetry == nil {
+			m.pendingRetry = make(map[string]api.CodeScan)
+		}
+		m.pendingRetry[scan.ID] = scan
+		m.mu.Unlock()
+	}
+}
+
+// RetryPending replays scan completion wakes whose earlier arbitration or
+// acknowledgment failed (for example during a transient storage failure).
+func (m *Scans) RetryPending(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	if len(m.pendingRetry) == 0 {
+		m.mu.Unlock()
+		return nil
+	}
+	scans := make([]api.CodeScan, 0, len(m.pendingRetry))
+	for _, s := range m.pendingRetry {
+		scans = append(scans, s)
+	}
+	m.mu.Unlock()
+
+	var errs []error
+	for _, scan := range scans {
+		if err := m.FinishedErr(ctx, scan); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		m.mu.Lock()
+		delete(m.pendingRetry, scan.ID)
+		m.mu.Unlock()
+	}
+	return errors.Join(errs...)
+}
+
+// PendingRetryCount returns the number of scan completions awaiting retry.
+func (m *Scans) PendingRetryCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.pendingRetry)
 }
 
 // FinishedErr delivers scan completion wakes through the fenced presentation
@@ -128,24 +180,51 @@ func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID
 			return false, nil, nil
 		}
 	}
+	flightKey := sessionID + "|" + occ.TaskID
+	alreadyInFlight := false
+	m.mu.Lock()
+	if m.inFlight == nil {
+		m.inFlight = make(map[string]struct{})
+	}
+	if _, ok := m.inFlight[flightKey]; ok {
+		alreadyInFlight = true
+	} else {
+		m.inFlight[flightKey] = struct{}{}
+	}
+	m.mu.Unlock()
+	releaseFlight := func() {
+		if alreadyInFlight {
+			return
+		}
+		m.mu.Lock()
+		delete(m.inFlight, flightKey)
+		m.mu.Unlock()
+	}
+	claimant.AllowRecovery = !alreadyInFlight
+
 	tx, err := m.Arbiter.BeginTx(ctx, nil)
 	if err != nil {
+		releaseFlight()
 		return false, nil, fmt.Errorf("begin scan presentation tx for %s: %w", scanID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, sessionID, claimant)
 	if err != nil {
+		releaseFlight()
 		return false, nil, fmt.Errorf("arbitrate scan presentation for %s: %w", scanID, err)
 	}
 	if err := tx.Commit(); err != nil {
+		releaseFlight()
 		return false, nil, fmt.Errorf("commit scan presentation for %s: %w", scanID, err)
 	}
 	if !res.Granted {
+		releaseFlight()
 		return false, nil, nil
 	}
 	arbID := res.ArbitrationID
 	owner := res.Owner()
 	return true, func() error {
+		defer releaseFlight()
 		ackTx, ackErr := m.Arbiter.BeginTx(ctx, nil)
 		if ackErr != nil {
 			return fmt.Errorf("begin scan presentation ack tx for %s: %w", scanID, ackErr)

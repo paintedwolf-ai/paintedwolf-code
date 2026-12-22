@@ -378,14 +378,9 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 		// Ensure every catalog-derived visibility basis exists before adding
 		// the new audience row so each basis is stably numbered on first use
 		// and survives pruning, SQL kind filters, and restarts.
-		var fullVisEpoch string
 		for _, bk := range allBases {
-			ve, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, bk)
-			if err != nil {
+			if _, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, bk); err != nil {
 				return AppendedEvent{}, err
-			}
-			if bk == fullBasis {
-				fullVisEpoch = ve
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -409,7 +404,7 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 			if err != nil {
 				return AppendedEvent{}, err
 			}
-			if b.visibleEpoch == fullVisEpoch {
+			if b.basisKey == fullBasis {
 				sessionSeqs[sessionID] = seq
 			}
 		}

@@ -141,4 +141,54 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 	if state != string(questionledgers.PresentationPresented) || receipt != "scan_wait:scan-restart" {
 		t.Fatalf("settled scan row = (%q, %q), want (presented, scan_wait:scan-restart)", state, receipt)
 	}
+
+	// 4. Crash after reservation, BEFORE admission: DurableAdmissionReceipt
+	// returns admitted=false, so a restarted Scans recovers with bumped
+	// claim_generation and delivers once.
+	occPre := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:scan-pre-admit"}
+	txPre, err := database.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin pre-admit reserve", err)
+	resPre, err := questionledgers.ArbitratePresentation(ctx, txPre, occPre, "coord-scan", questionledgers.Claimant{
+		Kind:      questionledgers.ClaimantAmbient,
+		ID:        "scan_wait:scan-pre-admit",
+		ReceiptID: "scan_wait:scan-pre-admit",
+	})
+	testutil.FailErr(t, "reserve pre-admit scan", err)
+	testutil.FailErr(t, "commit pre-admit reserve", txPre.Commit())
+
+	restartedScans := &Scans{
+		Runtime: rt,
+		Arbiter: arb,
+		Wait:    scans.Wait,
+		DurableAdmissionReceipt: func(context.Context, string, string) (string, bool, error) {
+			return "", false, nil
+		},
+	}
+	sleep()
+	testutil.FailErr(t, "recover unadmitted scan", restartedScans.FinishedErr(ctx, api.CodeScan{ID: "scan-pre-admit", Status: api.CodeScanStatusComplete}))
+	if wakeCount != 2 {
+		t.Fatalf("wakeCount after pre-admission crash recovery = %d, want 2", wakeCount)
+	}
+	var preState string
+	var preGen int64
+	testutil.FailErr(t, "query recovered pre-admit scan row", database.QueryRowContext(ctx, `
+		SELECT state, claim_generation FROM presentation_arbitrations
+		WHERE arbitration_id = ?`, resPre.ArbitrationID).Scan(&preState, &preGen))
+	if preState != string(questionledgers.PresentationPresented) || preGen != 2 {
+		t.Fatalf("recovered pre-admit scan row = (%q, gen=%d), want (presented, gen=2)", preState, preGen)
+	}
+
+	// 5. Storage failure on Scans.Finished enqueues pending retry; RetryPending
+	// delivers once after storage recovers and clears the pending queue.
+	arb.fail.Store(true)
+	sleep()
+	restartedScans.Finished(ctx, api.CodeScan{ID: "scan-retry-queue", Status: api.CodeScanStatusComplete})
+	if restartedScans.PendingRetryCount() != 1 || wakeCount != 2 {
+		t.Fatalf("after failed Finished: pending=%d wakeCount=%d, want 1 and 2", restartedScans.PendingRetryCount(), wakeCount)
+	}
+	arb.fail.Store(false)
+	testutil.FailErr(t, "RetryPending after storage recovery", restartedScans.RetryPending(ctx))
+	if restartedScans.PendingRetryCount() != 0 || wakeCount != 3 {
+		t.Fatalf("after RetryPending: pending=%d wakeCount=%d, want 0 and 3", restartedScans.PendingRetryCount(), wakeCount)
+	}
 }

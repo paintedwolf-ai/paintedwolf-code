@@ -24,7 +24,8 @@ func AggregateTasks(children []TaskChild, childReadIncomplete bool) TaskAggregat
 		return TaskAggregateResult{State: TaskQueued}
 	}
 	allDone := true
-	worstRank := len(TaskOutcomePrecedence)
+	precedence := TaskOutcomePrecedence()
+	worstRank := len(precedence)
 	var worstOutcome TaskOutcome
 	for _, ch := range children {
 		if ch.State != TaskDone {
@@ -44,7 +45,7 @@ func AggregateTasks(children []TaskChild, childReadIncomplete bool) TaskAggregat
 }
 
 func taskOutcomeRank(o TaskOutcome) int {
-	for i, candidate := range TaskOutcomePrecedence {
+	for i, candidate := range TaskOutcomePrecedence() {
 		if candidate == o {
 			return i
 		}
@@ -74,7 +75,7 @@ func AggregateRequirements(children []RequirementState, emptyReason string, chil
 		}
 	}
 	remaining := 0
-	worstRank := len(RequirementStatePrecedence)
+	worstRank := len(RequirementStatePrecedence())
 	var worst RequirementState
 	for _, st := range children {
 		if st == ReqVoid {
@@ -108,7 +109,7 @@ func AggregateRequirements(children []RequirementState, emptyReason string, chil
 }
 
 func requirementStateRank(st RequirementState) int {
-	for i, candidate := range RequirementStatePrecedence {
+	for i, candidate := range RequirementStatePrecedence() {
 		if candidate == st {
 			return i
 		}

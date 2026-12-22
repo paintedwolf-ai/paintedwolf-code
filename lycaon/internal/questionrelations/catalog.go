@@ -42,10 +42,15 @@ const (
 	ReqVoid    = questionledgers.ReqVoid
 )
 
-var (
-	TaskOutcomePrecedence      = questionledgers.TaskOutcomePrecedence
-	RequirementStatePrecedence = questionledgers.RequirementStatePrecedence
-)
+// TaskOutcomePrecedence returns a copy of the task outcome precedence order.
+func TaskOutcomePrecedence() []TaskOutcome {
+	return questionledgers.TaskOutcomePrecedence()
+}
+
+// RequirementStatePrecedence returns a copy of the requirement state precedence order.
+func RequirementStatePrecedence() []RequirementState {
+	return questionledgers.RequirementStatePrecedence()
+}
 
 // MapWorkerStatus delegates to the shared catalog mapping in questionledgers.
 func MapWorkerStatus(status string) (TaskMapping, error) {
@@ -91,8 +96,8 @@ type HostPlanSpec struct {
 	Query string
 }
 
-// TaskKinds holds the catalog-owned task kind specifications.
-var TaskKinds = map[string]TaskKindSpec{
+// taskKinds holds the catalog-owned task kind specifications.
+var taskKinds = map[string]TaskKindSpec{
 	"worker": {
 		Kind:           "worker",
 		PermissionKind: recordrelations.CoordinationKind,
@@ -111,8 +116,8 @@ var TaskKinds = map[string]TaskKindSpec{
 	},
 }
 
-// RequirementKinds holds the catalog-owned requirement kind specifications.
-var RequirementKinds = map[string]RequirementKindSpec{
+// requirementKinds holds the catalog-owned requirement kind specifications.
+var requirementKinds = map[string]RequirementKindSpec{
 	"workers_idle": {
 		Kind:           "workers_idle",
 		PermissionKind: recordrelations.CoordinationKind,
@@ -146,8 +151,8 @@ var RequirementKinds = map[string]RequirementKindSpec{
 	},
 }
 
-// HostPlans lists the catalog-owned host plans.
-var HostPlans = []HostPlanSpec{
+// hostPlans lists the catalog-owned host plans.
+var hostPlans = []HostPlanSpec{
 	{
 		Name:  "promotion_pending",
 		Mode:  "satisfied",
@@ -155,10 +160,17 @@ var HostPlans = []HostPlanSpec{
 	},
 }
 
+// HostPlans returns a copy of the catalog-owned host plans.
+func HostPlans() []HostPlanSpec {
+	out := make([]HostPlanSpec, len(hostPlans))
+	copy(out, hostPlans)
+	return out
+}
+
 // TaskKindHasAccounting reports whether the named task kind has a catalog
 // accounting source. A subscription predicate reading tasks.accounted for any
 // other kind is refused with column_not_applicable.
 func TaskKindHasAccounting(kind string) bool {
-	spec, ok := TaskKinds[strings.TrimSpace(kind)]
+	spec, ok := taskKinds[strings.TrimSpace(kind)]
 	return ok && spec.HasAccounting
 }

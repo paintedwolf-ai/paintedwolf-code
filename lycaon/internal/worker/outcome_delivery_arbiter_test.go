@@ -197,4 +197,51 @@ func TestOutcomeBridgePresentationArbiterFailsClosedConcurrentAndRecovers(t *tes
 			t.Fatalf("settled row = (%q, %q), want (presented, worker_outcome:job-crash)", state, receipt)
 		}
 	})
+
+	// 4. Crash after reservation, BEFORE admission: DurableAdmissionReceipt
+	// returns admitted=false, so a restarted bridge recovers with a bumped
+	// claim_generation, fences the dead pre-crash owner, and delivers once.
+	t.Run("restart_between_reservation_and_admission_recovers_with_fenced_generation", func(t *testing.T) {
+		tx, err := database.BeginTx(ctx, nil)
+		testutil.FailErr(t, "begin reserve tx", err)
+		res, err := questionledgers.ArbitratePresentation(
+			ctx, tx,
+			questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "worker_terminal:job-crash-pre-admit"},
+			"coord-1",
+			questionledgers.Claimant{
+				Kind:      questionledgers.ClaimantAmbient,
+				ID:        "worker_outcome:job-crash-pre-admit",
+				ReceiptID: "worker_outcome:job-crash-pre-admit",
+			},
+		)
+		testutil.FailErr(t, "reserve before crash", err)
+		if !res.Granted || res.ClaimGeneration != 1 {
+			t.Fatalf("expected gen=1 reservation: %+v", res)
+		}
+		testutil.FailErr(t, "commit reserve before crash", tx.Commit())
+
+		term := &countingTerminalEvents{}
+		bridge := &SessionOutcomeBridge{
+			Workers: term,
+			Results: &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
+			State:   stubAlwaysNudge{},
+			Closure: stubNoopClosure{},
+			Arbiter: database,
+			DurableAdmissionReceipt: func(context.Context, string, string, bool) (string, bool, error) {
+				return "", false, nil
+			},
+		}
+		testutil.FailErr(t, "recover unadmitted reservation", bridge.OnWorkerComplete(ctx, "job-crash-pre-admit", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
+		if term.count() != 1 {
+			t.Fatalf("deliveries after pre-admission crash recovery = %d, want 1", term.count())
+		}
+		var state string
+		var gen int64
+		testutil.FailErr(t, "read recovered row", database.QueryRowContext(ctx, `
+			SELECT state, claim_generation FROM presentation_arbitrations
+			WHERE arbitration_id = ?`, res.ArbitrationID).Scan(&state, &gen))
+		if state != "presented" || gen != 2 {
+			t.Fatalf("recovered row = (state=%q, gen=%d), want (presented, 2)", state, gen)
+		}
+	})
 }

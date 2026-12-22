@@ -110,6 +110,12 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.workflows.Manager.Coverage.Inventory = workflowScanInventory{store: b.scanning.Store}
 	b.sessions.Manager.SetReportDocumentChecker(b.workflows.Manager.Reports)
 	b.sessions.Manager.Coordinator.Scans.Evidence = b.workflows.Manager.Coverage
+	b.sessions.Manager.Coordinator.Scans.Arbiter = b.storage.Database
+	b.sessions.Manager.Coordinator.Scans.DurableAdmissionReceipt = durableScanAdmissionLookup(b.storage.Database)
+	if b.startup.resources != nil {
+		stopScanRetry := startPendingScanRetryLoop(b.startup.ctx, b.sessions.Manager.Coordinator.Scans)
+		b.startup.resources.Track("scan-presentation-retry", 90, stopScanRetry)
+	}
 
 	b.events.BindWorkers(b.workerRuntime.Tasks)
 	b.workerRuntime.Queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: b.workflows.Manager.Policy, Tasks: b.workflows.Manager.Fanout})
