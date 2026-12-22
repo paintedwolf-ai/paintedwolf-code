@@ -7,55 +7,93 @@ import (
 	"go/types"
 )
 
-// A transaction parameter belongs to its own declaration. An unrelated
-// local with the same spelling must never count as that transaction.
-func heldTransactions(fn *ast.FuncDecl, info *types.Info) map[types.Object]bool {
-	held := map[types.Object]bool{}
-	record := func(id *ast.Ident) {
-		obj := info.ObjectOf(id)
-		if obj == nil {
-			return
-		}
-		ptr, ok := types.Unalias(obj.Type()).(*types.Pointer)
-		if !ok {
-			return
-		}
-		named, ok := types.Unalias(ptr.Elem()).(*types.Named)
-		if ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "database/sql" && named.Obj().Name() == "Tx" {
-			held[obj] = true
-		}
+// Resolve the selected method, including methods promoted through db.ReadHandle.
+// An unrelated BeginTx can return *sql.Tx without acquiring a transaction.
+func beginsTransaction(expr ast.Expr, info *types.Info) bool {
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
+	if !ok {
+		return false
 	}
-	parameters := func(fn *ast.FuncType) {
-		for _, param := range fn.Params.List {
-			for _, id := range param.Names {
-				record(id)
-			}
-		}
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok || info.Selections[sel] == nil {
+		return false
 	}
-	parameters(fn.Type)
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.FuncLit:
-			parameters(node.Type)
-		case *ast.AssignStmt:
-			if len(node.Lhs) == 0 || len(node.Rhs) != 1 {
-				return true
-			}
-			call, ok := node.Rhs[0].(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "BeginTx" {
-				return true
-			}
-			if id, ok := node.Lhs[0].(*ast.Ident); ok {
-				record(id)
-			}
-		}
+	fn, ok := info.Selections[sel].Obj().(*types.Func)
+	if !ok {
+		return false
+	}
+	switch fn.FullName() {
+	case "(*database/sql.DB).BeginTx", "(*database/sql.Conn).BeginTx",
+		"(" + lycaonModule + "/internal/db.Handle).BeginTx", "(*" + lycaonModule + "/internal/db.Store).BeginTx":
 		return true
+	}
+	return false
+}
+
+// A transaction must come from a parameter or a preceding acquisition in an
+// enclosing block. Track the exact variable up to this use, including writes
+// inside nested blocks and escapes through an address.
+func heldTransaction(fn *ast.FuncDecl, info *types.Info, arg *ast.Ident) bool {
+	obj := info.ObjectOf(arg)
+	if obj == nil {
+		return false
+	}
+	ptr, ok := types.Unalias(obj.Type()).(*types.Pointer)
+	if !ok {
+		return false
+	}
+	named, ok := types.Unalias(ptr.Elem()).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != "database/sql" || named.Obj().Name() != "Tx" {
+		return false
+	}
+	isArg := func(expr ast.Expr) bool {
+		id, ok := ast.Unparen(expr).(*ast.Ident)
+		return ok && info.ObjectOf(id) == obj
+	}
+	eligible := map[ast.Stmt]bool{}
+	held, changed := false, false
+	ast.Inspect(fn, func(n ast.Node) bool {
+		if n == nil || n.Pos() >= arg.Pos() {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.FuncType:
+			for _, param := range node.Params.List {
+				for _, id := range param.Names {
+					if isArg(id) {
+						held = true
+					}
+				}
+			}
+		case *ast.BlockStmt:
+			if node.End() > arg.Pos() {
+				for _, stmt := range node.List {
+					if stmt.End() < arg.Pos() {
+						eligible[stmt] = true
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			for i, lhs := range node.Lhs {
+				if isArg(lhs) {
+					if held || !eligible[node] || i != 0 || len(node.Rhs) != 1 || !beginsTransaction(node.Rhs[0], info) {
+						changed = true
+					}
+					held = true
+				}
+			}
+		case *ast.UnaryExpr:
+			if node.Op == token.AND && isArg(node.X) {
+				changed = true
+			}
+		case *ast.RangeStmt:
+			if isArg(node.Key) || isArg(node.Value) {
+				changed = true
+			}
+		}
+		return !changed
 	})
-	return held
+	return held && !changed
 }
 
 type enqueueSite struct {
@@ -65,7 +103,7 @@ type enqueueSite struct {
 	heldTx bool
 }
 
-func enqueueTxSite(key string, call *ast.CallExpr, info *types.Info, held map[types.Object]bool) enqueueSite {
+func enqueueTxSite(key string, call *ast.CallExpr, info *types.Info, fn *ast.FuncDecl) enqueueSite {
 	site := enqueueSite{pos: call.Pos(), key: key, arg: "<missing>"}
 	if len(call.Args) < 2 {
 		return site
@@ -73,7 +111,7 @@ func enqueueTxSite(key string, call *ast.CallExpr, info *types.Info, held map[ty
 	arg := ast.Unparen(call.Args[1])
 	if id, ok := arg.(*ast.Ident); ok {
 		site.arg = id.Name
-		site.heldTx = held[info.ObjectOf(id)]
+		site.heldTx = heldTransaction(fn, info, id)
 	} else {
 		site.arg = fmt.Sprintf("%T", arg)
 	}
