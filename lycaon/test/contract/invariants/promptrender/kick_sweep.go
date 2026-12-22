@@ -431,7 +431,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"scan_findings_count":          3,
 		"worker":                       "impl-1",
 		"producer":                     "scout-1",
-		"producer_state":               "closed",
 		"notice_kind":                  "quiet",
 		"round_ordinal":                2,
 		"workflow_work_id":             "work-1",
@@ -470,7 +469,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"new_primary":              map[string]any{"label": "b", "variable": "b"},
 		"pending_overlays":         2,
 		"batch_phase":              "closed",
-		"producer_state":           "rejected",
 		"notice_kind":              "progress",
 		"in_flight":                "queued",
 		"spend_under_cent":         false,
@@ -488,13 +486,11 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"pending_overlays":       0,
 		"partial_workers":        2,
 		"in_flight":              "model_call",
-		"producer_state":         "pending",
 	}
 	extraD := map[string]any{
 		"pending_overlays": 0,
 		"partial_workers":  1,
 		"in_flight":        "idle",
-		"producer_state":   "shelved",
 	}
 	// Occurrence data for a recipient that mints no read or web handles.
 	extraE := map[string]any{

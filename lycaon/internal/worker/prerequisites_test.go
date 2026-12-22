@@ -466,7 +466,7 @@ func buildReadinessParityScenarios() []readinessParityScenario {
 						wantBlock = "failed"
 					case api.WorkerStatusComplete:
 						if resStatus != "complete" && resStatus != "open" {
-							wantBlock = "rejected"
+							wantBlock = "failed"
 						} else if mode == api.TaskScopeModeWrite && (merge == api.WorkerMergeStatusRejected || merge == api.WorkerMergeStatusOrphaned) {
 							wantBlock = "rejected"
 						}
@@ -535,7 +535,7 @@ func buildReadinessParityScenarios() []readinessParityScenario {
 					wantBlock = "closed"
 				} else if f.settled && facts.LatestChangedState == "rejected" {
 					wantBlock = "rejected"
-				} else if f.settled && hasShelvedChanges(rounds) {
+				} else if f.settled && f.status == api.WorkerStatusComplete && (f.resStatus == "complete" || f.resStatus == "open") && facts.LatestChangedState == "shelved" {
 					wantBlock = "shelved"
 				}
 				scenarios = append(scenarios, readinessParityScenario{
@@ -686,6 +686,27 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 	if gotClaimed != wantReady {
 		t.Fatalf("ClaimWorkerJob claimed=%v (err=%v), want ready=%v", gotClaimed, claimErr, wantReady)
 	}
+	_ = tx.Rollback()
+
+	// Property: whenever a producer raises a "shelved" notice, landing that
+	// shelved result (with any earlier unlanded results in its lineage) must
+	// make the dependent ready.
+	if gotBlock == "shelved" && !sc.jobOnly {
+		for idx, r := range sc.rounds {
+			if r.settled && r.checkpoint != "" && (r.changeDisp == "shelved" || r.changeDisp == "") {
+				jobID := fmt.Sprintf("p-job-%d", idx+1)
+				_, err := queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
+					JobID: jobID, ChangeState: "landed", OperationID: "land-" + jobID, ChangedAt: db.NullString(now),
+				})
+				testutil.FailErr(t, "land shelved lineage "+jobID, err)
+				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatus(t.Context(), jobID, api.WorkerMergeStatusMerged))
+			}
+		}
+		afterNext, afterErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
+		if afterErr != nil || afterNext.ID != depID {
+			t.Fatalf("after landing shelved result, NextPendingWorkerJob = (%q, %v), want ready dependent %q", afterNext.ID, afterErr, depID)
+		}
+	}
 }
 
 // Invariant I11: across generated producer histories, every reader
@@ -785,15 +806,6 @@ func expectedFacts(rounds []assignmentRoundSpec) api.WorkerAssignmentFacts {
 		HasUnlandedChanges:   hasUnlanded,
 		LatestChangedState:   latestChangedState,
 	}
-}
-
-func hasShelvedChanges(rounds []assignmentRoundSpec) bool {
-	for _, r := range rounds {
-		if r.settled && r.checkpoint != "" && r.changeDisp == "shelved" {
-			return true
-		}
-	}
-	return false
 }
 
 func seedProducerWorker(t *testing.T, database *db.Store, sessionID, childSessionID, name, scopeMode, now string) string {

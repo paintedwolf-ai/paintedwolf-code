@@ -70,59 +70,16 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
     -- A long-lived producer is ready on its assignment: latest round settled,
     -- complete or open, no open or shelved changes, and its latest result that
     -- changed anything was landed.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+    LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+    LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+    JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
       AND (upstream.status != 'complete'
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
         OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') NOT IN ('merged', 'aborted'))
-        OR EXISTS (
-          SELECT 1 FROM worker_rounds origin
-          JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-          WHERE origin.job_id = dependency.prerequisite_id
-            AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-            AND latest.settled_at IS NULL
-        )
-        OR EXISTS (
-          SELECT 1 FROM worker_rounds origin
-          JOIN worker_rounds r ON r.worker_id = origin.worker_id
-          JOIN worker_jobs rj ON rj.id = r.job_id
-          LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-          LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-          WHERE origin.job_id = dependency.prerequisite_id
-            AND r.settled_at IS NOT NULL
-            AND (
-              (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN ('', 'shelved'))
-              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN ('pending', 'applying', 'rebasing'))
-            )
-        )
-        OR COALESCE((
-          SELECT CASE
-            WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
-              CASE
-                WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
-                WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
-                WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-                ELSE 'open'
-              END
-            WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
-            WHEN COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-            ELSE 'open'
-          END
-          FROM worker_rounds origin
-          JOIN worker_rounds r ON r.worker_id = origin.worker_id
-          JOIN worker_jobs rj ON rj.id = r.job_id
-          LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-          LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-          WHERE origin.job_id = dependency.prerequisite_id
-            AND r.settled_at IS NOT NULL
-            AND (
-              r.checkpoint_id != ''
-              OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
-            )
-          ORDER BY r.ordinal DESC LIMIT 1
-        ), '') NOT IN ('', 'landed'))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('', 'landed'))
   )
   AND worker_jobs.execution_target = sqlc.arg(execution_target)
   AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
@@ -149,59 +106,16 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
     -- A long-lived producer is ready on its assignment: latest round settled,
     -- complete or open, no open or shelved changes, and its latest result that
     -- changed anything was landed.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+    LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+    LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+    JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
       AND (upstream.status != 'complete'
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
         OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') NOT IN ('merged', 'aborted'))
-        OR EXISTS (
-          SELECT 1 FROM worker_rounds origin
-          JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-          WHERE origin.job_id = dependency.prerequisite_id
-            AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-            AND latest.settled_at IS NULL
-        )
-        OR EXISTS (
-          SELECT 1 FROM worker_rounds origin
-          JOIN worker_rounds r ON r.worker_id = origin.worker_id
-          JOIN worker_jobs rj ON rj.id = r.job_id
-          LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-          LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-          WHERE origin.job_id = dependency.prerequisite_id
-            AND r.settled_at IS NOT NULL
-            AND (
-              (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN ('', 'shelved'))
-              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN ('pending', 'applying', 'rebasing'))
-            )
-        )
-        OR COALESCE((
-          SELECT CASE
-            WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
-              CASE
-                WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
-                WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
-                WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-                ELSE 'open'
-              END
-            WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
-            WHEN COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-            ELSE 'open'
-          END
-          FROM worker_rounds origin
-          JOIN worker_rounds r ON r.worker_id = origin.worker_id
-          JOIN worker_jobs rj ON rj.id = r.job_id
-          LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-          LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-          WHERE origin.job_id = dependency.prerequisite_id
-            AND r.settled_at IS NOT NULL
-            AND (
-              r.checkpoint_id != ''
-              OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
-            )
-          ORDER BY r.ordinal DESC LIMIT 1
-        ), '') NOT IN ('', 'landed'))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('', 'landed'))
   )
   AND (CAST(sqlc.arg(max_running) AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
@@ -665,56 +579,28 @@ WHERE consumer.status = 'pending'
 ORDER BY dependency.worker_job_id;
 
 -- name: ListBlockedWorkerPrerequisites :many
--- A job-only producer that failed, or whose changes were rejected/orphaned, can
--- never be met. A long-lived producer is reported when closed while not ready,
--- when its latest round is settled and its latest result that changed anything
--- was rejected/orphaned, or when its latest round is settled and a shelved
--- result holds dependents.
+-- A job-only producer that failed, canceled, stopped partial, or whose changes
+-- were rejected/orphaned cannot supply its dependent. A long-lived producer is
+-- reported when closed while not ready, when its latest round is settled and
+-- its latest result that changed anything was rejected/orphaned, or when its
+-- latest round settled complete/open and its latest changed result is shelved.
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
-        WHEN origin.job_id IS NULL AND upstream.status IN ('failed', 'canceled') THEN 'failed'
-        WHEN origin.job_id IS NOT NULL AND COALESCE((
-            SELECT CASE
-                WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
-                    CASE
-                        WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
-                        WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
-                        WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-                        ELSE 'open'
-                    END
-                WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
-                WHEN COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-                ELSE 'open'
-            END
-            FROM worker_rounds r
-            JOIN worker_jobs rj ON rj.id = r.job_id
-            LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-            WHERE r.worker_id = origin.worker_id
-              AND r.settled_at IS NOT NULL
-              AND (
-                  r.checkpoint_id != ''
-                  OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
-              )
-            ORDER BY r.ordinal DESC LIMIT 1
-        ), '') = 'rejected' THEN 'rejected'
-        WHEN origin.job_id IS NOT NULL AND EXISTS (
-            SELECT 1 FROM worker_rounds r
-            JOIN worker_results res ON res.worker_job_id = r.job_id
-            JOIN worker_result_dispositions d ON d.result_id = res.id
-            WHERE r.worker_id = origin.worker_id
-              AND r.settled_at IS NOT NULL
-              AND r.checkpoint_id != ''
-              AND d.change_state = 'shelved'
-        ) THEN 'shelved'
+        WHEN origin.job_id IS NULL AND (
+            upstream.status IN ('failed', 'canceled')
+            OR (upstream.status = 'complete' AND COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open'))
+        ) THEN 'failed'
+        WHEN origin.job_id IS NOT NULL AND state.latest_changed_state = 'rejected' THEN 'rejected'
+        WHEN origin.job_id IS NOT NULL AND state.latest_changed_state = 'shelved' THEN 'shelved'
         ELSE 'rejected'
     END AS TEXT) AS reason
 FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-JOIN worker_jobs upstream ON upstream.id = dependency.prerequisite_id
 LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
 LEFT JOIN workers producer ON producer.id = origin.worker_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
 WHERE consumer.status = 'pending' AND (
   (origin.job_id IS NULL AND (
     upstream.status IN ('failed', 'canceled') OR
@@ -724,93 +610,20 @@ WHERE consumer.status = 'pending' AND (
     ))
   )) OR
   (origin.job_id IS NOT NULL AND (
-    (producer.closed_at IS NOT NULL AND EXISTS (
-      SELECT 1 FROM worker_rounds latest
-      JOIN worker_jobs latest_job ON latest_job.id = latest.job_id
-      WHERE latest.worker_id = origin.worker_id
-        AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-        AND (
-          latest.settled_at IS NULL
-          OR latest_job.status != 'complete'
-          OR COALESCE(json_extract(latest_job.result_json, '$.status'), '') NOT IN ('complete', 'open')
-          OR (json_extract(latest_job.scope_json, '$.mode') = 'write' AND COALESCE(latest_job.merge_status, '') NOT IN ('merged', 'aborted'))
-          OR EXISTS (
-            SELECT 1 FROM worker_rounds r
-            JOIN worker_jobs rj ON rj.id = r.job_id
-            LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-            WHERE r.worker_id = origin.worker_id
-              AND r.settled_at IS NOT NULL
-              AND (
-                (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN ('', 'shelved'))
-                OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN ('pending', 'applying', 'rebasing'))
-              )
-          )
-          OR COALESCE((
-            SELECT CASE
-              WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
-                CASE
-                  WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
-                  WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
-                  WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-                  ELSE 'open'
-                END
-              WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
-              WHEN COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-              ELSE 'open'
-            END
-            FROM worker_rounds r
-            JOIN worker_jobs rj ON rj.id = r.job_id
-            LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-            WHERE r.worker_id = origin.worker_id
-              AND r.settled_at IS NOT NULL
-              AND (
-                r.checkpoint_id != ''
-                OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
-              )
-            ORDER BY r.ordinal DESC LIMIT 1
-          ), '') NOT IN ('', 'landed')
-        )
+    (producer.closed_at IS NOT NULL AND (
+      state.latest_round_unsettled != 0
+      OR upstream.status != 'complete'
+      OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
+      OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') NOT IN ('merged', 'aborted'))
+      OR state.has_unlanded_changes != 0
+      OR state.latest_changed_state NOT IN ('', 'landed')
     )) OR
-    (EXISTS (
-      SELECT 1 FROM worker_rounds latest
-      WHERE latest.worker_id = origin.worker_id AND latest.settled_at IS NOT NULL
-        AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-    ) AND (
-      COALESCE((
-        SELECT CASE
-          WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
-            CASE
-              WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
-              WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
-              WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-              ELSE 'open'
-            END
-          WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
-          WHEN COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-          ELSE 'open'
-        END
-        FROM worker_rounds r
-        JOIN worker_jobs rj ON rj.id = r.job_id
-        LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-        LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-        WHERE r.worker_id = origin.worker_id
-          AND r.settled_at IS NOT NULL
-          AND (
-            r.checkpoint_id != ''
-            OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
-          )
-        ORDER BY r.ordinal DESC LIMIT 1
-      ), '') = 'rejected'
-      OR EXISTS (
-        SELECT 1 FROM worker_rounds r
-        JOIN worker_results res ON res.worker_job_id = r.job_id
-        JOIN worker_result_dispositions d ON d.result_id = res.id
-        WHERE r.worker_id = origin.worker_id
-          AND r.settled_at IS NOT NULL
-          AND r.checkpoint_id != ''
-          AND d.change_state = 'shelved'
+    (state.latest_round_unsettled = 0 AND (
+      state.latest_changed_state = 'rejected'
+      OR (
+        upstream.status = 'complete'
+        AND COALESCE(json_extract(upstream.result_json, '$.status'), '') IN ('complete', 'open')
+        AND state.latest_changed_state = 'shelved'
       )
     ))
   ))
@@ -823,56 +636,13 @@ SELECT dependency.prerequisite_id AS id,
        upstream.scope_json,
        upstream.result_json,
        upstream.merge_status,
-       CAST(COALESCE((
-           SELECT CASE WHEN latest.settled_at IS NULL THEN 1 ELSE 0 END
-           FROM worker_rounds origin
-           JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-           WHERE origin.job_id = dependency.prerequisite_id
-           ORDER BY latest.ordinal DESC LIMIT 1
-       ), 0) AS INTEGER) AS latest_round_unsettled,
-       CAST(EXISTS (
-           SELECT 1 FROM worker_rounds origin
-           JOIN worker_rounds r ON r.worker_id = origin.worker_id
-           JOIN worker_jobs rj ON rj.id = r.job_id
-           LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-           LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE origin.job_id = dependency.prerequisite_id
-             AND r.settled_at IS NOT NULL
-             AND (
-                 (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN ('', 'shelved'))
-                 OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN ('pending', 'applying', 'rebasing'))
-             )
-       ) AS INTEGER) AS has_unlanded_changes,
-       CAST(COALESCE((
-           SELECT CASE
-               WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
-                   CASE
-                       WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
-                       WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
-                       WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-                       ELSE 'open'
-                   END
-               WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
-               WHEN COALESCE(rj.merge_status, '') IN ('rejected', 'orphaned') THEN 'rejected'
-               ELSE 'open'
-           END
-           FROM worker_rounds origin
-           JOIN worker_rounds r ON r.worker_id = origin.worker_id
-           JOIN worker_jobs rj ON rj.id = r.job_id
-           LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
-           LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE origin.job_id = dependency.prerequisite_id
-             AND r.settled_at IS NOT NULL
-             AND (
-                 r.checkpoint_id != ''
-                 OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
-             )
-           ORDER BY r.ordinal DESC LIMIT 1
-       ), '') AS TEXT) AS latest_changed_state
+       CAST(COALESCE(state.latest_round_unsettled, 0) AS INTEGER) AS latest_round_unsettled,
+       CAST(COALESCE(state.has_unlanded_changes, 0) AS INTEGER) AS has_unlanded_changes,
+       CAST(COALESCE(state.latest_changed_state, '') AS TEXT) AS latest_changed_state
 FROM worker_prerequisites dependency
-JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
 WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id;
 
 -- name: ListFailedWorkerFindingNotes :many
