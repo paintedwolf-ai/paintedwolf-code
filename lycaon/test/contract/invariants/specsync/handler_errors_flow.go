@@ -40,47 +40,6 @@ func (a *sentinelAnalysis) resolveInterface(m *types.Func, tree handlerErrorTree
 // computeSentinelProducers traces returned and wrapped error values across all
 // in-scope packages to find functions whose returned error can carry each sentinel.
 // Inspection sites such as errors.Is(err, sentinel) are excluded.
-// polymorphicSentinelValidators names shared defense-in-depth validators on
-// host/confined multiplexers (such as exec.LaunchPlan.validate) whose confined
-// branches are reached only when a caller passes a confined LaunchPlan.
-// Excluding the multiplexer from context-insensitive propagation prevents
-// host-internal callers (e.g. gitexec HostLaunch) from being misclassified as
-// confinement-refusal producers, while confinedLaunchConstructors below still
-// attributes every confined exec call site (such as mcp/connector.go's
-// PrepareCommand with AgentLaunch(LaunchLocalMCP, ...)).
-var polymorphicSentinelValidators = map[string]bool{
-	"(github.com/lycaon/lycaon/internal/exec.LaunchPlan).validate": true,
-}
-
-var confinedLaunchConstructors = map[string]bool{
-	"github.com/lycaon/lycaon/internal/exec.AgentLaunch":          true,
-	"github.com/lycaon/lycaon/internal/exec.BundledScannerLaunch": true,
-	"github.com/lycaon/lycaon/internal/exec.DocumentCoreLaunch":   true,
-	"github.com/lycaon/lycaon/internal/exec.OCREngineLaunch":      true,
-}
-
-func exprUsesConfinedLaunchConstructor(expr ast.Expr, info *types.Info) bool {
-	if expr == nil {
-		return false
-	}
-	found := false
-	ast.Inspect(expr, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if fn := calledFuncObj(call.Fun, info); fn != nil && confinedLaunchConstructors[fn.FullName()] {
-			found = true
-			return false
-		}
-		return true
-	})
-	return found
-}
-
 func (a *sentinelAnalysis) computeSentinelProducers(tree handlerErrorTree, typed *invariants.Program, sentinels map[*types.Var]bool) {
 	// Collect concrete named types and function declarations in scope.
 	var namedTypes []*types.Named
@@ -129,33 +88,11 @@ func (a *sentinelAnalysis) computeSentinelProducers(tree handlerErrorTree, typed
 
 	// Build returned-error flow summaries per function.
 	summaries := map[*types.Func]*errorFlow{}
-	for s := range sentinels {
-		a.producers[s] = map[*types.Func]bool{}
-	}
 
-	var validatorFuncs []*types.Func
-	validatorSet := map[*types.Func]bool{}
-	for fnObj := range funcDecls {
-		if polymorphicSentinelValidators[fnObj.FullName()] {
-			validatorFuncs = append(validatorFuncs, fnObj)
-			validatorSet[fnObj] = true
+	for fn, di := range funcDecls {
+		if signatureReturnsError(fn.Type().(*types.Signature)) {
+			summaries[fn] = analyzeFunctionErrorReturns(di.decl, di.info, sentinels, resolveIface, unwraps)
 		}
-	}
-	for fnObj, di := range funcDecls {
-		if validatorSet[fnObj] {
-			continue
-		}
-		if !signatureReturnsError(fnObj.Type().(*types.Signature)) {
-			continue
-		}
-		summaries[fnObj] = analyzeFunctionErrorReturns(di.decl, di.info, sentinels, resolveIface, unwraps, validatorFuncs, validatorSet)
-	}
-	// Analyze the validator functions themselves so confined exec call sites
-	// referencing them still propagate their sentinels (without polluting
-	// context-insensitive callers like HostLaunch).
-	for _, fnObj := range validatorFuncs {
-		di := funcDecls[fnObj]
-		summaries[fnObj] = analyzeFunctionErrorReturns(di.decl, di.info, sentinels, resolveIface, unwraps, nil, nil)
 	}
 
 	// Fixed-point 1: determine which error parameters each function wraps into
@@ -229,29 +166,15 @@ func (a *sentinelAnalysis) computeSentinelProducers(tree handlerErrorTree, typed
 		}
 	}
 
-	// Fixed-point 2: propagate sentinel producers along returned-error edges.
-	for s := range sentinels {
-		prod := a.producers[s]
-		for fn, sum := range summaries {
-			if sum.direct[s] {
-				prod[fn] = true
-			}
+	// First find all returned-error paths. Then specialize receiver switches at their callers.
+	for sentinel := range sentinels {
+		candidates := sentinelClosure(summaries, sentinel, nil, nil)
+		guards := receiverGuards(funcDecls, summaries, candidates, sentinel)
+		if len(guards) == 0 {
+			a.producers[sentinel] = candidates
+			continue
 		}
-		for changed := true; changed; {
-			changed = false
-			for fn, sum := range summaries {
-				if prod[fn] {
-					continue
-				}
-				for callee := range sum.callees {
-					if prod[callee] {
-						prod[fn] = true
-						changed = true
-						break
-					}
-				}
-			}
-		}
+		a.producers[sentinel] = sentinelClosure(summaries, sentinel, guards, funcDecls)
 	}
 }
 
@@ -359,8 +282,7 @@ func analyzeFunctionErrorReturns(
 	sentinels map[*types.Var]bool,
 	resolveIface func(*types.Func) []*types.Func,
 	unwraps *unwrapResolver,
-	confinedValidators []*types.Func,
-	skipCallees map[*types.Func]bool,
+
 ) *errorFlow {
 	out := newErrorFlow()
 
@@ -437,19 +359,12 @@ func analyzeFunctionErrorReturns(
 			}
 			if isInterfaceMethod(fn) {
 				for _, impl := range resolveIface(fn) {
-					if !skipCallees[impl] {
-						dst.callees[impl] = true
-					}
+					dst.callees[impl] = true
 				}
-			} else if !skipCallees[fn] {
+			} else {
 				dst.callees[fn] = true
 			}
 			for i, arg := range node.Args {
-				if len(confinedValidators) > 0 && exprUsesConfinedLaunchConstructor(arg, info) {
-					for _, vf := range confinedValidators {
-						dst.callees[vf] = true
-					}
-				}
 				paramPos := callParamIndex(sig, i)
 				if paramPos < 0 || !paramCanCarryError(sig, paramPos) {
 					continue
