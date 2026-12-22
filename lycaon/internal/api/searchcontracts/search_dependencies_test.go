@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,5 +81,44 @@ func TestSearchExplicitDependenciesCoverCodeAndDeclarations(t *testing.T) {
 		if (len(result.Candidates) > 0) != include {
 			t.Fatalf("definition include=%v candidates=%+v", include, result.Candidates)
 		}
+	}
+}
+
+func TestSearchWarmDeclarationsRespectBoundaryAndHiddenTargets(t *testing.T) {
+	srv, p := contractfixture.SymbolSearchProject(t, map[string]string{
+		".secret.go":                     "package secret\nfunc DependencyTarget() {}\n",
+		"main.go":                        "package main\nfunc SourceTarget() {}\n",
+		"node_modules/pkg/dependency.go": "package dependency\nfunc DependencyTarget() {}\n",
+	})
+	root := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	trees := sourcecatalog.Process().Trees
+	t.Cleanup(func() { _ = trees.ReleaseTreeRoot(t.Context(), root.Path) })
+	_, err := trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
+		ProjectID: p.ID,
+		Root:      root,
+		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+		Extractor: projectsource.DefaultDeclarationExtractor(),
+	})
+	testutil.FailErr(t, "warm declaration inventory", err)
+
+	dep := contractfixture.SettledSearch(t, srv, p, map[string]any{
+		"query": "kind:symbol path:node_modules/pkg/dependency.go DependencyTarget",
+	})
+	if len(dep.Hits) != 1 || dep.Hits[0].Path != "node_modules/pkg/dependency.go" {
+		t.Fatalf("warm boundary-path symbol search = %+v, want [node_modules/pkg/dependency.go]", dep.Hits)
+	}
+
+	hidden := contractfixture.SettledSearch(t, srv, p, map[string]any{
+		"query": "kind:symbol path:.secret.go DependencyTarget",
+	})
+	if len(hidden.Hits) != 1 || hidden.Hits[0].Path != ".secret.go" {
+		t.Fatalf("warm hidden-path symbol search = %+v, want [.secret.go]", hidden.Hits)
+	}
+
+	def := contractfixture.SettledSearch(t, srv, p, map[string]any{
+		"query": "kind:symbol DependencyTarget",
+	})
+	if len(def.Hits) != 0 {
+		t.Fatalf("default warm symbol search admitted hidden/boundary hits: %+v", def.Hits)
 	}
 }
