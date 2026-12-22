@@ -15,6 +15,7 @@ var authorities = []invariants.Invariant{{
 	Claim:   "Loopback decided from a host string has one authority, internal/egress.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egress", "SyntacticLoopback"), invariants.Func("internal/egress", "LoopbackLiteral")},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/egress/loopback.go", Reason: "defines the shared name and literal loopback predicates"},
 		{Key: "internal/hostproxy/policy.go", Reason: "proxy bypass also treats the RFC 6761 *.localhost names as local, which suits skipping a proxy and not deciding what to bind"},
 		{Key: "internal/projectstack/doclinks.go", Reason: "asks whether a documentation URL is public, covering private, unspecified and link-local ranges too"},
 	},
@@ -36,7 +37,6 @@ var authorities = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/fspath", "CanonicalPath")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/projectsource/source_lifecycle.go", Reason: "lifecycle writes reject dangling parent links and retain the selected directory entry"},
-		{Key: "internal/fseffect/transaction_windows.go", Reason: "atomic replace refuses symlink components rather than following them"},
 	},
 	Check: func(r *invariants.Run) {
 		classifiers := []string{

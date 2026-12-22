@@ -162,7 +162,11 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 			if freshness {
 				want = invariantstest.Violates
 			}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))), want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage")))
+			invariantstest.Expect(t, result, want, 1)
+			if freshness {
+				invariantstest.ExpectSite(t, result.Violations, "internal/probe/probe.go", 4, "internal/probe/probe.go:probe")
+			}
 		})
 	}
 }

@@ -2,6 +2,8 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"strconv"
+	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -82,9 +84,10 @@ func checkRenderPath(r *invariants.Run, entry string, functions map[string][]ren
 	}
 	walk(entry)
 	for file := range files {
-		for _, path := range renderIOImports {
-			if file.Imports(path) {
-				r.Report("%s: %s reaches file with I/O import %s", file.Rel, entry, path)
+		for _, spec := range file.Syntax().Imports {
+			path, err := strconv.Unquote(spec.Path.Value)
+			if err == nil && slices.Contains(renderIOImports, path) {
+				r.ReportAt(spec.Pos(), file.Rel, "%s reaches file with I/O import %s", entry, path)
 			}
 		}
 	}

@@ -74,6 +74,9 @@ var evidenceSubstrate = []invariants.Invariant{{
 	Name:    "one-runtime-evidence-record",
 	Claim:   "Runtime evidence has one record type: rows carrying observed handles or typed gate outcomes.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/evidence", "Record"), invariants.Func("internal/evidence", "Resolve")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/evidence/record.go", Reason: "declares the shared runtime evidence record used by every producer"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {

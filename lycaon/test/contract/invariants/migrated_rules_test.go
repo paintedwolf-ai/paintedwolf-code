@@ -84,7 +84,7 @@ import _ "github.com/lycaon/lycaon/internal/tools/native"
 `,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+	result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/tools/native/command/command_test.go": `package command_test
 import (
 	"strings"
@@ -93,7 +93,9 @@ import (
 	_ "github.com/lycaon/lycaon/internal/tools/native/survey"
 )
 `,
-	})), check), invariantstest.Violates, 2)
+	})), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 2)
+	invariantstest.ExpectSite(t, result.Violations, "internal/tools/native/command/command_test.go", 5, "internal/tools/native/command/command_test.go:<package>")
 }
 
 func TestGitDoorChecksPackageInitializers(t *testing.T) {
@@ -165,7 +167,11 @@ func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endL
 			if changed == files[tc.file] {
 				t.Fatalf("fixture did not contain %q", tc.before)
 			}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{tc.file: changed})), check), invariantstest.Violates, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{tc.file: changed})), check)
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			if tc.file == review {
+				invariantstest.ExpectSite(t, result.Violations, "internal/workflow/review/review.go", 5, "ReviewEvidence.StampEvidence")
+			}
 		})
 	}
 }

@@ -20,6 +20,9 @@ var commandSettlement = []invariants.Invariant{{
 		invariants.Decl(commandEvaluatorDir, "StagedOutput.Publish"),
 		invariants.Func(commandEvaluatorDir, "stagedRedirect.finish"),
 	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/commandprogram/evaluate_redirect.go:stagedRedirect.finish", Reason: "publishes staged redirects during settlement"},
+	},
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "StagedOutput", "Publish", commandEvaluatorDir, "stagedRedirect.finish")
 	},
@@ -30,6 +33,9 @@ var commandSettlement = []invariants.Invariant{{
 		invariants.Func(invocationDir, "SQLRecorder.SettleChild"),
 		invariants.Func(commandDispatchDir, "ProgramDispatcher.settleWith"),
 	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/tools/native/command/program_dispatch.go:ProgramDispatcher.settleWith", Reason: "records child settlement through the dispatcher"},
+	},
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, invocationDir, "SQLRecorder", "SettleChild", commandDispatchDir, "ProgramDispatcher.settleWith")
 	},
@@ -39,7 +45,6 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 	declaring := r.TypedPackage(declaringDir)
 	receiver := declaring.Types.Scope().Lookup(typeName).Type()
 	method, _, _ := types.LookupFieldOrMethod(receiver, true, nil, methodName)
-	refs := 0
 	for _, pkg := range r.TypedPackages(scopeDir) {
 		for _, f := range pkg.Files {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
@@ -52,14 +57,9 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 				if selection == nil || selection.Kind() == types.FieldVal || !types.Identical(selection.Obj().Type(), method.Type()) {
 					return true
 				}
-				if fn := f.EnclosingFunc(sel.Pos()); f.Dir == scopeDir && fn != nil && invariants.FuncName(fn) == boundary {
-					refs++
-				} else {
-					r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "%s.%s must be reached through %s", typeName, methodName, boundary)
-				}
+				r.ReportAt(sel.Pos(), commandSite(f, sel.Pos()), "%s.%s must be reached through %s", typeName, methodName, boundary)
 				return true
 			})
 		}
 	}
-	r.Expect(refs, "typed "+typeName+"."+methodName+" references inside "+boundary)
 }
