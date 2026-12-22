@@ -198,10 +198,11 @@ type Service struct {
 // without requiring a staged WASI image on disk (for deterministic wiring tests).
 func NewServiceForRuntime(rt pythonruntime.Runtime) *Service {
 	return &Service{
-		runtime:        rt,
-		clock:          pythonruntime.NewSystemClock(),
-		inlineBudget:   DefaultInlineBudgetBytes,
-		activePreviews: map[string]*pythonadmission.PreviewListener{},
+		runtime:         rt,
+		runtimeManifest: &pythonruntime.ImageManifest{ImageID: "test-runtime"},
+		clock:           pythonruntime.NewSystemClock(),
+		inlineBudget:    DefaultInlineBudgetBytes,
+		activePreviews:  map[string]*pythonadmission.PreviewListener{},
 	}
 }
 
