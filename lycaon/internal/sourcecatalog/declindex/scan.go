@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
@@ -22,16 +23,6 @@ const (
 	// defaultDeclForegroundBatchSize bounds per-transaction batching on foreground scans.
 	defaultDeclForegroundBatchSize = 512
 )
-
-// declRevisionMatches compares a stored revision_key (size:mtime:ctime:mode[:dev:ino])
-// against a discovered file's RevisionKey.
-func declRevisionMatches(stored string, f DiscoveredFile) bool {
-	if !f.CatalogMetaOnly {
-		return stored == f.RevisionKey
-	}
-	// Catalog entries carry (size, mtime) without ctime; stored keys are size:mtime:ctime:mode.
-	return strings.HasPrefix(stored, f.RevisionKey)
-}
 
 // scanBatches scans stale files in bounded batches using root-relative held
 // reads, enforcing the read-time byte ceiling, pre-publish identity/revision/authority
@@ -224,9 +215,7 @@ func scanChunk(
 				return updates, scanned, err
 			}
 			if rec, ok := currentFiles[f.Path]; ok &&
-				rec.parserVersion == parserVersion &&
-				rec.verifiedSeq >= verifiedSeq &&
-				declRevisionMatches(rec.revisionKey, f) {
+				canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, maxBytes) {
 				continue
 			}
 			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
@@ -258,9 +247,7 @@ func scanChunk(
 				}
 				f := chunk[i]
 				if rec, ok := currentFiles[f.Path]; ok &&
-					rec.parserVersion == parserVersion &&
-					rec.verifiedSeq >= verifiedSeq &&
-					declRevisionMatches(rec.revisionKey, f) {
+					canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, maxBytes) {
 					continue
 				}
 				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
@@ -520,6 +507,8 @@ func scanOneFile(
 		}
 	}
 
+	contentHash := contentDigestHex(data)
+	scannedAt := time.Now().UnixNano()
 	ext := extractor.ExtractDeclarations(ctx, f.Path, data)
 	if ctx.Err() != nil {
 		return fileUpdate{}
@@ -545,6 +534,8 @@ func scanOneFile(
 			state:       DeclarationStateEmpty,
 			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
+			contentHash: contentHash,
+			scannedAt:   scannedAt,
 			openedInfo:  openedInfo,
 			readBytes:   int64(len(data)),
 		}
@@ -557,6 +548,8 @@ func scanOneFile(
 			state:       DeclarationStateEmpty,
 			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
+			contentHash: contentHash,
+			scannedAt:   scannedAt,
 			openedInfo:  openedInfo,
 			readBytes:   int64(len(data)),
 		}
@@ -567,6 +560,8 @@ func scanOneFile(
 		state:       DeclarationStateComplete,
 		verifiedSeq: verifiedSeq,
 		writeGen:    writeGen,
+		contentHash: contentHash,
+		scannedAt:   scannedAt,
 		rows:        rows,
 		openedInfo:  openedInfo,
 		readBytes:   int64(len(data)),

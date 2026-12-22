@@ -3,10 +3,12 @@
 package declindex
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -61,5 +63,105 @@ func TestFormatRevisionKeyDistinguishesRenamedInodeWithSameStamp(t *testing.T) {
 	prefix := CatalogMetaPrefix(origInfo.Size(), origInfo.ModTime())
 	if !strings.HasPrefix(origKey, prefix) || !strings.HasPrefix(renamedKey, prefix) {
 		t.Fatalf("FormatRevisionKey lost CatalogMetaPrefix %q: orig=%q renamed=%q", prefix, origKey, renamedKey)
+	}
+}
+
+func TestInPlaceSameTickOverwriteExcludedWithoutClockProgress(t *testing.T) {
+	rootDir := t.TempDir()
+	storeDir := t.TempDir()
+	target := filepath.Join(rootDir, "same.go")
+	settled := filepath.Join(rootDir, "settled.go")
+	testutil.FailErr(t, "write same.go", os.WriteFile(target, []byte("DECL function AAAA\n"), 0o644))
+	testutil.FailErr(t, "write settled.go", os.WriteFile(settled, []byte("DECL function SettledSym\n"), 0o644))
+
+	origInfo, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat same.go", err)
+	settledInfo, err := os.Lstat(settled)
+	testutil.FailErr(t, "lstat settled.go", err)
+
+	// Pin same.go's stamp at scan time (racily clean) and settled.go's stamp
+	// 5 seconds in the past (settled, outside the coarse clock grain).
+	nowNS := time.Now().UnixNano()
+	settledNS := nowNS - int64(5*time.Second)
+	mgr := NewManager(Host{
+		StoreDir: storeDir,
+		StampOf: func(info os.FileInfo) FileStamp {
+			if os.SameFile(info, settledInfo) {
+				return FileStamp{Modified: settledNS, Changed: settledNS}
+			}
+			return FileStamp{Modified: nowNS, Changed: nowNS}
+		},
+	})
+	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+
+	ext := &testVersionedExtractor{version: "v1"}
+	ctx := context.Background()
+	query := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  rootDir,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: ext,
+	}
+
+	// 1. Initial scan populates both files.
+	r1, err := mgr.Enumerate(ctx, "k1", query)
+	testutil.FailErr(t, "initial enumerate", err)
+	if r1.FilesScanned != 2 || len(r1.Rows) != 2 {
+		t.Fatalf("initial enumerate = scanned=%d rows=%+v, want 2 scanned and 2 rows", r1.FilesScanned, r1.Rows)
+	}
+
+	// 2. Unchanged racily-clean and settled files both reuse cached declarations
+	// without re-parsing (FilesScanned == 0, extractor call count unchanged).
+	callsBefore := ext.calls.Load()
+	r2, err := mgr.Enumerate(ctx, "k1", query)
+	testutil.FailErr(t, "unchanged enumerate", err)
+	if r2.FilesScanned != 0 || r2.FilesReused != 2 || ext.calls.Load() != callsBefore {
+		t.Fatalf("unchanged enumerate = scanned=%d reused=%d callsDelta=%d, want 0/2/0",
+			r2.FilesScanned, r2.FilesReused, ext.calls.Load()-callsBefore)
+	}
+
+	// Verify settled.go is non-racily-clean while same.go is racily clean.
+	store, err := mgr.StoreFor("k1", "p1", "r1", rootDir)
+	testutil.FailErr(t, "StoreFor", err)
+	db, _, releaseDB, err := store.acquireDB(ctx, "v1")
+	testutil.FailErr(t, "acquireDB", err)
+	files, _, err := loadFiles(ctx, db)
+	releaseDB()
+	testutil.FailErr(t, "loadFiles", err)
+	if !isRacilyClean(files["same.go"]) {
+		t.Fatalf("expected same.go to be racily clean, rec=%+v", files["same.go"])
+	}
+	if isRacilyClean(files["settled.go"]) {
+		t.Fatalf("expected settled.go to be non-racily-clean, rec=%+v", files["settled.go"])
+	}
+
+	// 3. In-place same-size overwrite of same.go preserving device, inode, mode,
+	// size, mtime, and ctime tick (Host.StampOf returns identical nowNS).
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_TRUNC, 0o644)
+	testutil.FailErr(t, "open same.go in-place", err)
+	_, err = f.Write([]byte("DECL function BBBB\n"))
+	testutil.FailErr(t, "write BBBB in-place", err)
+	testutil.FailErr(t, "close same.go", f.Close())
+	testutil.FailErr(t, "restore mtime", os.Chtimes(target, origInfo.ModTime(), origInfo.ModTime()))
+
+	afterInfo, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat after in-place write", err)
+	if !os.SameFile(origInfo, afterInfo) {
+		t.Fatal("in-place overwrite unexpectedly changed inode")
+	}
+
+	// Stale AAAA must be excluded and BBBB returned; settled.go must remain reused.
+	r3, err := mgr.Enumerate(ctx, "k1", query)
+	testutil.FailErr(t, "enumerate after in-place same-tick overwrite", err)
+	if r3.FilesScanned != 1 || r3.FilesReused != 1 {
+		t.Fatalf("after in-place overwrite = scanned=%d reused=%d, want 1/1", r3.FilesScanned, r3.FilesReused)
+	}
+	var names []string
+	for _, row := range r3.Rows {
+		names = append(names, row.Name)
+	}
+	if len(names) != 2 || names[0] != "BBBB" || names[1] != "SettledSym" {
+		t.Fatalf("after in-place overwrite rows = %v, want [BBBB SettledSym]", names)
 	}
 }

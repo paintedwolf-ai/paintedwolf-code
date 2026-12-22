@@ -48,7 +48,9 @@ CREATE TABLE IF NOT EXISTS decl_files (
 	state TEXT NOT NULL CHECK(state IN ('complete','empty','error','oversized')),
 	error_msg TEXT NOT NULL DEFAULT '',
 	verified_seq INTEGER NOT NULL DEFAULT 0,
-	write_gen INTEGER NOT NULL DEFAULT 0
+	write_gen INTEGER NOT NULL DEFAULT 0,
+	content_hash TEXT NOT NULL DEFAULT '',
+	scanned_at INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS decl_files_issues ON decl_files(path) WHERE state IN ('error','oversized');
 CREATE TABLE IF NOT EXISTS decl_rows (
@@ -183,7 +185,7 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 
 // loadFiles loads all persisted decl_files entries and the maximum observed write_gen.
 func loadFiles(ctx context.Context, db *sql.DB) (map[string]fileRecord, uint64, error) {
-	rows, err := db.QueryContext(ctx, "SELECT path, revision_key, parser_version, state, error_msg, verified_seq, write_gen FROM decl_files")
+	rows, err := db.QueryContext(ctx, "SELECT path, revision_key, parser_version, state, error_msg, verified_seq, write_gen, content_hash, scanned_at FROM decl_files")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -193,7 +195,7 @@ func loadFiles(ctx context.Context, db *sql.DB) (map[string]fileRecord, uint64, 
 	for rows.Next() {
 		var rec fileRecord
 		var state string
-		if err := rows.Scan(&rec.path, &rec.revisionKey, &rec.parserVersion, &state, &rec.errorMsg, &rec.verifiedSeq, &rec.writeGen); err != nil {
+		if err := rows.Scan(&rec.path, &rec.revisionKey, &rec.parserVersion, &state, &rec.errorMsg, &rec.verifiedSeq, &rec.writeGen, &rec.contentHash, &rec.scannedAt); err != nil {
 			return nil, maxGen, err
 		}
 		rec.state = DeclarationState(state)
@@ -212,7 +214,7 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 		return out, nil
 	}
 	stmt, err := db.PrepareContext(ctx,
-		"SELECT path, revision_key, parser_version, state, error_msg, verified_seq, write_gen FROM decl_files WHERE path = ?",
+		"SELECT path, revision_key, parser_version, state, error_msg, verified_seq, write_gen, content_hash, scanned_at FROM decl_files WHERE path = ?",
 	)
 	if err != nil {
 		return nil, err
@@ -224,6 +226,7 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 		err := stmt.QueryRowContext(ctx, p).Scan(
 			&rec.path, &rec.revisionKey, &rec.parserVersion,
 			&state, &rec.errorMsg, &rec.verifiedSeq, &rec.writeGen,
+			&rec.contentHash, &rec.scannedAt,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -313,15 +316,17 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 			defer func() { _ = checkGen.Close() }()
 
 			upsertFile, err := tx.PrepareContext(ctx,
-				`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen)
-			 VALUES(?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen, content_hash, scanned_at)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(path) DO UPDATE SET
 			   revision_key=excluded.revision_key,
 			   parser_version=excluded.parser_version,
 			   state=excluded.state,
 			   error_msg=excluded.error_msg,
 			   verified_seq=excluded.verified_seq,
-			   write_gen=excluded.write_gen`)
+			   write_gen=excluded.write_gen,
+			   content_hash=excluded.content_hash,
+			   scanned_at=excluded.scanned_at`)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -344,7 +349,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 						return 0, nil, err
 					}
 				}
-				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen); err != nil {
+				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen, u.contentHash, u.scannedAt); err != nil {
 					return 0, nil, err
 				}
 				publishedPaths = append(publishedPaths, u.path)
