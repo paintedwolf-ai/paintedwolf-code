@@ -719,8 +719,9 @@ func (it *PathCandidateIterator) openDirForCheck(osRoot *os.Root, rel string) (*
 }
 
 // SubtreeEntryCount returns the total count of indexed descendant entries under
-// the queried subtree (respecting MaxDepth when set) and whether the root
-// generation is measured (complete with no bounded/refused directories).
+// the queried subtree outside any live frontier scopes (respecting MaxDepth
+// when set) and whether the root generation is measured (complete with no
+// bounded/refused directories).
 func (it *PathCandidateIterator) SubtreeEntryCount(ctx context.Context) (int64, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, false, err
@@ -748,6 +749,13 @@ func (it *PathCandidateIterator) SubtreeEntryCount(ctx context.Context) (int64, 
 		clauses = append(clauses, "depth<=?")
 		args = append(args, it.compiled.maxDepth)
 	}
+	for _, f := range it.frontier {
+		if f.Path == "." {
+			return 0, true, nil
+		}
+		clauses = append(clauses, "NOT (path=? OR (path>=? AND path<?))")
+		args = append(args, f.Path, f.Path+"/", f.Path+"0")
+	}
 	var count int64
 	// #nosec G202 -- clauses are internal fixed templates; all values are bound.
 	err = it.reader.tx.QueryRowContext(ctx, "SELECT count(*) FROM nodes WHERE "+strings.Join(clauses, " AND "), args...).Scan(&count)
@@ -756,4 +764,122 @@ func (it *PathCandidateIterator) SubtreeEntryCount(ctx context.Context) (int64, 
 		return 0, false, err
 	}
 	return count, true, nil
+}
+
+// SubtreeEntryCountBetween counts indexed descendant entries under the queried
+// subtree (outside it.frontier and respecting MaxDepth) that lie strictly after
+// after (when non-empty and not equal to subtree) and strictly before before in
+// component-wise traversal order.
+func (it *PathCandidateIterator) SubtreeEntryCountBetween(ctx context.Context, after, before string) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if it == nil || it.reader == nil || before == "" {
+		return 0, nil
+	}
+	clauses := []string{"indexed=1", "path<>?"}
+	args := []any{it.compiled.subtree}
+	if it.compiled.subtree != "." {
+		clauses = append(clauses, "path>=? AND path<?")
+		args = append(args, it.compiled.subtree+"/", it.compiled.subtree+"0")
+	}
+	if it.compiled.hasMaxDepth {
+		clauses = append(clauses, "depth<=?")
+		args = append(args, it.compiled.maxDepth)
+	}
+	for _, f := range it.frontier {
+		if f.Path == "." {
+			return 0, nil
+		}
+		clauses = append(clauses, "NOT (path=? OR (path>=? AND path<?))")
+		args = append(args, f.Path, f.Path+"/", f.Path+"0")
+	}
+	lessBefore, beforeArgs := traversalOrderAndSiblingsClause(it.compiled.subtree, before)
+	clauses = append(clauses, lessBefore)
+	args = append(args, beforeArgs...)
+	if after != "" && after != it.compiled.subtree {
+		lessAfter, afterArgs := traversalOrderAndSiblingsClause(it.compiled.subtree, after)
+		clauses = append(clauses, "path<>?", "NOT "+lessAfter)
+		args = append(args, after)
+		args = append(args, afterArgs...)
+	}
+	var count int64
+	// #nosec G202 -- clauses are internal fixed templates; all values are bound.
+	err := it.reader.tx.QueryRowContext(ctx, "SELECT count(*) FROM nodes WHERE "+strings.Join(clauses, " AND "), args...).Scan(&count)
+	it.recordExamined(1)
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// traversalOrderAndSiblingsClause returns a SQL WHERE expression matching paths
+// that an ordinary pre-order directory walker has already charged before
+// entering target: every path strictly before target in component-wise traversal
+// order, plus every direct child of each strict ancestor of target under subtree.
+func traversalOrderAndSiblingsClause(subtree, target string) (string, []any) {
+	lessExpr, args := traversalOrderLessClause(target)
+	ancs := strictAncestorsUnder(subtree, target)
+	if len(ancs) == 0 {
+		return lessExpr, args
+	}
+	placeholders := make([]string, len(ancs))
+	for i, anc := range ancs {
+		placeholders[i] = "?"
+		args = append(args, anc)
+	}
+	return "(" + lessExpr + " OR parent IN (" + strings.Join(placeholders, ",") + "))", args
+}
+
+func strictAncestorsUnder(subtree, target string) []string {
+	target = trimTraversalRoot(target)
+	if target == "" {
+		return nil
+	}
+	sub := trimTraversalRoot(subtree)
+	parts := strings.Split(target, "/")
+	var out []string
+	if sub == "" {
+		out = append(out, ".")
+	}
+	cur := ""
+	for i := 0; i < len(parts)-1; i++ {
+		if i == 0 {
+			cur = parts[0]
+		} else {
+			cur += "/" + parts[i]
+		}
+		if sub == "" || cur == sub || strings.HasPrefix(cur, sub+"/") {
+			out = append(out, cur)
+		}
+	}
+	return out
+}
+
+// traversalOrderLessClause returns a SQL WHERE expression and bound arguments
+// matching paths strictly less than target in component-wise traversal order.
+func traversalOrderLessClause(target string) (string, []any) {
+	target = trimTraversalRoot(target)
+	if target == "" {
+		return "0=1", nil
+	}
+	parts := strings.Split(target, "/")
+	var arms []string
+	var args []any
+	prefix := ""
+	for i, part := range parts {
+		if i == 0 {
+			arms = append(arms, "(CASE WHEN instr(path,'/')>0 THEN substr(path,1,instr(path,'/')-1) ELSE path END)<?")
+			args = append(args, part)
+			prefix = part
+			continue
+		}
+		arms = append(arms, "path=?")
+		args = append(args, prefix)
+		off := len(prefix) + 2
+		arms = append(arms, "(path>=? AND path<? AND (CASE WHEN instr(substr(path,?),'/')>0 THEN substr(path,?,instr(substr(path,?),'/')-1) ELSE substr(path,?) END)<?)")
+		args = append(args, prefix+"/", prefix+"0", off, off, off, off, part)
+		prefix = prefix + "/" + part
+	}
+	return "(" + strings.Join(arms, " OR ") + ")", args
 }
