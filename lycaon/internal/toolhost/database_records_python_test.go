@@ -1,0 +1,220 @@
+package toolhost
+
+import (
+	"context"
+	"maps"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/curationctx"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+// TestRecordsRefusalParityBetweenCommandAndPython verifies that for every
+// records refusal code, the command route and the Portable Python route
+// produce the exact same rejection code, structured facts, live recovery
+// facts, and rendered policy explanation + next steps.
+func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
+	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
+	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
+	testutil.FailErr(t, "oar loader", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "effective policy", err)
+	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "hint config", err)
+	plane := &toolfeedback.BlockPlane{
+		Pipeline: pipeline,
+		Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil),
+	}
+
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	recEntry, err := frame.Lookup(workspace.RecordsName)
+	testutil.FailErr(t, "lookup records entry", err)
+
+	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "new command effects", err)
+	profile := sandbox.ToolProfile{
+		ID:             "records-parity",
+		Tools:          map[string]bool{"command": true, "python": true},
+		CommandEffects: effects,
+	}
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
+	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
+
+	tc := tools.ToolContext{
+		Identity: tools.Identity{SessionID: "sess-parity", Agent: "records-parity"},
+		Host:     tools.HostState{Databases: frame},
+	}
+
+	reach := toolreach.Offered([]string{"command", "python"}).WithSchemas(map[string]map[string]any{
+		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
+		"python":  {"type": "object", "properties": map[string]any{"code": map[string]any{"type": "string"}, "module": map[string]any{"type": "string"}}},
+	}).WithProgramTable(
+		toolreach.NewProgramTable(
+			map[string]bool{"sqlite3": true},
+			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
+		),
+	)
+	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "sess-parity", Mode: "agent"})
+	ctx = toolreach.WithRequest(ctx, reach)
+
+	cases := []struct {
+		name   string
+		reason shell.ErrorKind
+		err    error
+		code   string
+	}{
+		{
+			name:   "not-available-withheld-kind",
+			reason: shell.RecordsNotAvailable,
+			err: &shell.StatementError{
+				Index: 1,
+				Err: &admit.Refusal{
+					NotAvailable: &recordrelations.NotAvailableError{
+						Relation: recordrelations.Processes,
+						Kind:     recordrelations.SandboxKind,
+						Reader:   "coordinator",
+					},
+				},
+			},
+			code: "COMMAND_RECORDS_NOT_AVAILABLE",
+		},
+		{
+			name:   "not-available-scope-widening",
+			reason: shell.RecordsNotAvailable,
+			err: &shell.StatementError{
+				Index: 2,
+				Err: &recordrelations.NotAvailableError{
+					Relation: recordrelations.Observations,
+					Kind:     recordrelations.SessionKind,
+					Scope:    "project",
+					Reader:   "coordinator",
+					Reason:   "scope_widening",
+				},
+			},
+			code: "COMMAND_RECORDS_NOT_AVAILABLE",
+		},
+		{
+			name:   "read-only-records-db",
+			reason: shell.RecordsReadOnly,
+			err: &shell.StatementError{
+				Index: 1,
+				Err: &admit.Refusal{
+					Records: true,
+					Target:  "notes",
+				},
+			},
+			code: "COMMAND_RECORDS_READ_ONLY",
+		},
+		{
+			name:   "read-only-git-relation",
+			reason: shell.RecordsReadOnly,
+			err: &shell.StatementError{
+				Index: 1,
+				Err: &admit.Refusal{
+					Records: true,
+					Target:  "git_commits",
+				},
+			},
+			code: "COMMAND_RECORDS_READ_ONLY",
+		},
+		{
+			name:   "filter-required",
+			reason: shell.RecordsFilterRequired,
+			err: &shell.StatementError{
+				Index: 1,
+				Err: &recordrelations.FilterRequiredError{
+					Relation: recordrelations.ObservationLines,
+					Column:   "handle_id",
+				},
+			},
+			code: "COMMAND_RECORDS_FILTER_REQUIRED",
+		},
+		{
+			name:   "copy-refused",
+			reason: shell.RecordsCopyRefused,
+			err: &shell.StatementError{
+				Index: 2,
+				Err: &shell.CopyRefusedError{
+					Relations: []string{"messages"},
+					Target:    "notes",
+				},
+			},
+			code: "COMMAND_RECORDS_COPY_REFUSED",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cmdStop := DatabaseStop(c.reason, c.err, shell.Result{Status: 1})
+			if rel, ok := shell.RecoveryTarget(c.reason, c.err); ok {
+				cmdStop.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, f.Boundary, &recEntry, rel)
+			}
+			pyStop := pythonRecordsStop(tc, f.Boundary, c.reason, c.err)
+
+			if cmdStop.Code != c.code || pyStop.Code != c.code {
+				t.Fatalf("codes differ: cmd=%q py=%q want=%q", cmdStop.Code, pyStop.Code, c.code)
+			}
+			if token := databaseGuestRefusal(c.err); token != c.code {
+				t.Fatalf("guest exception token = %q, want %q", token, c.code)
+			}
+			if !maps.EqualFunc(cmdStop.Data, pyStop.Data, equalFactValue) {
+				t.Fatalf("facts differ:\ncmd=%+v\npy=%+v", cmdStop.Data, pyStop.Data)
+			}
+			if (cmdStop.DatabaseRecovery == nil) != (pyStop.DatabaseRecovery == nil) {
+				t.Fatalf("recovery presence differs: cmd=%v py=%v", cmdStop.DatabaseRecovery != nil, pyStop.DatabaseRecovery != nil)
+			}
+			if cmdStop.DatabaseRecovery != nil {
+				cmdRec, cmdOK := cmdStop.DatabaseRecovery(ctx, "sess-parity", "records-parity")
+				pyRec, pyOK := pyStop.DatabaseRecovery(ctx, "sess-parity", "records-parity")
+				if cmdOK != pyOK || cmdRec.Namespace != pyRec.Namespace || cmdRec.Relation != pyRec.Relation || cmdRec.Operand != pyRec.Operand || !slices.Equal(cmdRec.Roots, pyRec.Roots) {
+					t.Fatalf("recovery facts differ:\ncmd=(%+v, %v)\npy=(%+v, %v)", cmdRec, cmdOK, pyRec, pyOK)
+				}
+			}
+
+			cmdErr := plane.RejectObservation(ctx, "command", "records-parity", map[string]any{"command": "sqlite3"}, cloneReject(cmdStop))
+			pyErr := plane.RejectObservation(ctx, "python", "records-parity", map[string]any{"code": "pass"}, cloneReject(pyStop))
+			cmdRef, cmdOK := guidance.RefusalFromError(cmdErr)
+			pyRef, pyOK := guidance.RefusalFromError(pyErr)
+			if !cmdOK || cmdRef == nil || !pyOK || pyRef == nil {
+				t.Fatalf("policy engine failed to match: cmd=(%v,%v) py=(%v,%v)", cmdErr, cmdOK, pyErr, pyOK)
+			}
+			if cmdRef.Body != pyRef.Body {
+				t.Fatalf("rendered feedback/next-steps differ:\n--- command ---\n%s\n--- python ---\n%s", cmdRef.Body, pyRef.Body)
+			}
+		})
+	}
+}
+
+func cloneReject(tr *toolrejection.ToolReject) *toolrejection.ToolReject {
+	cp := *tr
+	cp.Data = maps.Clone(tr.Data)
+	return &cp
+}
+
+func equalFactValue(a, b any) bool {
+	as, aOK := a.([]string)
+	bs, bOK := b.([]string)
+	if aOK && bOK {
+		return slices.Equal(as, bs)
+	}
+	return a == b
+}

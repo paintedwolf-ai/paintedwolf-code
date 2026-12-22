@@ -27,7 +27,7 @@ type workspaceDevice struct {
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed || !d.session.valid() {
+	if d.closed || !d.session.alive() {
 		return nil, w.EACCES
 	}
 	switch name {
@@ -50,7 +50,7 @@ func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.Fil
 func (d *workspaceDevice) Stat(name string) (sys.Stat_t, w.Errno) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed || !d.session.valid() {
+	if d.closed || !d.session.alive() {
 		return sys.Stat_t{}, w.EACCES
 	}
 	switch name {
@@ -134,7 +134,7 @@ func (f *workspaceFile) Stat() (sys.Stat_t, w.Errno) {
 	return stat, 0
 }
 func (f *workspaceFile) valid() bool {
-	return !f.d.closed && f.d.active == f && f.d.session.valid()
+	return !f.d.closed && f.d.active == f && f.d.session.alive()
 }
 func (f *workspaceFile) clear() {
 	f.request = bytes.Buffer{}

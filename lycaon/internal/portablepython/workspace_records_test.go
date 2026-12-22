@@ -1,0 +1,316 @@
+package portablepython
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+type recordsGuestBroker struct {
+	recordsReaders *recordrelations.Readers
+	rootReaders    *recordrelations.Readers
+	reach          *recordrelations.Reach
+	rootRemoved    atomic.Bool
+}
+
+func (b *recordsGuestBroker) Load(context.Context, []string) (relation.Snapshot, error) {
+	return relation.Snapshot{
+		ID: "snap-1",
+		Tables: map[string][][]any{
+			"snapshot": {{int64(1), "snap-1", "root-1"}},
+			"coverage": {{"a.go", "definitions", int64(1), int64(1), int64(0)}},
+		},
+	}, nil
+}
+
+func (b *recordsGuestBroker) Open(_ context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	if !readonly {
+		return nil, errWorkspace
+	}
+	switch operand {
+	case "records.db":
+		return &shell.Lease{
+			RootID:        "rec-1",
+			ReadOnly:      true,
+			New:           true,
+			Memory:        true,
+			Records:       true,
+			RecordReaders: b.recordsReaders,
+			Reach:         b.reach,
+			Validate:      func(context.Context) error { return nil },
+			Authorize:     func(context.Context, string) error { return nil },
+			Close:         func() error { return nil },
+		}, nil
+	case "root.db":
+		if b.rootRemoved.Load() {
+			return nil, workspace.ErrUnavailable
+		}
+		return &shell.Lease{
+			RootID:        "root-1",
+			ReadOnly:      true,
+			New:           true,
+			Memory:        true,
+			Source:        b,
+			RecordReaders: b.rootReaders,
+			Reach:         b.reach,
+			Validate: func(context.Context) error {
+				if b.rootRemoved.Load() {
+					return workspace.ErrUnavailable
+				}
+				return nil
+			},
+			Authorize: func(context.Context, string) error {
+				if b.rootRemoved.Load() {
+					return workspace.ErrUnavailable
+				}
+				return nil
+			},
+			Close: func() error { return nil },
+		}, nil
+	default:
+		return nil, shell.ErrUnknownName
+	}
+}
+
+func (b *recordsGuestBroker) Guard(_ context.Context, roots []string, fn func() error) error {
+	if b.rootRemoved.Load() {
+		for _, id := range roots {
+			if id == "root-1" {
+				return workspace.ErrUnavailable
+			}
+		}
+	}
+	return fn()
+}
+
+func requireRecordsGuestService(t *testing.T) *Service {
+	t.Helper()
+	image, err := DiscoverImageDir()
+	if err != nil {
+		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+			t.Fatalf("required guest image unavailable: %v", err)
+		}
+		t.Skip("staged portable Python image unavailable")
+	}
+	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "open guest service", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close guest service", svc.Close(context.Background())) })
+	return svc
+}
+
+func testGuestRefusalToken(err error) string {
+	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
+		return "COMMAND_DATABASE_STATE_UNVERIFIED: database_stale"
+	}
+	switch shell.Kind(err) {
+	case shell.RecordsReadOnly:
+		return "COMMAND_RECORDS_READ_ONLY"
+	case shell.RecordsFilterRequired:
+		return "COMMAND_RECORDS_FILTER_REQUIRED"
+	case shell.RecordsNotAvailable:
+		return "COMMAND_RECORDS_NOT_AVAILABLE"
+	case shell.RecordsCopyRefused:
+		return "COMMAND_RECORDS_COPY_REFUSED"
+	default:
+		return "COMMAND_DATABASE_STOPPED: " + string(shell.Kind(err))
+	}
+}
+
+// TestWorkspaceRecordsDemoAttachAndTemp exercises the end-to-end Python
+// binding: open records.db, attach a root, query observations and
+// scan_findings, aggregate in TEMP, verify zero evidence credit, and verify
+// read-only / raw-open refusals.
+func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
+	svc := requireRecordsGuestService(t)
+	snip := "cmd output"
+	recReaders := &recordrelations.Readers{
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+			return []recordrelations.ObservationsRow{
+				{HandleId: "obs#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Snippet: &snip, CreatedAt: "2026-12-20T00:00:00Z"},
+				{HandleId: "obs#2", SessionId: "s1", Tool: "command", Kind: "command", Status: "ok", Snippet: &snip, CreatedAt: "2026-12-20T00:00:01Z"},
+			}, nil
+		},
+	}
+	rootReaders := &recordrelations.Readers{
+		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+			return []recordrelations.ScanFindingsRow{
+				{FindingId: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Message: "issue 1"},
+				{FindingId: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Message: "issue 2"},
+				{FindingId: "f3", ScanId: "scan-1", Severity: "low", RuleId: "R3", Message: "issue 3"},
+			}, nil
+		},
+	}
+	broker := &recordsGuestBroker{
+		recordsReaders: recReaders,
+		rootReaders:    rootReaders,
+		reach:          &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}},
+	}
+	rootDir := t.TempDir()
+	runCode := func(code string) *ToolResponse {
+		t.Helper()
+		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+			RawArgs: map[string]any{"code": code},
+			CallID:  "records-demo", Actor: "coordinator", View: "primary", Surface: "agent",
+			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+			Databases: func(context.Context, string) (Databases, error) {
+				return Databases{
+					Namespace: "db",
+					Order:     []string{"records.db", "root.db"},
+					Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
+					Broker:    broker,
+					Budget:    p,
+					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Refusal:   testGuestRefusalToken,
+				}, nil
+			},
+		})
+		testutil.FailErr(t, "execute records guest", err)
+		return resp
+	}
+
+	demo := `import os, sqlite3
+from pathlib import Path
+db_dir = Path(os.environ["db"])
+with sqlite3.connect(db_dir / "records.db") as conn:
+    conn.execute("ATTACH DATABASE ? AS app", (str(db_dir / "root.db"),))
+    conn.execute("CREATE TEMP TABLE agg(source TEXT, bucket TEXT, total INTEGER)")
+    conn.execute("INSERT INTO agg SELECT 'obs', kind, count(*) FROM observations GROUP BY kind")
+    conn.execute("INSERT INTO agg SELECT 'scan', severity, count(*) FROM app.scan_findings GROUP BY severity")
+    rows = conn.execute("SELECT source, bucket, total FROM agg ORDER BY source, bucket").fetchall()
+    print(rows)
+    for bad in ("CREATE TABLE persist(x TEXT)", "DELETE FROM observations", "DELETE FROM app.git_commits"):
+        try:
+            conn.execute(bad)
+            raise AssertionError("expected read-only refusal for " + bad)
+        except sqlite3.DatabaseError as e:
+            assert "COMMAND_RECORDS_READ_ONLY" in str(e), str(e)
+`
+	resp := runCode(demo)
+	want := "[('obs', 'command', 1), ('obs', 'file', 1), ('scan', 'high', 2), ('scan', 'low', 1)]\n"
+	if resp.ExitCode != 0 || !resp.CleanCompletion || resp.Stdout != want {
+		t.Fatalf("demo: exit=%d clean=%v stdout=%q stderr=%q want=%q", resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr, want)
+	}
+	if resp.DocumentEvidence != nil && len(resp.DocumentEvidence.Publications()) != 0 {
+		t.Fatalf("unexpected document publications from read-only records query: %+v", resp.DocumentEvidence.Publications())
+	}
+	if resp.EvidenceSummary != nil && len(resp.EvidenceSummary.FilesRead) != 0 {
+		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.EvidenceSummary)
+	}
+
+	// Uncaught missing required filter surfaces RecordsRefusal on ToolResponse.
+	filterResp := runCode(`import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
+    conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
+`)
+	if filterResp.ExitCode == 0 || filterResp.RecordsRefusal == nil || shell.Kind(filterResp.RecordsRefusal) != shell.RecordsFilterRequired {
+		t.Fatalf("filter refusal: exit=%d refusal=%v kind=%q stderr=%q", filterResp.ExitCode, filterResp.RecordsRefusal, shell.Kind(filterResp.RecordsRefusal), filterResp.Stderr)
+	}
+	if !strings.Contains(filterResp.Stderr, "COMMAND_RECORDS_FILTER_REQUIRED") {
+		t.Fatalf("expected COMMAND_RECORDS_FILTER_REQUIRED in Python traceback, got %q", filterResp.Stderr)
+	}
+
+	// Raw open of records.db is refused with StopDatabaseProtected.
+	rawOpen := runCode(`open("@db/records.db", "rb").read()`)
+	if rawOpen.Stop == nil || rawOpen.Stop.Code != pythonruntime.StopDatabaseProtected {
+		t.Fatalf("raw open stop = %+v, want %q", rawOpen.Stop, pythonruntime.StopDatabaseProtected)
+	}
+}
+
+// TestWorkspaceRecordsRootRemovalEndsOpenCursor verifies that removing an
+// attached root while a Python cursor over it is open makes the very next
+// fetch raise the typed revocation with no further rows delivered.
+func TestWorkspaceRecordsRootRemovalEndsOpenCursor(t *testing.T) {
+	svc := requireRecordsGuestService(t)
+	broker := &recordsGuestBroker{
+		recordsReaders: &recordrelations.Readers{},
+		rootReaders: &recordrelations.Readers{
+			ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+				return []recordrelations.ScanFindingsRow{
+					{FindingId: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Message: "first"},
+					{FindingId: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Message: "second"},
+					{FindingId: "f3", ScanId: "scan-1", Severity: "high", RuleId: "R3", Message: "third"},
+				}, nil
+			},
+		},
+		reach: &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}},
+	}
+
+	var fetchValidateCalls atomic.Int32
+	rootDir := t.TempDir()
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+
+	// Sequence of Validate calls in exchange():
+	//   connect (pre+post), attach (pre+post), execute (pre+post),
+	//   1st fetchone (pre+post -> delivers f1), then root is removed before 2nd fetchone.
+	code := `import os, sqlite3
+from pathlib import Path
+db_dir = Path(os.environ["db"])
+conn = sqlite3.connect(db_dir / "records.db")
+conn.execute("ATTACH DATABASE ? AS app", (str(db_dir / "root.db"),))
+cur = conn.execute("SELECT finding_id FROM app.scan_findings ORDER BY finding_id")
+first = cur.fetchone()
+assert first == ("f1",), f"expected f1, got {first}"
+print("FIRST:", first[0])
+try:
+    second = cur.fetchone()
+    raise AssertionError(f"leaked buffered row after root removal: {second}")
+except sqlite3.DatabaseError as e:
+    assert "COMMAND_DATABASE_STATE_UNVERIFIED" in str(e), f"untyped revocation: {e}"
+    print("REVOKED:", str(e))
+`
+	var deliveredFirst atomic.Bool
+	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+		RawArgs: map[string]any{"code": code},
+		CallID:  "records-revoke-cursor", Actor: "coordinator", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+		Databases: func(context.Context, string) (Databases, error) {
+			return Databases{
+				Namespace: "db",
+				Order:     []string{"records.db", "root.db"},
+				Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
+				Broker:    broker,
+				Budget:    p,
+				Validate: func(ctx context.Context) error {
+					if broker.rootRemoved.Load() {
+						return workspace.ErrUnavailable
+					}
+					// Validate is called:
+					// 1: newWorkspaceSession init
+					// 2-3: connect (pre, post)
+					// 4-5: attach (pre, post)
+					// 6-7: execute (pre, post)
+					// 8-9: first fetchone (pre, post) -> triggers removal after post
+					n := fetchValidateCalls.Add(1)
+					if n >= 9 && deliveredFirst.CompareAndSwap(false, true) {
+						broker.rootRemoved.Store(true)
+					}
+					return ctx.Err()
+				},
+				Refusal: testGuestRefusalToken,
+			}, nil
+		},
+	})
+	testutil.FailErr(t, "execute revocation guest", err)
+	if resp.ExitCode != 0 || resp.CleanCompletion {
+		t.Fatalf("revoked cursor: exit=%d clean=%v stdout=%q stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr)
+	}
+	if !strings.Contains(resp.Stdout, "FIRST: f1\n") || !strings.Contains(resp.Stdout, "REVOKED: COMMAND_DATABASE_STATE_UNVERIFIED") {
+		t.Fatalf("unexpected stdout=%q stderr=%q", resp.Stdout, resp.Stderr)
+	}
+	if resp.Workspace.Rows != 1 {
+		t.Fatalf("expected exactly 1 delivered row before revocation, got %d", resp.Workspace.Rows)
+	}
+}
