@@ -28,6 +28,9 @@ func New(t testing.TB, jobs ...Job) *decisions.SQL {
 		testutil.FailErr(t, "lookup worker job parent in decisionstest", err)
 		if parentID == "" {
 			parentID = job.Child
+			_, err = database.ExecContext(t.Context(),
+				`UPDATE worker_jobs SET parent_session_id = ? WHERE id = ?`, parentID, job.ID)
+			testutil.FailErr(t, "bind worker job parent in decisionstest", err)
 		}
 		workerID := "w-" + job.ID
 		_, err = database.ExecContext(t.Context(), `
