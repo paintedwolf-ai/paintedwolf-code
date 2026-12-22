@@ -157,9 +157,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			Status:          api.WorkerStatusHeld,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 		}
-		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
-			return "", err
-		}
 		task.SourceToolCallID = strings.TrimSpace(tctx.Identity.ToolCallID)
 		if deps.BindWorkflowTask != nil {
 			if err := deps.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, &task); err != nil {
@@ -171,6 +168,9 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			return "", err
 		}
 		task.Prompt = composed
+		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
+			return "", err
+		}
 
 		task.SourceArgsDigest = sourceDigest
 		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
