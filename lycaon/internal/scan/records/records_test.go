@@ -27,7 +27,7 @@ type stubCoordinator struct {
 	prevByID    map[string]*api.CodeScan
 }
 
-func (s *stubCoordinator) List(_ context.Context, paths []string, _ int) ([]api.CodeScan, error) {
+func (s *stubCoordinator) List(_ context.Context, paths []string, limit int) ([]api.CodeScan, error) {
 	want := map[string]bool{}
 	for _, p := range paths {
 		want[p] = true
@@ -37,6 +37,9 @@ func (s *stubCoordinator) List(_ context.Context, paths []string, _ int) ([]api.
 		if len(want) == 0 || want[sc.CanonicalPath] {
 			out = append(out, sc)
 		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }
@@ -73,6 +76,14 @@ type stubPassStore struct {
 	passes    []scanrecords.PassRecord
 	fullPass  map[string]*scanbase.FullPass
 	rootScope map[string][]scanrecords.PassRecord
+	passScans map[string][]api.CodeScan
+}
+
+func (s *stubPassStore) PassScans(_ context.Context, passID string) ([]api.CodeScan, error) {
+	if s.passScans == nil {
+		return nil, nil
+	}
+	return append([]api.CodeScan(nil), s.passScans[passID]...), nil
 }
 
 func (s *stubPassStore) ListPassesForRoot(_ context.Context, rootID string) ([]scanrecords.PassRecord, error) {
@@ -343,30 +354,101 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 
 func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
-	s1 := api.CodeScan{
-		ID:              "s1",
-		AssessmentID:    "pass-1",
-		CanonicalPath:   "/repo/a",
-		Status:          api.CodeScanStatusComplete,
-		CoverageStatus:  api.ScanCoverageComplete,
-		FindingsByLevel: map[string]int{"critical": 1, "medium": 2},
-		CreatedAt:       now,
+	mkFinding := func(fp string, lvl api.FindingLevel, disp api.FindingDisposition) api.SecurityFinding {
+		f := api.SecurityFinding{
+			RuleID:       "r1",
+			Level:        lvl,
+			Message:      "msg",
+			Fingerprints: api.SecurityFindingFingerprints{Primary: fp},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		}
+		if disp != "" {
+			f.Properties = &api.SecurityFindingProperties{
+				Lycaon: &api.SecurityFindingLycaonProperties{Disposition: disp},
+			}
+		}
+		return f
+	}
+	// pass-1 has 1 open critical, 1 reopened medium, 1 open medium, and 1 false_positive high (excluded).
+	sCurrent := api.CodeScan{
+		ID:             "s-current",
+		AssessmentID:   "pass-1",
+		CanonicalPath:  "/repo/a",
+		Status:         api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete,
+		Findings: []api.SecurityFinding{
+			mkFinding("fp-crit", api.FindingLevelCritical, ""),
+			mkFinding("fp-med-open", api.FindingLevelMedium, ""),
+			mkFinding("fp-med-reopened", api.FindingLevelMedium, api.FindingDispositionReopened),
+			mkFinding("fp-high-fp", api.FindingLevelHigh, api.FindingDispositionFP),
+		},
+		CreatedAt: now,
+	}
+	// pass-zero has a complete scan with genuinely zero findings.
+	sZero := api.CodeScan{
+		ID:             "s-zero",
+		AssessmentID:   "pass-zero",
+		CanonicalPath:  "/repo/a",
+		Status:         api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete,
+		CreatedAt:      now.Add(-time.Minute),
+	}
+	// pass-old is an older pass with a nonzero finding whose scan is pushed
+	// beyond a 500-row Coordinator.List page by 505 newer unrelated scans.
+	sOld := api.CodeScan{
+		ID:             "s-old",
+		AssessmentID:   "pass-old",
+		CanonicalPath:  "/repo/a",
+		Status:         api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete,
+		Findings: []api.SecurityFinding{
+			mkFinding("fp-old-high", api.FindingLevelHigh, ""),
+		},
+		CreatedAt: now.Add(-24 * time.Hour),
+	}
+	allScans := map[string]api.CodeScan{
+		"s-current": sCurrent,
+		"s-zero":    sZero,
+		"s-old":     sOld,
+	}
+	for i := 0; i < 505; i++ {
+		id := "s-filler-" + strings.Repeat("x", 0) + time.Duration(i).String()
+		allScans[id] = api.CodeScan{
+			ID:             id,
+			AssessmentID:   "pass-filler",
+			CanonicalPath:  "/repo/a",
+			Status:         api.CodeScanStatusComplete,
+			CoverageStatus: api.ScanCoverageComplete,
+			CreatedAt:      now.Add(-time.Duration(i) * time.Second),
+		}
 	}
 	prov := &scanrecords.Provider{
-		Coordinator: &stubCoordinator{scans: map[string]api.CodeScan{"s1": s1}},
+		Coordinator: &stubCoordinator{scans: allScans},
 		Passes: &stubPassStore{
 			passes: []scanrecords.PassRecord{
-				{PassID: "pass-1", ProjectID: "proj-1", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-1"}}, State: "settled", Complete: true},
-				{PassID: "pass-other-project", ProjectID: "proj-2", StartedAt: "2026-12-22T01:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-2"}}, State: "settled", Complete: true},
-				{PassID: "pass-partial-access", ProjectID: "proj-1", StartedAt: "2026-12-22T02:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-1"}, {RootID: "root-b", Incarnation: "inc-2", ProjectID: "proj-1"}}, State: "settled", Complete: true},
-				{PassID: "pass-historical-unscoped", StartedAt: "2026-12-22T03:00:00Z", State: "settled", Complete: false},
+				{PassID: "pass-1", ProjectID: "proj-1", StartedAt: "2026-12-22T02:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-1"}}, State: "settled", Complete: true},
+				{PassID: "pass-zero", ProjectID: "proj-1", StartedAt: "2026-12-22T01:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-1"}}, State: "settled", Complete: true},
+				{PassID: "pass-old", ProjectID: "proj-1", StartedAt: "2026-12-21T00:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-1"}}, State: "settled", Complete: true},
+				{PassID: "pass-other-project", ProjectID: "proj-2", StartedAt: "2026-12-22T03:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-2"}}, State: "settled", Complete: true},
+			},
+			passScans: map[string][]api.CodeScan{
+				"pass-1":    {sCurrent},
+				"pass-zero": {sZero},
+				"pass-old":  {sOld},
 			},
 		},
 	}
+
+	// (a) Unmounted authorized session (zero mounted roots) reads proj-1's
+	//     current, genuine-zero, and beyond-500-page older passes accurately.
 	readers := &recordrelations.Readers{}
-	prov.BindSession(readers, "proj-1", []scanrecords.RootScope{{ProjectID: "proj-1", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a"}})
-	out, err := runSQL(t.Context(), readers, true, "SELECT pass_id, severity, open_count, current_assessment, latest_attempt FROM scan_status ORDER BY pass_id, severity")
-	testutil.FailErr(t, "scan_status", err)
+	prov.BindSession(readers, scanrecords.SessionSummaryScope{
+		ProjectID:  "proj-1",
+		SessionID:  "sess-unmounted",
+		Authorized: true,
+	})
+	out, err := runSQL(t.Context(), readers, true, "SELECT pass_id, severity, open_count, current_assessment, latest_attempt FROM scan_status WHERE pass_id = 'pass-1' ORDER BY severity")
+	testutil.FailErr(t, "scan_status pass-1", err)
 	want := strings.Join([]string{
 		"pass-1|critical|1|1|1",
 		"pass-1|high|0|1|1",
@@ -376,27 +458,159 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		"pass-1|unknown|0|1|1",
 	}, "\n")
 	if out != want {
-		t.Fatalf("scan_status mismatch:\ngot:\n%s\nwant:\n%s", out, want)
+		t.Fatalf("scan_status pass-1 mismatch:\ngot:\n%s\nwant:\n%s", out, want)
+	}
+	zeroOut, err := runSQL(t.Context(), readers, true, "SELECT SUM(open_count), COUNT(*) FROM scan_status WHERE pass_id = 'pass-zero'")
+	testutil.FailErr(t, "scan_status pass-zero", err)
+	if zeroOut != "0|6" {
+		t.Fatalf("genuine zero pass = %q, want 0|6", zeroOut)
+	}
+	oldOut, err := runSQL(t.Context(), readers, true, "SELECT severity, open_count FROM scan_status WHERE pass_id = 'pass-old' AND open_count > 0")
+	testutil.FailErr(t, "scan_status pass-old", err)
+	if oldOut != "high|1" {
+		t.Fatalf("older pass beyond 500-row page = %q, want high|1", oldOut)
+	}
+	foreignOut, err := runSQL(t.Context(), readers, true, "SELECT COUNT(*) FROM scan_status WHERE pass_id = 'pass-other-project'")
+	testutil.FailErr(t, "scan_status foreign", err)
+	if foreignOut != "0" {
+		t.Fatalf("foreign project pass leaked into scan_status: %q", foreignOut)
 	}
 
-	// With no accessible roots (empty, missing project, stale incarnation, or
-	// withheld), scan_status must return zero rows instead of emitting false zeros.
+	// (b) Denied controls: unauthorized session or empty project returns zero rows.
 	for _, tc := range []struct {
-		name      string
-		projectID string
-		roots     []scanrecords.RootScope
+		name  string
+		scope scanrecords.SessionSummaryScope
 	}{
-		{name: "no_roots", projectID: "proj-1", roots: nil},
-		{name: "empty_project", projectID: "", roots: []scanrecords.RootScope{{ProjectID: "proj-1", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a"}}},
-		{name: "stale_incarnation", projectID: "proj-1", roots: []scanrecords.RootScope{{ProjectID: "proj-1", RootID: "root-a", RootIncarnation: "inc-stale", CanonicalPath: "/repo/a"}}},
-		{name: "withheld_root", projectID: "proj-1", roots: []scanrecords.RootScope{{ProjectID: "proj-1", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Withheld: true}}},
+		{name: "denied", scope: scanrecords.SessionSummaryScope{ProjectID: "proj-1", SessionID: "sess-denied", Authorized: false}},
+		{name: "empty_project", scope: scanrecords.SessionSummaryScope{ProjectID: "", SessionID: "sess-1", Authorized: true}},
 	} {
-		emptyReaders := &recordrelations.Readers{}
-		prov.BindSession(emptyReaders, tc.projectID, tc.roots)
-		emptyOut, err := runSQL(t.Context(), emptyReaders, true, "SELECT pass_id, severity, open_count FROM scan_status")
+		deniedReaders := &recordrelations.Readers{}
+		prov.BindSession(deniedReaders, tc.scope)
+		deniedOut, err := runSQL(t.Context(), deniedReaders, true, "SELECT pass_id, severity, open_count FROM scan_status")
 		testutil.FailErr(t, "scan_status "+tc.name, err)
-		if emptyOut != "" {
-			t.Fatalf("scan_status %s emitted false rows:\n%s", tc.name, emptyOut)
+		if deniedOut != "" {
+			t.Fatalf("scan_status %s leaked rows:\n%s", tc.name, deniedOut)
 		}
+	}
+}
+
+func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	mkScan := func(id, passID, sessID, wfID, fp string) api.CodeScan {
+		return api.CodeScan{
+			ID:               id,
+			AssessmentID:     passID,
+			CanonicalPath:    "/repo/shared",
+			ScannerID:        "opengrep",
+			Status:           api.CodeScanStatusComplete,
+			CoverageStatus:   api.ScanCoverageComplete,
+			SourceSnapshotID: "snap-" + id,
+			SessionID:        sessID,
+			WorkflowRunID:    wfID,
+			FindingsCount:    1,
+			FindingsByLevel:  map[string]int{"high": 1},
+			Findings: []api.SecurityFinding{{
+				RuleID:       "rule." + id,
+				Level:        api.FindingLevelHigh,
+				Message:      "finding " + fp,
+				Fingerprints: api.SecurityFindingFingerprints{Primary: fp},
+				Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+				Locations:    []api.SecurityFindingLocation{{URI: "shared.go", StartLine: 1}},
+			}},
+			CreatedAt: now,
+		}
+	}
+	sP1 := mkScan("scan-p1", "pass-p1", "sess-p1", "wf-p1", "fp-p1-only")
+	sP2 := mkScan("scan-p2", "pass-p2", "sess-p2", "wf-p2", "fp-p2-only")
+
+	prov := &scanrecords.Provider{
+		Coordinator: &stubCoordinator{scans: map[string]api.CodeScan{sP1.ID: sP1, sP2.ID: sP2}},
+		Passes: &stubPassStore{
+			passes: []scanrecords.PassRecord{
+				{PassID: "pass-p1", ProjectID: "proj-1", StartedAt: "2026-12-22T01:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-p1", Incarnation: "inc-1", ProjectID: "proj-1", CanonicalPath: "/repo/shared"}}, State: "settled", Complete: true},
+				{PassID: "pass-p2", ProjectID: "proj-2", StartedAt: "2026-12-22T02:00:00Z", RequiredRoots: []scanrecords.RequiredRoot{{RootID: "root-p2", Incarnation: "inc-1", ProjectID: "proj-2", CanonicalPath: "/repo/shared"}}, State: "settled", Complete: true},
+			},
+			passScans: map[string][]api.CodeScan{
+				"pass-p1": {sP1},
+				"pass-p2": {sP2},
+			},
+		},
+	}
+
+	p1Readers := &recordrelations.Readers{}
+	prov.BindRoot(p1Readers, scanrecords.RootScope{
+		ProjectID:       "proj-1",
+		RootID:          "root-p1",
+		RootIncarnation: "inc-1",
+		CanonicalPath:   "/repo/shared",
+		Audience:        "sess-p1:workflow",
+	}, "sess-p1")
+	p2Readers := &recordrelations.Readers{}
+	prov.BindRoot(p2Readers, scanrecords.RootScope{
+		ProjectID:       "proj-2",
+		RootID:          "root-p2",
+		RootIncarnation: "inc-1",
+		CanonicalPath:   "/repo/shared",
+		Audience:        "sess-p2:workflow",
+	}, "sess-p2")
+
+	// proj-1 sees ONLY scan-p1 / fp-p1-only across scan_runs, scan_findings, and joins.
+	gotP1Runs, err := runSQL(ctx, p1Readers, false, "SELECT scan_id, session_id, workflow_run_id FROM scan_runs")
+	testutil.FailErr(t, "p1 scan_runs", err)
+	if gotP1Runs != "scan-p1|sess-p1|wf-p1" {
+		t.Fatalf("p1 scan_runs = %q, want scan-p1|sess-p1|wf-p1", gotP1Runs)
+	}
+	gotP1Findings, err := runSQL(ctx, p1Readers, false, "SELECT r.scan_id, f.fingerprint FROM scan_runs r JOIN scan_findings f ON f.scan_id = r.scan_id")
+	testutil.FailErr(t, "p1 join", err)
+	if gotP1Findings != "scan-p1|fp-p1-only" {
+		t.Fatalf("p1 findings = %q, want scan-p1|fp-p1-only", gotP1Findings)
+	}
+	// Direct foreign scan_id lookup on proj-1 returns 0 rows in scan_findings
+	// and SCAN_NOT_FOUND / SCAN_PASS_NOT_FOUND / SCAN_COMPARE_PROJECT_MISMATCH on computed TVFs.
+	foreignFinding, err := runSQL(ctx, p1Readers, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p2'")
+	testutil.FailErr(t, "p1 foreign scan_id finding", err)
+	if foreignFinding != "" {
+		t.Fatalf("p1 direct foreign scan_id leaked finding: %q", foreignFinding)
+	}
+	var coded recordrelations.CodedError
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals('scan-p2')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotFound {
+		t.Fatalf("p1 scan_totals(foreign) err = %v, want SCAN_NOT_FOUND", err)
+	}
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals_for_pass('pass-p2')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectPassNotFound {
+		t.Fatalf("p1 scan_totals_for_pass(foreign) err = %v, want SCAN_PASS_NOT_FOUND", err)
+	}
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_comparison('scan-p2', 'scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.CompareRejectProjectMismatch {
+		t.Fatalf("p1 scan_comparison(foreign) err = %v, want SCAN_COMPARE_PROJECT_MISMATCH", err)
+	}
+
+	// proj-2 sees ONLY scan-p2 / fp-p2-only.
+	gotP2Findings, err := runSQL(ctx, p2Readers, false, "SELECT scan_id, fingerprint FROM scan_findings")
+	testutil.FailErr(t, "p2 scan_findings", err)
+	if gotP2Findings != "scan-p2|fp-p2-only" {
+		t.Fatalf("p2 findings = %q, want scan-p2|fp-p2-only", gotP2Findings)
+	}
+
+	// Changed incarnation on proj-1 (inc-2 vs frozen inc-1): all root/scan readers exclude stale pass-p1/scan-p1.
+	staleReaders := &recordrelations.Readers{}
+	prov.BindRoot(staleReaders, scanrecords.RootScope{
+		ProjectID:       "proj-1",
+		RootID:          "root-p1",
+		RootIncarnation: "inc-2",
+		CanonicalPath:   "/repo/shared",
+		Audience:        "sess-p1:workflow",
+	}, "sess-p1")
+	staleRuns, err := runSQL(ctx, staleReaders, false, "SELECT scan_id FROM scan_runs")
+	testutil.FailErr(t, "stale incarnation scan_runs", err)
+	if staleRuns != "" {
+		t.Fatalf("stale incarnation leaked scan_runs: %q", staleRuns)
+	}
+	staleFindings, err := runSQL(ctx, staleReaders, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p1'")
+	testutil.FailErr(t, "stale incarnation scan_findings", err)
+	if staleFindings != "" {
+		t.Fatalf("stale incarnation leaked scan_findings: %q", staleFindings)
+	}
+	if _, err := runSQL(ctx, staleReaders, false, "SELECT * FROM scan_totals('scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotFound {
+		t.Fatalf("stale incarnation scan_totals err = %v, want SCAN_NOT_FOUND", err)
 	}
 }
