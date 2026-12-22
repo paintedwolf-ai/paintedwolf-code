@@ -194,7 +194,7 @@ func (m *Manager) HasDivergence(ctx context.Context, viewID string) (bool, error
 func (m *Manager) viewHasDivergence(ctx context.Context, viewID string) (bool, error) {
 	view, err := getManagedView(m, viewID)
 	if err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // An unmanaged view has no private git repository to diverge.
 	}
 	view.mu.Lock()
 	repo := view.repos["."]
