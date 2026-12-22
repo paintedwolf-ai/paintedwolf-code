@@ -40,6 +40,8 @@ type EnqueueRequest struct {
 	Trigger              api.ScanTrigger
 	// SupersedesScanID excludes the source scan from replacement dedup.
 	SupersedesScanID string
+	// MultiRootPass indicates a secondary root binding to an existing multi-root pass assessment.
+	MultiRootPass bool
 }
 
 // ScanCoordinator enqueues and queries async code scans.

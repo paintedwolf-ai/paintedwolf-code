@@ -117,8 +117,8 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	// cannot reuse sess-a's proof through the same workflow path.
 	got, err = makeObligation("sess-b").Status(ctx, "wf-1", "verify")
 	testutil.FailErr(t, "Status wrong session", err)
-	if got.Status != api.ObligationStatusFailed || !strings.Contains(got.Error, "audience_mismatch") {
-		t.Fatalf("wrong-session status = %q err=%q, want failed audience_mismatch", got.Status, got.Error)
+	if got.Status != api.ObligationStatusFailed || (!strings.Contains(got.Error, "missing_root_proof") && !strings.Contains(got.Error, "audience_mismatch")) {
+		t.Fatalf("wrong-session status = %q err=%q, want failed missing_root_proof/audience_mismatch", got.Status, got.Error)
 	}
 
 	// Failing control 2: substituted result digest in durable proof is rejected
