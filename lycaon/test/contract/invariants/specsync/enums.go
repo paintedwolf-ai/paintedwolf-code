@@ -58,13 +58,13 @@ func stringEnumsMatch(r *invariants.Run) {
 		goSide := snib.Side{Name: name + " Go", Items: goEnums[name]}
 		ts, ok := tsEnums[name]
 		if !ok {
-			r.ReportKey(name, r.Declaration("pkg/api", name).Pos, "%s has no generated types.ts union", name)
+			r.ReportAt(r.Declaration("pkg/api", name).Pos, name, "%s has no generated types.ts union", name)
 		} else {
 			r.Agree(goSide, snib.Side{Name: name + " types.ts", Items: ts})
 		}
 		_, ok = openAPIEnums[name]
 		if !ok {
-			r.ReportKey(name, r.Declaration("pkg/api", name).Pos, "%s has no OpenAPI enum schema", name)
+			r.ReportAt(r.Declaration("pkg/api", name).Pos, name, "%s has no OpenAPI enum schema", name)
 		} else {
 			r.Agree(goSide, snib.Side{Name: name + " OpenAPI", Items: schemas.Child(r, name, "enum").Items(r)})
 		}
@@ -98,7 +98,7 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 	}
 	for name, value := range stringConsts(r, redactionSourceIn, "RedactionSource") {
 		if !wire[value] {
-			r.ReportKey(name, r.Declaration(redactionSourceIn, name).Pos, "secretmatch.%s = %q has no api.RedactionSource", name, value)
+			r.ReportAt(r.Declaration(redactionSourceIn, name).Pos, name, "secretmatch.%s = %q has no api.RedactionSource", name, value)
 		}
 	}
 }

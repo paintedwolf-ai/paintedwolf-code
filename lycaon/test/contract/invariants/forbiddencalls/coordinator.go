@@ -20,10 +20,10 @@ var coordinator = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
-				if !ok || !isMatchContext(r, f, lit.Type) || !setsField(lit, "Workflow") || r.Exempt(f.Site(lit.Pos())) {
+				if !ok || !isMatchContext(r, f, lit.Type) || !setsField(lit, "Workflow") {
 					return true
 				}
-				r.ReportAt(lit.Pos(), "builds MatchContext{Workflow: ...}; use anchor.RunMatch to bind the workflow version")
+				r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "builds MatchContext{Workflow: ...}; use anchor.RunMatch to bind the workflow version")
 				return true
 			})
 		}
@@ -85,7 +85,7 @@ var transcriptPublish = []invariants.Invariant{{
 								return
 							}
 							if id, ok := call.Args[len(call.Args)-1].(*ast.Ident); ok && copied[id.Name] {
-								r.ReportAt(call.Pos(), "publishes %s after appending it by value; publish the stamped slice element", id.Name)
+								r.ReportAt(call.Pos(), f.Site(call.Pos()), "publishes %s after appending it by value; publish the stamped slice element", id.Name)
 							}
 						}
 					}
@@ -117,13 +117,13 @@ var coordinatorWaits = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "EnterSleep used as a value; its arguments cannot be checked")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "EnterSleep used as a value; its arguments cannot be checked")
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)
 				calls++
 				if len(call.Args) != 7 {
-					r.ReportAt(call.Pos(), "EnterSleep takes a mover; this call passes %d arguments", len(call.Args))
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "EnterSleep takes a mover; this call passes %d arguments", len(call.Args))
 					return
 				}
 				mover := call.Args[6]
@@ -131,7 +131,7 @@ var coordinatorWaits = []invariants.Invariant{{
 					mover = inner.Fun
 				}
 				if text := exprString(mover); !contains(sleepMovers, text) {
-					r.ReportAt(call.Pos(), "mover %s is not a SleepMover constant", text)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "mover %s is not a SleepMover constant", text)
 				}
 			}, enterSleep)
 		}
@@ -160,9 +160,8 @@ var coordinatorWaits = []invariants.Invariant{{
 						return true
 					}
 					for _, lhs := range assign.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "until" && isSleepState(pkg.Info.Selections[sel]) &&
-							!r.Exempt(fn.Name.Name) {
-							r.ReportAt(assign.Pos(), "%s writes the sleep deadline outside the lease funnel", fn.Name.Name)
+						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "until" && isSleepState(pkg.Info.Selections[sel]) {
+							r.ReportAt(assign.Pos(), fn.Name.Name, "%s writes the sleep deadline outside the lease funnel", fn.Name.Name)
 						}
 					}
 					return true
@@ -213,7 +212,7 @@ var runtimeLock = []invariants.Invariant{{
 					return
 				}
 				for _, pos := range lockedEngineCalls(fn) {
-					r.ReportAt(pos, "%s calls an engine while r.depsMu is held; snapshot, Unlock, then call", fn.Name.Name)
+					r.ReportAt(pos, f.Site(pos), "%s calls an engine while r.depsMu is held; snapshot, Unlock, then call", fn.Name.Name)
 				}
 			})
 		}

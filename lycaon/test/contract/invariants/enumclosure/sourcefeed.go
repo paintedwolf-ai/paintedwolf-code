@@ -78,7 +78,7 @@ func checkEmitDoors(r *invariants.Run) {
 				seen[site] = found
 			}
 			if !found {
-				r.ReportAt(fn.Pos(), "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
+				r.ReportAt(fn.Pos(), decl.File.Site(fn.Pos()), "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
 			}
 		}
 	}

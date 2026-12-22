@@ -33,10 +33,10 @@ var security = []invariants.Invariant{{
 				if len(call.Args) < 3 {
 					return
 				}
-				dir, _ := invariants.StringLit(call.Args[len(call.Args)-2])
-				base, ok := invariants.StringLit(call.Args[len(call.Args)-1])
+				dir, _ := invariants.LiteralString(call.Args[len(call.Args)-2])
+				base, ok := invariants.LiteralString(call.Args[len(call.Args)-1])
 				if dir == settingsoverlay.DirName() && ok && !strings.Contains(base, "/") && !contains(registered, base) {
-					r.ReportAt(call.Pos(), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
 				}
 			}, joinTargets...)
 		}
@@ -60,8 +60,8 @@ var security = []invariants.Invariant{{
 					return true
 				}
 				if id, ok := cmp.X.(*ast.Ident); ok && id.Name == "tool" {
-					if lit, ok := invariants.StringLit(cmp.Y); ok {
-						r.ReportAt(cmp.Pos(), "gates capability preflight on the tool name %q", lit)
+					if lit, ok := invariants.LiteralString(cmp.Y); ok {
+						r.ReportAt(cmp.Pos(), f.Site(cmp.Pos()), "gates capability preflight on the tool name %q", lit)
 					}
 				}
 				return true
@@ -83,7 +83,7 @@ var security = []invariants.Invariant{{
 			f := r.GoFile(rel)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if id, ok := n.(*ast.Ident); ok && id.Name == "Equivalents" {
-					r.ReportAt(id.Pos(), "reads Equivalents")
+					r.ReportAt(id.Pos(), f.Site(id.Pos()), "reads Equivalents")
 				}
 				return true
 			})
@@ -113,7 +113,7 @@ var security = []invariants.Invariant{{
 					}
 					call := ref.Node.(*ast.CallExpr)
 					if len(call.Args) > 0 && argLooksLikeCommandOrArgv(call.Args[0]) {
-						r.ReportAt(call.Pos(), "%s matches %s.%s on a command or argv", fn.Name.Name, ref.Object.Pkg, ref.Object.Name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s matches %s.%s on a command or argv", fn.Name.Name, ref.Object.Pkg, ref.Object.Name)
 					}
 				}, matcherTargets...)
 			})
@@ -205,8 +205,8 @@ var approvalMint = []invariants.Invariant{{
 				r.RefsTo(f, lit, func(invariants.Reference) {
 					toolApproval = true
 				}, toolApprovalKind)
-				if toolApproval && !r.Exempt(f.Rel) {
-					r.ReportAt(lit.Pos(), "mints a tool_approval checkpoint outside the raise seams")
+				if toolApproval {
+					r.ReportAt(lit.Pos(), f.Rel, "mints a tool_approval checkpoint outside the raise seams")
 				}
 				return true
 			})
@@ -245,7 +245,7 @@ var runnerNeutrality = []invariants.Invariant{{
 					return
 				}
 				if recv, ok := sel.X.(*ast.SelectorExpr); ok && recv.Sel.Name == "Locations" && !invariants.Under(f, "internal/sensitivepath") {
-					r.ReportAt(call.Pos(), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", sel.Sel.Name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", sel.Sel.Name)
 				}
 			})
 		}
@@ -275,28 +275,28 @@ var trustChain = []invariants.Invariant{{
 			f := r.Declaration("internal/confine", name).File
 			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "%s uses os.%s as a value; its arguments cannot be checked", name, ref.Object.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s uses os.%s as a value; its arguments cannot be checked", name, ref.Object.Name)
 					return
 				}
 				call := ref.Node.(*ast.CallExpr)
 				switch ref.Object.Name {
 				case "Getenv", "LookupEnv":
 					if literalArgMatches(call, mentionsProfile) {
-						r.ReportAt(call.Pos(), "%s reads a profile from the environment", name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s reads a profile from the environment", name)
 					}
 				case "Open", "OpenFile", "ReadFile", "Readlink":
 					if literalArgMatches(call, mentionsProfile) || literalArgMatches(call, isStagingPath) {
-						r.ReportAt(call.Pos(), "%s reads a profile from a file; pass it over the pipe", name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s reads a profile from a file; pass it over the pipe", name)
 					}
 				}
 			}, osTargets...)
 			invariants.StringLits(fn.Body, func(lit *ast.BasicLit, value string) {
 				if strings.HasPrefix(value, "--") && !contains(trustChainHelperFlags, value) &&
 					(strings.Contains(value, "profile") || strings.Contains(value, "sandbox")) {
-					r.ReportAt(lit.Pos(), "%s passes the unknown helper flag %s", name, value)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s passes the unknown helper flag %s", name, value)
 				}
 				if isStagingPath(value) {
-					r.ReportAt(lit.Pos(), "%s names a profile staging path", name)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s names a profile staging path", name)
 				}
 			})
 		}
@@ -305,7 +305,7 @@ var trustChain = []invariants.Invariant{{
 
 func literalArgMatches(call *ast.CallExpr, match func(string) bool) bool {
 	for _, arg := range call.Args {
-		if value, ok := invariants.StringLit(arg); ok && match(value) {
+		if value, ok := invariants.LiteralString(arg); ok && match(value) {
 			return true
 		}
 	}

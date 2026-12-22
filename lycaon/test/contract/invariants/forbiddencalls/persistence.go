@@ -28,8 +28,8 @@ var persistence = []invariants.Invariant{{
 				if len(call.Args) != 2 {
 					return
 				}
-				if param, ok := invariants.StringLit(call.Args[1]); ok && contains(compositeIDParams, param) {
-					r.ReportAt(call.Pos(), "chi.URLParam(r, %q) returns the raw segment; read it with httpio.EncodedPathID", param)
+				if param, ok := invariants.LiteralString(call.Args[1]); ok && contains(compositeIDParams, param) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "chi.URLParam(r, %q) returns the raw segment; read it with httpio.EncodedPathID", param)
 				}
 			}, urlParam)
 		}
@@ -48,7 +48,7 @@ var persistence = []invariants.Invariant{{
 				}
 				if call, ok := assign.Rhs[0].(*ast.CallExpr); ok {
 					if name := invariants.CalleeName(call); name == "Exec" || name == "ExecContext" {
-						r.ReportAt(assign.Pos(), "%s result discarded; return it or hand it to a seam that counts and logs", name)
+						r.ReportAt(assign.Pos(), f.Site(assign.Pos()), "%s result discarded; return it or hand it to a seam that counts and logs", name)
 					}
 				}
 				return true
@@ -73,7 +73,7 @@ var serveWiring = []invariants.Invariant{{
 			if id, ok := r.Qualified(f, lit.Type); ok && id.Is("github.com/lycaon/lycaon/internal/webresearch", "WarmRunner") {
 				found++
 				if !setsField(lit, "Live") {
-					r.ReportAt(lit.Pos(), "WarmRunner must set Live so scheduled warming runs only while the app is in use")
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "WarmRunner must set Live so scheduled warming runs only while the app is in use")
 				}
 			}
 			return true
@@ -102,8 +102,8 @@ var projectFiles = []invariants.Invariant{{
 				if invariants.CalleeName(call) != "WriteFile" || len(call.Args) == 0 {
 					return
 				}
-				if target, ok := invariants.StringLit(call.Args[0]); ok && strings.Contains(target, "AGENTS.md") {
-					r.ReportAt(call.Pos(), "writes AGENTS.md outside the reviewed file-change path")
+				if target, ok := invariants.LiteralString(call.Args[0]); ok && strings.Contains(target, "AGENTS.md") {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "writes AGENTS.md outside the reviewed file-change path")
 				}
 			})
 		}
@@ -119,7 +119,7 @@ var projectFiles = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				for _, assertion := range sourceRecorderAssertions(fn.Body) {
-					r.ReportAt(assertion.Pos(), "type-asserts the source recorder; take the port explicitly")
+					r.ReportAt(assertion.Pos(), f.Site(assertion.Pos()), "type-asserts the source recorder; take the port explicitly")
 				}
 			})
 		}
@@ -182,8 +182,8 @@ var wireQueries = []invariants.Invariant{{
 					return
 				}
 				if lit, ok := call.Args[1].(*ast.BasicLit); ok {
-					if field, ok := invariants.StringLit(lit); !ok || !snakeCaseField.MatchString(field) {
-						r.ReportAt(lit.Pos(), "query diagnostic must identify one snake_case field, got %s", lit.Value)
+					if field, ok := invariants.LiteralString(lit); !ok || !snakeCaseField.MatchString(field) {
+						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "query diagnostic must identify one snake_case field, got %s", lit.Value)
 					}
 				}
 			})
@@ -215,8 +215,8 @@ var wireQueries = []invariants.Invariant{{
 				if qres := r.ResolveCall(f, query); !qres.IsResolved() || !qres.Object.IsMethod("net/url", "URL", "Query") {
 					return
 				}
-				if key, ok := invariants.StringLit(call.Args[0]); ok && contains([]string{"project", "project_dir", "session"}, key) {
-					r.ReportAt(call.Pos(), "URL.Query().Get(%q); use project_id or session_id", key)
+				if key, ok := invariants.LiteralString(call.Args[0]); ok && contains([]string{"project", "project_dir", "session"}, key) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "URL.Query().Get(%q); use project_id or session_id", key)
 				}
 			}, valuesGet)
 		}

@@ -45,7 +45,7 @@ var persistenceSharedDirs = []invariants.Invariant{{
 							if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
 								return
 							}
-							r.ReportAt(ref.Pos, "os.Remove used as a value in %s; its arguments cannot be checked", fn.Name.Name)
+							r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.Remove used as a value in %s; its arguments cannot be checked", fn.Name.Name)
 							return
 						}
 						call := ref.Node.(*ast.CallExpr)
@@ -58,7 +58,7 @@ var persistenceSharedDirs = []invariants.Invariant{{
 					if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
 						return
 					}
-					r.ReportAt(ref.Pos, "os.%s removes a shared directory in %s outside designated pruners (GB10 I7)", ref.Object.Name, fn.Name.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.%s removes a shared directory in %s outside designated pruners (GB10 I7)", ref.Object.Name, fn.Name.Name)
 				}, removeTargets...)
 			})
 		}

@@ -52,7 +52,7 @@ func wireStructsMatch(r *invariants.Run) {
 	sDoc := spec(r)
 	for _, s := range catalog.Specs {
 		if err := wirespec.SyncWireStructFields(sDoc, denTypesText, s); err != nil {
-			r.ReportKey(s.GoName, r.Declaration("pkg/api", s.GoName).Pos, "%v", err)
+			r.ReportAt(r.Declaration("pkg/api", s.GoName).Pos, s.GoName, "%v", err)
 		}
 	}
 }
@@ -61,7 +61,7 @@ func wireStructsMatch(r *invariants.Run) {
 // or a union carrier.
 func taggedStructsReachTheWire(r *invariants.Run) {
 	for _, gap := range structCatalog(r).Gaps {
-		r.ReportKey(gap.GoName, r.Declaration("pkg/api", gap.GoName).Pos, "%s: %s; publish its schema and regenerate, or declare it in StructGoInternal or StructOneOfCarrier", gap.GoName, gap.Reason())
+		r.ReportAt(r.Declaration("pkg/api", gap.GoName).Pos, gap.GoName, "%s: %s; publish its schema and regenerate, or declare it in StructGoInternal or StructOneOfCarrier", gap.GoName, gap.Reason())
 	}
 }
 
@@ -69,7 +69,7 @@ func taggedStructsReachTheWire(r *invariants.Run) {
 func untaggedStructsAccounted(r *invariants.Run) {
 	for _, name := range structScan(r).Untagged {
 		if !wirespec.StructExempt(name) {
-			r.ReportKey(name, r.Declaration("pkg/api", name).Pos, "%s: exported pkg/api struct with no JSON-tagged field", name)
+			r.ReportAt(r.Declaration("pkg/api", name).Pos, name, "%s: exported pkg/api struct with no JSON-tagged field", name)
 		}
 	}
 }
@@ -79,7 +79,7 @@ func untaggedStructsAccounted(r *invariants.Run) {
 func embeddedStructsAccounted(r *invariants.Run) {
 	for _, name := range structScan(r).Embedded {
 		if !wirespec.StructExempt(name) {
-			r.ReportKey(name, r.Declaration("pkg/api", name).Pos, "%s: embeds a field; spell the promoted fields out with JSON tags", name)
+			r.ReportAt(r.Declaration("pkg/api", name).Pos, name, "%s: embeds a field; spell the promoted fields out with JSON tags", name)
 		}
 	}
 }
@@ -112,18 +112,18 @@ func structExemptionsLive(r *invariants.Run) {
 			if !ok {
 				r.Fatalf("%s needs a name and a reason per exemption", list)
 			}
-			name, named := invariants.StringLit(entry.Key)
-			reason, explained := invariants.StringLit(entry.Value)
+			name, named := invariants.LiteralString(entry.Key)
+			reason, explained := invariants.LiteralString(entry.Value)
 			if !named || !explained {
 				r.Fatalf("%s needs literal names and reasons", list)
 			}
 			switch {
 			case !live[name]:
-				r.ReportKey(name, entry.Pos(), "%s: exempted, but pkg/api has no such exported struct", name)
+				r.ReportAt(entry.Pos(), name, "%s: exempted, but pkg/api has no such exported struct", name)
 			case strings.TrimSpace(reason) == "":
-				r.ReportKey(name, entry.Pos(), "%s: exempted without a reason", name)
+				r.ReportAt(entry.Pos(), name, "%s: exempted without a reason", name)
 			case seen[name]:
-				r.ReportKey(name, entry.Pos(), "%s: declared both Go-internal and a union carrier", name)
+				r.ReportAt(entry.Pos(), name, "%s: declared both Go-internal and a union carrier", name)
 			}
 			seen[name] = true
 		}
@@ -186,7 +186,7 @@ func exportedFieldsHaveJSONTags(r *invariants.Run) {
 	structFields(r, func(f *invariants.GoFile, typeName string, field *ast.Field, json string) {
 		for _, name := range field.Names {
 			if name.IsExported() && json == "" {
-				r.ReportKey(typeName+"."+name.Name, name.Pos(), "%s.%s has no json tag", typeName, name.Name)
+				r.ReportAt(name.Pos(), typeName+"."+name.Name, "%s.%s has no json tag", typeName, name.Name)
 			}
 		}
 	})
@@ -196,7 +196,7 @@ func jsonTagsAreSnakeCase(r *invariants.Run) {
 	structFields(r, func(f *invariants.GoFile, typeName string, field *ast.Field, json string) {
 		key, _, _ := strings.Cut(json, ",")
 		if key != "" && key != "-" && !rxSnakeCase.MatchString(key) {
-			r.ReportKey(typeName+"."+field.Names[0].Name, field.Pos(), "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
+			r.ReportAt(field.Pos(), typeName+"."+field.Names[0].Name, "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
 		}
 	})
 }

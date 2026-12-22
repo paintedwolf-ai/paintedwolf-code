@@ -28,7 +28,7 @@ func routesMatchTheServer(r *invariants.Run) {
 	serverSet, openAPISet := wirespec.RouteSet(server), wirespec.RouteSet(documented)
 	for _, route := range server {
 		if _, ok := openAPISet[wirespec.RouteKey(route.Method, route.Path)]; !ok {
-			r.ReportKey(wirespec.RouteKey(route.Method, route.Path), route.Registration, "server route %s %s is not documented", route.Method, route.Path)
+			r.ReportAt(route.Registration, wirespec.RouteKey(route.Method, route.Path), "server route %s %s is not documented", route.Method, route.Path)
 		}
 	}
 	for _, route := range documented {

@@ -181,9 +181,7 @@ var catalogReach = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !r.Exempt(f.Rel) {
-					r.ReportAt(ref.Pos, "extpacks.Active() below the device boundaries; take a turn View")
-				}
+				r.ReportAt(ref.Pos, f.Rel, "extpacks.Active() below the device boundaries; take a turn View")
 			}, target)
 		}
 	},
@@ -198,7 +196,7 @@ var catalogReach = []invariants.Invariant{{
 			for i, f := range pkg.Files {
 				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
 					if ref.Use != invariants.RefCall {
-						r.ReportAt(ref.Pos, "context.WithValue used as a value; its arguments cannot be checked")
+						r.ReportAt(ref.Pos, f.Site(ref.Pos), "context.WithValue used as a value; its arguments cannot be checked")
 						return
 					}
 					call := ref.Node.(*ast.CallExpr)
@@ -206,7 +204,7 @@ var catalogReach = []invariants.Invariant{{
 						return
 					}
 					if carriesCatalog(pkg.Info.TypeOf(call.Args[2])) {
-						r.ReportAt(call.Pos(), "context carries a catalog or view; pass it as a parameter")
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "context carries a catalog or view; pass it as a parameter")
 					}
 				}, withValue)
 			}
@@ -257,7 +255,7 @@ var extensionTransactions = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", ref.Object.Name)
 			}, extensionHandlerBanTargets...)
 		}
 	},
@@ -315,7 +313,7 @@ var promptReader = []invariants.Invariant{{
 					return
 				}
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, ref.Object.Name)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, ref.Object.Name)
 				}, targets...)
 			})
 		}
@@ -328,7 +326,7 @@ var promptReader = []invariants.Invariant{{
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/prompts", Name: "DeclaredReader"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/coordinator", "internal/session", "internal/app/sessions", "internal/toolexecution") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "calls DeclaredReader")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "calls DeclaredReader")
 			}, target)
 		}
 	},
@@ -348,7 +346,7 @@ var promptReader = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "references toolcontract.ReachMarks")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "references toolcontract.ReachMarks")
 			}, reachMarksTarget)
 			if f.IsTest {
 				continue
@@ -360,7 +358,7 @@ var promptReader = []invariants.Invariant{{
 				}
 				for _, lhs := range assign.Lhs {
 					if idx, ok := lhs.(*ast.IndexExpr); ok && isReachMark(r, f, idx.Index) {
-						r.ReportAt(lhs.Pos(), "inserts a reach mark into a map")
+						r.ReportAt(lhs.Pos(), f.Site(lhs.Pos()), "inserts a reach mark into a map")
 					}
 				}
 				return true

@@ -73,14 +73,14 @@ func handlersEmitOnlyDeclaredErrors(r *invariants.Run) {
 	for _, h := range handlers {
 		id := operations[h.operation].OperationID
 		if id == "" {
-			r.ReportKey(h.operation, h.site, "%s: registered with no generated operation", h.operation)
+			r.ReportAt(h.site, h.operation, "%s: registered with no generated operation", h.operation)
 			continue
 		}
 		for _, site := range h.unresolved {
 			unresolved[site] = append(unresolved[site], id)
 		}
 		for _, message := range undeclaredErrorViolations(id, h, declared[id], vocabularyStatus) {
-			r.ReportKey(id, h.site, "%s", message)
+			r.ReportAt(h.site, id, "%s", message)
 		}
 	}
 	for site, ids := range unresolved {

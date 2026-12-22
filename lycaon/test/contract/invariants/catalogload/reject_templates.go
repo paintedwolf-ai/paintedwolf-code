@@ -36,7 +36,7 @@ var rejectTemplates = []invariants.Invariant{{
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						switch invariants.TypeName(kv.Key) {
 						case "Code":
-							code, _ = invariants.StringLit(kv.Value)
+							code, _ = invariants.LiteralString(kv.Value)
 						case "Data":
 							data = kv.Value
 						}
@@ -46,7 +46,7 @@ var rejectTemplates = []invariants.Invariant{{
 				if dm, ok := data.(*ast.CompositeLit); ok {
 					for _, elt := range dm.Elts {
 						if kv, ok := elt.(*ast.KeyValueExpr); ok {
-							if k, ok := invariants.StringLit(kv.Key); ok {
+							if k, ok := invariants.LiteralString(kv.Key); ok {
 								keys[k] = true
 							}
 						}

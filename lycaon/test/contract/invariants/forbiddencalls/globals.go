@@ -37,7 +37,7 @@ var globals = []invariants.Invariant{{
 							kind = compositeKind(value.Values[i])
 						}
 						if kind != "" {
-							r.ReportAt(name.Pos(), "exports the mutable %s global %s; unexport it behind a copy or lookup", kind, name.Name)
+							r.ReportAt(name.Pos(), f.Site(name.Pos()), "exports the mutable %s global %s; unexport it behind a copy or lookup", kind, name.Name)
 						}
 					}
 				}
@@ -66,8 +66,8 @@ var globals = []invariants.Invariant{{
 					return
 				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					if stmt, ok := n.(*ast.GoStmt); ok && !r.Exempt(f.Rel) {
-						r.ReportAt(stmt.Pos(), "%s starts a goroutine without wg.Add; register it with startRunners", fn.Name.Name)
+					if stmt, ok := n.(*ast.GoStmt); ok {
+						r.ReportAt(stmt.Pos(), f.Rel, "%s starts a goroutine without wg.Add; register it with startRunners", fn.Name.Name)
 					}
 					return true
 				})
@@ -122,7 +122,7 @@ var retention = []invariants.Invariant{{
 				if sel, ok := unwrapSelector(typ); ok && sel == "scopedstore.LRU" || r.Exempt(f.Rel+"#"+name) {
 					return
 				}
-				r.ReportAt(pos, "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
+				r.ReportAt(pos, f.Site(pos), "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
 			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {

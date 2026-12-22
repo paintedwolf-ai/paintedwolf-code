@@ -38,7 +38,7 @@ var discoveryRule = invariants.Invariant{
 			}
 			documented = append(documented, snib.GoItem(strategy, pair.Key.Pos()))
 			if strings.TrimSpace(rationale) == "" {
-				r.ReportAt(pair.Value.Pos(), "discovery strategy %q has no rationale", strategy)
+				r.ReportAt(pair.Value.Pos(), strategy, "discovery strategy %q has no rationale", strategy)
 			}
 		}
 		r.Agree(snib.Side{Name: "declared strategies", Items: enumItems(declared)}, snib.Side{Name: "documented strategies", Items: documented})

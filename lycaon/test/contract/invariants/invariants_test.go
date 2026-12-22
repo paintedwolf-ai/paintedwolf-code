@@ -42,42 +42,5 @@ func TestMain(m *testing.M) {
 func TestInvariants(t *testing.T) {
 	corpus, err := invariants.Shared()
 	contractcheck.FailErr(t, "invariants.Shared failed", err)
-	runFamily := func(family invariants.Family) {
-		t.Run(family.Name, func(t *testing.T) {
-			if len(family.Invariants) == 0 {
-				t.Fatal("family has no rules")
-			}
-			seen := map[string]bool{}
-			for _, rule := range family.Invariants {
-				if seen[rule.Name] {
-					t.Errorf("rule %s is declared twice", rule.Name)
-					continue
-				}
-				seen[rule.Name] = true
-				t.Run(rule.Name, func(t *testing.T) {
-					if res := invariants.Evaluate(corpus, rule); res.Failed() {
-						t.Error(res.String())
-					}
-				})
-			}
-		})
-	}
-	typedFamilies := map[string]bool{
-		"closure":         true,
-		"enum-closure":    true,
-		"forbidden-calls": true,
-		"outbox-closure":  true,
-		"spec-sync":       true,
-		"sql-schema":      true,
-	}
-	for _, family := range families {
-		if typedFamilies[family.Name] {
-			runFamily(family)
-		}
-	}
-	for _, family := range families {
-		if !typedFamilies[family.Name] {
-			runFamily(family)
-		}
-	}
+	snibtest.Check(t, corpus, families...)
 }

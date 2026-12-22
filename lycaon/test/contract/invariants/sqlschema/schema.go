@@ -159,7 +159,7 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 			}
 			for _, ddl := range []string{"ALTER TABLE", "CREATE TABLE", "CREATE INDEX", "DROP COLUMN"} {
 				if strings.Contains(lit.Value, ddl) {
-					r.ReportAt(lit.Pos(), "contains %q; edit schema.sql instead", ddl)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "contains %q; edit schema.sql instead", ddl)
 					break
 				}
 			}
