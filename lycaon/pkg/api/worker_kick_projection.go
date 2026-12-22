@@ -289,14 +289,39 @@ func hostKickNeedsHistoricalProjection(parts []MessageContentPart, hostSignalID,
 	return false
 }
 
+type liveHostSignalKind uint8
+
+const (
+	liveHostSignalNone liveHostSignalKind = iota
+	liveHostSignalKick
+	liveHostSignalLoopWake
+)
+
+// classifyLiveHostSignal maps every generated live_host_signal MessageKind to
+// its historical projection treatment; non-signal kinds return liveHostSignalNone.
+func classifyLiveHostSignal(kind MessageKind) (liveHostSignalKind, error) {
+	if !kind.IsLiveHostSignal() {
+		return liveHostSignalNone, nil
+	}
+	switch kind {
+	case MessageKindHostKick:
+		return liveHostSignalKick, nil
+	case MessageKindHostLoopWake:
+		return liveHostSignalLoopWake, nil
+	default:
+		return liveHostSignalNone, fmt.Errorf("unhandled live host signal kind %q", kind)
+	}
+}
+
 func needsHistoricalSignalProjection(msg Message) bool {
-	if !msg.Kind.IsLiveHostSignal() {
+	kind, err := classifyLiveHostSignal(msg.Kind)
+	if err != nil {
 		return false
 	}
-	switch msg.Kind {
-	case MessageKindHostKick:
+	switch kind {
+	case liveHostSignalKick:
 		return hostKickNeedsHistoricalProjection(msg.ContentParts, msg.HostSignalID, msg.Content)
-	case MessageKindHostLoopWake:
+	case liveHostSignalLoopWake:
 		return !isProjectedHistoricalWaitEvent(msg.ContentParts)
 	default:
 		return false
@@ -304,10 +329,11 @@ func needsHistoricalSignalProjection(msg Message) bool {
 }
 
 func projectHistoricalHostSignal(msg Message) (Message, bool) {
-	if !msg.Kind.IsLiveHostSignal() {
+	kind, err := classifyLiveHostSignal(msg.Kind)
+	if err != nil || kind == liveHostSignalNone {
 		return msg, true
 	}
-	if msg.Kind == MessageKindHostLoopWake {
+	if kind == liveHostSignalLoopWake {
 		content := strings.TrimSpace(msg.Content)
 		if content == "" && len(msg.ContentParts) == 0 {
 			return Message{}, false
@@ -325,7 +351,7 @@ func projectHistoricalHostSignal(msg Message) (Message, bool) {
 		}}
 		return projected, true
 	}
-	if msg.Kind != MessageKindHostKick {
+	if kind != liveHostSignalKick {
 		return msg, true
 	}
 	if len(msg.ContentParts) == 0 {
