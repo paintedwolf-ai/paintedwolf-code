@@ -1,7 +1,15 @@
 """Select early checks before a pull request enters integration."""
 from fnmatch import fnmatchcase
 
+from ci_policy.native_impact import dependencies as native_dependencies
 from verification_plan import catalog
+
+
+def _reaches_go(path):
+    if not path.startswith('lycaon/'):
+        return False
+    dependency = native_dependencies(path)
+    return dependency is None or bool(dependency['go'])
 
 
 def admission_runs(lane, scope, resolve=True):
@@ -16,7 +24,7 @@ def admission_runs(lane, scope, resolve=True):
     selected = [check for check in checks
                 if any(fnmatchcase(path, pattern) for path in paths for pattern in check.get('inputs', []))]
     pending = [check for check in checks if 'package' in check and check not in selected]
-    if pending and any(path.startswith('lycaon/') for path in paths):
+    if pending and any(_reaches_go(path) for path in paths):
         reached = None
         if resolve:
             from ci_policy.impact import go_scope

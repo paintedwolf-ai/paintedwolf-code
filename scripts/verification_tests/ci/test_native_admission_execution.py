@@ -4,8 +4,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from ci_policy import hosted_plan, native_admission, ready_scope
-from ci_policy import native_admission, native_verify, hosted_plan
+from ci_policy import hosted_plan, native_admission, native_verify, ready_scope
 import verification_plan
 from verification_tests.ci.fixture_plan import live
 
