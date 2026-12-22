@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -729,14 +730,18 @@ func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
 			t.Run(tc.name+"/"+orderName, func(t *testing.T) {
 				env := newPipeSemanticsEnv(t)
 				for _, name := range []string{"in.txt", "stage0_done.txt", "stage0_second.txt", "stage1_gate.txt"} {
-					testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(env.Dir, name), []byte("crossbar.ts\n"), 0o600))
+					// Keep stage files empty so stage0_first completes without blocking on
+					// the unbuffered rendezvous pipe while stage1_gate waits for stage0_done.
+					testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(env.Dir, name), nil, 0o600))
 				}
 				obs := installFzfPipelineOrderingObserver(env, stage1First)
 				cmd := "{ cat in.txt; cat stage0_done.txt; } | { cat stage1_gate.txt; " + tc.stage1 + "; }"
 				if stage1First {
 					cmd = "{ cat in.txt; cat stage0_second.txt; } | " + tc.stage1
 				}
-				out, err := env.Call(t, t.Context(), cmd)
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				out, err := env.Call(t, ctx, cmd)
 
 				obs.assertOrderingAndBoundary(t, stage1First, tc.wantZeroFzfPrepare)
 				assertExactPipelineRefusalAndNoEffect(t, tc.name+"/"+orderName, out, err, tc.wantCode, tc.wantPath)
