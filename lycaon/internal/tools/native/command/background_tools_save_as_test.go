@@ -50,6 +50,7 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 		ToolCallID:  "call-cmd-1",
 		History: bgprocess.ProgramHistory{
 			Boundary: confine.Boundary{Applied: true},
+			Report:   confine.Report{Confined: true},
 			Settled:  refusals,
 		},
 		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
