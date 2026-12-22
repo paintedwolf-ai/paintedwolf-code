@@ -12,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -58,17 +60,37 @@ func openRealScanRecordsStore(t *testing.T) (db.Handle, *scanbase.SQLStore, *sca
 
 func seedCompletedScan(t *testing.T, ctx context.Context, sqlStore *scanbase.SQLStore, canonicalPath, scannerID, fp, ruleID string) string {
 	t.Helper()
-	enq, err := sqlStore.Runs.Enqueue(ctx, scanbase.EnqueueRequest{
+	scanID := "scan-" + fp
+	rec := api.CodeScan{
+		ID:               scanID,
+		AssessmentID:     "assess-" + fp,
 		CanonicalPath:    canonicalPath,
-		ScannerID:        scannerID,
-		Trigger:          api.ScanTriggerManual,
 		SourceSnapshotID: "snap-" + fp,
-	})
-	testutil.FailErr(t, "enqueue "+fp, err)
-	claimed, err := sqlStore.Runs.ClaimNext(ctx, []string{scannerID})
+		ScannerID:        scannerID,
+		Categories:       []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
+		Status:           api.CodeScanStatusPending,
+		Trigger:          api.ScanTriggerManual,
+		TargetKind:       api.ScanTargetFull,
+		ExecutionManifest: &api.ScanExecutionManifest{
+			SchemaVersion:         "v1",
+			ScannerID:             scannerID,
+			Engine:                "test",
+			Driver:                "test",
+			ScopeKind:             string(scancatalog.ScopeSourceDriver),
+			DefinitionFingerprint: strings.Repeat("a", 64),
+			FingerprintScheme:     api.ScanFingerprintScheme,
+		},
+		ExecutionFingerprint: strings.Repeat("b", 64),
+		FingerprintScheme:    api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact",
+		SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+		CreatedAt:            time.Now().UTC(),
+	}
+	testutil.FailErr(t, "insert "+fp, sqlStore.Runs.Insert(ctx, rec, nil, ""))
+	claimed, err := sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim "+fp, err)
-	if claimed == nil || claimed.ID != enq.ID {
-		t.Fatalf("claimed scan = %+v, want %s", claimed, enq.ID)
+	if claimed == nil || claimed.ID != scanID {
+		t.Fatalf("claimed scan = %+v, want %s", claimed, scanID)
 	}
 	res := &scanoutput.Result{
 		FindingsCount: 1,
@@ -84,9 +106,9 @@ func seedCompletedScan(t *testing.T, ctx context.Context, sqlStore *scanbase.SQL
 	won, err := sqlStore.Runs.MarkComplete(ctx, claimed, res)
 	testutil.FailErr(t, "complete "+fp, err)
 	if !won {
-		t.Fatalf("MarkComplete lost for %s", enq.ID)
+		t.Fatalf("MarkComplete lost for %s", scanID)
 	}
-	return enq.ID
+	return scanID
 }
 
 func bindScanToPass(t *testing.T, ctx context.Context, store db.Handle, passID, canonicalPath, scanID string, at time.Time) {
