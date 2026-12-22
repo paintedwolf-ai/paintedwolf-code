@@ -1104,32 +1104,40 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 				t.Fatalf("howl_outbox prematurely deleted on failed terminal receipt save: count=%d", outboxCount)
 			}
 			closeReader(t, r3)
-			// Remove the injected trigger and reopen on the same staged DB: delivery must
-			// finish the pending outbox row, persist the terminal receipt, delete howl_outbox,
-			// and produce ZERO duplicate publish calls.
+			// Remove the injected trigger and open a second staged connection on st3:
+			// delivery must finish the pending outbox row, persist the terminal receipt,
+			// delete howl_outbox, and produce ZERO duplicate publish calls.
 			testutil.FailErr(t, "drop abort trigger", h2.reviews.access(t.Context(), true, func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), "DROP TRIGGER fail_apply_terminal")
 				return err
 			}))
-			h2.reopen(t, true)
 			r4, err := shell.OpenStaged(t.Context(), shell.Invocation{
 				Args: []string{h2.operand}, Broker: singleStageBroker{Broker: h2.broker, stage: st3}, Budget: &stageBudget{},
 				Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1}, OperationID: "save-fail-reopen-" + tc.name, Previews: h2.reviews,
 			})
-			testutil.FailErr(t, "reopen after terminal save failure", err)
+			testutil.FailErr(t, "reopen staged after terminal save failure", err)
 			closeReader(t, r4)
 			if got := countOutboxRows(t, st3.Path()); got != 0 {
 				t.Fatalf("howl_outbox not drained after recovery reopen: count=%d", got)
 			}
+			testutil.FailErr(t, "close stage", st3.Close())
+			// Full durable restart from storage alone (no live stage): both target
+			// and winning apply receipt must be terminal with zero duplicate effect.
+			h2.reopen(t, true)
+			testutil.FailErr(t, "RecoverPending after restart", h2.reviews.RecoverPending(t.Context()))
 			if h2.applies != tc.wantApply {
 				t.Fatalf("recovery applies = %d, want %d (no duplicate effect)", h2.applies, tc.wantApply)
 			}
 			gotTarget, err := h2.reviews.get(t.Context(), ps[0].Intent.PlanID)
 			testutil.FailErr(t, "get target", err)
-			if gotTarget.State != tc.wantState {
-				t.Fatalf("target final state = %s, want %s", gotTarget.State, tc.wantState)
+			if gotTarget.State != tc.wantState || gotTarget.ClaimedBy == "" {
+				t.Fatalf("target final state = %+v, want state=%s with ClaimedBy", gotTarget, tc.wantState)
 			}
-			testutil.FailErr(t, "close stage", st3.Close())
+			gotApply, err := h2.reviews.get(t.Context(), gotTarget.ClaimedBy)
+			testutil.FailErr(t, "get apply receipt", err)
+			if gotApply.State != tc.wantState {
+				t.Fatalf("apply receipt final state = %s, want %s", gotApply.State, tc.wantState)
+			}
 		})
 	}
 }
