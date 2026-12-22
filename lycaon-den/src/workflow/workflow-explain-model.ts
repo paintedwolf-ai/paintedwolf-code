@@ -8,6 +8,7 @@ import type {
 } from "../api/types.ts";
 import type { ProgressRow } from "../components/primitives/ProgressRows.tsx";
 import { fullPassDoneMembers } from "../lib/scan-coverage.ts";
+import { LEG_STATUS, WORKFLOW_RUN_STATUS } from "../api/vocab.generated.ts";
 
 export type WorkflowExplainStatus = "running" | "done" | "error";
 
@@ -17,8 +18,8 @@ export function workflowExplainStatus(
   run: WorkflowRun | undefined,
 ): WorkflowExplainStatus {
   if (!run || run.current_phase !== meta.phase_id) return "done";
-  if (run.status === "running") return "running";
-  if (run.status === "failed") return "error";
+  if (run.status === WORKFLOW_RUN_STATUS.RUNNING) return "running";
+  if (run.status === WORKFLOW_RUN_STATUS.FAILED) return "error";
   return "done";
 }
 
@@ -58,7 +59,7 @@ export function workflowExplainLegs(
 
 const LEG_SETTLED: ReadonlySet<LegStatus> = new Set(["complete", "failed", "canceled"]);
 
-const LEG_STATUS: Record<LegStatus, string> = {
+const LEG_STATUS_LABELS: Record<LegStatus, string> = {
   pending: "Waiting",
   dispatched: "Starting",
   running: "Running",
@@ -73,23 +74,23 @@ const legList = new Intl.ListFormat("en", { style: "long", type: "conjunction" }
 
 function legReadout(leg: WorkflowTopologyLeg, byId: ReadonlyMap<string, WorkflowTopologyLeg>): string | undefined {
   switch (leg.status) {
-    case "pending": {
+    case LEG_STATUS.PENDING: {
       const waiting = (leg.waits_for ?? [])
         .map((id) => byId.get(id))
         .filter((pred): pred is WorkflowTopologyLeg => pred != null && !LEG_SETTLED.has(pred.status))
         .map((pred) => pred.label);
       return waiting.length > 0 ? `Starts after ${legList.format(waiting)}` : "Not started yet";
     }
-    case "dispatched":
+    case LEG_STATUS.DISPATCHED:
       return "A worker is picking this up";
-    case "retry_pending":
+    case LEG_STATUS.RETRY_PENDING:
       return "Continuing with a larger budget";
-    case "held":
+    case LEG_STATUS.HELD:
       return "Waiting on a decision";
-    case "running":
-    case "complete":
-    case "failed":
-    case "canceled":
+    case LEG_STATUS.RUNNING:
+    case LEG_STATUS.COMPLETE:
+    case LEG_STATUS.FAILED:
+    case LEG_STATUS.CANCELED:
       return undefined;
   }
 }
@@ -103,9 +104,9 @@ export function topologyLegRows(
   return legs.map((leg) => ({
     key: leg.id,
     label: leg.label,
-    status: LEG_STATUS[leg.status],
-    ratio: leg.status === "complete" ? 1 : 0,
-    measured: leg.status === "complete",
+    status: LEG_STATUS_LABELS[leg.status],
+    ratio: leg.status === LEG_STATUS.COMPLETE ? 1 : 0,
+    measured: leg.status === LEG_STATUS.COMPLETE,
     readout: legReadout(leg, byId),
     state: leg.status,
   }));

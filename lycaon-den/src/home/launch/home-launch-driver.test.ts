@@ -4,11 +4,16 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { HomeStart, PromptRequest, SessionMode } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
+import { importExternalAttachment } from "../../platform/files/external-attachment-import.ts";
 import { configureLaunchDriver, driveLaunch, haltLaunch, wakeLaunch } from "./home-launch-driver.ts";
 import { applyHostState, homeLaunches, saveComposition, stageLaunchBytes, submitHomeLaunch, updateLaunch } from "./home-launches.ts";
 import { flushHomeLaunchWrites, resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "./home-outbox-memory.ts";
 import type { LaunchChip } from "./home-launch-model.ts";
+
+vi.mock("../../platform/files/external-attachment-import.ts", () => ({
+  importExternalAttachment: vi.fn(),
+}));
 
 const PROJECT = "11111111-1111-4111-8111-111111111111";
 const SESSION = "22222222-2222-4222-8222-222222222222";
@@ -95,6 +100,7 @@ const handoffs: { launchId: string; sessionId: string; followUp?: string }[] = [
 
 beforeEach(() => {
   resetHomeLaunchesForTest(memoryHomeOutbox());
+  vi.mocked(importExternalAttachment).mockReset();
   host = new FakeHost();
   client = host.client();
   handoffs.length = 0;
@@ -249,6 +255,117 @@ describe("home launch driver", () => {
     expect(host.prompts).toHaveLength(1);
     expect(host.prompts[0]?.text).toBe("Second wording");
     expect(host.prompts[0]?.operation_id).not.toBe(id);
+  });
+
+  it("waits while the bound session is preparing, avoids premature submission, and hands off once ready", async () => {
+    const id = launch("Wait for preparing session");
+    host.reserved = true;
+    host.phase = "session_bound";
+    host.operation = id;
+    host.revision = 3;
+    host.sessionStatus = "preparing";
+    applyHostState(id, host.view(id));
+
+    let releasePoll: (() => void) | undefined;
+    let polls = 0;
+    const baseClient = host.client();
+    const gatedClient = {
+      ...baseClient,
+      getHomeStart: vi.fn(async (launchId: string) => {
+        polls++;
+        if (polls === 2) {
+          await new Promise<void>((resolve) => {
+            releasePoll = resolve;
+          });
+        }
+        return host.view(launchId);
+      }),
+    } as LycaonClient;
+    client = gatedClient;
+
+    driveLaunch(id);
+    await vi.waitFor(() => expect(polls).toBe(2));
+    expect(homeLaunches.runtime(id)?.step).toBe("preparing");
+    expect(host.prompts).toHaveLength(0);
+    expect(handoffs).toHaveLength(0);
+
+    host.sessionStatus = "idle";
+    releasePoll?.();
+
+    await vi.waitFor(() => expect(handoffs).toHaveLength(1));
+    expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]);
+    expect(host.prompts).toHaveLength(1);
+  });
+
+  it("blocks without submitting when the bound session enters error, then proceeds after recovery", async () => {
+    const id = launch("Handle session error");
+    host.reserved = true;
+    host.phase = "session_bound";
+    host.operation = id;
+    host.revision = 3;
+    host.sessionStatus = "error";
+    applyHostState(id, host.view(id));
+
+    driveLaunch(id);
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("chat_failed"));
+    expect(host.prompts).toHaveLength(0);
+    expect(handoffs).toHaveLength(0);
+
+    host.sessionStatus = "idle";
+    host.revision = 4;
+    applyHostState(id, host.view(id));
+    wakeLaunch(id);
+
+    await vi.waitFor(() => expect(handoffs).toHaveLength(1));
+    expect(host.prompts).toHaveLength(1);
+  });
+
+  it("stages both payload and reference for imported documents and only reference for non-document imports", async () => {
+    const docChip: LaunchChip = {
+      kind: "path",
+      itemId: "doc-chip",
+      absolutePath: "/external/spec.pdf",
+      name: "spec.pdf",
+      expected: "document",
+      snapshot: "ready",
+    };
+    vi.mocked(importExternalAttachment).mockResolvedValueOnce({
+      blob_id: "c".repeat(64),
+      filename: "spec.pdf",
+      mime: "application/pdf",
+      kind: "document",
+      bytes: 128,
+    });
+    const docLaunch = launch("Read spec", [docChip]);
+    driveLaunch(docLaunch);
+    await vi.waitFor(() => expect(handoffs).toHaveLength(1));
+    expect(host.prompts).toHaveLength(1);
+    expect(host.prompts[0]?.attachments).toHaveLength(1);
+    expect(host.prompts[0]?.references).toHaveLength(1);
+
+    host = new FakeHost();
+    client = host.client();
+    const textChip: LaunchChip = {
+      kind: "path",
+      itemId: "text-chip",
+      absolutePath: "/external/notes.pdf",
+      name: "notes.pdf",
+      expected: "document",
+      snapshot: "ready",
+    };
+    vi.mocked(importExternalAttachment).mockResolvedValueOnce({
+      blob_id: "d".repeat(64),
+      filename: "notes.pdf",
+      mime: "text/plain",
+      kind: "text",
+      bytes: 64,
+    });
+    const textLaunch = launch("Read notes", [textChip]);
+    driveLaunch(textLaunch);
+    await vi.waitFor(() => expect(handoffs).toHaveLength(2));
+    expect(host.prompts).toHaveLength(1);
+    expect(host.prompts[0]?.attachments).toBeUndefined();
+    expect(host.prompts[0]?.references).toHaveLength(1);
   });
 
   it("turns an edit made after admission into the chat's next message", async () => {

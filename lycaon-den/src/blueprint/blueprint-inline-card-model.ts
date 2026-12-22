@@ -1,4 +1,5 @@
 import type { BlueprintCardPhase, BlueprintTranscriptStatus } from "../api/types.ts";
+import { BLUEPRINT_TRANSCRIPT_STATUS } from "../api/vocab.generated.ts";
 
 /** One host-declared choice leaf on the approval phase (`run.ui.choice_transitions[]`). */
 export type BlueprintChoiceTransition = {
@@ -41,11 +42,11 @@ export function blueprintCardDecision(
   status: BlueprintTranscriptStatus,
 ): BlueprintCardDecision | null {
   switch (status) {
-    case "approved":
+    case BLUEPRINT_TRANSCRIPT_STATUS.APPROVED:
       return { kind: "approved", label: BLUEPRINT_CARD_COPY.approved };
-    case "rejected":
+    case BLUEPRINT_TRANSCRIPT_STATUS.REJECTED:
       return { kind: "rejected", label: BLUEPRINT_CARD_COPY.rejected };
-    case "superseded":
+    case BLUEPRINT_TRANSCRIPT_STATUS.SUPERSEDED:
       return { kind: "rejected", label: BLUEPRINT_CARD_COPY.superseded };
     default:
       return null;

@@ -12,6 +12,7 @@ import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { NavigationEntryKind, SourceDirListing } from "../../api/types.ts";
+import { API_ERROR_CODE, NAVIGATION_ENTRY_KIND } from "../../api/vocab.generated.ts";
 
 export type SourceNavigationAction = "open" | "reveal";
 export type OpenSourceBufferIntent = "transient" | "permanent";
@@ -264,7 +265,7 @@ export async function sourceEntryKind(
 }
 
 function isSourceNotFound(error: unknown): boolean {
-  return error instanceof LycaonApiError && error.code === "source_not_found";
+  return error instanceof LycaonApiError && error.code === API_ERROR_CODE.SOURCE_NOT_FOUND;
 }
 
 /**
@@ -322,9 +323,9 @@ export async function openSourceLocation(
     if (hostKind === "missing") return { status: "noop", reason: "missing" };
     entryKind = hostKind;
   }
-  if (worker && entryKind === "folder") return WORKER_OUTSIDE_TREE;
+  if (worker && entryKind === NAVIGATION_ENTRY_KIND.FOLDER) return WORKER_OUTSIDE_TREE;
 
-  if (args.action === "reveal" || entryKind === "folder") {
+  if (args.action === "reveal" || entryKind === NAVIGATION_ENTRY_KIND.FOLDER) {
     dispatchInApp({
       action: "reveal",
       projectId: req.projectId,

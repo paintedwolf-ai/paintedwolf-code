@@ -1,4 +1,5 @@
 import type { WorkflowRunObligation, WorkflowTopologyLeg } from "../api/types.ts";
+import { LEG_STATUS } from "../api/vocab.generated.ts";
 
 /** Host-declared phase activity label. */
 export function workflowPhaseLabel(hostLabel?: string): string {
@@ -40,6 +41,6 @@ export function workflowTopologySuffix(
 ): string {
   const phaseLegs = (legs ?? []).filter((leg) => leg.phase_id === phaseId);
   if (phaseLegs.length === 0) return "";
-  const done = phaseLegs.filter((leg) => leg.status === "complete" || leg.status === "failed").length;
+  const done = phaseLegs.filter((leg) => leg.status === LEG_STATUS.COMPLETE || leg.status === LEG_STATUS.FAILED).length;
   return ` · ${done} of ${phaseLegs.length} workers done`;
 }

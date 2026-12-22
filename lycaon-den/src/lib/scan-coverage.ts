@@ -8,6 +8,11 @@ import type {
   SecurityFullPassMember,
   SecurityOverview,
 } from "../api/types.ts";
+import {
+  CODE_SCAN_STATUS,
+  FULL_PASS_MEMBER_PHASE,
+  SCAN_COVERAGE_STATUS,
+} from "../api/vocab.generated.ts";
 
 export type CoverageChipState = ScanCoverageStatus | "incremental" | "unknown";
 
@@ -81,13 +86,13 @@ export function coverageChipState(overview: SecurityOverview | null | undefined)
 
 export function coverageChipLabel(state: CoverageChipState): string {
   switch (state) {
-    case "complete":
+    case SCAN_COVERAGE_STATUS.COMPLETE:
       return "Complete";
-    case "bounded":
+    case SCAN_COVERAGE_STATUS.BOUNDED:
       return "Bounded";
-    case "partial":
+    case SCAN_COVERAGE_STATUS.PARTIAL:
       return "Partial";
-    case "unavailable":
+    case SCAN_COVERAGE_STATUS.UNAVAILABLE:
       return "Unavailable";
     case "unknown":
       return "Unknown";
@@ -98,13 +103,13 @@ export function coverageChipLabel(state: CoverageChipState): string {
 
 export function coverageDotState(state: CoverageChipState): "seen" | "partial" | "unseen" | "unavailable" | "empty" {
   switch (state) {
-    case "complete":
+    case SCAN_COVERAGE_STATUS.COMPLETE:
       return "seen";
-    case "bounded":
+    case SCAN_COVERAGE_STATUS.BOUNDED:
       return "partial";
-    case "partial":
+    case SCAN_COVERAGE_STATUS.PARTIAL:
       return "unseen";
-    case "unavailable":
+    case SCAN_COVERAGE_STATUS.UNAVAILABLE:
       return "unavailable";
     default:
       return "empty";
@@ -130,7 +135,7 @@ export function defaultFullScanSelection(overview: SecurityOverview | null | und
 }
 
 export function fullScanScanStatus(scan: CodeScan): string {
-  if (scan.status === "complete") return scan.coverage_status === "unavailable" ? "Unavailable" : "Complete";
+  if (scan.status === CODE_SCAN_STATUS.COMPLETE) return scan.coverage_status === SCAN_COVERAGE_STATUS.UNAVAILABLE ? "Unavailable" : "Complete";
   return formatScanStatus(scan.status, scan.long_running);
 }
 
@@ -138,7 +143,7 @@ export function fullScanScanStatus(scan: CodeScan): string {
 export function fullScanProgressReadout(scan: CodeScan): string {
   const progress = scan.progress;
   if (!progress) {
-    return scan.status === "running" ? "Analyzing files" : fullScanScanStatus(scan);
+    return scan.status === CODE_SCAN_STATUS.RUNNING ? "Analyzing files" : fullScanScanStatus(scan);
   }
   return `${progress.completed.toLocaleString()} of ${progress.chunks.toLocaleString()} chunks · ${progress.files.toLocaleString()} files`;
 }
@@ -146,7 +151,7 @@ export function fullScanProgressReadout(scan: CodeScan): string {
 /** Fraction done in [0, 1]; 1 once the scan completed without reporting chunks. */
 export function fullScanProgressRatio(scan: CodeScan): number {
   const progress = scan.progress;
-  if (!progress || progress.chunks <= 0) return scan.status === "complete" ? 1 : 0;
+  if (!progress || progress.chunks <= 0) return scan.status === CODE_SCAN_STATUS.COMPLETE ? 1 : 0;
   return Math.min(1, Math.max(0, progress.completed / progress.chunks));
 }
 
@@ -158,10 +163,10 @@ export type DisplayedFullPass = {
 
 export function fullPassMemberStatus(member: SecurityFullPassMember): string {
   switch (member.phase) {
-    case "waiting_for_scanner":
-    case "waiting_for_pass":
+    case FULL_PASS_MEMBER_PHASE.WAITING_FOR_SCANNER:
+    case FULL_PASS_MEMBER_PHASE.WAITING_FOR_PASS:
       return "Waiting";
-    case "not_started":
+    case FULL_PASS_MEMBER_PHASE.NOT_STARTED:
       return "Not started";
   }
   return member.scan ? fullScanScanStatus(member.scan) : "Pending";
@@ -180,7 +185,7 @@ export function fullPassWaitingOn(
   labelOf: (scannerId: string) => string,
 ): string[] {
   return pass.members
-    .filter((member) => member.phase === "waiting_for_scanner")
+    .filter((member) => member.phase === FULL_PASS_MEMBER_PHASE.WAITING_FOR_SCANNER)
     .map((member) => labelOf(member.scanner_id));
 }
 
@@ -193,13 +198,13 @@ export function fullPassMemberReadout(
   waitingOn: readonly string[] = [],
 ): string {
   switch (member.phase) {
-    case "waiting_for_scanner":
+    case FULL_PASS_MEMBER_PHASE.WAITING_FOR_SCANNER:
       return "Finishing an earlier scan first";
-    case "waiting_for_pass":
+    case FULL_PASS_MEMBER_PHASE.WAITING_FOR_PASS:
       return waitingOn.length > 0
         ? `Waiting for ${joinScannerLabels(waitingOn)}`
         : "Starts with the other scanners";
-    case "not_started":
+    case FULL_PASS_MEMBER_PHASE.NOT_STARTED:
       return "Left the pass before it started";
   }
   return member.scan ? fullScanProgressReadout(member.scan) : "";
@@ -211,7 +216,7 @@ export function fullPassMemberRatio(member: SecurityFullPassMember): number {
 
 /** Whether the member's progress is known, so its bar may state a value. */
 export function fullPassMemberMeasured(member: SecurityFullPassMember): boolean {
-  return member.scan != null && (member.scan.progress != null || member.scan.status === "complete");
+  return member.scan != null && (member.scan.progress != null || member.scan.status === CODE_SCAN_STATUS.COMPLETE);
 }
 
 const TERMINAL_SCAN_STATUSES: ReadonlySet<CodeScanStatus> = new Set([
@@ -225,7 +230,7 @@ const TERMINAL_SCAN_STATUSES: ReadonlySet<CodeScanStatus> = new Set([
 /** Members with no work left in the pass: a run that ended, or a scanner that left before it started. */
 export function fullPassDoneMembers(pass: SecurityFullPass): number {
   return pass.members.filter((member) =>
-    member.phase === "not_started" ||
+    member.phase === FULL_PASS_MEMBER_PHASE.NOT_STARTED ||
     (member.scan != null && TERMINAL_SCAN_STATUSES.has(member.scan.status)),
   ).length;
 }

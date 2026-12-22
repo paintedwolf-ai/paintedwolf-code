@@ -18,6 +18,7 @@ import { progressOwed, refreshProgress } from "../../chat/progress/progress-acti
 import { createSessionInvalidationSchedulers } from "../../chat/session/session-invalidation.ts";
 import type { EventSubscriptionOptions } from "../../api/events.ts";
 import type { EventScope } from "../../api/types.ts";
+import { EVENT_SCOPE_KIND } from "../../api/vocab.generated.ts";
 type SettingsAreaEffect = {
   slices?: readonly SettingsInvalidationSlice[];
   apply?: (appStore: AppStore, client: LycaonClient) => void;
@@ -142,7 +143,7 @@ export class ConnectionInvalidation {
       appStore.actions.bumpModelPolicyRevision();
     }
     if (keys.includes("cost")) this.scheduleCost(currentClient, scope, sessionId);
-    if (scope.kind === "session" && scope.session_id !== sessionId) return;
+    if (scope.kind === EVENT_SCOPE_KIND.SESSION && scope.session_id !== sessionId) return;
     if (!projectDir) return;
     if (keys.includes("workers") && sessionId) {
       this.sessionInvalidation?.scheduleWorkers(projectDir, sessionId);
@@ -173,7 +174,7 @@ export class ConnectionInvalidation {
     const settings = this.ports.settings();
     if (!costStore || !settings || !costTrackingEnabled(settings)) return;
     const shownId = costStore.state.sessionId ?? foregroundId;
-    if (scope.kind === "session" && scope.session_id !== shownId && scope.session_id !== foregroundId) return;
+    if (scope.kind === EVENT_SCOPE_KIND.SESSION && scope.session_id !== shownId && scope.session_id !== foregroundId) return;
     this.sessionInvalidation?.scheduleCost(async () => {
       // The coalesced run refreshes whichever session is presented by then.
       const target = costStore.state.sessionId ?? shownId;

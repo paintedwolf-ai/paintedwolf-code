@@ -5,6 +5,7 @@ import { ViewportInterest } from "./viewport-interest.ts";
 import type { SourceViewsClient, SourceViewAnchor, SourceViewRowsQuery } from "../../api/source-views-client.ts";
 import type { SourceView, SourceViewCreate, SourceViewEvent, SourcePresentation, SourceViewExtent, SourceViewFrame } from "../../api/types.ts";
 import { PagedViewController, type FrameLimits } from "./controller.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Kind = SourceView["kind"];
 export type ViewOf<K extends Kind> = Extract<SourceView, { kind: K }>;
@@ -670,7 +671,7 @@ export class SourceViewSession<K extends Kind> {
   }
   private report(error: unknown): void {
     // Admission refusal is not a view failure; the next refresh asks again.
-    if (error instanceof LycaonApiError && error.code === "rate_limited") { this.dirty = true; this.scheduleRefresh(); return; }
+    if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.RATE_LIMITED) { this.dirty = true; this.scheduleRefresh(); return; }
     this.dirty = false;
     clearTimeout(this.timer);
     this.timer = undefined;

@@ -5,6 +5,7 @@ import type {
 } from "../../api/types.ts";
 import { pathScopeLabel } from "./approvals-copy.ts";
 import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
+import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_SCOPE } from "../../api/vocab.generated.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
@@ -70,17 +71,17 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   const secondary = detailString(primary?.details, "command_summary");
   const scope = SAVED_APPROVALS_COPY.scopeLabel(
     grant.scope,
-    !!grant.project_id && grant.scope === "device",
+    !!grant.project_id && grant.scope === APPROVAL_GRANT_SCOPE.DEVICE,
   );
   const withDeviceScope = (detail: string): string => {
-    if (grant.scope !== "device") return detail;
+    if (grant.scope !== APPROVAL_GRANT_SCOPE.DEVICE) return detail;
     const deviceScope = grant.project_dir
       ? SAVED_APPROVALS_COPY.deviceProjectOnly
       : SAVED_APPROVALS_COPY.deviceAllProjects;
     return detail ? `${detail} · ${deviceScope}` : deviceScope;
   };
 
-  if (grant.category === "path") {
+  if (grant.category === APPROVAL_GRANT_CATEGORY.PATH) {
     const pathTarget = targets.find((t) => t.kind === "path") ?? primary;
     const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
     const tree =
@@ -102,7 +103,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     };
   }
 
-  if (grant.category === "socket_path") {
+  if (grant.category === APPROVAL_GRANT_CATEGORY.SOCKET_PATH) {
     const approvedPath =
       detailString(primary?.details, "approved_path") ?? grant.subject.title;
     const resolvedPath = detailString(primary?.details, "resolved_path");
@@ -127,7 +128,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     };
   }
 
-  if (grant.category === "action_set") {
+  if (grant.category === APPROVAL_GRANT_CATEGORY.ACTION_SET) {
     const count = detailNumber(primary?.details, "action_count") ?? 1;
     return {
       subject: grant.subject.title || SAVED_APPROVALS_COPY.actionSetSummary(count),
@@ -140,7 +141,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     };
   }
 
-  if (grant.category === "host_resource") {
+  if (grant.category === APPROVAL_GRANT_CATEGORY.HOST_RESOURCE) {
     return {
       subject: grant.subject.title,
       secondary,
@@ -152,7 +153,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     };
   }
 
-  if (grant.category === "secret" || grant.category === "secret_redact") {
+  if (grant.category === APPROVAL_GRANT_CATEGORY.SECRET || grant.category === APPROVAL_GRANT_CATEGORY.SECRET_REDACT) {
     const names = targets
       .filter((t) => t.kind === "secret")
       .map((t) => t.label);
@@ -170,7 +171,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     };
   }
 
-  if (grant.category === "direct_ip") {
+  if (grant.category === APPROVAL_GRANT_CATEGORY.DIRECT_IP) {
     return {
       subject: grant.subject.title,
       secondary,
@@ -182,7 +183,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     };
   }
 
-  if (grant.category === "host") {
+  if (grant.category === APPROVAL_GRANT_CATEGORY.HOST) {
     const subject = grant.subject.title || primary?.label || "";
     const pattern = detailString(primary?.details, "pattern") ?? subject;
     const port = detailNumber(primary?.details, "port");
@@ -200,7 +201,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     };
   }
 
-  if (grant.category === "local_port") {
+  if (grant.category === APPROVAL_GRANT_CATEGORY.LOCAL_PORT) {
     const subject = grant.subject.title || primary?.label || "";
     const anyPort = detailBoolean(primary?.details, "any_port") === true;
     const port = detailNumber(primary?.details, "port");
@@ -249,8 +250,8 @@ export function projectApprovalGrants(
   applicableIds: ReadonlySet<string>,
 ): ApprovalGrant[] {
   return grants.filter((grant) => {
-    if (grant.scope === "project") return grant.project_id === projectId;
-    if (grant.scope === "device") return !grant.project_id || grant.project_id === projectId;
+    if (grant.scope === APPROVAL_GRANT_SCOPE.PROJECT) return grant.project_id === projectId;
+    if (grant.scope === APPROVAL_GRANT_SCOPE.DEVICE) return !grant.project_id || grant.project_id === projectId;
     return (sessionId != null && grant.chat_session_id === sessionId) || applicableIds.has(grant.id);
   });
 }
@@ -381,12 +382,12 @@ export function groupApprovalGrants(
   const projects = new Map<string, ApprovalGrant[]>();
   const device: ApprovalGrant[] = [];
   for (const grant of grants) {
-    if (grant.scope === "chat") {
+    if (grant.scope === APPROVAL_GRANT_SCOPE.CHAT) {
       const key = grant.chat_session_id ?? "";
       const list = chats.get(key);
       if (list) list.push(grant);
       else chats.set(key, [grant]);
-    } else if (grant.scope === "project") {
+    } else if (grant.scope === APPROVAL_GRANT_SCOPE.PROJECT) {
       const key = grant.project_id ?? "";
       const list = projects.get(key);
       if (list) list.push(grant);
