@@ -106,7 +106,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 		          'running', 'work', 'work', 'tok-fail', 'leg-alpha', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed failing job", err)
 	_, err = store.ExecContext(ctx, `
-		INSERT INTO worker_attempts (id, worker_job_id, attempt_number, claim_token, status, started_at)
+		INSERT INTO worker_attempts (id, worker_job_id, attempt, claim_token, status, started_at)
 		VALUES ('att-fail', 'job-fail-cp', 1, 'tok-fail', 'running', ?)`, now)
 	testutil.FailErr(t, "seed failing attempt", err)
 
