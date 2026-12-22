@@ -251,6 +251,26 @@ func decodeHostRequestOutbox(id, raw, wantRoot string) ([]HostRequest, error) {
 	return reqs, nil
 }
 
+type outboxRow struct{ id, payload string }
+
+func (s *workspaceStore) loadPendingOutboxRows(ctx context.Context) (pending []outboxRow, err error) {
+	rows, err := s.c.QueryContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid")
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		err = errors.Join(err, rows.Close())
+	}()
+	for rows.Next() {
+		var r outboxRow
+		if scanErr := rows.Scan(&r.id, &r.payload); scanErr != nil {
+			return nil, scanErr
+		}
+		pending = append(pending, r)
+	}
+	return pending, rows.Err()
+}
+
 // Drain only after a durable commit or on a writable reopen. A crash between
 // enqueue/apply and deletion is safe because the host deduplicates by PlanID
 // or HostRequest.ID.
@@ -258,21 +278,8 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	if s.policy.ReadOnly {
 		return nil
 	}
-	type outboxRow struct{ id, payload string }
-	rows, err := s.c.QueryContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid")
+	pending, err := s.loadPendingOutboxRows(ctx)
 	if err != nil {
-		return err
-	}
-	var pending []outboxRow
-	for rows.Next() {
-		var r outboxRow
-		if err := rows.Scan(&r.id, &r.payload); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		pending = append(pending, r)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	for _, r := range pending {
