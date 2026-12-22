@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -124,8 +125,10 @@ var retention = []invariants.Invariant{{
 				}
 				// Some stores have opaque names (subs, timers). Keep their
 				// known retention contracts checked whenever the store exists.
-				key := f.Rel+"#"+name
-				if r.Exempt(key) || !retentionIdentityKeyed(name) {
+				key := f.Rel + "#" + name
+				if !retentionIdentityKeyed(name) && !slices.ContainsFunc(retentionAnswers, func(answer invariants.Exemption) bool {
+					return key == answer.Key
+				}) {
 					return
 				}
 				r.ReportAt(pos, key, "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)

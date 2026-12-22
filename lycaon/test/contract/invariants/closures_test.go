@@ -21,8 +21,8 @@ import (
 // or unparsable source.
 type failureModes struct {
 	rule                   invariants.Invariant
-	seedFile, seedKey string
-	seedLine int
+	seedFile, seedKey      string
+	seedLine               int
 	clean, seeded, renamed map[string]string
 	empty                  func(t *testing.T) *invariants.Corpus
 	unreadable             invariants.Invariant
@@ -176,8 +176,8 @@ var readerFactsTree = map[string]string{
 func TestPromptVarsThroughVarsFailsClosed(t *testing.T) {
 	t.Parallel()
 	failureModes{
-		rule:  invariantstest.Rule(t, forbiddencalls.Family, "prompt-vars-through-vars"),
-		clean: readerFactsTree,
+		rule:     invariantstest.Rule(t, forbiddencalls.Family, "prompt-vars-through-vars"),
+		clean:    readerFactsTree,
 		seedFile: "internal/kick/render.go", seedLine: 5, seedKey: "internal/kick/render.go:render:Reader.Facts",
 		seeded: invariantstest.With(readerFactsTree, map[string]string{
 			"lycaon/internal/kick/render.go": "package kick\n\nimport \"github.com/lycaon/lycaon/internal/prompts\"\n\nfunc render(r prompts.Reader) map[string]any { return r.Facts() }\n",

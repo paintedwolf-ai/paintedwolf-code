@@ -31,7 +31,7 @@ var readerFacts = []invariants.Invariant{{
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
 				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
-					key := f.Site(ref.Pos)+":"+ref.Object.Recv+"."+ref.Object.Name
+					key := f.Site(ref.Pos) + ":" + ref.Object.Recv + "." + ref.Object.Name
 					r.ReportAt(ref.Pos, key, "uses %s directly; build template variables with prompts.Vars", ref.Object)
 				}, readerFactsMethodTargets...)
 				ast.Inspect(syntax[i], func(n ast.Node) bool {

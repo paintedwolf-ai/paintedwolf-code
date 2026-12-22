@@ -12,10 +12,10 @@ const modeAwareReader = "package reader\ntype guard interface{ IsEscalated(strin
 
 var groundingEscalationTree = map[string]string{
 	"lycaon/internal/coordinator/loopwake/admission.go": modeAwareReader,
-	"lycaon/internal/session/promptsource/loop.go": modeAwareReader,
-	"lycaon/internal/session/turnexecution/run.go": modeAwareReader,
-	"lycaon/internal/toolhost/grounding_service.go": modeAwareReader,
-	"lycaon/internal/grounding/state.go": "package grounding\n\ntype StateStore struct{}\n\nfunc (*StateStore) IsEscalated(string) bool { return false }\n",
+	"lycaon/internal/session/promptsource/loop.go":      modeAwareReader,
+	"lycaon/internal/session/turnexecution/run.go":      modeAwareReader,
+	"lycaon/internal/toolhost/grounding_service.go":     modeAwareReader,
+	"lycaon/internal/grounding/state.go":                "package grounding\n\ntype StateStore struct{}\n\nfunc (*StateStore) IsEscalated(string) bool { return false }\n",
 	"lycaon/internal/coordinator/grounding/ambient.go": "package coordgrounding\n\n" +
 		"type cb struct{ EscalateMode string }\ntype cfg struct{ CircuitBreaker cb }\ntype state struct{}\n" +
 		"func (*state) IsEscalated(string) bool { return false }\n" +

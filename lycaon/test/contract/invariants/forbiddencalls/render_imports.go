@@ -2,8 +2,8 @@ package forbiddencalls
 
 import (
 	"go/ast"
-	"strconv"
 	"slices"
+	"strconv"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )

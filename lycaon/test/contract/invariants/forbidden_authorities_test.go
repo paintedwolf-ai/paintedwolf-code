@@ -32,8 +32,8 @@ func TestAuthorityBoundaries(t *testing.T) {
 			"confinement-producers-are-inventoried", "internal/client/policy.go",
 			"package client\ntype Confinement struct{}\ntype Options struct{}\nfunc construct() { _ = ${} }\n",
 			"Confinement", "Options", 4, map[string]string{
-				"lycaon/internal/confine/default.go": "package confine\nfunc DefaultConfinement() {}\n",
-				"lycaon/internal/mcp/stdio.go": "package mcp\nfunc stdioConfinement() {}\n",
+				"lycaon/internal/confine/default.go":       "package confine\nfunc DefaultConfinement() {}\n",
+				"lycaon/internal/mcp/stdio.go":             "package mcp\nfunc stdioConfinement() {}\n",
 				"lycaon/internal/tools/safecmd/confine.go": "package safecmd\nfunc Confine() {}\n",
 			},
 		}

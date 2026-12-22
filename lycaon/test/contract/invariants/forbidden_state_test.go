@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 func TestStateBoundaries(t *testing.T) {
@@ -52,10 +53,8 @@ func TestWriteBoundaries(t *testing.T) {
 		t.Parallel()
 		tc := argumentCase{
 			"run-vars-written-by-the-primitive", "internal/workflow/direct.go",
-			"package workflow\ntype store interface { UpdateVars(); Get() }\nfunc probe(s store) { s.$() }\n",
-			"UpdateVars", "Get", 3, map[string]string{
-				"lycaon/internal/workflow/runstate/variables.go": "package runstate\ntype store interface { Lock(); Get(); UpdateVars() }\nfunc write(s store) { s.Lock(); s.Get(); s.UpdateVars() }\n",
-			},
+			"package workflow\ntype store interface { Lock(); UpdateVars(); Get() }\nfunc probe(s store) { s.Lock(); s.Get(); s.$() }\n",
+			"UpdateVars", "Get", 3, nil,
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file+":probe")
 	})
@@ -68,4 +67,16 @@ func TestWriteBoundaries(t *testing.T) {
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file+":probe")
 	})
+}
+
+func TestPermittedWritersRequireFreshLoad(t *testing.T) {
+	t.Parallel()
+	tc := argumentCase{
+		"run-vars-written-by-the-primitive", "internal/workflow/runstate/variables.go",
+		"package runstate\ntype Variables struct{}\nfunc (v Variables) Get() {}\nfunc (v Variables) UpdateVars() {}\nfunc (v Variables) stampLocked() { $v.UpdateVars() }\n",
+		"", "v.Get(); ", 5, map[string]string{
+			"lycaon/internal/workflow/approval_service.go": "package workflow\ntype Approvals struct{}\nfunc (a Approvals) Lock() {}\nfunc (a Approvals) Get() {}\nfunc (a Approvals) CommitBlueprintApproval() {}\nfunc (a Approvals) recordHumanApproval() { a.Lock(); a.Get(); a.CommitBlueprintApproval() }\n",
+		},
+	}
+	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":Variables.stampLocked:load")
 }

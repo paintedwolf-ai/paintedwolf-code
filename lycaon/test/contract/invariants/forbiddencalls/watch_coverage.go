@@ -21,9 +21,6 @@ var watchCoverage = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		var funcs []*epochFunc
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			if isDoorTestSupport(f) {
-				continue
-			}
 			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectEpochFunc(f.Rel, fn)) })
 		}
 		consults := coverageConsultingFuncs(funcs)
