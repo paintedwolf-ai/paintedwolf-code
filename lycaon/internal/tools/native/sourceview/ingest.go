@@ -30,7 +30,7 @@ const (
 // MaxBytes is the raw byte budget for a project file loaded with this access.
 func (a Access) MaxBytes() int64 {
 	if a == AccessCommand {
-		catalog, err := toolcontract.LanguageV1()
+		catalog, err := toolcontract.ReadOnlyLanguageV1()
 		if err != nil {
 			return 0
 		}
