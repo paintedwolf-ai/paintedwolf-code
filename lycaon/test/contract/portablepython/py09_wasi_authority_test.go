@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -229,11 +230,12 @@ func extractAdmissionSignature(resp *portablepython.ToolResponse) []string {
 }
 
 func TestPY09_NativeVsWazeroWASIFileAndStreamParity(t *testing.T) {
+	ctx := t.Context()
 	nativeSvc := newNativeQualService(t, "")
 	imageDir := nativeSvc.ImageDir()
 
 	wazeroBackend := platformWazeroControlBackend()
-	wazeroSvc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{
+	wazeroSvc, err := portablepython.NewService(ctx, portablepython.ServiceConfig{
 		ImageDir:    imageDir,
 		Backend:     wazeroBackend,
 		ScratchRoot: t.TempDir(),
@@ -246,7 +248,7 @@ func TestPY09_NativeVsWazeroWASIFileAndStreamParity(t *testing.T) {
 		ws := t.TempDir()
 		seedPY09ParityWorkspace(t, ws)
 		roots := []pythondocuments.HostRootConfig{{ID: "ws-py09", Dir: ws}}
-		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
+		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 			ExecutionID:  "py09-parity-" + label,
 			CallID:       "call-py09-parity-" + label,
 			SessionID:    "sess-py09-parity",
@@ -257,7 +259,7 @@ func TestPY09_NativeVsWazeroWASIFileAndStreamParity(t *testing.T) {
 			Code:         py09WASIParityScript,
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
-			Limits:       pythonruntime.ResourceLimits{Timeout: 180 * time.Second},
+			Limits:       pythonruntime.ResourceLimits{Timeout: testutil.WaitTimeout(t)},
 		})
 		contractcheck.FailErr(t, "execute parity script on "+label, err)
 		if !resp.CleanCompletion || resp.ExitCode != 0 {
