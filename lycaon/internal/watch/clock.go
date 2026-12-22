@@ -6,14 +6,20 @@ import (
 	"time"
 )
 
-// Clock supplies the current UTC time so tests advance deadlines deterministically.
+// Clock supplies wall-clock UTC time and a monotonic reading so tests can step
+// wall and monotonic time independently (for example, suspended machine time).
 type Clock interface {
 	Now() time.Time
+	Mono() time.Duration
 }
+
+var realClockOrigin = time.Now()
 
 type RealClock struct{}
 
 func (RealClock) Now() time.Time { return time.Now().UTC() }
+
+func (RealClock) Mono() time.Duration { return time.Since(realClockOrigin) }
 
 // DeadlineKind orders coinciding deadlines: handle expiry settles before timer ticks or wait timeouts.
 type DeadlineKind int
@@ -24,6 +30,7 @@ const (
 	KindScheduleRun
 	KindSamplerProbe
 	KindWaitDeadline
+	KindSubscriptionDue
 )
 
 type DeadlineKey struct {

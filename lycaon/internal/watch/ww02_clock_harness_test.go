@@ -13,8 +13,9 @@ import (
 
 // ww02ManualClock implements Clock for deterministic virtual-time tests (D4 in-process lane).
 type ww02ManualClock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu   sync.Mutex
+	now  time.Time
+	mono time.Duration
 }
 
 var _ Clock = (*ww02ManualClock)(nil)
@@ -29,11 +30,32 @@ func (c *ww02ManualClock) Now() time.Time {
 	return c.now
 }
 
+func (c *ww02ManualClock) Mono() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mono
+}
+
 func (c *ww02ManualClock) Advance(d time.Duration) time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d).UTC()
+	c.mono += d
 	return c.now
+}
+
+func (c *ww02ManualClock) AdvanceWallOnly(d time.Duration) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d).UTC()
+	return c.now
+}
+
+func (c *ww02ManualClock) AdvanceMonoOnly(d time.Duration) time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mono += d
+	return c.mono
 }
 
 func (c *ww02ManualClock) Set(t time.Time) {

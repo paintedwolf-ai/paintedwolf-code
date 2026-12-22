@@ -57,6 +57,8 @@ type StoreOptions struct {
 	FastTestSync bool
 	// CommitObserver sees each write transaction on the writer as it commits.
 	CommitObserver CommitObserver
+	// WatchRevisions configures transactional revision-row and wake-work recording.
+	WatchRevisions *WatchRevisionConfig
 }
 
 // Open prepares the schema and returns a pooled handle.
@@ -237,7 +239,7 @@ func openWriter(ctx context.Context, dbPath string, opts StoreOptions) (*sql.DB,
 		query = "_txlock=immediate&_pragma=secure_delete(on)&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(normal)&_pragma=temp_store(memory)&_pragma=cache_size(-2000)"
 	}
 	dsn := fileDSN(dbPath, query)
-	sqlDB, err := openCounted(dsn, opts.CommitObserver)
+	sqlDB, err := openCountedWithRevisions(dsn, opts.CommitObserver, opts.WatchRevisions)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}

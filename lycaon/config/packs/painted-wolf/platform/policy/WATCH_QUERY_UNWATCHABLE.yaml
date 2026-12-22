@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: WATCH_QUERY_UNWATCHABLE
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - command
+requires_facts: [paintedwolf.reason, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "WATCH_QUERY_UNWATCHABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:watch
+message: Query cannot be watched ({{ paintedwolf.reason }})
+what: The wait or subscribe query was refused at admission with reason {{ paintedwolf.reason }}.
+cause: Subscription admission requires a valid read-only statement whose sources are watchable, observable, and compatible with the requested mode.
+why: Unobservable or malformed subscriptions would either miss changes, fire falsely, or feed their own delivery.
+fix: Rewrite the query into an admitted form for the requested mode, or run it with --preview to inspect its read set and mode requirements.
+instead: Do not retry the same refused query unchanged
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      reason: clock_dependent
+      profile: coordinator
+      tool: command

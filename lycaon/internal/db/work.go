@@ -118,16 +118,25 @@ var preUpdateOps = map[int32]string{9: "delete", 18: "insert", 23: "update"}
 // openCounted opens dsn with every statement counted, and its commits
 // reported to observe when set.
 func openCounted(dsn string, observe CommitObserver) (*sql.DB, error) {
+	return openCountedWithRevisions(dsn, observe, nil)
+}
+
+func openCountedWithRevisions(dsn string, observe CommitObserver, revCfg *WatchRevisionConfig) (*sql.DB, error) {
 	inner, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(workConnector{inner: boundedConnector{inner, descriptors.Primary}, observe: observe}), nil
+	return sql.OpenDB(workConnector{
+		inner:      boundedConnector{inner, descriptors.Primary},
+		observe:    observe,
+		revTracker: newRevisionTracker(revCfg),
+	}), nil
 }
 
 type workConnector struct {
-	inner   driver.Connector
-	observe CommitObserver
+	inner      driver.Connector
+	observe    CommitObserver
+	revTracker *revisionTracker
 }
 
 func (c workConnector) Driver() driver.Driver { return c.inner.Driver() }
@@ -158,10 +167,13 @@ func (c workConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		_ = raw.Close()
 		return nil, errors.New("sqlite connection does not expose its work counters")
 	}
-	conn := &workConn{inner: inner, observe: c.observe}
+	conn := &workConn{inner: inner, observe: c.observe, revTracker: c.revTracker}
 	inner.RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
+		if conn.flushing {
+			return
+		}
 		conn.changed++
-		if conn.observe != nil {
+		if conn.observe != nil || conn.revTracker != nil {
 			conn.writes = append(conn.writes, TableWrite{Table: d.TableName, Op: preUpdateOps[d.Op]})
 		}
 	})
@@ -180,8 +192,11 @@ type workConn struct {
 	// txTally is the open explicit transaction's tally; stmtTally is the
 	// running statement's, which an autocommit transaction settles to.
 	txTally, stmtTally *WorkTally
-	inTx               bool
-	observe            CommitObserver
+	inTx        bool
+	observe     CommitObserver
+	revTracker  *revisionTracker
+	flushing    bool
+	txCausalIDs []string
 	// writes are the open transaction's table writes, kept only when observed.
 	writes []TableWrite
 }
@@ -244,7 +259,40 @@ func (c *workConn) query(ctx context.Context, run func() (driver.Rows, error)) (
 }
 
 func (c *workConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if !c.inTx && c.revTracker != nil && isAutocommitDML(query) {
+		return c.execAutocommitObserved(ctx, query, args)
+	}
+	if c.inTx && c.revTracker != nil {
+		if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
+			c.txCausalIDs = append(c.txCausalIDs, ids...)
+		}
+	}
 	return c.exec(ctx, func() (driver.Result, error) { return c.inner.ExecContext(ctx, query, args) })
+}
+
+func (c *workConn) execAutocommitObserved(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
+	res, err := c.exec(ctx, func() (driver.Result, error) { return c.inner.ExecContext(ctx, query, args) })
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	hints, fErr := c.flushWatchedRevisions(ctx, causalWatchIDsFromContext(ctx))
+	if fErr != nil {
+		_ = tx.Rollback()
+		return nil, fErr
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if len(hints) > 0 && c.revTracker.onWakeHint != nil {
+		c.revTracker.onWakeHint(hints)
+	}
+	return res, nil
 }
 
 func (c *workConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
@@ -266,9 +314,42 @@ func (c *workConn) Prepare(query string) (driver.Stmt, error) {
 func (c *workConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	tx, err := c.inner.BeginTx(ctx, opts)
 	if err == nil {
-		c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
+		c.inTx, c.settled, c.txTally, c.txCausalIDs = true, c.changed, contextTally(ctx), nil
+		if ids := causalWatchIDsFromContext(ctx); len(ids) > 0 {
+			c.txCausalIDs = append(c.txCausalIDs, ids...)
+		}
+		if c.revTracker != nil {
+			return &workTx{inner: tx, conn: c, ctx: ctx}, nil
+		}
 	}
 	return tx, err
+}
+
+type workTx struct {
+	inner driver.Tx
+	conn  *workConn
+	ctx   context.Context
+}
+
+func (t *workTx) Commit() error {
+	hints, err := t.conn.flushWatchedRevisions(t.ctx, t.conn.txCausalIDs)
+	t.conn.txCausalIDs = nil
+	if err != nil {
+		_ = t.inner.Rollback()
+		return err
+	}
+	if err := t.inner.Commit(); err != nil {
+		return err
+	}
+	if len(hints) > 0 && t.conn.revTracker != nil && t.conn.revTracker.onWakeHint != nil {
+		t.conn.revTracker.onWakeHint(hints)
+	}
+	return nil
+}
+
+func (t *workTx) Rollback() error {
+	t.conn.txCausalIDs = nil
+	return t.inner.Rollback()
 }
 
 func (c *workConn) Begin() (driver.Tx, error) {
