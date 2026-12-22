@@ -54,27 +54,43 @@ func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, 
 	})
 }
 
+func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.UncreditedRecordRead, rootID string) {
+	for _, u := range reads {
+		out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
+			Relation:     u.Relation,
+			EvidenceKind: u.EvidenceKind,
+			Reason:       u.Reason,
+			DirectQuery:  u.DirectQuery,
+			RootID:       rootID,
+		})
+	}
+}
+
+func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary, root *projectpaths.ProgramPaths, args commandprogram.Fields) (string, bool) {
+	spec, ok, err := commandprogram.ResolveCommand(args)
+	if err != nil || !ok {
+		return "", false
+	}
+	bound, err := (commandprogram.CatalogBinder{}).Bind(spec, args)
+	if err != nil || len(bound.Operands()) == 0 {
+		return "", false
+	}
+	_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
+	if err != nil {
+		return "", false
+	}
+	tc := root.ToolContext()
+	effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
+	if err != nil {
+		return "", false
+	}
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	return commandmode.SelectDatabaseMode(bound, entry.Records() || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+}
+
 func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
-		spec, ok, err := commandprogram.ResolveCommand(args)
-		if err != nil || !ok {
-			return "", false
-		}
-		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, args)
-		if err != nil || len(bound.Operands()) == 0 {
-			return "", false
-		}
-		_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
-		if err != nil {
-			return "", false
-		}
-		tc := root.ToolContext()
-		effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
-		if err != nil {
-			return "", false
-		}
-		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-		return commandmode.SelectDatabaseMode(bound, entry.Records() || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
@@ -181,15 +197,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				result, err := shell.Run(ctx, in)
 				gate.Finish(ctx, result, err)
-				for _, u := range result.UncreditedRecordReads {
-					tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
-						Relation:     u.Relation,
-						EvidenceKind: u.EvidenceKind,
-						Reason:       u.Reason,
-						DirectQuery:  u.DirectQuery,
-						RootID:       rootID,
-					})
-				}
+				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, rootID)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
