@@ -252,13 +252,20 @@ func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID strin
 		round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
 		excludeOpenings = true
 	}
-	return listOutstandingWithQueries(ctx, s.q, w.ID, recipient, framedName, actor.SessionID, round, excludeOpenings, opts.Limit, opts.MaxBytes)
+	return listOutstandingWithQueries(ctx, s.q, w.ID, recipient, framedName, actor.SessionID, 0, round, excludeOpenings, opts.Limit, opts.MaxBytes)
 }
 
 // ListOutstandingWorkerInstructionsTx lists a worker's outstanding coordinator
 // instructions inside a caller-owned transaction using the single definition
 // of outstanding messages.
 func (s *Store) ListOutstandingWorkerInstructionsTx(ctx context.Context, tx *sql.Tx, workerID string, limit, maxBytes int) (OutstandingPage, error) {
+	return s.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, workerID, 0, limit, maxBytes)
+}
+
+// ListOutstandingWorkerInstructionsAfterTx lists a worker's outstanding
+// coordinator instructions with sequence strictly greater than afterSeq inside
+// a caller-owned transaction using the single definition of outstanding messages.
+func (s *Store) ListOutstandingWorkerInstructionsAfterTx(ctx context.Context, tx *sql.Tx, workerID string, afterSeq int64, limit, maxBytes int) (OutstandingPage, error) {
 	q := s.q.WithTx(tx)
 	w, err := q.GetWorker(ctx, strings.TrimSpace(workerID))
 	if db.IsNoRows(err) {
@@ -267,7 +274,7 @@ func (s *Store) ListOutstandingWorkerInstructionsTx(ctx context.Context, tx *sql
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, sql.NullInt64{}, false, limit, maxBytes)
+	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, afterSeq, sql.NullInt64{}, false, limit, maxBytes)
 }
 
 func listOutstandingWithQueries(
@@ -277,6 +284,7 @@ func listOutstandingWithQueries(
 	recipient Role,
 	framedName string,
 	readerSessionID string,
+	afterSeq int64,
 	round sql.NullInt64,
 	excludeOpenings bool,
 	limit, maxBytes int,
@@ -292,6 +300,7 @@ func listOutstandingWithQueries(
 	rows, err := q.ListOutstandingWorkerMessages(ctx, db.ListOutstandingWorkerMessagesParams{
 		WorkerID:        workerID,
 		RecipientRole:   string(recipient),
+		AfterSeq:        afterSeq,
 		RoundOrdinal:    round,
 		ExcludeOpenings: excludeFlag,
 		ReaderSessionID: readerSessionID,

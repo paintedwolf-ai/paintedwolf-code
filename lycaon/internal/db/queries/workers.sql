@@ -143,6 +143,7 @@ LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = sqlc.arg(recipient_role)
+  AND m.seq > sqlc.arg(after_seq)
   AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
   AND b.seq IS NULL

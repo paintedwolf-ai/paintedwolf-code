@@ -132,19 +132,28 @@ func (s *SQLStore) settleWorkerRoundTx(
 	}
 
 	var opening workerrecords.OutstandingPage
+	var postStopCount int
 	if s.records != nil {
 		opening, err = s.records.ListOutstandingWorkerInstructionsTx(ctx, tx, w.ID, workerrecords.MaxFrameInstructions, workerrecords.MaxFrameInstructionBytes)
 		if err != nil {
 			return settlementOutcome{}, err
 		}
+		if w.StopRequestedAt.Valid && w.StopRequestedSeq.Valid {
+			postStop, err := s.records.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, w.ID, w.StopRequestedSeq.Int64, 1, workerrecords.MaxFrameInstructionBytes)
+			if err != nil {
+				return settlementOutcome{}, err
+			}
+			postStopCount = len(postStop.Messages)
+		}
 	}
 
 	facts := workerstate.SettlementFacts{
-		JobCanceled:             settledRow.CancelRequestedAt.Valid || result.Status == string(api.WorkerStatusCanceled),
+		JobCanceled:             settledRow.CancelRequestedAt.Valid || settledRow.Status == string(api.WorkerStatusCanceled) || result.Status == string(api.WorkerStatusCanceled),
 		JobFailed:               result.Status == string(api.WorkerSummaryStatusFailed),
 		Provenance:              api.WorkerResultProvenance(strings.TrimSpace(string(result.Provenance))),
 		LegStatus:               legStatus,
 		OutstandingInstructions: len(opening.Messages),
+		PostStopInstructions:    postStopCount,
 		WorkerClosed:            w.ClosedAt.Valid,
 		StopRequested:           w.StopRequestedAt.Valid,
 		ChangedFiles:            changedFiles,

@@ -155,6 +155,41 @@ func TestDecideSettlementArchitectureTable(t *testing.T) {
 			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "", OutstandingInstructions: 1},
 			want:  noNext,
 		},
+		{
+			name:  "canceled_by_stop_with_post_stop_instruction_admits_instruction",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, Provenance: api.WorkerResultProvenanceStopped, PostStopInstructions: 1},
+			want:  admitInst,
+		},
+		{
+			name:  "canceled_by_stop_with_closeout_and_post_stop_instruction_admits_instruction",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, Provenance: api.WorkerResultProvenanceCancelCompleteLeg, LegStatus: "partial", PostStopInstructions: 1},
+			want:  admitInst,
+		},
+		{
+			name:  "canceled_by_stop_with_only_pre_stop_instructions_stops",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, Provenance: api.WorkerResultProvenanceStopped, OutstandingInstructions: 2, PostStopInstructions: 0},
+			want:  noNext,
+		},
+		{
+			name:  "canceled_without_stop_requested_never_admits",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: false, PostStopInstructions: 1},
+			want:  noNext,
+		},
+		{
+			name:  "canceled_by_stop_with_post_stop_instruction_closed_worker_stops",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, PostStopInstructions: 1, WorkerClosed: true},
+			want:  noNext,
+		},
+		{
+			name:  "canceled_by_stop_with_post_stop_instruction_records_refusal",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, PostStopInstructions: 1, Refusal: api.WorkerRoundNextRefusedSpendLimit},
+			want:  workerstate.SettlementDecision{Refused: api.WorkerRoundNextRefusedSpendLimit},
+		},
+		{
+			name:  "canceled_by_stop_with_post_stop_instruction_bypasses_results_waiting",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, PostStopInstructions: 1, ResultsAhead: 0, UnhandledResults: 5},
+			want:  admitInst,
+		},
 	}
 
 	for _, tc := range rows {

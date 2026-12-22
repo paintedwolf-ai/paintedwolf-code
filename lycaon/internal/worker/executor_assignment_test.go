@@ -1751,3 +1751,216 @@ func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
 		}
 	})
 }
+
+// Decision D60 / Invariants I1 & I5: an instruction sent while its worker is
+// stopping starts a round (started_by=instruction) when the stopped round
+// settles and clears the stop, across every canceled-round settlement path
+// including immediate stop. Pre-stop instructions alone never restart a stopped
+// worker, and policy refusals are recorded without clearing the stop.
+func TestStoppedRoundSettlementWithPostStopInstructions(t *testing.T) {
+	t.Run("post_stop_instruction_on_running_round_admits_next_round_and_clears_stop", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		_ = f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-1",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+
+		pre, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "pre-1"}, f.worker.WorkerID, workerrecords.MessageSpec{
+			Body: "earlier waiting instruction",
+		})
+		testutil.FailErr(t, "append pre-stop", err)
+
+		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "request stop", err)
+		_, err = f.q.RequestCancellation(t.Context(), "job-1")
+		testutil.FailErr(t, "request cancellation", err)
+
+		post, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "post-1"}, f.worker.WorkerID, workerrecords.MessageSpec{
+			Body: "stop that and do this",
+		})
+		testutil.FailErr(t, "append post-stop", err)
+
+		// Stop remains recorded until the new round is admitted at settlement.
+		wBefore, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
+		testutil.FailErr(t, "worker before cancel settle", err)
+		if !wBefore.StopRequestedAt.Valid || !wBefore.StopRequestedSeq.Valid || wBefore.StopRequestedSeq.Int64 != pre.Seq {
+			t.Fatalf("stop before settle = (at=%v seq=%v), want valid seq=%d", wBefore.StopRequestedAt, wBefore.StopRequestedSeq, pre.Seq)
+		}
+
+		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", &api.WorkerResult{
+			Status:     string(api.WorkerStatusCanceled),
+			Provenance: api.WorkerResultProvenanceStopped,
+		}))
+
+		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds after cancel settle", err)
+		wantNextJob := NextRoundJobID("job-1")
+		if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[0].NextRefused != "" ||
+			rounds[1].JobID != wantNextJob || rounds[1].StartedBy != api.WorkerRoundStartedByInstruction {
+			t.Fatalf("rounds = %+v, want round 1 next=2 and round 2 job=%s started_by=instruction", rounds, wantNextJob)
+		}
+
+		wAfter, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
+		testutil.FailErr(t, "worker after cancel settle", err)
+		if wAfter.StopRequestedAt.Valid || wAfter.StopRequestedSeq.Valid {
+			t.Fatalf("stop not cleared after round 2 admission: at=%v seq=%v", wAfter.StopRequestedAt, wAfter.StopRequestedSeq)
+		}
+
+		frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
+		testutil.FailErr(t, "round 2 frame", err)
+		if !ok || frame.Ordinal != 2 || len(frame.Instructions) != 2 ||
+			frame.Instructions[0].Seq != pre.Seq || frame.Instructions[1].Seq != post.Seq {
+			t.Fatalf("round 2 opening = %+v (ok=%v), want [%d %d]", frame.Instructions, ok, pre.Seq, post.Seq)
+		}
+
+		sb, admitted, err := f.records.SettlementRoundStartedBy(t.Context(), wantNextJob)
+		testutil.FailErr(t, "settlement started by", err)
+		if !admitted || sb != api.WorkerRoundStartedByInstruction {
+			t.Fatalf("SettlementRoundStartedBy = (%q, %v), want (instruction, true)", sb, admitted)
+		}
+
+		// Repeat FinishCanceled is a no-op and admits no third round.
+		testutil.FailErr(t, "repeat finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+		rounds2, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds after repeat", err)
+		if len(rounds2) != 2 {
+			t.Fatalf("repeat FinishCanceled admitted extra round: %+v", rounds2)
+		}
+	})
+
+	t.Run("immediate_stop_on_pending_round_with_post_stop_instruction_admits_next_round", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		_, err := f.q.Enqueue(t.Context(), api.WorkerTask{
+			ID:              "job-1",
+			ProjectID:       testdbseed.DefaultProjectID,
+			ParentSessionID: testdbseed.DefaultSessionID,
+			ChildSessionID:  "child-1",
+			AgentType:       "repo-researcher",
+			Prompt:          "initial work",
+			Brief:           "Inspect parser",
+			ExecutionTarget: api.ExecutionTargetLocal,
+			Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead},
+		})
+		testutil.FailErr(t, "enqueue job-1", err)
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-1"}, f.worker.WorkerID, workerrecords.RoundSpec{
+			JobID: "job-1", StartedBy: api.WorkerRoundStartedByDispatch, ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit round 1", err)
+
+		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "request stop", err)
+		post, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "post-imm"}, f.worker.WorkerID, workerrecords.MessageSpec{
+			Body: "redirect immediately",
+		})
+		testutil.FailErr(t, "append post-stop", err)
+
+		testutil.FailErr(t, "immediate cancel", f.q.Cancel(t.Context(), "job-1", nil))
+
+		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds after immediate cancel", err)
+		if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[1].StartedBy != api.WorkerRoundStartedByInstruction {
+			t.Fatalf("rounds = %+v, want round 2 started_by=instruction", rounds)
+		}
+		wAfter, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
+		testutil.FailErr(t, "worker after immediate cancel", err)
+		if wAfter.StopRequestedAt.Valid || wAfter.StopRequestedSeq.Valid {
+			t.Fatalf("stop not cleared on immediate stop admission: at=%v seq=%v", wAfter.StopRequestedAt, wAfter.StopRequestedSeq)
+		}
+		frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
+		testutil.FailErr(t, "round 2 frame", err)
+		if !ok || len(frame.Instructions) != 1 || frame.Instructions[0].Seq != post.Seq {
+			t.Fatalf("round 2 opening = %+v, want [%d]", frame.Instructions, post.Seq)
+		}
+	})
+
+	t.Run("pre_stop_instruction_only_leaves_worker_stopped", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		_ = f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-1",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		pre, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "pre-only"}, f.worker.WorkerID, workerrecords.MessageSpec{
+			Body: "sent before stop",
+		})
+		testutil.FailErr(t, "append pre-stop", err)
+		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "request stop", err)
+		_, err = f.q.RequestCancellation(t.Context(), "job-1")
+		testutil.FailErr(t, "request cancellation", err)
+
+		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+
+		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds", err)
+		if len(rounds) != 1 || rounds[0].NextRound != 0 {
+			t.Fatalf("pre-stop instruction restarted stopped worker: %+v", rounds)
+		}
+		wAfter, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
+		testutil.FailErr(t, "worker", err)
+		if !wAfter.StopRequestedAt.Valid {
+			t.Fatal("stop cleared without admitting a round")
+		}
+		out, err := f.records.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
+			Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
+		})
+		testutil.FailErr(t, "outstanding", err)
+		if len(out.Messages) != 1 || out.Messages[0].Seq != pre.Seq {
+			t.Fatalf("pre-stop outstanding = %+v, want [%d]", out.Messages, pre.Seq)
+		}
+	})
+
+	t.Run("blocked_post_stop_instruction_starts_nothing", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		_ = f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-1",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "request stop", err)
+		_, err = f.q.RequestCancellation(t.Context(), "job-1")
+		testutil.FailErr(t, "request cancellation", err)
+		post, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "post-blk"}, f.worker.WorkerID, workerrecords.MessageSpec{
+			Body: "screened post-stop",
+		})
+		testutil.FailErr(t, "append post-stop", err)
+		testutil.FailErr(t, "block post-stop", f.records.RecordBlock(t.Context(), f.child, f.worker.WorkerID, post.Seq, workerrecords.BlockReasonScreened))
+
+		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds", err)
+		if len(rounds) != 1 || rounds[0].NextRound != 0 {
+			t.Fatalf("blocked post-stop instruction admitted round: %+v", rounds)
+		}
+	})
+
+	t.Run("post_stop_instruction_policy_refusal_records_next_refused_and_keeps_stop", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+			return api.WorkerRoundNextRefusedSpendLimit, nil
+		}
+		_ = f.seedAndClaim(t, api.WorkerTask{
+			ID:    "job-1",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		}, nil)
+		_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "request stop", err)
+		_, err = f.q.RequestCancellation(t.Context(), "job-1")
+		testutil.FailErr(t, "request cancellation", err)
+		_, err = f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "post-ref"}, f.worker.WorkerID, workerrecords.MessageSpec{
+			Body: "new direction",
+		})
+		testutil.FailErr(t, "append post-stop", err)
+
+		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+		testutil.FailErr(t, "rounds", err)
+		if len(rounds) != 1 || rounds[0].NextRound != 0 || rounds[0].NextRefused != api.WorkerRoundNextRefusedSpendLimit {
+			t.Fatalf("rounds = %+v, want next_refused=spend_limit", rounds)
+		}
+		wAfter, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
+		testutil.FailErr(t, "worker", err)
+		if !wAfter.StopRequestedAt.Valid {
+			t.Fatal("stop cleared despite refusal")
+		}
+	})
+}
