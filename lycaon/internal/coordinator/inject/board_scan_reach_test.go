@@ -19,7 +19,7 @@ func scanLimitedSnapshot(multiRoot bool) api.BoardSnapshot {
 	snap := api.BoardSnapshot{
 		PackContentHash: "h-scan-reach",
 		Scans: &api.BoardScansSlice{
-			CurrentAssessment: &api.BoardScanAssessment{
+			CurrentAssessment: &api.BoardScanSummary{
 				AssessmentID:   "pass-reach-1",
 				WarningSummary: "opengrep timed_out",
 			},
