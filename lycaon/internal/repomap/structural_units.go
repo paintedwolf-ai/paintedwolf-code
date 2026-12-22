@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -105,9 +106,9 @@ func extractStructuralUnits(
 		endPt := node.EndPoint()
 		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, int(startPt.Row), int(endPt.Row), int(endPt.Column))
 
-		// Handle embedded <script>/<style> in HTML and Vue with exact host-line mapping.
-		if (langName == "html" || langName == "vue") && (kind == "script_element" || kind == "style_element") {
-			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind)
+		// Handle embedded blocks declared by the shared filekind grammar contract.
+		if embSpec, ok := filekind.EmbeddedElement(langName, kind); ok {
+			emb := analyzeEmbeddedElement(ctx, lang, node, src, embSpec)
 			embedded.units = append(embedded.units, emb.units...)
 			embedded.calls = append(embedded.calls, emb.calls...)
 			embedded.callables = append(embedded.callables, emb.callables...)
@@ -384,17 +385,14 @@ func normalizeStructuralUnits(units []StructuralUnit) ([]StructuralUnit, bool) {
 	return out, truncated
 }
 
-func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string) embeddedAnalysis {
+func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, spec filekind.EmbeddedElementSpec) embeddedAnalysis {
 	var rawNode *gotreesitter.Node
-	embLangName := "javascript"
-	if elemKind == "style_element" {
-		embLangName = "css"
-	}
+	embLangName := spec.DefaultLang
 	for i := 0; i < int(elem.NamedChildCount()); i++ {
 		child := elem.NamedChild(i)
 		ct := child.Type(hostLang)
-		if ct == "start_tag" && elemKind == "script_element" {
-			if langVal, ok := startTagAttributeValue(hostLang, child, src, "lang"); ok {
+		if ct == "start_tag" && spec.LangAttr != "" {
+			if langVal, ok := startTagAttributeValue(hostLang, child, src, spec.LangAttr); ok {
 				switch strings.ToLower(langVal) {
 				case "ts", "typescript":
 					embLangName = "typescript"

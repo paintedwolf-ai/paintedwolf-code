@@ -4,9 +4,25 @@ import (
 	"strings"
 )
 
+// EmbeddedElementSpec declares one embedded sub-language element hosted by a
+// document grammar (such as <script> or <style> elements in HTML/Vue). Both
+// reach-family eligibility and CST embedded-block dispatch derive from this
+// single contract.
+type EmbeddedElementSpec struct {
+	ElementKind string // CST node kind in the host grammar (e.g. "script_element")
+	DefaultLang string // default embedded grammar name (e.g. "javascript", "css")
+	LangAttr    string // optional start_tag attribute selecting a dialect (e.g. "lang")
+}
+
+var htmlEmbeddedElements = []EmbeddedElementSpec{
+	{ElementKind: "script_element", DefaultLang: "javascript", LangAttr: "lang"},
+	{ElementKind: "style_element", DefaultLang: "css"},
+}
+
 type supportedLanguageSpec struct {
 	name     string
 	callable bool
+	embedded []EmbeddedElementSpec
 }
 
 // supportedLanguageSpecs is the single owner for supported grammar identifiers
@@ -30,7 +46,7 @@ var supportedLanguageSpecs = []supportedLanguageSpec{
 	{name: "groovy", callable: true},
 	{name: "hack", callable: true},
 	{name: "hcl", callable: false},
-	{name: "html", callable: false},
+	{name: "html", callable: false, embedded: htmlEmbeddedElements},
 	{name: "java", callable: true},
 	{name: "javascript", callable: true},
 	{name: "json", callable: false},
@@ -55,7 +71,7 @@ var supportedLanguageSpecs = []supportedLanguageSpec{
 	{name: "solidity", callable: true},
 	{name: "swift", callable: true},
 	{name: "typescript", callable: true},
-	{name: "vue", callable: false},
+	{name: "vue", callable: false, embedded: htmlEmbeddedElements},
 	{name: "xml", callable: false},
 	{name: "yaml", callable: false},
 }
@@ -75,6 +91,41 @@ func SupportedLanguages() []string {
 		out[i] = spec.name
 	}
 	return out
+}
+
+// EmbeddedElements returns the declared embedded sub-language elements hosted
+// by lang, derived from the single supportedLanguageSpecs grammar contract.
+func EmbeddedElements(lang string) []EmbeddedElementSpec {
+	norm := strings.ToLower(strings.TrimSpace(lang))
+	if parent, ok := supportedDialects[norm]; ok {
+		norm = parent
+	}
+	spec, ok := supportedLanguageByName[norm]
+	if !ok || len(spec.embedded) == 0 {
+		return nil
+	}
+	out := make([]EmbeddedElementSpec, len(spec.embedded))
+	copy(out, spec.embedded)
+	return out
+}
+
+// EmbeddedElement looks up the embedded sub-language contract for elementKind
+// inside host grammar lang.
+func EmbeddedElement(lang, elementKind string) (EmbeddedElementSpec, bool) {
+	norm := strings.ToLower(strings.TrimSpace(lang))
+	if parent, ok := supportedDialects[norm]; ok {
+		norm = parent
+	}
+	spec, ok := supportedLanguageByName[norm]
+	if !ok {
+		return EmbeddedElementSpec{}, false
+	}
+	for _, emb := range spec.embedded {
+		if emb.ElementKind == elementKind {
+			return emb, true
+		}
+	}
+	return EmbeddedElementSpec{}, false
 }
 
 // LanguageForPath resolves a path to a supported grammar name, or "" when the
