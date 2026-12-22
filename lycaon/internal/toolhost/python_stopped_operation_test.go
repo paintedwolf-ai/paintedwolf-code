@@ -908,12 +908,12 @@ with open("/workspace/doc.txt", "w") as f:
 		if stop == nil || stop.Code != "COMMAND_DATABASE_STOPPED" {
 			t.Fatalf("got %+v, want COMMAND_DATABASE_STOPPED", stop)
 		}
-		if stop.Data["database_partial_settlement"] != true || stop.Data["database_commits"] != int64(1) || stop.Data["database_overlay_pending"] != true || stop.Data["database_restore_available"] != true {
-			t.Fatalf("confirmed commit/outbox facts lost: %+v", stop.Data)
+		if stop.Data["database_partial_settlement"] != true || stop.Data["database_commits"] != int64(1) || stop.Data["database_kind"] != "file_conflict" || stop.Data["database_restore_available"] != true || stop.Data["database_overlay_pending"] == true {
+			t.Fatalf("confirmed commit/file-conflict facts unexpected: %+v", stop.Data)
 		}
 		*env.observed = nil
 		oarErr := env.block.RejectObservation(t.Context(), "python", toolcontract.CoordinatorProfileID, map[string]any{"code": code}, stop)
-		if oarErr == nil || !strings.Contains(oarErr.Error(), "Confirmed database commits in this invocation: 1.") || !strings.Contains(oarErr.Error(), "File overlay publication is pending in the outbox.") || !strings.Contains(oarErr.Error(), "Do not retry already-committed effects") {
+		if oarErr == nil || !strings.Contains(oarErr.Error(), "Confirmed database commits in this invocation: 1.") || !strings.Contains(oarErr.Error(), "Host-only restore is available for the committed database receipt.") || !strings.Contains(oarErr.Error(), "Do not retry already-committed effects") {
 			t.Fatalf("unexpected OAR recovery action: %v", oarErr)
 		}
 		for _, steps := range *env.observed {
