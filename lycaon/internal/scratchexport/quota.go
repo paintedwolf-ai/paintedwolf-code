@@ -116,7 +116,17 @@ func MeasureScratchDirBytesContext(ctx context.Context, scratchRoot string) (int
 
 type quotaScan struct {
 	done chan struct{}
+	gen  uint64
 	err  error
+}
+
+type sessionQuotaEntry struct {
+	gen       uint64
+	used      int64
+	epoch     uint64
+	diskKnown bool
+	reserved  map[string]int64
+	settled   map[string]int64
 }
 
 // SessionQuota is a thread-safe per-session byte quota tracker with idempotent
@@ -125,13 +135,14 @@ type SessionQuota struct {
 	maxBytes int64
 	diskUsed func(ctx context.Context, sessionID string) (int64, error)
 
+	// Package-private test hooks for deterministic interleaving without sleeps.
+	afterRefreshHook func(sessionID string)
+	beforeWaitHook   func(sessionID string, attempt int)
+	afterWaitHook    func(sessionID string, attempt int)
+
 	mu         sync.Mutex
-	used       map[string]int64
-	reserved   map[string]map[string]int64
-	settled    map[string]map[string]int64
-	epoch      map[string]uint64
-	diskKnown  map[string]bool
-	sessionGen map[string]uint64
+	nextGen    uint64
+	sessions   map[string]*sessionQuotaEntry
 	activeScan map[string]*quotaScan
 }
 
@@ -142,14 +153,23 @@ func NewSessionQuota(maxBytes int64) *SessionQuota {
 	}
 	return &SessionQuota{
 		maxBytes:   maxBytes,
-		used:       make(map[string]int64),
-		reserved:   make(map[string]map[string]int64),
-		settled:    make(map[string]map[string]int64),
-		epoch:      make(map[string]uint64),
-		diskKnown:  make(map[string]bool),
-		sessionGen: make(map[string]uint64),
+		sessions:   make(map[string]*sessionQuotaEntry),
 		activeScan: make(map[string]*quotaScan),
 	}
+}
+
+func (q *SessionQuota) ensureSessionLocked(sessionID string) *sessionQuotaEntry {
+	if entry := q.sessions[sessionID]; entry != nil {
+		return entry
+	}
+	q.nextGen++
+	entry := &sessionQuotaEntry{
+		gen:      q.nextGen,
+		reserved: make(map[string]int64),
+		settled:  make(map[string]int64),
+	}
+	q.sessions[sessionID] = entry
+	return entry
 }
 
 // SetDiskUsageFunc installs a live occupied-bytes reader for session scratch
@@ -166,77 +186,135 @@ func (q *SessionQuota) SetDiskUsageFunc(fn func(ctx context.Context, sessionID s
 	q.mu.Unlock()
 }
 
-func (q *SessionQuota) refreshDiskUsed(ctx context.Context, sessionID string) error {
-	for attempt := 0; attempt < 2; attempt++ {
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func (q *SessionQuota) refreshDiskUsed(ctx context.Context, sessionID string) (uint64, error) {
+	const maxWaitAttempts = 2
+	for attempt := 0; attempt < maxWaitAttempts; attempt++ {
 		if ctx != nil && ctx.Err() != nil {
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 		q.mu.Lock()
 		fn := q.diskUsed
 		if fn == nil {
 			q.mu.Unlock()
-			return nil
+			return 0, nil
 		}
 		if existing := q.activeScan[sessionID]; existing != nil {
+			beforeWait := q.beforeWaitHook
+			waitHook := q.afterWaitHook
 			q.mu.Unlock()
+			if beforeWait != nil {
+				beforeWait(sessionID, attempt)
+			}
 			if ctx == nil {
 				<-existing.done
 			} else {
 				select {
 				case <-existing.done:
 				case <-ctx.Done():
-					return ctx.Err()
+					return 0, ctx.Err()
 				}
 			}
-			// If the leader failed only because its own context was cancelled
-			// while our context is still live, retry once as leader.
-			if existing.err != nil && (errors.Is(existing.err, context.Canceled) || errors.Is(existing.err, context.DeadlineExceeded)) && (ctx == nil || ctx.Err() == nil) {
+			if waitHook != nil {
+				waitHook(sessionID, attempt)
+			}
+			if existing.err == nil {
+				return existing.gen, nil
+			}
+			if isContextErr(existing.err) && (ctx == nil || ctx.Err() == nil) {
 				continue
 			}
-			return existing.err
+			return 0, existing.err
 		}
+		entry := q.ensureSessionLocked(sessionID)
 		scan := &quotaScan{done: make(chan struct{})}
 		q.activeScan[sessionID] = scan
-		startEpoch := q.epoch[sessionID]
-		startGen := q.sessionGen[sessionID]
-		wasKnown := q.diskKnown[sessionID]
+		startGen := entry.gen
+		startEpoch := entry.epoch
 		q.mu.Unlock()
 
+		return q.runLeaderScan(ctx, sessionID, fn, scan, startGen, startEpoch)
+	}
+	return 0, fmt.Errorf("%w: disk usage measurement superseded by cancelled scans", ErrScratchUnavailable)
+}
+
+func (q *SessionQuota) runLeaderScan(
+	ctx context.Context,
+	sessionID string,
+	fn func(ctx context.Context, sessionID string) (int64, error),
+	scan *quotaScan,
+	startGen uint64,
+	startEpoch uint64,
+) (uint64, error) {
+	const maxColdAttempts = 2
+	var finalGen uint64
+	var finalErr error
+	defer func() {
+		q.mu.Lock()
+		if q.activeScan[sessionID] == scan {
+			delete(q.activeScan, sessionID)
+		}
+		scan.gen = finalGen
+		scan.err = finalErr
+		close(scan.done)
+		q.mu.Unlock()
+	}()
+
+	for coldAttempt := 0; coldAttempt < maxColdAttempts; coldAttempt++ {
+		if ctx != nil && ctx.Err() != nil {
+			finalErr = ctx.Err()
+			return 0, finalErr
+		}
 		bytes, err := fn(ctx, sessionID)
 
 		q.mu.Lock()
-		delete(q.activeScan, sessionID)
-		disposed := q.sessionGen[sessionID] != startGen
-		retryCold := false
-		if err == nil && !disposed {
-			if bytes < 0 {
-				bytes = 0
-			}
-			if q.epoch[sessionID] == startEpoch {
-				// No local mutation occurred during the scan: snapshot is fresh.
-				q.used[sessionID] = bytes
-				q.diskKnown[sessionID] = true
-				q.epoch[sessionID]++
-			} else if !wasKnown && attempt == 0 {
-				// Cold-start scan raced with a concurrent Settle/SetUsed: retry once
-				// for a coherent post-mutation snapshot without overwriting newer usage.
-				retryCold = true
-			} else if bytes > q.used[sessionID] {
-				// Stale snapshot after a concurrent Settle: never lower newer usage.
-				q.used[sessionID] = bytes
-				q.diskKnown[sessionID] = true
-			}
+		cur := q.sessions[sessionID]
+		if cur == nil || cur.gen != startGen {
+			q.mu.Unlock()
+			finalErr = fmt.Errorf("%w: session disposed during quota measurement", ErrScratchUnavailable)
+			return 0, finalErr
 		}
-		scan.err = err
-		close(scan.done)
-		q.mu.Unlock()
-
-		if retryCold {
+		if err != nil {
+			q.mu.Unlock()
+			finalErr = err
+			return 0, finalErr
+		}
+		if bytes < 0 {
+			bytes = 0
+		}
+		if cur.epoch == startEpoch {
+			cur.used = bytes
+			cur.diskKnown = true
+			cur.epoch++
+			finalGen = cur.gen
+			q.mu.Unlock()
+			return finalGen, nil
+		}
+		if !cur.diskKnown && coldAttempt == 0 {
+			// Cold-start scan raced with a concurrent Settle/SetUsed: keep this
+			// singleflight scan open so waiters stay blocked until the replacement
+			// scan yields a coherent measurement for startGen.
+			startEpoch = cur.epoch
+			q.mu.Unlock()
 			continue
 		}
-		return err
+		if cur.diskKnown {
+			if bytes > cur.used {
+				cur.used = bytes
+			}
+			finalGen = cur.gen
+			q.mu.Unlock()
+			return finalGen, nil
+		}
+		q.mu.Unlock()
+		finalErr = fmt.Errorf("%w: session quota state changed repeatedly before coherent measurement", ErrScratchUnavailable)
+		return 0, finalErr
 	}
-	return nil
+	finalErr = fmt.Errorf("%w: exhausted bounded quota measurement attempts", ErrScratchUnavailable)
+	return 0, finalErr
 }
 
 // SetUsed initializes or refreshes committed usage for sessionID.
@@ -248,8 +326,9 @@ func (q *SessionQuota) SetUsed(sessionID string, bytes int64) {
 		bytes = 0
 	}
 	q.mu.Lock()
-	q.used[sessionID] = bytes
-	q.epoch[sessionID]++
+	entry := q.ensureSessionLocked(sessionID)
+	entry.used = bytes
+	entry.epoch++
 	q.mu.Unlock()
 }
 
@@ -260,7 +339,10 @@ func (q *SessionQuota) Used(sessionID string) int64 {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.used[sessionID]
+	if entry := q.sessions[sessionID]; entry != nil {
+		return entry.used
+	}
+	return 0
 }
 
 // Reserved returns in-flight reserved bytes for sessionID.
@@ -270,12 +352,15 @@ func (q *SessionQuota) Reserved(sessionID string) int64 {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.reservedSumLocked(sessionID)
+	return q.reservedSumLocked(q.sessions[sessionID])
 }
 
-func (q *SessionQuota) reservedSumLocked(sessionID string) int64 {
+func (q *SessionQuota) reservedSumLocked(entry *sessionQuotaEntry) int64 {
+	if entry == nil {
+		return 0
+	}
 	var total int64
-	for _, n := range q.reserved[sessionID] {
+	for _, n := range entry.reserved {
 		total += n
 	}
 	return total
@@ -289,12 +374,24 @@ func (q *SessionQuota) Available(ctx context.Context, sessionID string) (int64, 
 	if ctx != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	if err := q.refreshDiskUsed(ctx, sessionID); err != nil {
+	measuredGen, err := q.refreshDiskUsed(ctx, sessionID)
+	if err != nil {
 		return 0, err
+	}
+	if q.afterRefreshHook != nil {
+		q.afterRefreshHook(sessionID)
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	avail := q.maxBytes - q.used[sessionID] - q.reservedSumLocked(sessionID)
+	entry := q.sessions[sessionID]
+	if q.diskUsed != nil && (entry == nil || entry.gen != measuredGen || !entry.diskKnown) {
+		return 0, fmt.Errorf("%w: session quota state superseded before read", ErrScratchUnavailable)
+	}
+	var used int64
+	if entry != nil {
+		used = entry.used
+	}
+	avail := q.maxBytes - used - q.reservedSumLocked(entry)
 	if avail < 0 {
 		return 0, nil
 	}
@@ -312,32 +409,47 @@ func (q *SessionQuota) Reserve(ctx context.Context, sessionID, occurrenceID stri
 	if bytes < 0 {
 		return nil, fmt.Errorf("%w: negative reservation %d", ErrQuotaExceeded, bytes)
 	}
-	if err := q.refreshDiskUsed(ctx, sessionID); err != nil {
+	measuredGen, err := q.refreshDiskUsed(ctx, sessionID)
+	if err != nil {
 		return nil, err
+	}
+	if q.afterRefreshHook != nil {
+		q.afterRefreshHook(sessionID)
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if _, done := q.settled[sessionID][occurrenceID]; done {
+	var entry *sessionQuotaEntry
+	if q.diskUsed != nil {
+		entry = q.sessions[sessionID]
+		if entry == nil || entry.gen != measuredGen || !entry.diskKnown {
+			return nil, fmt.Errorf("%w: session quota state superseded before admission", ErrScratchUnavailable)
+		}
+	} else {
+		entry = q.ensureSessionLocked(sessionID)
+	}
+	if _, done := entry.settled[occurrenceID]; done {
 		return func() {}, nil
 	}
-	existing := q.reserved[sessionID][occurrenceID]
+	existing := entry.reserved[occurrenceID]
 	delta := bytes - existing
-	avail := q.maxBytes - q.used[sessionID] - q.reservedSumLocked(sessionID)
+	avail := q.maxBytes - entry.used - q.reservedSumLocked(entry)
 	if delta > avail {
 		return nil, fmt.Errorf("%w: need %d bytes, %d available of %d", ErrQuotaExceeded, bytes, max(0, avail), q.maxBytes)
 	}
-	if q.reserved[sessionID] == nil {
-		q.reserved[sessionID] = make(map[string]int64)
-	}
-	q.reserved[sessionID][occurrenceID] = bytes
+	entry.reserved[occurrenceID] = bytes
+	admittedGen := entry.gen
 
 	release := func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if _, done := q.settled[sessionID][occurrenceID]; done {
+		cur := q.sessions[sessionID]
+		if cur == nil || cur.gen != admittedGen {
 			return
 		}
-		delete(q.reserved[sessionID], occurrenceID)
+		if _, done := cur.settled[occurrenceID]; done {
+			return
+		}
+		delete(cur.reserved, occurrenceID)
 	}
 	return release, nil
 }
@@ -355,13 +467,11 @@ func (q *SessionQuota) Hold(ctx context.Context, sessionID, occurrenceID string,
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if _, done := q.settled[sessionID][occurrenceID]; done {
+	entry := q.ensureSessionLocked(sessionID)
+	if _, done := entry.settled[occurrenceID]; done {
 		return nil
 	}
-	if q.reserved[sessionID] == nil {
-		q.reserved[sessionID] = make(map[string]int64)
-	}
-	q.reserved[sessionID][occurrenceID] = bytes
+	entry.reserved[occurrenceID] = bytes
 	return nil
 }
 
@@ -371,7 +481,9 @@ func (q *SessionQuota) ReleaseHold(sessionID, occurrenceID string) {
 		return
 	}
 	q.mu.Lock()
-	delete(q.reserved[sessionID], occurrenceID)
+	if entry := q.sessions[sessionID]; entry != nil {
+		delete(entry.reserved, occurrenceID)
+	}
 	q.mu.Unlock()
 }
 
@@ -387,32 +499,26 @@ func (q *SessionQuota) Settle(ctx context.Context, sessionID, occurrenceID strin
 		finalBytes = 0
 	}
 	q.mu.Lock()
-	if _, done := q.settled[sessionID][occurrenceID]; done {
+	entry := q.ensureSessionLocked(sessionID)
+	if _, done := entry.settled[occurrenceID]; done {
 		q.mu.Unlock()
 		return nil
 	}
-	delete(q.reserved[sessionID], occurrenceID)
-	if q.settled[sessionID] == nil {
-		q.settled[sessionID] = make(map[string]int64)
-	}
-	q.settled[sessionID][occurrenceID] = finalBytes
-	q.used[sessionID] += finalBytes
-	q.epoch[sessionID]++
+	delete(entry.reserved, occurrenceID)
+	entry.settled[occurrenceID] = finalBytes
+	entry.used += finalBytes
+	entry.epoch++
 	q.mu.Unlock()
 	return nil
 }
 
-// ForgetSession removes quota accounting for a cleaned-up session.
+// ForgetSession removes quota accounting for a cleaned-up session without
+// retaining a per-session tombstone.
 func (q *SessionQuota) ForgetSession(sessionID string) {
 	if q == nil {
 		return
 	}
 	q.mu.Lock()
-	delete(q.used, sessionID)
-	delete(q.reserved, sessionID)
-	delete(q.settled, sessionID)
-	delete(q.epoch, sessionID)
-	delete(q.diskKnown, sessionID)
-	q.sessionGen[sessionID]++
+	delete(q.sessions, sessionID)
 	q.mu.Unlock()
 }
