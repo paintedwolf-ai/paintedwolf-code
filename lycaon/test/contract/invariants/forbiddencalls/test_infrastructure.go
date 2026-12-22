@@ -123,6 +123,7 @@ var testInfrastructure = []invariants.Invariant{{
 	},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/git/manager_introspection_test.go:initGitRepo", Reason: "seeds the manager introspection repository"},
+		{Key: "internal/git/fast_ref_test.go:initGitRepo", Reason: "seeds the fast-ref-base fixture with a main branch and one committed file"},
 		{Key: "internal/git/option_injection_test.go:optionInjectionRepo", Reason: "prepares the repository used to exercise option injection"},
 		{Key: "internal/git/last_touch_test.go:TestGitManagerLastTouchByPath", Reason: "sets up per-path history"},
 		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitIgnoresRepoHooksPath", Reason: "isolates repository hook configuration"},
