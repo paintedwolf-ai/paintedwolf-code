@@ -562,8 +562,8 @@ func assertSuppressedDatabaseStoppedDelivery(t *testing.T, refusal *guidance.Ref
 		t.Fatalf("unexpected matched rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 	}
 	assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "when", 1, 0)
-	assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "next_steps[0]", 0, 1)
-	assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "next_steps[1]", 0, 1)
+	assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "steps[0].when", 0, 1)
+	assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "steps[1].when", 0, 1)
 	if len(obs.steps) != 1 || obs.steps[0].ruleID != "COMMAND_DATABASE_STOPPED" || obs.steps[0].resolved.Err != nil || len(obs.steps[0].resolved.Calls) != 0 {
 		t.Fatalf("expected exactly one scoped next-step evaluation with 0 suppressed calls, got %+v", obs.steps)
 	}
@@ -622,7 +622,9 @@ func TestPythonDatabaseSettlementStopFromProductionSettlement(t *testing.T) {
 			t.Fatalf("unexpected positive control rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 		}
 		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "when", 1, 0)
-		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "next_steps[0]", 1, 0)
+		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "steps[0].when", 1, 0)
+		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "steps[0].reach", 1, 0)
+		assertRuleBranchTaken(t, obs, "COMMAND_DATABASE_STOPPED", "steps[1].when", 0, 1)
 		if len(obs.steps) != 1 || obs.steps[0].ruleID != "COMMAND_DATABASE_STOPPED" || obs.steps[0].resolved.Err != nil || len(obs.steps[0].resolved.Calls) != 1 {
 			t.Fatalf("positive control expected 1 permissible recovery call, got %+v", obs.steps)
 		}
