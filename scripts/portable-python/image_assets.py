@@ -16,32 +16,39 @@ STANDALONE_MARKER = "standalone-kit.json"
 STANDALONE_LAYOUT = {"layout": "standalone"}
 
 
+def _has_local_module(root: Path, module_name: str) -> bool:
+    parts = module_name.split(".")
+    for i in range(1, len(parts)):
+        if not (root.joinpath(*parts[:i]) / "__init__.py").is_file():
+            return False
+    target = root.joinpath(*parts)
+    return (target / "__init__.py").is_file() or target.with_suffix(".py").is_file()
+
+
 @dataclass(frozen=True)
 class BuilderLayout:
     script_dir: Path
     standalone: bool
     policy_dir: Path
 
-    def load_module(self, module_name: str, required_files: tuple[str, ...]) -> Any:
+    def load_module(self, module_name: str) -> Any:
         if self.standalone:
-            root = self.script_dir.resolve()
-            for rel in required_files:
-                if not (root / rel).is_file():
-                    raise ModuleNotFoundError(
-                        f"standalone builder kit at {root} is missing {rel}",
-                        name=module_name,
-                    )
+            root = self.script_dir
+            if not _has_local_module(root, module_name):
+                raise ModuleNotFoundError(
+                    f"standalone builder kit at {root} is missing {module_name}",
+                    name=module_name,
+                )
             root_str = str(root)
             if not sys.path or sys.path[0] != root_str:
                 sys.path.insert(0, root_str)
             module = importlib.import_module(module_name)
             origin = getattr(module, "__file__", None)
-            if Path(__file__).resolve().parent == root:
-                if origin is None or not Path(origin).resolve().is_relative_to(root):
-                    raise ImportError(
-                        f"standalone builder kit expected {module_name} inside {root}, got {origin!r}",
-                        name=module_name,
-                    )
+            if origin is None or not Path(origin).resolve().is_relative_to(root):
+                raise ImportError(
+                    f"standalone builder kit expected {module_name} inside {root}, got {origin!r}",
+                    name=module_name,
+                )
             return module
         return importlib.import_module(module_name)
 
@@ -83,10 +90,7 @@ def resolve_builder_layout(script_dir: Path) -> BuilderLayout:
 
 
 BUILDER_LAYOUT = resolve_builder_layout(Path(__file__).resolve().parent)
-_license_policy = BUILDER_LAYOUT.load_module(
-    "license_policy",
-    ("license_policy/__init__.py", "license_policy/blueoak-copyleft.json"),
-)
+_license_policy = BUILDER_LAYOUT.load_module("license_policy")
 GuestLicense = _license_policy.GuestLicense
 guest_license = _license_policy.guest_license
 

@@ -35,20 +35,15 @@ from image_assets import (  # noqa: E402
     BUILDER_LAYOUT,
     apply_wasi_package_patches,
     install_bundled_fonts,
-    resolve_builder_layout,
     write_third_party_notices,
 )
 
-LAYOUT = (
-    BUILDER_LAYOUT
-    if BUILDER_LAYOUT.script_dir == SCRIPT_DIR
-    else resolve_builder_layout(SCRIPT_DIR)
-)
-POLICY_DIR = LAYOUT.policy_dir
-download_file = LAYOUT.load_module(
-    "ci_policy.download",
-    ("ci_policy/__init__.py", "ci_policy/download.py"),
-).download_file
+if BUILDER_LAYOUT.script_dir != SCRIPT_DIR:
+    raise ImportError(
+        f"builder layout mismatch: expected {SCRIPT_DIR}, got {BUILDER_LAYOUT.script_dir}"
+    )
+POLICY_DIR = BUILDER_LAYOUT.policy_dir
+download_file = BUILDER_LAYOUT.load_module("ci_policy.download").download_file
 
 PINNED_CPYTHON_WASM_SHA256 = "be0a1d02d3fae2b9e69513f76bab1ae98f2981729ca6ed0ff78b08c644cf18df"
 PINNED_METERED_WASM_SHA256 = "a699cd6448c346ff92c60c8869cec49a358b9cf27b79795e810139163e868a21"

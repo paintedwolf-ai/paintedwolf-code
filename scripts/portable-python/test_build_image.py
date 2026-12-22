@@ -306,12 +306,24 @@ class BuildImageTests(unittest.TestCase):
 
     def test_standalone_builder_rejects_broken_import_policy(self):
         with tempfile.TemporaryDirectory() as td:
-            kit = standalone_builder(Path(td))
+            root = Path(td)
+            kit = standalone_builder(root)
+            load_wasi_imports = load_builder()["load_wasi_imports"]
             policy = kit / "wasi-imports.json"
             rows = json.loads(policy.read_text())
+            no_pythonpath_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
             policy.unlink()
             with self.assertRaises(FileNotFoundError):
-                runpy.run_path(str(kit / BUILDER.name))
+                load_wasi_imports(policy)
+            missing_run = subprocess.run(
+                [sys.executable, "-B", str(kit / BUILDER.name), "--help"],
+                cwd=root,
+                env=no_pythonpath_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(missing_run.returncode, 0)
+            self.assertIn("FileNotFoundError", missing_run.stderr)
             for i, group in enumerate(rows):
                 for replacement in ([], [group, group], [group[:1]], [[None]],
                                     [group + [group[1]]], [group + [rows[i - 1][1]]],
@@ -319,7 +331,17 @@ class BuildImageTests(unittest.TestCase):
                     with self.subTest(group=group[0], replacement=replacement):
                         policy.write_text(json.dumps(rows[:i] + replacement + rows[i + 1:]))
                         with self.assertRaises(ValueError):
-                            runpy.run_path(str(kit / BUILDER.name))
+                            load_wasi_imports(policy)
+            policy.write_text(json.dumps(rows[1:]))
+            invalid_run = subprocess.run(
+                [sys.executable, "-B", str(kit / BUILDER.name), "--help"],
+                cwd=root,
+                env=no_pythonpath_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(invalid_run.returncode, 0)
+            self.assertIn("ValueError", invalid_run.stderr)
 
     def test_builder_rejects_unverified_or_unsuitable_inputs(self):
         with tempfile.TemporaryDirectory() as td:
