@@ -2316,6 +2316,29 @@ func (q *Queries) RecordWorkerResultCriteriaOutcomes(ctx context.Context, arg Re
 	return result.RowsAffected()
 }
 
+const recordWorkerStopRequested = `-- name: RecordWorkerStopRequested :execrows
+UPDATE workers
+SET stop_requested_at = COALESCE(stop_requested_at, ?1),
+    stop_requested_seq = next_message_seq - 1,
+    updated_at = ?1
+WHERE id = ?2 AND closed_at IS NULL
+`
+
+type RecordWorkerStopRequestedParams struct {
+	RequestedAt string `json:"requested_at"`
+	ID          string `json:"id"`
+}
+
+// A coordinator stop always advances stop_requested_seq to the current message
+// sequence so an instruction sent before this stop does not restart the worker.
+func (q *Queries) RecordWorkerStopRequested(ctx context.Context, arg RecordWorkerStopRequestedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested, arg.RequestedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setWorkerResultChangeState = `-- name: SetWorkerResultChangeState :execrows
 INSERT INTO worker_result_dispositions (
     result_id, worker_id, change_state, change_operation_id, landed_change_id, shelve_reason, changed_at
@@ -2390,6 +2413,8 @@ type SetWorkerStopRequestedParams struct {
 	ID          string `json:"id"`
 }
 
+// Host fencing records a stop only if none is recorded yet, preserving any
+// earlier stop_requested_seq across fencing retries.
 func (q *Queries) SetWorkerStopRequested(ctx context.Context, arg SetWorkerStopRequestedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setWorkerStopRequested, arg.RequestedAt, arg.ID)
 	if err != nil {
