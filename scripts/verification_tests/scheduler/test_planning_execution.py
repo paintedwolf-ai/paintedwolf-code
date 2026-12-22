@@ -378,7 +378,8 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(key(base), key({**base, "SHLVL": "2", "CLAUDE_CODE_SESSION_ID": "a", "TERM": "x"}))
         # The engine's own namespace is this run's state, so it never splits requests.
         self.assertEqual(key(base), key({**base, "LYCAON_DEBUG_SESSION_DIR": "/c/debug/boot-a"}))
-        for env in ({**base, "PATH": "two"}, {**base, "PW_NEW_INPUT": "value"}, {**base, "GOFLAGS": "-tags=x"}):
+        for env in ({**base, "PATH": "two"}, {**base, "JAVA_HOME": "/jdk"},
+                    {**base, "PW_NEW_INPUT": "value"}, {**base, "GOFLAGS": "-tags=x"}):
             with self.subTest(env=env):
                 self.assertNotEqual(key(base), key(env))
         self.assertNotEqual(key(base), key(base, root.parent))
@@ -386,7 +387,8 @@ class PlanningTests(unittest.TestCase):
     def test_only_declared_variables_reach_shared_execution(self):
         agent = {"CODEX_THREAD_ID": "one", "CLAUDE_CODE_SESSION_ID": "two", "CLAUDE_CODE_MESSAGING_TOKEN": "secret",
                  "SENTRY-TRACE": "trace", "SSH_AUTH_SOCK": "/socket", "TERM": "xterm"}
-        declared = {"PATH": "/bin", "HOME": "/home/user", "GOFLAGS": "-mod=mod", "LC_ALL": "C",
+        declared = {"PATH": "/bin", "HOME": "/home/user", "JAVA_HOME": "/jdk",
+                    "GOFLAGS": "-mod=mod", "LC_ALL": "C",
                     "PW_TEST_WORKERS": "2", "UPDATE_REPORT_GOLDEN": "1"}
         scheduler = {"PW_TEST_RESOURCE_FD": "201", "PW_TEST_EXECUTION_TICKET": "1", "PW_TEST_STAGE_EVENTS": "x"}
         # This run's state and a live network route are not inputs to a shared stage.

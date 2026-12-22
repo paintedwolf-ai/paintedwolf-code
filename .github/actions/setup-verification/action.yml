@@ -105,6 +105,16 @@ runs:
       shell: bash
       run: PYTHONPATH=scripts python3 -m ci_policy.runner_storage
 
+    - name: Select the installed JDK for macOS verification
+      if: runner.os == 'macOS' && inputs.lookup-only != 'true'
+      shell: bash
+      run: |
+        # Run the JDK directly so confined processes need no system launcher.
+        jdk="${JAVA_HOME:-$(/usr/libexec/java_home)}"
+        test -x "$jdk/bin/java"
+        printf 'JAVA_HOME=%s\n' "$jdk" >> "$GITHUB_ENV"
+        printf '%s/bin\n' "$jdk" >> "$GITHUB_PATH"
+
     - name: Set verification compiler profiles
       if: inputs.lookup-only != 'true'
       shell: bash
