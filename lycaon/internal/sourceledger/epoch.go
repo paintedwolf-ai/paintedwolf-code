@@ -399,7 +399,7 @@ func (s *History) IsVersionVisibleOnBranch(
 	projectID string,
 	branch sourcebranch.ID,
 	rootID, relPath, versionID string,
-	baselinePath string,
+	baselinePath, branchRoot string,
 	roots []projectroot.RootRef,
 ) (bool, error) {
 	if s == nil || s.sqlDB == nil {
@@ -461,26 +461,41 @@ func (s *History) IsVersionVisibleOnBranch(
 	}
 
 	// Path 2: Prove positive file membership and exact frozen ledger version
-	// identity from the worker's sealed baseline manifest. Never infer version
-	// identity by matching content digests in source_versions.
-	if strings.TrimSpace(baselinePath) == "" {
-		return false, nil
-	}
-	reader, err := workspacebaseline.Open(ctx, baselinePath, workspacebaseline.ContentStore(baselinePath))
-	if err != nil {
-		return false, nil
-	}
-	defer func() { _ = reader.Close() }()
+	// identity from either the sealed baseline manifest or (for checkpointed
+	// branches without a hashed manifest) the branch's preserved creation/refresh
+	// source snapshot. Never infer identity by matching content digests.
+	var anchor workspacebaseline.SourceVersionAnchor
+	switch {
+	case strings.TrimSpace(baselinePath) != "":
+		reader, openErr := workspacebaseline.Open(ctx, baselinePath, workspacebaseline.ContentStore(baselinePath))
+		if openErr != nil {
+			return false, nil
+		}
+		defer func() { _ = reader.Close() }()
 
-	entry, exists, err := reader.LookupIdentity(ctx, roots, rootID, relPath)
-	if err != nil || !exists || entry.Deleted || entry.Opaque || entry.SHA256 == "" {
+		entry, exists, lookupErr := reader.LookupIdentity(ctx, roots, rootID, relPath)
+		if lookupErr != nil || !exists || entry.Deleted || entry.Opaque || entry.SHA256 == "" {
+			return false, nil
+		}
+		a, anchored, anchorErr := reader.LookupSourceVersion(ctx, rootID, relPath)
+		if anchorErr != nil || !anchored || !strings.EqualFold(a.SHA256, entry.SHA256) {
+			return false, nil
+		}
+		anchor = a
+	case strings.TrimSpace(branchRoot) != "":
+		snap, ok, loadErr := workspacebaseline.LoadBranchSourceSnapshot(branchRoot)
+		if loadErr != nil || !ok {
+			return false, nil
+		}
+		a, ok := snap.Lookup(rootID, relPath)
+		if !ok {
+			return false, nil
+		}
+		anchor = a
+	default:
 		return false, nil
 	}
-	anchor, anchored, err := reader.LookupSourceVersion(ctx, rootID, relPath)
-	if err != nil || !anchored {
-		return false, nil
-	}
-	if anchor.FileID != vFile || !strings.EqualFold(anchor.SHA256, entry.SHA256) {
+	if anchor.FileID != vFile || anchor.VersionID == "" || anchor.SHA256 == "" {
 		return false, nil
 	}
 

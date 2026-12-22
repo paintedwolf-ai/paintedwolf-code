@@ -143,9 +143,9 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	reusedRoots := []projectroot.RootRef{{ID: "root-id", Label: "root", Path: round2.WorkspaceRoot, IsPrimary: true}}
 	freshRoots := []projectroot.RootRef{{ID: "root-id", Label: "root", Path: fresh.WorkspaceRoot, IsPrimary: true}}
 
-	assertVis := func(label string, br sourcebranch.ID, vid, baselinePath string, roots []projectroot.RootRef, want bool) {
+	assertVis := func(label string, br sourcebranch.ID, vid, baselinePath, branchRoot string, roots []projectroot.RootRef, want bool) {
 		t.Helper()
-		got, err := ledger.History.IsVersionVisibleOnBranch(ctx, testdbseed.DefaultProjectID, br, "root-id", "main.go", vid, baselinePath, roots)
+		got, err := ledger.History.IsVersionVisibleOnBranch(ctx, testdbseed.DefaultProjectID, br, "root-id", "main.go", vid, baselinePath, branchRoot, roots)
 		testutil.FailErr(t, label, err)
 		if got != want {
 			t.Fatalf("%s: got visible=%v want %v", label, got, want)
@@ -153,12 +153,12 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	}
 
 	// Reused worker: identical bytes ("A\n") but original v1 lineage -> v1 visible, v2 (B) and v3 (later A) withheld!
-	assertVis("reused worker sees v1 (original lane creation)", reusedBranch, v1.VersionID, round2.WorkspaceBaselinePath, reusedRoots, true)
-	assertVis("reused worker withholds v2 (B between claims)", reusedBranch, v2.VersionID, round2.WorkspaceBaselinePath, reusedRoots, false)
-	assertVis("reused worker withholds v3 (later A between claims)", reusedBranch, v3.VersionID, round2.WorkspaceBaselinePath, reusedRoots, false)
+	assertVis("reused worker sees v1 (original lane creation)", reusedBranch, v1.VersionID, round2.WorkspaceBaselinePath, round2.WorkspaceRoot, reusedRoots, true)
+	assertVis("reused worker withholds v2 (B between claims)", reusedBranch, v2.VersionID, round2.WorkspaceBaselinePath, round2.WorkspaceRoot, reusedRoots, false)
+	assertVis("reused worker withholds v3 (later A between claims)", reusedBranch, v3.VersionID, round2.WorkspaceBaselinePath, round2.WorkspaceRoot, reusedRoots, false)
 
 	// Fresh worker: identical bytes ("A\n") with v3 lineage -> v3, v2 (B), and v1 all visible!
-	assertVis("fresh worker sees v3 (creation snapshot)", freshBranch, v3.VersionID, fresh.WorkspaceBaselinePath, freshRoots, true)
-	assertVis("fresh worker sees v2 (ancestor B)", freshBranch, v2.VersionID, fresh.WorkspaceBaselinePath, freshRoots, true)
-	assertVis("fresh worker sees v1 (ancestor first A)", freshBranch, v1.VersionID, fresh.WorkspaceBaselinePath, freshRoots, true)
+	assertVis("fresh worker sees v3 (creation snapshot)", freshBranch, v3.VersionID, fresh.WorkspaceBaselinePath, fresh.WorkspaceRoot, freshRoots, true)
+	assertVis("fresh worker sees v2 (ancestor B)", freshBranch, v2.VersionID, fresh.WorkspaceBaselinePath, fresh.WorkspaceRoot, freshRoots, true)
+	assertVis("fresh worker sees v1 (ancestor first A)", freshBranch, v1.VersionID, fresh.WorkspaceBaselinePath, fresh.WorkspaceRoot, freshRoots, true)
 }

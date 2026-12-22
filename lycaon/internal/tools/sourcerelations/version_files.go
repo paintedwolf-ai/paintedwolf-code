@@ -54,7 +54,7 @@ type VersionBranchVisibilityReader interface {
 		projectID string,
 		branch sourcebranch.ID,
 		rootID, relPath, versionID string,
-		baselinePath string,
+		baselinePath, branchRoot string,
 		roots []projectroot.RootRef,
 	) (bool, error)
 }
@@ -238,7 +238,7 @@ func MaterializeVersionFile(
 	}
 	visibleOnBranch, err := checkBranchLineage(
 		ctx, ledger.Files, tctx.Identity.ProjectID, branch, root.ID, ref.RelPath, ver,
-		tctx.Source.WorkerBaselinePath, tctx.Source.Roots,
+		tctx.Source.WorkerBaselinePath, tctx.Source.WorkerBranchRoot, tctx.Source.Roots,
 	)
 	if err != nil {
 		return "", VersionMeta{}, err
@@ -291,7 +291,7 @@ func checkBranchLineage(
 	branch sourcebranch.ID,
 	rootID, relPath string,
 	ver sourceledger.RestorableVersion,
-	baselinePath string,
+	baselinePath, branchRoot string,
 	roots []projectroot.RootRef,
 ) (bool, error) {
 	if ver.RootID != rootID || ver.Path != relPath {
@@ -302,7 +302,7 @@ func checkBranchLineage(
 		// Fail closed when the source owner cannot prove branch lineage.
 		return ver.BranchID == branch, nil
 	}
-	return lineage.IsVersionVisibleOnBranch(ctx, projectID, branch, rootID, relPath, ver.ID, baselinePath, roots)
+	return lineage.IsVersionVisibleOnBranch(ctx, projectID, branch, rootID, relPath, ver.ID, baselinePath, branchRoot, roots)
 }
 
 // checkConfinedReadOnlyVersion verifies that outputRel inside cleanOutput is a
