@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 type transitionEventKind string
@@ -39,26 +41,13 @@ func (t *CoordinationDeniedTracker) spoolPath() string {
 }
 
 func (t *CoordinationDeniedTracker) appendEventLocked(ev coordinationDeniedEvent) error {
-	t.dirtyEvents = append(t.dirtyEvents, ev)
-	path := t.spoolPath()
-	if path == "" {
-		return nil
+	existing, loadErr := t.loadSpoolLocked()
+	if loadErr != nil {
+		t.dirtyEvents = append(t.dirtyEvents, ev)
+		return loadErr
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, wErr := f.Write(append(raw, '\n'))
-	sErr := f.Sync()
-	cErr := f.Close()
-	return errors.Join(wErr, sErr, cErr)
+	next := append(existing, ev)
+	return t.rewriteSpoolLocked(next)
 }
 
 func (t *CoordinationDeniedTracker) loadSpoolLocked() ([]coordinationDeniedEvent, error) {
@@ -85,7 +74,7 @@ func (t *CoordinationDeniedTracker) loadSpoolLocked() ([]coordinationDeniedEvent
 		}
 		out = append(out, ev)
 	}
-	// Preserve any in-memory tail events whose disk append previously failed.
+	// Preserve any in-memory tail events whose disk write previously failed.
 	if len(t.dirtyEvents) > len(out) {
 		out = append(out, t.dirtyEvents[len(out):]...)
 	}
@@ -113,13 +102,10 @@ func (t *CoordinationDeniedTracker) rewriteSpoolLocked(remaining []coordinationD
 		return nil
 	}
 	if len(remaining) == 0 {
-		err := os.Remove(path)
+		err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path)})
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	var buf strings.Builder
@@ -131,11 +117,13 @@ func (t *CoordinationDeniedTracker) rewriteSpoolLocked(remaining []coordinationD
 		buf.Write(raw)
 		buf.WriteByte('\n')
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(buf.String()), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(path),
+		Source:   strings.NewReader(buf.String()),
+		Mode:     0o600,
+		DirMode:  0o700,
+	})
+	return err
 }
 
 func (t *CoordinationDeniedTracker) replayEventsLocked(ctx context.Context) error {

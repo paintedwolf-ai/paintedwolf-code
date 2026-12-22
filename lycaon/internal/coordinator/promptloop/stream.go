@@ -155,7 +155,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 		dispatchedNotice = st.dispatchedCoordinationDenied
 	}
 	promptAssistant, err := l.Projection.settleAssistantStreamTurn(
-		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, dispatchedNotice.requestID, sess != nil && !sess.IsWorkerChild(),
+		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, sess != nil && !sess.IsWorkerChild(),
 	)
 	if err != nil {
 		return api.Message{}, completion, withdrawFailedDraft(err)
@@ -181,7 +181,6 @@ func (l *turnProjection) settleAssistantStreamTurn(
 	tokens []string,
 	outputID string,
 	iteration int,
-	dispatchedRequestID string,
 	coordinatorSpeaks bool,
 ) (api.Message, error) {
 	assistantMsg.Content = completion.Content
@@ -218,7 +217,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 		}
 		committed, settleErr := l.Deps.SettleModelOutput(ctx, store.ModelOutput{
 			ID: outputID, TurnAttemptID: st.attemptID, SessionID: sessionID,
-			Iteration: iteration, MessageID: assistantMsg.ID, RequestID: dispatchedRequestID,
+			Iteration: iteration, MessageID: assistantMsg.ID, RequestID: st.dispatchedCoordinationDenied.requestID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
 			Content: wireAssistant.Content, ToolCallsJSON: string(callsJSON),
 			ReasoningJSON: string(reasoningJSON), FinishReason: completion.FinishReason, CreatedAt: assistantMsg.CreatedAt,
