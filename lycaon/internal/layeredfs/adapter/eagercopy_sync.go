@@ -525,7 +525,15 @@ func syncSymlinkEntry(core *layeredfs.Core, qp layeredfs.QualifiedPath, fullPath
 	}
 	if !hasSynced || cur.Kind != layeredfs.EntrySymlink {
 		if _, err := core.Symlink(target, qp); err != nil {
-			return err
+			if !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if uErr := core.Unlink(qp, false); uErr != nil && !errors.Is(uErr, os.ErrNotExist) {
+				return uErr
+			}
+			if _, err := core.Symlink(target, qp); err != nil {
+				return err
+			}
 		}
 		synced[qp] = layeredfs.BaseCapture{Path: qp, Kind: layeredfs.EntrySymlink, Mode: fs.ModeSymlink | 0o777, Size: int64(len(target)), LinkTarget: target}
 	}

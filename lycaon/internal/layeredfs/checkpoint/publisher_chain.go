@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -194,6 +196,13 @@ func (p *Publisher) rebaseEntriesAgainstParent(parentID string, current []Manife
 			}
 			out = append(out, entry)
 		case !hasCur && hasPrev:
+			matchesLive, mErr := p.liveEntryMatchesPrev(prev)
+			if mErr != nil {
+				return nil, nil, mErr
+			}
+			if matchesLive {
+				continue
+			}
 			if prev.Base.Kind == layeredfs.EntryAbsent {
 				if prev.Deleted || prev.Kind == layeredfs.EntryAbsent {
 					continue
@@ -233,6 +242,50 @@ func (p *Publisher) rebaseEntriesAgainstParent(parentID string, current []Manife
 		}
 	}
 	return out, extraBlobs, nil
+}
+
+// liveEntryMatchesPrev checks whether the live view still holds prev's final
+// state for prev.Path (for example, when an earlier checkpoint landed into
+// trunk and a rebuilt workspace now sees that content as untouched trunk).
+func (p *Publisher) liveEntryMatchesPrev(prev ManifestEntry) (bool, error) {
+	if p.cfg.Core == nil {
+		return false, nil
+	}
+	attr, err := p.cfg.Core.Lstat(prev.Path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return prev.Deleted || prev.Kind == layeredfs.EntryAbsent, nil
+		}
+		return false, err
+	}
+	if prev.Deleted || prev.Kind == layeredfs.EntryAbsent {
+		return false, nil
+	}
+	if attr.Kind != prev.Kind || attr.Mode.Perm() != prev.Final.Mode.Perm() {
+		return false, nil
+	}
+	switch attr.Kind {
+	case layeredfs.EntryRegular:
+		if attr.Size != prev.Final.Size {
+			return false, nil
+		}
+		raw, rErr := p.cfg.Core.ReadFile(prev.Path)
+		if rErr != nil {
+			return false, rErr
+		}
+		sum := sha256.Sum256(raw)
+		return hex.EncodeToString(sum[:]) == prev.Final.SHA256, nil
+	case layeredfs.EntrySymlink:
+		target, rErr := p.cfg.Core.Readlink(prev.Path)
+		if rErr != nil {
+			return false, rErr
+		}
+		return target == prev.Final.LinkTarget, nil
+	case layeredfs.EntryDirectory:
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 // loadLaneCheckpointChain walks parentID back through checkpoints published on
