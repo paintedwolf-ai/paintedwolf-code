@@ -125,22 +125,23 @@ func TestLedgerRequiredActivePreservesFamiliesAndDurableState(t *testing.T) {
 	beforeStanding := ledger.Standing("s")
 	beforeActive := ledger.Active("s")
 	required := ledger.RequiredActive("s")
-	// Explicit request keeps web_search plus its loadable catalog-family companion
-	// fetch_url, while omitting unrelated fallback/predicted tools (verify, scan_pack).
+	// A family companion remains required even when first loaded by fallback.
 	if !required["web_search"] || !required["fetch_url"] {
 		t.Fatalf("required active missing explicit tool or family companion: %+v", required)
 	}
 	if required["verify"] || required["scan_pack"] {
 		t.Fatalf("required active retained optional tools: %+v", required)
 	}
-	// Durable standing, fullCatalog, restoration, and next turn remain untouched.
 	if !ledger.FullCatalog("s") || !reflect.DeepEqual(ledger.Active("s"), beforeActive) || !reflect.DeepEqual(ledger.Standing("s"), beforeStanding) {
 		t.Fatalf("RequiredActive mutated durable ledger state: got %+v, want %+v", ledger.Standing("s"), beforeStanding)
 	}
 	restored := NewLedger()
 	restored.Restore("s", beforeStanding, nil)
-	if !restored.FullCatalog("s") || !reflect.DeepEqual(restored.Active("s"), beforeActive) {
-		t.Fatalf("restored state drifted: %+v", restored.Standing("s"))
+	if got := restored.Standing("s"); !restored.FullCatalog("s") || !reflect.DeepEqual(got, beforeStanding) {
+		t.Fatalf("restored standing = %+v, want %+v", got, beforeStanding)
+	}
+	if active, retained := restored.Active("s"), restored.RequiredActive("s"); len(active) != 0 || len(retained) != 0 {
+		t.Fatalf("restore granted authority before catalog reconciliation: active=%v required=%v", active, retained)
 	}
 	restored.BeginTurn("s", TurnOpening{
 		OpeningMessageID: "u2",
@@ -149,5 +150,8 @@ func TestLedgerRequiredActivePreservesFamiliesAndDurableState(t *testing.T) {
 	}, Decision{})
 	if !restored.FullCatalog("s") || !reflect.DeepEqual(restored.Active("s"), beforeActive) {
 		t.Fatalf("next turn lost standing state: %+v", restored.Standing("s"))
+	}
+	if got := restored.RequiredActive("s"); !reflect.DeepEqual(got, required) {
+		t.Fatalf("reconciled required family = %v, want %v", got, required)
 	}
 }
