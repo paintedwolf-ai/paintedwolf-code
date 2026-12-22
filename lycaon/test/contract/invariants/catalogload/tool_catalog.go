@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -55,7 +54,7 @@ var toolCatalog = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		schemas := toolSchemas(r)
 		names := map[string]bool{}
-		for _, p := range profileFiles(r) {
+		for _, p := range invariants.ProfileFiles(r) {
 			for name, allowed := range p.Tools {
 				if allowed {
 					names[name] = true
@@ -160,24 +159,6 @@ func contains(items []string, item string) bool {
 		}
 	}
 	return false
-}
-
-func profileFiles(r *invariants.Run) map[string]sandbox.ToolProfile {
-	return invariants.Part(r.Corpus, "profile declarations", func() (map[string]sandbox.ToolProfile, error) {
-		scopes, err := sandbox.LoadPathScopes()
-		if err != nil {
-			return nil, err
-		}
-		profiles := map[string]sandbox.ToolProfile{}
-		for _, path := range r.Glob(packRoot + "/*/tools/profiles/*.yaml") {
-			profile, err := sandbox.ParseToolProfile(r.Bytes(path), scopes)
-			if err != nil {
-				return nil, err
-			}
-			profiles[path] = profile
-		}
-		return profiles, nil
-	})
 }
 
 // schemaOnlyTools have schemas but register at serve boot, outside the

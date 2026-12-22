@@ -65,6 +65,7 @@ const Duplicate = Configured
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 3)
 	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(rel, "lycaon/"), 4, "future")
+	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(rel, "lycaon/"), 5, "Duplicate")
 	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(registry, "lycaon/"), 4, "none")
 	files[rel] = strings.Replace(files[rel], "const Undocumented = DiscoveryStrategy(\"future\")\nconst Duplicate = Configured", "const None = DiscoveryStrategy(\"none\")", 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
@@ -109,10 +110,12 @@ func commitAgentMutationWithoutStore() { feed.Emit() }
 `,
 		"lycaon/internal/worker/promotion.go": "package worker" + importFeed + "type SQLStore struct{}; func (*SQLStore) CommitPromotion() { feed.EmitBatchTx() }",
 	}
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+	result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx", 1),
-	})), check), invariantstest.Violates, 1)
+	})), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, "internal/editordoc/commit.go", 3, "internal/editordoc/commit.go:commit")
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx; feed := struct{ EmitTx func() }{}; feed.EmitTx()", 1),
 	})), check), invariantstest.Violates, 1)

@@ -98,45 +98,34 @@ func referenced(r *invariants.Run, want map[string]*types.Const, dirs ...string)
 // only declared constants.
 func extensionDiagnosticsRegisteredAndGraded(r *invariants.Run) {
 	declared := consts(r, "internal/extpacks", func(c *types.Const) bool { return strings.HasPrefix(c.Name(), "Diag") })
-	registered := identsIn(r.Declaration("internal/extpacks", "allDiagnosticCodes").Node, false)
-	graded := identsIn(r.Declaration("internal/extpacks", "diagnosticSeverity").Node, true)
-	r.Expect(len(registered), "allDiagnosticCodes entries")
-	r.Expect(len(graded), "diagnosticSeverity rows")
-	for _, name := range sortedKeys(declared) {
-		if !slices.Contains(registered, name) {
-			r.Report("%s is declared but missing from allDiagnosticCodes", name)
-		}
-		if !slices.Contains(graded, name) {
-			r.Report("%s has no diagnosticSeverity row, so it defaults to error", name)
-		}
+	var items []snib.Item
+	for name, c := range declared {
+		items = append(items, snib.GoItem(name, c.Pos()))
 	}
-	for _, name := range registered {
-		if declared[name] == nil {
-			r.Report("allDiagnosticCodes lists %s, which is not a declared diagnostic constant", name)
-		}
+	codes := snib.Side{Name: "declared diagnostics", Items: items}
+	for _, name := range []string{"allDiagnosticCodes", "diagnosticSeverity"} {
+		d := r.Declaration("internal/extpacks", name)
+		var rows []snib.Item
+		ast.Inspect(d.Node, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			for _, elt := range lit.Elts {
+				if kv, ok := elt.(*ast.KeyValueExpr); ok && name == "diagnosticSeverity" {
+					elt = kv.Key
+				}
+				id, ok := elt.(*ast.Ident)
+				if !ok {
+					r.ReportAt(elt.Pos(), name, "%s needs a named diagnostic", name)
+					continue
+				}
+				rows = append(rows, snib.GoItem(id.Name, id.Pos()))
+			}
+			return false
+		})
+		r.Agree(codes, snib.Side{Name: name, Items: rows})
 	}
-}
-
-// identsIn lists the identifier elements of a composite literal, or its
-// identifier keys.
-func identsIn(node ast.Node, keys bool) []string {
-	var out []string
-	ast.Inspect(node, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok {
-			return true
-		}
-		for _, elt := range lit.Elts {
-			if kv, ok := elt.(*ast.KeyValueExpr); ok && keys {
-				elt = kv.Key
-			}
-			if id, ok := elt.(*ast.Ident); ok {
-				out = append(out, id.Name)
-			}
-		}
-		return false
-	})
-	return out
 }
 
 // Every WorkerPromotePathOutcome value is produced by the worker package.
@@ -145,11 +134,42 @@ func workerPromoteOutcomesAreEmitted(r *invariants.Run) {
 		named, ok := c.Type().(*types.Named)
 		return ok && named.Obj().Name() == "WorkerPromotePathOutcome"
 	})
-	used := referenced(r, declared, "internal/worker")
+	// Reading a status in a comparison does not produce it. Only count
+	// outcome constants used to populate the typed Status field.
+	used := map[string]bool{}
+	for _, pkg := range r.TypedPackages("internal/worker") {
+		for _, file := range pkg.Syntax() {
+			ast.Inspect(file, func(n ast.Node) bool {
+				kv, ok := n.(*ast.KeyValueExpr)
+				if !ok {
+					return true
+				}
+				field, ok := kv.Key.(*ast.Ident)
+				if !ok || field.Name != "Status" {
+					return true
+				}
+				switch value := ast.Unparen(kv.Value).(type) {
+				case *ast.SelectorExpr:
+					markOutcome(pkg.Info, field, value.Sel, declared, used)
+				case *ast.Ident:
+					markOutcome(pkg.Info, field, value, declared, used)
+				}
+				return true
+			})
+		}
+	}
 	for _, name := range sortedKeys(declared) {
 		if !used[name] {
-			r.Report("api.%s is never produced in internal/worker; emit it from a production path or remove it", name)
+			r.ReportAt(declared[name].Pos(), name, "api.%s is never produced in internal/worker; emit it from a production path or remove it", name)
 		}
+	}
+}
+
+func markOutcome(info *types.Info, field, value *ast.Ident, declared map[string]*types.Const, used map[string]bool) {
+	f, ok := info.ObjectOf(field).(*types.Var)
+	c := declared[value.Name]
+	if ok && f.IsField() && c != nil && info.ObjectOf(value) == c && types.Identical(f.Type(), c.Type()) {
+		used[value.Name] = true
 	}
 }
 
@@ -161,7 +181,7 @@ func workerPromoteReasonsAreReferenced(r *invariants.Run) {
 	used := referenced(r, declared, "internal/worker", "internal/session")
 	for _, name := range sortedKeys(declared) {
 		if !used[name] {
-			r.Report("api.%s is never referenced in worker or session production code", name)
+			r.ReportAt(declared[name].Pos(), name, "api.%s is never referenced in worker or session production code", name)
 		}
 	}
 }

@@ -19,21 +19,10 @@ type workflowSet struct {
 	files map[string]string
 }
 
-func workflowFiles(r *invariants.Run) []string {
-	var files []string
-	for _, f := range r.Tree(packRoot, ".yaml") {
-		if strings.HasSuffix(f.Rel, "/workflow.yaml") {
-			files = append(files, packRoot+"/"+f.Rel)
-		}
-	}
-	r.Expect(len(files), "workflow manifests")
-	return files
-}
-
 // Keep declarations alongside their sources. Resolving a chain prunes
 // unreachable phases, which would erase the very fault we want to see.
 func declarations(r *invariants.Run) workflowSet {
-	files := workflowFiles(r)
+	files := invariants.WorkflowFiles(r)
 	return invariants.Part(r.Corpus, "workflow declarations", func() (workflowSet, error) {
 		set := workflowSet{map[string]workflowdef.Manifest{}, map[string]string{}}
 		for _, file := range files {
@@ -73,7 +62,7 @@ func EachResolvedWorkflow(r *invariants.Run, check func(snib.InputSite, workflow
 // Inspect the declared predicate before schema validation can stop the load.
 func eachPhase(r *invariants.Run, check func(snib.InputSite, workflowdef.PhaseDef)) {
 	count := 0
-	for _, file := range workflowFiles(r) {
+	for _, file := range invariants.WorkflowFiles(r) {
 		var doc struct {
 			Phases []struct {
 				ID           string   `yaml:"id"`

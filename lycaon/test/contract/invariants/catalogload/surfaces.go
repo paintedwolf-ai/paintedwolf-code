@@ -150,7 +150,7 @@ var surfaces = []invariants.Invariant{{
 	Claim:   "Wait profiles must declare both HTTP and port readiness conditions.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "LoadToolProfiles")},
 	Check: func(r *invariants.Run) {
-		for file, p := range profileFiles(r) {
+		for file, p := range invariants.ProfileFiles(r) {
 			if p.ToolAllowed("wait") && (!contains(p.WaitConditions, "http_ready") || !contains(p.WaitConditions, "port_ready")) {
 				r.ReportInput(snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: p.ID}, "wait profile %s conditions %v lack http_ready or port_ready", p.ID, p.WaitConditions)
 			}

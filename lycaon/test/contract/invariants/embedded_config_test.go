@@ -27,6 +27,10 @@ func TestEmbeddedConfigMatchesCheckout(t *testing.T) {
 		config.CoordinatorSurface,
 		config.EvidenceKinds,
 		config.WebResearchProviders,
+		config.PathScopes,
+	}
+	for _, file := range corpus.Glob(invariants.ToolProfilePattern) {
+		files = append(files, config.Rel(strings.TrimPrefix(file, "lycaon/config/")))
 	}
 	names := func(entries []fs.DirEntry) []string {
 		var out []string
