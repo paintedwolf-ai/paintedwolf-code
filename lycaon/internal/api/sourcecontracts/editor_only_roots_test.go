@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 
@@ -29,7 +30,7 @@ func TestEditorOperationsWorkInProtectedAttachedRoots(t *testing.T) {
 	facts := rootfacts.Install(t)
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
-		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 	})
 	// Inspect disk only after the mutation has returned its terminal answer.
 	never := make(chan struct{})

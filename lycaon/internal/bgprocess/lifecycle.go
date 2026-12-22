@@ -54,7 +54,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 			killAsync.Kill()
 		}
 		if killPTY != nil {
-			_ = killPTY.Close()
+			r.closePTY(ctx, proc, killPTY)
 		}
 		if killScreen != nil {
 			killScreen.Close()
@@ -146,11 +146,12 @@ func (r *ProcessLifecycle) Stop(sessionID, handle string, reason TerminationReas
 	}
 	r.killProcess(proc, reason)
 	r.sweeper.onJobEnded()
-	running, hasExit, exitCode, settledReason := r.jobs.exitState(proc)
+	running, hasExit, exitCode, settledReason, liveness := r.jobs.exitState(proc)
 	out := &api.BackgroundProcessStopResult{
 		ProcessID:         handle,
 		StopRequested:     true,
 		Running:           running,
+		Liveness:          liveness,
 		TerminationReason: api.BackgroundProcessTerminationReason(settledReason),
 	}
 	if hasExit {
@@ -191,6 +192,7 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 	}
 	async := proc.async
 	pty := proc.pty
+	eventCtx := proc.eventCtx
 	screen := proc.screen
 	r.jobs.mu.Unlock()
 	if stopClosed != nil {
@@ -203,7 +205,7 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 		async.Kill()
 	}
 	if pty != nil {
-		_ = pty.Close()
+		r.output.closePTY(eventCtx, proc, pty)
 	}
 	if screen != nil {
 		screen.Close()
@@ -432,6 +434,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	}
 	r.jobs.mu.Unlock()
 	if publish != nil {
+		proc.publishMu.Lock()
 		publish(ctx, proc.ProjectID, proc.SessionID, api.BackgroundProcessEvent{
 			ProcessID:         proc.Handle,
 			SessionID:         proc.SessionID,
@@ -442,6 +445,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 			Activity:          activity,
 			TerminationReason: api.BackgroundProcessTerminationReason(completion.TerminationReason),
 		})
+		proc.publishMu.Unlock()
 	}
 	if complete != nil {
 		complete(ctx, completion)

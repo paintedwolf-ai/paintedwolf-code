@@ -7,10 +7,11 @@ package api
 type SourceViewFailureCode string
 
 const (
-	SourceViewFailureCodeUnavailable       SourceViewFailureCode = "unavailable"
-	SourceViewFailureCodeResourceLimit     SourceViewFailureCode = "resource_limit"
-	SourceViewFailureCodePreparationFailed SourceViewFailureCode = "preparation_failed"
-	SourceViewFailureCodeExpired           SourceViewFailureCode = "expired"
+	SourceViewFailureCodeUnavailable            SourceViewFailureCode = "unavailable"
+	SourceViewFailureCodeResourceLimit          SourceViewFailureCode = "resource_limit"
+	SourceViewFailureCodePreparationFailed      SourceViewFailureCode = "preparation_failed"
+	SourceViewFailureCodeExpired                SourceViewFailureCode = "expired"
+	SourceViewFailureCodeConfinementUnavailable SourceViewFailureCode = "confinement_unavailable"
 )
 
 var allSourceViewFailureCodeValues = []SourceViewFailureCode{
@@ -18,6 +19,7 @@ var allSourceViewFailureCodeValues = []SourceViewFailureCode{
 	SourceViewFailureCodeResourceLimit,
 	SourceViewFailureCodePreparationFailed,
 	SourceViewFailureCodeExpired,
+	SourceViewFailureCodeConfinementUnavailable,
 }
 
 // AllSourceViewFailureCodeValues returns every SourceViewFailureCode in vocab order.

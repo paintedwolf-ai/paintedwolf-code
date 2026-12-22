@@ -64,9 +64,11 @@ type SessionInfo struct {
 	ChunkProjections messageview.ChunkProjectionStore
 	// ReadSource loads a canonical row so synthesis can re-offer the prior
 	// record's referenced sources; false means the row no longer exists.
-	ReadSource      func(ctx context.Context, messageID string) (api.Message, bool, error) `json:"-"`
-	SessionAreas    projectroot.SessionAreas
-	AreasForSession func(sessionID string) projectroot.SessionAreas `json:"-"`
+	ReadSource func(ctx context.Context, messageID string) (api.Message, bool, error) `json:"-"`
+	// ReadSourcesAfter returns canonical rows and the first unread ordinal, or zero.
+	ReadSourcesAfter func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) `json:"-"`
+	SessionAreas     projectroot.SessionAreas
+	AreasForSession  func(sessionID string) projectroot.SessionAreas `json:"-"`
 }
 
 // SimpleCompactor implements tiered chunk-first then session summarization compaction.
@@ -84,6 +86,9 @@ func NewSimpleCompactor(cfg CompactionConfig, summary Summarizer) *SimpleCompact
 	}
 	if cfg.MinSavingsPct <= 0 {
 		cfg.MinSavingsPct = 10
+	}
+	if cfg.MaxContinuationSources <= 0 {
+		cfg.MaxContinuationSources = DefaultCompactionConfig().MaxContinuationSources
 	}
 	return &SimpleCompactor{
 		cfg:     cfg,

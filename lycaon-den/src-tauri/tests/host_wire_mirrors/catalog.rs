@@ -13,6 +13,7 @@ pub(super) const MIRRORS: &[Entry] = &[
                 ("last_error", "inhibitor diagnostics do not determine active work"),
                 ("background_processes.ended_at", "the quit prompt names a running command; lifecycle detail belongs to Running"),
                 ("background_processes.exit_code", "the quit prompt names a running command; lifecycle detail belongs to Running"),
+                ("background_processes.liveness", "the quit prompt names a running command; lifecycle detail belongs to Running"),
                 ("background_processes.root_id", "the quit prompt names a running command; lifecycle detail belongs to Running"),
                 ("background_processes.running", "the quit prompt names a running command; lifecycle detail belongs to Running"),
                 ("background_processes.session_archived", "the quit prompt names a running command; lifecycle detail belongs to Running"),
@@ -31,6 +32,7 @@ pub(super) const MIRRORS: &[Entry] = &[
             ignored: &[
                 ("ended_at", "the quit prompt names a running command; lifecycle detail belongs to Running"),
                 ("exit_code", "the quit prompt names a running command; lifecycle detail belongs to Running"),
+                ("liveness", "the quit prompt names a running command; lifecycle detail belongs to Running"),
                 ("root_id", "the quit prompt names a running command; lifecycle detail belongs to Running"),
                 ("running", "the quit prompt names a running command; lifecycle detail belongs to Running"),
                 ("session_archived", "the quit prompt names a running command; lifecycle detail belongs to Running"),

@@ -85,7 +85,7 @@ func (s *Handler) HandleOpenEditorDocument(w http.ResponseWriter, r *http.Reques
 		}
 		d, err := s.EditorDocuments.OpenByID(r.Context(), p.ID, req.DocumentID, req.DecodeAs, req.ClientID, retainedReplica(req.Replica))
 		if err != nil {
-			s.writeEditorDocumentError(w, r, err)
+			s.writeConfinedDocumentError(w, r, err)
 			return
 		}
 		document := s.editorDocumentDTO(r.Context(), d)
@@ -127,7 +127,7 @@ func (s *Handler) HandleOpenEditorDocument(w http.ResponseWriter, r *http.Reques
 	}
 	d, err := s.EditorDocuments.Open(r.Context(), p, target.Path, target.RootID, req.DecodeAs, req.ClientID, retainedReplica(req.Replica))
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	d.WorkspaceID = p.WorkspaceID()
@@ -169,7 +169,7 @@ func (s *Handler) HandleReplaceEditorDocument(w http.ResponseWriter, r *http.Req
 	}
 	d, err := s.EditorDocuments.ReplaceSnapshot(r.Context(), chi.URLParam(r, "document_id"), p.ID, editordoc.SnapshotReplacement{DocumentCommand: editordoc.DocumentCommand{HistoryVector: req.HistoryVector, SessionID: sessionID, Turn: turn, ClientID: req.ClientID, OperationID: req.OperationID, ExpectedRevision: req.ExpectedRevision}, Content: req.Content, EOL: req.EOL, MixedEOL: req.MixedEOL})
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.editorDocumentDTO(r.Context(), d))
@@ -193,7 +193,7 @@ func (s *Handler) HandleSyncEditorDocument(w http.ResponseWriter, r *http.Reques
 	}
 	d, err := s.EditorDocuments.Join(r.Context(), chi.URLParam(r, "document_id"), p.ID, editordoc.ReplicaJoin{ClientID: req.ClientID, Incarnation: req.Incarnation, Epoch: req.Epoch, Vector: req.StateVector})
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.editorReplicaFrameDTO(r.Context(), d, req.BaseSHA256))
@@ -223,7 +223,7 @@ func (s *Handler) HandleSubmitEditorDocumentUpdate(w http.ResponseWriter, r *htt
 		SessionID: sessionID, Turn: turn,
 		ClientID: req.ClientID, ReplicaID: req.ReplicaID, OperationID: req.OperationID, Epoch: req.Epoch, Update: req.Update, Vector: req.StateVector})
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	dto := s.editorReplicaFrameDTO(r.Context(), result.Document, req.BaseSHA256)
@@ -307,7 +307,7 @@ func (s *Handler) HandleDiscardEditorDocument(w http.ResponseWriter, r *http.Req
 	}
 	d, err := s.EditorDocuments.Discard(r.Context(), chi.URLParam(r, "document_id"), p.ID, editordoc.DocumentCommand{HistoryVector: req.HistoryVector, SessionID: sessionID, Turn: turn, ClientID: req.ClientID, OperationID: req.OperationID, ExpectedRevision: req.ExpectedRevision})
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.editorDocumentDTO(r.Context(), d))
@@ -334,7 +334,7 @@ func (s *Handler) HandleReloadEditorDocument(w http.ResponseWriter, r *http.Requ
 	}
 	d, err := s.EditorDocuments.Reload(r.Context(), p, chi.URLParam(r, "document_id"), editordoc.DocumentCommand{HistoryVector: req.HistoryVector, SessionID: sessionID, Turn: turn, ClientID: req.ClientID, OperationID: req.OperationID, ExpectedRevision: req.ExpectedRevision})
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.editorDocumentDTO(r.Context(), d))
@@ -357,7 +357,7 @@ func (s *Handler) HandleObserveEditorDocument(w http.ResponseWriter, r *http.Req
 	}
 	d, err := s.EditorDocuments.ObserveByID(r.Context(), p.ID, chi.URLParam(r, "document_id"), req.ClientID)
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.editorDocumentDTO(r.Context(), d))
@@ -388,7 +388,7 @@ func (s *Handler) HandleSaveEditorDocument(w http.ResponseWriter, r *http.Reques
 	}
 	d, err := s.EditorDocuments.Save(r.Context(), p, chi.URLParam(r, "document_id"), req.ClientID, req.OperationID, sessionID, turn, req.ExpectedRevision)
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.editorDocumentDTO(r.Context(), d))
@@ -489,6 +489,13 @@ func (s *Handler) EditorDocumentEventDTO(ctx context.Context, d *editordoc.Docum
 	return event
 }
 
+func (s *Handler) writeConfinedDocumentError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.responses.ConfinementError(w, r, err) {
+		return
+	}
+	s.writeEditorDocumentError(w, r, err)
+}
+
 func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Request, err error) {
 	var rejected *documentcore.Rejected
 	if errors.As(err, &rejected) {
@@ -574,7 +581,7 @@ func (s *Handler) HandleCreateEditorDocumentSnapshot(w http.ResponseWriter, r *h
 		d, err = s.EditorDocuments.Pin(r.Context(), p.ID, chi.URLParam(r, "document_id"), 0)
 	}
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusCreated, s.editorDocumentDTO(r.Context(), d))
@@ -604,7 +611,7 @@ func (s *Handler) HandleResolveEditorDocumentConflict(w http.ResponseWriter, r *
 		ClientID: req.ClientID, OperationID: req.OperationID, ExpectedRevision: req.ExpectedRevision,
 		DiskSHA256: req.DiskSHA256, Content: req.Content, EOL: req.EOL, SessionID: sessionID, Turn: turn})
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.editorDocumentDTO(r.Context(), d))

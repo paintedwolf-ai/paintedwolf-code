@@ -31,11 +31,11 @@ const (
 )
 
 type synthesisSource struct {
-	first, last     attemptSource
-	through, from   int64
-	rows            int
-	pendingDigest   string
-	provider, model string
+	first, last        attemptSource
+	through, from, gap int64
+	rows               int
+	pendingDigest      string
+	provider, model    string
 }
 
 // continuationEnrichment improves a published continuation in the background. It
@@ -77,11 +77,10 @@ func (e continuationEnrichment) schedule(ctx context.Context, sc *compaction.Sim
 }
 
 func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
-	// With no removed rows the pass only re-offers referenced sources, so its
-	// identity is the coverage range alone.
 	source := synthesisSource{
 		rows: len(originals),
 		from: snapshot.Continuation.SummaryThroughOrd, through: snapshot.Continuation.ThroughOrd,
+		gap:           snapshot.Continuation.UnsummarizedGapOrd,
 		pendingDigest: pendingSourcesDigest(snapshot.Continuation.Sources),
 		provider:      info.ProviderID, model: info.Model,
 	}
@@ -254,6 +253,9 @@ func continuationAdvanced(prior, enriched *messageview.Continuation) bool {
 	}
 	if enriched.SummaryThroughOrd < prior.SummaryThroughOrd {
 		return false
+	}
+	if prior.UnsummarizedGapOrd > 0 && (enriched.UnsummarizedGapOrd == 0 || enriched.UnsummarizedGapOrd > prior.UnsummarizedGapOrd) {
+		return true
 	}
 	priorPending := make(map[string]bool)
 	for _, src := range prior.Sources {
