@@ -172,6 +172,19 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	}
 }
 
+func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
+	t.Parallel()
+	tc := argumentCase{
+		"epoch-fast-paths-consult-watch-coverage", "internal/sourceledger/inventory.go",
+		"package sourceledger\nimport snapshot \"github.com/lycaon/lycaon/internal/sourcesnapshot\"\ntype InventoryState struct{ EpochToken string }\nfunc probe(s InventoryState) bool { return s.EpochToken == snapshot.ChangeToken()$ }\n",
+		"", " && snapshot.ChangeTokenTrusted()", 4, map[string]string{
+			"lycaon/internal/repochange/notify.go": "package repochange\ntype Epoch struct{}\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+			"lycaon/internal/sourcesnapshot/store.go": "package sourcesnapshot\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\nfunc ChangeToken() string { return \"stored\" }\nfunc ChangeTokenTrusted() bool { return watch.Coverage() }\n",
+		},
+	}
+	tc.check(t)
+}
+
 // pongoStub stands in for the template module: the render methods of
 // *Template are what the ceiling rule derives and watches.
 var pongoStub = map[string]string{

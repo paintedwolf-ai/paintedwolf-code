@@ -28,7 +28,11 @@ var watchCoverage = []invariants.Invariant{{
 		}
 		generation := epoch.Type()
 		var funcs []*epochFunc
+		reachable := map[*types.Package]bool{}
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			if !hasWorktreeDependency(pkg.Types, reachable) {
+				continue
+			}
 			for _, f := range pkg.Files {
 				f.Funcs(func(fn *ast.FuncDecl) {
 					info := inspectEpochFunc(r, pkg.Info, f, fn, generation)
@@ -45,6 +49,28 @@ var watchCoverage = []invariants.Invariant{{
 	},
 }}
 
+const internalPath = "github.com/lycaon/lycaon/internal/"
+
+// An epoch can arrive through another package's result type, even without
+// a direct import. Packages with no import path to either the epoch or its
+// stored inventory token cannot compare them or reach the watch methods.
+func hasWorktreeDependency(pkg *types.Package, memo map[*types.Package]bool) bool {
+	if result, seen := memo[pkg]; seen {
+		return result
+	}
+	if pkg.Path() == internalPath+"repochange" || pkg.Path() == internalPath+"db" || pkg.Path() == internalPath+"sourceledger" {
+		return true
+	}
+	memo[pkg] = false
+	for _, dep := range pkg.Imports() {
+		if hasWorktreeDependency(dep,memo) {
+			memo[pkg] = true
+			break
+		}
+	}
+	return memo[pkg]
+}
+
 type epochFunc struct {
 	key        string
 	id         invariants.Identity
@@ -54,9 +80,9 @@ type epochFunc struct {
 }
 
 func inspectEpochFunc(r *invariants.Run, typesInfo *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, generation types.Type) *epochFunc {
-	const watch = "github.com/lycaon/lycaon/internal/repochange"
+	const watch = internalPath+"repochange"
 	id, _, _ := invariants.IdentityOf(typesInfo.Defs[fn.Name])
-	info := &epochFunc{key: file.Rel + ":" + fn.Name.Name, id: id}
+	info := &epochFunc{key: file.Rel + ":" + invariants.FuncName(fn), id: id}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.BinaryExpr:
@@ -101,11 +127,42 @@ func comparesGeneration(r *invariants.Run, file *invariants.GoFile, info *types.
 		if types.Identical(typ, generation) {
 			usesGeneration = true
 		}
-		if sel, ok := ast.Unparen(operand).(*ast.SelectorExpr); ok && types.Identical(info.TypeOf(sel.X), generation) {
+		if sel, ok := ast.Unparen(operand).(*ast.SelectorExpr); ok && worktreeField(info, sel, generation) {
 			usesGeneration = true
 		}
 	}
 	return usesGeneration
+}
+
+// Source inventory persists the ChangeToken of worktree generations as a
+// string. Compare the declaring type as well as the field name.
+func worktreeField(info *types.Info, sel *ast.SelectorExpr, generation types.Type) bool {
+	if info.Selections[sel] == nil {
+		return false
+	}
+	t := types.Unalias(info.TypeOf(sel.X))
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(ptr.Elem())
+	}
+	if types.Identical(t,generation) {
+		return true
+	}
+	named, ok := t.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return false
+	}
+	field := sel.Sel.Name
+	switch named.Obj().Pkg().Path()+"."+named.Obj().Name() {
+	case internalPath+"repochange.Event":
+		return field == "EpochBootID" || field == "WorktreeEpoch" || field == "FirstWorktreeEpoch" || field == "OpenedEpoch"
+	case internalPath+"sourceledger.InventoryState":
+		return field == "EpochToken"
+	case internalPath+"sourceledger.InventoryRequest":
+		return field == "requestedEpoch"
+	case internalPath+"db.GetSourceInventoryStateRow", internalPath+"db.SourceInventoryState":
+		return field == "CompletedEpoch" || field == "RequestedEpoch"
+	}
+	return false
 }
 
 // Follow declared call edges backwards. Receiver identity matters even when
@@ -135,20 +192,14 @@ func propagateWatchCoverage(funcs []*epochFunc) {
 
 // epochTrustExemptions document checks whose callers own watch freshness.
 var epochTrustExemptions = []invariants.Exemption{
-	{Key: "internal/search/code_progress.go:candidatePageScan", Reason: "rejects splicing generations; the sole caller resolves each page via openStore, which checks watch coverage, or a fresh dependency index that reconciles before reading"},
-	{Key: "internal/app/sessions/credential_index.go:current", Reason: "consults repochange.Coverage through the index's injected coverage func"},
-	{Key: "internal/app/sessions/credential_index.go:next", Reason: "consults repochange.Coverage through the index's injected coverage func"},
-	{Key: "internal/briefingstore/store.go:checkEpoch", Reason: "compares SQLite briefing cache_epoch invalidation counter, not filesystem watch state"},
-	{Key: "internal/briefingstore/targets.go:Resolve", Reason: "compares SQLite briefing cache_epoch invalidation counter, not filesystem watch state"},
-	{Key: "internal/browser/timeline_record.go:sampleRegions", Reason: "compares in-page DOM geometry counter, not filesystem watch state"},
-	{Key: "internal/editordoc/service.go:projectionVector", Reason: "compares retained CRDT replica identity to select a differential update; source freshness is established by the observed document open"},
-	{Key: "internal/sourceledger/publication_authorship.go:recordPublicationAuthorship", Reason: "compares CRDT identity epochs on retained document versions, not filesystem observation freshness"},
-	{Key: "internal/sourceledger/recorded_text_authors.go:recordedTextAuthors", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
-	{Key: "internal/repochange/debounce.go:NotifyWorktreeChanges", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/epoch_continuity.go:ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
+	{Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},
+	{Key: "internal/search/code_progress.go:CodeExecutor.candidatePageScan", Reason: "rejects splicing generations; the sole caller resolves each page via openStore, which checks watch coverage, or a fresh dependency index that reconciles before reading"},
+	{Key: "internal/app/sessions/credential_index.go:credentialIndex.current", Reason: "consults repochange.Coverage through the index's injected coverage func"},
+	{Key: "internal/app/sessions/credential_index.go:credentialIndex.next", Reason: "consults repochange.Coverage through the index's injected coverage func"},
+	{Key: "internal/repochange/debounce.go:debouncer.NotifyWorktreeChanges", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/publication.go:PublicationAfter", Reason: "looks up an in-flight notification in the current process; cache consumers separately verify observation coverage"},
-	{Key: "internal/sourcecatalog/refresh.go:buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
-	{Key: "internal/sourcecatalog/store_core.go:settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
-	{Key: "internal/sourceledger/inventory.go:InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
+	{Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
+	{Key: "internal/sourceledger/inventory.go:Inventory.InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
 }
