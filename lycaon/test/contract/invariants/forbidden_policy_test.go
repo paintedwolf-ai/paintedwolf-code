@@ -24,14 +24,6 @@ func MatchCommandPattern() {}
 func probe(command, label string) bool { return strings.HasPrefix($, "git") }
 `, "command", "label", 4, nil,
 		}, {
-			"sensitive-path-classification-has-one-source", "internal/sensitivepath/check.go",
-			`package sensitivepath
-type Catalog struct{}
-func (*Catalog) Match(string) {}
-func (*Catalog) ClassifyResolved(string) {}
-func probe(c *Catalog) { c.$("file") }
-`, "Match", "ClassifyResolved", 5, nil,
-		}, {
 			"gate-layer-branches-on-machine-state-not-prose", "internal/gate/check.go",
 			"package gate\nimport \"strings\"\nfunc probe(input string) bool { return strings.Contains(input, \"$\") }\n",
 			"permission denied", "EACCES", 3,
@@ -39,6 +31,21 @@ func probe(c *Catalog) { c.$("file") }
 		},
 	} {
 		t.Run(tc.rule, tc.check)
+	}
+	for _, method := range []string{"Match", "MatchCovering"} {
+		t.Run(method, func(t *testing.T) {
+			tc := argumentCase{
+				"sensitive-path-classification-has-one-source", "internal/sensitivepath/check.go",
+				`package sensitivepath
+type Catalog struct{}
+func (*Catalog) Match(string) {}
+func (*Catalog) MatchCovering(string) {}
+func (*Catalog) ClassifyResolved(string) {}
+func probe(c *Catalog) { c.$("file") }
+`, method, "ClassifyResolved", 6, nil,
+			}
+			tc.check(t)
+		})
 	}
 	t.Run("publication", func(t *testing.T) {
 		tc := argumentCase{
