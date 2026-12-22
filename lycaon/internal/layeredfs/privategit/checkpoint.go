@@ -175,9 +175,10 @@ func captureCheckpointGitState(
 	return cp, nil
 }
 
-// HasDivergence reports whether any initialized private Git repository for
-// viewID (primary or secondary root) has diverged from its initial refs or HEAD
-// (e.g. a commit-only round that did not modify working-tree files).
+// HasDivergence reports whether the primary or any secondary root repository
+// for viewID (the repositories that checkpoint publication and landing import)
+// has diverged from its initial state (for example, a commit-only round that
+// did not modify working-tree files).
 func (m *Manager) HasDivergence(ctx context.Context, viewID string) (bool, error) {
 	if diverged, err := m.viewHasDivergence(ctx, viewID); err != nil || diverged {
 		return diverged, err
@@ -191,29 +192,36 @@ func (m *Manager) HasDivergence(ctx context.Context, viewID string) (bool, error
 }
 
 func (m *Manager) viewHasDivergence(ctx context.Context, viewID string) (bool, error) {
-	metrics, initialized := m.RepoMetrics(viewID, ".")
-	if !initialized || metrics.State != StateReady {
-		return false, nil
-	}
 	view, err := getManagedView(m, viewID)
 	if err != nil {
-		return false, err
-	}
-	if err := syncViewGitOverlay(view); err != nil {
-		return false, err
+		return false, nil
 	}
 	view.mu.Lock()
 	repo := view.repos["."]
 	if repo == nil {
+		lookup, err := establishedRepoLocked(m, view, ".") //nolint:contextcheck // Hydration checks durable local metadata synchronously.
+		if err != nil {
+			view.mu.Unlock()
+			return false, err
+		}
+		if !lookup.established {
+			view.mu.Unlock()
+			return false, nil
+		}
+		repo = view.repos["."]
+	}
+	if repo == nil || repo.metrics.State != StateReady || repo.privateGitDir == "" {
 		view.mu.Unlock()
 		return false, nil
 	}
 	privGitDir := repo.privateGitDir
 	initialHead := repo.initialHeadOID
-	initialRefs := make(map[string]string, len(repo.initialRefs))
-	maps.Copy(initialRefs, repo.initialRefs)
+	initialRefs := maps.Clone(repo.initialRefs)
 	view.mu.Unlock()
 
+	if err := syncViewGitOverlay(view); err != nil {
+		return false, err
+	}
 	_, headOID, _, err := resolveHeadState(privGitDir)
 	if err != nil {
 		return false, err
@@ -221,12 +229,17 @@ func (m *Manager) viewHasDivergence(ctx context.Context, viewID string) (bool, e
 	if headOID != initialHead {
 		return true, nil
 	}
-	_, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, privGitDir)
-	if err != nil {
-		return false, err
-	}
-	if !maps.Equal(currentRefs, initialRefs) {
-		return true, nil
+	// Legacy durable records written before initial_refs existed have no starting
+	// ref map; skip the ref-map equality check so unchanged legacy workers do not
+	// falsely report divergence (HEAD and stash checks above/below still apply).
+	if len(initialRefs) > 0 {
+		_, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, privGitDir)
+		if err != nil {
+			return false, err
+		}
+		if !maps.Equal(currentRefs, initialRefs) {
+			return true, nil
+		}
 	}
 	return resolveRefInGitDir(privGitDir, "refs/stash") != "", nil
 }
