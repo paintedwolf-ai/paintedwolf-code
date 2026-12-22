@@ -80,23 +80,29 @@ func TestGitRelationsDivergentWorkerBranchThroughCommandPath(t *testing.T) {
 	baseConfigure := f.Configure
 
 	t.Run("coordinator_sees_main_and_shared_root_record_readers", func(t *testing.T) {
-		var rootReaderCalled string
 		f.Configure = func(tc *tools.ToolContext) {
 			baseConfigure(tc)
 			tc.Host.RootRecordReaders = func(rootID string) *recordrelations.Readers {
-				rootReaderCalled = rootID
-				return &recordrelations.Readers{}
+				return &recordrelations.Readers{
+					GitRefs: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.GitRefsRow, []recordrelations.Incomplete, error) {
+						return []recordrelations.GitRefsRow{{
+							RootId: rootID,
+							Name:   "refs/tags/composed-provider",
+							Kind:   "tag",
+							Sha:    mainSHA,
+							IsHead: 0,
+						}}, nil, nil
+					},
+				}
 			}
 		}
-		got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" "SELECT sha FROM git_commits; SELECT path FROM git_status"`)
+		got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" "SELECT c.sha, r.name FROM git_commits c JOIN git_refs r ON c.root_id = r.root_id AND c.sha = r.sha; SELECT path FROM git_status"`)
 		if got.Status != 0 {
 			t.Fatalf("coordinator query status=%d stderr=%q stdout=%q", got.Status, got.Stderr, got.Stdout)
 		}
-		if rootReaderCalled == "" {
-			t.Fatal("shared tc.Host.RootRecordReaders was not invoked on root open")
-		}
-		if !strings.Contains(got.Stdout, mainSHA) || strings.Contains(got.Stdout, workerSHA) {
-			t.Fatalf("coordinator commits mismatch: got %q, want mainSHA %s without workerSHA %s", got.Stdout, mainSHA, workerSHA)
+		wantJoined := mainSHA + "|refs/tags/composed-provider"
+		if !strings.Contains(got.Stdout, wantJoined) || strings.Contains(got.Stdout, workerSHA) {
+			t.Fatalf("coordinator composed join mismatch: got %q, want %q without workerSHA %s", got.Stdout, wantJoined, workerSHA)
 		}
 		if !strings.Contains(got.Stdout, "main_dirty.txt") || strings.Contains(got.Stdout, "worker_dirty.txt") {
 			t.Fatalf("coordinator status mismatch: got %q", got.Stdout)
