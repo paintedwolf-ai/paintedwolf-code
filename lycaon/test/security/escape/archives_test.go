@@ -116,6 +116,7 @@ func TestBackupRejectsUnsafeSymlinkTargets(t *testing.T) {
 		"in-root parent traversal": "scripts/../scripts/run",
 	} {
 		t.Run(name+"/capture", func(t *testing.T) {
+			t.Parallel()
 			dest, _, err := captureDraftLink(t, linkRel, target)
 			if !errors.Is(err, backup.ErrCaptureIncomplete) || !strings.Contains(err.Error(), linkRel) {
 				t.Fatalf("capture of unsafe link %q: %v", target, err)
@@ -125,6 +126,7 @@ func TestBackupRejectsUnsafeSymlinkTargets(t *testing.T) {
 			}
 		})
 		t.Run(name+"/restore", func(t *testing.T) {
+			t.Parallel()
 			archive := archiveWithReplacedLink(t, path, manifest, linkRel, target)
 			restoreDir, dbPath := freshRestoreTarget(t)
 			_, err := backup.Stage(t.Context(), backup.StageOpts{
