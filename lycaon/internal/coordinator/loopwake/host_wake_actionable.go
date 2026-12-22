@@ -14,14 +14,10 @@ func HostWakeActionableFromHistory(
 	history []api.Message,
 	state surface.ImplementSessionState,
 ) bool {
-	if state.BatchPhase == batch.PhaseClosed {
+	if state.WorkerReadUnknown || state.BatchPhase == batch.PhaseClosed {
 		return false
 	}
-	if len(state.PendingOverlayIDs) > 0 {
-		return true
-	}
-	// needs_decision stays actionable while sibling workers are in flight.
-	if historyHasNeedsDecision(history) {
+	if len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0 {
 		return true
 	}
 	if state.WorkersInFlight != 0 {
@@ -33,25 +29,6 @@ func HostWakeActionableFromHistory(
 		return false
 	}
 	return true
-}
-
-func historyHasNeedsDecision(history []api.Message) bool {
-	seen := make(map[string]bool)
-	for i, since := len(history)-1, api.UserIntentBoundary(history); i >= since; i-- {
-		msg := history[i]
-		if msg.Role == api.MessageRoleAssistant && msg.Visibility == api.MessageVisibilityTranscript && isCloseoutAnswer(msg) {
-			break
-		}
-		ws := msg.WorkerSummary
-		if ws == nil || seen[ws.WorkerID] {
-			continue
-		}
-		seen[ws.WorkerID] = true
-		if ws.Status == api.WorkerSummaryStatusNeedsDecision {
-			return true
-		}
-	}
-	return false
 }
 
 // intentHasSettledCloseout reports a committed report or prose answer in the current
@@ -161,7 +138,7 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 			return ""
 		}
 		// Without a running workflow, only pending promotion or a worker decision is actionable.
-		if len(state.PendingOverlayIDs) > 0 || historyHasNeedsDecision(msgs) {
+		if len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0 {
 			return ""
 		}
 		return api.WakeReasonNonActionable
