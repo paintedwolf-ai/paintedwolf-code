@@ -68,9 +68,6 @@ type LoopWakeSignalDeps struct {
 	// OnReadRecoveryExhausted is called when bounded infrastructure recovery for
 	// an unknown worker-state read exhausts its retry budget.
 	OnReadRecoveryExhausted func(ctx context.Context, sessionID string, err error)
-	// OnSettlementBlocked is called when bounded settlement continuations
-	// exhaust without state change and no live dependency owns the next wake.
-	OnSettlementBlocked func(ctx context.Context, sessionID, reason string)
 }
 
 type LoopProcessDeps struct {

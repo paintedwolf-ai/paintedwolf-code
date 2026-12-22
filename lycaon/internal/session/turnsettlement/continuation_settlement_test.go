@@ -232,3 +232,34 @@ func TestLockedRecoveryStopsAtExhaustionAndAllowsANewTurn(t *testing.T) {
 		t.Fatalf("successor prompts = %d, pending = %t", prompts.Load(), h.svc.Pending(id))
 	}
 }
+
+func TestLockedContinuationExhaustionPublishesOnce(t *testing.T) {
+	ctx := t.Context()
+	open := progress.NewSnapshot("run-1", progress.Row{ID: "p1", State: progress.ProgressStatePending, Label: "Open step"})
+	var prompts atomic.Int32
+	var h *quiescenceHarness
+	h = newQuiescenceHarness(t, open, nil, func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+		prompts.Add(1)
+		h.svc.Begin(h.sess.ID)
+		return &promptresult.Result{}, nil
+	})
+	loop := h.rt.CoordinatorLoop()
+	lock := h.promptMutex.Acquire(h.sess.ID)
+	h.svc.Begin(h.sess.ID)
+	for range 3 {
+		lock.Lock()
+		release := loop.Admission.BeginPromptExecution(ctx, h.sess.ID)
+		err := h.svc.Finish(ctx, h.sess.ID, false, true, "")
+		release()
+		lock.Unlock()
+		testutil.FailErr(t, "finish locked turn", err)
+		testutil.FailErr(t, "drain continuation", h.svc.Drain(ctx, h.sess.ID))
+		loop.Turns.WaitForAsyncTurns(ctx)
+	}
+	testutil.FailErr(t, "repeat settlement", h.svc.SettlePending(ctx, h.sess.ID))
+	idle := collectIdleEvents(t, h.eventCh)
+	if prompts.Load() != 2 || len(idle) != 1 || idle[0].IdleDisposition != api.SessionIdleDispositionCompleted ||
+		idle[0].LastMessage != h.svc.notices[ContinuationExhaustedCode] {
+		t.Fatalf("continuations=%d idle=%+v", prompts.Load(), idle)
+	}
+}
