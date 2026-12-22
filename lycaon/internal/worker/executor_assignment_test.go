@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -512,14 +514,29 @@ func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 	})
 }
 
+type faultingOutbox struct {
+	failJobID string
+}
+
+func (o *faultingOutbox) EnqueueTx(_ context.Context, _ *sql.Tx, _ api.EventTopic, key events.PublishKey, _ any) error {
+	if o.failJobID != "" && key.ID == o.failJobID {
+		return fmt.Errorf("injected outbox failure for %s", key.ID)
+	}
+	return nil
+}
+
+func (*faultingOutbox) Notify() {}
+
 // Invariant I2: injecting a failure at every write inside CompleteJob leaves
 // one of the four allowed outcomes (here, cleanly rolled back with no partial
 // next round), and settling again after the fault clears produces exactly one
 // next round.
 func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
+	wantNextID := NextRoundJobID("job-1")
 	faults := []struct {
-		name    string
-		trigger string
+		name          string
+		trigger       string
+		failOutboxJob string
 	}{
 		{
 			name: "complete_worker_job",
@@ -552,10 +569,23 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 				BEGIN SELECT RAISE(ABORT, 'injected insert_next_job'); END`,
 		},
 		{
+			name: "allocate_worker_round_ordinal",
+			trigger: `CREATE TRIGGER fail_step BEFORE UPDATE OF next_round_ordinal ON workers
+				BEGIN SELECT RAISE(ABORT, 'injected allocate_worker_round_ordinal'); END`,
+		},
+		{
 			name: "admit_next_round",
 			trigger: `CREATE TRIGGER fail_step BEFORE INSERT ON worker_rounds
 				WHEN NEW.ordinal = 2
 				BEGIN SELECT RAISE(ABORT, 'injected admit_next_round'); END`,
+		},
+		{
+			name:          "outbox_next_job",
+			failOutboxJob: wantNextID,
+		},
+		{
+			name:          "outbox_settled_job",
+			failOutboxJob: "job-1",
 		},
 	}
 
@@ -569,9 +599,14 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 	for _, tc := range faults {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
+			outbox := &faultingOutbox{}
+			f.q.SetEventOutbox(outbox)
 			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-			_, err := f.db.ExecContext(t.Context(), tc.trigger)
-			testutil.FailErr(t, "install trigger", err)
+			if tc.trigger != "" {
+				_, err := f.db.ExecContext(t.Context(), tc.trigger)
+				testutil.FailErr(t, "install trigger", err)
+			}
+			outbox.failJobID = tc.failOutboxJob
 
 			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", false, "", "", "")
 			if err == nil || comp.Committed {
@@ -583,7 +618,6 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 			if !ok || job1.Status != api.WorkerStatusRunning {
 				t.Fatalf("after fault %s: job-1 = %+v, want running", tc.name, job1)
 			}
-			wantNextID := NextRoundJobID("job-1")
 			if nextJob, exists := f.q.Get(wantNextID); exists || nextJob != nil {
 				t.Fatalf("after fault %s: partial next job persisted: %+v", tc.name, nextJob)
 			}
@@ -594,8 +628,11 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 			}
 
 			// Clear fault, settle again, and assert exactly one next round.
-			_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER fail_step`)
-			testutil.FailErr(t, "drop trigger", err)
+			if tc.trigger != "" {
+				_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER fail_step`)
+				testutil.FailErr(t, "drop trigger", err)
+			}
+			outbox.failJobID = ""
 
 			comp, err = f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", false, "", "", "")
 			testutil.FailErr(t, "retry settle after fault", err)

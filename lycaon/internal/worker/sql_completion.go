@@ -119,7 +119,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		if mergeStatus != api.WorkerMergeStatusPending {
 			checkpointID = ""
 		}
-		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, resultID, result, mergeStatus, overlayPath, checkpointID, completedAt)
+		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, result, mergeStatus, overlayPath, checkpointID, completedAt)
 		if err != nil {
 			return JobCompletion{}, err
 		}

@@ -120,7 +120,7 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_rounds cur
-    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
     JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
     WHERE cur.job_id = worker_jobs.id
       AND prev_job.status IN ('complete', 'failed', 'canceled')
@@ -2030,7 +2030,7 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_rounds cur
-    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
     JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
     WHERE cur.job_id = worker_jobs.id
       AND prev_job.status IN ('complete', 'failed', 'canceled')
