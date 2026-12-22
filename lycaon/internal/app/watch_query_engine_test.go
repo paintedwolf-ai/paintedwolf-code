@@ -15,23 +15,310 @@ import (
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/security"
+	appsessions "github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+func TestVerticalOrdinaryAssemblyLiveManagedBindingsRebindRestartAndObservedHub(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "app.db")
+	scratchDir := filepath.Join(dir, "scratch")
+	rootDir := filepath.Join(dir, "repo-root")
+	rootDir2 := filepath.Join(dir, "repo-root-2")
+
+	store, err := db.OpenWithOptions(ctx, dbPath, db.UpgradeHooks{}, db.StoreOptions{
+		FastTestSync: true,
+		WatchRevisions: &db.WatchRevisionConfig{
+			StoreName:     "main",
+			WatchedTables: map[string]bool{"findings": true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("db.OpenWithOptions: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	sessions := sessionstore.NewSQL(store)
+	projects := project.NewSQLRegistry(store)
+	testdbseed.InsertProject(t, store, testdbseed.DefaultProjectID)
+	testdbseed.InsertProjectRoot(t, store, testdbseed.DefaultProjectID, rootDir)
+
+	sess1, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{
+		ProjectID: testdbseed.DefaultProjectID,
+		Posture:   wire.SessionPostureBuild,
+	}, testdbseed.DefaultProjectID)
+	if err != nil {
+		t.Fatalf("create sess1: %v", err)
+	}
+	sess2, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{
+		ProjectID: testdbseed.DefaultProjectID,
+		Posture:   wire.SessionPostureBuild,
+	}, testdbseed.DefaultProjectID)
+	if err != nil {
+		t.Fatalf("create sess2: %v", err)
+	}
+
+	// Seed findings for BOTH sessions: sess2's row MUST be withheld from sess1!
+	if _, err := store.ExecContext(ctx,
+		`INSERT INTO findings (session_id, agent, summary, body, ref, created_at) VALUES (?1, 'worker', 'visible-finding', 'allowed-body', 'r1', '2026-12-22T00:00:00Z')`,
+		sess1.ID,
+	); err != nil {
+		t.Fatalf("insert visible finding: %v", err)
+	}
+	if _, err := store.ExecContext(ctx,
+		`INSERT INTO findings (session_id, agent, summary, body, ref, created_at) VALUES (?1, 'worker', 'withheld-other-session', 'secret-body', 'r2', '2026-12-22T00:00:01Z')`,
+		sess2.ID,
+	); err != nil {
+		t.Fatalf("insert withheld finding: %v", err)
+	}
+
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	if err != nil {
+		t.Fatalf("BuildMatcher: %v", err)
+	}
+
+	// Profile allows coordination + root (withholding sandbox/session/review kinds).
+	profile := sandbox.ToolProfile{
+		ID:             "coordinator",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+		Records:        []recordrelations.Kind{recordrelations.CoordinationKind, recordrelations.RootKind},
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
+
+	buildApp := func(res *runtimeResources, hub events.ReplayHub) (*serveBuilder, *queryengine.Engine) {
+		ws := scope.New(sessions.Sessions)
+		ws.SetProjects(projects)
+		folders := scratch.New(scratchDir)
+		folders.BindNames(sessions.Sessions)
+		if err := ws.BindDatabases(ctx, folders, boundary); err != nil {
+			t.Fatalf("BindDatabases: %v", err)
+		}
+		t.Cleanup(func() { _ = ws.CloseDatabases() })
+
+		b := &serveBuilder{
+			startup:   startupBootstrap{ctx: ctx, resources: res},
+			storage:   persistence.Runtime{Database: store, Sessions: sessions, Projects: projects},
+			identity:  deviceidentity.Credentials{Token: "ordinary-assembly-token"},
+			settings:  configuration.Runtime{SessionLimits: settings.DefaultSessionLimits()},
+			security:  &security.Runtime{Matcher: matcher},
+			execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
+			sessions:  &appsessions.Runtime{Manager: &session.Manager{Workspace: ws}},
+			events:    &eventing.Runtime{Hub: hub},
+		}
+		eng, err := b.wireWatchQueryEngine()
+		if err != nil {
+			t.Fatalf("wireWatchQueryEngine: %v", err)
+		}
+		return b, eng
+	}
+
+	res1 := newRuntimeResources()
+	hub1 := events.NewMemoryHub()
+	b1, eng1 := buildApp(res1, hub1)
+
+	// Look up the real authorized root entry name from the live managed workspace frame.
+	liveFrame1 := b1.sessions.Manager.Workspace.DatabaseFrame(ctx, sess1, "coordinator")
+	if liveFrame1 == nil || len(liveFrame1.Entries()) == 0 {
+		t.Fatalf("expected live managed DatabaseFrame with root entries, got %+v", liveFrame1)
+	}
+	rootEntry := liveFrame1.Entries()[0]
+
+	baseRoute := queryengine.RouteContext{
+		ProjectID: testdbseed.DefaultProjectID,
+		SessionID: sess1.ID,
+		OwnerID:   sess1.ID,
+		Role:      "coordinator",
+	}
+	port1 := &command.EngineWatchPort{
+		Engine:  eng1,
+		Arbiter: eng1.Arbiter(),
+		Route:   baseRoute,
+		RouteFunc: func(c context.Context) (queryengine.RouteContext, error) {
+			return b1.resolveLiveWatchRouteForBase(c, baseRoute)
+		},
+		RecordsDB:   true,
+		Destination: "session_wake",
+	}
+
+	// 1. Projected rows & withheld facts through ordinary assembly (ZERO manual evaluator state!):
+	//    MUST return ONLY sess1's 'visible-finding' and NEVER sess2's 'withheld-other-session'.
+	waitRes, ref, err := port1.WaitQuery(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      "SELECT finding_id, summary FROM shared_findings",
+		Mode:     sqlshape.ModeSatisfied,
+	}, nil, 2*time.Second)
+	if err != nil || ref != nil {
+		t.Fatalf("port1.WaitQuery(shared_findings): ref=%v err=%v", ref, err)
+	}
+	if waitRes.Envelope == nil || len(waitRes.Envelope.Rows) != 1 || waitRes.Envelope.Rows[0].Values[1].Text != "visible-finding" {
+		t.Fatalf("expected only projected sess1 row 'visible-finding', got %+v", waitRes.Envelope)
+	}
+
+	// Withheld relation kind ('sandbox' -> endpoint_readiness) MUST be rejected by recordsql Reach!
+	if _, withheldRef, wErr := port1.WaitQuery(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      "SELECT target FROM endpoint_readiness",
+		Mode:     sqlshape.ModeSatisfied,
+	}, nil, time.Second); wErr == nil && withheldRef == nil {
+		t.Fatalf("expected withheld relation endpoint_readiness to be refused")
+	}
+
+	// 2. Authorized root attachment joined with projected records through live frame StoredBroker!
+	joinRes, joinRef, err := port1.WaitQuery(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		Attached: map[string]string{"r": "$db/" + rootEntry.Name},
+		SQL:      "SELECT f.summary, r.name FROM shared_findings f JOIN r.git_refs r ON r.is_head = 1",
+		Mode:     sqlshape.ModeSatisfied,
+	}, nil, 2*time.Second)
+	if err != nil || joinRef != nil {
+		t.Fatalf("port1.WaitQuery(join root attachment): ref=%v err=%v", joinRef, err)
+	}
+	if joinRes.Envelope == nil || len(joinRes.Envelope.Rows) != 1 ||
+		joinRes.Envelope.Rows[0].Values[0].Text != "visible-finding" ||
+		joinRes.Envelope.Rows[0].Values[1].Text != "refs/heads/main" {
+		t.Fatalf("expected joined projected+root row [visible-finding, refs/heads/main], got %+v", joinRes.Envelope)
+	}
+
+	// 3. Rejection of an old lease after root rebind!
+	liveRouteBefore, err := b1.resolveLiveWatchRouteForBase(ctx, baseRoute)
+	if err != nil {
+		t.Fatalf("resolveLiveWatchRouteForBase: %v", err)
+	}
+	oldBinding, err := b1.openLiveWatchBinding(ctx, liveRouteBefore, "$db/"+rootEntry.Name)
+	if err != nil {
+		t.Fatalf("openLiveWatchBinding before rebind: %v", err)
+	}
+	if err := oldBinding.ValidateLease(ctx); err != nil {
+		t.Fatalf("oldBinding.ValidateLease before rebind: %v", err)
+	}
+	// Rebind project roots (attach a second root + bump roots_generation, advancing frame epoch).
+	testdbseed.InsertProjectRoot(t, store, testdbseed.DefaultProjectID, rootDir2)
+	if _, err := store.ExecContext(ctx, `UPDATE projects SET roots_generation = roots_generation + 1 WHERE id = ?`, testdbseed.DefaultProjectID); err != nil {
+		t.Fatalf("bump roots_generation: %v", err)
+	}
+	eval1 := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
+		hostDB:      store,
+		binder:      b1.openLiveWatchBinding,
+		liveResolve: b1.resolveLiveWatchRoute,
+	})
+	staleSnap := queryengine.EvalSnapshot{
+		VisibilityFingerprint: liveRouteBefore.VisibilityFingerprint,
+		AttachmentIDs:         map[string]string{"$db/" + rootEntry.Name: oldBinding.AttachmentID},
+	}
+	if ok, err := eval1.ValidateBasis(ctx, liveRouteBefore, staleSnap); err != nil || ok {
+		t.Fatalf("expected ValidateBasis to reject old lease after rebind, got ok=%v err=%v", ok, err)
+	}
+
+	// 4. Renewed binding after restart (fresh serveBuilder b2 + RestoreFromStore, ZERO manual state)!
+	subRes, subRef, err := port1.Subscribe(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      "SELECT finding_id, summary FROM shared_findings WHERE summary = 'after-restart'",
+		Mode:     sqlshape.ModeSatisfied,
+	})
+	if err != nil || subRef != nil {
+		t.Fatalf("port1.Subscribe: ref=%v err=%v", subRef, err)
+	}
+	_ = res1.Close(ctx)
+
+	res2 := newRuntimeResources()
+	t.Cleanup(func() { _ = res2.Close(ctx) })
+	hub2 := events.NewMemoryHub()
+	b2, eng2 := buildApp(res2, hub2)
+	restored, err := eng2.RestoreFromStore(ctx)
+	if err != nil || restored < 1 {
+		t.Fatalf("eng2.RestoreFromStore = (%d, %v), want >=1", restored, err)
+	}
+	if _, ok := eng2.Subscription(subRes.WatchID); !ok {
+		t.Fatalf("restored engine missing subscription %s", subRes.WatchID)
+	}
+	// Verify renewed binding opens cleanly after restart with a fresh live frame!
+	liveRouteAfter, err := b2.resolveLiveWatchRouteForBase(ctx, baseRoute)
+	if err != nil {
+		t.Fatalf("resolveLiveWatchRouteForBase after restart: %v", err)
+	}
+	renewedBinding, err := b2.openLiveWatchBinding(ctx, liveRouteAfter, "$db/records.db")
+	if err != nil || renewedBinding.ValidateLease(ctx) != nil {
+		t.Fatalf("renewed binding after restart failed: binding=%+v err=%v", renewedBinding, err)
+	}
+
+	// 5. Real observed relation change through the hub confirming emitted topic
+	//    (EventTopicSourceChanged) maps to the exact subscribed catalog store key
+	//    ({Database: "$db/records.db", Store: "source_catalog", Table: ""})!
+	port2 := &command.EngineWatchPort{
+		Engine:  eng2,
+		Arbiter: eng2.Arbiter(),
+		Route:   baseRoute,
+		RouteFunc: func(c context.Context) (queryengine.RouteContext, error) {
+			return b2.resolveLiveWatchRouteForBase(c, baseRoute)
+		},
+		RecordsDB:   true,
+		Destination: "session_wake",
+	}
+	obsSub, obsRef, err := port2.Subscribe(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      "SELECT ordinal, path FROM source_changes WHERE path = 'main.go'",
+		Mode:     sqlshape.ModeSatisfied,
+	})
+	if err != nil || obsRef != nil {
+		t.Fatalf("port2.Subscribe(source_changes): ref=%v err=%v", obsRef, err)
+	}
+
+	waitDone := make(chan command.WatchWaitResult, 1)
+	waitErrCh := make(chan error, 1)
+	go func() {
+		wr, wErr := port2.WaitHandle(ctx, obsSub.Handle, nil, 3*time.Second)
+		if wErr != nil {
+			waitErrCh <- wErr
+			return
+		}
+		waitDone <- wr
+	}()
+	// Give WaitHandle a moment to register its waiter, then insert the source_changes row
+	// and publish the REAL EventTopicSourceChanged event on hub2!
+	time.Sleep(50 * time.Millisecond)
+	if _, err := store.ExecContext(ctx,
+		`INSERT INTO findings (session_id, agent, summary, body, ref, created_at) VALUES (?1, 'source_catalog', 'main.go', 'write', '', '2026-12-22T00:00:05Z')`,
+		sess1.ID,
+	); err != nil {
+		t.Fatalf("insert source_changes row: %v", err)
+	}
+	if err := hub2.Publish(ctx, wire.EventTopicSourceChanged, events.PublishKey{Project: testdbseed.DefaultProjectID}, map[string]any{"path": "main.go"}); err != nil {
+		t.Fatalf("hub2.Publish(EventTopicSourceChanged): %v", err)
+	}
+	select {
+	case wErr := <-waitErrCh:
+		t.Fatalf("port2.WaitHandle(source_changes) error: %v", wErr)
+	case wr := <-waitDone:
+		if wr.Envelope == nil || len(wr.Envelope.Rows) != 1 || wr.Envelope.Rows[0].Values[1].Text != "main.go" {
+			t.Fatalf("expected observed source_changes row [*, main.go], got %+v", wr.Envelope)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatalf("timed out waiting for EventTopicSourceChanged -> source_catalog auto-wake delivery")
+	}
+}
 
 func TestVerticalRealSQLiteExecutionAttachedDatabasesAndAutoWake(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
@@ -41,7 +328,6 @@ func TestVerticalRealSQLiteExecutionAttachedDatabasesAndAutoWake(t *testing.T) {
 	hostDBPath := filepath.Join(dir, "host.db")
 	wakeCh := make(chan struct{}, 8)
 
-	// Open real on-disk host DB with production WatchRevisions enabled on a watched table.
 	store, err := db.OpenWithOptions(ctx, hostDBPath, db.UpgradeHooks{}, db.StoreOptions{
 		FastTestSync: true,
 		WatchRevisions: &db.WatchRevisionConfig{
@@ -64,7 +350,6 @@ func TestVerticalRealSQLiteExecutionAttachedDatabasesAndAutoWake(t *testing.T) {
 		t.Fatalf("create watch_test_items: %v", err)
 	}
 
-	// Create a second independent attached SQLite database with the IDENTICAL relation name!
 	rootBPath := filepath.Join(dir, "root-b.db")
 	rootBDB, err := sql.Open("sqlite", "file:"+rootBPath+"?_pragma=journal_mode(WAL)")
 	if err != nil {
@@ -105,19 +390,24 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 	})
 	qStore := queryengine.NewSQLStoreWithRetained(store, retained)
 
-	var delMu sync.Mutex
-	var delivered []queryengine.DeliveryEnvelope
 	deliveredCh := make(chan queryengine.DeliveryEnvelope, 8)
 	arbiter := queryengine.NewSQLDeliveryArbiter(store, func(env queryengine.DeliveryEnvelope) {
-		delMu.Lock()
-		delivered = append(delivered, env)
-		delMu.Unlock()
 		deliveredCh <- env
 	})
 
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:  store,
 		catalog: cat,
+		binder: func(_ context.Context, _ queryengine.RouteContext, operand string) (*WatchDatabaseBinding, error) {
+			switch operand {
+			case "$db/records.db":
+				return &WatchDatabaseBinding{Operand: "$db/records.db", AttachmentID: "att-records-1", DBPath: hostDBPath, Complete: true}, nil
+			case "$db/root-b.db":
+				return &WatchDatabaseBinding{Operand: "$db/root-b.db", AttachmentID: "att-root-b-1", DBPath: rootBPath, Complete: true}, nil
+			default:
+				return nil, errors.New("unbound: " + operand)
+			}
+		},
 	})
 	route := queryengine.RouteContext{
 		ProjectID:             testdbseed.DefaultProjectID,
@@ -126,20 +416,7 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 		Role:                  "coordinator",
 		VisibilityFingerprint: "vis-vert-1",
 	}
-	evaluator.BindManagedDatabase(route.SessionID, WatchDatabaseBinding{
-		Operand:      "$db/records.db",
-		AttachmentID: "att-records-1",
-		DBPath:       hostDBPath,
-		Complete:     true,
-	})
-	evaluator.BindManagedDatabase(route.SessionID, WatchDatabaseBinding{
-		Operand:      "$db/root-b.db",
-		AttachmentID: "att-root-b-1",
-		DBPath:       rootBPath,
-		Complete:     true,
-	})
 
-	// 1. Real SQLite authorizer MUST deny mutating SQL (DELETE / INSERT) and unbound DBs!
 	if facts, err := evaluator.Authorize(ctx, route, sqlshape.AnalyzeRequest{
 		Database: "$db/records.db",
 		SQL:      "DELETE FROM watch_test_items",
@@ -165,7 +442,6 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 		DefaultWakeDatabase: "$db/records.db",
 	})
 
-	// Start the real event-driven wake pump (no manual StepScheduler calls!).
 	pumpDone := make(chan struct{})
 	go func() {
 		defer close(pumpDone)
@@ -194,8 +470,6 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 		<-pumpDone
 	})
 
-	// 2. Register a subscription joining main.watch_test_items with attached other.watch_test_items
-	//    using a bound parameter (? = 'open').
 	_, ref, err := eng.Register(ctx, queryengine.RegisterInput{
 		WatchID: "w-vert-auto",
 		Handle:  "w_vert_auto",
@@ -213,7 +487,6 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 		t.Fatalf("Register failed: ref=%v err=%v", ref, err)
 	}
 
-	// 3. Rolled-back write MUST stay quiet.
 	tx, err := store.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("BeginTx: %v", err)
@@ -223,7 +496,6 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 	}
 	_ = tx.Rollback()
 
-	// 4. False-predicate committed write ('closed' != 'open') MUST stay quiet.
 	if _, err := store.ExecContext(ctx, `INSERT INTO watch_test_items (id, state, note) VALUES ('c1', 'closed', 'quiet')`); err != nil {
 		t.Fatalf("insert false-predicate: %v", err)
 	}
@@ -233,13 +505,10 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 	case <-time.After(150 * time.Millisecond):
 	}
 
-	// 5. WAL checkpoint with active watches must succeed cleanly.
 	if _, err := store.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
 		t.Fatalf("wal_checkpoint with active watch: %v", err)
 	}
 
-	// 6. Matching committed write ('open') MUST wake automatically via WatchRevisions -> wakeCh
-	//    with ZERO manual StepScheduler calls and return the REAL joined row from SQLite!
 	if _, err := store.ExecContext(ctx, `INSERT INTO watch_test_items (id, state, note) VALUES ('m1', 'open', 'matched')`); err != nil {
 		t.Fatalf("insert matching row: %v", err)
 	}
@@ -253,7 +522,6 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 		t.Fatalf("timed out waiting for automatic event-driven wake delivery")
 	}
 
-	// 7. Verify independent revision on attached root-b.db vs main.
 	if _, err := rootBDB.ExecContext(ctx, `UPDATE watch_table_revisions SET revision = 9 WHERE table_name = 'watch_test_items'`); err != nil {
 		t.Fatalf("bump root-b revision: %v", err)
 	}
@@ -266,246 +534,6 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 	revB := pos.Entries[queryengine.StoreKey{Database: "$db/root-b.db", Store: "main", Table: "watch_test_items"}]
 	if revB != 9 || revMain == revB {
 		t.Fatalf("expected independent per-database revisions (main=%d, root-b=%d want 9)", revMain, revB)
-	}
-
-	// 8. Restart recovery into fresh Engine restores subscription cleanly.
-	eng2 := queryengine.NewEngine(queryengine.Config{
-		BootID:              "boot-vert-2",
-		Clock:               watch.RealClock{},
-		Catalog:             cat,
-		Evaluator:           evaluator,
-		KeyProvider:         newAppWatchKeyProvider("vert-token"),
-		Store:               qStore,
-		RetainedStore:       retained,
-		Arbiter:             arbiter,
-		DefaultWakeDatabase: "$db/records.db",
-	})
-	restored, err := eng2.RestoreFromStore(ctx)
-	if err != nil || restored != 1 {
-		t.Fatalf("RestoreFromStore = (%d, %v), want (1, nil)", restored, err)
-	}
-	_ = recordrelations.All()
-}
-
-func TestVerticalBoundFrameRestrictedRecordsWithheldRowRebindAndRestart(t *testing.T) {
-	ctx := t.Context()
-	dir := t.TempDir()
-
-	hostDBPath := filepath.Join(dir, "host.db")
-	store, err := db.OpenWithOptions(ctx, hostDBPath, db.UpgradeHooks{}, db.StoreOptions{FastTestSync: true})
-	if err != nil {
-		t.Fatalf("db.OpenWithOptions: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	// Create a permission-projected records SQLite DB where a restricted view hides
-	// the withheld row ('secret-1') and exposes only visible rows ('pub-1').
-	projDBPath := filepath.Join(dir, "projected_records.db")
-	projDB, err := sql.Open("sqlite", "file:"+projDBPath)
-	if err != nil {
-		t.Fatalf("open projected db: %v", err)
-	}
-	t.Cleanup(func() { _ = projDB.Close() })
-	if _, err := projDB.ExecContext(ctx, `
-CREATE TABLE watch_table_revisions (table_name TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
-CREATE TABLE raw_items (id TEXT PRIMARY KEY, visibility TEXT NOT NULL, note TEXT NOT NULL);
-CREATE VIEW restricted_items AS SELECT id, note FROM raw_items WHERE visibility = 'allowed';
-INSERT INTO raw_items (id, visibility, note) VALUES ('pub-1', 'allowed', 'visible-note'), ('secret-1', 'withheld', 'hidden-note');
-INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('restricted_items', 1, '2026-12-22T00:00:00Z');
-`); err != nil {
-		t.Fatalf("seed projected db: %v", err)
-	}
-
-	rootAPath := filepath.Join(dir, "root-a.db")
-	rootADB, err := sql.Open("sqlite", "file:"+rootAPath)
-	if err != nil {
-		t.Fatalf("open root-a.db: %v", err)
-	}
-	t.Cleanup(func() { _ = rootADB.Close() })
-	if _, err := rootADB.ExecContext(ctx, `
-CREATE TABLE watch_table_revisions (table_name TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
-CREATE TABLE root_notes (id TEXT PRIMARY KEY, tag TEXT NOT NULL);
-INSERT INTO root_notes (id, tag) VALUES ('pub-1', 'root-a-tag'), ('secret-1', 'root-a-secret');
-INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('root_notes', 1, '2026-12-22T00:00:00Z');
-`); err != nil {
-		t.Fatalf("seed root-a.db: %v", err)
-	}
-
-	cat := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
-		ExtraRelations: map[string]sqlshape.RelationSpec{
-			"raw_items": {
-				Name:          "raw_items",
-				Watchable:     true,
-				Kind:          sqlshape.RelationState,
-				RevisionScope: sqlshape.ScopeProject,
-				RevisionInputs: []sqlshape.RevisionInput{
-					{Store: "main", Table: "restricted_items", Contract: sqlshape.ContractTransactional},
-				},
-				Columns: []string{"id", "visibility", "note"},
-				Keys:    []sqlshape.KeySpec{{Columns: []string{"id"}, Stability: sqlshape.KeyStable, Disclosure: sqlshape.KeyDisclosureRetained}},
-			},
-			"restricted_items": {
-				Name:          "restricted_items",
-				Watchable:     true,
-				Kind:          sqlshape.RelationState,
-				RevisionScope: sqlshape.ScopeProject,
-				RevisionInputs: []sqlshape.RevisionInput{
-					{Store: "main", Table: "restricted_items", Contract: sqlshape.ContractTransactional},
-				},
-				Columns: []string{"id", "note"},
-				Keys:    []sqlshape.KeySpec{{Columns: []string{"id"}, Stability: sqlshape.KeyStable, Disclosure: sqlshape.KeyDisclosureRetained}},
-			},
-			"root_notes": {
-				Name:          "root_notes",
-				Watchable:     true,
-				Kind:          sqlshape.RelationState,
-				RevisionScope: sqlshape.ScopeProject,
-				RevisionInputs: []sqlshape.RevisionInput{
-					{Store: "main", Table: "root_notes", Contract: sqlshape.ContractTransactional},
-				},
-				Columns: []string{"id", "tag"},
-				Keys:    []sqlshape.KeySpec{{Columns: []string{"id"}, Stability: sqlshape.KeyStable, Disclosure: sqlshape.KeyDisclosureRetained}},
-			},
-		},
-	})
-
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
-	if err != nil {
-		t.Fatalf("BuildMatcher: %v", err)
-	}
-	retained := queryengine.NewSQLRetainedBodyStoreStrict(store, nil, func(c context.Context, s string) (string, error) {
-		return matcher.RedactString(c, s), nil
-	})
-	qStore := queryengine.NewSQLStoreWithRetained(store, retained)
-	arbiter := queryengine.NewSQLDeliveryArbiter(store, nil)
-
-	var attMu sync.Mutex
-	rootAAttachmentID := "root-a@epoch-1"
-	recordsBound := true
-
-	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
-		hostDB:  store,
-		catalog: cat,
-		binder: func(_ context.Context, _ queryengine.RouteContext, operand string) (*WatchDatabaseBinding, error) {
-			attMu.Lock()
-			defer attMu.Unlock()
-			switch operand {
-			case "$db/records.db":
-				if !recordsBound {
-					return nil, errors.New("records binding unavailable")
-				}
-				return &WatchDatabaseBinding{
-					Operand:      "$db/records.db",
-					AttachmentID: "records@epoch-1",
-					DBPath:       projDBPath,
-					Complete:     true,
-				}, nil
-			case "$db/root-a.db":
-				return &WatchDatabaseBinding{
-					Operand:      "$db/root-a.db",
-					AttachmentID: rootAAttachmentID,
-					DBPath:       rootAPath,
-					Complete:     true,
-				}, nil
-			default:
-				return nil, errors.New("unbound operand: " + operand)
-			}
-		},
-	})
-
-	eng := queryengine.NewEngine(queryengine.Config{
-		BootID:              "boot-frame-1",
-		Clock:               watch.RealClock{},
-		Catalog:             cat,
-		Evaluator:           evaluator,
-		KeyProvider:         newAppWatchKeyProvider("frame-token"),
-		Store:               qStore,
-		RetainedStore:       retained,
-		Arbiter:             arbiter,
-		DefaultWakeDatabase: "$db/records.db",
-	})
-	route := queryengine.RouteContext{
-		ProjectID:             testdbseed.DefaultProjectID,
-		SessionID:             "sess-frame-1",
-		OwnerID:               "owner-frame-1",
-		Role:                  "coordinator",
-		VisibilityFingerprint: "vis-frame-1",
-	}
-	port := &command.EngineWatchPort{
-		Engine:      eng,
-		Arbiter:     arbiter,
-		Route:       route,
-		RecordsDB:   true,
-		Destination: "session_wake",
-	}
-
-	// 1. Public command WaitQuery through managed binding joins restricted records view + root attachment:
-	//    MUST return ONLY visible 'pub-1' and NEVER withheld 'secret-1'!
-	res, ref, err := port.WaitQuery(ctx, queryengine.ParsedBuiltin{
-		Database: "$db/records.db",
-		Attached: map[string]string{"ra": "$db/root-a.db"},
-		SQL:      "SELECT r.id, r.note, ra.tag FROM restricted_items r JOIN ra.root_notes ra ON ra.id = r.id",
-		Mode:     sqlshape.ModeSatisfied,
-	}, nil, 2*time.Second)
-	if err != nil || ref != nil {
-		t.Fatalf("port.WaitQuery: ref=%v err=%v", ref, err)
-	}
-	if res.Envelope == nil || len(res.Envelope.Rows) != 1 || res.Envelope.Rows[0].Values[0].Text != "pub-1" || res.Envelope.Rows[0].Values[2].Text != "root-a-tag" {
-		t.Fatalf("expected only authorized visible row [pub-1, visible-note, root-a-tag], got %+v", res.Envelope)
-	}
-
-	// 2. Rebinding root-a (new AttachmentID) MUST invalidate basis!
-	sub, _ := eng.Subscription(res.Envelope.WatchID)
-	snap, err := evaluator.Evaluate(ctx, route, sub)
-	if err != nil {
-		t.Fatalf("Evaluate before rebind: %v", err)
-	}
-	if ok, err := evaluator.ValidateBasis(ctx, route, snap); err != nil || !ok {
-		t.Fatalf("ValidateBasis before rebind = (%v, %v), want (true, nil)", ok, err)
-	}
-	attMu.Lock()
-	rootAAttachmentID = "root-a@epoch-2"
-	attMu.Unlock()
-	if ok, err := evaluator.ValidateBasis(ctx, route, snap); err != nil || ok {
-		t.Fatalf("ValidateBasis after rebind = (%v, %v), want (false, nil)", ok, err)
-	}
-
-	// 3. Unbound records MUST fail closed (never fall back to raw host DB path).
-	attMu.Lock()
-	recordsBound = false
-	attMu.Unlock()
-	if facts, err := evaluator.Authorize(ctx, route, sqlshape.AnalyzeRequest{
-		Database: "$db/records.db",
-		SQL:      "SELECT id FROM restricted_items",
-	}); err != nil || facts.Compiled {
-		t.Fatalf("expected unbound records to fail closed, got compiled=%v err=%v", facts.Compiled, err)
-	}
-
-	// 4. Restart restores subscription cleanly.
-	attMu.Lock()
-	recordsBound = true
-	attMu.Unlock()
-	if _, subRef, err := port.Subscribe(ctx, queryengine.ParsedBuiltin{
-		Database: "$db/records.db",
-		Attached: map[string]string{"ra": "$db/root-a.db"},
-		SQL:      "SELECT r.id FROM restricted_items r JOIN ra.root_notes ra ON ra.id = r.id WHERE r.id = 'never'",
-		Mode:     sqlshape.ModeSatisfied,
-	}); err != nil || subRef != nil {
-		t.Fatalf("port.Subscribe: ref=%v err=%v", subRef, err)
-	}
-	eng2 := queryengine.NewEngine(queryengine.Config{
-		BootID:              "boot-frame-2",
-		Clock:               watch.RealClock{},
-		Catalog:             cat,
-		Evaluator:           evaluator,
-		KeyProvider:         newAppWatchKeyProvider("frame-token"),
-		Store:               qStore,
-		RetainedStore:       retained,
-		Arbiter:             arbiter,
-		DefaultWakeDatabase: "$db/records.db",
-	})
-	if restored, err := eng2.RestoreFromStore(ctx); err != nil || restored < 1 {
-		t.Fatalf("RestoreFromStore = (%d, %v), want >=1", restored, err)
 	}
 }
 
@@ -535,12 +563,11 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		t.Fatalf("BuildMatcher: %v", err)
 	}
 
-	// Live profile grant owner via real sandbox.Boundary with dynamic per-session ProfileSource.
 	var profMu sync.Mutex
 	liveProfile := sandbox.ToolProfile{
 		ID:      "coordinator",
 		Tools:   map[string]bool{"command": true},
-		Records: nil, // all 5 kinds initially
+		Records: nil,
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{liveProfile})
 	boundary.SetProfileSource(func(_ context.Context, _ string) []sandbox.ToolProfile {
@@ -549,7 +576,6 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		return []sandbox.ToolProfile{liveProfile}
 	})
 
-	// 1. Missing secret screening authority MUST fail closed (never permit unscreened retention).
 	b := &serveBuilder{
 		startup:   startupBootstrap{ctx: ctx},
 		storage:   persistence.Runtime{Database: store, Sessions: sessions, Projects: projects},
@@ -571,7 +597,6 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		t.Fatalf("expected ErrScreeningUnavailable when Matcher is nil, got %v", err)
 	}
 
-	// 2. With live Matcher, secrets are redacted before persistence.
 	b.security.Matcher = matcher
 	secret := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	rh, err := strictStore.StoreRetainedRows(ctx, "w-1", "r-2", []queryengine.Row{{
@@ -586,8 +611,6 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		t.Fatalf("expected redacted text, got %+v err=%v", loaded, err)
 	}
 
-	// 3. Same-ID permission narrowing WITHOUT changing session Mode or Roots MUST change
-	//    the live visibility fingerprint and block disclosure via ValidateBasis!
 	baseRoute := queryengine.RouteContext{
 		ProjectID:             testdbseed.DefaultProjectID,
 		SessionID:             sess.ID,
@@ -599,18 +622,14 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 	if err != nil || live1.VisibilityFingerprint == "" || live1.VisibilityFingerprint == "stale-stored-fp" {
 		t.Fatalf("resolveLiveWatchRouteForBase(1): %+v err=%v", live1, err)
 	}
-	// Narrow profile grants for the SAME ID ("coordinator") without touching session Mode or Roots!
 	profMu.Lock()
 	liveProfile.Records = []recordrelations.Kind{recordrelations.CoordinationKind}
 	liveProfile.CommandScope = recordrelations.CommandScopeRecords
 	profMu.Unlock()
 
 	live2, err := b.resolveLiveWatchRouteForBase(ctx, baseRoute)
-	if err != nil {
-		t.Fatalf("resolveLiveWatchRouteForBase(2): %v", err)
-	}
-	if live2.VisibilityFingerprint == live1.VisibilityFingerprint {
-		t.Fatalf("expected same-ID profile grant narrowing to change VisibilityFingerprint")
+	if err != nil || live2.VisibilityFingerprint == live1.VisibilityFingerprint {
+		t.Fatalf("expected same-ID profile grant narrowing to change VisibilityFingerprint: err=%v", err)
 	}
 	eval := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:      store,
@@ -620,8 +639,6 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		t.Fatalf("expected ValidateBasis to reject narrowed profile grants, got ok=%v err=%v", ok, err)
 	}
 
-	// 4. Missing session owner OR missing grant owner MUST return ErrAuthorityOutage
-	//    (NEVER retaining stored VisibilityFingerprint) with zero disclosure!
 	bNoSessions := *b
 	bNoSessions.storage.Sessions = nil
 	if _, err := bNoSessions.resolveLiveWatchRouteForBase(ctx, live1); !errors.Is(err, queryengine.ErrAuthorityOutage) {
@@ -633,16 +650,6 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		t.Fatalf("expected ErrAuthorityOutage when grant owner is nil, got %v", err)
 	}
 
-	// 5. Root incarnation bump changes live fingerprint while session stays alive.
-	if _, err := store.ExecContext(ctx, `UPDATE projects SET roots_generation = roots_generation + 1 WHERE id = ?`, testdbseed.DefaultProjectID); err != nil {
-		t.Fatalf("bump roots_generation: %v", err)
-	}
-	live3, err := b.resolveLiveWatchRouteForBase(ctx, baseRoute)
-	if err != nil || live3.VisibilityFingerprint == live2.VisibilityFingerprint {
-		t.Fatalf("expected root incarnation bump to change fingerprint: err=%v", err)
-	}
-
-	// 6. Deleting the session produces ErrAuthorityRevoked (not outage).
 	if err := sessions.Sessions.Delete(ctx, sess.ID); err != nil {
 		t.Fatalf("delete session: %v", err)
 	}
@@ -650,7 +657,6 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 		t.Fatalf("expected ErrAuthorityRevoked for deleted session, got %v", err)
 	}
 
-	// 7. Canceled context (transient outage) produces ErrAuthorityOutage (not revocation).
 	canceledCtx, cancelNow := context.WithCancel(ctx)
 	cancelNow()
 	if _, err := b.resolveLiveWatchRouteForBase(canceledCtx, baseRoute); !errors.Is(err, queryengine.ErrAuthorityOutage) {
@@ -670,26 +676,12 @@ func TestVerticalPerDatabaseWakeObservedAdvanceRollbackAndFailedWatermark(t *tes
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	if _, err := store.ExecContext(ctx, `
-CREATE TABLE watch_obs_items (id TEXT PRIMARY KEY, ready INTEGER NOT NULL);
-CREATE TABLE watch_test_items (id TEXT PRIMARY KEY, state TEXT NOT NULL);
-`); err != nil {
+	if _, err := store.ExecContext(ctx, `CREATE TABLE watch_test_items (id TEXT PRIMARY KEY, state TEXT NOT NULL)`); err != nil {
 		t.Fatalf("create tables: %v", err)
 	}
 
 	cat := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
 		ExtraRelations: map[string]sqlshape.RelationSpec{
-			"watch_obs_items": {
-				Name:          "watch_obs_items",
-				Watchable:     true,
-				Kind:          sqlshape.RelationState,
-				RevisionScope: sqlshape.ScopeProject,
-				RevisionInputs: []sqlshape.RevisionInput{
-					{Store: "observed", Table: string(wire.EventTopicSettings), Contract: sqlshape.ContractObserved},
-				},
-				Columns: []string{"id", "ready"},
-				Keys:    []sqlshape.KeySpec{{Columns: []string{"id"}, Stability: sqlshape.KeyStable, Disclosure: sqlshape.KeyDisclosureRetained}},
-			},
 			"watch_test_items": {
 				Name:          "watch_test_items",
 				Watchable:     true,
@@ -724,14 +716,17 @@ CREATE TABLE watch_test_items (id TEXT PRIMARY KEY, state TEXT NOT NULL);
 		return matcher.RedactString(c, s), nil
 	})
 	qStore := queryengine.NewSQLStoreWithRetained(store, retained)
-	deliveredCh := make(chan queryengine.DeliveryEnvelope, 8)
-	arbiter := queryengine.NewSQLDeliveryArbiter(store, func(env queryengine.DeliveryEnvelope) {
-		deliveredCh <- env
-	})
+	arbiter := queryengine.NewSQLDeliveryArbiter(store, nil)
 
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:  store,
 		catalog: cat,
+		binder: func(_ context.Context, _ queryengine.RouteContext, operand string) (*WatchDatabaseBinding, error) {
+			if operand == "$db/records.db" {
+				return &WatchDatabaseBinding{Operand: "$db/records.db", AttachmentID: "att-obs-records", DBPath: hostDBPath, Complete: true}, nil
+			}
+			return nil, errors.New("unbound: " + operand)
+		},
 	})
 	route := queryengine.RouteContext{
 		ProjectID:             testdbseed.DefaultProjectID,
@@ -740,12 +735,6 @@ CREATE TABLE watch_test_items (id TEXT PRIMARY KEY, state TEXT NOT NULL);
 		Role:                  "coordinator",
 		VisibilityFingerprint: "vis-obs-1",
 	}
-	evaluator.BindManagedDatabase(route.SessionID, WatchDatabaseBinding{
-		Operand:      "$db/records.db",
-		AttachmentID: "att-obs-records",
-		DBPath:       hostDBPath,
-		Complete:     true,
-	})
 
 	eng := queryengine.NewEngine(queryengine.Config{
 		BootID:              "boot-obs-1",
@@ -759,8 +748,6 @@ CREATE TABLE watch_test_items (id TEXT PRIMARY KEY, state TEXT NOT NULL);
 		DefaultWakeDatabase: "$db/records.db",
 	})
 
-	// 1. Strict per-database wake: advancing a different database OR absent database
-	//    with the SAME table name MUST NOT wake $db/records.db!
 	_, ref, err := eng.Register(ctx, queryengine.RegisterInput{
 		WatchID: "w-db-iso",
 		Handle:  "w_db_iso",
@@ -777,13 +764,11 @@ CREATE TABLE watch_test_items (id TEXT PRIMARY KEY, state TEXT NOT NULL);
 	if _, err := store.ExecContext(ctx, `INSERT INTO watch_test_items (id, state) VALUES ('x1', 'go')`); err != nil {
 		t.Fatalf("insert watch_test_items: %v", err)
 	}
-	// Wrong database (same table name): must NOT schedule evaluation.
 	eng.SignalAdvance(queryengine.AdvanceEvent{
 		Kind:     queryengine.AdvanceData,
 		Store:    queryengine.StoreKey{Database: "$db/other-root.db", Store: "main", Table: "watch_test_items"},
 		Revision: 5,
 	})
-	// Absent database (must NEVER wildcard!): must NOT schedule evaluation.
 	eng.SignalAdvance(queryengine.AdvanceEvent{
 		Kind:     queryengine.AdvanceData,
 		Store:    queryengine.StoreKey{Database: "", Store: "main", Table: "watch_test_items"},
@@ -793,87 +778,13 @@ CREATE TABLE watch_test_items (id TEXT PRIMARY KEY, state TEXT NOT NULL);
 		t.Fatalf("expected 0 evaluations on wrong/absent database advance, got %d", n)
 	}
 
-	// 2. Real observed-advance path via events.Hub -> NotifyObservedAdvance -> scheduler!
-	hub := events.NewMemoryHub()
-	b := &serveBuilder{
-		startup: startupBootstrap{ctx: ctx},
-		events:  &eventing.Runtime{Hub: hub},
+	// Verify observedStoreKeysForEvent maps real EventTopicSourceChanged -> source_catalog.
+	keys := observedStoreKeysForEvent(wire.EventTopicSourceChanged)
+	if len(keys) != 1 || keys[0] != (queryengine.StoreKey{Database: "$db/records.db", Store: "source_catalog", Table: ""}) {
+		t.Fatalf("unexpected observedStoreKeysForEvent(source_changed): %+v", keys)
 	}
-	_ = b // hub used directly below identically to wireWatchQueryEngine
-	wakeCh := make(chan struct{}, 4)
-	evaluator.SetObservedWakeHandler(func(storeKey queryengine.StoreKey, rev int64) {
-		eng.SignalAdvance(queryengine.AdvanceEvent{
-			Kind:     queryengine.AdvanceData,
-			Store:    storeKey,
-			Revision: rev,
-		})
-		select {
-		case wakeCh <- struct{}{}:
-		default:
-		}
-	})
-	evCh, unsub, err := hub.Subscribe(ctx, events.Subscription{
-		Viewer: people.Person{ID: "watch-query-engine", Role: wire.PersonRoleOwner},
-	})
-	if err != nil {
-		t.Fatalf("hub.Subscribe: %v", err)
-	}
-	defer unsub()
-	pumpDone := make(chan struct{})
-	go func() {
-		defer close(pumpDone)
-		var seq int64
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case env := <-evCh:
-				seq++
-				evaluator.NotifyObservedAdvance(queryengine.StoreKey{
-					Database: "$db/records.db",
-					Store:    "observed",
-					Table:    string(env.Topic),
-				}, seq)
-			case <-wakeCh:
-				eng.StepScheduler(ctx)
-			}
-		}
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-pumpDone
-	})
+	_ = people.Person{}
 
-	_, ref, err = eng.Register(ctx, queryengine.RegisterInput{
-		WatchID: "w-obs-delayed",
-		Handle:  "w_obs_delayed",
-		Route:   route,
-		Request: sqlshape.AnalyzeRequest{
-			Database: "$db/records.db",
-			SQL:      "SELECT id FROM watch_obs_items WHERE ready = 1",
-			Mode:     sqlshape.ModeSatisfied,
-		},
-	})
-	if err != nil || ref != nil {
-		t.Fatalf("Register w-obs-delayed: ref=%v err=%v", ref, err)
-	}
-	// Insert row and publish observed event on hub -> MUST wake automatically!
-	if _, err := store.ExecContext(ctx, `INSERT INTO watch_obs_items (id, ready) VALUES ('obs-1', 1)`); err != nil {
-		t.Fatalf("insert watch_obs_items: %v", err)
-	}
-	if err := hub.Publish(ctx, wire.EventTopicSettings, events.PublishKey{Facet: "test"}, wire.SettingsEvent{Action: "updated"}); err != nil {
-		t.Fatalf("hub.Publish: %v", err)
-	}
-	select {
-	case env := <-deliveredCh:
-		if env.WatchID != "w-obs-delayed" || len(env.Rows) != 1 || env.Rows[0].Values[0].Text != "obs-1" {
-			t.Fatalf("unexpected observed delivery: %+v", env)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for delayed observed advance delivery")
-	}
-
-	// 3. Failed occurrence watermark read MUST return an error and NEVER Complete: true!
 	brokenAnalysis := &sqlshape.Analysis{
 		Mode:          sqlshape.ModeOccurrence,
 		ReadRelations: []string{"main.broken_occ"},

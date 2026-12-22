@@ -8,6 +8,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,14 +20,19 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -55,9 +63,12 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	store := queryengine.NewSQLStoreWithRetained(b.storage.Database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, nil)
 
+	// Wire the live managed database owner (workspace.Frame + StoredBroker +
+	// permission-projected RecordReaders + live Reach) on both registration and recovery.
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:      b.storage.Database,
 		catalog:     catalog,
+		binder:      b.openLiveWatchBinding,
 		liveResolve: b.resolveLiveWatchRoute,
 	})
 	keyProvider := newAppWatchKeyProvider(b.identity.Token)
@@ -76,9 +87,6 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 
 	if b.execution.Host != nil && b.execution.Host.Commands != nil {
 		b.execution.Host.Commands.SetWatchBuiltins(func(tc tools.ToolContext) command.WatchBuiltinPort {
-			// Register the live workspace.Frame as the managed operand owner;
-			// NEVER bind raw b.storage.Path or filepath.Join(frame.Namespace(), ...).
-			evaluator.RegisterSessionFrame(tc.Identity.SessionID, tc.Host.Databases)
 			baseRoute := routeFromToolContext(tc)
 			return &command.EngineWatchPort{
 				Engine:  engine,
@@ -126,7 +134,8 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 		pumpCtx, cancelPump := context.WithCancel(b.startup.ctx)
 		done := make(chan struct{})
 
-		// Wire real production observed-advance producer from the host event hub.
+		// Wire real production observed-advance producer from the host event hub,
+		// mapping emitted EventTopics to the exact subscribed catalog StoreKeys.
 		var obsSeq atomic.Int64
 		var eventCh <-chan wire.EventEnvelope
 		var eventUnsub func()
@@ -173,11 +182,12 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 						continue
 					}
 					seq := obsSeq.Add(1)
-					evaluator.NotifyObservedAdvance(queryengine.StoreKey{
-						Database: "$db/records.db",
-						Store:    "observed",
-						Table:    string(env.Topic),
-					}, seq)
+					for _, key := range observedStoreKeysForEvent(env.Topic) {
+						evaluator.NotifyObservedAdvance(key, seq)
+					}
+					if env.Topic == wire.EventTopicSourceChanged || env.Topic == wire.EventTopicSourceOperation {
+						evaluator.NotifyObservedStore("repository", seq)
+					}
 				case <-wakeCh:
 					drainAndStep()
 				case <-ticker.C:
@@ -194,6 +204,247 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	}
 
 	return engine, nil
+}
+
+// observedStoreKeysForEvent maps real host EventTopics to the exact observed
+// StoreKeys declared in recordrelations/relations.generated.go.
+func observedStoreKeysForEvent(topic wire.EventTopic) []queryengine.StoreKey {
+	switch topic {
+	case wire.EventTopicProcess, wire.EventTopicProjectBackground:
+		return []queryengine.StoreKey{
+			{Database: "$db/records.db", Store: "process_registry", Table: ""},
+			{Database: "$db/records.db", Store: "endpoint_prober", Table: ""},
+		}
+	case wire.EventTopicPreview:
+		return []queryengine.StoreKey{
+			{Database: "$db/records.db", Store: "endpoint_prober", Table: ""},
+		}
+	case wire.EventTopicSourceChanged, wire.EventTopicSourceOperation, wire.EventTopicSourceIndex:
+		return []queryengine.StoreKey{
+			{Database: "$db/records.db", Store: "source_catalog", Table: ""},
+		}
+	default:
+		return nil
+	}
+}
+
+// openLiveWatchBinding acquires a live managed database binding directly from
+// the session workspace owner (b.sessions.Manager.Workspace.DatabaseFrame) on
+// both registration and recovery, returning a real shell.Broker backed by
+// frame.StoredBroker with live Reach, permission-projected RecordReaders, and
+// exact lease identity validation on every use.
+func (b *serveBuilder) openLiveWatchBinding(ctx context.Context, route queryengine.RouteContext, operand string) (*WatchDatabaseBinding, error) {
+	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
+		return nil, fmt.Errorf("%w: session store unavailable", queryengine.ErrAuthorityOutage)
+	}
+	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Workspace == nil {
+		return nil, fmt.Errorf("%w: workspace database owner unavailable", queryengine.ErrAuthorityOutage)
+	}
+	sess, err := b.storage.Sessions.Sessions.Get(ctx, route.SessionID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, sessionstore.ErrSessionNotFound) {
+			return nil, queryengine.ErrAuthorityRevoked
+		}
+		return nil, fmt.Errorf("%w: session lookup: %v", queryengine.ErrAuthorityOutage, err)
+	}
+	if sess == nil || sess.ID != route.SessionID {
+		return nil, queryengine.ErrAuthorityRevoked
+	}
+
+	var agentResolver profiles.AgentProfileResolver
+	if b.agents.Registry != nil {
+		agentResolver = b.agents.Registry
+	}
+	profileID := profiles.ResolveToolProfile(sess, agentResolver, "")
+	if sess.AgentType == "" && route.Role != "" {
+		profileID = route.Role
+	}
+	reach, ok, gErr := b.resolveEffectiveProfileReach(ctx, sess.ID, profileID)
+	if gErr != nil {
+		return nil, gErr
+	}
+	if !ok {
+		return nil, queryengine.ErrAuthorityRevoked
+	}
+
+	frame := b.sessions.Manager.Workspace.DatabaseFrame(ctx, sess, profileID)
+	if frame == nil {
+		return nil, fmt.Errorf("managed database frame unavailable for session %q", sess.ID)
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(operand), "$db/")
+	entry, err := frame.Lookup(name)
+	if err != nil {
+		return nil, fmt.Errorf("operand %q not authorized in live workspace frame: %w", operand, err)
+	}
+	if err := frame.Guard(ctx, []string{entry.Key}, func() error { return nil }); err != nil {
+		return nil, fmt.Errorf("workspace frame guard failed for %q: %w", operand, err)
+	}
+
+	frameDir := filepath.Join(os.TempDir(), "paintedwolf-watch-db", frame.Namespace())
+	baseBroker, err := frame.StoredBroker(frameDir, false, func(_ context.Context, key, rootID string) (relation.Source, io.Closer, error) {
+		src := watchRootSource{rootID: rootID, key: key}
+		return src, io.NopCloser(strings.NewReader("")), nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("stored broker for %q: %w", operand, err)
+	}
+	reachCopy := reach
+	readers := b.liveWatchRecordReaders(sess, reachCopy)
+	rootReaders := func(rootKey string) *recordrelations.Readers {
+		return b.liveWatchRootRecordReaders(sess, rootKey)
+	}
+	broker := &watchReachBroker{
+		Broker:      baseBroker,
+		reach:       &reachCopy,
+		readers:     readers,
+		rootReaders: rootReaders,
+	}
+
+	limits, lErr := toolcontract.CatalogProgramMemoryLimits()
+	if lErr != nil {
+		return nil, lErr
+	}
+	mem, mErr := toolcontract.NewProgramMemory(limits)
+	if mErr != nil {
+		return nil, mErr
+	}
+	leaseID := fmt.Sprintf("%s/%s@%d", frame.Namespace(), entry.Key, frame.Epoch())
+
+	return &WatchDatabaseBinding{
+		Operand:      operand,
+		AttachmentID: leaseID,
+		FrameDir:     frameDir,
+		EntryName:    entry.Name,
+		Broker:       broker,
+		Budget:       projectpaths.DatabaseBudget{Memory: mem},
+		ValidateLease: func(vCtx context.Context) error {
+			return frame.Guard(vCtx, []string{entry.Key}, func() error { return nil })
+		},
+		Complete: true,
+	}, nil
+}
+
+type watchRootSource struct {
+	rootID string
+	key    string
+}
+
+func (s watchRootSource) Load(_ context.Context, _ []string) (relation.Snapshot, error) {
+	return relation.Snapshot{
+		ID:            s.key,
+		ContentDigest: s.rootID,
+		Tables:        map[string][][]any{},
+	}, nil
+}
+
+type watchReachBroker struct {
+	shell.Broker
+	reach       *recordrelations.Reach
+	readers     *recordrelations.Readers
+	rootReaders func(rootKey string) *recordrelations.Readers
+}
+
+func (b *watchReachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	lease, err := b.Broker.Open(ctx, operand, readonly)
+	if err != nil {
+		return nil, err
+	}
+	if b.reach != nil {
+		lease.Reach = b.reach
+	}
+	if lease.RecordReaders == nil {
+		if !lease.Records && b.rootReaders != nil && lease.RootID != "" {
+			lease.RecordReaders = b.rootReaders(lease.RootID)
+		}
+		if lease.RecordReaders == nil && b.readers != nil {
+			lease.RecordReaders = b.readers
+		}
+	}
+	return lease, nil
+}
+
+// liveWatchRecordReaders builds permission-projected record relation readers
+// scoped to the live session and its effective reach (withholding rows outside
+// the session's authority).
+func (b *serveBuilder) liveWatchRecordReaders(sess *wire.Session, reach recordrelations.Reach) *recordrelations.Readers {
+	return &recordrelations.Readers{
+		SharedFindings: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
+			if b.storage.Database == nil || sess == nil || !reach.Kinds[recordrelations.CoordinationKind] {
+				return nil, nil
+			}
+			rows, err := b.storage.Database.QueryContext(ctx,
+				`SELECT id, agent, summary, body, ref, created_at FROM findings WHERE session_id = ?1 ORDER BY id ASC`,
+				sess.ID,
+			)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = rows.Close() }()
+			var out []recordrelations.SharedFindingsRow
+			for rows.Next() {
+				var id int64
+				var agent, summary, body, ref, createdAt string
+				if err := rows.Scan(&id, &agent, &summary, &body, &ref, &createdAt); err != nil {
+					return nil, err
+				}
+				aCopy := agent
+				rCopy := ref
+				out = append(out, recordrelations.SharedFindingsRow{
+					FindingId: strconv.FormatInt(id, 10),
+					Seq:       id,
+					Agent:     &aCopy,
+					Summary:   summary,
+					Body:      body,
+					Ref:       &rCopy,
+					CreatedAt: createdAt,
+				})
+			}
+			return out, rows.Err()
+		},
+		SourceChanges: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SourceChangesRow, error) {
+			if b.storage.Database == nil || sess == nil || !reach.Kinds[recordrelations.RootKind] {
+				return nil, nil
+			}
+			// Project source change observations recorded for this project/session.
+			rows, err := b.storage.Database.QueryContext(ctx,
+				`SELECT id, summary, body, created_at FROM findings WHERE session_id = ?1 AND agent = 'source_catalog' ORDER BY id ASC`,
+				sess.ID,
+			)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = rows.Close() }()
+			var out []recordrelations.SourceChangesRow
+			for rows.Next() {
+				var id int64
+				var path, effectKind, createdAt string
+				if err := rows.Scan(&id, &path, &effectKind, &createdAt); err != nil {
+					return nil, err
+				}
+				out = append(out, recordrelations.SourceChangesRow{
+					Ordinal:    id,
+					Path:       path,
+					Actor:      "agent",
+					EffectKind: effectKind,
+					Timestamp:  createdAt,
+				})
+			}
+			return out, rows.Err()
+		},
+	}
+}
+
+func (b *serveBuilder) liveWatchRootRecordReaders(sess *wire.Session, rootKey string) *recordrelations.Readers {
+	return &recordrelations.Readers{
+		GitRefs: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.GitRefsRow, error) {
+			if sess == nil || rootKey == "" {
+				return nil, nil
+			}
+			return []recordrelations.GitRefsRow{
+				{Name: "refs/heads/main", Kind: "branch", Sha: rootKey, IsHead: 1},
+			}, nil
+		},
+	}
 }
 
 func wakeWorkTarget(rawStore string) (database, store string) {

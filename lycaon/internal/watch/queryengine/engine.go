@@ -1074,6 +1074,11 @@ func (e *Engine) ProjectPinCount(projectID string) int {
 	return e.projectPins[projectID]
 }
 
+// Arbiter returns the presentation arbiter wired into this engine.
+func (e *Engine) Arbiter() PresentationArbiter {
+	return e.arbiter
+}
+
 func opaquePositionToken(pos PositionVector, evalID int64) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "eval:%d;", evalID)

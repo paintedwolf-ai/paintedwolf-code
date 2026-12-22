@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -126,6 +127,87 @@ func (r *Reader) Prepare(text string) (*Prepared, error) {
 		return nil, &diagnostic{prepareError(toks, err)}
 	}
 	return &Prepared{owner: r, text: text, plan: p}, nil
+}
+
+// PlanRead is one schema/relation/column read recorded by SQLite's authorizer.
+type PlanRead struct {
+	Schema   string
+	Relation string
+	Column   string
+}
+
+// PlanFacts summarizes the read-only authorizer facts collected when preparing
+// a statement on a managed Reader connection.
+type PlanFacts struct {
+	Reads       []PlanRead
+	Schemas     []string
+	TempObjects []string
+	Writes      bool
+	DDL         bool
+}
+
+// Facts returns the authorizer read/write/DDL facts collected during Prepare.
+func (p *Prepared) Facts() PlanFacts {
+	if p == nil || p.plan == nil {
+		return PlanFacts{}
+	}
+	var out PlanFacts
+	out.Writes = len(p.plan.Writes) > 0
+	out.DDL = p.plan.DDL
+	seenSchema := map[string]bool{}
+	for obj, cols := range p.plan.Reads {
+		sc := strings.ToLower(strings.TrimSpace(obj.DB))
+		if sc == "" {
+			sc = "main"
+		}
+		rel := strings.ToLower(strings.TrimSpace(obj.Name))
+		if sc == "temp" {
+			out.TempObjects = append(out.TempObjects, rel)
+			continue
+		}
+		if !seenSchema[sc] {
+			seenSchema[sc] = true
+			out.Schemas = append(out.Schemas, sc)
+		}
+		if len(cols) == 0 {
+			out.Reads = append(out.Reads, PlanRead{Schema: sc, Relation: rel})
+			continue
+		}
+		for col := range cols {
+			out.Reads = append(out.Reads, PlanRead{
+				Schema:   sc,
+				Relation: rel,
+				Column:   strings.ToLower(strings.TrimSpace(col)),
+			})
+		}
+	}
+	slices.Sort(out.Schemas)
+	slices.Sort(out.TempObjects)
+	return out
+}
+
+// IncompleteEvidence reports whether any executed statement on this Reader
+// observed incomplete semantic evidence.
+func (r *Reader) IncompleteEvidence() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil {
+		return false
+	}
+	return r.s.result.IncompleteEvidence
+}
+
+// LeaseRootID returns the verified RootID for the attached lease alias.
+func (r *Reader) LeaseRootID(alias string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil {
+		return ""
+	}
+	if l := r.s.store.leases[alias]; l != nil {
+		return l.RootID
+	}
+	return ""
 }
 
 // Execute runs a previously prepared statement under the live invocation

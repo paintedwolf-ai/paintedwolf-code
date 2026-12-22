@@ -6,39 +6,45 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"modernc.org/sqlite"
 )
 
 // WatchDatabaseBinding represents one authorized read-only database binding
-// resolved through the managed binding owner (workspace.Frame or projected
-// records reader), carrying its attachment identity, completeness/gaps, and
-// cleanup handle.
+// resolved through the live managed database owner (workspace.Frame +
+// shell.Broker), carrying its exact lease identity, live lease validator,
+// completeness/gaps, and broker/budget handles.
 type WatchDatabaseBinding struct {
 	Operand          string
 	AttachmentID     string
+	FrameDir         string
+	EntryName        string
+	Broker           shell.Broker
+	Budget           relation.Budget
+	ValidateLease    func(ctx context.Context) error
 	DBPath           string
 	Complete         bool
 	IncompleteReason string
 	Gaps             []string
 	Withheld         []string
 	// OpenReadOnly optionally supplies a pre-configured read-only SQLite DB
-	// (e.g. with permission-projected records views mounted) instead of opening
-	// DBPath directly.
+	// when Broker is nil.
 	OpenReadOnly func(ctx context.Context) (*sql.DB, func() error, error)
 }
 
 // WatchDatabaseBinder resolves logical database operands ("$db/records.db",
-// "$db/root-a.db", etc.) through the managed binding owner under live authority.
-// Missing or unauthorized operands MUST fail closed.
+// "$db/root.db", etc.) through the live managed database owner under live
+// authority. Missing, stale, or unauthorized operands MUST fail closed.
 type WatchDatabaseBinder func(ctx context.Context, route queryengine.RouteContext, operand string) (*WatchDatabaseBinding, error)
 
 type appWatchEvaluatorConfig struct {
@@ -49,21 +55,16 @@ type appWatchEvaluatorConfig struct {
 }
 
 // appWatchQueryEvaluator executes real read-only SQLite authorization and query
-// evaluation through the managed binding owner, validates the exact executed
-// statement (EvaluatedSQL) and attachment identities under live authority,
-// tracks per-database revisions and occurrence watermarks under one snapshot,
-// and manages observed-interest lifecycles.
+// evaluation through the live managed database owner (shell.OpenReader +
+// workspace.Frame StoredBroker), validates the exact executed statement
+// (EvaluatedSQL) and lease identities on every use under live authority,
+// tracks per-database revisions and occurrence watermarks, and manages
+// observed-interest lifecycles.
 type appWatchQueryEvaluator struct {
 	hostDB      *db.Store
 	catalog     sqlshape.CatalogView
 	binder      WatchDatabaseBinder
 	liveResolve func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error)
-
-	frameMu sync.RWMutex
-	frames  map[string]*workspace.Frame // sessionID -> live workspace.Frame
-
-	bindMu   sync.RWMutex
-	bindings map[string]map[string]WatchDatabaseBinding // sessionID -> operand -> managed binding
 
 	obsMu        sync.Mutex
 	obsBySub     map[string][]queryengine.StoreKey
@@ -80,44 +81,10 @@ func newAppWatchQueryEvaluator(cfg appWatchEvaluatorConfig) *appWatchQueryEvalua
 		catalog:      cfg.catalog,
 		binder:       cfg.binder,
 		liveResolve:  cfg.liveResolve,
-		frames:       map[string]*workspace.Frame{},
-		bindings:     map[string]map[string]WatchDatabaseBinding{},
 		obsBySub:     map[string][]queryengine.StoreKey{},
 		obsRefCount:  map[queryengine.StoreKey]int{},
 		obsRevisions: map[queryengine.StoreKey]int64{},
 	}
-}
-
-// RegisterSessionFrame binds the session's live workspace.Frame so every
-// operand check guards against the live frame epoch and entry membership.
-func (e *appWatchQueryEvaluator) RegisterSessionFrame(sessionID string, frame *workspace.Frame) {
-	if sessionID == "" {
-		return
-	}
-	e.frameMu.Lock()
-	if frame == nil {
-		delete(e.frames, sessionID)
-	} else {
-		e.frames[sessionID] = frame
-	}
-	e.frameMu.Unlock()
-}
-
-// BindManagedDatabase registers a managed, permission-projected binding for
-// sessionID and operand. It never falls back to raw host storage paths.
-func (e *appWatchQueryEvaluator) BindManagedDatabase(sessionID string, binding WatchDatabaseBinding) {
-	if binding.Operand == "" {
-		return
-	}
-	if binding.AttachmentID == "" {
-		binding.AttachmentID = binding.Operand + "@" + binding.DBPath
-	}
-	e.bindMu.Lock()
-	if e.bindings[sessionID] == nil {
-		e.bindings[sessionID] = map[string]WatchDatabaseBinding{}
-	}
-	e.bindings[sessionID][binding.Operand] = binding
-	e.bindMu.Unlock()
 }
 
 // SetObservedWakeHandler registers the callback invoked when an observed source
@@ -143,54 +110,149 @@ func (e *appWatchQueryEvaluator) NotifyObservedAdvance(key queryengine.StoreKey,
 	}
 }
 
+// NotifyObservedStore advances every currently observed StoreKey matching store
+// (e.g. "repository" for root-scoped git_refs/git_status), preserving exact
+// per-database identity.
+func (e *appWatchQueryEvaluator) NotifyObservedStore(store string, revision int64) {
+	e.obsMu.Lock()
+	var matched []queryengine.StoreKey
+	for k, rc := range e.obsRefCount {
+		if rc > 0 && strings.EqualFold(k.Store, store) {
+			if revision > e.obsRevisions[k] {
+				e.obsRevisions[k] = revision
+			}
+			matched = append(matched, k)
+		}
+	}
+	wake := e.obsWake
+	e.obsMu.Unlock()
+	if wake != nil {
+		for _, k := range matched {
+			wake(k, revision)
+		}
+	}
+}
+
 func (e *appWatchQueryEvaluator) resolveBinding(ctx context.Context, route queryengine.RouteContext, operand string) (*WatchDatabaseBinding, error) {
 	op := strings.TrimSpace(operand)
 	if op == "" {
 		return nil, errors.New("database operand is required")
 	}
-	// 1. Custom managed binder (production frame broker / test projected binder).
-	if e.binder != nil {
-		b, err := e.binder(ctx, route, op)
-		if err != nil {
-			return nil, err
-		}
-		if b != nil {
-			return b, nil
+	if e.binder == nil {
+		return nil, fmt.Errorf("managed database binder unavailable for %q", op)
+	}
+	b, err := e.binder(ctx, route, op)
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
+		return nil, fmt.Errorf("database operand %q has no authorized managed binding", op)
+	}
+	if b.ValidateLease != nil {
+		if vErr := b.ValidateLease(ctx); vErr != nil {
+			return nil, fmt.Errorf("lease validation failed for %q: %w", op, vErr)
 		}
 	}
-	// 2. If a live workspace.Frame is registered for this session, verify operand
-	//    membership and guard against frame staleness/rebind before resolving!
-	var frameEpoch int64
-	var frameEntryKey string
-	e.frameMu.RLock()
-	frame := e.frames[route.SessionID]
-	e.frameMu.RUnlock()
-	if frame != nil {
-		name := strings.TrimPrefix(op, "$db/")
-		entry, err := frame.Lookup(name)
-		if err != nil {
-			return nil, fmt.Errorf("operand %q not authorized in live workspace frame: %w", op, err)
-		}
-		if err := frame.Guard(ctx, []string{entry.Key}, func() error { return nil }); err != nil {
-			return nil, fmt.Errorf("workspace frame guard failed for %q: %w", op, err)
-		}
-		frameEpoch = frame.Epoch()
-		frameEntryKey = fmt.Sprintf("%s/%s@%d", frame.Namespace(), entry.Key, frameEpoch)
+	return b, nil
+}
+
+func bindingOperandPath(b *WatchDatabaseBinding) string {
+	name := b.EntryName
+	if name == "" {
+		name = strings.TrimPrefix(strings.TrimSpace(b.Operand), "$db/")
 	}
-	// 3. Managed bindings registered for this session (never falling back to raw b.storage.Path).
-	e.bindMu.RLock()
-	if sessMap := e.bindings[route.SessionID]; sessMap != nil {
-		if b, ok := sessMap[op]; ok {
-			e.bindMu.RUnlock()
-			cp := b
-			if frameEntryKey != "" {
-				cp.AttachmentID = frameEntryKey
+	if b.FrameDir != "" {
+		return filepath.Join(b.FrameDir, name)
+	}
+	return name
+}
+
+func openShellReaderWithAttachments(
+	ctx context.Context,
+	mainBinding *WatchDatabaseBinding,
+	attached map[string]string,
+	resolve func(string) (*WatchDatabaseBinding, error),
+	opID string,
+) (*shell.Reader, map[string]string, []*WatchDatabaseBinding, error) {
+	if mainBinding == nil || mainBinding.Broker == nil || mainBinding.Budget == nil {
+		return nil, nil, nil, errors.New("managed shell broker and budget are required")
+	}
+	if mainBinding.ValidateLease != nil {
+		if err := mainBinding.ValidateLease(ctx); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	reader, err := shell.OpenReader(ctx, shell.Invocation{
+		Args:        []string{bindingOperandPath(mainBinding)},
+		Broker:      mainBinding.Broker,
+		Budget:      mainBinding.Budget,
+		OperationID: opID,
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	attIDs := map[string]string{mainBinding.Operand: mainBinding.AttachmentID}
+	allBindings := []*WatchDatabaseBinding{mainBinding}
+
+	if len(attached) > 0 {
+		aliases := make([]string, 0, len(attached))
+		for alias := range attached {
+			aliases = append(aliases, alias)
+		}
+		slices.Sort(aliases)
+		for _, alias := range aliases {
+			if !isSafeSQLIdent(alias) {
+				_ = reader.Close()
+				return nil, nil, nil, fmt.Errorf("invalid attach alias %q", alias)
 			}
-			return &cp, nil
+			attBinding, rErr := resolve(attached[alias])
+			if rErr != nil {
+				_ = reader.Close()
+				return nil, nil, nil, rErr
+			}
+			if attBinding.ValidateLease != nil {
+				if vErr := attBinding.ValidateLease(ctx); vErr != nil {
+					_ = reader.Close()
+					return nil, nil, nil, vErr
+				}
+			}
+			cur, aErr := reader.Execute(fmt.Sprintf(`ATTACH DATABASE ? AS "%s"`, alias), shell.Parameters{
+				Positional: []any{bindingOperandPath(attBinding)},
+			})
+			if cur != nil {
+				_ = cur.Close()
+			}
+			if aErr != nil {
+				_ = reader.Close()
+				return nil, nil, nil, fmt.Errorf("attach %s: %w", alias, aErr)
+			}
+			attIDs[attBinding.Operand] = attBinding.AttachmentID
+			allBindings = append(allBindings, attBinding)
 		}
 	}
-	e.bindMu.RUnlock()
-	return nil, fmt.Errorf("database operand %q has no authorized managed binding for session %q", op, route.SessionID)
+	return reader, attIDs, allBindings, nil
+}
+
+func planFactsToAuthorizerFacts(pf shell.PlanFacts, withheld []string) sqlshape.AuthorizerFacts {
+	facts := sqlshape.AuthorizerFacts{
+		Compiled:    true,
+		Schemas:     slices.Clone(pf.Schemas),
+		TempObjects: slices.Clone(pf.TempObjects),
+		Withheld:    slices.Clone(withheld),
+	}
+	if pf.Writes || pf.DDL {
+		facts.Compiled = false
+		facts.CompileError = "read-only watch queries cannot write or run DDL"
+		return facts
+	}
+	for _, rd := range pf.Reads {
+		facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead{
+			Schema:   rd.Schema,
+			Relation: rd.Relation,
+			Column:   rd.Column,
+		})
+	}
+	return facts
 }
 
 func openBoundReadConn(
@@ -274,10 +336,6 @@ func openBoundReadConn(
 	return dbConn, conn, attIDs, allBindings, cleanup, nil
 }
 
-// prepareWithSQLiteAuthorizer installs SQLite's native authorizer on conn,
-// prepares sqlText, collects independent AuthorizerFacts, and returns the
-// prepared statement so callers can either close it (Authorize) or execute the
-// EXACT authorized statement on the same connection (Evaluate).
 func prepareWithSQLiteAuthorizer(ctx context.Context, conn *sql.Conn, sqlText string, withheld []string) (*sql.Stmt, sqlshape.AuthorizerFacts, error) {
 	facts := sqlshape.AuthorizerFacts{Withheld: slices.Clone(withheld)}
 	seenSchema := map[string]bool{}
@@ -379,6 +437,32 @@ func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengin
 		}
 		return sqlshape.AuthorizerFacts{Compiled: false, CompileError: err.Error()}, nil
 	}
+	if mainBinding.Broker != nil {
+		reader, _, allBindings, err := openShellReaderWithAttachments(ctx, mainBinding, req.Attached, func(op string) (*WatchDatabaseBinding, error) {
+			return e.resolveBinding(ctx, route, op)
+		}, "watch-auth")
+		if err != nil {
+			return sqlshape.AuthorizerFacts{Compiled: false, CompileError: err.Error()}, nil
+		}
+		defer func() { _ = reader.Close() }()
+		var withheld []string
+		for _, b := range allBindings {
+			withheld = append(withheld, b.Withheld...)
+		}
+		prep, prepErr := reader.Prepare(req.SQL)
+		if prepErr != nil {
+			return sqlshape.AuthorizerFacts{Compiled: false, CompileError: prepErr.Error(), Withheld: withheld}, nil
+		}
+		for _, b := range allBindings {
+			if b.ValidateLease != nil {
+				if vErr := b.ValidateLease(ctx); vErr != nil {
+					return sqlshape.AuthorizerFacts{Compiled: false, CompileError: vErr.Error(), Withheld: withheld}, nil
+				}
+			}
+		}
+		return planFactsToAuthorizerFacts(prep.Facts(), withheld), nil
+	}
+
 	_, conn, _, allBindings, cleanup, err := openBoundReadConn(ctx, mainBinding, req.Attached, func(op string) (*WatchDatabaseBinding, error) {
 		return e.resolveBinding(ctx, route, op)
 	})
@@ -415,7 +499,6 @@ func (e *appWatchQueryEvaluator) ReadWatermark(ctx context.Context, tx *sql.Tx, 
 		byDB[inp.Database] = append(byDB[inp.Database], inp)
 	}
 	for dbOp, inputs := range byDB {
-		// Observed inputs read from the evaluator's observed revision map.
 		var txInputs []sqlshape.RevisionInput
 		for _, inp := range inputs {
 			if inp.Contract == sqlshape.ContractObserved {
@@ -433,6 +516,16 @@ func (e *appWatchQueryEvaluator) ReadWatermark(ctx context.Context, tx *sql.Tx, 
 		binding, err := e.resolveBinding(ctx, route, dbOp)
 		if err != nil {
 			return pos, occWM, err
+		}
+		if binding.Broker != nil {
+			revs, rErr := e.readHostRevisions(ctx, collectTables(txInputs))
+			if rErr != nil {
+				return pos, occWM, rErr
+			}
+			for _, inp := range txInputs {
+				pos.Entries[queryengine.StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table}] = revs[strings.ToLower(inp.Table)]
+			}
+			continue
 		}
 		revs, rErr := readBindingRevisions(ctx, binding, collectTables(txInputs))
 		if rErr != nil {
@@ -469,10 +562,26 @@ func (e *appWatchQueryEvaluator) ReadWatermark(ctx context.Context, tx *sql.Tx, 
 	return pos, occWM, nil
 }
 
+func (e *appWatchQueryEvaluator) readHostRevisions(ctx context.Context, tables []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(tables))
+	if e.hostDB == nil {
+		return out, nil
+	}
+	for _, tbl := range tables {
+		var rev int64
+		err := e.hostDB.QueryRowContext(ctx, `SELECT revision FROM watch_table_revisions WHERE table_name = ?1`, tbl).Scan(&rev)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		out[strings.ToLower(tbl)] = rev
+	}
+	return out, nil
+}
+
 // Evaluate validates the ACTUAL executed statement (EvaluatedSQL) under SQLite's
 // native authorizer on the managed binding connection, executes it with bound
-// parameters inside one snapshot transaction, reads per-database revisions and
-// occurrence watermarks in that same snapshot, and carries structured completeness,
+// parameters, verifies exact lease identity on every use, reads per-database
+// revisions and occurrence watermarks, and carries structured completeness,
 // gaps, and attachment identities.
 func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
 	if sub == nil || sub.Analysis == nil {
@@ -485,15 +594,21 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		}
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: err.Error()}
 	}
-	_, conn, attIDs, allBindings, cleanup, err := openBoundReadConn(ctx, mainBinding, sub.Request.Attached, func(op string) (*WatchDatabaseBinding, error) {
+	if mainBinding.Broker != nil {
+		return e.evaluateViaShellReader(ctx, route, sub, mainBinding)
+	}
+	return e.evaluateViaReadConn(ctx, route, sub, mainBinding)
+}
+
+func (e *appWatchQueryEvaluator) evaluateViaShellReader(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription, mainBinding *WatchDatabaseBinding) (queryengine.EvalSnapshot, error) {
+	reader, attIDs, allBindings, err := openShellReaderWithAttachments(ctx, mainBinding, sub.Request.Attached, func(op string) (*WatchDatabaseBinding, error) {
 		return e.resolveBinding(ctx, route, op)
-	})
+	}, "watch-eval")
 	if err != nil {
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: err.Error()}
 	}
-	defer cleanup()
+	defer func() { _ = reader.Close() }()
 
-	// Check binding completeness and withheld relations.
 	complete := true
 	var incompleteReasons []string
 	var withheld []string
@@ -508,8 +623,147 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		withheld = append(withheld, b.Withheld...)
 	}
 
-	// Validate and prepare the ACTUAL executed statement (EvaluatedSQL) on THIS
-	// exact connection under SQLite's native authorizer!
+	evalSQL := sub.Analysis.EvaluatedSQL
+	if evalSQL == "" {
+		evalSQL = sub.Request.SQL
+	}
+	prep, prepErr := reader.Prepare(evalSQL)
+	if prepErr != nil {
+		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "authorized prepare failed: " + prepErr.Error()}
+	}
+	facts := planFactsToAuthorizerFacts(prep.Facts(), withheld)
+	if !facts.Compiled {
+		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "authorized prepare failed: " + facts.CompileError}
+	}
+	if _, ref := sqlshape.Analyze(sqlshape.AnalyzeRequest{
+		SQL:         evalSQL,
+		Database:    sub.Request.Database,
+		Attached:    sub.Request.Attached,
+		Mode:        sub.Request.Mode,
+		On:          sub.Request.On,
+		Keys:        sub.Request.Keys,
+		Since:       sub.Request.Since,
+		Params:      sub.Request.Params,
+		Standing:    sub.Request.Standing,
+		Destination: sub.Request.Destination,
+		ReAdmission: true,
+	}, e.catalog, facts); ref != nil {
+		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "executed statement refused: " + ref.Error()}
+	}
+
+	// Capture per-database revisions before executing the query.
+	pos := queryengine.NewPositionVector()
+	var txTables []string
+	for _, inp := range sub.Analysis.RevisionInputs {
+		k := queryengine.StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table}
+		if inp.Contract == sqlshape.ContractObserved {
+			e.obsMu.Lock()
+			pos.Entries[k] = e.obsRevisions[k]
+			e.obsMu.Unlock()
+			continue
+		}
+		txTables = append(txTables, inp.Table)
+	}
+	if len(txTables) > 0 {
+		revs, rErr := e.readHostRevisions(ctx, txTables)
+		if rErr != nil {
+			return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: rErr.Error()}
+		}
+		for _, inp := range sub.Analysis.RevisionInputs {
+			if inp.Contract == sqlshape.ContractObserved {
+				continue
+			}
+			k := queryengine.StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table}
+			pos.Entries[k] = revs[strings.ToLower(inp.Table)]
+		}
+	}
+
+	args := make([]any, len(sub.Request.Params))
+	for i, pv := range sub.Request.Params {
+		args[i] = pv.Any()
+	}
+	cur, execErr := prep.Execute(shell.Parameters{Positional: args})
+	if execErr != nil {
+		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: execErr.Error()}
+	}
+	cols := slices.Clone(cur.Columns)
+	var resultRows []queryengine.Row
+	for {
+		vals, nErr := cur.Next()
+		if nErr != nil {
+			_ = cur.Close()
+			return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: nErr.Error()}
+		}
+		if vals == nil {
+			break
+		}
+		if len(resultRows) >= queryengine.MaxEvaluationRows {
+			_ = cur.Close()
+			return queryengine.EvalSnapshot{}, &queryengine.EvalError{
+				Code:    queryengine.EvalErrBudget,
+				Limit:   "rows",
+				Message: "evaluation exceeded maximum row budget",
+			}
+		}
+		typed := make([]sqlshape.ParamValue, len(vals))
+		for i, v := range vals {
+			typed[i] = anyToParamValue(v)
+		}
+		resultRows = append(resultRows, queryengine.Row{
+			Values:      typed,
+			Persistable: true,
+		})
+	}
+	if cErr := cur.Close(); cErr != nil {
+		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: cErr.Error()}
+	}
+	for _, b := range allBindings {
+		if b.ValidateLease != nil {
+			if vErr := b.ValidateLease(ctx); vErr != nil {
+				return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: vErr.Error()}
+			}
+		}
+	}
+	if reader.IncompleteEvidence() {
+		complete = false
+		incompleteReasons = append(incompleteReasons, "incomplete_semantic_evidence")
+	}
+
+	return queryengine.EvalSnapshot{
+		Columns:               cols,
+		Rows:                  resultRows,
+		Complete:              complete,
+		IncompleteReason:      strings.Join(incompleteReasons, "; "),
+		Position:              pos,
+		VisibilityFingerprint: route.VisibilityFingerprint,
+		AttachmentIDs:         attIDs,
+		WallClock:             time.Now().UTC(),
+	}, nil
+}
+
+func (e *appWatchQueryEvaluator) evaluateViaReadConn(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription, mainBinding *WatchDatabaseBinding) (queryengine.EvalSnapshot, error) {
+	_, conn, attIDs, allBindings, cleanup, err := openBoundReadConn(ctx, mainBinding, sub.Request.Attached, func(op string) (*WatchDatabaseBinding, error) {
+		return e.resolveBinding(ctx, route, op)
+	})
+	if err != nil {
+		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: err.Error()}
+	}
+	defer cleanup()
+
+	complete := true
+	var incompleteReasons []string
+	var withheld []string
+	for _, b := range allBindings {
+		if !b.Complete {
+			complete = false
+			if b.IncompleteReason != "" {
+				incompleteReasons = append(incompleteReasons, b.IncompleteReason)
+			}
+			incompleteReasons = append(incompleteReasons, b.Gaps...)
+		}
+		withheld = append(withheld, b.Withheld...)
+	}
+
 	evalSQL := sub.Analysis.EvaluatedSQL
 	if evalSQL == "" {
 		evalSQL = sub.Request.SQL
@@ -539,13 +793,11 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "executed statement refused: " + ref.Error()}
 	}
 
-	// Begin ONE consistent read snapshot for revisions, query rows, and occurrence watermark.
 	if _, err := conn.ExecContext(ctx, "BEGIN DEFERRED"); err != nil {
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: err.Error()}
 	}
 	defer func() { _, _ = conn.ExecContext(ctx, "ROLLBACK") }()
 
-	// 1. Read per-database revisions in this snapshot.
 	pos := queryengine.NewPositionVector()
 	schemaByDB := map[string]string{sub.Request.Database: "main"}
 	for alias, dbOp := range sub.Request.Attached {
@@ -570,7 +822,6 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		pos.Entries[k] = rev
 	}
 
-	// 2. Execute the EXACT authorized prepared statement with bound parameters.
 	args := make([]any, len(sub.Request.Params))
 	for i, pv := range sub.Request.Params {
 		args[i] = pv.Any()
@@ -654,8 +905,6 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		WallClock:             time.Now().UTC(),
 	}
 
-	// 3. Occurrence watermark in the SAME snapshot using actual schema (NEVER hardcoded "main"
-	//    and NEVER leaving Complete: true on lookup failure!).
 	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
 		if occRelName == "" || occKeyCol == "" {
 			return queryengine.EvalSnapshot{}, &queryengine.EvalError{
@@ -677,7 +926,7 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 	return snap, nil
 }
 
-// ValidateBasis re-resolves live authority AND attachment identities so root
+// ValidateBasis re-resolves live authority AND exact lease identities so root
 // rebinds, frame epoch changes, or permission narrowing reject stale snapshots.
 func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route queryengine.RouteContext, snap queryengine.EvalSnapshot) (bool, error) {
 	if snap.VisibilityFingerprint == "" || route.VisibilityFingerprint == "" {
@@ -758,6 +1007,9 @@ func (e *appWatchQueryEvaluator) CheckKnownKeys(ctx context.Context, route query
 	if err != nil {
 		return nil, err
 	}
+	if binding.Broker != nil {
+		return nil, nil
+	}
 	_, conn, _, _, cleanup, err := openBoundReadConn(ctx, binding, nil, nil)
 	if err != nil {
 		return nil, err
@@ -819,58 +1071,51 @@ func readBindingRevisions(ctx context.Context, binding *WatchDatabaseBinding, ta
 
 func readSchemaTableRevisionConn(ctx context.Context, conn *sql.Conn, schema, table string) (int64, error) {
 	if !isSafeSQLIdent(schema) {
-		return 0, fmt.Errorf("invalid schema %q", schema)
+		return 0, fmt.Errorf("unsafe schema name %q", schema)
 	}
-	low := strings.ToLower(strings.TrimSpace(table))
 	var rev int64
-	err := conn.QueryRowContext(ctx, fmt.Sprintf(`SELECT revision FROM "%s".watch_table_revisions WHERE table_name = ?1`, schema), low).Scan(&rev)
-	if err == nil {
-		return rev, nil
-	}
+	q := fmt.Sprintf(`SELECT revision FROM "%s".watch_table_revisions WHERE table_name = ?1`, schema)
+	err := conn.QueryRowContext(ctx, q, table).Scan(&rev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
-	if strings.Contains(strings.ToLower(err.Error()), "no such table") {
-		var dv int64
-		if pErr := conn.QueryRowContext(ctx, fmt.Sprintf(`PRAGMA "%s".data_version`, schema)).Scan(&dv); pErr == nil {
-			return dv, nil
-		}
-		return 0, nil
-	}
-	return 0, err
+	return rev, err
 }
 
-func readOccurrenceWatermarkForBinding(ctx context.Context, binding *WatchDatabaseBinding, table, keyCol, epochCol string) (queryengine.OccurrenceWatermark, error) {
+func readOccurrenceWatermarkForBinding(ctx context.Context, binding *WatchDatabaseBinding, table, seqCol, epochCol string) (queryengine.OccurrenceWatermark, error) {
 	_, conn, _, _, cleanup, err := openBoundReadConn(ctx, binding, nil, nil)
 	if err != nil {
 		return queryengine.OccurrenceWatermark{}, err
 	}
 	defer cleanup()
-	if _, err := conn.ExecContext(ctx, "BEGIN DEFERRED"); err != nil {
-		return queryengine.OccurrenceWatermark{}, err
-	}
-	defer func() { _, _ = conn.ExecContext(ctx, "ROLLBACK") }()
-	return readOccurrenceWatermarkConn(ctx, conn, "main", table, keyCol, epochCol)
+	return readOccurrenceWatermarkConn(ctx, conn, "main", table, seqCol, epochCol)
 }
 
-func readOccurrenceWatermarkConn(ctx context.Context, conn *sql.Conn, schema, table, keyCol, epochCol string) (queryengine.OccurrenceWatermark, error) {
-	if !isSafeSQLIdent(schema) || !isSafeSQLIdent(table) || !isSafeSQLIdent(keyCol) {
-		return queryengine.OccurrenceWatermark{}, fmt.Errorf("unsafe occurrence identifier")
+func readOccurrenceWatermarkConn(ctx context.Context, conn *sql.Conn, schema, table, seqCol, epochCol string) (queryengine.OccurrenceWatermark, error) {
+	if !isSafeSQLIdent(schema) || !isSafeSQLIdent(table) || !isSafeSQLIdent(seqCol) {
+		return queryengine.OccurrenceWatermark{}, fmt.Errorf("unsafe occurrence identifier %s.%s.%s", schema, table, seqCol)
 	}
-	var minSeq, maxSeq sql.NullInt64
-	if err := conn.QueryRowContext(ctx, fmt.Sprintf(`SELECT MIN("%s"), MAX("%s") FROM "%s"."%s"`, keyCol, keyCol, schema, table)).Scan(&minSeq, &maxSeq); err != nil {
+	var oldest, latest sql.NullInt64
+	q := fmt.Sprintf(`SELECT MIN("%s"), MAX("%s") FROM "%s"."%s"`, seqCol, seqCol, schema, table)
+	if err := conn.QueryRowContext(ctx, q).Scan(&oldest, &latest); err != nil {
 		return queryengine.OccurrenceWatermark{}, err
 	}
-	wm := queryengine.OccurrenceWatermark{
-		OldestRetainedSeq: minSeq.Int64,
-		LatestSeq:         maxSeq.Int64,
+	wm := queryengine.OccurrenceWatermark{}
+	if oldest.Valid {
+		wm.OldestRetainedSeq = oldest.Int64
 	}
-	if epochCol != "" && isSafeSQLIdent(epochCol) && maxSeq.Valid {
+	if latest.Valid {
+		wm.LatestSeq = latest.Int64
+	}
+	if epochCol != "" && isSafeSQLIdent(epochCol) {
 		var ep sql.NullString
-		if err := conn.QueryRowContext(ctx, fmt.Sprintf(`SELECT "%s" FROM "%s"."%s" WHERE "%s" = ?1 LIMIT 1`, epochCol, schema, table, keyCol), maxSeq.Int64).Scan(&ep); err != nil {
+		eq := fmt.Sprintf(`SELECT "%s" FROM "%s"."%s" ORDER BY "%s" DESC LIMIT 1`, epochCol, schema, table, seqCol)
+		if err := conn.QueryRowContext(ctx, eq).Scan(&ep); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return queryengine.OccurrenceWatermark{}, err
 		}
-		wm.Epoch = ep.String
+		if ep.Valid {
+			wm.Epoch = ep.String
+		}
 	}
 	return wm, nil
 }
@@ -881,6 +1126,8 @@ func anyToParamValue(v any) sqlshape.ParamValue {
 		return sqlshape.NullParam()
 	case int64:
 		return sqlshape.IntParam(x)
+	case int:
+		return sqlshape.IntParam(int64(x))
 	case float64:
 		return sqlshape.RealParam(x)
 	case string:
