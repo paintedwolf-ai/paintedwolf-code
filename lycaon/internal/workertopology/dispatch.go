@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -283,10 +284,10 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 		}
 	}
 
-	cancelResult := batchAbortCancelResult(batchID, reason)
 	for _, pendingJobID := range coord.pendingJobsSnapshot() {
 		if r.Queue != nil {
-			won, err := r.Queue.CancelTransition(ctx, pendingJobID, cancelResult)
+			cancelCtx := withBatchAbortCancelOwnership(ctx, sessionID, batchID, pendingJobID)
+			won, err := r.Queue.CancelTransition(cancelCtx, pendingJobID, nil)
 			if err != nil {
 				return err
 			}
@@ -329,29 +330,8 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	}
 
 	for _, u := range units {
-		if u.Status.IsTerminal() {
-			continue
-		}
-		if u.JobID != "" && r.Queue != nil {
-			won, err := r.Queue.CancelTransition(ctx, u.JobID, cancelResult)
-			if err != nil {
-				return err
-			}
-			if won {
-				coord.markAbortCancel()
-				continue
-			}
-			task, ok := r.Queue.Get(u.JobID)
-			if !ok || !isNeedsDecisionTask(task) {
-				continue
-			}
-		}
-		if u.WorkerID != "" {
-			op := workerrecords.Op{ID: "topology:" + batchID + ":abort:" + u.ID}
-			if _, err := r.Records.Close(ctx, actor, op, u.WorkerID, reason); err != nil {
-				return err
-			}
-			coord.markAbortCancel()
+		if err := r.cancelAbortUnit(ctx, actor, sessionID, batchID, reason, coord, u); err != nil {
+			return err
 		}
 	}
 
@@ -373,6 +353,41 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 		terminalNonAborted = !aborted && cur.Status != orchestration.TopologyBatchActive
 	}
 	r.mu.Unlock()
+	return nil
+}
+
+func (r *Runtime) cancelAbortUnit(
+	ctx context.Context,
+	actor workerrecords.Actor,
+	sessionID, batchID, reason string,
+	coord *batchCoord,
+	u orchestration.TopologyUnit,
+) error {
+	if u.Status.IsTerminal() {
+		return nil
+	}
+	if u.JobID != "" && r.Queue != nil {
+		cancelCtx := withBatchAbortCancelOwnership(ctx, sessionID, batchID, u.JobID)
+		won, err := r.Queue.CancelTransition(cancelCtx, u.JobID, nil)
+		if err != nil {
+			return err
+		}
+		if won {
+			coord.markAbortCancel()
+			return nil
+		}
+		task, ok := r.Queue.Get(u.JobID)
+		if !ok || !isNeedsDecisionTask(task) {
+			return nil
+		}
+	}
+	if u.WorkerID != "" {
+		op := workerrecords.Op{ID: "topology:" + batchID + ":abort:" + u.ID}
+		if _, err := r.Records.Close(ctx, actor, op, u.WorkerID, reason); err != nil {
+			return err
+		}
+		coord.markAbortCancel()
+	}
 	return nil
 }
 
@@ -411,22 +426,19 @@ func (r *Runtime) recordBatchAbortIntent(
 	return &intent, nil
 }
 
-func batchAbortCancelPrefix(batchID string) string {
-	return "topology:" + strings.TrimSpace(batchID) + ":abort:"
+const batchAbortJobCancelKind = "topology_batch_abort_job"
+
+func batchAbortJobCancelOpID(batchID, jobID string) string {
+	return "topology:" + strings.TrimSpace(batchID) + ":abort:job:" + strings.TrimSpace(jobID)
 }
 
-func batchAbortCancelResult(batchID, reason string) *api.WorkerResult {
-	return &api.WorkerResult{
-		Status:  "canceled",
-		Summary: batchAbortCancelPrefix(batchID) + strings.TrimSpace(reason),
-	}
-}
-
-func jobCanceledByBatchAbort(task *api.WorkerTask, batchID string) bool {
-	return task != nil &&
-		task.Status == api.WorkerStatusCanceled &&
-		task.Result != nil &&
-		strings.HasPrefix(task.Result.Summary, batchAbortCancelPrefix(batchID))
+func withBatchAbortCancelOwnership(ctx context.Context, sessionID, batchID, jobID string) context.Context {
+	return worker.WithCancelOwnership(ctx, worker.CancelOwnership{
+		OperationID: batchAbortJobCancelOpID(batchID, jobID),
+		SessionID:   strings.TrimSpace(sessionID),
+		Kind:        batchAbortJobCancelKind,
+		BatchID:     strings.TrimSpace(batchID),
+	})
 }
 
 func (r *Runtime) abortWonInStorage(
@@ -440,8 +452,12 @@ func (r *Runtime) abortWonInStorage(
 		return false, nil
 	}
 	for _, u := range units {
-		if u.JobID != "" && r.Queue != nil {
-			if task, ok := r.Queue.Get(u.JobID); ok && jobCanceledByBatchAbort(task, batchID) && !slices.Contains(intent.PreCanceledJobIDs, u.JobID) {
+		if u.JobID != "" && !slices.Contains(intent.PreCanceledJobIDs, u.JobID) {
+			kind, _, ok, err := r.Records.Operation(ctx, actor, batchAbortJobCancelOpID(batchID, u.JobID))
+			if err != nil {
+				return false, err
+			}
+			if ok && kind == batchAbortJobCancelKind {
 				return true, nil
 			}
 		}

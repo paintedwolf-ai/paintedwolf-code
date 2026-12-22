@@ -387,7 +387,7 @@ func TestPackAbortStoragePreservesLegitimateCompletionThatWonFirst(t *testing.T)
 func TestPackAbortStorageRecoversAfterLostCancelAckAndExcludesMerge(t *testing.T) {
 	ctx := t.Context()
 	const sessionID = "coord-pack-lost-cancel-ack"
-	_, sqlQueue, iq, _, rt, orch, projectDir := newStoragePackFixture(t, "pack-lost-cancel-ack", sessionID)
+	sqlDB, sqlQueue, iq, _, rt, orch, projectDir := newStoragePackFixture(t, "pack-lost-cancel-ack", sessionID)
 
 	type packOutcome struct {
 		res *orchestration.RunResult
@@ -422,14 +422,20 @@ func TestPackAbortStorageRecoversAfterLostCancelAckAndExcludesMerge(t *testing.T
 		}
 	}
 
-	// Commit probe-1 cancellation in SQLite, then drop the acknowledgment so
-	// in-memory batchCoord never records markAbortCancel on the first Cancel.
+	// Commit probe-1 cancellation in SQLite, rewrite its display Summary text,
+	// then drop the acknowledgment so in-memory batchCoord never records
+	// markAbortCancel on the first Cancel. Recovery must still recognize the
+	// genuine batch-abort win from structured ownership rather than Summary.
 	lostAckErr := errors.New("lost cancel transition acknowledgment")
 	lostOnce := false
 	iq.mu.Lock()
-	iq.onAfterCancelE = func(_ context.Context, jobID string) error {
+	iq.onAfterCancelE = func(c context.Context, jobID string) error {
 		if jobID == openJobID && !lostOnce {
 			lostOnce = true
+			if _, uErr := sqlDB.ExecContext(c, `UPDATE worker_jobs SET result_json = ? WHERE id = ?`,
+				`{"status":"canceled","summary":"altered display text"}`, jobID); uErr != nil {
+				return uErr
+			}
 			return lostAckErr
 		}
 		return nil

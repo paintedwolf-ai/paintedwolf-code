@@ -1005,13 +1005,18 @@ func TestRuntimeAbortPreservesIndependentIndividualCancellation(t *testing.T) {
 	testutil.FailErr(t, "DispatchUnit probe-1", err)
 
 	// Cancel probe-1 independently in SQLQueue right before AbortBatch's
-	// CancelTransition runs, so AbortBatch loses the cancel transition.
+	// CancelTransition runs, using identical summary text to a batch abort,
+	// so AbortBatch loses the cancel transition and human summary text cannot
+	// claim batch-abort ownership.
 	canceledIndependently := false
 	iq.mu.Lock()
-	iq.onBeforeCancel = func(c context.Context, jobID string) error {
+	iq.onBeforeCancel = func(_ context.Context, jobID string) error {
 		if jobID == dispatched.JobID && !canceledIndependently {
 			canceledIndependently = true
-			won, cErr := sqlQueue.CancelTransition(c, jobID, nil)
+			won, cErr := sqlQueue.CancelTransition(ctx, jobID, &api.WorkerResult{
+				Status:  "canceled",
+				Summary: "topology:" + batch.ID + ":abort:human_abort",
+			})
 			if cErr != nil || !won {
 				t.Fatalf("independent CancelTransition = (%v, %v)", won, cErr)
 			}
