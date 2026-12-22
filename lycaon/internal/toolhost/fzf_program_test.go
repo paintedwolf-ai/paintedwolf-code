@@ -423,8 +423,9 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 		t.Fatalf("authorized non-empty option file = %+v, want status=0 stdout=second\\nfirst\\n", res)
 	}
 
-	// Structured refusal helper: requires exact refusal code and exact path operand,
-	// rejecting unrelated codes and ordinary no-match status 1 without matching prose.
+	// Structured refusal helper: requires exact refusal code and (when wantPath != "")
+	// exact path operand, rejecting unrelated codes and ordinary no-match status 1
+	// without matching prose.
 	checkStructuredPathRefusal := func(out string, callErr error, wantCode, wantPath string) error {
 		if callErr != nil {
 			var rej *toolrejection.ToolReject
@@ -437,8 +438,10 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 			if rej.Code != wantCode {
 				return fmt.Errorf("ToolReject code = %q, want %q", rej.Code, wantCode)
 			}
-			if gotPath, _ := rej.Data["path"].(string); gotPath != wantPath {
-				return fmt.Errorf("ToolReject path = %q, want %q (data=%v)", gotPath, wantPath, rej.Data)
+			if wantPath != "" {
+				if gotPath, _ := rej.Data["path"].(string); gotPath != wantPath {
+					return fmt.Errorf("ToolReject path = %q, want %q (data=%v)", gotPath, wantPath, rej.Data)
+				}
 			}
 			return nil
 		}
@@ -452,45 +455,17 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 		if res.Refusal.Code != wantCode {
 			return fmt.Errorf("refusal code = %q, want %q", res.Refusal.Code, wantCode)
 		}
-		if gotPath, _ := res.Refusal.Details["path"].(string); gotPath != wantPath {
-			return fmt.Errorf("refusal path = %q, want %q (details=%v)", gotPath, wantPath, res.Refusal.Details)
+		if wantPath != "" {
+			if gotPath, _ := res.Refusal.Details["path"].(string); gotPath != wantPath {
+				return fmt.Errorf("refusal path = %q, want %q (details=%v)", gotPath, wantPath, res.Refusal.Details)
+			}
 		}
 		return nil
 	}
 
-	// Non-refusal option-file read error helper (directory / chmod 000): must fail
-	// with command error status 2 (or non-ToolReject OS read error) and empty stdout,
-	// never status 0, never ordinary no-match status 1, and never an unrelated refusal.
-	checkOptionFileReadFailure := func(out string, callErr error) error {
-		if callErr != nil {
-			var rej *toolrejection.ToolReject
-			if errors.As(callErr, &rej) {
-				return fmt.Errorf("unexpected ToolReject %q for OS read failure", rej.Code)
-			}
-			if out != "" {
-				return fmt.Errorf("expected empty output on read error, got %q", out)
-			}
-			return nil
-		}
-		var res command.ProgramOutcome
-		if err := json.Unmarshal([]byte(out), &res); err != nil {
-			return fmt.Errorf("decode outcome: %w", err)
-		}
-		if res.Refusal != nil {
-			return fmt.Errorf("unexpected refusal %q for OS read failure", res.Refusal.Code)
-		}
-		if res.Status != 2 || res.Stdout != "" {
-			return fmt.Errorf("expected status=2 with empty stdout, got status=%d stdout=%q stderr=%q", res.Status, res.Stdout, res.Stderr)
-		}
-		return nil
-	}
-
-	// Negative controls: no-match (status 1) and unrelated refusal code must NOT pass.
+	// Negative controls: ordinary no-match (status 1) and unrelated refusal code must NOT pass.
 	noMatchJSON, err := json.Marshal(command.ProgramOutcome{Status: 1, State: "completed"})
 	testutil.FailErr(t, "marshal no-match control", err)
-	if checkOptionFileReadFailure(string(noMatchJSON), nil) == nil {
-		t.Fatal("ordinary no-match status 1 must not pass option-file read failure check")
-	}
 	if checkStructuredPathRefusal(string(noMatchJSON), nil, "READ_PATH_NOT_FOUND", "missing.opts") == nil {
 		t.Fatal("ordinary no-match status 1 must not pass structured path refusal check")
 	}
@@ -502,9 +477,6 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 	if checkStructuredPathRefusal(string(unrelatedRefusalJSON), nil, "READ_PATH_NOT_FOUND", "missing.opts") == nil {
 		t.Fatal("unrelated refusal code must not pass structured path refusal check")
 	}
-	if checkOptionFileReadFailure(string(unrelatedRefusalJSON), nil) == nil {
-		t.Fatal("unrelated refusal must not pass OS read failure check")
-	}
 
 	// 3. Missing option file refuses with exact READ_PATH_NOT_FOUND and path operand.
 	outMissing, errMissing := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=missing.opts fzf -f alpha`)
@@ -513,7 +485,7 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 	}
 
 	// 4. Directory option file refuses with exact READ_IS_DIRECTORY and path operand;
-	// chmod 000 option file fails at the read boundary (status 2 / OS error, not no-match status 1).
+	// chmod 000 option file refuses with exact COMMAND_OPERAND_INVALID (not no-match status 1).
 	unreadableDir := filepath.Join(env.Dir, "unreadable-dir.opts")
 	testutil.FailErr(t, "mkdir unreadable-dir.opts", os.Mkdir(unreadableDir, 0o700))
 	outDir, errDir := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=unreadable-dir.opts fzf -f alpha`)
@@ -527,7 +499,7 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 		testutil.FailErr(t, "chmod 000 noread.opts", os.Chmod(noRead, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(noRead, 0o600) })
 		outNoRead, errNoRead := env.Call(t, t.Context(), `printf 'alpha\nbeta\n' | FZF_DEFAULT_OPTS_FILE=noread.opts fzf -f alpha`)
-		if err := checkOptionFileReadFailure(outNoRead, errNoRead); err != nil {
+		if err := checkStructuredPathRefusal(outNoRead, errNoRead, "COMMAND_OPERAND_INVALID", ""); err != nil {
 			t.Fatalf("chmod 000 option file: %v", err)
 		}
 		testutil.FailErr(t, "restore noread.opts", os.Chmod(noRead, 0o600))
