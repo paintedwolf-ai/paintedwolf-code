@@ -2,8 +2,6 @@ package recovery
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -169,6 +167,7 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 		return err
 	}
 	promotedDigests := buildPromotedTargetDigests(plan.EffectiveManifest, req.TargetRoots)
+	recordedTargets := canonicalTargetRoots(req.TargetRoots)
 	for _, landedCP := range landed {
 		if err := c.RecordCheckpointLanded(LandingReceipt{
 			FormatVersion:     FormatVersion,
@@ -179,6 +178,7 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 			ProjectID:         plan.EffectiveManifest.ProjectID,
 			ParentCheckpoints: plan.EffectiveManifest.ParentCheckpoints,
 			PromotedDigests:   promotedDigests,
+			TargetRoots:       recordedTargets,
 			ImportedRefs:      rec.ImportedRefs,
 			LandedAt:          time.Now().UTC(),
 		}); err != nil {
@@ -214,39 +214,52 @@ func recordPromotionTransition(c *Coordinator, workerID string, state Transition
 	return err
 }
 
+// isAncestorLandedOnTarget decides from durable landing records for targetRoots alone,
+// never from current file content on disk.
 func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoots map[string]string) bool {
-	_, hasReceipt, rErr := c.LoadLandingReceipt(anc.CheckpointID)
-	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + anc.CheckpointID)
-	hasDurableLandingFact := (rErr == nil && hasReceipt) || (pErr == nil && hasProm && promRec.State == checkpoint.PromotionStateApplied)
-	if !hasDurableLandingFact {
+	if receipt, hasReceipt, rErr := c.LoadLandingReceipt(anc.CheckpointID); rErr == nil && hasReceipt {
+		if landingMatchesTarget(receipt.TargetRoots, targetRoots) {
+			return true
+		}
+	}
+	if promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + anc.CheckpointID); pErr == nil && hasProm && promRec.State == checkpoint.PromotionStateApplied {
+		if landingMatchesTarget(promRec.TargetRoots, targetRoots) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalTargetRoots(roots map[string]string) map[string]string {
+	if len(roots) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(roots))
+	for id, dir := range roots {
+		id = strings.TrimSpace(id)
+		dir = strings.TrimSpace(dir)
+		if id == "" || dir == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(dir); err == nil {
+			out[id] = filepath.Clean(abs)
+		} else {
+			out[id] = filepath.Clean(dir)
+		}
+	}
+	return out
+}
+
+func landingMatchesTarget(recorded, target map[string]string) bool {
+	want := canonicalTargetRoots(target)
+	got := canonicalTargetRoots(recorded)
+	if len(want) == 0 || len(got) == 0 {
 		return false
 	}
-	for _, e := range anc.Entries {
-		rootDir := targetRoots[e.Path.RootID]
-		if rootDir == "" {
-			continue
-		}
-		full := filepath.Join(rootDir, filepath.FromSlash(e.Path.Rel))
-		info, err := os.Lstat(full)
-		if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-			if err == nil {
-				return false
-			}
-			continue
-		}
-		if err != nil {
+	for id, wantDir := range want {
+		if got[id] != wantDir {
 			return false
 		}
-		if e.Kind == layeredfs.EntryRegular && e.Base.Kind == layeredfs.EntryRegular && e.Base.SHA256 != e.Final.SHA256 {
-			if raw, rErr := os.ReadFile(full); rErr == nil {
-				sum := sha256.Sum256(raw)
-				curSHA := hex.EncodeToString(sum[:])
-				if curSHA == e.Base.SHA256 {
-					return false
-				}
-			}
-		}
-		_ = info
 	}
 	return true
 }

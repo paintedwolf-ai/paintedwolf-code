@@ -371,6 +371,9 @@ func taskCheckpointPreview(ctx context.Context, svc *MergeService, task *api.Wor
 		if err != nil {
 			return nil, err
 		}
+		if plan.Preview != nil {
+			plan.Preview.CheckpointID = manifest.CheckpointID
+		}
 		return plan.Preview, nil
 	}
 	preview, err := promoter.Preview(ctx, checkpoint.PreviewRequest{

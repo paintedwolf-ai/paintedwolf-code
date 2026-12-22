@@ -102,6 +102,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		return JobCompletion{}, fmt.Errorf("running worker %s missing active attempt", id)
 	}
 	var next settlementOutcome
+	curJob, curErr := q.GetWorkerJob(ctx, id)
+	alreadyOrphaned := curErr == nil && api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(curJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
+	if alreadyOrphaned {
+		mergeStatus = api.WorkerMergeStatusOrphaned
+	}
 	if !suspended {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
@@ -123,6 +128,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, resultID, result, mergeStatus, overlayPath, checkpointID, completedAt)
 		if err != nil {
 			return JobCompletion{}, err
+		}
+		if alreadyOrphaned {
+			if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
+				return JobCompletion{}, err
+			}
 		}
 	}
 	if mergeStatus != "" {
@@ -190,6 +200,8 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, err
 		}
 	}
+	priorJob, priorErr := q.GetWorkerJob(ctx, claimed.ID)
+	alreadyOrphaned := priorErr == nil && api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(priorJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
 	n, err := q.FailWorkerJob(ctx, db.FailWorkerJobParams{
 		PartialResult:  resultJSON,
 		Error:          db.NullString(errMsg),
@@ -230,6 +242,16 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	}
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
 		return false, err
+	}
+	if alreadyOrphaned {
+		if _, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
+			MergeStatus: db.NullString(string(api.WorkerMergeStatusOrphaned)), ID: claimed.ID,
+		}); err != nil {
+			return false, err
+		}
+		if err := disposeWorkerRound(ctx, q, claimed.ID, api.WorkerMergeStatusOrphaned, ""); err != nil {
+			return false, err
+		}
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {
 		return false, err

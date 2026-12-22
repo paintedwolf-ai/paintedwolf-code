@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -80,6 +81,9 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 	facts, err := l.Lanes.FactsFor(ctx, l.State, l.Checkpoints, actor, round.WorkerID, workerlane.Assignment{Write: true})
 	if err != nil {
 		return false, err
+	}
+	if pid := strings.TrimSpace(task.ProjectID); pid != "" {
+		ctx = workspace.WithWorkspaceProject(ctx, pid)
 	}
 	_, refreshed, err := l.Lanes.RefreshIdle(ctx, workerlane.Request{
 		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,

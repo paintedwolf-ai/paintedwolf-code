@@ -80,12 +80,35 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	lastRound := rounds[last]
 	f.LastResultID = lastRound.ResultID
 	f.LastChange = ChangeState(changes[lastRound.ResultID])
-	if f.PromotionUnsettled, err = state.PromotionUnsettled(ctx, lastRound.JobID); err != nil {
-		return Facts{}, err
+	for i := last; i >= 0; i-- {
+		r := rounds[i]
+		if r.CheckpointID == "" {
+			continue
+		}
+		if i != last {
+			cs := ChangeState(changes[r.ResultID])
+			if cs == ChangeLanded || cs == ChangeRejected {
+				continue
+			}
+		}
+		unsettled, pErr := state.PromotionUnsettled(ctx, r.JobID)
+		if pErr != nil {
+			return Facts{}, pErr
+		}
+		if unsettled {
+			f.PromotionUnsettled = true
+			break
+		}
 	}
 	switch f.LastChange {
 	case ChangeNone, ChangeShelved:
 	case ChangeLanded:
+		// Refresh after a landing only when the worker has no later round
+		// unsettled or holding an open change.
+		if hasOpenLaterRound(rounds[last+1:], changes) {
+			f.LastChange = ChangeNone
+			break
+		}
 		f.RefreshDone = hasLane && prep.SourceResultID == lastRound.ResultID
 	case ChangeRejected:
 		if hasLane && prep.SourceResultID == lastRound.ResultID {
@@ -96,6 +119,19 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		f.PriorCheckpoint = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
 	}
 	return f, nil
+}
+
+func hasOpenLaterRound(later []workerrecords.Round, changes map[string]string) bool {
+	for _, r := range later {
+		if r.SettledAt == "" || r.CheckpointID == "" {
+			continue
+		}
+		cs := ChangeState(changes[r.ResultID])
+		if cs != ChangeLanded && cs != ChangeRejected {
+			return true
+		}
+	}
+	return false
 }
 
 // checkpointBefore is what the lane held before its latest result: the

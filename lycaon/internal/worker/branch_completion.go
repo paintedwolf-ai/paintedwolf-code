@@ -24,6 +24,14 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 		}
 	}
 	layeredDiverges, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
+	if layeredHandled && !layeredDiverges {
+		// On a retained lane, reverting or deleting an earlier round's change can
+		// bring the working tree back to the lane's original base while still
+		// diverging from the previous published checkpoint.
+		if _, prevCP, ok := workspace.BranchCheckpoint(task.WorkspaceRoot); ok && prevCP != "" {
+			layeredDiverges = true
+		}
+	}
 	switch {
 	case strings.TrimSpace(result.Status) == "needs_decision":
 		return task, "", false

@@ -1,0 +1,238 @@
+package checkpoint
+
+import (
+	"bytes"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+)
+
+// rebaseEntriesAgainstParent computes the delta between the lane's cumulative
+// state at parentID and the current workspace entries (both measured from the
+// lane's initial base). Paths unchanged since parentID are omitted; paths
+// reverted or deleted since parentID are emitted with parentID's final state as
+// their LayerParent base.
+func (p *Publisher) rebaseEntriesAgainstParent(parentID string, current []ManifestEntry) ([]ManifestEntry, []string, error) {
+	laneChain, err := p.loadLaneCheckpointChain(parentID)
+	if err != nil {
+		return nil, nil, err
+	}
+	prevByPath := make(map[layeredfs.QualifiedPath]ManifestEntry)
+	for _, m := range laneChain {
+		for _, e := range m.Entries {
+			if prev, exists := prevByPath[e.Path]; !exists {
+				prevByPath[e.Path] = e
+			} else {
+				updated := e
+				updated.Base = prev.Base
+				prevByPath[e.Path] = updated
+			}
+		}
+	}
+
+	curByPath := make(map[layeredfs.QualifiedPath]ManifestEntry, len(current))
+	for _, e := range current {
+		curByPath[e.Path] = e
+	}
+
+	pathSet := make(map[layeredfs.QualifiedPath]struct{}, len(curByPath)+len(prevByPath))
+	for qp := range curByPath {
+		pathSet[qp] = struct{}{}
+	}
+	for qp := range prevByPath {
+		pathSet[qp] = struct{}{}
+	}
+	allPaths := make([]layeredfs.QualifiedPath, 0, len(pathSet))
+	for qp := range pathSet {
+		allPaths = append(allPaths, qp)
+	}
+	slices.SortFunc(allPaths, func(a, b layeredfs.QualifiedPath) int {
+		return strings.Compare(a.RootID+":"+a.Rel, b.RootID+":"+b.Rel)
+	})
+
+	var out []ManifestEntry
+	var extraBlobs []string
+	addBlob := func(sha string) {
+		if sha != "" {
+			extraBlobs = append(extraBlobs, sha)
+		}
+	}
+
+	for _, qp := range allPaths {
+		cur, hasCur := curByPath[qp]
+		prev, hasPrev := prevByPath[qp]
+		switch {
+		case hasCur && !hasPrev:
+			out = append(out, cur)
+		case hasCur && hasPrev:
+			if sameManifestFinal(prev, cur) {
+				continue
+			}
+			entry := cur
+			entry.Base = baseCaptureFromParentFinal(prev)
+			entry.DirectoryReplaced = dirReplacementBetween(prev, entry)
+			if entry.Base.Kind == layeredfs.EntryRegular {
+				addBlob(entry.Base.SHA256)
+			}
+			out = append(out, entry)
+		case !hasCur && hasPrev:
+			if prev.Base.Kind == layeredfs.EntryAbsent {
+				if prev.Deleted || prev.Kind == layeredfs.EntryAbsent {
+					continue
+				}
+				base := baseCaptureFromParentFinal(prev)
+				if base.Kind == layeredfs.EntryRegular {
+					addBlob(base.SHA256)
+				}
+				out = append(out, ManifestEntry{
+					Path:           qp,
+					Kind:           layeredfs.EntryAbsent,
+					Deleted:        true,
+					ContentChanged: true,
+					Base:           base,
+				})
+				continue
+			}
+			reverted := ManifestEntry{
+				Path:           qp,
+				Kind:           prev.Base.Kind,
+				Deleted:        false,
+				ContentChanged: true,
+				Final:          changeFinalFromBase(prev.Base),
+			}
+			if sameManifestFinal(prev, reverted) {
+				continue
+			}
+			reverted.Base = baseCaptureFromParentFinal(prev)
+			reverted.DirectoryReplaced = dirReplacementBetween(prev, reverted)
+			if reverted.Base.Kind == layeredfs.EntryRegular {
+				addBlob(reverted.Base.SHA256)
+			}
+			if reverted.Kind == layeredfs.EntryRegular {
+				addBlob(reverted.Final.SHA256)
+			}
+			out = append(out, reverted)
+		}
+	}
+	return out, extraBlobs, nil
+}
+
+// loadLaneCheckpointChain walks parentID back through checkpoints published on
+// this lane, stopping at the lane's initial external ParentCheckpoints, and
+// returns them oldest to newest.
+func (p *Publisher) loadLaneCheckpointChain(parentID string) ([]Manifest, error) {
+	initialParents := make(map[string]bool, len(p.cfg.ParentCheckpoints))
+	for _, id := range p.cfg.ParentCheckpoints {
+		if id != "" {
+			initialParents[id] = true
+		}
+	}
+	seen := make(map[string]bool)
+	var newestToOldest []Manifest
+	cur := parentID
+	for cur != "" && !initialParents[cur] && !seen[cur] {
+		seen[cur] = true
+		m, err := p.cfg.Store.LoadManifest(cur)
+		if err != nil {
+			return nil, err
+		}
+		if m.WorkerID != p.cfg.WorkerID {
+			break
+		}
+		newestToOldest = append(newestToOldest, m)
+		if len(m.ParentCheckpoints) == 0 {
+			break
+		}
+		cur = m.ParentCheckpoints[0]
+	}
+	slices.Reverse(newestToOldest)
+	return newestToOldest, nil
+}
+
+func baseCaptureFromParentFinal(prev ManifestEntry) layeredfs.BaseCapture {
+	if prev.Deleted || prev.Kind == layeredfs.EntryAbsent {
+		return layeredfs.BaseCapture{
+			Path:       prev.Path,
+			Layer:      layeredfs.LayerParent,
+			Kind:       layeredfs.EntryAbsent,
+			CapturedAt: time.Now().UTC(),
+		}
+	}
+	return layeredfs.BaseCapture{
+		Path:       prev.Path,
+		Layer:      layeredfs.LayerParent,
+		Kind:       prev.Kind,
+		Mode:       prev.Final.Mode,
+		Size:       prev.Final.Size,
+		ModTime:    prev.Final.ModTime,
+		SHA256:     prev.Final.SHA256,
+		LinkTarget: prev.Final.LinkTarget,
+		Xattrs:     maps.Clone(prev.Final.Xattrs),
+		CapturedAt: time.Now().UTC(),
+	}
+}
+
+func changeFinalFromBase(base layeredfs.BaseCapture) layeredfs.ChangeFinalAttr {
+	return layeredfs.ChangeFinalAttr{
+		Mode:       base.Mode,
+		Size:       base.Size,
+		ModTime:    base.ModTime,
+		SHA256:     base.SHA256,
+		LinkTarget: base.LinkTarget,
+		Xattrs:     maps.Clone(base.Xattrs),
+	}
+}
+
+func sameManifestFinal(a, b ManifestEntry) bool {
+	aAbsent := a.Deleted || a.Kind == layeredfs.EntryAbsent
+	bAbsent := b.Deleted || b.Kind == layeredfs.EntryAbsent
+	if aAbsent || bAbsent {
+		return aAbsent == bAbsent
+	}
+	if a.Kind != b.Kind {
+		return false
+	}
+	if a.Final.Mode.Perm() != b.Final.Mode.Perm() {
+		return false
+	}
+	switch a.Kind {
+	case layeredfs.EntryRegular:
+		if a.Final.SHA256 != b.Final.SHA256 || a.Final.Size != b.Final.Size {
+			return false
+		}
+	case layeredfs.EntrySymlink:
+		if a.Final.LinkTarget != b.Final.LinkTarget {
+			return false
+		}
+	case layeredfs.EntryDirectory:
+	default:
+	}
+	return equalXattrs(a.Final.Xattrs, b.Final.Xattrs)
+}
+
+func equalXattrs(a, b map[string][]byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		bv, ok := b[k]
+		if !ok || !bytes.Equal(v, bv) {
+			return false
+		}
+	}
+	return true
+}
+
+func dirReplacementBetween(prev, next ManifestEntry) bool {
+	if next.Deleted || next.Kind == layeredfs.EntryAbsent {
+		return false
+	}
+	if prev.Deleted || prev.Kind == layeredfs.EntryAbsent {
+		return false
+	}
+	return (prev.Kind == layeredfs.EntryDirectory && next.Kind != layeredfs.EntryDirectory) ||
+		(prev.Kind != layeredfs.EntryDirectory && next.Kind == layeredfs.EntryDirectory)
+}

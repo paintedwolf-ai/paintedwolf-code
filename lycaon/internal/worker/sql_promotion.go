@@ -48,9 +48,18 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 			if err != nil {
 				return err
 			}
-			n, err := q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
-				MergeStatus: db.NullString(string(update.Status)), ID: jobID,
-			})
+			existingMerge := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(worker.MergeStatus)))
+			var n int64
+			if update.Status == api.WorkerMergeStatusOrphaned && existingMerge == "" {
+				// Not-yet-delivered stacked children have no merge_status yet; orphan them directly.
+				n, err = q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
+					MergeStatus: db.NullString(string(update.Status)), ID: jobID,
+				})
+			} else {
+				n, err = q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
+					MergeStatus: db.NullString(string(update.Status)), ID: jobID,
+				})
+			}
 			if err != nil {
 				return err
 			}

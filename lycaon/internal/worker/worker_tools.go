@@ -332,7 +332,11 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 	case errors.Is(err, workerops.ErrNoChanges):
 		return &toolrejection.ToolReject{Code: "SHELVE_OVERLAY_NO_CHANGES", Data: map[string]any{"overlay_id": firstOf(handle)}}
 	case errors.As(err, &refusal):
-		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(refusal.View),
+		ops := refusal.View.Ops
+		if refusal.ResultScoped {
+			ops = refusal.ResultOps
+		}
+		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(ops),
 			"overlay_id": refusal.ChangedResult, "workflow_work_id": refusal.WorkflowWorkID}
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
@@ -356,9 +360,9 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 	return err
 }
 
-func admittedOps(v workerstate.View) []string {
-	out := make([]string, 0, len(v.Ops))
-	for _, op := range v.Ops {
+func admittedOps(ops []workerstate.Operation) []string {
+	out := make([]string, 0, len(ops))
+	for _, op := range ops {
 		out = append(out, string(op))
 	}
 	return out

@@ -183,26 +183,13 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		OverlayID: overlayID,
 		Reason:    strings.TrimSpace(reason),
 	}
-	children, err := s.childOverlaysOf(ctx, sessionID, overlayID)
+	closure, err := s.collectRejectionClosure(ctx, sessionID, overlayID, task, later)
 	if err != nil {
 		return out, err
 	}
-	updates := []MergeStatusUpdate{{JobID: overlayID, Status: api.WorkerMergeStatusRejected}}
-	seen := map[string]bool{overlayID: true}
-	// Later rounds of the worker carried these changes in its lane.
-	for _, id := range later {
-		seen[id] = true
-		updates = append(updates, MergeStatusUpdate{JobID: id, Status: api.WorkerMergeStatusRejected})
-		out.Later = append(out.Later, id)
-	}
-	for _, child := range children {
-		if seen[child.ID] {
-			continue
-		}
-		seen[child.ID] = true
-		updates = append(updates, MergeStatusUpdate{JobID: child.ID, Status: api.WorkerMergeStatusOrphaned})
-		out.Orphaned = append(out.Orphaned, child.ID)
-	}
+	updates := closure.updates
+	out.Later = closure.later
+	out.Orphaned = closure.orphaned
 	if s.Store != nil {
 		commitCtx, cancel := promoteCleanupContext(ctx)
 		err := s.Store.SetMergeStatuses(commitCtx, updates)
