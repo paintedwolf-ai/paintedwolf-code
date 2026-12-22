@@ -38,6 +38,7 @@ func scanBatches(
 	scanGen uint64,
 	verifiedSeq uint64,
 	existingEmpty bool,
+	priorExisting map[string]fileRecord,
 	boundary BoundaryFunc,
 	scope Scope,
 	admits func(string) bool,
@@ -47,8 +48,10 @@ func scanBatches(
 	batchSize int,
 	maxBytes int64,
 	backgroundWarm bool,
-) (int, uint64, []DeclarationFileError, []string, error) {
+	sharesKernelClock bool,
+) (int, int, uint64, []DeclarationFileError, []string, error) {
 	scanned := 0
+	verifiedReads := 0
 	var lastRev uint64
 	var pubErrors []DeclarationFileError
 	var pubReasons []string
@@ -134,14 +137,14 @@ func scanBatches(
 			pubDone <- firstErr
 		}()
 	}
-	finishPipeline := func(scanErr error) (int, uint64, []DeclarationFileError, []string, error) {
+	finishPipeline := func(scanErr error) (int, int, uint64, []DeclarationFileError, []string, error) {
 		if usePipeline {
 			close(pubCh)
 			if pubErr := <-pubDone; pubErr != nil {
-				return scanned, lastRev, pubErrors, pubReasons, pubErr
+				return scanned, verifiedReads, lastRev, pubErrors, pubReasons, pubErr
 			}
 		}
-		return scanned, lastRev, pubErrors, pubReasons, scanErr
+		return scanned, verifiedReads, lastRev, pubErrors, pubReasons, scanErr
 	}
 
 	for start := 0; start < len(stale); start += batchSize {
@@ -155,7 +158,7 @@ func scanBatches(
 		// beyond the host's fixed share. The background path never pipelines.
 		if backgroundWarm && m.host.YieldBackground != nil {
 			if err := m.host.YieldBackground(ctx); err != nil {
-				return scanned, lastRev, pubErrors, pubReasons, err
+				return scanned, verifiedReads, lastRev, pubErrors, pubReasons, err
 			}
 		}
 		end := min(start+batchSize, len(stale))
@@ -174,16 +177,17 @@ func scanBatches(
 			}
 		}
 
-		updates, chunkScanned, cancelErr := scanChunk(
-			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
+		updates, chunkScanned, chunkVerified, cancelErr := scanChunk(
+			ctx, osRoot, opener, chunk, currentFiles, priorExisting, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, m.now, sharesKernelClock, scanWorkers,
 		)
 		scanned += chunkScanned
+		verifiedReads += chunkVerified
 
 		if len(updates) > 0 {
 			if usePipeline {
 				pubCh <- updates
 			} else if err := publishChunk(updates); err != nil {
-				return scanned, lastRev, pubErrors, pubReasons, err
+				return scanned, verifiedReads, lastRev, pubErrors, pubReasons, err
 			}
 		}
 		if cancelErr != nil {
@@ -199,38 +203,50 @@ func scanChunk(
 	opener *rootFileOpener,
 	chunk []DiscoveredFile,
 	currentFiles map[string]fileRecord,
+	priorExisting map[string]fileRecord,
 	parserVersion string,
 	verifiedSeq uint64,
 	scanGen uint64,
 	maxBytes int64,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
+	now func() time.Time,
+	sharesKernelClock bool,
 	workers int,
-) ([]fileUpdate, int, error) {
+) ([]fileUpdate, int, int, error) {
 	if workers <= 1 || len(chunk) <= 1 {
 		updates := make([]fileUpdate, 0, len(chunk))
 		scanned := 0
+		verifiedReads := 0
 		for _, f := range chunk {
 			if err := ctx.Err(); err != nil {
-				return updates, scanned, err
+				return updates, scanned, verifiedReads, err
 			}
-			if rec, ok := currentFiles[f.Path]; ok &&
-				canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, maxBytes) {
-				continue
+			if rec, ok := currentFiles[f.Path]; ok {
+				if prev, hadPrev := priorExisting[f.Path]; !hadPrev || rec.writeGen > prev.writeGen {
+					out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
+					if out.verified {
+						verifiedReads++
+					}
+					if out.reused {
+						continue
+					}
+				}
 			}
-			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
+			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, now, verifiedSeq, scanGen, maxBytes)
 			if err := ctx.Err(); err != nil {
-				return updates, scanned, err
+				return updates, scanned, verifiedReads, err
 			}
 			updates = append(updates, u)
 			scanned++
 		}
-		return updates, scanned, nil
+		return updates, scanned, verifiedReads, nil
 	}
 
 	slots := make([]fileUpdate, len(chunk))
 	present := make([]bool, len(chunk))
 	var nextIdx atomic.Int64
+	var verifiedReads atomic.Int64
 	workerCount := min(workers, len(chunk))
 	var wg sync.WaitGroup
 	wg.Add(workerCount)
@@ -246,11 +262,18 @@ func scanChunk(
 					return
 				}
 				f := chunk[i]
-				if rec, ok := currentFiles[f.Path]; ok &&
-					canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, maxBytes) {
-					continue
+				if rec, ok := currentFiles[f.Path]; ok {
+					if prev, hadPrev := priorExisting[f.Path]; !hadPrev || rec.writeGen > prev.writeGen {
+						out := canReuseFileRecord(rec, f, verifiedSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
+						if out.verified {
+							verifiedReads.Add(1)
+						}
+						if out.reused {
+							continue
+						}
+					}
 				}
-				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
+				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, now, verifiedSeq, scanGen, maxBytes)
 				if ctx.Err() != nil {
 					return
 				}
@@ -267,7 +290,7 @@ func scanChunk(
 			updates = append(updates, slots[i])
 		}
 	}
-	return updates, len(updates), ctx.Err()
+	return updates, len(updates), int(verifiedReads.Load()), ctx.Err()
 }
 
 func recheckChunk(
@@ -421,10 +444,14 @@ func scanOneFile(
 	f DiscoveredFile,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
+	now func() time.Time,
 	verifiedSeq uint64,
 	writeGen uint64,
 	maxBytes int64,
 ) fileUpdate {
+	// Capture observation time before stat/read so a same-tick rewrite occurring
+	// after reading old bytes and before a task stall can never appear settled.
+	scannedAt := now().UnixNano()
 	fsPath := filepath.FromSlash(f.Path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
@@ -508,7 +535,6 @@ func scanOneFile(
 	}
 
 	contentHash := contentDigestHex(data)
-	scannedAt := time.Now().UnixNano()
 	ext := extractor.ExtractDeclarations(ctx, f.Path, data)
 	if ctx.Err() != nil {
 		return fileUpdate{}

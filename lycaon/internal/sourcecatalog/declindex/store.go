@@ -69,7 +69,21 @@ func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	if m != nil && m.host.StampOf != nil {
 		return m.host.StampOf(info)
 	}
-	return FileStamp{Modified: info.ModTime().UnixNano(), Changed: info.ModTime().UnixNano()}
+	return FileStamp{Modified: info.ModTime().UnixNano()}
+}
+
+func (m *Manager) sharesKernelClock(path string) bool {
+	if m == nil || m.host.SharesKernelClock == nil {
+		return false
+	}
+	return m.host.SharesKernelClock(path)
+}
+
+func (m *Manager) now() time.Time {
+	if m != nil && m.host.Now != nil {
+		return m.host.Now()
+	}
+	return kernelClockNow()
 }
 
 func (m *Manager) pathAllowed(rel string, scope Scope) bool {
