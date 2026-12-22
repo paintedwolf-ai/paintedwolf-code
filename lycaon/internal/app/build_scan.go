@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -40,7 +41,7 @@ func (a workflowAccountingAdapter) PreviewAccounting(ctx context.Context, sessio
 	return scanrecords.AccountingPreview{
 		PassID:            res.PassID,
 		InventoryRevision: res.InventoryRevision,
-		WorkflowRevision:  res.WorkflowRevision,
+		WorkflowRevision:  strconv.FormatInt(res.WorkflowRevision, 10),
 		ScopeComplete:     res.ScopeComplete,
 		IsSubtotal:        res.IsSubtotal,
 		Rows:              rows,

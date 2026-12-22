@@ -1,22 +1,22 @@
 package records_test
 
 import (
+	"bytes"
 	"context"
-	"database/sql"
 	"errors"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"modernc.org/sqlite"
 )
 
 type stubCoordinator struct {
@@ -113,30 +113,70 @@ func (s *stubAccounting) PreviewAccounting(_ context.Context, _, rootCanonicalPa
 	return s.preview, s.err
 }
 
-func openScanSQL(t *testing.T, readers *recordrelations.Readers, recordsOnly bool) (*recordsql.Module, *sql.Conn) {
-	t.Helper()
-	ctx := t.Context()
-	d := sqlite.NewPrivateDriver()
-	m, err := recordsql.Register(d)
-	testutil.FailErr(t, "register", err)
-	testutil.FailErr(t, "bind", m.Bind("main", readers))
-	db, c, err := sqlconn.Open(ctx, d, ":memory:")
-	testutil.FailErr(t, "open", err)
-	t.Cleanup(func() { _ = c.Close(); _ = db.Close(); d.ReleasePrivateModules() })
-	var objects []schema.Object
+type stubGraphSource struct{}
+
+func (stubGraphSource) Snapshot(context.Context) (relation.Snapshot, error) {
+	return relation.Snapshot{}, nil
+}
+func (stubGraphSource) Read(context.Context, string, relation.Filter) ([][]any, error) {
+	return nil, nil
+}
+func (stubGraphSource) Coverage(context.Context) ([]relation.CoverageRow, error) { return nil, nil }
+func (stubGraphSource) Diagnostics(context.Context) ([]relation.DiagnosticRow, error) {
+	return nil, nil
+}
+func (stubGraphSource) Capabilities(context.Context) ([]relation.CapabilityRow, error) {
+	return nil, nil
+}
+func (stubGraphSource) PlanEdit(context.Context, relation.EditIntent) (relation.EditPlan, error) {
+	return relation.EditPlan{}, nil
+}
+func (stubGraphSource) ApplyEdit(context.Context, string, string) error { return nil }
+
+type stubBudget struct{}
+
+func (stubBudget) Reserve(context.Context, string, int64) (func(), error) {
+	return func() {}, nil
+}
+
+type stubBroker struct {
+	readers     *recordrelations.Readers
+	recordsOnly bool
+}
+
+func (b stubBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
+	return &shell.Lease{
+		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
+		Publish:       func(context.Context, int64, func() error) error { return nil },
+		Initialized:   func(context.Context) error { return nil },
+		New:           true,
+		Memory:        true,
+		ReadOnly:      true,
+		Records:       b.recordsOnly,
+		RootID:        operand,
+		Source:        stubGraphSource{},
+		RecordReaders: b.readers,
+		Authorize:     func(context.Context, string) error { return nil },
+		Validate:      func(context.Context) error { return nil },
+		Close:         func() error { return nil },
+	}, nil
+}
+
+func runSQL(ctx context.Context, readers *recordrelations.Readers, recordsOnly bool, sqlText string) (string, error) {
+	var out bytes.Buffer
+	operand := "root-a.db"
 	if recordsOnly {
-		objects, err = schema.Records()
-	} else {
-		objects, err = schema.Objects()
+		operand = "records.db"
 	}
-	testutil.FailErr(t, "schema objects", err)
-	for _, o := range objects {
-		if o.Kind == schema.Record {
-			_, err := c.ExecContext(ctx, o.PhysicalSQL())
-			testutil.FailErr(t, "declare "+o.Name, err)
-		}
-	}
-	return m, c
+	_, err := shell.Run(ctx, shell.Invocation{
+		Args:   []string{"-readonly", operand, sqlText},
+		Stdin:  strings.NewReader(""),
+		Stdout: &out,
+		Stderr: io.Discard,
+		Broker: stubBroker{readers: readers, recordsOnly: recordsOnly},
+		Budget: stubBudget{},
+	})
+	return strings.TrimSpace(out.String()), err
 }
 
 func TestScanRelationsParityAndCodedErrors(t *testing.T) {
@@ -220,79 +260,59 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	scope := scanrecords.RootScope{RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scope, "sess-1")
-
-	m, c := openScanSQL(t, readers, false)
 	ctx := t.Context()
 
 	// 1. scan_findings carries historical root_id, artifact_digest, scan_revision, start_column, end_column.
-	m.Begin(ctx)
-	var fp, rootID, digest, rev string
-	var startCol, endCol int64
-	err := c.QueryRowContext(ctx, "SELECT fingerprint, root_id, artifact_digest, scan_revision, start_column, end_column FROM scan_findings WHERE scan_id = 'scan-1'").Scan(&fp, &rootID, &digest, &rev, &startCol, &endCol)
+	out, err := runSQL(ctx, readers, false, "SELECT fingerprint, root_id, artifact_digest, scan_revision, start_column, end_column FROM scan_findings WHERE scan_id = 'scan-1'")
 	testutil.FailErr(t, "scan_findings", err)
-	if fp != "fp-1" || rootID != "root-a" || digest != "root-a:pkg/db.go:sha256" || rev != "snap-1" || startCol != 7 || endCol != 25 {
-		t.Fatalf("scan_findings mismatch: fp=%q root=%q digest=%q rev=%q cols=%d..%d", fp, rootID, digest, rev, startCol, endCol)
+	if out != "fp-1|root-a|root-a:pkg/db.go:sha256|snap-1|7|25" {
+		t.Fatalf("scan_findings mismatch: %q", out)
 	}
-	m.End()
 
 	// 2. scan_comparison with NULL old_scan_id resolves default baseline scan-1.
-	m.Begin(ctx)
-	var changeKind, baseline, proofDigest string
-	var scopeComplete, withheld, isSubtotal int64
-	err = c.QueryRowContext(ctx, "SELECT change_kind, baseline_scan_id, scope_complete, withheld, is_subtotal, proof_digest FROM scan_comparison('scan-2', NULL)").Scan(&changeKind, &baseline, &scopeComplete, &withheld, &isSubtotal, &proofDigest)
+	out, err = runSQL(ctx, readers, false, "SELECT change_kind, baseline_scan_id, scope_complete, withheld, is_subtotal, length(proof_digest) FROM scan_comparison('scan-2', NULL)")
 	testutil.FailErr(t, "scan_comparison default baseline", err)
-	if changeKind != "new" || baseline != "scan-1" || scopeComplete != 1 || withheld != 0 || isSubtotal != 0 || proofDigest == "" {
-		t.Fatalf("scan_comparison mismatch: kind=%q baseline=%q complete=%d withheld=%d sub=%d digest=%q", changeKind, baseline, scopeComplete, withheld, isSubtotal, proofDigest)
+	if out != "new|scan-1|1|0|0|64" {
+		t.Fatalf("scan_comparison mismatch: %q", out)
 	}
-	m.End()
 
 	// 3. Pass identity: P1 complete, P2 running -> current_assessment = pass-1, latest_attempt = pass-2.
-	m.Begin(ctx)
-	var curID, latID string
-	testutil.FailErr(t, "current assessment", c.QueryRowContext(ctx, "SELECT pass_id FROM scan_current_assessment()").Scan(&curID))
-	testutil.FailErr(t, "latest attempt", c.QueryRowContext(ctx, "SELECT pass_id FROM scan_latest_attempt()").Scan(&latID))
-	if curID != "pass-1" || latID != "pass-2" {
-		t.Fatalf("pass identity: current=%q latest=%q, want pass-1 / pass-2", curID, latID)
+	curOut, err := runSQL(ctx, readers, false, "SELECT pass_id FROM scan_current_assessment()")
+	testutil.FailErr(t, "current assessment", err)
+	latOut, err := runSQL(ctx, readers, false, "SELECT pass_id FROM scan_latest_attempt()")
+	testutil.FailErr(t, "latest attempt", err)
+	if curOut != "pass-1" || latOut != "pass-2" {
+		t.Fatalf("pass identity: current=%q latest=%q, want pass-1 / pass-2", curOut, latOut)
 	}
-	m.End()
 
 	// 4. scan_accounting resolves root scope before computing rows, is pure read-only,
 	// and fails with SCAN_ACCOUNTING_NOT_IN_WORKFLOW outside workflow.
-	m.Begin(ctx)
-	var gid, status string
-	testutil.FailErr(t, "scan_accounting", c.QueryRowContext(ctx, "SELECT group_id, status FROM scan_accounting('opengrep', 'rev-1')").Scan(&gid, &status))
-	if gid != "g1" || status != "unaccounted" || acct.lastRootFilter != "/repo/a" || acct.writes != 0 || prov.AccountingWrites.Load() != 0 {
-		t.Fatalf("scan_accounting mismatch: gid=%q status=%q rootFilter=%q writes=%d/%d", gid, status, acct.lastRootFilter, acct.writes, prov.AccountingWrites.Load())
+	out, err = runSQL(ctx, readers, false, "SELECT group_id, status FROM scan_accounting('opengrep', 'rev-1')")
+	testutil.FailErr(t, "scan_accounting", err)
+	if out != "g1|unaccounted" || acct.lastRootFilter != "/repo/a" || acct.writes != 0 || prov.AccountingWrites.Load() != 0 {
+		t.Fatalf("scan_accounting mismatch: out=%q rootFilter=%q writes=%d/%d", out, acct.lastRootFilter, acct.writes, prov.AccountingWrites.Load())
 	}
-	m.End()
 
-	// 5. Coded errors flow cleanly through m.Failure().
-	m.Begin(ctx)
-	_, err = c.QueryContext(ctx, "SELECT * FROM scan_totals_for_pass('missing-pass')")
+	// 5. Coded errors flow cleanly through public shell.Run + shell.RecordsCodedReject.
+	_, err = runSQL(ctx, readers, false, "SELECT * FROM scan_totals_for_pass('missing-pass')")
 	var coded recordrelations.CodedError
-	if err == nil || !errors.As(m.Failure(), &coded) || coded.RejectCode() != scanbase.DrilldownRejectPassNotFound {
-		t.Fatalf("unknown pass: err=%v failure=%v", err, m.Failure())
+	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectPassNotFound {
+		t.Fatalf("unknown pass: err=%v kind=%v", err, shell.Kind(err))
 	}
-	m.End()
 
-	m.Begin(ctx)
-	_, err = c.QueryContext(ctx, "SELECT * FROM scan_findings WHERE scan_id = 'scan-running'")
-	if err == nil || !errors.As(m.Failure(), &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotComplete {
-		t.Fatalf("incomplete scan: err=%v failure=%v", err, m.Failure())
+	_, err = runSQL(ctx, readers, false, "SELECT * FROM scan_findings WHERE scan_id = 'scan-running'")
+	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotComplete {
+		t.Fatalf("incomplete scan: err=%v kind=%v", err, shell.Kind(err))
 	}
-	m.End()
 
 	// Outside workflow -> SCAN_ACCOUNTING_NOT_IN_WORKFLOW.
 	noWfReaders := &recordrelations.Readers{}
 	provNoWf := &scanrecords.Provider{Coordinator: coord, Passes: passes}
 	provNoWf.BindRoot(noWfReaders, scope, "")
-	m2, c2 := openScanSQL(t, noWfReaders, false)
-	m2.Begin(ctx)
-	_, err = c2.QueryContext(ctx, "SELECT * FROM scan_accounting('opengrep', 'rev-1')")
-	if err == nil || !errors.As(m2.Failure(), &coded) || coded.RejectCode() != scanrecords.ScanAccountingNotInWorkflowCode {
-		t.Fatalf("outside workflow: err=%v failure=%v", err, m2.Failure())
+	_, err = runSQL(ctx, noWfReaders, false, "SELECT * FROM scan_accounting('opengrep', 'rev-1')")
+	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != scanrecords.ScanAccountingNotInWorkflowCode {
+		t.Fatalf("outside workflow: err=%v kind=%v", err, shell.Kind(err))
 	}
-	m2.End()
 }
 
 func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
@@ -316,25 +336,17 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindSession(readers, []scanrecords.RootScope{{RootID: "root-a", CanonicalPath: "/repo/a"}})
-	m, c := openScanSQL(t, readers, true)
-	ctx := t.Context()
-	m.Begin(ctx)
-	defer m.End()
-
-	rows, err := c.QueryContext(ctx, "SELECT severity, open_count, current_assessment, latest_attempt FROM scan_status WHERE pass_id = 'pass-1'")
+	out, err := runSQL(t.Context(), readers, true, "SELECT severity, open_count, current_assessment, latest_attempt FROM scan_status WHERE pass_id = 'pass-1' ORDER BY severity")
 	testutil.FailErr(t, "scan_status", err)
-	defer rows.Close()
-	got := map[string]int64{}
-	for rows.Next() {
-		var sev string
-		var cnt, cur, lat int64
-		testutil.FailErr(t, "scan", rows.Scan(&sev, &cnt, &cur, &lat))
-		if cur != 1 || lat != 1 {
-			t.Fatalf("expected current=1 latest=1, got %d/%d", cur, lat)
-		}
-		got[sev] = cnt
-	}
-	if len(got) != len(scanrecords.ClosedSeverities) || got["critical"] != 1 || got["medium"] != 2 || got["high"] != 0 || got["low"] != 0 {
-		t.Fatalf("scan_status counts = %v", got)
+	want := strings.Join([]string{
+		"critical|1|1|1",
+		"high|0|1|1",
+		"info|0|1|1",
+		"low|0|1|1",
+		"medium|2|1|1",
+		"unknown|0|1|1",
+	}, "\n")
+	if out != want {
+		t.Fatalf("scan_status mismatch:\ngot:\n%s\nwant:\n%s", out, want)
 	}
 }
