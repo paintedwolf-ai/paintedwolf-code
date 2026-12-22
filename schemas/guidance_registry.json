@@ -2677,59 +2677,65 @@
       "emit": "guard:sandbox_write_root",
       "summary": "{{ tool }} was not granted write access to {{ paintedwolf.path }}."
     },
+    "SCAN_ACCOUNTING_NOT_IN_WORKFLOW": {
+      "branch_instruction": "Use scan_accounting() only inside an active workflow run.",
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "scan_accounting() was queried outside an active workflow run."
+    },
     "SCAN_COMPARE_COVERAGE_INCOMPLETE": {
       "branch_instruction": "Preserve actual comparison coverage and unknown regions",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
-      "summary": "The scans do not establish compatible authoritative coverage for comparison."
+      "emit": "guard:command_composition_redirect",
+      "summary": "The scans queried through scan_comparison() do not establish compatible authoritative coverage for comparison."
     },
     "SCAN_COMPARE_DEFINITION_MISMATCH": {
       "branch_instruction": "Branch on Code; do not interpret incompatible scanner definitions as a source diff",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
-      "summary": "The two scans have different execution fingerprints."
+      "emit": "guard:command_composition_redirect",
+      "summary": "The two scans passed to scan_comparison() have different execution fingerprints."
     },
     "SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH": {
       "branch_instruction": "Branch on Code; keep comparison within one fingerprint scheme",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
-      "summary": "The two scans use different finding fingerprint schemes."
+      "emit": "guard:command_composition_redirect",
+      "summary": "The two scans passed to scan_comparison() use different finding fingerprint schemes."
     },
     "SCAN_COMPARE_NEW_NOT_FOUND": {
       "branch_instruction": "Resolve the intended new scan without inventing a running status",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
-      "summary": "scan_compare could not resolve the requested new scan in this project."
+      "emit": "guard:command_composition_redirect",
+      "summary": "scan_comparison() could not resolve the requested new scan in this root database."
     },
     "SCAN_COMPARE_NOT_COMPLETE": {
       "branch_instruction": "Branch on Code; compare only complete scans",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
+      "emit": "guard:command_composition_redirect",
       "summary": "The baseline scan is {{ paintedwolf.scan_old_status }} and the new scan is {{ paintedwolf.scan_new_status }}; both must complete successfully."
     },
     "SCAN_COMPARE_OLD_NOT_FOUND": {
       "branch_instruction": "Keep bound comparison ids; only unbound comparisons may choose a different baseline",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.scan_baseline_missing %}No compatible previous completed baseline exists for this new scan.{% else %}scan_compare could not resolve the requested baseline in this project.{% endif %}"
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.scan_baseline_missing %}No compatible previous completed baseline exists for this new scan.{% else %}scan_comparison() could not resolve the requested baseline in this root database.{% endif %}"
     },
     "SCAN_COMPARE_PROJECT_MISMATCH": {
-      "branch_instruction": "Branch on Code; use scan ids from this session only",
+      "branch_instruction": "Branch on Code; use scan ids from this root database only",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
-      "summary": "old_scan_id or new_scan_id is not keyed to the session folder."
+      "emit": "guard:command_composition_redirect",
+      "summary": "old_scan_id or new_scan_id does not belong to this root database."
     },
     "SCAN_COMPARE_SAME_SCAN": {
       "branch_instruction": "Branch on Code; supply two different complete scan ids",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
-      "summary": "scan_compare received the same id for baseline and new scan."
+      "emit": "guard:command_composition_redirect",
+      "summary": "scan_comparison() received the same id for baseline and new scan."
     },
     "SCAN_COMPARE_SCANNER_MISMATCH": {
       "branch_instruction": "Branch on Code; select a same-scanner baseline",
       "category": "recoverable",
-      "emit": "guard:scan_compare",
-      "summary": "The two scans were produced by different scanners."
+      "emit": "guard:command_composition_redirect",
+      "summary": "The two scans passed to scan_comparison() were produced by different scanners."
     },
     "SCAN_INVENTORY_STALE": {
       "branch_instruction": "Preserve prior observations but recheck group membership against the current inventory.",
@@ -2738,23 +2744,23 @@
       "summary": "The scan inventory changed between pages."
     },
     "SCAN_LIST_EMPTY": {
-      "branch_instruction": "Distinguish an empty page from pending work and avoid polling without an active scan",
+      "branch_instruction": "Distinguish an empty result from pending work",
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "No scans matched this list request."
+      "summary": "No scans matched this query."
     },
     "SCAN_NOT_COMPLETE": {
-      "branch_instruction": "Branch on Code; drill down only on complete scans",
+      "branch_instruction": "Branch on Code; query findings only on complete scans",
       "category": "recoverable",
-      "emit": "guard:scan_drilldown",
-      "summary": "Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; drill-down requires successful completion."
+      "emit": "guard:command_composition_redirect",
+      "summary": "Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; reading findings or totals requires successful completion."
     },
     "SCAN_NOT_FOUND": {
-      "branch_instruction": "Preserve bound scan_ids; resolve unbound ids before drill-down.",
+      "branch_instruction": "Preserve bound scan_ids; resolve unbound ids from scan_runs before querying.",
       "category": "recoverable",
-      "emit": "guard:scan_drilldown",
-      "summary": "scan_id does not match a stored scan row for the session folder."
+      "emit": "guard:command_composition_redirect",
+      "summary": "scan_id does not match a stored scan row in this root database."
     },
     "SCAN_PACK_CATEGORY_INVALID": {
       "branch_instruction": "Branch on Code; fix categories per tool schema — do not invent lint/types/container names",
@@ -2769,10 +2775,10 @@
       "summary": "scan_pack categories {{ paintedwolf.categories }} match no host scanner at {{ paintedwolf.project_dir }}."
     },
     "SCAN_PASS_NOT_FOUND": {
-      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; reuse the pack receipt's pass_id unchanged.",
+      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; reuse the recorded pass_id unchanged.",
       "category": "recoverable",
-      "emit": "guard:scan_drilldown",
-      "summary": "pass_id does not match a full pass the host recorded."
+      "emit": "guard:command_composition_redirect",
+      "summary": "pass_id does not match a scan pass recorded in this root database."
     },
     "SCAN_PROJECT_DIR_HOST": {
       "branch_instruction": "Omit project_dir — host binds scan tools to the session folder",
