@@ -1283,11 +1283,11 @@ func TestPathCandidatesSubtreeEntryCountAndBetween(t *testing.T) {
 	if beforeSub != 5 {
 		t.Fatalf("SubtreeEntryCountBetween(., b/sub) = %d, want 5", beforeSub)
 	}
-	// Between b/sub and c: b/sub, b/sub/y.go, b/sub/z.go = 3.
+	// Between b/sub and c: b/sub/y.go, b/sub/z.go = 2 (b/sub itself is excluded as after).
 	betweenSubC, err := it.SubtreeEntryCountBetween(t.Context(), "b/sub", "c")
 	testutil.FailErr(t, "between b/sub and c", err)
-	if betweenSubC != 3 {
-		t.Fatalf("SubtreeEntryCountBetween(b/sub, c) = %d, want 3", betweenSubC)
+	if betweenSubC != 2 {
+		t.Fatalf("SubtreeEntryCountBetween(b/sub, c) = %d, want 2", betweenSubC)
 	}
 	testutil.FailErr(t, "close root it", it.Close())
 
