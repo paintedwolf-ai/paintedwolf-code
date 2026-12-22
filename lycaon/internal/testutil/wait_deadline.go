@@ -48,6 +48,7 @@ func WaitTimeout(t testing.TB) time.Duration {
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
 		t.Fatalf("test wait deadline already exhausted (%s)", deadline.Format(time.RFC3339))
+		return 0
 	}
 	return remaining
 }
