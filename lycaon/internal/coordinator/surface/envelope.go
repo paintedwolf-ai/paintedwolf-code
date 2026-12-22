@@ -69,6 +69,7 @@ type ImplementSessionState struct {
 	// PendingOverlayPaths lists observed changes in pending overlays.
 	PendingOverlayPaths []string
 	WorkersInFlight     int
+	WorkersAsking       int
 	// WorkerReadUnknown is true when the parent worker reading failed or
 	// required dependencies were unavailable; consumers must never treat this
 	// as established idle.
