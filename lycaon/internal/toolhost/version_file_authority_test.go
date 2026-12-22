@@ -65,7 +65,7 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 		Identity: tools.InvocationIdentity{
 			ProjectID: "p1",
 			SessionID: "s1",
-			ProfileID: "default",
+			Agent:     "default",
 		},
 		Host: tools.InvocationHost{
 			SessionOutputDir: outputDir,
