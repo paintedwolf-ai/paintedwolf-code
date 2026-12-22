@@ -574,9 +574,20 @@ SET results_ahead = sqlc.arg(results_ahead),
 WHERE id = sqlc.arg(id);
 
 -- name: SetWorkerStopRequested :execrows
+-- Host fencing records a stop only if none is recorded yet, preserving any
+-- earlier stop_requested_seq across fencing retries.
 UPDATE workers
 SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
     stop_requested_seq = COALESCE(stop_requested_seq, next_message_seq - 1),
+    updated_at = sqlc.arg(requested_at)
+WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+
+-- name: RecordWorkerStopRequested :execrows
+-- A coordinator stop always advances stop_requested_seq to the current message
+-- sequence so an instruction sent before this stop does not restart the worker.
+UPDATE workers
+SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
+    stop_requested_seq = next_message_seq - 1,
     updated_at = sqlc.arg(requested_at)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
 
