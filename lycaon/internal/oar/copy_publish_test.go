@@ -23,18 +23,15 @@ func TestDecisionFromRuleAndRenderTrackEmittedCopyValues(t *testing.T) {
 		Effect:   oarcore.EffectBlock,
 		Copy: Copy{
 			What:    "Blocked; run {{paintedwolf.command}}.",
-			Fix:     "Or try {{extra_shells}}.",
+			Fix:     "Or try {{paintedwolf.extra_shells}}.",
 			Instead: "{{paintedwolf.unused}}",
 		},
 	}
 
 	gc := &GuardContext{
 		ObservationData: map[string]any{
-			"command": toolCall,
-		},
-		Published: map[string]any{
-			"paintedwolf.command": toolCall.String(),
-			"extra_shells":        []string{shellCmd.String(), otherShell.String()},
+			"command":      toolCall,
+			"extra_shells": []hostsyntax.Shell{shellCmd, otherShell},
 		},
 	}
 	data := map[string]any{

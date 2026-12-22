@@ -137,6 +137,17 @@ func unwrapProv(v any) any {
 }
 
 func plainExecutionContext(state *executionState, ctx *pongo2.ExecutionContext) *pongo2.ExecutionContext {
+	pub := state.plainPublic
+	if len(ctx.Public) > 0 {
+		pub = make(pongo2.Context, len(ctx.Public))
+		for k, v := range ctx.Public {
+			if k == execStateKey {
+				pub[k] = v
+				continue
+			}
+			pub[k] = unwrapProv(v)
+		}
+	}
 	var priv pongo2.Context
 	if len(ctx.Private) > 0 {
 		priv = make(pongo2.Context, len(ctx.Private))
@@ -145,7 +156,7 @@ func plainExecutionContext(state *executionState, ctx *pongo2.ExecutionContext) 
 		}
 	}
 	return &pongo2.ExecutionContext{
-		Public:     state.plainPublic,
+		Public:     pub,
 		Private:    priv,
 		Autoescape: ctx.Autoescape,
 	}

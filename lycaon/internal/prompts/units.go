@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
 )
 
@@ -51,9 +52,15 @@ func MergeUnitVars(into map[string]any, blocks UnitBlocks) {
 	if into == nil {
 		return
 	}
+	observing := pongoplain.ActiveBranchRecorder.Load() != nil
 	units := make(map[string]any, len(promptunit.Slots()))
 	for _, slot := range promptunit.Slots() {
-		units[string(slot)] = blocks[string(slot)]
+		text := blocks[string(slot)]
+		if observing && text != "" {
+			units[string(slot)] = pongoplain.ComposedAuthoredCopy(text, nil, nil)
+		} else {
+			units[string(slot)] = text
+		}
 	}
 	into["units"] = units
 }
