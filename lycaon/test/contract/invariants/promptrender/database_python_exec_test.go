@@ -76,7 +76,7 @@ func TestDatabasePythonProgramsExecute(t *testing.T) {
 			continue
 		}
 		if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != pythonSurfaceOutput[p.Surface] || w.Rows != 1 || w.Partial != 0 || w.Refused != 0 {
-			t.Fatalf("%s %s/%s taught by %d cells: exit=%d clean=%t stdout=%q stderr=%q usage=%+v", p.Surface, p.Namespace, p.Basename, sum.PythonPrograms[p], resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr, w)
+			t.Fatalf("%s %s/%s taught by %d cells: exit=%d clean=%t stdout=%q stderr=%q stop=%+v databases=%+v diag=%v usage=%+v", p.Surface, p.Namespace, p.Basename, sum.PythonPrograms[p], resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr, resp.Stop, resp.Databases, resp.RuntimeDiagnostics, w)
 		}
 	}
 }
@@ -170,15 +170,14 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir(), ReadOnly: !p.Writable}},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
 			return portablepython.Databases{
-				Namespace:   p.Namespace,
-				Order:       []string{p.Basename},
-				Roots:       map[string]string{p.Basename: "/db/" + entries[0].Name},
-				Writable:    writableMap,
-				Broker:      broker,
-				Budget:      budget,
-				Validate:    validate,
-				OperationID: "cartesian",
-				AdmitWrite:  func(context.Context, string, shell.Write) error { return nil },
+				Namespace:  p.Namespace,
+				Order:      []string{p.Basename},
+				Roots:      map[string]string{p.Basename: "/db/" + entries[0].Name},
+				Writable:   writableMap,
+				Broker:     broker,
+				Budget:     budget,
+				Validate:   validate,
+				AdmitWrite: func(context.Context, string, shell.Write) error { return nil },
 			}, nil
 		},
 	})
