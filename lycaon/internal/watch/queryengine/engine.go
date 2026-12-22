@@ -168,8 +168,9 @@ type Engine struct {
 	retained      RetainedBodyStore
 	arbiter           PresentationArbiter
 	routeResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
-	liveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
-	onDelivery        func(DeliveryEnvelope) error
+	liveRouteResolver   func(ctx context.Context, sub *Subscription) (RouteContext, error)
+	onDelivery          func(DeliveryEnvelope) error
+	defaultWakeDatabase string
 
 	subsByID     map[string]*Subscription
 	subsByHandle map[string]*Subscription
@@ -201,9 +202,10 @@ type Config struct {
 	RetainedStore RetainedBodyStore
 	Arbiter           PresentationArbiter
 	RouteResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
-	LiveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
-	OnDelivery        func(DeliveryEnvelope) error
-	PinQuota      int // defaults to PerProjectPinQuota (50,000)
+	LiveRouteResolver   func(ctx context.Context, sub *Subscription) (RouteContext, error)
+	OnDelivery          func(DeliveryEnvelope) error
+	DefaultWakeDatabase string
+	PinQuota            int // defaults to PerProjectPinQuota (50,000)
 }
 
 // NewEngine creates a query subscription engine.
@@ -240,9 +242,10 @@ func NewEngine(cfg Config) *Engine {
 		store:         cfg.Store,
 		retained:      retained,
 		arbiter:           cfg.Arbiter,
-		routeResolver:     cfg.RouteResolver,
-		liveRouteResolver: cfg.LiveRouteResolver,
-		onDelivery:        cfg.OnDelivery,
+		routeResolver:       cfg.RouteResolver,
+		liveRouteResolver:   cfg.LiveRouteResolver,
+		onDelivery:          cfg.OnDelivery,
+		defaultWakeDatabase: cfg.DefaultWakeDatabase,
 		subsByID:      map[string]*Subscription{},
 		subsByHandle:  map[string]*Subscription{},
 		byInvocation:  map[string]string{},
@@ -706,10 +709,7 @@ func storeKeyMatchesAdvance(target, ev StoreKey) bool {
 	if !strings.EqualFold(target.Store, ev.Store) || !strings.EqualFold(target.Table, ev.Table) {
 		return false
 	}
-	if target.Database != "" && ev.Database != "" {
-		return target.Database == ev.Database
-	}
-	return true
+	return target.Database == ev.Database
 }
 
 // StepDueDeadlines pops due subscription deadlines and expirations from the
