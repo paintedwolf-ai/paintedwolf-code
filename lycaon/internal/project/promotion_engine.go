@@ -47,6 +47,8 @@ func (e *PromotionStepError) Error() string { return e.Err.Error() }
 
 func (e *PromotionStepError) Unwrap() error { return e.Err }
 
+func (e *PromotionStepError) isConfinedStep() bool { return !isPromotionStoreFailure(e) }
+
 type promotionStoreError struct {
 	op  string
 	err error
@@ -58,7 +60,7 @@ func (e *promotionStoreError) Error() string {
 
 func (e *promotionStoreError) Unwrap() error { return e.err }
 
-func isWhollyExemptError(err error, allow func(error) bool) bool {
+func errorTreeAll(err error, allowBranch, allowLeaf func(error) bool) bool {
 	if err == nil {
 		return true
 	}
@@ -68,26 +70,58 @@ func isWhollyExemptError(err error, allow func(error) bool) bool {
 			return false
 		}
 		for _, part := range parts {
-			if !isWhollyExemptError(part, allow) {
+			if !errorTreeAll(part, allowBranch, allowLeaf) {
 				return false
 			}
 		}
 		return true
 	}
-	if inner := errors.Unwrap(err); inner != nil {
-		return isWhollyExemptError(inner, allow)
+	if allowBranch != nil && allowBranch(err) {
+		return true
 	}
-	return allow(err)
+	if inner := errors.Unwrap(err); inner != nil {
+		return errorTreeAll(inner, allowBranch, allowLeaf)
+	}
+	return allowLeaf != nil && allowLeaf(err)
+}
+
+func isConfinedStepNode(err error) bool {
+	node, ok := err.(interface{ isConfinedStep() bool })
+	return ok && node.isConfinedStep()
+}
+
+func isRecoverableDeferralLeaf(err error) bool {
+	return errors.Is(err, ErrProjectBusy) ||
+		errors.Is(err, ErrMutationInProgress) ||
+		errors.Is(err, ErrPromotionConflict) ||
+		errors.Is(err, ErrNotFound) ||
+		errors.Is(err, ErrPromotionNotFound)
+}
+
+// ClassifyPromotionRecoveryError reports whether err is wholly confined to a
+// single project during recovery: every independent branch in err's unwrap tree
+// must be either a confined *PromotionStepError or a recoverable deferral
+// sentinel. A *PromotionStepError joined with any structural cause is classified
+// as non-recoverable so recovery halts before residual or draft cleanup.
+func ClassifyPromotionRecoveryError(err error) (stepErr *PromotionStepError, recoverable bool) {
+	if err == nil {
+		return nil, false
+	}
+	if !errorTreeAll(err, isConfinedStepNode, isRecoverableDeferralLeaf) {
+		return nil, false
+	}
+	_ = errors.As(err, &stepErr)
+	return stepErr, true
 }
 
 func isWhollyExemptStoreError(err error) bool {
-	return isWhollyExemptError(err, func(e error) bool {
+	return errorTreeAll(err, nil, func(e error) bool {
 		return errors.Is(e, ErrPromotionPhase) || errors.Is(e, ErrPromotionNotFound) || errors.Is(e, ErrNotFound)
 	})
 }
 
 func isWhollyExemptBookkeepingError(err error) bool {
-	return isWhollyExemptError(err, func(e error) bool {
+	return errorTreeAll(err, nil, func(e error) bool {
 		return errors.Is(e, ErrPromotionPhase) || errors.Is(e, ErrPromotionNotFound)
 	})
 }

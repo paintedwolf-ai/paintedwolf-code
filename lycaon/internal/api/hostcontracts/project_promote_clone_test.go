@@ -395,6 +395,14 @@ type failingPromotionOpRegistry struct {
 	targetProjectID string
 	commitErr       error
 	deleteErr       error
+	getPromotionErr error
+}
+
+func (r failingPromotionOpRegistry) GetPromotion(ctx context.Context, projectID string) (*project.Promotion, error) {
+	if projectID == r.targetProjectID && r.getPromotionErr != nil {
+		return nil, r.getPromotionErr
+	}
+	return r.Registry.GetPromotion(ctx, projectID)
 }
 
 func (r failingPromotionOpRegistry) CommitPromotion(ctx context.Context, projectID string) (*project.Project, error) {
@@ -492,4 +500,99 @@ func TestPromotionRecoveryPropagatesCommitAndDeleteRegistryFailuresWithBusyPeer(
 			}
 		})
 	}
+}
+
+func TestPromotionRecoveryRejectsStepErrorJoinedWithStructuralFailure(t *testing.T) {
+	stepErr := &project.PromotionStepError{
+		Phase: project.PromotionCommitted,
+		Code:  project.PromotionRecoveryCleanupFailed,
+		Err:   project.ErrPromotionCleanupFailed,
+	}
+
+	t.Run("mixed_step_and_structural_halts_before_residual_and_draft_cleanup", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		ctx := t.Context()
+		var store db.Handle
+		srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
+			store = deps.Core.Store.DB()
+		})
+		engine := srv.Admin.Project.Promotion.PromotionEngine()
+
+		pMixed, err := reg.Create(ctx, project.CreateParams{Draft: true})
+		testutil.FailErr(t, "create mixed project", err)
+		mixedSource := pMixed.Roots[0].Path
+		testutil.FailErr(t, "seed mixed draft", os.WriteFile(filepath.Join(mixedSource, "a.txt"), []byte("a"), 0o600))
+		_, err = engine.Create(ctx, pMixed.ID, t.TempDir(), false)
+		testutil.FailErr(t, "queue mixed promotion", err)
+
+		pResidual, err := reg.Create(ctx, project.CreateParams{Draft: true})
+		testutil.FailErr(t, "create residual peer", err)
+		missingPath := filepath.Join(t.TempDir(), "already-removed")
+		_, err = store.ExecContext(ctx, `UPDATE projects SET promotion_residual_code = ?, promotion_residual_path = ? WHERE id = ?`,
+			string(project.PromotionResidualUnownedDraft), missingPath, pResidual.ID)
+		testutil.FailErr(t, "seed resolved residual", err)
+
+		orphanPath := filepath.Join(filepath.Dir(mixedSource), "orphan-mixed-must-survive")
+		testutil.FailErr(t, "seed orphan", os.MkdirAll(orphanPath, 0o700))
+
+		origRegistry := srv.Admin.Project.Promotion.Registry
+		srv.Admin.Project.Promotion.Registry = failingPromotionOpRegistry{
+			Registry:        origRegistry,
+			targetProjectID: pMixed.ID,
+			getPromotionErr: errors.Join(stepErr, sql.ErrConnDone),
+		}
+
+		recErr := srv.Admin.Project.Promotion.RecoverPromotions(ctx)
+		if !errors.Is(recErr, sql.ErrConnDone) {
+			t.Fatalf("RecoverPromotions error = %v, want sql.ErrConnDone", recErr)
+		}
+		gotResidual, err := reg.Get(ctx, pResidual.ID)
+		testutil.FailErr(t, "get residual peer", err)
+		if gotResidual.PromotionResidual == nil {
+			t.Fatal("reconcilePromotionResiduals ran despite mixed step+structural failure")
+		}
+		if _, statErr := os.Lstat(orphanPath); statErr != nil {
+			t.Fatalf("orphan draft was removed during mixed step+structural failure: %v", statErr)
+		}
+	})
+
+	t.Run("recoverable_step_only_control_permits_residual_cleanup", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		ctx := t.Context()
+		var store db.Handle
+		srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
+			store = deps.Core.Store.DB()
+		})
+		engine := srv.Admin.Project.Promotion.PromotionEngine()
+
+		pStep, err := reg.Create(ctx, project.CreateParams{Draft: true})
+		testutil.FailErr(t, "create step project", err)
+		stepSource := pStep.Roots[0].Path
+		testutil.FailErr(t, "seed step draft", os.WriteFile(filepath.Join(stepSource, "b.txt"), []byte("b"), 0o600))
+		_, err = engine.Create(ctx, pStep.ID, t.TempDir(), false)
+		testutil.FailErr(t, "queue step promotion", err)
+
+		pResidual, err := reg.Create(ctx, project.CreateParams{Draft: true})
+		testutil.FailErr(t, "create residual peer", err)
+		missingPath := filepath.Join(t.TempDir(), "already-removed")
+		_, err = store.ExecContext(ctx, `UPDATE projects SET promotion_residual_code = ?, promotion_residual_path = ? WHERE id = ?`,
+			string(project.PromotionResidualUnownedDraft), missingPath, pResidual.ID)
+		testutil.FailErr(t, "seed resolved residual", err)
+
+		origRegistry := srv.Admin.Project.Promotion.Registry
+		srv.Admin.Project.Promotion.Registry = failingPromotionOpRegistry{
+			Registry:        origRegistry,
+			targetProjectID: pStep.ID,
+			getPromotionErr: stepErr,
+		}
+
+		if recErr := srv.Admin.Project.Promotion.RecoverPromotions(ctx); recErr != nil {
+			t.Fatalf("RecoverPromotions error = %v, want nil for confined step-only error", recErr)
+		}
+		gotResidual, err := reg.Get(ctx, pResidual.ID)
+		testutil.FailErr(t, "get residual peer after confined step recovery", err)
+		if gotResidual.PromotionResidual != nil {
+			t.Fatalf("resolved residual was not cleared during confined step-only recovery: %#v", gotResidual.PromotionResidual)
+		}
+	})
 }

@@ -245,3 +245,33 @@ func TestPromotionEnginePropagatesCommitAndDeleteStoreFailuresWhenBookkeepingSuc
 		})
 	}
 }
+
+func TestClassifyPromotionRecoveryErrorRejectsMixedStepAndStructuralCauses(t *testing.T) {
+	stepErr := &PromotionStepError{
+		Phase: PromotionCommitted,
+		Code:  PromotionRecoveryCleanupFailed,
+		Err:   ErrPromotionCleanupFailed,
+	}
+	for _, tc := range []struct {
+		name            string
+		err             error
+		wantRecoverable bool
+		wantStep        bool
+	}{
+		{name: "pure_step_error", err: stepErr, wantRecoverable: true, wantStep: true},
+		{name: "wrapped_step_error", err: fmt.Errorf("resume: %w", stepErr), wantRecoverable: true, wantStep: true},
+		{name: "pure_deferral", err: ErrProjectBusy, wantRecoverable: true, wantStep: false},
+		{name: "step_joined_with_deferral", err: errors.Join(stepErr, ErrProjectBusy), wantRecoverable: true, wantStep: true},
+		{name: "step_joined_with_structural", err: errors.Join(stepErr, sql.ErrConnDone), wantRecoverable: false, wantStep: false},
+		{name: "wrapped_step_joined_with_structural", err: fmt.Errorf("resume: %w", errors.Join(stepErr, sql.ErrConnDone)), wantRecoverable: false, wantStep: false},
+		{name: "deferral_joined_with_structural", err: errors.Join(ErrProjectBusy, sql.ErrConnDone), wantRecoverable: false, wantStep: false},
+		{name: "step_wrapping_store_error", err: &PromotionStepError{Phase: PromotionCommitted, Code: PromotionRecoveryStepFailed, Err: wrapPromotionStoreError("CommitPromotion", sql.ErrConnDone)}, wantRecoverable: false, wantStep: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotStep, gotRecoverable := ClassifyPromotionRecoveryError(tc.err)
+			if gotRecoverable != tc.wantRecoverable || (gotStep != nil) != tc.wantStep {
+				t.Fatalf("ClassifyPromotionRecoveryError(%v) = (%v, %v), want (step=%v, recoverable=%v)", tc.err, gotStep, gotRecoverable, tc.wantStep, tc.wantRecoverable)
+			}
+		})
+	}
+}

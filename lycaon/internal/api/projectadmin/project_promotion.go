@@ -124,19 +124,18 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	var recoveryErr error
 	for _, promotion := range promotions {
 		p, runErr := s.executeDraftPromote(ctx, promotion.ProjectID, promotion.DestinationPath, promotion.InitGit)
-		var stepErr *project.PromotionStepError
-		if errors.As(runErr, &stepErr) {
-			slog.ErrorContext(ctx, "project promotion recovery stopped", "project_id", promotion.ProjectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", stepErr.Err)
-			if current, loadErr := s.Registry.Get(ctx, promotion.ProjectID); loadErr == nil {
-				s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
-			}
-			continue
-		}
-		if isRecoverablePromotionDeferral(runErr) {
-			slog.WarnContext(ctx, "project promotion recovery deferred", "project_id", promotion.ProjectID, "err", runErr)
-			continue
-		}
 		if runErr != nil {
+			if stepErr, recoverable := project.ClassifyPromotionRecoveryError(runErr); recoverable {
+				if stepErr != nil {
+					slog.ErrorContext(ctx, "project promotion recovery stopped", "project_id", promotion.ProjectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", stepErr.Err)
+					if current, loadErr := s.Registry.Get(ctx, promotion.ProjectID); loadErr == nil {
+						s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
+					}
+				} else {
+					slog.WarnContext(ctx, "project promotion recovery deferred", "project_id", promotion.ProjectID, "err", runErr)
+				}
+				continue
+			}
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
 			continue
 		}
@@ -149,39 +148,6 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 		return err
 	}
 	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached)
-}
-
-func isRecoverablePromotionDeferral(err error) bool {
-	if err == nil {
-		return false
-	}
-	return isWhollyRecoverableDeferral(err)
-}
-
-func isWhollyRecoverableDeferral(err error) bool {
-	if err == nil {
-		return true
-	}
-	if multi, ok := err.(interface{ Unwrap() []error }); ok {
-		parts := multi.Unwrap()
-		if len(parts) == 0 {
-			return false
-		}
-		for _, part := range parts {
-			if !isWhollyRecoverableDeferral(part) {
-				return false
-			}
-		}
-		return true
-	}
-	if inner := errors.Unwrap(err); inner != nil {
-		return isWhollyRecoverableDeferral(inner)
-	}
-	return errors.Is(err, project.ErrProjectBusy) ||
-		errors.Is(err, project.ErrMutationInProgress) ||
-		errors.Is(err, project.ErrPromotionConflict) ||
-		errors.Is(err, project.ErrNotFound) ||
-		errors.Is(err, project.ErrPromotionNotFound)
 }
 
 func (s *Promotion) reconcilePromotionResiduals(ctx context.Context) error {
