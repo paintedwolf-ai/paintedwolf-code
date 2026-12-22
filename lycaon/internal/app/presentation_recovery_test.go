@@ -2,163 +2,61 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type appTestWorkerResults struct {
-	task workeroutcomes.SummaryInput
+type recordingTranscript struct {
+	messages []api.Message
 }
 
-func (r *appTestWorkerResults) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return r.task, true
-}
-func (r *appTestWorkerResults) ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error) {
-	return string(api.WorkerSummaryStatusComplete), nil
-}
-func (r *appTestWorkerResults) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
+func (r *recordingTranscript) Append(_ context.Context, _ string, msgs ...api.Message) error {
+	r.messages = append(r.messages, msgs...)
 	return nil
 }
-func (r *appTestWorkerResults) RecordTerminalProof(context.Context, string, string, string) error {
-	return nil
+
+func newRealGuidanceAdmissionOwner(t *testing.T, database *db.Store) (*guidancedelivery.Service, *recordingTranscript) {
+	t.Helper()
+	kicks := &kick.KickEngine{}
+	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	transcript := &recordingTranscript{}
+	svc := guidancedelivery.New(nil, nil, transcript, nil, nil, nil)
+	svc.Bind(kicks, anchor.NewBus(kicks))
+	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
+	watchStore := watch.NewStore(database, nil)
+	svc.SetKickAdmittedWithClaimObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string, claim kick.PresentationClaim) error {
+		return settleAdmittedKickPresentation(ctx, database, watchStore, sessionID, kickID, subject, receiptID, claim)
+	})
+	return svc, transcript
 }
-func (r *appTestWorkerResults) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
-type appTestWorkerEvents struct{ count int }
-
-func (e *appTestWorkerEvents) Terminal(context.Context, string, string) {}
-func (e *appTestWorkerEvents) AfterTerminal(context.Context, string, string, anchor.Envelope) {
-	e.count++
-}
-
-type appTestWakeState struct{}
-
-func (appTestWakeState) ShouldNudge(context.Context, string, string, string) bool { return true }
-
-type appTestClosure struct{}
-
-func (appTestClosure) Arm(context.Context, string, string) {}
 
 func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.T) {
 	setupanchor.Install()
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "app-presentation-recovery.db")
 	testdbseed.InsertSession(t, database, "coord-app", testdbseed.DefaultProjectID)
-	testdbseed.InsertChildSession(t, database, "child-app", "coord-app")
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := database.ExecContext(ctx, `
-		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, workspace_key, created_at)
-		VALUES
-			('job-admitted', ?, 'coord-app', 'child-app', 'implementer', 'complete', 'p', 'b', 'ws-1', ?),
-			('job-unadmitted', ?, 'coord-app', 'child-app', 'implementer', 'complete', 'p', 'b', 'ws-2', ?)`,
-		testdbseed.DefaultProjectID, now, testdbseed.DefaultProjectID, now)
-	testutil.FailErr(t, "seed worker_jobs", err)
+	testdbseed.InsertSession(t, database, "coord-other", testdbseed.DefaultProjectID)
 
-	// 1. Crash after admission before ack: worker_outcome_deliveries has a real
-	// durable row while presentation_arbitrations is still 'reserved'. The
-	// production durableWorkerAdmissionLookup reconciles it with 0 duplicate wakes.
-	tx, err := database.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin reserve admitted", err)
-	resAdmitted, err := questionledgers.ArbitratePresentation(
-		ctx, tx,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "worker_terminal:job-admitted"},
-		"coord-app",
-		questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: "worker_outcome:job-admitted", ReceiptID: "worker_outcome:job-admitted"},
-	)
-	testutil.FailErr(t, "reserve admitted job", err)
-	testutil.FailErr(t, "commit reserve admitted", tx.Commit())
+	guidanceSvc, transcript := newRealGuidanceAdmissionOwner(t, database)
 
-	_, err = database.ExecContext(ctx, `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES ('job-admitted', ?)`, now)
-	testutil.FailErr(t, "seed durable worker_outcome_deliveries", err)
-
-	events := &appTestWorkerEvents{}
-	bridge := &worker.SessionOutcomeBridge{
-		Workers:                 events,
-		Results:                 &appTestWorkerResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-app", ProjectID: testdbseed.DefaultProjectID}},
-		State:                   appTestWakeState{},
-		Closure:                 appTestClosure{},
-		Arbiter:                 database,
-		DurableAdmissionReceipt: durableWorkerAdmissionLookup(database),
-	}
-	testutil.FailErr(t, "reconcile admitted worker", bridge.OnWorkerComplete(ctx, "job-admitted", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
-	if events.count != 0 {
-		t.Fatalf("duplicate deliveries for durably admitted worker = %d, want 0", events.count)
-	}
-	var state string
-	testutil.FailErr(t, "read reconciled worker row", database.QueryRowContext(ctx,
-		`SELECT state FROM presentation_arbitrations WHERE arbitration_id = ?`, resAdmitted.ArbitrationID).Scan(&state))
-	if state != "presented" {
-		t.Fatalf("reconciled worker state = %q, want presented", state)
-	}
-
-	// 2. Crash after reservation before admission: no durable admission row
-	// exists, so durableWorkerAdmissionLookup returns admitted=false and the
-	// restarted bridge recovers with bumped generation and delivers once.
-	tx2, err := database.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin reserve unadmitted", err)
-	resUnadmitted, err := questionledgers.ArbitratePresentation(
-		ctx, tx2,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "worker_terminal:job-unadmitted"},
-		"coord-app",
-		questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: "worker_outcome:job-unadmitted", ReceiptID: "worker_outcome:job-unadmitted"},
-	)
-	testutil.FailErr(t, "reserve unadmitted job", err)
-	testutil.FailErr(t, "commit reserve unadmitted", tx2.Commit())
-
-	testutil.FailErr(t, "recover unadmitted worker", bridge.OnWorkerComplete(ctx, "job-unadmitted", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
-	if events.count != 1 {
-		t.Fatalf("deliveries for unadmitted crash recovery = %d, want 1", events.count)
-	}
-	var gen int64
-	testutil.FailErr(t, "read recovered worker row", database.QueryRowContext(ctx,
-		`SELECT state, claim_generation FROM presentation_arbitrations WHERE arbitration_id = ?`, resUnadmitted.ArbitrationID).Scan(&state, &gen))
-	if state != "presented" || gen != 2 {
-		t.Fatalf("recovered worker row = (%q, gen=%d), want (presented, gen=2)", state, gen)
-	}
-
-	// 3. Kick admission observer settles scan_done reservation using the real
-	// committed transcript message ID, and Scans with durableScanAdmissionLookup
-	// reconciles without duplicate wakes.
-	tx3, err := database.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin scan reserve", err)
-	resScan, err := questionledgers.ArbitratePresentation(
-		ctx, tx3,
-		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:scan-kick-1"},
-		"coord-app",
-		questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: "scan_wait:scan-kick-1", ReceiptID: "scan_wait:scan-kick-1"},
-	)
-	testutil.FailErr(t, "reserve scan", err)
-	testutil.FailErr(t, "commit scan reserve", tx3.Commit())
-
-	watchStore := watch.NewStore(database, nil)
-	settleAdmittedKickPresentation(ctx, database, watchStore, "coord-app", anchor.ScanFinished.String(), "scan-kick-1", "msg-kick-receipt-1")
-
-	var scanReceipt string
-	testutil.FailErr(t, "read settled scan kick row", database.QueryRowContext(ctx,
-		`SELECT state, receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`, resScan.ArbitrationID).Scan(&state, &scanReceipt))
-	if state != "presented" || scanReceipt != "msg-kick-receipt-1" {
-		t.Fatalf("settled scan kick row = (%q, %q), want (presented, msg-kick-receipt-1)", state, scanReceipt)
-	}
-
-	// Subsequent scan callback sees presented and emits 0 duplicate wakes.
-	var scanWakes int
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -168,15 +66,12 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 				WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
-				QueueInform: func(_ context.Context, _ string, inform anchor.ID, _ anchor.Envelope) {
-					if inform == anchor.ScanFinished {
-						scanWakes++
-					}
+				QueueInform: func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
+					guidanceSvc.Emit(ctx, sessionID, inform, env)
 				},
 			}
 		},
 	})
-	rt.CoordinatorLoop().Waits.EnterSleep(ctx, "coord-app", time.Now().UTC().Add(time.Minute), "wait scan", []loopwake.WaitTrigger{loopwake.WaitTriggerScanDone}, nil, loopwake.SleepMoverHost)
 	scans := &coordinatorcontrol.Scans{
 		Runtime:                 rt,
 		Arbiter:                 database,
@@ -185,8 +80,116 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 			Requested: func(context.Context, string, string) bool { return true },
 		},
 	}
-	testutil.FailErr(t, "duplicate scan callback", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-kick-1", Status: api.CodeScanStatusComplete}))
-	if scanWakes != 0 {
-		t.Fatalf("duplicate scan wakes after kick admission = %d, want 0", scanWakes)
+
+	// 1. Real admission through guidancedelivery.Service.DeliverPending:
+	// Scans.FinishedErr reserves and emits with PresentationClaim; BEFORE
+	// DeliverPending runs, presentation_arbitrations stays 'reserved' (dispatch
+	// alone never consumes the claim). Once DeliverPending commits the transcript
+	// message, SetKickAdmittedWithClaimObserver automatically settles
+	// presentation_arbitrations and records presentation_admissions with msg.ID.
+	rt.CoordinatorLoop().Waits.EnterSleep(ctx, "coord-app", time.Now().UTC().Add(time.Minute), "wait scan", []loopwake.WaitTrigger{loopwake.WaitTriggerScanDone}, nil, loopwake.SleepMoverHost)
+	testutil.FailErr(t, "dispatch scan-real-1", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-real-1", Status: api.CodeScanStatusComplete}))
+
+	var state, receipt string
+	testutil.FailErr(t, "query pre-admission state", database.QueryRowContext(ctx, `
+		SELECT state, receipt_id FROM presentation_arbitrations
+		WHERE destination_session_id = 'coord-app' AND occurrence_key = 'task:scan_done:scan-real-1'`).Scan(&state, &receipt))
+	if state != "reserved" {
+		t.Fatalf("state before DeliverPending = %q, want reserved", state)
+	}
+
+	testutil.FailErr(t, "DeliverPending real admission", guidanceSvc.DeliverPending(ctx, "coord-app"))
+	if len(transcript.messages) != 1 || transcript.messages[0].ID == "" {
+		t.Fatalf("expected 1 committed transcript message, got %+v", transcript.messages)
+	}
+	admittedMsgID := transcript.messages[0].ID
+	testutil.FailErr(t, "query post-admission state", database.QueryRowContext(ctx, `
+		SELECT state, receipt_id FROM presentation_arbitrations
+		WHERE destination_session_id = 'coord-app' AND occurrence_key = 'task:scan_done:scan-real-1'`).Scan(&state, &receipt))
+	if state != "presented" || receipt != admittedMsgID {
+		t.Fatalf("post-admission row = (%q, %q), want (presented, %q)", state, receipt, admittedMsgID)
+	}
+
+	// Cross-destination and cross-kind isolation: durable admission for
+	// (coord-app, scan_done:scan-real-1) does NOT satisfy coord-other or a different kind.
+	if _, ok, err := lookupDurableDestinationAdmission(ctx, database, "coord-other", "scan_done:scan-real-1"); err != nil || ok {
+		t.Fatalf("cross-destination lookup = (%v, %v), want (false, nil)", ok, err)
+	}
+	if _, ok, err := durableWorkerAdmissionLookup(database)(ctx, "coord-app", "scan-real-1", false); err != nil || ok {
+		t.Fatalf("cross-kind lookup = (%v, %v), want (false, nil)", ok, err)
+	}
+
+	// 2. Crash Window B (admitted before crash, presentation_arbitrations still
+	// 'reserved'): RecoverPendingPresentations scans durable reserved rows
+	// independently of any fresh callback or SessionsSleepingOn and reconciles
+	// without issuing another delivery.
+	txB, err := database.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin window B setup", err)
+	resB, err := questionledgers.ArbitratePresentation(ctx, txB,
+		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:scan-crash-after-admit"},
+		"coord-app",
+		questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: "scan_wait:scan-crash-after-admit", ReceiptID: "scan_wait:scan-crash-after-admit"},
+	)
+	testutil.FailErr(t, "reserve window B", err)
+	testutil.FailErr(t, "record durable admission window B", questionledgers.RecordDurableAdmissionTx(
+		ctx, txB, "task:scan_done:scan-crash-after-admit", "coord-app",
+		questionledgers.ClaimantAmbient, "scan_wait:scan-crash-after-admit", "msg-crash-window-b",
+	))
+	testutil.FailErr(t, "commit window B setup", txB.Commit())
+
+	var redispatched []string
+	testutil.FailErr(t, "RecoverPendingPresentations window B", RecoverPendingPresentations(ctx, database, func(_ context.Context, p questionledgers.PendingPresentation) error {
+		redispatched = append(redispatched, p.OccurrenceKey)
+		return nil
+	}))
+	if len(redispatched) != 0 {
+		t.Fatalf("window B must reconcile without redispatch, got %v", redispatched)
+	}
+	testutil.FailErr(t, "query reconciled window B", database.QueryRowContext(ctx,
+		`SELECT state, receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`, resB.ArbitrationID).Scan(&state, &receipt))
+	if state != "presented" || receipt != "msg-crash-window-b" {
+		t.Fatalf("window B row = (%q, %q), want (presented, msg-crash-window-b)", state, receipt)
+	}
+
+	// 3. Crash Window A (crashed after reservation, BEFORE admission):
+	// RecoverPendingPresentations discovers the unadmitted reserved row
+	// independently of any fresh callback and redispatches through the real
+	// admission owner, bumping claim_generation and settling on DeliverPending.
+	txA, err := database.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin window A setup", err)
+	resA, err := questionledgers.ArbitratePresentation(ctx, txA,
+		questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:scan-crash-pre-admit"},
+		"coord-app",
+		questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: "scan_wait:scan-crash-pre-admit", ReceiptID: "scan_wait:scan-crash-pre-admit"},
+	)
+	testutil.FailErr(t, "reserve window A", err)
+	testutil.FailErr(t, "commit window A setup", txA.Commit())
+
+	beforeMsgCount := len(transcript.messages)
+	testutil.FailErr(t, "RecoverPendingPresentations window A", RecoverPendingPresentations(ctx, database, func(ctx context.Context, p questionledgers.PendingPresentation) error {
+		scanID := strings.TrimPrefix(p.OccurrenceKey, "task:scan_done:")
+		rt.CoordinatorLoop().Waits.EnterSleep(ctx, p.DestinationSessionID, time.Now().UTC().Add(time.Minute), "recover scan", []loopwake.WaitTrigger{loopwake.WaitTriggerScanDone}, nil, loopwake.SleepMoverHost)
+		if err := scans.FinishedErr(ctx, api.CodeScan{ID: scanID, Status: api.CodeScanStatusComplete}); err != nil {
+			return err
+		}
+		return guidanceSvc.DeliverPending(ctx, p.DestinationSessionID)
+	}))
+	if len(transcript.messages) != beforeMsgCount+1 {
+		t.Fatalf("transcript messages after window A recovery = %d, want %d", len(transcript.messages), beforeMsgCount+1)
+	}
+	var genA int64
+	testutil.FailErr(t, "query recovered window A", database.QueryRowContext(ctx,
+		`SELECT state, claim_generation, receipt_id FROM presentation_arbitrations WHERE arbitration_id = ?`, resA.ArbitrationID).Scan(&state, &genA, &receipt))
+	if state != "presented" || genA != 2 || receipt != transcript.messages[len(transcript.messages)-1].ID {
+		t.Fatalf("window A row = (state=%q, gen=%d, receipt=%q), want (presented, 2, %q)", state, genA, receipt, transcript.messages[len(transcript.messages)-1].ID)
+	}
+
+	// 4. Storage failure during settlement propagates cleanly out of
+	// guidancedelivery.Service.DeliverPending instead of being swallowed.
+	rt.CoordinatorLoop().Waits.EnterSleep(ctx, "coord-app", time.Now().UTC().Add(time.Minute), "wait storage fail", []loopwake.WaitTrigger{loopwake.WaitTriggerScanDone}, nil, loopwake.SleepMoverHost)
+	testutil.FailErr(t, "dispatch scan-storage-fail", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-storage-fail", Status: api.CodeScanStatusComplete}))
+	testutil.FailErr(t, "close db to simulate storage failure", database.Close())
+	if err := guidanceSvc.DeliverPending(ctx, "coord-app"); err == nil {
+		t.Fatal("expected DeliverPending to propagate persistence error when settlement DB fails")
 	}
 }

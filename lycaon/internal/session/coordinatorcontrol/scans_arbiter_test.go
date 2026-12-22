@@ -40,6 +40,8 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 	testdbseed.InsertSession(t, database, "coord-scan", testdbseed.DefaultProjectID)
 
 	var wakeCount int
+	var admitOnInform atomic.Bool
+	admitOnInform.Store(true)
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -49,9 +51,21 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 				WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
-				QueueInform: func(_ context.Context, _ string, inform anchor.ID, _ anchor.Envelope) {
+				QueueInform: func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
 					if inform == anchor.ScanFinished {
 						wakeCount++
+						if admitOnInform.Load() && env.PresentationClaim != nil {
+							c := env.PresentationClaim
+							tx, err := database.BeginTx(ctx, nil)
+							testutil.FailErr(t, "begin scan admit tx", err)
+							owner := questionledgers.PresentationOwner{
+								Kind:       questionledgers.ClaimantKind(c.ClaimantKind),
+								ID:         c.ClaimantID,
+								Generation: c.ClaimGeneration,
+							}
+							testutil.FailErr(t, "mark scan presented", questionledgers.MarkPresentedWithOccurrenceTx(ctx, tx, c.ArbitrationID, c.OccurrenceKey, owner, "msg-scan-"+env.ScanID))
+							testutil.FailErr(t, "commit scan admit tx", tx.Commit())
+						}
 					}
 				},
 				RunWaitResume: func(_ context.Context, _ string, _ loopwake.WaitDelivery) (*promptresult.Result, error) {
@@ -95,7 +109,7 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 		t.Fatalf("wakeCount after BeginTx failure = %d, want 0", wakeCount)
 	}
 
-	// 2. Retry after DB recovers delivers exactly once; duplicate callback is denied.
+	// 2. Retry after DB recovers delivers once; duplicate callback after admission is denied.
 	arb.fail.Store(false)
 	testutil.FailErr(t, "retry scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-tx-fail", Status: api.CodeScanStatusComplete}))
 	if wakeCount != 1 {
@@ -107,7 +121,20 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 		t.Fatalf("wakeCount after duplicate = %d, want 1", wakeCount)
 	}
 
-	// 3. Restart between admission and acknowledgment settles from durable
+	// 3. Refusal (dispatch without admission) does NOT consume the claim.
+	admitOnInform.Store(false)
+	sleep()
+	testutil.FailErr(t, "refused scan dispatch", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-refused", Status: api.CodeScanStatusComplete}))
+	var refusedState string
+	testutil.FailErr(t, "query refused scan state", database.QueryRowContext(ctx, `
+		SELECT state FROM presentation_arbitrations
+		WHERE destination_session_id = 'coord-scan' AND occurrence_key = 'task:scan_done:scan-refused'`).Scan(&refusedState))
+	if refusedState != "reserved" {
+		t.Fatalf("state after refused scan dispatch = %q, want reserved", refusedState)
+	}
+	admitOnInform.Store(true)
+
+	// 4. Restart between admission and acknowledgment settles from durable
 	// admission evidence without issuing a second wake.
 	occ := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:scan-restart"}
 	tx, err := database.BeginTx(ctx, nil)
@@ -125,24 +152,25 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 
 	scans.DurableAdmissionReceipt = func(_ context.Context, sessionID, scanID string) (string, bool, error) {
 		if sessionID == "coord-scan" && scanID == "scan-restart" {
-			return "scan_wait:scan-restart", true, nil
+			return "msg-scan-restart", true, nil
 		}
 		return "", false, nil
 	}
+	beforeRestartWakes := wakeCount
 	sleep()
 	testutil.FailErr(t, "restart recovery scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-restart", Status: api.CodeScanStatusComplete}))
-	if wakeCount != 1 {
-		t.Fatalf("wakeCount after durable-admission restart recovery = %d, want 1 (no duplicate)", wakeCount)
+	if wakeCount != beforeRestartWakes {
+		t.Fatalf("wakeCount after durable-admission restart recovery = %d, want %d (no duplicate)", wakeCount, beforeRestartWakes)
 	}
 	var state, receipt string
 	testutil.FailErr(t, "query settled scan row", database.QueryRowContext(ctx, `
 		SELECT state, receipt_id FROM presentation_arbitrations
 		WHERE arbitration_id = ?`, res.ArbitrationID).Scan(&state, &receipt))
-	if state != string(questionledgers.PresentationPresented) || receipt != "scan_wait:scan-restart" {
-		t.Fatalf("settled scan row = (%q, %q), want (presented, scan_wait:scan-restart)", state, receipt)
+	if state != string(questionledgers.PresentationPresented) || receipt != "msg-scan-restart" {
+		t.Fatalf("settled scan row = (%q, %q), want (presented, msg-scan-restart)", state, receipt)
 	}
 
-	// 4. Crash after reservation, BEFORE admission: DurableAdmissionReceipt
+	// 5. Crash after reservation, BEFORE admission: DurableAdmissionReceipt
 	// returns admitted=false, so a restarted Scans recovers with bumped
 	// claim_generation and delivers once.
 	occPre := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:scan-pre-admit"}
@@ -164,10 +192,11 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 			return "", false, nil
 		},
 	}
+	beforePreWakes := wakeCount
 	sleep()
 	testutil.FailErr(t, "recover unadmitted scan", restartedScans.FinishedErr(ctx, api.CodeScan{ID: "scan-pre-admit", Status: api.CodeScanStatusComplete}))
-	if wakeCount != 2 {
-		t.Fatalf("wakeCount after pre-admission crash recovery = %d, want 2", wakeCount)
+	if wakeCount != beforePreWakes+1 {
+		t.Fatalf("wakeCount after pre-admission crash recovery = %d, want %d", wakeCount, beforePreWakes+1)
 	}
 	var preState string
 	var preGen int64
@@ -178,17 +207,18 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 		t.Fatalf("recovered pre-admit scan row = (%q, gen=%d), want (presented, gen=2)", preState, preGen)
 	}
 
-	// 5. Storage failure on Scans.Finished enqueues pending retry; RetryPending
+	// 6. Storage failure on Scans.Finished enqueues pending retry; RetryPending
 	// delivers once after storage recovers and clears the pending queue.
 	arb.fail.Store(true)
 	sleep()
+	beforeRetryWakes := wakeCount
 	restartedScans.Finished(ctx, api.CodeScan{ID: "scan-retry-queue", Status: api.CodeScanStatusComplete})
-	if restartedScans.PendingRetryCount() != 1 || wakeCount != 2 {
-		t.Fatalf("after failed Finished: pending=%d wakeCount=%d, want 1 and 2", restartedScans.PendingRetryCount(), wakeCount)
+	if restartedScans.PendingRetryCount() != 1 || wakeCount != beforeRetryWakes {
+		t.Fatalf("after failed Finished: pending=%d wakeCount=%d, want 1 and %d", restartedScans.PendingRetryCount(), wakeCount, beforeRetryWakes)
 	}
 	arb.fail.Store(false)
 	testutil.FailErr(t, "RetryPending after storage recovery", restartedScans.RetryPending(ctx))
-	if restartedScans.PendingRetryCount() != 0 || wakeCount != 3 {
-		t.Fatalf("after RetryPending: pending=%d wakeCount=%d, want 0 and 3", restartedScans.PendingRetryCount(), wakeCount)
+	if restartedScans.PendingRetryCount() != 0 || wakeCount != beforeRetryWakes+1 {
+		t.Fatalf("after RetryPending: pending=%d wakeCount=%d, want 0 and %d", restartedScans.PendingRetryCount(), wakeCount, beforeRetryWakes+1)
 	}
 }

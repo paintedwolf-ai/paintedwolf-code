@@ -325,6 +325,15 @@ func (k *KickEngine) AckLatest(sessionID, latestKey string, lease uint64) {
 	k.sessionKickQueue(sessionID).dropLatest(strings.TrimSpace(latestKey), lease)
 }
 
+// PendingNudgeClaim returns the subject and fenced presentation claim for the
+// staged kick lease without consuming it.
+func (k *KickEngine) PendingNudgeClaim(sessionID string, lease uint64) (string, PresentationClaim) {
+	if k == nil || strings.TrimSpace(sessionID) == "" || lease == 0 {
+		return "", PresentationClaim{}
+	}
+	return k.sessionKickQueue(sessionID).pendingClaim(lease)
+}
+
 // AckPendingNudge consumes the matching rendered lease and returns its subject.
 func (k *KickEngine) AckPendingNudge(sessionID string, lease uint64) string {
 	if k == nil || strings.TrimSpace(sessionID) == "" || lease == 0 {

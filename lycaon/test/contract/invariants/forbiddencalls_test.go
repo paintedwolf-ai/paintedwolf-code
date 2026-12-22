@@ -151,6 +151,83 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	}
 }
 
+// Resolved semantics: comparing repochange.Epoch without coverage is caught
+// even when identifiers are renamed away from "epoch", while comparing ordinary
+// SQL/visibility filter strings named "epochFilter" and "visEpoch" passes.
+func TestEpochCoverageUsesResolvedRepochangeTypeInvariantToRenaming(t *testing.T) {
+	t.Parallel()
+	repochangeStub := `package repochange
+
+type Epoch struct {
+	BootID string
+	Value  uint64
+}
+type WatchCoverage struct{ Complete bool }
+
+func EpochCurrent(root string, epoch Epoch) bool { return false }
+func Coverage(root string) WatchCoverage         { return WatchCoverage{Complete: true} }
+`
+	cases := []struct {
+		name string
+		src  string
+		want invariantstest.Outcome
+	}{
+		{
+			name: "renamed_repochange_epoch_without_coverage_violates",
+			src: `package probe
+
+import "github.com/lycaon/lycaon/internal/repochange"
+
+func staleFastPath(before, after repochange.Epoch) bool {
+	return before == after
+}
+`,
+			want: invariantstest.Violates,
+		},
+		{
+			name: "renamed_repochange_epoch_with_coverage_passes",
+			src: `package probe
+
+import "github.com/lycaon/lycaon/internal/repochange"
+
+func checkedFastPath(root string, before, after repochange.Epoch) bool {
+	return repochange.Coverage(root).Complete && before == after
+}
+`,
+			want: invariantstest.Passes,
+		},
+		{
+			name: "sql_visibility_epoch_string_filter_passes",
+			src: `package probe
+
+func filterEvents(epochFilter, visEpoch string) bool {
+	return epochFilter != "" && epochFilter != visEpoch
+}
+`,
+			want: invariantstest.Passes,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{
+				"lycaon/go.mod":                        invariantstest.FixtureModule,
+				"lycaon/internal/repochange/notify.go": repochangeStub,
+				"lycaon/internal/probe/probe.go":       tc.src,
+			}
+			invariantstest.Expect(
+				t,
+				invariants.Evaluate(
+					invariantstest.Fixture(t, files),
+					invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage")),
+				),
+				tc.want,
+				1,
+			)
+		})
+	}
+}
+
 // pongoStub stands in for the template module: the render methods of
 // *Template are what the ceiling rule derives and watches.
 var pongoStub = map[string]string{

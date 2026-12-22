@@ -41,9 +41,9 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	if basisKey == "" {
 		return nil, nil
 	}
-	visWindow := questionledgers.DeriveVisibilityEpoch(activeLedgerEpoch, sessionID, basisKey)
+	visEpoch := questionledgers.DeriveVisibilityEpoch(activeLedgerEpoch, sessionID, basisKey)
 
-	if reqWindow := stringFilter(req, "epoch"); reqWindow != "" && reqWindow != visWindow {
+	if epochFilter := stringFilter(req, "epoch"); epochFilter != "" && epochFilter != visEpoch {
 		// Intersect with active visibility epoch: an explicit old or foreign
 		// epoch returns no rows and never overrides the active view.
 		return nil, nil

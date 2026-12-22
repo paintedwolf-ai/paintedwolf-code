@@ -182,9 +182,15 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if !ok {
 			continue
 		}
+		stagedSubject, claim := kicks.PendingNudgeClaim(sessionID, lease)
 		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge)
 		if err != nil {
 			return err
+		}
+		if m.onKickAdmittedErr != nil && msg.ID != "" {
+			if err := m.onKickAdmittedErr(ctx, sessionID, kickID, stagedSubject, msg.ID, claim); err != nil {
+				return err
+			}
 		}
 		subject := kicks.AckPendingNudge(sessionID, lease)
 		if m.onKickAdmitted != nil && msg.ID != "" {

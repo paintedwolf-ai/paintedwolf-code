@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"path"
 	"strings"
 
@@ -18,12 +19,22 @@ var watchCoverage = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/repochange", "EpochCurrent")},
 	Exempt:  epochTrustExemptions,
 	Check: func(r *invariants.Run) {
+		typeInfoByRel := map[string]*types.Info{}
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			if pkg.Info == nil {
+				continue
+			}
+			for _, f := range pkg.Files {
+				typeInfoByRel[f.Rel] = pkg.Info
+			}
+		}
 		var funcs []*epochFunc
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
 			if isDoorTestSupport(f) {
 				continue
 			}
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectEpochFunc(f.Rel, fn)) })
+			tinfo := typeInfoByRel[f.Rel]
+			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectEpochFunc(f.Rel, fn, tinfo)) })
 		}
 		consults := coverageConsultingFuncs(funcs)
 		for _, fn := range funcs {
@@ -43,7 +54,7 @@ type epochFunc struct {
 	calls          []string
 }
 
-func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
+func inspectEpochFunc(rel string, fn *ast.FuncDecl, tinfo *types.Info) *epochFunc {
 	info := &epochFunc{key: fmt.Sprintf("%s:%s", rel, fn.Name.Name), name: fn.Name.Name,
 		pkg: path.Dir(rel)}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -51,11 +62,11 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 		case *ast.BinaryExpr:
 			if (node.Op == token.EQL || node.Op == token.NEQ) &&
 				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
-				(namesEpoch(node.X) || namesEpoch(node.Y)) {
+				comparesWatchEpoch(node.X, node.Y, tinfo) {
 				info.comparesEpochs = true
 			}
 		case *ast.CallExpr:
-			name, pkg := epochCallName(node)
+			name, pkg := epochCallName(node, tinfo)
 			switch {
 			case pkg == "repochange" && name == "EpochCurrent":
 				info.comparesEpochs = true
@@ -68,6 +79,43 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 		return true
 	})
 	return info
+}
+
+func comparesWatchEpoch(x, y ast.Expr, tinfo *types.Info) bool {
+	if tinfo != nil {
+		tx, ty := tinfo.TypeOf(x), tinfo.TypeOf(y)
+		if isResolvedType(tx) && isResolvedType(ty) {
+			return isRepochangeEpochType(tx) || isRepochangeEpochType(ty)
+		}
+	}
+	return namesEpoch(x) || namesEpoch(y)
+}
+
+func isResolvedType(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if basic, ok := t.(*types.Basic); ok && basic.Kind() == types.Invalid {
+		return false
+	}
+	return true
+}
+
+func isRepochangeEpochType(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	t = types.Unalias(t)
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(ptr.Elem())
+	}
+	named, ok := t.(*types.Named)
+	if !ok || named.Obj() == nil || named.Obj().Pkg() == nil {
+		return false
+	}
+	pkgPath := named.Obj().Pkg().Path()
+	return (pkgPath == "github.com/lycaon/lycaon/internal/repochange" || strings.HasSuffix(pkgPath, "/internal/repochange")) &&
+		named.Obj().Name() == "Epoch"
 }
 
 // coverageConsultingFuncs follows local calls and unambiguous cross-package names to Coverage.
@@ -111,7 +159,25 @@ func coverageConsultingFuncs(funcs []*epochFunc) map[*epochFunc]bool {
 	return consults
 }
 
-func epochCallName(call *ast.CallExpr) (name, pkg string) {
+func epochCallName(call *ast.CallExpr, tinfo *types.Info) (name, pkg string) {
+	if tinfo != nil {
+		var ident *ast.Ident
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			ident = fun
+		case *ast.SelectorExpr:
+			ident = fun.Sel
+		}
+		if ident != nil {
+			if fn, ok := tinfo.Uses[ident].(*types.Func); ok && fn.Pkg() != nil {
+				pkgPath := fn.Pkg().Path()
+				if pkgPath == "github.com/lycaon/lycaon/internal/repochange" || strings.HasSuffix(pkgPath, "/internal/repochange") {
+					return fn.Name(), "repochange"
+				}
+				return fn.Name(), fn.Pkg().Name()
+			}
+		}
+	}
 	switch fun := call.Fun.(type) {
 	case *ast.Ident:
 		return fun.Name, ""
@@ -125,10 +191,14 @@ func epochCallName(call *ast.CallExpr) (name, pkg string) {
 }
 
 // Presence checks do not compare observation generations. In particular, a
-// parsed Unix timestamp pointer being non-nil says nothing about watch freshness.
+// parsed Unix timestamp pointer being non-nil or a zero Epoch{} literal says
+// nothing about watch freshness.
 func isConstantEpochOperand(expr ast.Expr) bool {
 	expr = ast.Unparen(expr)
 	if _, ok := expr.(*ast.BasicLit); ok {
+		return true
+	}
+	if lit, ok := expr.(*ast.CompositeLit); ok && len(lit.Elts) == 0 {
 		return true
 	}
 	ident, ok := expr.(*ast.Ident)

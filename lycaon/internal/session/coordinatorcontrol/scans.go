@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -111,7 +112,7 @@ func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 		if !m.Wait.Requested(ctx, sessionID, scan.ID) {
 			continue
 		}
-		proceed, ack, err := m.arbitrateScanPresentation(ctx, sessionID, scan.ID)
+		proceed, claim, release, err := m.arbitrateScanPresentation(ctx, sessionID, scan.ID)
 		if err != nil {
 			errs = append(errs, err)
 			if m.OnArbitrationError != nil {
@@ -124,18 +125,14 @@ func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 			continue
 		}
 		wokeWait[sessionID] = true
-		loop.Nudges.NudgeScanFinished(ctx, sessionID, scan.ID, anchor.Envelope{
+		_ = loop.Nudges.NudgeScanFinishedTicket(ctx, sessionID, scan.ID, anchor.Envelope{
+			PresentationClaim: claim,
 			ScanID:            scan.ID,
 			ScanStatus:        string(scan.Status),
 			ScanCategories:    scanCategoriesLabel(scan.Categories),
 			ScanFindingsCount: scan.FindingsCount,
 		})
-		if ackErr := ack(); ackErr != nil {
-			errs = append(errs, ackErr)
-			if m.OnArbitrationError != nil {
-				m.OnArbitrationError(ctx, sessionID, scan.ID, ackErr)
-			}
-		}
+		release()
 	}
 	if m.WatchSessions != nil && m.OnWatchScanFinished != nil {
 		if ids, err := m.WatchSessions(ctx); err == nil {
@@ -149,11 +146,16 @@ func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 	}
 	return errors.Join(errs...)
 }
-func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID string) (bool, func() error, error) {
+func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID string) (bool, *kick.PresentationClaim, func(), error) {
+	noop := func() {}
 	if m.Arbiter == nil {
-		return true, func() error { return nil }, nil
+		return true, nil, noop, nil
 	}
 	occ := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:" + strings.TrimSpace(scanID)}
+	occKey, err := occ.Key()
+	if err != nil {
+		return false, nil, noop, err
+	}
 	claimID := "scan_wait:" + strings.TrimSpace(scanID)
 	claimant := questionledgers.Claimant{
 		Kind:      questionledgers.ClaimantAmbient,
@@ -163,21 +165,21 @@ func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID
 	if m.DurableAdmissionReceipt != nil {
 		durableReceipt, admitted, err := m.DurableAdmissionReceipt(ctx, sessionID, scanID)
 		if err != nil {
-			return false, nil, fmt.Errorf("check durable scan admission for %s: %w", scanID, err)
+			return false, nil, noop, fmt.Errorf("check durable scan admission for %s: %w", scanID, err)
 		}
 		if admitted {
 			tx, err := m.Arbiter.BeginTx(ctx, nil)
 			if err != nil {
-				return false, nil, fmt.Errorf("begin durable scan admission tx for %s: %w", scanID, err)
+				return false, nil, noop, fmt.Errorf("begin durable scan admission tx for %s: %w", scanID, err)
 			}
 			defer func() { _ = tx.Rollback() }()
 			if _, err := questionledgers.ConfirmDurableAdmissionTx(ctx, tx, occ, sessionID, claimant, durableReceipt); err != nil {
-				return false, nil, fmt.Errorf("confirm durable scan admission for %s: %w", scanID, err)
+				return false, nil, noop, fmt.Errorf("confirm durable scan admission for %s: %w", scanID, err)
 			}
 			if err := tx.Commit(); err != nil {
-				return false, nil, fmt.Errorf("commit durable scan admission for %s: %w", scanID, err)
+				return false, nil, noop, fmt.Errorf("commit durable scan admission for %s: %w", scanID, err)
 			}
-			return false, nil, nil
+			return false, nil, noop, nil
 		}
 	}
 	flightKey := sessionID + "|" + occ.TaskID
@@ -205,39 +207,31 @@ func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID
 	tx, err := m.Arbiter.BeginTx(ctx, nil)
 	if err != nil {
 		releaseFlight()
-		return false, nil, fmt.Errorf("begin scan presentation tx for %s: %w", scanID, err)
+		return false, nil, noop, fmt.Errorf("begin scan presentation tx for %s: %w", scanID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, sessionID, claimant)
 	if err != nil {
 		releaseFlight()
-		return false, nil, fmt.Errorf("arbitrate scan presentation for %s: %w", scanID, err)
+		return false, nil, noop, fmt.Errorf("arbitrate scan presentation for %s: %w", scanID, err)
 	}
 	if err := tx.Commit(); err != nil {
 		releaseFlight()
-		return false, nil, fmt.Errorf("commit scan presentation for %s: %w", scanID, err)
+		return false, nil, noop, fmt.Errorf("commit scan presentation for %s: %w", scanID, err)
 	}
 	if !res.Granted {
 		releaseFlight()
-		return false, nil, nil
+		return false, nil, noop, nil
 	}
-	arbID := res.ArbitrationID
 	owner := res.Owner()
-	return true, func() error {
-		defer releaseFlight()
-		ackTx, ackErr := m.Arbiter.BeginTx(ctx, nil)
-		if ackErr != nil {
-			return fmt.Errorf("begin scan presentation ack tx for %s: %w", scanID, ackErr)
-		}
-		defer func() { _ = ackTx.Rollback() }()
-		if err := questionledgers.MarkPresentedTx(ctx, ackTx, arbID, owner, claimID); err != nil {
-			return fmt.Errorf("ack scan presentation for %s: %w", scanID, err)
-		}
-		if err := ackTx.Commit(); err != nil {
-			return fmt.Errorf("commit scan presentation ack for %s: %w", scanID, err)
-		}
-		return nil
-	}, nil
+	claim := &kick.PresentationClaim{
+		ArbitrationID:   res.ArbitrationID,
+		OccurrenceKey:   occKey,
+		ClaimantKind:    string(owner.Kind),
+		ClaimantID:      owner.ID,
+		ClaimGeneration: owner.Generation,
+	}
+	return true, claim, releaseFlight, nil
 }
 
 func scanCategoriesLabel(categories []api.ScanCategory) string {

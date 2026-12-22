@@ -5596,6 +5596,16 @@ CREATE TABLE IF NOT EXISTS presentation_arbitrations (
 CREATE INDEX IF NOT EXISTS idx_presentation_arbitrations_dest_state
     ON presentation_arbitrations(destination_session_id, state);
 
+CREATE TABLE IF NOT EXISTS presentation_admissions (
+    occurrence_key         TEXT NOT NULL CHECK (occurrence_key != ''),
+    destination_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    claimant_kind          TEXT NOT NULL CHECK (claimant_kind IN ('ambient_pending', 'ambient', 'host_plan')),
+    claimant_id            TEXT NOT NULL CHECK (claimant_id != ''),
+    receipt_id             TEXT NOT NULL CHECK (receipt_id != ''),
+    admitted_at            TEXT NOT NULL,
+    PRIMARY KEY (occurrence_key, destination_session_id)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS presentation_reference_matches (
     match_id TEXT PRIMARY KEY CHECK (match_id != ''),
     occurrence_key TEXT NOT NULL CHECK (occurrence_key != ''),

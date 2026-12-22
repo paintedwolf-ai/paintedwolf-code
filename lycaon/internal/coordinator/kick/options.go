@@ -39,8 +39,19 @@ type DeliveryObservation interface {
 
 type KickOption func(*kickMeta)
 
+// PresentationClaim carries the original fenced presentation arbitration owner
+// through kick staging and durable transcript admission.
+type PresentationClaim struct {
+	ArbitrationID   string
+	OccurrenceKey   string
+	ClaimantKind    string
+	ClaimantID      string
+	ClaimGeneration int64
+}
+
 type kickMeta struct {
 	subject               string
+	presentationClaim     PresentationClaim
 	completedAt           *time.Time
 	workerDigest          string
 	evidenceDigest        string
@@ -92,6 +103,14 @@ func WithTemplateTarget() KickOption {
 func WithSubject(subject string) KickOption {
 	return func(m *kickMeta) {
 		m.subject = strings.TrimSpace(subject)
+	}
+}
+
+// WithPresentationClaim attaches the original fenced presentation arbitration
+// ownership to a queued kick so admission settles only the matching claim.
+func WithPresentationClaim(claim PresentationClaim) KickOption {
+	return func(m *kickMeta) {
+		m.presentationClaim = claim
 	}
 }
 

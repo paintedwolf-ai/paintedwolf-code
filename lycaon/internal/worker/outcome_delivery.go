@@ -9,7 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -153,12 +155,20 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	}
 	isLeg := strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != ""
 	if isLeg && b.Loop != nil {
-		proceed, ack, err := b.arbitrateParentWake(ctx, parentID, jobID, true)
+		proceed, claim, release, err := b.arbitrateParentWake(ctx, parentID, jobID, true)
 		if err != nil || !proceed {
 			return err
 		}
-		b.Loop.NudgeLegFinished(ctx, parentID, time.Now().UTC(), task.LegID)
-		return ack()
+		defer release()
+		env := anchor.Envelope{PresentationClaim: claim}
+		if withEnv, ok := b.Loop.(interface {
+			NudgeLegFinishedWithEnvelope(context.Context, string, time.Time, string, anchor.Envelope) *actionoutcome.Ticket
+		}); ok {
+			_ = withEnv.NudgeLegFinishedWithEnvelope(ctx, parentID, time.Now().UTC(), task.LegID, env)
+		} else {
+			b.Loop.NudgeLegFinished(ctx, parentID, time.Now().UTC(), task.LegID)
+		}
+		return nil
 	}
 	if !api.WorkerResultStatusReactable(status) {
 		return nil
@@ -166,22 +176,26 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if !b.State.ShouldNudge(ctx, parentID, task.ProjectID, jobID) {
 		return nil
 	}
-	proceed, ack, err := b.arbitrateParentWake(ctx, parentID, jobID, false)
+	proceed, claim, release, err := b.arbitrateParentWake(ctx, parentID, jobID, false)
 	if err != nil || !proceed {
 		return err
 	}
+	defer release()
+	env := b.Results.EnvelopeForTerminal(ctx, parentID, jobID)
+	env.PresentationClaim = claim
 	b.Workers.AfterTerminal(
 		ctx,
 		parentID,
 		jobID,
-		b.Results.EnvelopeForTerminal(ctx, parentID, jobID),
+		env,
 	)
-	return ack()
+	return nil
 }
 
-func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID, jobID string, isLeg bool) (bool, func() error, error) {
+func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID, jobID string, isLeg bool) (bool, *kick.PresentationClaim, func(), error) {
+	noop := func() {}
 	if b.Arbiter == nil {
-		return true, func() error { return nil }, nil
+		return true, nil, noop, nil
 	}
 	occTaskID := "worker_terminal:" + strings.TrimSpace(jobID)
 	claimID := "worker_outcome:" + strings.TrimSpace(jobID)
@@ -190,6 +204,10 @@ func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID
 		claimID = "worker_leg_outcome:" + strings.TrimSpace(jobID)
 	}
 	occ := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: occTaskID}
+	occKey, err := occ.Key()
+	if err != nil {
+		return false, nil, noop, err
+	}
 	claimant := questionledgers.Claimant{
 		Kind:      questionledgers.ClaimantAmbient,
 		ID:        claimID,
@@ -201,21 +219,21 @@ func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID
 	if b.DurableAdmissionReceipt != nil {
 		durableReceipt, admitted, err := b.DurableAdmissionReceipt(ctx, parentID, jobID, isLeg)
 		if err != nil {
-			return false, nil, fmt.Errorf("check durable admission for %s: %w", jobID, err)
+			return false, nil, noop, fmt.Errorf("check durable admission for %s: %w", jobID, err)
 		}
 		if admitted {
 			tx, err := b.Arbiter.BeginTx(ctx, nil)
 			if err != nil {
-				return false, nil, fmt.Errorf("begin durable admission settle tx for %s: %w", jobID, err)
+				return false, nil, noop, fmt.Errorf("begin durable admission settle tx for %s: %w", jobID, err)
 			}
 			defer func() { _ = tx.Rollback() }()
 			if _, err := questionledgers.ConfirmDurableAdmissionTx(ctx, tx, occ, parentID, claimant, durableReceipt); err != nil {
-				return false, nil, fmt.Errorf("confirm durable admission for %s: %w", jobID, err)
+				return false, nil, noop, fmt.Errorf("confirm durable admission for %s: %w", jobID, err)
 			}
 			if err := tx.Commit(); err != nil {
-				return false, nil, fmt.Errorf("commit durable admission for %s: %w", jobID, err)
+				return false, nil, noop, fmt.Errorf("commit durable admission for %s: %w", jobID, err)
 			}
-			return false, nil, nil
+			return false, nil, noop, nil
 		}
 	}
 
@@ -247,39 +265,31 @@ func (b *SessionOutcomeBridge) arbitrateParentWake(ctx context.Context, parentID
 	tx, err := b.Arbiter.BeginTx(ctx, nil)
 	if err != nil {
 		releaseFlight()
-		return false, nil, fmt.Errorf("begin presentation arbitration tx for %s: %w", jobID, err)
+		return false, nil, noop, fmt.Errorf("begin presentation arbitration tx for %s: %w", jobID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := questionledgers.ArbitratePresentation(ctx, tx, occ, parentID, claimant)
 	if err != nil {
 		releaseFlight()
-		return false, nil, fmt.Errorf("arbitrate presentation for %s: %w", jobID, err)
+		return false, nil, noop, fmt.Errorf("arbitrate presentation for %s: %w", jobID, err)
 	}
 	if err := tx.Commit(); err != nil {
 		releaseFlight()
-		return false, nil, fmt.Errorf("commit presentation arbitration for %s: %w", jobID, err)
+		return false, nil, noop, fmt.Errorf("commit presentation arbitration for %s: %w", jobID, err)
 	}
 	if !res.Granted {
 		releaseFlight()
-		return false, nil, nil
+		return false, nil, noop, nil
 	}
-	arbID := res.ArbitrationID
 	owner := res.Owner()
-	return true, func() error {
-		defer releaseFlight()
-		ackTx, ackErr := b.Arbiter.BeginTx(ctx, nil)
-		if ackErr != nil {
-			return fmt.Errorf("begin presentation ack tx for %s: %w", jobID, ackErr)
-		}
-		defer func() { _ = ackTx.Rollback() }()
-		if err := questionledgers.MarkPresentedTx(ctx, ackTx, arbID, owner, claimID); err != nil {
-			return fmt.Errorf("ack presentation for %s: %w", jobID, err)
-		}
-		if err := ackTx.Commit(); err != nil {
-			return fmt.Errorf("commit presentation ack for %s: %w", jobID, err)
-		}
-		return nil
-	}, nil
+	claim := &kick.PresentationClaim{
+		ArbitrationID:   res.ArbitrationID,
+		OccurrenceKey:   occKey,
+		ClaimantKind:    string(owner.Kind),
+		ClaimantID:      owner.ID,
+		ClaimGeneration: owner.Generation,
+	}
+	return true, claim, releaseFlight, nil
 }
 
 type WorkerTerminalEvents interface {

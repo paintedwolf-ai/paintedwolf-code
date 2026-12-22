@@ -39,6 +39,10 @@ var ErrPresentationAlreadyAcknowledged = errors.New("presentation arbitration al
 // requested arbitration_id.
 var ErrArbitrationNotFound = errors.New("presentation arbitration not found")
 
+// ErrPresentationOccurrenceMismatch is returned when an admission receipt
+// carries an occurrence_key that does not match the arbitration row.
+var ErrPresentationOccurrenceMismatch = errors.New("presentation arbitration occurrence mismatch")
+
 // PresentationState names the four distinct lifecycle states tracked by the
 // presentation arbiter.
 type PresentationState string
@@ -383,6 +387,122 @@ func ReleasePresentationTx(ctx context.Context, tx *sql.Tx, arbitrationID string
 		return nil
 	}
 	return ErrPresentationOwnershipLost
+}
+
+// MarkPresentedWithOccurrenceTx transitions a reserved presentation arbitration
+// to presented inside tx only if arbitrationID, expectedOccurrenceKey, and the
+// exact fenced (claimant_kind, claimant_id, claim_generation) all match.
+func MarkPresentedWithOccurrenceTx(ctx context.Context, tx *sql.Tx, arbitrationID, expectedOccurrenceKey string, owner PresentationOwner, receiptID string) error {
+	if tx == nil {
+		return errors.New("questionledgers: transaction required")
+	}
+	arbID := strings.TrimSpace(arbitrationID)
+	if arbID == "" {
+		return ErrArbitrationNotFound
+	}
+	wantOcc := strings.TrimSpace(expectedOccurrenceKey)
+	if wantOcc != "" {
+		var actualOcc string
+		err := tx.QueryRowContext(ctx, `SELECT occurrence_key FROM presentation_arbitrations WHERE arbitration_id = ?`, arbID).Scan(&actualOcc)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrArbitrationNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if actualOcc != wantOcc {
+			return fmt.Errorf("%w: arbitration=%q actual=%q receipt_occ=%q", ErrPresentationOccurrenceMismatch, arbID, actualOcc, wantOcc)
+		}
+	}
+	return MarkPresentedTx(ctx, tx, arbID, owner, receiptID)
+}
+
+// RecordDurableAdmissionTx persists destination-and-occurrence-keyed proof that
+// a wake was durably admitted (for example a committed host-kick transcript
+// message ID) so restart recovery can reconcile without re-delivering.
+func RecordDurableAdmissionTx(ctx context.Context, tx *sql.Tx, occurrenceKey, destinationSessionID string, claimantKind ClaimantKind, claimantID, receiptID string) error {
+	if tx == nil {
+		return errors.New("questionledgers: transaction required")
+	}
+	occKey := strings.TrimSpace(occurrenceKey)
+	dest := strings.TrimSpace(destinationSessionID)
+	cID := strings.TrimSpace(claimantID)
+	rcpt := strings.TrimSpace(receiptID)
+	if occKey == "" || dest == "" || claimantKind == "" || cID == "" || rcpt == "" {
+		return errors.New("questionledgers: durable admission requires occurrence_key, destination, claimant, and receipt_id")
+	}
+	now := timelayout.Format(time.Now().UTC())
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO presentation_admissions (
+			occurrence_key, destination_session_id, claimant_kind, claimant_id, receipt_id, admitted_at
+		) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(occurrence_key, destination_session_id) DO NOTHING`,
+		occKey, dest, string(claimantKind), cID, rcpt, now,
+	)
+	return err
+}
+
+// LookupDurableAdmissionTx checks whether durable destination admission proof
+// exists for the exact (occurrence_key, destination_session_id) pair.
+func LookupDurableAdmissionTx(ctx context.Context, tx *sql.Tx, occurrenceKey, destinationSessionID string) (string, bool, error) {
+	if tx == nil {
+		return "", false, errors.New("questionledgers: transaction required")
+	}
+	var rcpt string
+	err := tx.QueryRowContext(ctx, `
+		SELECT receipt_id FROM presentation_admissions
+		WHERE occurrence_key = ? AND destination_session_id = ?`,
+		strings.TrimSpace(occurrenceKey), strings.TrimSpace(destinationSessionID),
+	).Scan(&rcpt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return rcpt, strings.TrimSpace(rcpt) != "", nil
+}
+
+// PendingPresentation describes an unacknowledged reserved presentation row
+// discovered during durable crash recovery.
+type PendingPresentation struct {
+	ArbitrationID        string
+	OccurrenceKey        string
+	DestinationSessionID string
+	ClaimantKind         ClaimantKind
+	ClaimantID           string
+	ClaimGeneration      int64
+	ReceiptID            string
+}
+
+// ListReservedPresentationsTx returns all outstanding reserved presentation
+// arbitrations so restart recovery can reconcile or re-dispatch them
+// independently of in-memory queues or waiter maps.
+func ListReservedPresentationsTx(ctx context.Context, tx *sql.Tx) ([]PendingPresentation, error) {
+	if tx == nil {
+		return nil, errors.New("questionledgers: transaction required")
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT arbitration_id, occurrence_key, destination_session_id,
+		       claimant_kind, claimant_id, claim_generation, receipt_id
+		FROM presentation_arbitrations
+		WHERE state = 'reserved'
+		ORDER BY created_at ASC, arbitration_id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PendingPresentation
+	for rows.Next() {
+		var p PendingPresentation
+		var kind string
+		if err := rows.Scan(&p.ArbitrationID, &p.OccurrenceKey, &p.DestinationSessionID, &kind, &p.ClaimantID, &p.ClaimGeneration, &p.ReceiptID); err != nil {
+			return nil, err
+		}
+		p.ClaimantKind = ClaimantKind(kind)
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // MarkPresentedTx transitions a reserved presentation arbitration to presented
