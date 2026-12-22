@@ -66,9 +66,11 @@ type WazeroRuntime struct {
 	mu                   sync.Mutex
 	cond                 *sync.Cond
 	closed               bool
-	closeDone            bool
+	closeDone            chan struct{}
 	closeErr             error
 	activeOps            int
+	nextInterruptID      uint64
+	activeInterrupts     map[uint64]func()
 	wasmBytes            []byte
 	unmetered            compiledVariant
 	metered              compiledVariant
@@ -158,6 +160,8 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	wr := &WazeroRuntime{
 		backend:             backend,
 		rt:                  rt,
+		closeDone:           make(chan struct{}),
+		activeInterrupts:    make(map[uint64]func()),
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
@@ -303,38 +307,83 @@ func (r *WazeroRuntime) Manifest() *ImageManifest { return r.manifest }
 // ImportAudit returns the compiled module's import audit report.
 func (r *WazeroRuntime) ImportAudit() *ImportAuditReport { return r.audit }
 
-// Close waits for in-flight preparations and executions, releases the wazero
-// runtime once, and clears cached module references. It is safe for concurrent
-// and repeated calls.
-func (r *WazeroRuntime) Close(ctx context.Context) error {
+func (r *WazeroRuntime) registerInterrupt(fn func()) uint64 {
 	r.mu.Lock()
 	if r.closed {
-		for !r.closeDone {
-			r.cond.Wait()
-		}
-		err := r.closeErr
 		r.mu.Unlock()
-		return err
+		fn()
+		return 0
 	}
-	r.closed = true
-	r.cond.Broadcast()
+	r.nextInterruptID++
+	id := r.nextInterruptID
+	r.activeInterrupts[id] = fn
+	r.mu.Unlock()
+	return id
+}
+
+func (r *WazeroRuntime) unregisterInterrupt(id uint64) {
+	if id == 0 {
+		return
+	}
+	r.mu.Lock()
+	delete(r.activeInterrupts, id)
+	r.mu.Unlock()
+}
+
+// Close initiates runtime shutdown once, interrupts any in-flight executions,
+// rejects new work, and waits for cleanup to finish or ctx to be canceled.
+// Safe for concurrent and repeated calls.
+func (r *WazeroRuntime) Close(ctx context.Context) error {
+	var interrupts []func()
+	r.mu.Lock()
+	if !r.closed {
+		r.closed = true
+		if len(r.activeInterrupts) > 0 {
+			interrupts = make([]func(), 0, len(r.activeInterrupts))
+			for id, fn := range r.activeInterrupts {
+				interrupts = append(interrupts, fn)
+				delete(r.activeInterrupts, id)
+			}
+		}
+		r.cond.Broadcast()
+		go r.finishClose(context.WithoutCancel(ctx))
+	}
+	r.mu.Unlock()
+
+	for _, fn := range interrupts {
+		fn()
+	}
+
+	select {
+	case <-r.closeDone:
+		return r.closeErr
+	default:
+	}
+	select {
+	case <-r.closeDone:
+		return r.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *WazeroRuntime) finishClose(closeCtx context.Context) {
+	r.mu.Lock()
 	for r.activeOps > 0 {
 		r.cond.Wait()
 	}
 	rt := r.rt
 	r.mu.Unlock()
 
-	err := rt.Close(ctx)
+	err := rt.Close(closeCtx)
 
 	r.mu.Lock()
 	r.unmetered.mod = nil
 	r.metered.mod = nil
 	r.wasmBytes = nil
 	r.closeErr = err
-	r.closeDone = true
-	r.cond.Broadcast()
 	r.mu.Unlock()
-	return err
+	close(r.closeDone)
 }
 
 // Execute instantiates a fresh guest module for inv, enforces configured
@@ -356,6 +405,13 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 
 	latch := NewStopLatch(cancel)
 	latch.now = r.clock.Now
+	interruptID := r.registerInterrupt(func() {
+		latch.Trigger(TerminalStop{
+			Code:   StopCancelled,
+			Reason: "runtime closed",
+		})
+	})
+	defer r.unregisterInterrupt(interruptID)
 	if inv.StopLatch != nil {
 		inv.StopLatch.RegisterSealer(func() {
 			if stop := inv.StopLatch.Stop(); stop != nil {
