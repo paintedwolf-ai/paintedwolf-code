@@ -148,12 +148,12 @@ func (b *rootBinder) buildSourceFileRow(
 		settledInt = 1
 	}
 	return recordrelations.SourceFilesRow{
-		RootID:            b.cfg.Root.ID,
+		RootId:            b.cfg.Root.ID,
 		Path:              relPath,
 		Branch:            optString(branchStr),
-		CurrentVersionID:  optString(currentVID),
-		HeadVersionID:     optString(headVID),
-		BaselineVersionID: optString(baselineVID),
+		CurrentVersionId:  optString(currentVID),
+		HeadVersionId:     optString(headVID),
+		BaselineVersionId: optString(baselineVID),
 		TipState:          optString(tipState),
 		TipSha25612:       optString(tipSHA),
 		HeadPath:          headPath,
@@ -198,7 +198,7 @@ func (b *rootBinder) workerUnrecordedFileRows(
 			tipState = "absent"
 		}
 		out = append(out, recordrelations.SourceFilesRow{
-			RootID:      b.cfg.Root.ID,
+			RootId:      b.cfg.Root.ID,
 			Path:        rel,
 			Branch:      optString(branchStr),
 			TipState:    optString(tipState),

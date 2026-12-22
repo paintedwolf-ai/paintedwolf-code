@@ -3,18 +3,32 @@ package sourceledger
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestSourceChangesOrderAndReplayAcrossRootsAndPageBoundaries(t *testing.T) {
-	store, sqlDB := newTestStore(t)
+func openEpochTestStore(t *testing.T, projectID string) *Store {
+	t.Helper()
 	ctx := t.Context()
-	seedProject(t, sqlDB, "p1")
+	sqlDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "epoch.db"))
+	testutil.FailErr(t, "open db", err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO projects (id, name, last_opened_at, created_at) VALUES (?, ?, ?, ?)`,
+		projectID, "demo", now, now)
+	testutil.FailErr(t, "seed project", err)
+	return New(sqlDB, filepath.Join(t.TempDir(), "blobs"), Timing{})
+}
+
+func TestSourceChangesOrderAndReplayAcrossRootsAndPageBoundaries(t *testing.T) {
+	store := openEpochTestStore(t, "p1")
+	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
 	// Interleave 7 effects across two roots (5 on r1, 2 on r2), including a rename
@@ -108,9 +122,8 @@ func TestSourceChangesOrderAndReplayAcrossRootsAndPageBoundaries(t *testing.T) {
 }
 
 func TestSourceChangesResetDetectsLowerSortingEpoch(t *testing.T) {
-	store, sqlDB := newTestStore(t)
+	store := openEpochTestStore(t, "p1")
 	ctx := t.Context()
-	seedProject(t, sqlDB, "p1")
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
 	_, err := store.resetSourceHistory(ctx, "p1", "ffff-epoch-high")
@@ -153,9 +166,8 @@ func TestSourceChangesResetDetectsLowerSortingEpoch(t *testing.T) {
 }
 
 func TestSourceChangesOneSnapshotDuringPostCommitPause(t *testing.T) {
-	store, sqlDB := newTestStore(t)
+	store := openEpochTestStore(t, "p1")
 	ctx := t.Context()
-	seedProject(t, sqlDB, "p1")
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
 	committed := make(chan struct{})
@@ -191,9 +203,8 @@ func TestSourceChangesOneSnapshotDuringPostCommitPause(t *testing.T) {
 }
 
 func TestSourceChangesParityClassesAndLinkLifecycle(t *testing.T) {
-	store, sqlDB := newTestStore(t)
+	store := openEpochTestStore(t, "p1")
 	ctx := t.Context()
-	seedProject(t, sqlDB, "p1")
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
 	inputs := []RecordInput{

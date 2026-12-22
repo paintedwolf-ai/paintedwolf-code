@@ -128,7 +128,7 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 != 0 {
 		t.Fatalf("expected confined regular read-only file, got mode %v", info.Mode())
 	}
-	if meta.VersionID != *changes[1].VersionID {
+	if meta.VersionID != *changes[1].VersionId {
 		t.Fatalf("unexpected version meta: %+v", meta)
 	}
 
@@ -189,8 +189,8 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	}
 	diffRows, err := readers.SourceDiff(ctx, recordrelations.Request{Equal: map[string]any{
 		"path":            "src/server.go",
-		"base_version_id": *changes[0].VersionID,
-		"head_version_id": *changes[1].VersionID,
+		"base_version_id": *changes[0].VersionId,
+		"head_version_id": *changes[1].VersionId,
 	}})
 	testutil.FailErr(t, "read source_diff", err)
 	if len(diffRows) == 0 {

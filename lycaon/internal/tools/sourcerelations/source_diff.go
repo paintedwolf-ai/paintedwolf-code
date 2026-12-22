@@ -129,10 +129,10 @@ func (b *rootBinder) workerTreeDiffRows(ctx context.Context, relPath string) ([]
 	defer cancel()
 	key := projectroot.DisplayPath(b.cfg.AllRoots, "", b.cfg.Root.ID, relPath)
 	cmp, err := b.cfg.History.Tree.TreePathChange(tctx, b.cfg.WorkerTree, key)
-	if err != nil || cmp.Absent || cmp.Unchanged {
+	if err != nil || cmp.Absent || (cmp.HasBefore && cmp.HasAfter && cmp.Before == cmp.After) {
 		return nil, nil
 	}
-	return buildAttributedDiffRows(string(cmp.Before), string(cmp.After), nil), nil
+	return buildAttributedDiffRows(cmp.Before, cmp.After, nil), nil
 }
 
 // buildAttributedDiffRows computes a line-level Myers/LCS diff grouped into
