@@ -367,9 +367,9 @@ func (b *serveBuilder) openLiveWatchBinding(ctx context.Context, route queryengi
 
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			ProjectID:   sess.ProjectID,
-			SessionID:   sess.ID,
-			ToolProfile: profileID,
+			ProjectID: sess.ProjectID,
+			SessionID: sess.ID,
+			Agent:     profileID,
 		},
 		Source: tools.InvocationSource{
 			Roots:        sourceRoots,
