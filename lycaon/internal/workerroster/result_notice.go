@@ -70,7 +70,7 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if round.NextRound > 0 {
 		notice["next_round"] = round.NextRound
 	}
-	if ref := strings.TrimSpace(round.NextRefused); ref != "" {
+	if ref := strings.TrimSpace(string(round.NextRefused)); ref != "" {
 		notice["next_refused"] = ref
 	}
 	summary := s.resultChangedSummary(job)
