@@ -64,3 +64,27 @@ func TestOpenAPIInputs(t *testing.T) {
 	}
 	checkInputs(t, specsync.Family, pairs)
 }
+
+func TestFragmentInputs(t *testing.T) {
+	const root = "docs/openapi/root.yaml"
+	const fragment = "docs/openapi/types.yaml"
+	const link = "schema: {$ref: 'types.yaml#/components/schemas/Task'}\n"
+	const types = "components:\n  schemas:\n    Task: {type: object}\n"
+	checkInputs(t, specsync.Family, []inputPair{
+		{
+			name: "openapi-sources-have-no-orphan-definitions", input: fragment,
+			files: map[string]string{root: link}, valid: types, invalid: types + "    Other: {type: object}\n",
+			sites: []invariants.Finding{{File: fragment, Line: 4, Key: "/components/schemas/Other"}},
+		},
+		{
+			name: "openapi-source-refs-resolve", input: root,
+			files: map[string]string{fragment: types}, valid: link, invalid: "schema: {$ref: 'types.yaml#/missing'}\n",
+			sites: []invariants.Finding{{File: root, Line: 1, Key: "$ref:types.yaml#/missing"}},
+		},
+		{
+			name: "openapi-source-fragments-are-live", input: root,
+			files: map[string]string{fragment: types}, valid: link, invalid: "schema: {}\n",
+			sites: []invariants.Finding{{File: fragment, Line: 1, Key: "types.yaml"}},
+		},
+	})
+}
