@@ -35,7 +35,7 @@ type documentFormat struct {
 var documentFormats = map[string]documentFormat{
 	"auto": {},
 	"json": {1, []string{".json"}, parseJSONEdit},
-	"yaml": {2, []string{".yaml", ".yml"}, parseYAMLEdit},
+	"yaml": {2, []string{".yaml", ".yml"}, func(text string) (editDocument, error) { return parseYAMLEdit(text) }},
 	"toml": {3, []string{".toml"}, parseTOMLEdit},
 }
 
