@@ -30,6 +30,10 @@ type pendingExternalBatch struct {
 	headMoved bool
 }
 
+type convergerTimer interface {
+	Stop() bool
+}
+
 // changeConverger batches path states until quiet or the maximum delay.
 // Active holds extend the window up to holdCeiling.
 type changeConverger struct {
@@ -40,7 +44,8 @@ type changeConverger struct {
 	holdCeiling time.Duration
 	pending     map[string]pendingExternalChange
 	first       time.Time
-	timer       *time.Timer
+	timer       convergerTimer
+	afterFunc   func(time.Duration, func()) convergerTimer
 	generation  uint64
 	overflow    bool
 	headMoved   bool
@@ -49,6 +54,8 @@ type changeConverger struct {
 	onAdmit     *atomic.Uint64
 	active      int
 	idle        chan struct{}
+	timers      int
+	timersIdle  chan struct{}
 }
 
 func newChangeConverger(quiet, maxDelay time.Duration, flush func(context.Context, pendingExternalBatch)) *changeConverger {
@@ -85,7 +92,7 @@ func (c *changeConverger) busy() bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.active > 0
+	return c.active > 0 || c.timers > 0
 }
 
 func (c *changeConverger) queue(ctx context.Context, root RootSpec, rel string) {
@@ -160,16 +167,55 @@ func (c *changeConverger) armLocked(ctx context.Context) {
 	if delay < 0 {
 		delay = 0
 	}
-	if c.timer != nil {
-		c.timer.Stop()
-	}
 	c.generation++
 	if c.onAdmit != nil {
 		c.onAdmit.Add(1)
 	}
 	generation := c.generation
 	flushCtx := context.WithoutCancel(ctx)
-	c.timer = time.AfterFunc(delay, func() { c.fire(flushCtx, generation) })
+	c.scheduleTimerLocked(delay, flushCtx, generation)
+}
+
+func (c *changeConverger) scheduleTimerLocked(delay time.Duration, ctx context.Context, generation uint64) {
+	c.stopTimerLocked()
+	if c.timers == 0 {
+		c.timersIdle = make(chan struct{})
+	}
+	c.timers++
+	after := c.afterFunc
+	if after == nil {
+		after = func(d time.Duration, fn func()) convergerTimer {
+			return time.AfterFunc(d, fn)
+		}
+	}
+	c.timer = after(delay, func() {
+		defer c.finishTimer()
+		c.fire(ctx, generation)
+	})
+}
+
+func (c *changeConverger) stopTimerLocked() {
+	if c.timer == nil {
+		return
+	}
+	stopped := c.timer.Stop()
+	c.timer = nil
+	if stopped {
+		c.finishTimerLocked()
+	}
+}
+
+func (c *changeConverger) finishTimer() {
+	c.mu.Lock()
+	c.finishTimerLocked()
+	c.mu.Unlock()
+}
+
+func (c *changeConverger) finishTimerLocked() {
+	c.timers--
+	if c.timers == 0 {
+		close(c.timersIdle)
+	}
 }
 
 func (c *changeConverger) fire(ctx context.Context, generation uint64) {
@@ -181,7 +227,7 @@ func (c *changeConverger) fire(ctx context.Context, generation uint64) {
 	if c.hold != nil && time.Since(c.first) < c.holdCeiling && c.hold() {
 		c.generation++
 		next := c.generation
-		c.timer = time.AfterFunc(c.quiet, func() { c.fire(ctx, next) })
+		c.scheduleTimerLocked(c.quiet, ctx, next)
 		c.mu.Unlock()
 		return
 	}
@@ -219,21 +265,43 @@ func (c *changeConverger) close(ctx context.Context) {
 	c.publish(ctx, changes)
 }
 
-// wait joins admitted batches through their synchronous publication.
+// wait joins admitted batches and fired timer callbacks through completion.
 func (c *changeConverger) wait(ctx context.Context) error {
 	for {
 		c.mu.Lock()
 		active, idle := c.active, c.idle
+		timers, timersIdle := c.timers, c.timersIdle
 		c.mu.Unlock()
-		if active == 0 {
+		var ch <-chan struct{}
+		switch {
+		case active > 0:
+			ch = idle
+		case timers > 0:
+			ch = timersIdle
+		default:
 			return nil
 		}
 		select {
-		case <-idle:
+		case <-ch:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
+}
+
+// release drops closure references after close and wait have drained all work.
+func (c *changeConverger) release() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.closed && c.active == 0 && c.timers == 0 {
+		c.flush = nil
+		c.hold = nil
+		c.onAdmit = nil
+		c.afterFunc = nil
+	}
+	c.mu.Unlock()
 }
 
 func (c *changeConverger) finish() {
@@ -246,10 +314,7 @@ func (c *changeConverger) finish() {
 }
 
 func (c *changeConverger) takeLocked() pendingExternalBatch {
-	if c.timer != nil {
-		c.timer.Stop()
-		c.timer = nil
-	}
+	c.stopTimerLocked()
 	out := make([]pendingExternalChange, 0, len(c.pending))
 	for _, change := range c.pending {
 		out = append(out, change)
