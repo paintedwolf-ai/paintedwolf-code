@@ -158,7 +158,7 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	// 4. Reordered settlement + transient proof persistence failure:
 	//    Claim both proj-1 scans, settle dirApp FIRST while injecting a transient
 	//    proof-write failure, then clear the hook and settle dirShared.
-	var appScan, sharedScan api.CodeScan
+	var appScan, sharedScan *api.CodeScan
 	for i := 0; i < 2; i++ {
 		claimed, cErr := store.Runs.ClaimNext(ctx)
 		testutil.FailErr(t, "ClaimNext", cErr)
@@ -171,8 +171,8 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 			sharedScan = claimed
 		}
 	}
-	if appScan.ID == "" || sharedScan.ID == "" {
-		t.Fatalf("expected scans for both roots, got app=%q shared=%q", appScan.ID, sharedScan.ID)
+	if appScan == nil || sharedScan == nil {
+		t.Fatalf("expected scans for both roots, got app=%v shared=%v", appScan, sharedScan)
 	}
 
 	// Inject transient failure on OnTerminal for dirApp.
