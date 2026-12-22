@@ -907,7 +907,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 			t.Fatal("r1 missing checkpoint store")
 		}
 		testutil.FailErr(t, "write b1 meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(b1Root), workspace.JobMeta{
-			Roots: []workspace.JobMetaRoot{{ID: "root-id", Label: "primary", SourcePath: f.source, IsPrimary: true}},
+			Roots: []workspace.JobMetaRoot{{ID: "root-id", Label: "primary", Path: f.source, IsPrimary: true}},
 			JobMetaLineage: workspace.JobMetaLineage{
 				CheckpointStoreDir:        storeDir,
 				ParentCheckpointIDs:       []string{round1.CheckpointID},
@@ -915,7 +915,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 			},
 		}))
 		testutil.FailErr(t, "write b2 meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(b2Root), workspace.JobMeta{
-			Roots: []workspace.JobMetaRoot{{ID: "root-id", Label: "primary", SourcePath: f.source, IsPrimary: true}},
+			Roots: []workspace.JobMetaRoot{{ID: "root-id", Label: "primary", Path: f.source, IsPrimary: true}},
 			JobMetaLineage: workspace.JobMetaLineage{
 				CheckpointStoreDir:  storeDir,
 				ParentCheckpointIDs: []string{round1.CheckpointID},

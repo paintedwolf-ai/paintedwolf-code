@@ -134,7 +134,7 @@ func (s *SQLStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, ch
 			if err != nil {
 				return "", false, err
 			}
-			resultID := strings.TrimSpace(db.StringFromNull(r.ResultID))
+			resultID := strings.TrimSpace(r.ResultID)
 			for _, d := range disps {
 				if strings.TrimSpace(d.ResultID) == resultID && strings.TrimSpace(d.ChangeState) == "rejected" {
 					return r.JobID, true, nil
