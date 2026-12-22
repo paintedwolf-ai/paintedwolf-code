@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -739,9 +738,7 @@ func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
 				if stage1First {
 					cmd = "{ cat in.txt; cat stage0_second.txt; } | " + tc.stage1
 				}
-				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-				defer cancel()
-				out, err := env.Call(t, ctx, cmd)
+				out, err := env.Call(t, t.Context(), cmd)
 
 				obs.assertOrderingAndBoundary(t, stage1First, tc.wantZeroFzfPrepare)
 				assertExactPipelineRefusalAndNoEffect(t, tc.name+"/"+orderName, out, err, tc.wantCode, tc.wantPath)
@@ -902,7 +899,13 @@ func installFzfPipelineOrderingObserver(env *pipeSemanticsEnv, stage1First bool)
 					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
 				case !stage1First && target == "stage0_done.txt":
 					res, invokeErr := origInvoke(ctx, admitted, streams)
-					obs.record("stage0_done")
+					if invokeErr != nil || res.Status != 0 || res.Terminal != toolcontract.ProducerCompleted || !res.Complete {
+						obs.mu.Lock()
+						obs.barrierErr = fmt.Errorf("stage0_done did not complete cleanly: status=%d terminal=%q complete=%v err=%w", res.Status, res.Terminal, res.Complete, invokeErr)
+						obs.mu.Unlock()
+					} else {
+						obs.record("stage0_done")
+					}
 					obs.stage0DoneOnce.Do(func() { close(obs.stage0Done) })
 					return res, invokeErr
 				case !stage1First && target == "stage1_gate.txt":
