@@ -200,6 +200,41 @@ func TestImportAudit(t *testing.T) {
 	}
 }
 
+func TestWasmAuditPrecedesCompilation(t *testing.T) {
+	ctx := t.Context()
+	policy := DefaultWASIImportPolicy()
+	for _, name := range []string{"proc_exit", "sock_accept", "proc_raise"} {
+		raw := wasmModuleWithImport("wasi_snapshot_preview1", name)
+		oracle, err := AuditModuleImports(ctx, raw, policy)
+		testutil.FailErr(t, "compile audit oracle", err)
+		rt, err := NewWazeroRuntime(ctx, RuntimeConfig{WasmBytes: raw, EnforceImportAudit: true})
+		if !oracle.Passed {
+			if err == nil || rt != nil {
+				t.Fatalf("admitted denied import %s", name)
+			}
+			continue
+		}
+		testutil.FailErr(t, "audit import", err)
+		if rt.compiled != nil || rt.compiledMetered != nil || !slices.Equal(oracle.Observed, rt.ImportAudit().Observed) {
+			t.Fatalf("unexpected constructor audit for %s", name)
+		}
+		testutil.FailErr(t, "close uncompiled runtime", rt.Close(ctx))
+		if _, err := rt.Execute(ctx, Invocation{}); !errors.Is(err, ErrRuntimeClosed) {
+			t.Fatalf("closed runtime admission: %v", err)
+		}
+	}
+	valid := wasmModuleWithImport("env", "test")
+	for _, raw := range [][]byte{
+		wasmModuleWithImport("env", string([]byte{0xff})),
+		append(valid, wasmSection(2, []byte{0})...),
+		append(wasmStartModule(1, nil)[:8], wasmSection(2, []byte{0, 1})...),
+	} {
+		if _, err := ParseWasmImportedFunctions(raw); err == nil {
+			t.Fatal("accepted malformed import section")
+		}
+	}
+}
+
 func TestWazeroRuntimeFreshInstantiationAndSettle(t *testing.T) {
 	ctx := context.Background()
 	clk := testutil.NewFixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC))
