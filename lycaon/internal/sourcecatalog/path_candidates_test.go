@@ -1314,11 +1314,12 @@ func TestPathCandidatesSubtreeEntryCountMultibyteAndBoundedFrontiers(t *testing.
 		c.SetScopes(testScopes{plane: sourcescope.Plane{BoundaryDirectories: []string{"m"}}})
 		setup := startWatch().Begin()
 		setup.Write(t, "a.go", []byte("package a\n"))
+		setup.Write(t, "z_before/f.go", []byte("package z\n"))
 		setup.Write(t, "é/a/deep.go", []byte("package ea\n"))
 		setup.Write(t, "é/m/lazy.js", []byte("lazy\n"))
 		setup.Write(t, "é/z/child.go", []byte("package ez\n"))
 		setup.Write(t, "é/z/nested/leaf.go", []byte("package ez\n"))
-		setup.Write(t, "z_after/f.go", []byte("package z\n"))
+		setup.Write(t, "Ω_after/later.go", []byte("package omega\n"))
 		setup.Await(t)
 
 		reader := waitIndex(t, c, root)
@@ -1331,21 +1332,36 @@ func TestPathCandidatesSubtreeEntryCountMultibyteAndBoundedFrontiers(t *testing.
 		testutil.FailErr(t, "open multibyte", err)
 		defer func() { _ = it.Close() }()
 
-		// Indexed entries outside é/m: a.go, é, é/a, é/a/deep.go, é/z, é/z/child.go,
-		// é/z/nested, é/z/nested/leaf.go, z_after, z_after/f.go = 10.
+		// Indexed entries outside é/m:
+		//   a.go, z_before, z_before/f.go (0x7a < 0xc3, before é in byte order),
+		//   é, é/a, é/a/deep.go, é/z, é/z/child.go, é/z/nested, é/z/nested/leaf.go,
+		//   Ω_after, Ω_after/later.go (0xce > 0xc3, genuinely after é in byte order) = 12.
 		total, measured, err := it.SubtreeEntryCount(t.Context())
 		testutil.FailErr(t, "count multibyte", err)
-		if !measured || total != 10 {
-			t.Fatalf("multibyte SubtreeEntryCount = (%d, %v), want (10, true)", total, measured)
+		if !measured || total != 12 {
+			t.Fatalf("multibyte SubtreeEntryCount = (%d, %v), want (12, true)", total, measured)
 		}
-		// Before entering frontier é/m, ordinary pre-order DFS has charged:
-		// a.go, é, z_after (children of "."), é/a, é/a/deep.go, é/z (children of "é"
-		// and subtree of é/a). It has NOT entered é/z/child.go, é/z/nested,
-		// é/z/nested/leaf.go, or z_after/f.go -> exact count = 6!
+		// Compute the exact ordinary pre-order DFS count before entering é/m
+		// directly from CompareTraversalOrder and ancestor-sibling rules:
+		// charged before é/m = a.go, z_before, z_before/f.go, é, é/a, é/a/deep.go,
+		// é/z, Ω_after (8); uncharged = é/z/child.go, é/z/nested, é/z/nested/leaf.go,
+		// Ω_after/later.go (4).
+		var wantBeforeM int64
+		for _, cand := range collectCompleteCandidates(t, t.Context(), it) {
+			if cand.Path == "." || cand.Path == "é/m" {
+				continue
+			}
+			if CompareTraversalOrder(cand.Path, "é/m") < 0 || cand.Parent == "." || cand.Parent == "é" {
+				wantBeforeM++
+			}
+		}
+		if wantBeforeM != 8 {
+			t.Fatalf("reference ordinary count before é/m = %d, want 8", wantBeforeM)
+		}
 		beforeM, err := it.SubtreeEntryCountBetween(t.Context(), ".", "é/m")
 		testutil.FailErr(t, "between . and é/m", err)
-		if beforeM != 6 {
-			t.Fatalf("SubtreeEntryCountBetween(., é/m) = %d, want 6 (must not include é/z/child.go)", beforeM)
+		if beforeM != wantBeforeM {
+			t.Fatalf("SubtreeEntryCountBetween(., é/m) = %d, want %d (must exclude é/z/* and Ω_after/later.go)", beforeM, wantBeforeM)
 		}
 		if scans := it.Stats().SubtreeCountQueries; scans != 2 {
 			t.Fatalf("SubtreeCountQueries = %d, want 2 (1 total + 1 between)", scans)

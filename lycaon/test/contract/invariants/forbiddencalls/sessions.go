@@ -33,17 +33,22 @@ var sessions = []invariants.Invariant{{
 		{Key: "internal/session/history.Service.publishReductionSynthesis", Reason: "reduction synthesis publishes its view"},
 	},
 	Check: func(r *invariants.Run) {
+		writeCompaction := invariants.Identity{
+			Pkg:  "github.com/lycaon/lycaon/internal/session/history",
+			Recv: "Service",
+			Name: "writeCompactionView",
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
 			for _, decl := range f.Syntax().Decls {
 				site := f.Dir + ".<package>"
 				if fn, ok := decl.(*ast.FuncDecl); ok {
 					site = f.Dir + "." + invariants.FuncName(fn)
 				}
-				f.Calls(decl, func(call *ast.CallExpr, _, _ string) {
-					if invariants.CalleeName(call) == "writeCompactionView" && !r.Exempt(site) {
-						r.ReportAt(call.Pos(), "%s writes a compaction view outside the history service's publication paths", site)
+				r.RefsTo(f, decl, func(ref invariants.Reference) {
+					if !r.Exempt(site) {
+						r.ReportAt(ref.Pos, "%s writes a compaction view outside the history service's publication paths", site)
 					}
-				})
+				}, writeCompaction)
 			}
 		}
 	},
@@ -59,7 +64,7 @@ var sessions = []invariants.Invariant{{
 			}
 		}
 		for _, f := range r.GoFiles(invariants.Production, gateProseScope...) {
-			for _, finding := range scanProseNeedles(f) {
+			for _, finding := range scanProseNeedles(r, f) {
 				r.ReportAt(finding.pos, "%s", finding.what)
 			}
 		}
@@ -91,22 +96,32 @@ var sessions = []invariants.Invariant{{
 	Name:    "visual-durable-path-has-no-heuristics",
 	Anchors: []invariants.Anchor{invariants.Package("internal/visual"), invariants.Package("internal/report")},
 	Check: func(r *invariants.Run) {
+		matcherTargets := []invariants.Identity{
+			{Pkg: "strings", Name: "Contains"},
+			{Pkg: "strings", Name: "ContainsAny"},
+			{Pkg: "strings", Name: "ContainsRune"},
+			{Pkg: "strings", Name: "HasPrefix"},
+			{Pkg: "strings", Name: "HasSuffix"},
+			{Pkg: "strings", Name: "Index"},
+			{Pkg: "strings", Name: "IndexAny"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/visual", "internal/report", "internal/guidance", "internal/api") {
 			base := path.Base(f.Rel)
 			gated := invariants.Under(f, "internal/visual") || contains([]string{"sections.go", "report.go", "input.go", "closeout_present.go", "workflow_report_handler.go"}, base)
 			if !gated || strings.Contains(base, "fixture") {
 				continue
 			}
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg != "strings" || !contains([]string{"Contains", "ContainsAny", "ContainsRune", "HasPrefix", "HasSuffix", "Index", "IndexAny"}, name) {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
 					return
 				}
+				call := ref.Node.(*ast.CallExpr)
 				for _, arg := range call.Args {
 					if needle, ok := invariants.StringLit(arg); ok && looksLikeProseNeedle(needle) {
-						r.ReportAt(arg.Pos(), "prose matcher strings.%s(%q); branch on machine state", name, needle)
+						r.ReportAt(arg.Pos(), "prose matcher strings.%s(%q); branch on machine state", ref.Object.Name, needle)
 					}
 				}
-			})
+			}, matcherTargets...)
 			if base == "sections.go" || base == "report.go" || base == "closeout_present.go" {
 				for _, banned := range []string{"WorkflowID ==", "workflowID ==", "workflow_id =="} {
 					if strings.Contains(string(f.Bytes()), banned) {
@@ -128,22 +143,22 @@ type proseFinding struct {
 	what string
 }
 
-func scanProseNeedles(f *invariants.GoFile) []proseFinding {
+func scanProseNeedles(r *invariants.Run, f *invariants.GoFile) []proseFinding {
 	var out []proseFinding
-	ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.CallExpr:
-			pkg, name, ok := f.Qualified(node.Fun)
-			if !ok || matcherPackages[pkg] == "" {
-				return true
+	for pkg := range matcherPackages {
+		r.PackageRefs(f, f.Syntax(), pkg, func(ref invariants.Reference) {
+			if ref.Use != invariants.RefCall {
+				return
 			}
+			node := ref.Node.(*ast.CallExpr)
+			name := ref.Object.Name
 			positions, classified := matcherNeedleArgs[name]
 			if !classified {
 				if !matcherNonNeedle[name] {
 					out = append(out, proseFinding{node.Pos(), "unclassified matcher " + pkg + "." + name +
 						": add it to matcherNeedleArgs with the positions it compares, or to matcherNonNeedle"})
 				}
-				return true
+				return
 			}
 			isProse := looksLikeProseNeedle
 			if pkg == "regexp" {
@@ -155,7 +170,10 @@ func scanProseNeedles(f *invariants.GoFile) []proseFinding {
 						"); branch on machine state or hoist a host-written marker to a named constant"})
 				}
 			}
-		case *ast.RangeStmt:
+		})
+	}
+	ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+		if node, ok := n.(*ast.RangeStmt); ok {
 			// Range variables hide literals from the call-argument scan.
 			if values := proseSliceLiteral(node.X); len(values) >= 2 {
 				out = append(out, proseFinding{node.X.Pos(), "ranges over the prose list (" + strings.Join(values, ", ") +
