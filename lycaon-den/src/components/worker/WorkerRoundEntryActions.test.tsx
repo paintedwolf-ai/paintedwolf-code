@@ -198,8 +198,10 @@ describe("History round entry actions", () => {
   });
 
   it("keeps file, job ID, and evidence actions available when round operations are empty and reflects operations metadata", async () => {
-    const job = round(1, { operations: [] });
-    const withOps = round(2, { operations: ["preview", "promote", "review"] });
+    const plain1 = round(1);
+    const job = round(1, { operations: [], worker_summary: { ...plain1.worker_summary!, grounding: audited("r1") } });
+    const plain2 = round(2);
+    const withOps = round(2, { operations: ["preview", "promote", "review"], worker_summary: { ...plain2.worker_summary!, grounding: audited("r2") } });
     renderDrawer(liveWorker(withOps), history([job, withOps]));
     await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(2));
 
