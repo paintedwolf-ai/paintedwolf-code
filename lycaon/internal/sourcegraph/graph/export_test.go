@@ -127,56 +127,37 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	root := fingerprint(id.RootID, id.Visibility, id.SnapshotID, p.Version())
 	v := &summaryView{
 		root:       root,
-		byPath:     map[string]*fileSummary{},
-		modules:    map[namespace][]*fileSummary{},
+		charge:     s.chargeTo,
+		byPath:     map[string]*exportFile{},
+		modules:    map[namespace][]*exportFile{},
 		pkgEntries: map[namespace][]pkgDeclEntry{},
 		goFuncs:    map[goFunction][]pkgDeclEntry{},
 		packages:   pk,
 	}
 	v.leftOut.init(false, nil)
-	pinned := make([]*entry, 0, len(sorted))
-	defer func() {
-		for _, e := range pinned {
-			cache.unpin(e)
-		}
-	}()
+	var releases []func()
+	defer rollbackSlice(&releases, 0)
 	for _, f := range sorted {
 		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: f}
 		e, err := s.readSummary(ctx, k, pk)
 		if err != nil {
 			return SummaryBindOut{}, err
 		}
-		pinned = append(pinned, e)
-		m := e.module
-		v.docs = append(v.docs, m)
-		v.byPath[f.Path] = m
-		for _, name := range m.exports.modules {
-			mk := moduleKey(f.Lang, name)
-			v.modules[mk] = append(v.modules[mk], m)
-		}
-		v.writes.include(m.exports.modified)
-		if !m.exports.recovered {
-			slotByIdx := map[int]int{}
-			for slot, d := range m.exports.decls {
-				slotByIdx[d.index] = slot
-			}
-			for _, pe := range m.exports.packages {
-				if slot, ok := slotByIdx[pe.index]; ok {
-					nk := namespace{f.Lang, pe.name}
-					v.pkgEntries[nk] = append(v.pkgEntries[nk], pkgDeclEntry{file: f, decl: m.exports.decls[slot]})
-				}
-			}
-			for _, g := range m.exports.goFunctions {
-				if g.slot >= 0 && g.slot < len(m.exports.decls) {
-					gk := goFunction{g.dir, g.pkg, g.name}
-					v.goFuncs[gk] = append(v.goFuncs[gk], pkgDeclEntry{file: f, decl: m.exports.decls[g.slot]})
-				}
-			}
+		err = v.copyFileExports(ctx, s, e.module, &releases, nil)
+		cache.unpin(e)
+		if err != nil {
+			return SummaryBindOut{}, err
 		}
 	}
 	out := SummaryBindOut{Unresolved: map[string]int{}}
 	note := func(string, string) {}
-	for _, m := range v.docs {
+	for _, ef := range v.files {
+		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: ef.file}
+		e, err := s.readSummaryPass(ctx, k, pk, true)
+		if err != nil {
+			return SummaryBindOut{}, err
+		}
+		m := e.module
 		prefix := filePrefix(root, m.exports.file)
 		for _, b := range m.exports.decls {
 			out.Defs = append(out.Defs, SummaryDefRow{
@@ -191,6 +172,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 			})
 		}
 		if m.exports.recovered {
+			cache.unpin(e)
 			continue
 		}
 		unres := m.sites.unresolved
@@ -234,6 +216,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 		if unres > 0 {
 			out.Unresolved[m.exports.file.Path] = unres
 		}
+		cache.unpin(e)
 	}
 	return out, nil
 }

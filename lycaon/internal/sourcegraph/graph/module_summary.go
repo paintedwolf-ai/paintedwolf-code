@@ -274,6 +274,9 @@ func (c *Cache) dropModule(el *list.Element) {
 }
 
 func (s *Source) readSummaryHit(ctx context.Context, k key, pk pythonPackages) (*entry, bool, error) {
+	if err := validateFile(ctx, s.view, k.file); err != nil {
+		return nil, false, err
+	}
 	c := s.cache
 	sk := summaryKey{k, summaryContext(k.file, pk)}
 	c.mu.Lock()
@@ -288,8 +291,14 @@ func (s *Source) readSummaryHit(ctx context.Context, k key, pk pythonPackages) (
 	}
 	c.compact.MoveToFront(el)
 	e := el.Value.(*entry)
+	if e.module.exports.file.Digest != k.file.Digest || e.module.exports.file.Size != k.file.Size {
+		c.mu.Unlock()
+		return nil, true, errSourceChanged
+	}
 	e.refs++
 	c.stats.ModuleHits++
+	c.stats.ModulePinned++
+	c.stats.ModulePinnedPeak = max(c.stats.ModulePinnedPeak, c.stats.ModulePinned)
 	c.mu.Unlock()
 	if s.transient != nil {
 		release, err := s.transient.Reserve(ctx, k.root, scratchBytes(k.file.Size, e.module.sites.nodes))
@@ -303,6 +312,10 @@ func (s *Source) readSummaryHit(ctx context.Context, k key, pk pythonPackages) (
 }
 
 func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
+	return s.readSummaryPass(ctx, k, pk, false)
+}
+
+func (s *Source) readSummaryPass(ctx context.Context, k key, pk pythonPackages, pass2 bool) (*entry, error) {
 	if e, ok, err := s.readSummaryHit(ctx, k, pk); ok || err != nil {
 		return e, err
 	}
@@ -312,15 +325,19 @@ func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*en
 	if err != nil {
 		return nil, err
 	}
-	defer c.unpin(body)
 	free, err := c.reserveTransient(ctx, k.root, demand{"calls": true}.estimate(body.data), s.transient)
+	if err != nil {
+		c.unpin(body)
+		return nil, err
+	}
+	m, err := summarize(ctx, body.data, pk)
+	free()
+	c.unpin(body)
 	if err != nil {
 		return nil, err
 	}
-	defer free()
-	m, err := summarize(ctx, body.data, pk)
-	if err != nil {
-		return nil, err
+	if m.exports.file.Digest != k.file.Digest || m.exports.file.Size != k.file.Size {
+		return nil, errSourceChanged
 	}
 	nodes, size := m.sites.nodes, m.exports.file.Size
 	if nodes < 0 || size < 0 {
@@ -339,14 +356,21 @@ func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*en
 	c.stats.SyntaxVisited += uint64(nodes)
 	c.stats.InputBytes += uint64(size)
 	c.stats.ModuleMisses++
+	if pass2 {
+		c.stats.ModuleRebuilds++
+	}
 	if el := c.modules[sk]; el != nil {
 		release()
 		e := el.Value.(*entry)
 		e.refs++
+		c.stats.ModulePinned++
+		c.stats.ModulePinnedPeak = max(c.stats.ModulePinnedPeak, c.stats.ModulePinned)
 		return e, nil
 	}
 	e := &entry{key: k, module: m, refs: 2, release: release}
 	c.modules[sk] = c.compact.PushFront(e)
+	c.stats.ModulePinned++
+	c.stats.ModulePinnedPeak = max(c.stats.ModulePinnedPeak, c.stats.ModulePinned)
 	// Leave space in the shared 64 MiB catalog account for declarations
 	// and other active roots. Pinned syntax retains its charge until release.
 	for c.residentSyntax > 32<<20 && c.lru.Len() > 0 {

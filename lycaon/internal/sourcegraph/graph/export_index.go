@@ -1,0 +1,405 @@
+package graph
+
+import (
+	"context"
+	"slices"
+	"strings"
+)
+
+// summaryFileChargeBytes is the up-front per-file charge for inventory listing,
+// source, and export-index bookkeeping. Set from grammar-sample measurements.
+const summaryFileChargeBytes int64 = 1024
+
+const (
+	exportEntryBaseBytes int64 = 192
+	exportAliasBaseBytes int64 = 64
+)
+
+// exportFile holds the copied cross-file exports of one summarized file so the
+// invocation pins no whole fileSummary after pass 1.
+type exportFile struct {
+	file        File
+	recovered   bool
+	hasText     bool
+	directProof bool
+	root        Node
+	nodes       int
+	py          pythonModule
+	hasRoot     bool
+	rootDecl    summaryDecl
+	decls       []summaryDecl
+	reexports   []reexportEntry
+}
+
+type pass1DefCapture struct {
+	file        File
+	nodes       int
+	recovered   bool
+	hasText     bool
+	directProof bool
+	root        Node
+	rows        [][]any
+	chargeStart int
+	chargeEnd   int
+	dropped     bool
+}
+
+type pass1DefCollector struct {
+	a         *analysis
+	chargeDst *[]func()
+	byFile    []pass1DefCapture
+	byPath    map[string]int
+}
+
+func newPass1DefCollector(a *analysis, chargeDst *[]func()) *pass1DefCollector {
+	return &pass1DefCollector{
+		a:         a,
+		chargeDst: chargeDst,
+		byPath:    map[string]int{},
+	}
+}
+
+func cloneSummaryDecl(d summaryDecl) summaryDecl {
+	d.name = strings.Clone(d.name)
+	d.qualified = strings.Clone(d.qualified)
+	d.kind = strings.Clone(d.kind)
+	d.node.Kind = strings.Clone(d.node.Kind)
+	d.node.Field = strings.Clone(d.node.Field)
+	if len(d.params.labels) > 0 {
+		labels := make([]string, len(d.params.labels))
+		for i, l := range d.params.labels {
+			labels[i] = strings.Clone(l)
+		}
+		d.params.labels = labels
+	}
+	if len(d.params.literal) > 0 {
+		lit := make([]string, len(d.params.literal))
+		for i, l := range d.params.literal {
+			lit[i] = strings.Clone(l)
+		}
+		d.params.literal = lit
+	}
+	return d
+}
+
+func cloneReexportEntry(r reexportEntry) reexportEntry {
+	r.alias = strings.Clone(r.alias)
+	r.module = strings.Clone(r.module)
+	r.name = strings.Clone(r.name)
+	return r
+}
+
+func declStringBytes(d summaryDecl) int64 {
+	n := int64(len(d.name) + len(d.qualified) + len(d.kind) + len(d.node.Kind) + len(d.node.Field))
+	for _, l := range d.params.labels {
+		n += int64(len(l))
+	}
+	for _, t := range d.params.literal {
+		n += int64(len(t))
+	}
+	return n
+}
+
+func exportDeclBytes(d summaryDecl) int64 {
+	return exportEntryBaseBytes + declStringBytes(d)
+}
+
+func exportPackageBytes(p packageExport, d summaryDecl) int64 {
+	return exportEntryBaseBytes + int64(len(p.name)) + declStringBytes(d)
+}
+
+func exportGoFuncBytes(g goFuncExport, d summaryDecl) int64 {
+	return exportEntryBaseBytes + int64(len(g.dir)+len(g.pkg)+len(g.name)) + declStringBytes(d)
+}
+
+func exportReexportBytes(r reexportEntry) int64 {
+	return exportEntryBaseBytes + int64(len(r.alias)+len(r.module)+len(r.name))
+}
+
+// copyFileExports atomically copies one file's exports into the invocation's
+// export index (and optionally emits definition rows in pass 1). On any error,
+// every index entry, alias, written-module mark, uncertainty mark, definition
+// row, and charge contributed by this file is rolled back.
+func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSummary, chargeDst *[]func(), defs *pass1DefCollector) error {
+	f := m.exports.file
+	chargeMark := len(*chargeDst)
+	prevVisited := v.visited
+	filesMark := len(v.files)
+
+	var addedModules []namespace
+	var addedPkgs []namespace
+	var addedGoFuncs []goFunction
+	var addedWrites []string
+	var leftOutUndo leftOutUndo
+	var defMark int
+	var defAdded bool
+	if defs != nil {
+		defMark = len(defs.byFile)
+	}
+
+	rollback := func() {
+		rollbackSlice(chargeDst, chargeMark)
+		v.visited = prevVisited
+		if len(v.files) > filesMark {
+			clear(v.files[filesMark:])
+			v.files = v.files[:filesMark]
+		}
+		delete(v.byPath, f.Path)
+		for i := len(addedModules) - 1; i >= 0; i-- {
+			k := addedModules[i]
+			sl := v.modules[k]
+			sl[len(sl)-1] = nil
+			sl = sl[:len(sl)-1]
+			if len(sl) == 0 {
+				delete(v.modules, k)
+			} else {
+				v.modules[k] = sl
+			}
+		}
+		for i := len(addedPkgs) - 1; i >= 0; i-- {
+			k := addedPkgs[i]
+			sl := v.pkgEntries[k]
+			sl = sl[:len(sl)-1]
+			if len(sl) == 0 {
+				delete(v.pkgEntries, k)
+			} else {
+				v.pkgEntries[k] = sl
+			}
+		}
+		for i := len(addedGoFuncs) - 1; i >= 0; i-- {
+			k := addedGoFuncs[i]
+			sl := v.goFuncs[k]
+			sl = sl[:len(sl)-1]
+			if len(sl) == 0 {
+				delete(v.goFuncs, k)
+			} else {
+				v.goFuncs[k] = sl
+			}
+		}
+		for _, mod := range addedWrites {
+			delete(v.writes, mod)
+		}
+		v.leftOut.rollback(leftOutUndo)
+		if defs != nil && defAdded {
+			delete(defs.byPath, f.Path)
+			clear(defs.byFile[defMark:])
+			defs.byFile = defs.byFile[:defMark]
+		}
+	}
+
+	ef := &exportFile{
+		file:        f,
+		recovered:   m.exports.recovered,
+		hasText:     m.exports.hasText,
+		directProof: m.exports.directProof,
+		root:        m.exports.root,
+		nodes:       m.sites.nodes,
+		py:          m.exports.py,
+	}
+	if !m.exports.recovered && len(m.exports.decls) > 0 {
+		ef.hasRoot = true
+		ef.rootDecl = cloneSummaryDecl(m.exports.decls[0])
+	}
+
+	// 1. Module aliases.
+	for _, name := range m.exports.modules {
+		if err := v.charge(ctx, chargeDst, exportAliasBaseBytes+int64(len(name))); err != nil {
+			rollback()
+			return err
+		}
+		k := moduleKey(f.Lang, strings.Clone(name))
+		v.modules[k] = append(v.modules[k], ef)
+		addedModules = append(addedModules, k)
+	}
+
+	// 2. Python written modules (complete before any site is bound).
+	for _, mod := range m.exports.modified {
+		if v.writes != nil && v.writes[mod] {
+			continue
+		}
+		if err := v.charge(ctx, chargeDst, exportAliasBaseBytes+int64(len(mod))); err != nil {
+			rollback()
+			return err
+		}
+		if v.writes == nil {
+			v.writes = pythonMutations{}
+		}
+		cloned := strings.Clone(mod)
+		v.writes[cloned] = true
+		addedWrites = append(addedWrites, cloned)
+	}
+
+	// 3. Exported/reachable declarations, packages, Go functions, and re-exports.
+	if !m.exports.recovered {
+		var reexportKeys map[symbol]bool
+		if has("javascript typescript", f.Lang) && len(m.exports.reexports) > 0 {
+			reexportKeys = make(map[symbol]bool, len(m.exports.reexports))
+			for _, r := range m.exports.reexports {
+				reexportKeys[symbol{r.scope, r.alias}] = true
+			}
+		}
+		for _, d := range m.exports.decls {
+			if d.index == 0 {
+				continue
+			}
+			if !d.exported && !reexportKeys[symbol{d.scope, d.name}] {
+				continue
+			}
+			copied := cloneSummaryDecl(d)
+			if err := v.charge(ctx, chargeDst, exportDeclBytes(copied)); err != nil {
+				rollback()
+				return err
+			}
+			ef.decls = append(ef.decls, copied)
+		}
+
+		if len(m.exports.packages) > 0 {
+			slotByIdx := make(map[int]int, len(m.exports.decls))
+			for slot, d := range m.exports.decls {
+				slotByIdx[d.index] = slot
+			}
+			for _, p := range m.exports.packages {
+				slot, ok := slotByIdx[p.index]
+				if !ok {
+					continue
+				}
+				copied := cloneSummaryDecl(m.exports.decls[slot])
+				if err := v.charge(ctx, chargeDst, exportPackageBytes(p, copied)); err != nil {
+					rollback()
+					return err
+				}
+				k := namespace{f.Lang, strings.Clone(p.name)}
+				v.pkgEntries[k] = append(v.pkgEntries[k], pkgDeclEntry{file: f, decl: copied})
+				addedPkgs = append(addedPkgs, k)
+			}
+		}
+
+		for _, g := range m.exports.goFunctions {
+			if g.slot < 0 || g.slot >= len(m.exports.decls) {
+				continue
+			}
+			copied := cloneSummaryDecl(m.exports.decls[g.slot])
+			if err := v.charge(ctx, chargeDst, exportGoFuncBytes(g, copied)); err != nil {
+				rollback()
+				return err
+			}
+			k := goFunction{strings.Clone(g.dir), strings.Clone(g.pkg), strings.Clone(g.name)}
+			v.goFuncs[k] = append(v.goFuncs[k], pkgDeclEntry{file: f, decl: copied})
+			addedGoFuncs = append(addedGoFuncs, k)
+		}
+
+		for _, r := range m.exports.reexports {
+			copied := cloneReexportEntry(r)
+			if err := v.charge(ctx, chargeDst, exportReexportBytes(copied)); err != nil {
+				rollback()
+				return err
+			}
+			ef.reexports = append(ef.reexports, copied)
+		}
+	}
+
+	// 4. Uncertainty mark for recovered files.
+	if m.exports.recovered {
+		undo, err := v.leftOut.addTracked(ctx, s, v.packages, omission{f, "parse_recovery"})
+		if err != nil {
+			rollback()
+			return err
+		}
+		leftOutUndo = undo
+	}
+
+	// 5. Definition rows (emitted in pass 1 from the whole summary before release).
+	if defs != nil {
+		defChargeStart := len(*defs.chargeDst)
+		if err := v.charge(ctx, defs.chargeDst, int64(512*len(m.exports.decls))); err != nil {
+			rollback()
+			return err
+		}
+		defChargeEnd := len(*defs.chargeDst)
+		prefix := filePrefix(v.root, f)
+		captured := make([][]any, 0, len(m.exports.decls))
+		for _, b := range m.exports.decls {
+			captured = append(captured, []any{
+				nodeID(prefix, b.index, b.node),
+				b.name,
+				b.qualified,
+				b.kind,
+				f.Path,
+				int64(b.node.Line),
+				int64(b.node.Column),
+				f.Lang,
+			})
+		}
+		defs.byPath[f.Path] = len(defs.byFile)
+		defs.byFile = append(defs.byFile, pass1DefCapture{
+			file:        f,
+			nodes:       m.sites.nodes,
+			recovered:   m.exports.recovered,
+			hasText:     m.exports.hasText,
+			directProof: m.exports.directProof,
+			root:        m.exports.root,
+			rows:        captured,
+			chargeStart: defChargeStart,
+			chargeEnd:   defChargeEnd,
+		})
+		defAdded = true
+	}
+
+	v.visited += m.sites.sites + len(m.exports.decls)
+	v.files = append(v.files, ef)
+	v.byPath[f.Path] = ef
+	return nil
+}
+
+// dropFile removes one file's pass-1 captured definitions from a combined
+// calls+definitions result and releases its definition-row charge.
+func (c *pass1DefCollector) dropFile(path string) {
+	if c == nil {
+		return
+	}
+	idx, ok := c.byPath[path]
+	if !ok {
+		return
+	}
+	cap := &c.byFile[idx]
+	if cap.dropped {
+		return
+	}
+	cap.dropped = true
+	clear(cap.rows)
+	cap.rows = nil
+	releases := *c.chargeDst
+	for i := cap.chargeStart; i < cap.chargeEnd && i < len(releases); i++ {
+		if releases[i] != nil {
+			releases[i]()
+			releases[i] = func() {}
+		}
+	}
+}
+
+// flush emits all non-dropped pass-1 captured definitions into a in path order.
+func (c *pass1DefCollector) flush(v *summaryView, a *analysis) {
+	if c == nil {
+		return
+	}
+	for _, cap := range c.byFile {
+		if cap.dropped {
+			continue
+		}
+		a.counts[scope{cap.file.Path, "definitions"}] = tally{count: int64(cap.nodes)}
+		a.rows["definitions"] = append(a.rows["definitions"], cap.rows...)
+		if cap.recovered {
+			a.gap(cap.file, "definitions", "parse_recovery", "parse", nil, nil, nil)
+			continue
+		}
+		if cap.hasText {
+			prefix := filePrefix(v.root, cap.file)
+			a.recordScope(cap.file, cap.root, nodeID(prefix, 0, cap.root), cap.directProof)
+		}
+	}
+}
+
+// cloneSummaryFiles returns a shallow copy of the slice for safe iteration.
+func (v *summaryView) keptFiles() []*exportFile {
+	return slices.Clone(v.files)
+}

@@ -98,20 +98,43 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 			}},
 		},
 	}
-	if sumJava.bytes() <= 0 || sumJSIdx.bytes() <= 0 {
+	if sumJava.bytes() <= 0 || sumJSReal.bytes() <= 0 || sumJSIdx.bytes() <= 0 {
 		t.Fatalf("expected positive summary bytes")
 	}
 
 	v := &summaryView{
 		root: "test-root",
-		byPath: map[string]*fileSummary{
-			javaFile.Path: sumJava,
-			jsTarget.Path: sumJSReal,
-			jsReexp.Path:  sumJSIdx,
+		byPath: map[string]*exportFile{
+			javaFile.Path: {
+				file:  javaFile,
+				decls: []summaryDecl{javaCls, javaMeth},
+			},
+			jsTarget.Path: {
+				file:     jsTarget,
+				hasRoot:  true,
+				rootDecl: jsMod,
+				decls:    []summaryDecl{jsFn},
+			},
+			jsReexp.Path: {
+				file:      jsReexp,
+				hasRoot:   true,
+				rootDecl:  jsReMod,
+				reexports: []reexportEntry{{scope: 0, alias: "run", module: "real", name: "run"}},
+			},
 		},
-		modules: map[namespace][]*fileSummary{
-			moduleKey("javascript", "real"):  {sumJSReal},
-			moduleKey("javascript", "index"): {sumJSIdx},
+		modules: map[namespace][]*exportFile{
+			moduleKey("javascript", "real"): {{
+				file:     jsTarget,
+				hasRoot:  true,
+				rootDecl: jsMod,
+				decls:    []summaryDecl{jsFn},
+			}},
+			moduleKey("javascript", "index"): {{
+				file:      jsReexp,
+				hasRoot:   true,
+				rootDecl:  jsReMod,
+				reexports: []reexportEntry{{scope: 0, alias: "run", module: "real", name: "run"}},
+			}},
 		},
 		pkgEntries: map[namespace][]pkgDeclEntry{
 			{lang: "java", name: "pkg.B"}: {{file: javaFile, decl: javaCls}},
