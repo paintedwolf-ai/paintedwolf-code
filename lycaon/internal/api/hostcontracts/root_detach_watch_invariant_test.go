@@ -14,11 +14,14 @@ import (
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -74,10 +77,79 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 		return repochange.Coverage(surviving).Complete && repochange.Coverage(detached).Complete && repochange.DirWatched(detached, "nested")
 	})
 
+	// Hold one in-flight caller for every watch opener just before it opens the
+	// watch, detach the root, then release each caller deterministically.
+	contribInventory := projectcontrib.NewInventory()
+	t.Cleanup(contribInventory.Close)
+	gitStatusCache := git.NewStatusCache(git.NewManager())
+
+	type heldOpener struct {
+		name    string
+		release chan struct{}
+		done    chan struct{}
+	}
+	openers := []struct {
+		name string
+		run  func(context.Context)
+	}{
+		{
+			name: "sourcecatalog.WarmNavigation",
+			run: func(ctx context.Context) {
+				_ = sourcecatalog.Process().Directories.WarmNavigation(ctx, p.ID, sourcecatalog.Root{ID: detachedID, Path: detached})
+			},
+		},
+		{
+			name: "sourcesnapshot.EnsurePath",
+			run: func(ctx context.Context) {
+				_, _ = srv.Sources.Workspace.SourceLedger.Snapshots.EnsurePath(ctx, detached, sourcesnapshot.VerifyStat)
+			},
+		},
+		{
+			name: "projectcontrib.Inventory.Scan",
+			run: func(ctx context.Context) {
+				_, _ = contribInventory.Scan(ctx, []string{detached})
+			},
+		},
+		{
+			name: "git.StatusCache.GetOrLoad",
+			run: func(ctx context.Context) {
+				_, _ = gitStatusCache.GetOrLoad(ctx, detached, true)
+			},
+		},
+		{
+			name: "sourcefeed.EnsureProjectWatch",
+			run: func(ctx context.Context) {
+				sourcefeed.EnsureProjectWatch(ctx, nil, p.ID, "stale-detach-scope", []sourcefeed.RootSpec{{Path: detached}}, nil)
+			},
+		},
+	}
+	held := make([]heldOpener, 0, len(openers))
+	for _, op := range openers {
+		ready := make(chan struct{})
+		release := make(chan struct{})
+		done := make(chan struct{})
+		run := op.run
+		go func() {
+			close(ready)
+			<-release
+			run(t.Context())
+			close(done)
+		}()
+		<-ready
+		held = append(held, heldOpener{name: op.name, release: release, done: done})
+	}
+	t.Cleanup(func() {
+		_ = sourcefeed.StopProjectWatch(context.Background(), p.ID)
+	})
+
 	req := contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/roots/"+detachedID, nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
+		for _, h := range held {
+			close(h.release)
+			<-h.done
+		}
 		t.Fatalf("detach status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	contractfixture.DrainBackground(t, srv)
@@ -92,11 +164,13 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 		t.Fatalf("surviving root coverage disrupted after peer detach: %+v", cov)
 	}
 
-	// Work scheduled with the project's roots before the detach, such as a
-	// structure warm, reaches the catalog after it with the departed root.
-	_ = sourcecatalog.Process().Directories.WarmNavigation(t.Context(), p.ID, sourcecatalog.Root{ID: detachedID, Path: detached})
-	if cov := repochange.Coverage(detached); cov.Watching {
-		t.Fatalf("catalog call holding the detached root reopened its watch: %+v", cov)
+	for _, h := range held {
+		close(h.release)
+		<-h.done
+		if cov := repochange.Coverage(detached); cov.Watching {
+			t.Errorf("%s holding the detached root reopened its watch: %+v", h.name, cov)
+			repochange.CloseRoot(detached)
+		}
 	}
 
 	wsReq := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source/workspace", nil)
@@ -109,6 +183,14 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 	testutil.FailErr(t, "decode workspace", json.NewDecoder(wsRec.Body).Decode(&ws))
 	if len(ws.Roots) != 1 || ws.Roots[0].Path != surviving || ws.Roots[0].Watch.State != wire.SourceWatchLive {
 		t.Fatalf("workspace roots after detach = %+v, want single live surviving root", ws.Roots)
+	}
+
+	// Re-attaching the detached root makes it watchable again.
+	_, err = reg.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: detached})
+	testutil.FailErr(t, "reattach root", err)
+	repochange.EnsureRoot(t.Context(), detached)
+	if cov := repochange.Coverage(detached); !cov.Watching {
+		t.Fatalf("reattached root could not be watched again: %+v", cov)
 	}
 }
 

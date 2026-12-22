@@ -63,17 +63,17 @@ func TestProgramShellProcessInspectionAndOwnership(t *testing.T) {
 	// Launch a session-owned external background job; $! must be its real OS PID
 	// and accepted by kill and wait, while ps aux, ps -ef and pgrep -f list it
 	// as the session's own job and omit the foreign process.
-	// The pipeline's own grep is a session member whose argv contains the
-	// pattern, and under load it can exec before the ps builtin snapshots the
-	// session. Bracketing the pattern's first digit keeps that self-row from
-	// matching, while a listing of the foreign process still matches through
-	// its PID column.
+	// Anchor both grep patterns to the PID column so unrelated paths in COMMAND
+	// (such as go-build<digits>) cannot false-match, and bracket the first digit
+	// of the foreign PID so the pipeline's own grep cannot match itself.
 	prog := fmt.Sprintf(
 		`external -- /bin/sleep 30 & bgpid=$!; `+
 			`external -- /bin/echo "bgpid=$bgpid"; `+
-			`ps aux | grep "[%c]%s"; `+
-			`ps -ef | grep "$bgpid"; `+
-			`pgrep -f -a "sleep 30"; `+
+			`external -- /bin/echo "=== ps-aux ==="; ps aux; `+
+			`external -- /bin/echo "=== ps-aux-grep ==="; ps aux | grep "^[^ ][^ ]* [%c]%s "; `+
+			`external -- /bin/echo "=== ps-ef-grep ==="; ps -ef | grep "^[^ ][^ ]* $bgpid "; `+
+			`external -- /bin/echo "=== pgrep ==="; pgrep -f -a "sleep 30"; `+
+			`external -- /bin/echo "=== done ==="; `+
 			`kill "$bgpid"; wait "$bgpid"; external -- /bin/echo "waited=$?"`,
 		foreignPID[0], foreignPID[1:],
 	)
@@ -96,12 +96,13 @@ func TestProgramShellProcessInspectionAndOwnership(t *testing.T) {
 	if pidNum, convErr := strconv.Atoi(bgPID); convErr != nil || pidNum <= 0 {
 		t.Fatalf("expected $! for external background job to be numeric OS PID, got %q", bgPID)
 	}
-	if strings.Contains(outcome.Stdout, foreignPID) {
-		t.Fatalf("a native listing showed foreign process %s: %q", foreignPID, outcome.Stdout)
+	sections := processListingSections(outcome.Stdout)
+	assertListingPIDs(t, "ps aux", sections["ps-aux"], 1, bgPID, foreignPID, true)
+	if len(sections["ps-aux-grep"]) != 0 {
+		t.Fatalf("ps aux | grep for foreign PID %s matched: %q", foreignPID, sections["ps-aux-grep"])
 	}
-	if !strings.Contains(outcome.Stdout, "[session job") {
-		t.Fatalf("expected ps/pgrep output to mark session-owned job in %q", outcome.Stdout)
-	}
+	assertListingPIDs(t, "ps -ef | grep", sections["ps-ef-grep"], 1, bgPID, foreignPID, false)
+	assertListingPIDs(t, "pgrep -f -a", sections["pgrep"], 0, bgPID, foreignPID, false)
 	if !strings.Contains(outcome.Stdout, "waited=143") {
 		t.Fatalf("expected kill $! and wait $! to settle with 143 in %q", outcome.Stdout)
 	}
@@ -117,7 +118,7 @@ func TestProgramShellProcessInspectionAndOwnership(t *testing.T) {
 	pkillForeignOut, err := f.call(t, t.Context(), `pkill -f "sleep 30"`)
 	testutil.FailErr(t, "pkill foreign process", err)
 	pkillForeign := decodeOutcome(t, pkillForeignOut)
-	if pkillForeign.Refusal != nil || pkillForeign.Status != 1 || strings.Contains(pkillForeign.Stderr, foreignPID) {
+	if pkillForeign.Refusal != nil || pkillForeign.Status != 1 || pkillForeign.Stdout != "" || pkillForeign.Stderr != "" {
 		t.Fatalf("pkill matching only a foreign process must find nothing, got %+v", pkillForeign)
 	}
 
@@ -163,5 +164,54 @@ func TestProgramPsCustomHeadersAndUnknownField(t *testing.T) {
 	got := decodeOutcome(t, out)
 	if got.Status == 0 || got.Stdout != "" || got.Stderr != "ps: unknown output field: nonsense\n" {
 		t.Fatalf("unknown field outcome: %+v", got)
+	}
+}
+
+func processListingSections(stdout string) map[string][]string {
+	sections := make(map[string][]string)
+	current := ""
+	for _, line := range strings.Split(stdout, "\n") {
+		if trimmed, ok := strings.CutPrefix(line, "=== "); ok {
+			if name, ok := strings.CutSuffix(trimmed, " ==="); ok {
+				current = name
+				continue
+			}
+		}
+		if current == "" || strings.TrimSpace(line) == "" {
+			continue
+		}
+		sections[current] = append(sections[current], line)
+	}
+	return sections
+}
+
+func assertListingPIDs(t *testing.T, label string, lines []string, pidCol int, wantPID, foreignPID string, hasHeader bool) {
+	t.Helper()
+	rows := lines
+	if hasHeader {
+		if len(rows) == 0 {
+			t.Fatalf("%s produced no output", label)
+		}
+		header := strings.Fields(rows[0])
+		if len(header) <= pidCol || header[pidCol] != "PID" {
+			t.Fatalf("%s header %q missing PID column %d", label, rows[0], pidCol)
+		}
+		rows = rows[1:]
+	}
+	sawOwned := false
+	for _, row := range rows {
+		fields := strings.Fields(row)
+		if len(fields) <= pidCol {
+			t.Fatalf("%s row %q missing PID column %d", label, row, pidCol)
+		}
+		if fields[pidCol] == foreignPID {
+			t.Fatalf("%s listed foreign process %s in row %q", label, foreignPID, row)
+		}
+		if fields[pidCol] == wantPID && strings.Contains(row, "[session job") {
+			sawOwned = true
+		}
+	}
+	if !sawOwned {
+		t.Fatalf("%s did not list session-owned PID %s with [session job marker: %q", label, wantPID, lines)
 	}
 }

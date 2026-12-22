@@ -18,9 +18,9 @@ import (
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
-// replacementFence coordinates an in-flight Ensure replacement against a
+// watchFence coordinates an in-flight Ensure opening or replacement against a
 // concurrent CloseRoot without retaining per-path state after completion.
-type replacementFence struct {
+type watchFence struct {
 	retired bool
 }
 
@@ -28,11 +28,12 @@ type replacementFence struct {
 type watcherRegistry struct {
 	mu    sync.Mutex
 	byDir map[string]*worktreeWatcher
-	// replacing tracks only currently in-flight Ensure replacements keyed by
-	// canonical root; entries are removed on completion or CloseRoot so closed
-	// paths never accumulate in memory.
-	replacing map[string]*replacementFence
-	maxDirs   int
+	// fences tracks only currently in-flight Ensure openings and replacements
+	// keyed by canonical root; entries are removed on completion or CloseRoot so
+	// closed paths never accumulate in memory.
+	fences      map[string]map[*watchFence]struct{}
+	attachments *attachmentRegistry
+	maxDirs     int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget   *descriptors.WatchRegistrations
 	closed   bool
@@ -42,13 +43,61 @@ type watcherRegistry struct {
 
 // newWatcherRegistry returns an empty registry.
 func newWatcherRegistry() *watcherRegistry {
-	return &watcherRegistry{
-		byDir:     map[string]*worktreeWatcher{},
-		replacing: map[string]*replacementFence{},
-		maxDirs:   descriptors.MaxWatchDirectories,
-		budget:    descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
-		debounce:  newDebouncer(DefaultDebounce),
+	return newWatcherRegistryWithAttachments(&attachmentRegistry{})
+}
+
+func newWatcherRegistryWithAttachments(attachments *attachmentRegistry) *watcherRegistry {
+	if attachments == nil {
+		attachments = &attachmentRegistry{}
 	}
+	return &watcherRegistry{
+		byDir:       map[string]*worktreeWatcher{},
+		fences:      map[string]map[*watchFence]struct{}{},
+		attachments: attachments,
+		maxDirs:     descriptors.MaxWatchDirectories,
+		budget:      descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
+		debounce:    newDebouncer(DefaultDebounce),
+	}
+}
+
+// SetAttachments registers an attachment authority on this registry.
+func (r *watcherRegistry) SetAttachments(attached Attachments) func() {
+	if r == nil {
+		return func() {}
+	}
+	return r.attachments.set(attached)
+}
+
+func (r *watcherRegistry) addFenceLocked(key string) *watchFence {
+	if r.fences == nil {
+		r.fences = map[string]map[*watchFence]struct{}{}
+	}
+	fence := &watchFence{}
+	set := r.fences[key]
+	if set == nil {
+		set = map[*watchFence]struct{}{}
+		r.fences[key] = set
+	}
+	set[fence] = struct{}{}
+	return fence
+}
+
+func (r *watcherRegistry) removeFenceLocked(key string, fence *watchFence) {
+	set := r.fences[key]
+	if set == nil {
+		return
+	}
+	delete(set, fence)
+	if len(set) == 0 {
+		delete(r.fences, key)
+	}
+}
+
+func (r *watcherRegistry) retireFencesLocked(key string) {
+	for fence := range r.fences[key] {
+		fence.retired = true
+	}
+	delete(r.fences, key)
 }
 
 // WatchDirectory is a catalog-discovered directory and its immediate width.
@@ -205,19 +254,24 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 			return
 		}
 		delete(r.byDir, key)
-		if r.replacing == nil {
-			r.replacing = map[string]*replacementFence{}
-		}
-		fence := &replacementFence{}
-		r.replacing[key] = fence
+		fence := r.addFenceLocked(key)
 		r.mu.Unlock()
 		existing.close()
 		r.mu.Lock()
-		if r.replacing[key] == fence {
-			delete(r.replacing, key)
-		}
+		r.removeFenceLocked(key, fence)
 		// A concurrent CloseRoot retires fence, invalidating this replacement.
 		if r.closed || fence.retired || r.byDir[key] != nil {
+			r.mu.Unlock()
+			return
+		}
+	}
+	if regs := r.attachments.snapshot(); len(regs) > 0 {
+		fence := r.addFenceLocked(key)
+		r.mu.Unlock()
+		allowed := allowsRootWatch(ctx, regs, key)
+		r.mu.Lock()
+		r.removeFenceLocked(key, fence)
+		if !allowed || r.closed || fence.retired || r.byDir[key] != nil {
 			r.mu.Unlock()
 			return
 		}
@@ -388,9 +442,8 @@ func (r *watcherRegistry) CloseAll() {
 	defer r.mu.Unlock()
 	r.closed = true
 	r.work.Seal()
-	for k, fence := range r.replacing {
-		fence.retired = true
-		delete(r.replacing, k)
+	for k := range r.fences {
+		r.retireFencesLocked(k)
 	}
 	for k, w := range r.byDir {
 		w.close()
@@ -408,10 +461,7 @@ func (r *watcherRegistry) CloseRoot(root string) {
 		return
 	}
 	r.mu.Lock()
-	if fence := r.replacing[key]; fence != nil {
-		fence.retired = true
-		delete(r.replacing, key)
-	}
+	r.retireFencesLocked(key)
 	w := r.byDir[key]
 	delete(r.byDir, key)
 	r.mu.Unlock()
