@@ -79,6 +79,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 			return err
 		}
 	}
+	s.callRowsBuilt += uint64(len(a.rows["calls"]))
 	if prior != nil {
 		a.include(prior)
 	}

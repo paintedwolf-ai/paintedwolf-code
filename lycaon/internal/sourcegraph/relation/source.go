@@ -21,6 +21,10 @@ type Snapshot struct {
 	ContentDigest string
 	ID            string
 	Tables        map[string][][]any
+	// Retain pins a scoped projection across interleaved loads until the
+	// returned release callback is invoked. Nil when the snapshot is already
+	// owned for the lifetime of the source.
+	Retain func() func()
 }
 
 // SchemaVersion identifies the shared graph and SQL contract.

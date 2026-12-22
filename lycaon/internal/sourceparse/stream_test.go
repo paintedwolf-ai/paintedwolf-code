@@ -175,8 +175,15 @@ func TestRepeatedTargetLookupDoesNotAccumulate(t *testing.T) {
 	if err := load(ctx, "lib.f"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("served canceled target: %v", err)
 	}
-	if after := cache.Stats(); after != baseline {
-		t.Fatalf("unbounded work: %+v -> %+v", baseline, after)
+	after := cache.Stats()
+	wantReleased := baseline
+	wantReleased.Bytes = after.Bytes
+	if after != wantReleased || after.Bytes >= baseline.Bytes || after.HighWater != baseline.HighWater {
+		t.Fatalf("unbounded work or unreleased callee: %+v -> %+v", baseline, after)
+	}
+	testutil.FailErr(t, "reload", load(t.Context(), "lib.f"))
+	if reloaded := cache.Stats(); reloaded != baseline {
+		t.Fatalf("reload drifted: %+v -> %+v", baseline, reloaded)
 	}
 }
 

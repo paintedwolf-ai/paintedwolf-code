@@ -16,17 +16,47 @@ type Work struct {
 	// shedding: analysis dropped, files narrowed, every input omitted.
 	Trimmed, Narrowed, Limited int64
 }
+type imageLease struct {
+	refs        int
+	release     func()
+	snapRelease func()
+}
+
+func (l *imageLease) retain() {
+	if l != nil {
+		l.refs++
+	}
+}
+
+func (l *imageLease) drop() {
+	if l == nil {
+		return
+	}
+	l.refs--
+	if l.refs > 0 {
+		return
+	}
+	if l.release != nil {
+		r := l.release
+		l.release = nil
+		r()
+	}
+	if l.snapRelease != nil {
+		r := l.snapRelease
+		l.snapRelease = nil
+		r()
+	}
+}
+
 type cached struct {
 	names    string
 	snapshot relation.Snapshot
 	scans    map[string]*scan
-	release  func()
+	lease    *imageLease
 }
 
 func (s *scope) clear() {
-	if s.cache.release != nil {
-		s.cache.release()
-	}
+	s.cache.lease.drop()
 	s.cache = cached{}
 }
 func (m *Module) Close() {

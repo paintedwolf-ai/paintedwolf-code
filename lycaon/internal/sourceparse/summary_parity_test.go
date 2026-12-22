@@ -436,6 +436,7 @@ func TestSummaryStatementsIndependentOfEarlierStatements(t *testing.T) {
 	earlier := []string{
 		"SELECT count(*) FROM nodes;",
 		"SELECT count(*) FROM definitions;",
+		"SELECT count(*) FROM calls WHERE callee='__other__';",
 		"SELECT count(*) FROM calls;",
 	}
 	assertIndependent := func(t *testing.T, w workspace, q string, wantStatus int) {
@@ -449,9 +450,17 @@ func TestSummaryStatementsIndependentOfEarlierStatements(t *testing.T) {
 		after := afterSess.run(1<<40, q)
 		afterSess.close()
 
+		sameInvSess := openSession(t, w)
+		sameInv := sameInvSess.run(1<<40, append(slices.Clone(earlier), q)...)
+		sameInvSess.close()
+
 		if alone.kind != after.kind || alone.status != after.status || alone.incomplete != after.incomplete || !slices.Equal(alone.rows, after.rows) {
-			t.Fatalf("query %q differed after earlier statements: alone=(status=%d incomplete=%t rows=%d kind=%s) vs after=(status=%d incomplete=%t rows=%d kind=%s)",
+			t.Fatalf("query %q differed after earlier invocation: alone=(status=%d incomplete=%t rows=%d kind=%s) vs after=(status=%d incomplete=%t rows=%d kind=%s)",
 				q, alone.status, alone.incomplete, len(alone.rows), alone.kind, after.status, after.incomplete, len(after.rows), after.kind)
+		}
+		if alone.kind != sameInv.kind || !slices.Equal(alone.rows, sameInv.rows) {
+			t.Fatalf("query %q differed after earlier statements in same invocation: alone=(rows=%d kind=%s) vs sameInv=(rows=%d kind=%s)",
+				q, len(alone.rows), alone.kind, len(sameInv.rows), sameInv.kind)
 		}
 		if wantStatus >= 0 && (alone.status != wantStatus || alone.incomplete != (wantStatus == 3)) {
 			t.Fatalf("query %q unexpected completeness: status=%d incomplete=%t wantStatus=%d", q, alone.status, alone.incomplete, wantStatus)
