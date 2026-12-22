@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -99,9 +101,24 @@ func (*testWorkerResultProjection) EnvelopeForTerminal(_ context.Context, _, job
 
 func newRealGuidanceAdmissionOwner(t *testing.T, database *db.Store, transcript *sqlTranscript, failSettlement *atomic.Bool) *guidancedelivery.Service {
 	t.Helper()
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Offered:   []string{"recall", "scan_compare", "update_progress", "wait"},
+		Declared:  true,
+	})
+	testutil.FailErr(t, "NewReader", err)
 	kicks := &kick.KickEngine{}
-	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join("..", "..")}))
 	svc := guidancedelivery.New(nil, nil, transcript, nil, nil, nil)
+	svc.SetRequestReader(func(context.Context, *api.Session, []api.Message) (prompts.Reader, error) {
+		return reader, nil
+	})
 	svc.Bind(kicks, anchor.NewBus(kicks))
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 	watchStore := watch.NewStore(database, nil)
@@ -148,7 +165,7 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 		Categories:    []api.ScanCategory{api.ScanCategorySecurity},
 		FindingsCount: 7,
 	}
-	completedAt := time.Date(2026, 12, 22, 14, 0, 0, 0, time.UTC)
+	completedAt := time.Now().UTC()
 	legTask := api.WorkerTask{
 		ID:              "job-leg-1",
 		ParentSessionID: "coord-app",
