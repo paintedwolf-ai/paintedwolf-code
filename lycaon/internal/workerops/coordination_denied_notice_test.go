@@ -307,8 +307,10 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 
 	// 6. In-memory tracker (DB == nil) tracks observed denial transitions cleanly.
 	memTracker := &workerops.CoordinationDeniedTracker{
-		Reader:          workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
-		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) { return nil, nil },
+		Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
+		CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+			return nil, nil
+		},
 	}
 	memTracker.RecordObservedDenial(sess.ID, workeradmission.CoordinationRuleDenial{
 		Category: "records", Pattern: "coordination", UnitID: "approvals/rules/deny-once", Scope: "project",
