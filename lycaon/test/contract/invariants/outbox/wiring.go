@@ -26,7 +26,8 @@ func everyOutboxBearingStoreIsWired(r *invariants.Run) {
 	r.Expect(len(declared), outboxSetterName+" declarations")
 	wired := map[string]bool{}
 	for _, pkg := range r.TypedPackages("internal/app") {
-		for _, file := range pkg.Syntax() {
+		for i, file := range pkg.Syntax() {
+			f := pkg.Files[i]
 			ast.Inspect(file, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
@@ -36,11 +37,11 @@ func everyOutboxBearingStoreIsWired(r *invariants.Run) {
 				if !ok || sel.Sel.Name != outboxSetterName {
 					return true
 				}
-				method := pkg.Info.Selections[sel]
-				if method == nil || method.Obj().Pkg() == nil {
+				res := r.ResolveSelector(f, sel)
+				if !res.IsResolved() || res.Object.Pkg == "" {
 					r.Fatalf("%s: outbox method owner is unresolved", r.Types().Fset.Position(call.Pos()))
 				}
-				owner := method.Obj().Pkg().Path()
+				owner := res.Object.Pkg
 				if _, ok := pkg.Info.TypeOf(sel.X).Underlying().(*types.Interface); ok {
 					owner = concreteOutboxOwner(r, pkg, sel)
 				}
@@ -67,28 +68,28 @@ func concreteOutboxOwner(r *invariants.Run, pkg *invariants.TypedPackage, method
 	if !ok {
 		r.Fatalf("%s: interface peer has no local constructor", r.Types().Fset.Position(field.Pos()))
 	}
-	initializer := outboxLocalInitializer(r, pkg, pkg.Info.Uses[local])
+	initializer, initFile := outboxLocalInitializer(r, pkg, pkg.Info.Uses[local])
 	call, ok := initializer.(*ast.CallExpr)
 	if !ok {
 		r.Fatalf("interface outbox peer does not originate in a constructor call")
 	}
-	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
+	if _, ok := call.Fun.(*ast.SelectorExpr); !ok {
 		r.Fatalf("interface outbox constructor has no typed package owner")
 	}
-	constructor, ok := pkg.Info.Uses[selector.Sel].(*types.Func)
-	if !ok || constructor.Pkg() == nil {
+	res := r.ResolveCall(initFile, call)
+	if !res.IsResolved() || res.Object.Pkg == "" || res.Object.Recv != "" {
 		r.Fatalf("outbox constructor owner is unresolved")
 	}
+	ctorID := res.Object
 	var owner string
 	for _, source := range r.TypedPackages("internal") {
-		if source.Path != constructor.Pkg().Path() {
+		if source.Path != ctorID.Pkg {
 			continue
 		}
 		for _, file := range source.Syntax() {
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || source.Info.Defs[fn.Name] != constructor {
+				if !ok || fn.Recv != nil || fn.Name.Name != ctorID.Name {
 					continue
 				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -122,7 +123,7 @@ func concreteOutboxOwner(r *invariants.Run, pkg *invariants.TypedPackage, method
 						if !ok {
 							r.Fatalf("outbox peer must bind its initialized concrete store")
 						}
-						init := outboxLocalInitializer(r, source, source.Info.Uses[value])
+						init, _ := outboxLocalInitializer(r, source, source.Info.Uses[value])
 						concrete, ok := init.(*ast.UnaryExpr)
 						if !ok || concrete.Op != token.AND {
 							r.Fatalf("outbox peer concrete store is not initialized")
@@ -153,24 +154,26 @@ func concreteOutboxOwner(r *invariants.Run, pkg *invariants.TypedPackage, method
 		}
 	}
 	if owner == "" {
-		r.Fatalf("%s: concrete outbox constructor binding missing", constructor.FullName())
+		r.Fatalf("%s: concrete outbox constructor binding missing", ctorID)
 	}
 	return owner
 }
 
-func outboxLocalInitializer(r *invariants.Run, pkg *invariants.TypedPackage, object types.Object) ast.Expr {
+func outboxLocalInitializer(r *invariants.Run, pkg *invariants.TypedPackage, object types.Object) (ast.Expr, *invariants.GoFile) {
 	if object == nil {
 		r.Fatalf("outbox binding local is unresolved")
 	}
 	var initializer ast.Expr
+	var initFile *invariants.GoFile
 	assignments := 0
-	for _, file := range pkg.Syntax() {
+	for i, file := range pkg.Syntax() {
+		f := pkg.Files[i]
 		ast.Inspect(file, func(n ast.Node) bool {
 			assignment, ok := n.(*ast.AssignStmt)
 			if !ok {
 				return true
 			}
-			for i, lhs := range assignment.Lhs {
+			for j, lhs := range assignment.Lhs {
 				ident, ok := lhs.(*ast.Ident)
 				if !ok {
 					continue
@@ -182,7 +185,8 @@ func outboxLocalInitializer(r *invariants.Run, pkg *invariants.TypedPackage, obj
 				if len(assignment.Lhs) != len(assignment.Rhs) {
 					r.Fatalf("outbox binding requires an explicit initializer")
 				}
-				initializer = assignment.Rhs[i]
+				initializer = assignment.Rhs[j]
+				initFile = f
 			}
 			return true
 		})
@@ -190,5 +194,5 @@ func outboxLocalInitializer(r *invariants.Run, pkg *invariants.TypedPackage, obj
 	if assignments != 1 || initializer == nil {
 		r.Fatalf("outbox binding %s must have exactly one initializer, found %d", object.Name(), assignments)
 	}
-	return initializer
+	return initializer, initFile
 }

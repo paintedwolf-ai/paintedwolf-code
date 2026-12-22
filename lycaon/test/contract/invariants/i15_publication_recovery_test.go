@@ -244,7 +244,7 @@ func (c *commandOutputRecovery) materialize(ctx context.Context, r *ProgramRunti
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), r)
 			invariantstest.Expect(t, res, tc.want, tc.wantViolations)
-			if tc.wantSubstring != "" && (len(res.Violations) == 0 || !strings.Contains(res.Violations[0], tc.wantSubstring)) {
+			if tc.wantSubstring != "" && (len(res.Violations) == 0 || !strings.Contains(res.Violations[0].Message, tc.wantSubstring)) {
 				t.Fatalf("expected violation mentioning %q, got %v", tc.wantSubstring, res.Violations)
 			}
 		})

@@ -20,10 +20,8 @@ var testInfrastructure = []invariants.Invariant{{
 			if f.Rel == "internal/testutil/resourceguard/leakcheck.go" {
 				continue
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "go.uber.org/goleak" {
-					r.ReportAt(sel.Pos(), "goleak.%s outside resourceguard.VerifyNoLeaks", name)
-				}
+			r.PackageRefs(f, f.Syntax(), "go.uber.org/goleak", func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
 			})
 		}
 	},
@@ -56,16 +54,17 @@ var testInfrastructure = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/testsetup/git", "Enable"), invariants.Package("internal/testutil/gittest")},
 	Check: func(r *invariants.Run) {
 		const gittest = "github.com/lycaon/lycaon/internal/testutil/gittest"
+		gitEnable := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/testsetup/git", Name: "Enable"}
 		uses, enables := map[string]string{}, map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				switch {
-				case pkg == gittest && uses[f.Dir] == "":
+			r.PackageRefs(f, f.Syntax(), gittest, func(invariants.Reference) {
+				if uses[f.Dir] == "" {
 					uses[f.Dir] = f.Rel
-				case pkg == "github.com/lycaon/lycaon/internal/testsetup/git" && name == "Enable":
-					enables[f.Dir] = true
 				}
 			})
+			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
+				enables[f.Dir] = true
+			}, gitEnable)
 		}
 		for dir, file := range uses {
 			if !enables[dir] {
@@ -94,12 +93,19 @@ var testInfrastructure = []invariants.Invariant{{
 		"internal/project/promotion_engine_test.go",
 	),
 	Check: func(r *invariants.Run) {
+		dbOpen := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/db", Name: "Open"}
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg == "github.com/lycaon/lycaon/internal/db" && name == "Open" && len(call.Args) > 0 && !r.Exempt(f.Rel) {
-					r.ReportAt(call.Pos(), "direct db.Open; use testdbfixture")
+			if f.Dir == "internal/db" && f.PkgName == "db" {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use == invariants.RefCall && len(ref.Node.(*ast.CallExpr).Args) == 0 {
+					return
 				}
-			})
+				if !r.Exempt(f.Rel) {
+					r.ReportAt(ref.Pos, "direct db.Open; use testdbfixture")
+				}
+			}, dbOpen)
 		}
 	},
 }, {
@@ -126,10 +132,11 @@ var testInfrastructure = []invariants.Invariant{{
 			if invariants.Under(f, "internal/git", "internal/testutil/gittest") {
 				continue
 			}
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg != "os/exec" || (name != "Command" && name != "CommandContext") {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
 					return
 				}
+				call := ref.Node.(*ast.CallExpr)
 				hasGit, hasInit := false, false
 				for _, arg := range call.Args {
 					value, _ := invariants.StringLit(arg)
@@ -139,7 +146,10 @@ var testInfrastructure = []invariants.Invariant{{
 				if hasGit && hasInit {
 					r.ReportAt(call.Pos(), "runs git init; use internal/testutil/gittest")
 				}
-			})
+			},
+				invariants.Identity{Pkg: "os/exec", Name: "Command"},
+				invariants.Identity{Pkg: "os/exec", Name: "CommandContext"},
+			)
 		}
 	},
 }, {
@@ -174,6 +184,14 @@ var hoststateAuthorityAccessors = map[string]bool{
 	"WorkerReaderForSession":           true,
 	"WorkerStates":                     true,
 }
+
+var hoststateAccessorTargets = func() []invariants.Identity {
+	out := make([]invariants.Identity, 0, len(hoststateAuthorityAccessors))
+	for name := range hoststateAuthorityAccessors {
+		out = append(out, invariants.Identity{Pkg: hoststateImportPath, Name: name})
+	}
+	return out
+}()
 
 func checkHostStateAuthorityHolds(r *invariants.Run) {
 	byPkg := map[string][]*invariants.GoFile{}
@@ -213,17 +231,15 @@ func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFil
 			funcRel[name] = f.Rel
 
 			isTestMain := name == "TestMain"
-			start, end, hasHold := verifiedHoldSpan(f, fn, isTestMain)
+			start, end, hasHold := verifiedHoldSpan(r, f, fn, isTestMain)
 			if isTestMain && hasHold {
 				testMainCoversRun = true
 			}
 
 			inspectStmt := func(stmt ast.Stmt) {
-				f.Calls(stmt, func(_ *ast.CallExpr, pkg, callee string) {
-					if pkg == hoststateImportPath && hoststateAuthorityAccessors[callee] {
-						unheldDirectAuth[name] = true
-					}
-				})
+				r.RefsTo(f, stmt, func(invariants.Reference) {
+					unheldDirectAuth[name] = true
+				}, hoststateAccessorTargets...)
 				ast.Inspect(stmt, func(n ast.Node) bool {
 					call, ok := n.(*ast.CallExpr)
 					if !ok {
@@ -286,21 +302,21 @@ func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFil
 // an explicit early release stops coverage even if a defer/Cleanup was also
 // registered, and in TestMain only an explicit release after the *testing.M
 // parameter's direct Run() call is accepted.
-func verifiedHoldSpan(f *invariants.GoFile, fn *ast.FuncDecl, isTestMain bool) (int, int, bool) {
+func verifiedHoldSpan(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl, isTestMain bool) (int, int, bool) {
 	stmts := fn.Body.List
-	testParams := testingParamNames(f, fn)
+	testParams := testingParamNames(r, f, fn)
 	testMainM := ""
 	if isTestMain {
-		testMainM = testMainMParam(f, fn)
+		testMainM = testMainMParam(r, f, fn)
 	}
 	for i, stmt := range stmts {
 		switch s := stmt.(type) {
 		case *ast.ExprStmt:
-			if !isTestMain && isCleanupWithHoldCall(f, s.X, testParams) {
+			if !isTestMain && isCleanupWithHoldCall(r, f, s.X, testParams) {
 				return i, len(stmts), true
 			}
 		case *ast.DeferStmt:
-			if !isTestMain && s.Call != nil && isHoldAuthorityCall(f, s.Call.Fun) {
+			if !isTestMain && s.Call != nil && isHoldAuthorityCall(r, f, s.Call.Fun) {
 				return i, len(stmts), true
 			}
 		case *ast.AssignStmt:
@@ -308,7 +324,7 @@ func verifiedHoldSpan(f *invariants.GoFile, fn *ast.FuncDecl, isTestMain bool) (
 				continue
 			}
 			id, ok := ast.Unparen(s.Lhs[0]).(*ast.Ident)
-			if !ok || id.Name == "_" || !isHoldAuthorityCall(f, s.Rhs[0]) {
+			if !ok || id.Name == "_" || !isHoldAuthorityCall(r, f, s.Rhs[0]) {
 				continue
 			}
 			if end, ok := findVerifiedRelease(stmts, i+1, id.Name, testParams, testMainM); ok {
@@ -319,7 +335,7 @@ func verifiedHoldSpan(f *invariants.GoFile, fn *ast.FuncDecl, isTestMain bool) (
 	return 0, 0, false
 }
 
-func testingParamNames(f *invariants.GoFile, fn *ast.FuncDecl) map[string]bool {
+func testingParamNames(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) map[string]bool {
 	out := map[string]bool{}
 	if fn.Type == nil || fn.Type.Params == nil {
 		return out
@@ -331,22 +347,26 @@ func testingParamNames(f *invariants.GoFile, fn *ast.FuncDecl) map[string]bool {
 			isPtr = true
 			expr = ast.Unparen(star.X)
 		}
-		pkg, name, ok := f.Qualified(expr)
-		if !ok || pkg != "testing" {
+		sel, ok := expr.(*ast.SelectorExpr)
+		if !ok {
 			continue
 		}
-		valid := (!isPtr && name == "TB") || (isPtr && (name == "T" || name == "F" || name == "B"))
-		if !valid {
+		validName := (!isPtr && sel.Sel.Name == "TB") || (isPtr && (sel.Sel.Name == "T" || sel.Sel.Name == "F" || sel.Sel.Name == "B"))
+		if !validName {
 			continue
 		}
-		for _, id := range field.Names {
-			out[id.Name] = true
+		id, ok := r.Qualified(f, sel)
+		if !ok || id.Pkg != "testing" {
+			continue
+		}
+		for _, name := range field.Names {
+			out[name.Name] = true
 		}
 	}
 	return out
 }
 
-func testMainMParam(f *invariants.GoFile, fn *ast.FuncDecl) string {
+func testMainMParam(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) string {
 	if fn.Type == nil || fn.Type.Params == nil {
 		return ""
 	}
@@ -355,21 +375,25 @@ func testMainMParam(f *invariants.GoFile, fn *ast.FuncDecl) string {
 		if !ok {
 			continue
 		}
-		pkg, name, ok := f.Qualified(star.X)
-		if ok && pkg == "testing" && name == "M" && len(field.Names) > 0 {
+		sel, ok := ast.Unparen(star.X).(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "M" {
+			continue
+		}
+		id, ok := r.Qualified(f, sel)
+		if ok && id.Is("testing", "M") && len(field.Names) > 0 {
 			return field.Names[0].Name
 		}
 	}
 	return ""
 }
 
-func isHoldAuthorityCall(f *invariants.GoFile, expr ast.Expr) bool {
+func isHoldAuthorityCall(r *invariants.Run, f *invariants.GoFile, expr ast.Expr) bool {
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
-	if !ok || len(call.Args) != 0 {
+	if !ok || len(call.Args) != 0 || invariants.CalleeName(call) != "HoldAuthorityMemos" {
 		return false
 	}
-	pkg, name, ok := f.Qualified(call.Fun)
-	return ok && pkg == hoststateImportPath && name == "HoldAuthorityMemos"
+	id, ok := r.Qualified(f, call.Fun)
+	return ok && id.Is(hoststateImportPath, "HoldAuthorityMemos")
 }
 
 func isCleanupCallOn(call *ast.CallExpr, testParams map[string]bool) bool {
@@ -384,9 +408,9 @@ func isCleanupCallOn(call *ast.CallExpr, testParams map[string]bool) bool {
 	return ok && testParams[recv.Name]
 }
 
-func isCleanupWithHoldCall(f *invariants.GoFile, expr ast.Expr, testParams map[string]bool) bool {
+func isCleanupWithHoldCall(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, testParams map[string]bool) bool {
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
-	return ok && isCleanupCallOn(call, testParams) && isHoldAuthorityCall(f, call.Args[0])
+	return ok && isCleanupCallOn(call, testParams) && isHoldAuthorityCall(r, f, call.Args[0])
 }
 
 func findVerifiedRelease(stmts []ast.Stmt, from int, varName string, testParams map[string]bool, testMainM string) (int, bool) {
@@ -483,17 +507,15 @@ var surveyTools = []invariants.Invariant{{
 		"internal/tools/native/jq/decode.go",
 	}), invariants.Package("internal/tools/safecmd")),
 	Check: func(r *invariants.Run) {
-		banned := map[string]string{
-			"github.com/lycaon/lycaon/internal/tools/projectpaths": "ResolveRead",
-			"github.com/lycaon/lycaon/internal/confine":            "DefaultConfinement",
-			"github.com/lycaon/lycaon/internal/tools/toolkit":      "PathEscapeReject",
+		bannedTargets := []invariants.Identity{
+			{Pkg: "github.com/lycaon/lycaon/internal/tools/projectpaths", Name: "ResolveRead"},
+			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
+			{Pkg: "github.com/lycaon/lycaon/internal/tools/native/toolkit", Name: "PathEscapeReject"},
 		}
 		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/jq") {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if banned[pkg] == name {
-					r.ReportAt(sel.Pos(), "%s; take it from safecmd", invariants.SelectorName(sel))
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "%s; take it from safecmd", ref.Object)
+			}, bannedTargets...)
 			for _, decl := range f.Syntax().Decls {
 				gen, ok := decl.(*ast.GenDecl)
 				if !ok || (gen.Tok != token.CONST && gen.Tok != token.VAR) {
@@ -516,15 +538,17 @@ var surveyTools = []invariants.Invariant{{
 	Name:    "survey-walks-use-the-shared-primitive",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "SurveyWalk")},
 	Check: func(r *invariants.Run) {
+		walkDirTargets := []invariants.Identity{
+			{Pkg: "path/filepath", Name: "WalkDir"},
+			{Pkg: "io/fs", Name: "WalkDir"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native", "internal/repomap", "internal/workspace", "internal/sandbox") {
 			if f.Rel == "internal/sandbox/survey_walk.go" {
 				continue
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if name == "WalkDir" && (pkg == "path/filepath" || pkg == "io/fs") {
-					r.ReportAt(sel.Pos(), "raw %s; walk through sandbox.SurveyWalk", invariants.SelectorName(sel))
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "raw %s; walk through sandbox.SurveyWalk", ref.Object)
+			}, walkDirTargets...)
 		}
 	},
 }}
@@ -555,22 +579,22 @@ var toolIngest = []invariants.Invariant{{
 	Name:    "tool-file-ingest-is-size-bounded",
 	Anchors: []invariants.Anchor{invariants.Package("internal/tools")},
 	Check: func(r *invariants.Run) {
+		readFile := invariants.Identity{Pkg: "os", Name: "ReadFile"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
 			f.Funcs(func(fn *ast.FuncDecl) {
-				var slurps []*ast.CallExpr
+				var slurps []token.Pos
 				bounded := false
-				f.Calls(fn.Body, func(call *ast.CallExpr, pkg, name string) {
-					callee := invariants.CalleeName(call)
-					switch {
-					case pkg == "os" && name == "ReadFile":
-						slurps = append(slurps, call)
-					case callee == "Size" || strings.HasSuffix(callee, "SpillBytes"):
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					slurps = append(slurps, ref.Pos)
+				}, readFile)
+				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
+					if callee := invariants.CalleeName(call); callee == "Size" || strings.HasSuffix(callee, "SpillBytes") {
 						bounded = true
 					}
 				})
-				for _, call := range slurps {
+				for _, pos := range slurps {
 					if !bounded {
-						r.ReportAt(call.Pos(), "%s reads a whole file without bounding its size", fn.Name.Name)
+						r.ReportAt(pos, "%s reads a whole file without bounding its size", fn.Name.Name)
 					}
 				}
 			})
@@ -584,12 +608,14 @@ var toolOutcomes = []invariants.Invariant{{
 	Name:    "catalog-tools-state-no-uncoded-outcome",
 	Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "ToolResultOutcomeError"), invariants.Decl("pkg/api", "ToolResultOutcomeRejected")},
 	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{
+			{Pkg: "github.com/lycaon/lycaon/pkg/api", Name: "ToolResultOutcomeError"},
+			{Pkg: "github.com/lycaon/lycaon/pkg/api", Name: "ToolResultOutcomeRejected"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "github.com/lycaon/lycaon/pkg/api" && (name == "ToolResultOutcomeError" || name == "ToolResultOutcomeRejected") {
-					r.ReportAt(sel.Pos(), "states %s; return a coded refusal", name)
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "states %s; return a coded refusal", ref.Object.Name)
+			}, targets...)
 		}
 	},
 }}
