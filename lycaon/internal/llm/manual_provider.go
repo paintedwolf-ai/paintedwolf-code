@@ -28,7 +28,7 @@ type ManualProvider struct {
 type ManualPending struct {
 	ID string
 	// SessionID names the session whose turn is waiting.
-	SessionID string
+	SessionID            string
 	Model                string
 	Messages             []api.Message
 	Tools                []tools.ToolMeta

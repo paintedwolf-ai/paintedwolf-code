@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func shippedCatalog(t *testing.T) *Catalog {
@@ -215,9 +217,7 @@ func TestProfileCatalogOwnsSegmentGrammar(t *testing.T) {
 		k.ProfileResolutionPrefixes = []string{"region."}
 		k.FeedKey, k.PricingDialects, k.ModelListing = "", nil, ListingFeedFirst
 		c, err := Parse(map[string]Kind{name: k})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "Parse failed", err)
 		alternate, _ := c.Lookup(name)
 		if got := alternate.ModelIDNamespace.StripModelID("region.publisher.family.1"); !slices.Equal(got, []string{"publisher.family.1", "family.1"}) {
 			t.Errorf("custom profile forms %v", got)

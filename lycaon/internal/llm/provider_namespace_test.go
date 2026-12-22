@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -32,13 +33,9 @@ func TestRegistryKeepsResolvedNamespacesAcrossConfigReload(t *testing.T) {
     profile_vendor_prefixes: [` + vendors + `]
 `})
 		cfg, err := decodeProviderConfig(source)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "decodeProviderConfig failed", err)
 		source, err = yaml.Marshal(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "yaml.Marshal failed", err)
 		current, ok := providerkind.ParseModelIDNamespace("bedrock_profile")
 		if !ok {
 			t.Fatal("profile unavailable")
@@ -60,9 +57,7 @@ func TestRegistryKeepsResolvedNamespacesAcrossConfigReload(t *testing.T) {
 				t.Fatal("inherited namespace serialized as an override")
 			}
 			entry, err := resolveLocalEntry(provider, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "resolveLocalEntry failed", err)
 			rows[provider.ID] = entry
 			providers[provider.ID] = &captureProvider{id: provider.ID}
 		}

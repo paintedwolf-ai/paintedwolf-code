@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {

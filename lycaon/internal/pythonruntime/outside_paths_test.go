@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestRefusingRootFSPreAndPostActivation(t *testing.T) {

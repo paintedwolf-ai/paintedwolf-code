@@ -807,13 +807,13 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 			}))
 
 			staleNotice := api.Message{
-				ID:             historyCoverageNoticeID,
-				Role:           api.MessageRoleSystem,
-				Origin:         api.MessageOriginHost,
-				Authority:      api.ContentAuthoritySystem,
-				TrustTier:      api.ContentTrustTierTrusted,
-				HostSignalID:   formatOmissionSignal(1, 99),
-				ContextPinned:  true,
+				ID:              historyCoverageNoticeID,
+				Role:            api.MessageRoleSystem,
+				Origin:          api.MessageOriginHost,
+				Authority:       api.ContentAuthoritySystem,
+				TrustTier:       api.ContentTrustTierTrusted,
+				HostSignalID:    formatOmissionSignal(1, 99),
+				ContextPinned:   true,
 				RequestAssembly: requestframe.State{ModelProjected: true},
 				ContentParts: []api.MessageContentPart{{
 					Source:    api.ContentSourceAuthorityNotice,

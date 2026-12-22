@@ -26,7 +26,7 @@ func literalSetAnchors() []invariants.Anchor {
 // Family is the literal-vocabulary-set rule table across Go, TypeScript,
 // Python, and YAML configuration.
 var Family = invariants.Family{
-	Name:       "vocab-sets",
+	Name: "vocab-sets",
 	Invariants: []invariants.Invariant{
 		{Name: "policy-selectors-follow-tool-schemas", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")}, Check: policySelectorsFollowSchemas},
 		{

@@ -210,6 +210,7 @@ var standingOverlapRules = map[string]func(a, b awaitstore.Condition) bool{
 		return strings.TrimSpace(a.Root) == strings.TrimSpace(b.Root) && (c == "." || c == "" || c == t || strings.HasPrefix(t, c+"/"))
 	},
 }
+
 func (e *StandingEngine) LookupChatProvenance(ctx context.Context, sessionID string) (StandingChatProvenance, bool, bool, error) {
 	if e == nil || !e.store.Configured() || strings.TrimSpace(sessionID) == "" {
 		return StandingChatProvenance{}, false, false, nil

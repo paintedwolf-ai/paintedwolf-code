@@ -9,13 +9,12 @@ import (
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/pricing"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestProfileRulesAndRatesFollowDeclaredSegments(t *testing.T) {
 	catalog, err := providerkind.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "providerkind.Load failed", err)
 	var priced, resolutionOnly int
 	const model = "model-family.2:0"
 	for _, name := range catalog.Names() {
@@ -95,9 +94,7 @@ func TestProfileNamespacePinnedAcrossCatalogGenerations(t *testing.T) {
 
 func TestProfileExactRulePrecedenceOverShippedSegments(t *testing.T) {
 	catalog, err := providerkind.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "providerkind.Load failed", err)
 	type rule struct{ name, model string }
 	spec := func(r rule) (ModelIDRuleSpec, bool) { return ModelIDRuleSpec{Models: []string{r.model}}, true }
 	match := func(ns providerkind.ModelIDNamespace, probe string, rules ...rule) string {

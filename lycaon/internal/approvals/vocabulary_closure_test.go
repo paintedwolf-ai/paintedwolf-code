@@ -18,7 +18,7 @@ func TestApprovalGrantsWireProjectionEnforcesInternalBoundary(t *testing.T) {
 	}
 	allCats, err := enumvalues.Of[hitl.ApprovalGrantCategory]()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("enumvalues.Of[hitl.ApprovalGrantCategory]: %v", err)
 	}
 	now := time.Now().UTC()
 	for _, cat := range allCats {

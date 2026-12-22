@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
@@ -24,9 +25,7 @@ const (
 func summarizeChanged(t testing.TB, entries []workercompletion.ChangedEntry, suggested []string) api.ChangedPathSummary {
 	t.Helper()
 	s, err := workercompletion.SummarizeChangedEntries(entries, suggested)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "workercompletion.SummarizeChangedEntries failed", err)
 	return s
 }
 
