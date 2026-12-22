@@ -115,23 +115,9 @@ func (s *stubAccounting) PreviewAccounting(_ context.Context, _, rootCanonicalPa
 
 type stubGraphSource struct{}
 
-func (stubGraphSource) Snapshot(context.Context) (relation.Snapshot, error) {
+func (stubGraphSource) Load(context.Context, []string) (relation.Snapshot, error) {
 	return relation.Snapshot{}, nil
 }
-func (stubGraphSource) Read(context.Context, string, relation.Filter) ([][]any, error) {
-	return nil, nil
-}
-func (stubGraphSource) Coverage(context.Context) ([]relation.CoverageRow, error) { return nil, nil }
-func (stubGraphSource) Diagnostics(context.Context) ([]relation.DiagnosticRow, error) {
-	return nil, nil
-}
-func (stubGraphSource) Capabilities(context.Context) ([]relation.CapabilityRow, error) {
-	return nil, nil
-}
-func (stubGraphSource) PlanEdit(context.Context, relation.EditIntent) (relation.EditPlan, error) {
-	return relation.EditPlan{}, nil
-}
-func (stubGraphSource) ApplyEdit(context.Context, string, string) error { return nil }
 
 type stubBudget struct{}
 
@@ -142,6 +128,10 @@ func (stubBudget) Reserve(context.Context, string, int64) (func(), error) {
 type stubBroker struct {
 	readers     *recordrelations.Readers
 	recordsOnly bool
+}
+
+func (b stubBroker) Guard(_ context.Context, _ []string, publish func() error) error {
+	return publish()
 }
 
 func (b stubBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
