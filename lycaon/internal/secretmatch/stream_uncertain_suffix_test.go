@@ -187,7 +187,7 @@ func TestStreamUncertainSuffixCompiledRulesAndDefaultCatalog(t *testing.T) {
 	// partial literal would leak earlier sensitive bytes before the literal
 	// arrives. extractDetectorPrefixGate MUST classify this as hasNonPrefixRules
 	// and hold the sensitive prefix across splits before AND through the literal.
-	containsMatcher := compiledTestMatcher(t, "synth-interior-literal", `([A-Za-z0-9]{12})_TAILMARK_([A-Za-z0-9]{8})`, []string{"_tailmark_"}, 0)
+	containsMatcher := compiledTestMatcher(t, "synth-interior-literal", `[A-Za-z0-9]{12}_TAILMARK_[A-Za-z0-9]{8}`, []string{"_tailmark_"}, 0)
 	if !containsMatcher.hasNonPrefixRules {
 		t.Fatal("expected contains-gated rule with interior literal to set hasNonPrefixRules=true")
 	}

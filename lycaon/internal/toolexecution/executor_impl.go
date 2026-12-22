@@ -234,10 +234,10 @@ func (e *Executor) validateInvocation(
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			return reject
 		}
-		return tools.MapSaveAsReject(rawSaveAs, err)
+		return toolrejection.AsToolReject(tools.MapSaveAsReject(rawSaveAs, err))
 	} else if hasSaveAs {
 		if _, err := scratchexport.BuildDestinationEffect(qualifiedName, rawSaveAs); err != nil {
-			return tools.MapSaveAsReject(rawSaveAs, err)
+			return toolrejection.AsToolReject(tools.MapSaveAsReject(rawSaveAs, err))
 		}
 	}
 	return tools.ValidateCapabilityPathAuthority(args, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)

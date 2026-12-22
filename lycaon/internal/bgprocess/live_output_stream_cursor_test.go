@@ -159,7 +159,7 @@ func TestLiveOutputInteriorLiteralRuleAcrossJobAndTerminalGenerations(t *testing
 		"id: synth_interior_literal",
 		"title: Synthetic Interior Literal Token",
 		"severity: high",
-		`regex: '([A-Za-z0-9]{12})_TAILMARK_([A-Za-z0-9]{8})'`,
+		`regex: '[A-Za-z0-9]{12}_TAILMARK_[A-Za-z0-9]{8}'`,
 		"keywords:",
 		"  - _tailmark_",
 	}, "\n") + "\n"
