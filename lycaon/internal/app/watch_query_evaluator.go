@@ -31,8 +31,9 @@ type WatchDatabaseBinding struct {
 	EntryName        string
 	Broker           shell.Broker
 	Budget           relation.Budget
-	ValidateLease    func(ctx context.Context) error
-	DBPath           string
+	ValidateLease     func(ctx context.Context) error
+	IncompleteReasons func() []string
+	DBPath            string
 	Complete         bool
 	IncompleteReason string
 	Gaps             []string
@@ -727,6 +728,14 @@ func (e *appWatchQueryEvaluator) evaluateViaShellReader(ctx context.Context, rou
 	if reader.IncompleteEvidence() {
 		complete = false
 		incompleteReasons = append(incompleteReasons, "incomplete_semantic_evidence")
+	}
+	for _, b := range allBindings {
+		if b.IncompleteReasons != nil {
+			if reasons := b.IncompleteReasons(); len(reasons) > 0 {
+				complete = false
+				incompleteReasons = append(incompleteReasons, reasons...)
+			}
+		}
 	}
 
 	return queryengine.EvalSnapshot{

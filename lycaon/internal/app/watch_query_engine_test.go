@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -881,5 +882,240 @@ func TestVerticalPerDatabaseWakeObservedAdvanceRollbackAndFailedWatermark(t *tes
 	}
 	if _, _, err := evaluator.ReadWatermark(ctx, nil, route, brokenAnalysis); err == nil {
 		t.Fatalf("expected ReadWatermark to propagate occurrence lookup failure, got nil")
+	}
+}
+
+func TestVerticalWatchAndManagedReadProjectionParityAndCompleteness(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "parity.db")
+	scratchDir := filepath.Join(dir, "scratch")
+	nonGitRootDir := filepath.Join(dir, "non-git-root")
+	if err := os.MkdirAll(nonGitRootDir, 0o755); err != nil {
+		t.Fatalf("mkdir nonGitRootDir: %v", err)
+	}
+
+	store, err := db.OpenWithOptions(ctx, dbPath, db.UpgradeHooks{}, db.StoreOptions{FastTestSync: true})
+	if err != nil {
+		t.Fatalf("db.OpenWithOptions: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	srcLedger := sourceledger.New(store, filepath.Join(dir, "source-content"), sourceledger.Timing{})
+	sessions := sessionstore.NewSQL(store)
+	projects := project.NewSQLRegistry(store)
+	testdbseed.InsertProject(t, store, testdbseed.DefaultProjectID)
+	testdbseed.InsertProjectRoot(t, store, testdbseed.DefaultProjectID, nonGitRootDir)
+
+	proj, err := projects.Get(ctx, testdbseed.DefaultProjectID)
+	if err != nil || proj == nil {
+		t.Fatalf("projects.Get: %v", err)
+	}
+	rootID := ""
+	for _, r := range proj.Roots {
+		if r.Kind != project.RootKindOutside {
+			rootID = r.ID
+			break
+		}
+	}
+	sess, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{
+		ProjectID: testdbseed.DefaultProjectID,
+		Posture:   wire.SessionPostureBuild,
+	}, testdbseed.DefaultProjectID)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	// (a) Seed session_entries + messages with DISTINCT ord vs seq AND a withheld internal message!
+	if _, err := store.ExecContext(ctx, `
+INSERT INTO session_entries (id, session_id, ord, created_at) VALUES
+  ('e-1', ?1, 1, '2026-12-22T01:00:00Z'),
+  ('e-2', ?1, 2, '2026-12-22T02:00:00Z'),
+  ('e-3', ?1, 3, '2026-12-22T03:00:00Z');
+INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, visibility, seq, ord) VALUES
+  ('m-1', 'e-1', ?1, 'user', 'first-visible', 'user', 'user', 'trusted', 'transcript', 10, 1),
+  ('m-2', 'e-2', ?1, 'assistant', 'second-visible', 'model', 'none', 'trusted', 'transcript', 5, 2),
+  ('m-3', 'e-3', ?1, 'system', 'internal-withheld', 'host', 'system', 'trusted', 'internal', 99, 3);
+`, sess.ID); err != nil {
+		t.Fatalf("seed messages: %v", err)
+	}
+
+	// (b) Seed 3 real source mutations while configuring a 2-row page limit so
+	//     NextBeforeOrdinal != 0 marks source_changes INCOMPLETE!
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		if err := srcLedger.Record(ctx, sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: name},
+			ProjectID:      testdbseed.DefaultProjectID,
+			SessionID:      sess.ID,
+			Op:             wire.SourceChangeOpWrite,
+			Origin:         wire.SourceChangeOriginAgent,
+			After:          []byte("package p\n"),
+		}); err != nil {
+			t.Fatalf("srcLedger.Record(%s): %v", name, err)
+		}
+	}
+
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	if err != nil {
+		t.Fatalf("BuildMatcher: %v", err)
+	}
+	profile := sandbox.ToolProfile{
+		ID:             "coordinator",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind, recordrelations.RootKind},
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
+	ws := scope.New(sessions.Sessions)
+	ws.SetProjects(projects)
+	folders := scratch.New(scratchDir)
+	folders.BindNames(sessions.Sessions)
+	if err := ws.BindDatabases(ctx, folders, boundary); err != nil {
+		t.Fatalf("BindDatabases: %v", err)
+	}
+	t.Cleanup(func() { _ = ws.CloseDatabases() })
+
+	res := newRuntimeResources()
+	t.Cleanup(func() { _ = res.Close(ctx) })
+	b := &serveBuilder{
+		startup:                  startupBootstrap{ctx: ctx, resources: res},
+		storage:                  persistence.Runtime{Database: store, Sessions: sessions, Projects: projects, SourceLedger: srcLedger},
+		identity:                 deviceidentity.Credentials{Token: "parity-token"},
+		settings:                 configuration.Runtime{SessionLimits: settings.DefaultSessionLimits()},
+		security:                 &security.Runtime{Matcher: matcher},
+		execution:                execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
+		sessions:                 &appsessions.Runtime{Manager: &session.Host{Workspace: ws}},
+		events:                   &eventing.Runtime{Hub: events.NewMemoryHub()},
+		recordSourceChangesLimit: 2,
+	}
+	eng, err := b.wireWatchQueryEngine()
+	if err != nil {
+		t.Fatalf("wireWatchQueryEngine: %v", err)
+	}
+	baseRoute := queryengine.RouteContext{
+		ProjectID: testdbseed.DefaultProjectID,
+		SessionID: sess.ID,
+		OwnerID:   sess.ID,
+		Role:      "coordinator",
+	}
+	port := &command.EngineWatchPort{
+		Engine:  eng,
+		Arbiter: eng.Arbiter().(*queryengine.SQLDeliveryArbiter),
+		Route:   baseRoute,
+		RouteFunc: func(c context.Context) (queryengine.RouteContext, error) {
+			return b.resolveLiveWatchRouteForBase(c, baseRoute)
+		},
+		RecordsDB:   true,
+		Destination: "session_wake",
+	}
+
+	// (a) Compare ordinary managed shell.OpenReader read vs watch evaluation on messages:
+	//     BOTH must use session_entries.created_at, distinct ord vs source_seq (1/10, 2/5),
+	//     and withhold internal message m-3!
+	liveRoute, err := b.resolveLiveWatchRouteForBase(ctx, baseRoute)
+	if err != nil {
+		t.Fatalf("resolveLiveWatchRouteForBase: %v", err)
+	}
+	managedBinding, err := b.openLiveWatchBinding(ctx, liveRoute, "$db/records.db")
+	if err != nil {
+		t.Fatalf("openLiveWatchBinding: %v", err)
+	}
+	msgSQL := "SELECT message_id, ord, source_seq, created_at, body FROM messages ORDER BY ord ASC"
+	managedReader, err := shell.OpenReader(ctx, shell.Invocation{
+		Args:        []string{bindingOperandPath(managedBinding)},
+		Broker:      managedBinding.Broker,
+		Budget:      managedBinding.Budget,
+		OperationID: "managed-parity-read",
+	})
+	if err != nil {
+		t.Fatalf("shell.OpenReader: %v", err)
+	}
+	managedCur, err := managedReader.Execute(msgSQL, shell.Parameters{})
+	if err != nil {
+		t.Fatalf("managedReader.Execute(messages): %v", err)
+	}
+	var managedRows [][]any
+	for {
+		row, nErr := managedCur.Next()
+		if nErr != nil {
+			t.Fatalf("managedCur.Next: %v", nErr)
+		}
+		if row == nil {
+			break
+		}
+		managedRows = append(managedRows, row)
+	}
+	_ = managedCur.Close()
+	_ = managedReader.Close()
+
+	watchMsgRes, watchMsgRef, err := port.WaitQuery(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      msgSQL,
+		Mode:     sqlshape.ModeSatisfied,
+	}, nil, 2*time.Second)
+	if err != nil || watchMsgRef != nil {
+		t.Fatalf("port.WaitQuery(messages): ref=%v err=%v", watchMsgRef, err)
+	}
+	if len(managedRows) != 2 || watchMsgRes.Envelope == nil || len(watchMsgRes.Envelope.Rows) != 2 {
+		t.Fatalf("expected 2 visible transcript messages (withholding m-3): managed=%d watch=%+v", len(managedRows), watchMsgRes.Envelope)
+	}
+	for i := range managedRows {
+		wVals := watchMsgRes.Envelope.Rows[i].Values
+		if wVals[0].Text != managedRows[i][0] || wVals[1].Int64 != managedRows[i][1] ||
+			wVals[2].Int64 != managedRows[i][2] || wVals[3].Text != managedRows[i][3] || wVals[4].Text != managedRows[i][4] {
+			t.Fatalf("managed vs watch mismatch at row %d: managed=%v watch=%+v", i, managedRows[i], wVals)
+		}
+	}
+	// Verify distinct ord vs source_seq and real session_entries.created_at!
+	if watchMsgRes.Envelope.Rows[0].Values[1].Int64 != 1 || watchMsgRes.Envelope.Rows[0].Values[2].Int64 != 10 ||
+		watchMsgRes.Envelope.Rows[0].Values[3].Text != "2026-12-22T01:00:00Z" ||
+		watchMsgRes.Envelope.Rows[1].Values[1].Int64 != 2 || watchMsgRes.Envelope.Rows[1].Values[2].Int64 != 5 {
+		t.Fatalf("unexpected ord/source_seq/created_at projection: %+v", watchMsgRes.Envelope.Rows)
+	}
+
+	// (b) Paged source history (NextBeforeOrdinal != 0): MUST report Complete: false,
+	//     CANNOT prove absence, and CANNOT advance a complete watermark!
+	prev, err := port.Preview(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      "SELECT ordinal, path FROM source_changes",
+		Mode:     sqlshape.ModeSatisfied,
+	})
+	if err != nil || !prev.Admitted {
+		t.Fatalf("Preview(source_changes): prev=%+v err=%v", prev, err)
+	}
+	if prev.Complete || !strings.Contains(prev.IncompleteReason, "source_changes:paged_ledger_window_incomplete") {
+		t.Fatalf("expected Complete=false with paged_ledger_window_incomplete, got complete=%v reason=%q", prev.Complete, prev.IncompleteReason)
+	}
+	absSub, absRef, err := port.Subscribe(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      "SELECT ordinal FROM source_changes WHERE path = 'nonexistent.go'",
+		Mode:     sqlshape.ModeAbsence,
+	})
+	if err != nil || absRef != nil {
+		t.Fatalf("Subscribe(ModeAbsence on incomplete source_changes): ref=%v err=%v", absRef, err)
+	}
+	subState, ok := eng.SubscriptionByHandle(absSub.Handle)
+	if !ok {
+		t.Fatalf("missing absence subscription %s", absSub.Handle)
+	}
+	if subState.Complete || subState.State != queryengine.StateWaitingForCompleteness {
+		t.Fatalf("incomplete source_changes must NOT prove absence or advance complete watermark: state=%s complete=%v", subState.State, subState.Complete)
+	}
+
+	// (c) Failed root read (non-git directory): MUST propagate error (NEVER empty success)!
+	liveFrame := ws.DatabaseFrame(ctx, sess, "coordinator")
+	if liveFrame == nil || len(liveFrame.Entries()) == 0 {
+		t.Fatalf("expected live frame with non-git root entry")
+	}
+	nonGitEntry := liveFrame.Entries()[0]
+	// Watch path: evaluating git_refs on non-git root MUST fail with an error, NOT empty success!
+	if res, ref, gErr := port.WaitQuery(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/" + nonGitEntry.Name,
+		SQL:      "SELECT name, sha FROM git_refs",
+		Mode:     sqlshape.ModeAbsence,
+	}, nil, time.Second); gErr == nil && ref == nil && res.Envelope != nil {
+		t.Fatalf("failed git root read must NOT succeed or prove absence: res=%+v", res)
 	}
 }

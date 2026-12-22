@@ -67,8 +67,9 @@ type serveBuilder struct {
 	events        *eventing.Runtime
 	processes     *processes.Runtime
 	git           gitRuntime
-	worker        workerCoordination
-	server        server.Runtime
+	worker                   workerCoordination
+	server                   server.Runtime
+	recordSourceChangesLimit int
 }
 
 // Build wires all serve subsystems and validates boot configuration.

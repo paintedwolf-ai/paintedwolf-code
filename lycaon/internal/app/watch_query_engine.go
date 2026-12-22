@@ -17,14 +17,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -356,14 +354,7 @@ func (b *serveBuilder) openLiveWatchBinding(ctx context.Context, route queryengi
 		}
 	}
 
-	readers := b.authoritativeRecordReaders(sess, reach)
-	rootReaders := func(rootKey string) *recordrelations.Readers {
-		ref, found := rootByKey[rootKey]
-		if !found {
-			return nil
-		}
-		return b.authoritativeRootRecordReaders(sess, ref.ID, ref.Path, reach)
-	}
+	providers := b.buildRecordProviders(sess, reach, rootByKey)
 
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
@@ -378,8 +369,8 @@ func (b *serveBuilder) openLiveWatchBinding(ctx context.Context, route queryengi
 		},
 		Host: tools.InvocationHost{
 			Databases:         frame,
-			RecordReaders:     readers,
-			RootRecordReaders: rootReaders,
+			RecordReaders:     providers.Records,
+			RootRecordReaders: providers.RootReaders,
 		},
 	}
 
@@ -419,220 +410,9 @@ func (b *serveBuilder) openLiveWatchBinding(ctx context.Context, route queryengi
 		ValidateLease: func(vCtx context.Context) error {
 			return frame.Guard(vCtx, []string{entry.Key}, func() error { return nil })
 		},
-		Complete: true,
+		IncompleteReasons: providers.IncompleteReasons,
+		Complete:          true,
 	}, nil
-}
-
-// authoritativeRecordReaders projects records directly from their owning stores
-// (findings, messages, sourceledger) under the live session scope and effective
-// recordrelations.Reach — never inventing synthetic rows or crossing grants.
-func (b *serveBuilder) authoritativeRecordReaders(sess *wire.Session, reach recordrelations.Reach) *recordrelations.Readers {
-	return &recordrelations.Readers{
-		SharedFindings: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
-			if b.storage.Database == nil || sess == nil || !reach.Kinds[recordrelations.CoordinationKind] {
-				return nil, nil
-			}
-			rows, err := b.storage.Database.QueryContext(ctx,
-				`SELECT id, agent, summary, body, ref, created_at FROM findings WHERE session_id = ?1 ORDER BY id ASC`,
-				sess.ID,
-			)
-			if err != nil {
-				return nil, err
-			}
-			defer func() { _ = rows.Close() }()
-			var out []recordrelations.SharedFindingsRow
-			for rows.Next() {
-				var id int64
-				var agent, summary, body, ref, createdAt string
-				if err := rows.Scan(&id, &agent, &summary, &body, &ref, &createdAt); err != nil {
-					return nil, err
-				}
-				aCopy := agent
-				rCopy := ref
-				out = append(out, recordrelations.SharedFindingsRow{
-					FindingId: strconv.FormatInt(id, 10),
-					Seq:       id,
-					Agent:     &aCopy,
-					Summary:   summary,
-					Body:      body,
-					Ref:       &rCopy,
-					CreatedAt: createdAt,
-				})
-			}
-			return out, rows.Err()
-		},
-		Messages: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.MessagesRow, error) {
-			if b.storage.Database == nil || sess == nil || !reach.Kinds[recordrelations.SessionKind] {
-				return nil, nil
-			}
-			rows, err := b.storage.Database.QueryContext(ctx,
-				`SELECT id, ord, role, kind, content, created_at FROM messages WHERE session_id = ?1 ORDER BY ord ASC`,
-				sess.ID,
-			)
-			if err != nil {
-				return nil, err
-			}
-			defer func() { _ = rows.Close() }()
-			var out []recordrelations.MessagesRow
-			for rows.Next() {
-				var id, role, kind, content, createdAt string
-				var ord int64
-				if err := rows.Scan(&id, &ord, &role, &kind, &content, &createdAt); err != nil {
-					return nil, err
-				}
-				var kindPtr *string
-				if kind != "" {
-					k := kind
-					kindPtr = &k
-				}
-				out = append(out, recordrelations.MessagesRow{
-					MessageId: id,
-					Ord:       ord,
-					Role:      role,
-					Kind:      kindPtr,
-					CreatedAt: createdAt,
-					SourceSeq: ord,
-					Body:      content,
-				})
-			}
-			return out, rows.Err()
-		},
-		SourceChanges: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SourceChangesRow, error) {
-			if b.storage.SourceLedger == nil || b.storage.SourceLedger.Walk == nil || sess == nil || sess.ProjectID == "" || !reach.Kinds[recordrelations.RootKind] {
-				return nil, nil
-			}
-			walkRes, err := b.storage.SourceLedger.Walk.QueryWalk(
-				ctx,
-				sess.ProjectID,
-				sourceledger.Baseline{
-					Kind:               sourceledger.BaselineSession,
-					SessionID:          sess.ID,
-					WithOutsideChanges: true,
-				},
-				500,
-				0,
-				sourceledger.CommitLens{},
-			)
-			if err != nil {
-				return nil, err
-			}
-			var out []recordrelations.SourceChangesRow
-			for _, wf := range walkRes.Files {
-				if wf.RootID != "" && len(reach.Topology.VisibleRoots) > 0 && !reach.Topology.VisibleRoots[wf.RootID] {
-					continue
-				}
-				for _, eff := range wf.Effects {
-					actor := eff.ActorLabel
-					if actor == "" {
-						actor = string(eff.Origin)
-					}
-					var rootPtr, causePtr, fromPathPtr, toolPtr, verPtr, parentVerPtr, workerPtr *string
-					var turnPtr *int64
-					if eff.RootID != "" {
-						v := eff.RootID
-						rootPtr = &v
-					}
-					if eff.Cause != "" {
-						v := eff.Cause
-						causePtr = &v
-					}
-					if eff.FromPath != "" {
-						v := eff.FromPath
-						fromPathPtr = &v
-					}
-					if eff.ToolName != "" {
-						v := eff.ToolName
-						toolPtr = &v
-					}
-					if eff.AfterVersionID != "" {
-						v := eff.AfterVersionID
-						verPtr = &v
-					}
-					if eff.BeforeVersionID != "" {
-						v := eff.BeforeVersionID
-						parentVerPtr = &v
-					}
-					if eff.JobID != "" {
-						v := eff.JobID
-						workerPtr = &v
-					}
-					if eff.Turn > 0 {
-						t := int64(eff.Turn)
-						turnPtr = &t
-					}
-					out = append(out, recordrelations.SourceChangesRow{
-						Ordinal:         eff.Ordinal,
-						RootId:          rootPtr,
-						Path:            eff.Path,
-						Actor:           actor,
-						EffectKind:      string(eff.Op),
-						Turn:            turnPtr,
-						Tool:            toolPtr,
-						Cause:           causePtr,
-						FromPath:        fromPathPtr,
-						VersionId:       verPtr,
-						ParentVersionId: parentVerPtr,
-						WorkerId:        workerPtr,
-						Timestamp:       eff.TS.UTC().Format(time.RFC3339Nano),
-					})
-				}
-			}
-			return out, nil
-		},
-	}
-}
-
-// authoritativeRootRecordReaders reads real git refs directly from the
-// authorized root's on-disk git repository via gitexec — never fabricating refs.
-func (b *serveBuilder) authoritativeRootRecordReaders(sess *wire.Session, rootID, rootPath string, reach recordrelations.Reach) *recordrelations.Readers {
-	return &recordrelations.Readers{
-		GitRefs: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.GitRefsRow, error) {
-			if sess == nil || rootID == "" || rootPath == "" || !reach.Kinds[recordrelations.RootKind] {
-				return nil, nil
-			}
-			if len(reach.Topology.VisibleRoots) > 0 && !reach.Topology.VisibleRoots[rootID] {
-				return nil, nil
-			}
-			headRef := ""
-			if headOut, code, err := gitexec.Run(ctx, rootPath, []string{"symbolic-ref", "--quiet", "HEAD"}, gitexec.Opts{}); err == nil && code == 0 {
-				headRef = strings.TrimSpace(string(headOut))
-			}
-			outBytes, code, err := gitexec.Run(ctx, rootPath, []string{"for-each-ref", "--format=%(refname)\t%(objectname)", "refs/heads", "refs/tags", "refs/remotes"}, gitexec.Opts{})
-			if err != nil || code != 0 {
-				return nil, nil
-			}
-			var out []recordrelations.GitRefsRow
-			for _, line := range strings.Split(strings.TrimSpace(string(outBytes)), "\n") {
-				if line == "" {
-					continue
-				}
-				refName, sha, ok := strings.Cut(line, "\t")
-				if !ok || refName == "" || sha == "" {
-					continue
-				}
-				kind := "other"
-				switch {
-				case strings.HasPrefix(refName, "refs/heads/"):
-					kind = "branch"
-				case strings.HasPrefix(refName, "refs/tags/"):
-					kind = "tag"
-				case strings.HasPrefix(refName, "refs/remotes/"):
-					kind = "remote"
-				}
-				var isHead int64
-				if headRef != "" && refName == headRef {
-					isHead = 1
-				}
-				out = append(out, recordrelations.GitRefsRow{
-					Name:   refName,
-					Kind:   kind,
-					Sha:    sha,
-					IsHead: isHead,
-				})
-			}
-			return out, nil
-		},
-	}
 }
 
 func wakeWorkTarget(rawStore string) (database, store string) {
