@@ -247,7 +247,15 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 				continue
 			}
 		}
-		if s.store.policy.Objects[o.Name].Kind == schema.Record {
+		isRecord := s.store.policy.Objects[o.Name].Kind == schema.Record
+		if !isRecord {
+			if l := s.store.leases[o.DB]; l != nil && l.Records {
+				isRecord = s.store.policy.Objects[schema.RecordsSchema+"."+o.Name].Kind == schema.Record
+			} else if o.DB == "" && s.store.leases["main"] != nil && s.store.leases["main"].Records {
+				isRecord = s.store.policy.Objects[schema.RecordsSchema+"."+o.Name].Kind == schema.Record
+			}
+		}
+		if isRecord {
 			// A record relation is read by its cursor; planning reads nothing.
 			// Persistable relations read from the records entry belong to the
 			// destination root so any reader of that root can read their lineage.

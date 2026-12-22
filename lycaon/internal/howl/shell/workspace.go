@@ -295,7 +295,11 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 		}
 	}
 	for _, o := range records {
-		s.policy.Objects[o.Name] = o
+		if _, exists := s.policy.Objects[o.Name]; exists {
+			s.policy.Objects[o.Qualified()] = o
+		} else {
+			s.policy.Objects[o.Name] = o
+		}
 	}
 	var n int
 	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&n); err != nil {
