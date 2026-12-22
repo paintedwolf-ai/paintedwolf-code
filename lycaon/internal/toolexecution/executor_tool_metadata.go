@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -145,15 +144,10 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		meta.ArgsSchema = pruneWatchSchema(meta.ArgsSchema, allowed, profileID, filter)
 	case "watch_control":
 		meta.ArgsSchema = pruneWatchControlSchema(meta.ArgsSchema, profileID)
-	case "python":
+	case toolcontract.ToolPython:
 		effects := e.commandEffectsForFilter(ctx, filter)
 		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
-		if authority.ResolvesSecrets {
-			if clause := strings.TrimSpace(meta.DescriptionEffects["python_resolves_secrets"]); clause != "" {
-				meta.Description += " " + clause
-				meta.DescriptionParts = []string{"base", "python_resolves_secrets"}
-			}
-		}
+		meta = tools.ProjectPythonDescription(meta, authority.ResolvesSecrets)
 	case "command":
 		if len(meta.DescriptionEffects) == 0 {
 			if cfg := e.schemasFor(ctx, ""); cfg != nil {

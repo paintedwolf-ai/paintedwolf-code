@@ -158,6 +158,13 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	if frame.Machine.Compiled() {
 		all = tools.HideSkillsReadWhenEmpty(all, frame.Machine.SkillCount)
 	}
+	var unprojected func(string) (tools.ToolMeta, bool)
+	if l.Deps.Tools != nil {
+		unprojected = func(name string) (tools.ToolMeta, bool) {
+			def, ok := l.Deps.Tools.Definition(name)
+			return def.Meta, ok
+		}
+	}
 	if !isCoordinator || profileID != prompts.CoordinatorProfileID {
 		plan, floor := l.compileWorkerToolPlan(ctx, selection, sess, all, activated)
 		if sess != nil && sess.Mode == api.SessionModeAsk {
@@ -184,7 +191,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		}
 		out.Metas, out.Plan = trimPromptToolMetas(filtered), plan
 		for i, meta := range filtered {
-			selection.offer(meta, out.Metas[i], "", nil)
+			selection.offer(meta, out.Metas[i], "", nil, unprojected)
 		}
 		out.DeferredSchemas = deferredToolSchemas(plan, "", all, nil, false, nil)
 		return out, nil
@@ -217,13 +224,6 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	selection.withhold(plan, all)
 	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
 	verdict := phaseVerdictSchema(frame)
-	var unprojected func(string) (tools.ToolMeta, bool)
-	if l.Deps.Tools != nil {
-		unprojected = func(name string) (tools.ToolMeta, bool) {
-			def, ok := l.Deps.Tools.Definition(name)
-			return def.Meta, ok
-		}
-	}
 	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected, taskAllowlist, verdict), floor), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, taskAllowlist, true, verdict)
 	out.WorkerRoster = tools.TurnWorkerRoster{

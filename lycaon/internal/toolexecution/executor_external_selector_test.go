@@ -362,10 +362,14 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 	testutil.FailErr(t, "create registry", err)
 	err = registry.Register("python", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
 	testutil.FailErr(t, "register Python", err)
-	const secrets = "In os.environ, secret references resolve in requests calls."
-	base := schemas.Tools["python"].Description
-	if strings.Contains(base, secrets) {
-		t.Fatal("base Python schema exposes managed secret guidance")
+	raw, ok := registry.Definition(toolcontract.ToolPython)
+	if !ok {
+		t.Fatal("missing Python definition")
+	}
+	for _, clause := range raw.Meta.DescriptionEffects {
+		if strings.Contains(raw.Meta.Description, strings.TrimSpace(clause)) {
+			t.Fatal("base Python description includes conditional guidance")
+		}
 	}
 	for _, missing := range []string{"none", "offer", "runtime", "resolver", "project", "ask", "mutation", "network", "read-only", "read-scope-with-branch", "worker-without-branch", "write-worker"} {
 		t.Run(missing, func(t *testing.T) {
@@ -399,12 +403,15 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 			if len(metas) != 1 || metas[0].Name != "python" {
 				t.Fatal("expected Python schema")
 			}
-			wantDescription := base
-			if missing == "none" || missing == "write-worker" {
-				wantDescription += " " + secrets
+			granted, valid := tools.PythonDescriptionOption(raw.Meta, metas[0])
+			want := missing == "none" || missing == "write-worker"
+			if !valid || granted != want || (metas[0].Description != raw.Meta.Description) != want {
+				t.Fatalf("Python grant=%v valid=%v, expected grant=%v", granted, valid, want)
 			}
-			if metas[0].Description != wantDescription {
-				t.Fatalf("Python description = %q, want %q", metas[0].Description, wantDescription)
+			drifted := metas[0]
+			drifted.Description += " unrelated"
+			if _, valid := tools.PythonDescriptionOption(raw.Meta, drifted); valid {
+				t.Fatal("unrelated Python description drift gained authority")
 			}
 		})
 	}
