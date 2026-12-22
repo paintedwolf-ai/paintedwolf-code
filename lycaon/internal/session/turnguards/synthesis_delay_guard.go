@@ -46,7 +46,15 @@ func (m *Service) openProgressWithWaiver(ctx context.Context, sess *api.Session,
 	if m.Verification != nil {
 		verifyRequired, verifyPassed, _, verifyUnverified = m.Verification.WorkflowGateState(ctx, sess, history)
 	}
-	batchReady := workeroutcomes.SynthesisBlockedOnlyByOpenProgress(implState, history, snapshot, verifyRequired, verifyPassed || verifyUnverified)
+	var rounds []workeroutcomes.WorkerRoundFact
+	if reader, ok := m.state.(interface {
+		WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error)
+	}); ok {
+		if loaded, _, err := reader.WorkerRounds(ctx, sess.ID); err == nil {
+			rounds = loaded
+		}
+	}
+	batchReady := workeroutcomes.SynthesisBlockedOnlyByOpenProgress(implState, rounds, snapshot, verifyRequired, verifyPassed || verifyUnverified)
 	pending := snapshot.OpenStepCount()
 	eligible := workersIdle && batchReady && pending > 0
 	if eligible && m.closeouts != nil && m.closeouts.ProgressWaived(root, snapshot.DocumentVersion()) {
