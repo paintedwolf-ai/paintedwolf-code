@@ -308,7 +308,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	})
 	if r.deps.Storage.Database != nil {
 		sqlDB := r.deps.Storage.Database
-		r.deps.Sessions.Manager.SetWorkerRounds(func(ctx context.Context, sessionID string) ([]workeroutcomes.WorkerRoundFact, error) {
+		r.deps.Sessions.Manager.SetWorkerRoundFacts(func(ctx context.Context, sessionID string) ([]workeroutcomes.WorkerRoundFact, error) {
 			return workeroutcomes.QuerySessionWorkerRounds(ctx, sqlDB, sessionID)
 		})
 	}

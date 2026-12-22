@@ -147,9 +147,9 @@ func (m *Host) SetDeliveredWorkerIDs(list workeroutcomes.DeliveredWorkerIDs) {
 	}
 }
 
-// SetWorkerRounds sets the worker-records reader for per-worker coordinator need
-// and open-change derivation.
-func (m *Host) SetWorkerRounds(read workeroutcomes.WorkerRoundsReader) {
+// SetWorkerRoundFacts sets the worker-records reader for per-worker coordinator
+// need and open-change derivation.
+func (m *Host) SetWorkerRoundFacts(read workeroutcomes.WorkerRoundsReader) {
 	if m != nil && m.Workers.State != nil {
 		m.Workers.State.SetWorkerRounds(read)
 	}
