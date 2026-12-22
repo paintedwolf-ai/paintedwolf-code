@@ -36,3 +36,17 @@ func WaitDeadline(t testing.TB) (time.Time, bool) {
 	}
 	return deadline.Add(-time.Duration(seconds * float64(time.Second))), true
 }
+
+// WaitTimeout adapts the runner's wait deadline for APIs where zero means unbounded.
+func WaitTimeout(t testing.TB) time.Duration {
+	t.Helper()
+	deadline, ok := WaitDeadline(t)
+	if !ok {
+		return 0
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		t.Fatalf("test wait deadline already exhausted (%s)", deadline.Format(time.RFC3339))
+	}
+	return remaining
+}

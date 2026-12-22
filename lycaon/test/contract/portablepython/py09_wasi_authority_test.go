@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -258,7 +259,7 @@ func TestPY09_NativeVsWazeroWASIFileAndStreamParity(t *testing.T) {
 			Code:         py09WASIParityScript,
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
-			Limits:       pythonruntime.ResourceLimits{Timeout: testExecutionTimeout(t)},
+			Limits:       pythonruntime.ResourceLimits{Timeout: testutil.WaitTimeout(t)},
 		})
 		contractcheck.FailErr(t, "execute parity script on "+label, err)
 		if !resp.CleanCompletion || resp.ExitCode != 0 {
