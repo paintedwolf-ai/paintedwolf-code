@@ -69,72 +69,7 @@ def source_files():
     return [path for path in paths if path.is_file() and not path.is_symlink()]
 
 
-def origin_hosts():
-    """Host groups apt needs for the Ubuntu sources; a group resolves when any of its hosts does."""
-    groups = set()
-    for path in source_files():
-        for match in ORIGIN.finditer(path.read_text()):
-            if match.group(0).startswith("mirror+file:"):
-                mirrors = APT_ROOT / "apt-mirrors.txt"
-                lines = mirrors.read_text().splitlines() if mirrors.is_file() else []
-                hosts = {urlsplit(line.split()[0]).hostname for line in lines if line.strip() and not line.startswith("#")}
-                groups.add(frozenset(host for host in hosts if host))
-            else:
-                groups.add(frozenset([urlsplit(match.group(0)).hostname]))
-    return groups
-
-
-def unresolved():
-    """Ubuntu origin host groups whose names cannot be resolved, checked concurrently with a bound."""
-    groups = origin_hosts()
-    hosts = sorted(set().union(*groups)) if groups else []
-    pool = ThreadPoolExecutor(max_workers=max(len(hosts), 1))
-    lookups = {host: pool.submit(socket.getaddrinfo, host, 443, type=socket.SOCK_STREAM) for host in hosts}
-    deadline = time.monotonic() + RESOLVE_SECONDS
-    resolved = set()
-    for host, lookup in lookups.items():
-        try:
-            lookup.result(timeout=max(deadline - time.monotonic(), 0))
-            resolved.add(host)
-        except (OSError, ResolveTimeout):
-            pass
-    pool.shutdown(wait=False, cancel_futures=True)
-    return sorted(" or ".join(sorted(group)) for group in groups if not group & resolved)
-
-
-def write(path, text):
-    if os.access(path, os.W_OK):
-        path.write_text(text)
-    else:
-        subprocess.run(["sudo", "tee", str(path)], input=text, text=True, stdout=subprocess.DEVNULL, check=True)
-
-
-def use_stage(index):
-    """Point Ubuntu sources at one fallback stage; returns the rewritten files."""
-    label, origins = STAGES[index]
-    changed = []
-    for path in source_files():
-        text = path.read_text()
-        replacement = ORIGIN.sub(lambda match: origins[match.lastgroup], text)
-        if replacement != text:
-            write(path, replacement)
-            changed.append(path)
-    if changed:
-        print(f"Ubuntu package origin moved to {label}: " + ", ".join(map(str, changed)), flush=True)
-    return changed
-
-
-def fail_over():
-    """Move to the next stage that changes the sources; False once none remain."""
-    global next_stage
-    while next_stage < len(STAGES):
-        next_stage += 1
-        if use_stage(next_stage - 1):
-            return True
-    return False
-
-
-LIST_ENTRY = re.compile(r"^(?:deb|deb-src)\s+(?:\[[^\]]*\]\s+)?(\S+)")
+LIST_ENTRY = re.compile(r"^(\s*(?:deb|deb-src)\s+(?:\[[^\]]*\]\s+)?)(\S+)(.*)$")
 
 
 def is_ubuntu_uri(uri):
@@ -150,9 +85,25 @@ def filter_list_entries(text):
         if not active:
             continue
         match = LIST_ENTRY.match(active)
-        if match and is_ubuntu_uri(match.group(1)):
+        if match and is_ubuntu_uri(match.group(2)):
             kept.append(active)
     return "\n".join(kept) + "\n" if kept else ""
+
+
+def rewrite_list_entries(text, origins):
+    """Rewrite only active Ubuntu deb/deb-src URIs, leaving comments and third-party lines intact."""
+    out = []
+    for raw in text.splitlines(keepends=True):
+        body = raw.rstrip("\r\n")
+        ending = raw[len(body):]
+        code, hash_sep, comment = body.partition("#")
+        match = LIST_ENTRY.match(code)
+        if match and is_ubuntu_uri(match.group(2)):
+            rewritten = ORIGIN.sub(lambda found: origins[found.lastgroup], match.group(2), count=1)
+            out.append(f"{match.group(1)}{rewritten}{match.group(3)}{hash_sep}{comment}{ending}")
+        else:
+            out.append(raw)
+    return "".join(out)
 
 
 def parse_deb822_stanzas(text):
@@ -177,6 +128,69 @@ def parse_deb822_stanzas(text):
     if current:
         stanzas.append(current)
     return stanzas
+
+
+def stanza_is_enabled(lines):
+    """Whether a raw Deb822 stanza block is enabled."""
+    current_field = ""
+    enabled_lines = []
+    for raw in lines:
+        stripped = raw.rstrip("\r\n")
+        if stripped.startswith("#"):
+            continue
+        if stripped[0] in (" ", "\t"):
+            if current_field == "enabled":
+                enabled_lines.append(stripped)
+            continue
+        name, sep, value = stripped.partition(":")
+        if sep:
+            current_field = name.strip().lower()
+            if current_field == "enabled":
+                enabled_lines = [value]
+    return "\n".join(enabled_lines).strip().lower() not in ("no", "false", "0")
+
+
+def rewrite_deb822_stanzas(text, origins):
+    """Rewrite Ubuntu URIs only in enabled Deb822 stanzas, leaving comments, disabled, and third-party stanzas intact."""
+    out = []
+    block = []
+
+    def flush():
+        if not block:
+            return
+        if not stanza_is_enabled(block):
+            out.extend(block)
+            block.clear()
+            return
+        in_uris = False
+        for raw in block:
+            body = raw.rstrip("\r\n")
+            ending = raw[len(body):]
+            if body.startswith("#"):
+                out.append(raw)
+                continue
+            if body[0] in (" ", "\t"):
+                if in_uris:
+                    out.append(ORIGIN.sub(lambda found: origins[found.lastgroup], body) + ending)
+                else:
+                    out.append(raw)
+                continue
+            name, sep, value = body.partition(":")
+            in_uris = bool(sep and name.strip().lower() == "uris")
+            if in_uris:
+                out.append(f"{name}:{ORIGIN.sub(lambda found: origins[found.lastgroup], value)}{ending}")
+            else:
+                out.append(raw)
+        block.clear()
+
+    for raw in text.splitlines(keepends=True):
+        if not raw.strip():
+            flush()
+            out.append(raw)
+        else:
+            block.append(raw)
+    flush()
+    return "".join(out)
 
 
 def filter_deb822_stanzas(text):
@@ -217,6 +231,71 @@ def ubuntu_scoped_sources():
         if filtered:
             selected.append((path, filtered))
     return selected
+
+
+def origin_hosts():
+    """Host groups apt needs for active Ubuntu sources; a group resolves when any of its hosts does."""
+    groups = set()
+    for _, filtered in ubuntu_scoped_sources():
+        for match in ORIGIN.finditer(filtered):
+            if match.group(0).startswith("mirror+file:"):
+                mirrors = APT_ROOT / "apt-mirrors.txt"
+                lines = mirrors.read_text().splitlines() if mirrors.is_file() else []
+                hosts = {urlsplit(line.split()[0]).hostname for line in lines if line.strip() and not line.startswith("#")}
+                groups.add(frozenset(host for host in hosts if host))
+            else:
+                groups.add(frozenset([urlsplit(match.group(0)).hostname]))
+    return groups
+
+
+def unresolved():
+    """Ubuntu origin host groups whose names cannot be resolved, checked concurrently with a bound."""
+    groups = origin_hosts()
+    hosts = sorted(set().union(*groups)) if groups else []
+    pool = ThreadPoolExecutor(max_workers=max(len(hosts), 1))
+    lookups = {host: pool.submit(socket.getaddrinfo, host, 443, type=socket.SOCK_STREAM) for host in hosts}
+    deadline = time.monotonic() + RESOLVE_SECONDS
+    resolved = set()
+    for host, lookup in lookups.items():
+        try:
+            lookup.result(timeout=max(deadline - time.monotonic(), 0))
+            resolved.add(host)
+        except (OSError, ResolveTimeout):
+            pass
+    pool.shutdown(wait=False, cancel_futures=True)
+    return sorted(" or ".join(sorted(group)) for group in groups if not group & resolved)
+
+
+def write(path, text):
+    if os.access(path, os.W_OK):
+        path.write_text(text)
+    else:
+        subprocess.run(["sudo", "tee", str(path)], input=text, text=True, stdout=subprocess.DEVNULL, check=True)
+
+
+def use_stage(index):
+    """Point active Ubuntu sources at one fallback stage; returns the rewritten files."""
+    label, origins = STAGES[index]
+    changed = []
+    for path in source_files():
+        text = path.read_text()
+        replacement = rewrite_deb822_stanzas(text, origins) if path.suffix == ".sources" else rewrite_list_entries(text, origins)
+        if replacement != text:
+            write(path, replacement)
+            changed.append(path)
+    if changed:
+        print(f"Ubuntu package origin moved to {label}: " + ", ".join(map(str, changed)), flush=True)
+    return changed
+
+
+def fail_over():
+    """Move to the next stage that changes active Ubuntu sources; False once none remain."""
+    global next_stage
+    while next_stage < len(STAGES):
+        next_stage += 1
+        if use_stage(next_stage - 1):
+            return True
+    return False
 
 
 @contextmanager
