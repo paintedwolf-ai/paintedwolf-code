@@ -15,9 +15,11 @@ import (
 )
 
 var (
-	ErrPromotionDraftChanged    = errors.New("draft workspace changed after staging; source was preserved")
-	ErrPromotionCleanupFailed   = errors.New("remove draft workspace")
-	ErrPromotionRemovalConflict = errors.New("unexpected entry at promotion removal path; preserved")
+	ErrPromotionDraftChanged       = errors.New("draft workspace changed after staging; source was preserved")
+	ErrPromotionCleanupFailed      = errors.New("remove draft workspace")
+	ErrPromotionRemovalConflict    = errors.New("unexpected entry at promotion removal path; preserved")
+	ErrPromotionInvalidPath        = errors.New("promotion work paths do not match the destination")
+	ErrPromotionResidualUnverified = errors.New("promotion residual path could not be verified")
 )
 
 // PromotionEngine rolls durable promotion intents forward to completion.
@@ -75,28 +77,29 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 		if err != nil {
 			return nil, err
 		}
-		if err := validatePromotionPaths(promotion); err != nil {
-			return nil, err
-		}
 		var p *Project
-		switch promotion.Phase {
-		case PromotionQueued:
-			err = e.stage(ctx, promotion)
-		case PromotionStaged:
-			err = e.install(ctx, promotion)
-		case PromotionInstalled:
-			p, err = e.commit(ctx, promotion)
-		case PromotionCommitted:
-			p, err = e.cleanup(ctx, promotion)
-		default:
-			err = fmt.Errorf("%w: unknown phase %q", ErrPromotionPhase, promotion.Phase)
+		if err = validatePromotionPaths(promotion); err == nil {
+			switch promotion.Phase {
+			case PromotionQueued:
+				err = e.stage(ctx, promotion)
+			case PromotionStaged:
+				err = e.install(ctx, promotion)
+			case PromotionInstalled:
+				p, err = e.commit(ctx, promotion)
+			case PromotionCommitted:
+				p, err = e.cleanup(ctx, promotion)
+			default:
+				err = fmt.Errorf("%w: unknown phase %q", ErrPromotionPhase, promotion.Phase)
+			}
 		}
 		if err != nil {
 			code := promotionRecoveryCode(err)
-			_, _ = e.registry.AdvancePromotion(
+			if _, advErr := e.registry.AdvancePromotion(
 				context.WithoutCancel(ctx), projectID, promotion.Phase, promotion.Phase,
 				promotion.SourceSHA256, promotion.ManifestSHA256, code, err.Error(),
-			)
+			); advErr != nil && !errors.Is(advErr, ErrPromotionPhase) && !errors.Is(advErr, ErrPromotionNotFound) {
+				return nil, fmt.Errorf("record promotion failure (%w): %w", err, advErr)
+			}
 			return nil, &PromotionStepError{Phase: promotion.Phase, Code: code, Err: err}
 		}
 		if p != nil && p.Promotion == nil {
@@ -419,8 +422,10 @@ func verifyOwnedRemovalDir(path, recordedIdentity string) (bool, error) {
 	return true, nil
 }
 
+const promotedDraftRemovalSuffix = ".paintedwolf-promote-removal"
+
 func promotedDraftRemovalPath(source string) string {
-	return filepath.Clean(source) + ".paintedwolf-promote-removal"
+	return filepath.Clean(source) + promotedDraftRemovalSuffix
 }
 
 func verifyPromotionSource(ctx context.Context, promotion *Promotion) error {
@@ -442,12 +447,12 @@ func promotionPaths(projectID, destination string) (string, string) {
 
 func validatePromotionPaths(promotion *Promotion) error {
 	if promotion == nil || strings.TrimSpace(promotion.ProjectID) == "" {
-		return fmt.Errorf("promotion identity is required")
+		return fmt.Errorf("%w: promotion identity is required", ErrPromotionInvalidPath)
 	}
 	wantStage, wantReservation := promotionPaths(promotion.ProjectID, promotion.DestinationPath)
 	if filepath.Clean(promotion.StagePath) != filepath.Clean(wantStage) ||
 		filepath.Clean(promotion.ReservationPath) != filepath.Clean(wantReservation) {
-		return fmt.Errorf("promotion work paths do not match the destination")
+		return ErrPromotionInvalidPath
 	}
 	return nil
 }

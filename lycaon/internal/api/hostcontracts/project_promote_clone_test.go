@@ -1,7 +1,10 @@
 package hostcontracts
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -180,4 +185,207 @@ func TestPromotionRecoveryConfinesAFailedStepToItsProject(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(occupied, "theirs.txt")); err != nil || string(got) != "kept" {
 		t.Fatalf("occupied destination = %q err=%v", got, err)
 	}
+}
+
+func TestPromotionRecoveryIsolatesBusyGateAndInvalidPathsAndRetriesSafely(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := t.Context()
+	var store db.Handle
+	var gate *project.MutationGate
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
+		store = deps.Core.Store.DB()
+		gate = deps.Core.MutationGate
+	})
+	engine := srv.Admin.Project.Promotion.PromotionEngine()
+	queue := func() string {
+		t.Helper()
+		p, err := reg.Create(ctx, project.CreateParams{Draft: true})
+		testutil.FailErr(t, "create draft", err)
+		testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte(p.ID), 0o600))
+		_, err = engine.Create(ctx, p.ID, t.TempDir(), false)
+		testutil.FailErr(t, "queue promotion", err)
+		return p.ID
+	}
+
+	healthyID := queue()
+	gateBusyID := queue()
+	sessionBusyID := queue()
+	badPathID := queue()
+
+	// Hold mutation gate for gateBusyID.
+	testutil.FailErr(t, "hold mutation gate", gate.BeginMutation(gateBusyID))
+
+	// Create a busy session for sessionBusyID so ProjectPromoteQuiescent returns false.
+	createdSess, err := srv.Admin.Project.Promotion.Sessions.Chats.CreateForProject(ctx, sessionBusyID, wire.SessionPostureBuild)
+	testutil.FailErr(t, "create busy session", err)
+	_, err = store.ExecContext(ctx, `UPDATE sessions SET status = 'busy' WHERE id = ?`, createdSess.ID)
+	testutil.FailErr(t, "mark session busy", err)
+
+	// Corrupt stage_path for badPathID so validatePromotionPaths fails.
+	_, err = store.ExecContext(ctx, `UPDATE project_promotions SET stage_path = ? WHERE project_id = ?`, "/tmp/bad-stage", badPathID)
+	testutil.FailErr(t, "corrupt stage path", err)
+
+	// Boot recovery must succeed: healthy completes, busy/path failures are isolated.
+	testutil.FailErr(t, "recover promotions with mixed failures", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+
+	healthy, err := reg.Get(ctx, healthyID)
+	testutil.FailErr(t, "get healthy", err)
+	if healthy.IsDraft || healthy.Promotion != nil {
+		t.Fatalf("healthy promotion did not finish: %#v", healthy)
+	}
+	badPath, err := reg.Get(ctx, badPathID)
+	testutil.FailErr(t, "get badPath", err)
+	if badPath.Promotion == nil || badPath.Promotion.RecoveryCode != project.PromotionRecoveryStepFailed {
+		t.Fatalf("badPath promotion = %#v want step_failed", badPath.Promotion)
+	}
+	for _, id := range []string{gateBusyID, sessionBusyID} {
+		held, getErr := reg.Get(ctx, id)
+		testutil.FailErr(t, "get deferred "+id, getErr)
+		if !held.IsDraft || held.Promotion == nil || held.Promotion.Phase != project.PromotionQueued {
+			t.Fatalf("deferred project %s = %#v want queued promotion", id, held)
+		}
+	}
+
+	// Release busy conditions and verify both deferred projects complete cleanly on retry.
+	gate.EndMutation(gateBusyID)
+	_, err = store.ExecContext(ctx, `UPDATE sessions SET status = 'idle' WHERE id = ?`, createdSess.ID)
+	testutil.FailErr(t, "mark session idle", err)
+
+	srv.Admin.Project.Promotion.TryRunPromotion(ctx, gateBusyID)
+	srv.Admin.Project.Promotion.TryRunPromotion(ctx, sessionBusyID)
+
+	for _, id := range []string{gateBusyID, sessionBusyID} {
+		done, getErr := reg.Get(ctx, id)
+		testutil.FailErr(t, "get retried "+id, getErr)
+		if done.IsDraft || done.Promotion != nil {
+			t.Fatalf("retried project %s did not finish: %#v", id, done)
+		}
+	}
+}
+
+func TestPromotionRecoveryPreservesRemovalConflictAcrossSweepAndClearsResolvedResidual(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := t.Context()
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	engine := srv.Admin.Project.Promotion.PromotionEngine()
+
+	// Project 1: committed promotion with an unknown removal_conflict collision.
+	pConflict, err := reg.Create(ctx, project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create conflict draft", err)
+	conflictSource := pConflict.Roots[0].Path
+	testutil.FailErr(t, "seed conflict draft", os.WriteFile(filepath.Join(conflictSource, "a.txt"), []byte("a"), 0o600))
+	conflictDest := t.TempDir()
+	_, err = engine.Create(ctx, pConflict.ID, conflictDest, false)
+	testutil.FailErr(t, "create conflict promotion", err)
+	collisionPath := filepath.Clean(conflictSource) + ".paintedwolf-promote-removal"
+	testutil.FailErr(t, "seed unknown collision", os.WriteFile(collisionPath, []byte("keep-me"), 0o600))
+
+	// Startup recovery hits removal_conflict, preserves collision, does not fail boot.
+	testutil.FailErr(t, "startup recovery with collision", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+	held, err := reg.Get(ctx, pConflict.ID)
+	testutil.FailErr(t, "get conflict project", err)
+	if held.Promotion == nil || held.Promotion.Phase != project.PromotionCommitted || held.Promotion.RecoveryCode != project.PromotionRecoveryRemovalConflict {
+		t.Fatalf("conflict promotion = %#v want committed removal_conflict", held.Promotion)
+	}
+
+	// Periodic sweep preserves the collision and cleans an orphan sibling.
+	dataDir := filepath.Dir(filepath.Dir(conflictSource))
+	orphanDir := filepath.Join(filepath.Dir(conflictSource), "orphan-dir")
+	testutil.FailErr(t, "seed orphan dir", os.MkdirAll(orphanDir, 0o700))
+	removed, err := project.ReconcileHostStorage(dataDir, map[string]struct{}{pConflict.ID: {}})
+	testutil.FailErr(t, "periodic sweep", err)
+	if removed != 1 {
+		t.Fatalf("removed = %d want 1", removed)
+	}
+	if _, statErr := os.Lstat(orphanDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("orphan survived sweep: %v", statErr)
+	}
+	if data, readErr := os.ReadFile(collisionPath); readErr != nil || string(data) != "keep-me" {
+		t.Fatalf("collision after sweep = %q err=%v", data, readErr)
+	}
+
+	// Retry while collision exists still preserves collision.
+	testutil.FailErr(t, "retry recovery while collision exists", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+	if data, readErr := os.ReadFile(collisionPath); readErr != nil || string(data) != "keep-me" {
+		t.Fatalf("collision after retry = %q err=%v", data, readErr)
+	}
+
+	// Remove collision, then retry recovery to complete cleanly.
+	testutil.FailErr(t, "remove collision", os.Remove(collisionPath))
+	testutil.FailErr(t, "retry recovery after collision removed", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+	done, err := reg.Get(ctx, pConflict.ID)
+	testutil.FailErr(t, "get finished conflict project", err)
+	if done.Promotion != nil {
+		t.Fatalf("promotion still present after collision removed: %#v", done.Promotion)
+	}
+}
+
+func TestPromotionRecoveryClearsVerifiedResidualAndPropagatesStoreFailure(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := t.Context()
+	var store db.Handle
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
+		store = deps.Core.Store.DB()
+	})
+	engine := srv.Admin.Project.Promotion.PromotionEngine()
+
+	p, err := reg.Create(ctx, project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	source := p.Roots[0].Path
+	testutil.FailErr(t, "seed draft", os.WriteFile(filepath.Join(source, "note.txt"), []byte("note"), 0o600))
+	_, err = engine.Create(ctx, p.ID, t.TempDir(), false)
+	testutil.FailErr(t, "queue promotion", err)
+	testutil.FailErr(t, "complete promotion", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+
+	// Record unowned_draft_content residual while the unowned path still exists.
+	testutil.FailErr(t, "recreate unowned draft", os.MkdirAll(source, 0o700))
+	testutil.FailErr(t, "write unowned file", os.WriteFile(filepath.Join(source, "keep.txt"), []byte("keep"), 0o600))
+	_, err = store.ExecContext(ctx, `UPDATE projects SET promotion_residual_code = ?, promotion_residual_path = ? WHERE id = ?`,
+		string(project.PromotionResidualUnownedDraft), source, p.ID)
+	testutil.FailErr(t, "seed residual", err)
+
+	// While unowned path exists, RecoverPromotions preserves both files and residual facts.
+	testutil.FailErr(t, "recover with residual present", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+	withResidual, err := reg.Get(ctx, p.ID)
+	testutil.FailErr(t, "get with residual", err)
+	if withResidual.PromotionResidual == nil || withResidual.PromotionResidual.Code != project.PromotionResidualUnownedDraft {
+		t.Fatalf("residual cleared prematurely: %#v", withResidual.PromotionResidual)
+	}
+
+	// Once user removes the unowned path, RecoverPromotions verifies and clears residual facts.
+	testutil.FailErr(t, "remove unowned draft", os.RemoveAll(source))
+	testutil.FailErr(t, "recover after residual removed", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+	cleared, err := reg.Get(ctx, p.ID)
+	testutil.FailErr(t, "get after residual cleared", err)
+	if cleared.PromotionResidual != nil {
+		t.Fatalf("residual not cleared after verified removal: %#v", cleared.PromotionResidual)
+	}
+
+	// Structural store failure must propagate without destructive recovery.
+	p2, err := reg.Create(ctx, project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create second draft", err)
+	source2 := p2.Roots[0].Path
+	testutil.FailErr(t, "seed second draft", os.WriteFile(filepath.Join(source2, "keep2.txt"), []byte("keep2"), 0o600))
+	_, err = engine.Create(ctx, p2.ID, t.TempDir(), false)
+	testutil.FailErr(t, "queue second promotion", err)
+
+	origRegistry := srv.Admin.Project.Promotion.Registry
+	srv.Admin.Project.Promotion.Registry = failingStoreRegistry{Registry: origRegistry, err: sql.ErrConnDone}
+	defer func() { srv.Admin.Project.Promotion.Registry = origRegistry }()
+
+	if recErr := srv.Admin.Project.Promotion.RecoverPromotions(ctx); !errors.Is(recErr, sql.ErrConnDone) {
+		t.Fatalf("RecoverPromotions error = %v want sql.ErrConnDone", recErr)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(source2, "keep2.txt")); readErr != nil || string(data) != "keep2" {
+		t.Fatalf("draft destroyed on structural store failure: %q err=%v", data, readErr)
+	}
+}
+
+type failingStoreRegistry struct {
+	project.Registry
+	err error
+}
+
+func (r failingStoreRegistry) ListPromotions(context.Context) ([]project.Promotion, error) {
+	return nil, r.err
 }

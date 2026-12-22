@@ -40,7 +40,15 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 		return
 	}
 	p, err := s.Registry.Get(ctx, projectID)
-	if err != nil || p == nil || p.Promotion == nil {
+	if err != nil || p == nil {
+		return
+	}
+	if p.Promotion == nil {
+		if p.PromotionResidual != nil {
+			if cleared, changed, clearErr := s.Registry.ClearPromotionResidual(ctx, projectID); clearErr == nil && changed && cleared != nil {
+				s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, cleared)
+			}
+		}
 		return
 	}
 	quiescent, err := s.Sessions.ProjectControl.ProjectPromoteQuiescent(ctx, projectID)
@@ -106,7 +114,8 @@ func (s *Promotion) PromotionEngine() *project.PromotionEngine {
 }
 
 // RecoverPromotions resumes every durable promotion intent during boot. A
-// failed promotion step stays recorded on its own project and does not stop boot.
+// per-project step failure or recoverable busy/contention state stays confined
+// to its project and does not stop boot; structural store failures propagate.
 func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	promotions, err := s.Registry.ListPromotions(ctx)
 	if err != nil {
@@ -123,11 +132,55 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 			}
 			continue
 		}
+		if isRecoverablePromotionDeferral(runErr) {
+			slog.WarnContext(ctx, "project promotion recovery deferred", "project_id", promotion.ProjectID, "err", runErr)
+			continue
+		}
 		if runErr != nil {
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
 			continue
 		}
 		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	}
-	return errors.Join(recoveryErr, s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached))
+	if recoveryErr != nil {
+		return recoveryErr
+	}
+	if err := s.reconcilePromotionResiduals(ctx); err != nil {
+		return err
+	}
+	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached)
+}
+
+func isRecoverablePromotionDeferral(err error) bool {
+	return errors.Is(err, project.ErrProjectBusy) ||
+		errors.Is(err, project.ErrMutationInProgress) ||
+		errors.Is(err, project.ErrPromotionConflict) ||
+		errors.Is(err, project.ErrNotFound) ||
+		errors.Is(err, project.ErrPromotionNotFound)
+}
+
+func (s *Promotion) reconcilePromotionResiduals(ctx context.Context) error {
+	projects, err := s.Registry.List(ctx)
+	if err != nil {
+		return err
+	}
+	var storeErr error
+	for i := range projects {
+		if projects[i].Promotion != nil || projects[i].PromotionResidual == nil {
+			continue
+		}
+		cleared, changed, clearErr := s.Registry.ClearPromotionResidual(ctx, projects[i].ID)
+		if errors.Is(clearErr, project.ErrPromotionResidualUnverified) || errors.Is(clearErr, project.ErrNotFound) {
+			slog.WarnContext(ctx, "project promotion residual could not be verified", "project_id", projects[i].ID, "err", clearErr)
+			continue
+		}
+		if clearErr != nil {
+			storeErr = errors.Join(storeErr, fmt.Errorf("project %s residual: %w", projects[i].ID, clearErr))
+			continue
+		}
+		if changed && cleared != nil {
+			s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, cleared)
+		}
+	}
+	return storeErr
 }

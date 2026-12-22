@@ -36,6 +36,7 @@ func removeTreePostOrder(path string, beforeRemove func(string) error) error {
 	if err != nil {
 		return err
 	}
+	var errs []error
 	if info.IsDir() {
 		entries, err := os.ReadDir(path)
 		if err != nil {
@@ -43,9 +44,12 @@ func removeTreePostOrder(path string, beforeRemove func(string) error) error {
 		}
 		for _, entry := range entries {
 			if err := removeTreePostOrder(filepath.Join(path, entry.Name()), beforeRemove); err != nil {
-				return err
+				errs = append(errs, err)
 			}
 		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
 	if beforeRemove != nil {
 		if err := beforeRemove(path); err != nil {

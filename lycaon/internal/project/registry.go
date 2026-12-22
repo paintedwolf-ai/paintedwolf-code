@@ -192,6 +192,7 @@ type Registry interface {
 	MarkPromotionDraftMoved(ctx context.Context, projectID string) error
 	CommitPromotion(ctx context.Context, projectID string) (*Project, error)
 	DeletePromotion(ctx context.Context, projectID string, residual *PromotionResidual) error
+	ClearPromotionResidual(ctx context.Context, projectID string) (*Project, bool, error)
 	CancelPromotion(ctx context.Context, projectID string) (*Project, error)
 	TouchLastOpened(ctx context.Context, id string) (movedToFront bool, err error)
 	AttachRoot(ctx context.Context, id string, params AttachRootParams) (*RootChange, error)
