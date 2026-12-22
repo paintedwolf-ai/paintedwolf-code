@@ -326,6 +326,61 @@
         }
       ]
     },
+    "source_workspace": {
+      "source": "pkg/api.SourceWorkspace",
+      "examples": [
+        {
+          "inventory": {
+            "complete": true,
+            "completed_at": "2026-01-02T03:04:05Z",
+            "indexed_files": 1,
+            "roots_generation": 1,
+            "source_snapshot_id": "source_snapshot_id",
+            "started_at": "2026-01-02T03:04:05Z",
+            "status": "status",
+            "worktree_epoch": "worktree_epoch"
+          },
+          "outside_root_id": "outside_root_id",
+          "roots": [
+            {
+              "branch_id": "branch_id",
+              "id": "id",
+              "path": "path",
+              "repo_id": "repo_id",
+              "watch": {
+                "policy_unwatched": 1,
+                "recursive": true,
+                "state": "state",
+                "unwatched_directories": 1,
+                "watch_limit_reached": true
+              },
+              "worktree_id": "worktree_id"
+            }
+          ],
+          "session_scoped": true,
+          "workspace_id": "workspace_id"
+        }
+      ]
+    },
+    "source_workspace_root": {
+      "source": "pkg/api.SourceWorkspaceRoot",
+      "examples": [
+        {
+          "branch_id": "branch_id",
+          "id": "id",
+          "path": "path",
+          "repo_id": "repo_id",
+          "watch": {
+            "policy_unwatched": 1,
+            "recursive": true,
+            "state": "state",
+            "unwatched_directories": 1,
+            "watch_limit_reached": true
+          },
+          "worktree_id": "worktree_id"
+        }
+      ]
+    },
     "startup_record": {
       "source": "internal/startupprotocol.Reporter output",
       "examples": [
