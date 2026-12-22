@@ -14,14 +14,11 @@ import (
 	"github.com/flosch/pongo2/v6"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -220,8 +217,12 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 	}
 	slices.Sort(audit.AllStockSkillNames)
 
-	processState := func(label, overlayID, profileID string, profiles []sandbox.ToolProfile, sessionMode api.SessionMode, posture api.SessionPosture, auth hoststate.TurnAuthority, effectiveSkills []skills.Skill, recordImplement bool) error {
-		fp := auth.Digest + "|" + auth.Reader.Fingerprint() + "|" + string(sessionMode) + "|" + string(posture) + "|" + profileID + "|" + skillsKey(effectiveSkills)
+	processState := func(label, overlayID, catalogRev, profileID string, profiles []sandbox.ToolProfile, sessionMode api.SessionMode, posture api.SessionPosture, auth hoststate.TurnAuthority, effectiveSkills []skills.Skill, recordImplement bool) error {
+		activeSkills := loaded
+		if effectiveSkills != nil {
+			activeSkills = effectiveSkills
+		}
+		fp := auth.Digest + "|" + auth.Reader.Fingerprint() + "|" + string(sessionMode) + "|" + string(posture) + "|" + profileID + "|" + catalogRev
 		if seenReaderFP[fp] {
 			return nil
 		}
@@ -239,13 +240,9 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		varsWithCfg["configuration"] = map[string]any{}
 
 		var admitted []skills.Skill
-		renderedBody := make(map[string]string, len(loaded))
-		for _, sk := range loaded {
+		renderedBody := make(map[string]string, len(activeSkills))
+		for _, sk := range activeSkills {
 			if sk.Project {
-				continue
-			}
-			// If an overlay removed the skill's pack, only test skills in effectiveSkills.
-			if len(effectiveSkills) > 0 && !slices.ContainsFunc(effectiveSkills, func(e skills.Skill) bool { return e.Name == sk.Name }) {
 				continue
 			}
 			if strings.TrimSpace(sk.Metadata["host_resources"]) != "" && !hasProcExec {
@@ -271,15 +268,15 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 				audit.DeferredCommandImplementSkills[sk.Name] = true
 			}
 
-			parts, rErr := renderSkillCachedWithDigest(ctx, cache, stock.Catalog.Revision, sk, varsWithCfg)
+			parts, rErr := renderSkillCachedWithDigest(ctx, cache, catalogRev, sk, varsWithCfg)
 			if rErr != nil {
 				return rErr
 			}
 			if len(parts) > 0 {
 				renderedBody[sk.Name] = parts[0].Text
 			}
-			pairKey := fmt.Sprintf("%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v",
-				sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
+			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v",
+				catalogRev, sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
 				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_ask_user_secret"],
 				vars["session_scratch_dir"], vars["on_worker_branch"])
 			if !seenRenderAuth[pairKey] {
@@ -294,13 +291,12 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			}
 		}
 
-		preloadKey := fmt.Sprintf("%s|%s|%t", profileID, auth.Reader.Fingerprint(), slices.Contains(auth.Offered, "skills_read"))
-		var preloadInj *prompts.InjectRenderer
-		if !seenPreloadFP[preloadKey] {
+		preloadKey := profileID + "|" + auth.Digest + "|" + auth.Reader.Fingerprint() + "|" + catalogRev + "|" + skillNamesKey(admitted)
+		checkInjections := !seenPreloadFP[preloadKey]
+		if checkInjections {
 			seenPreloadFP[preloadKey] = true
-			preloadInj = injRenderer
 		}
-		verifySkillDiscoveryAndPreloads(ctx, preloadInj, label, profileID, auth, admitted, renderedBody, &audit)
+		verifySkillDiscoveryAndPreloads(ctx, injRenderer, label, profileID, auth, admitted, renderedBody, checkInjections, &audit)
 		return nil
 	}
 
@@ -309,27 +305,34 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		return audit, err
 	}
 	overlaySkillsCache := map[string][]skills.Skill{}
-	effectiveSkillsOf := func(overlay hoststate.PackOverlay) ([]skills.Skill, error) {
+	effectiveSkillsOf := func(overlay hoststate.PackOverlay) ([]skills.Skill, string, error) {
 		if overlay.Catalog == nil || overlay.ID == "stock" {
-			return nil, nil
+			return nil, stock.Catalog.Revision, nil
+		}
+		rev := overlay.Catalog.Revision
+		if rev == "" {
+			rev = "overlay:" + overlay.ID
 		}
 		if cached, found := overlaySkillsCache[overlay.ID]; found {
-			return cached, nil
+			return cached, rev, nil
 		}
 		cached, diags := extpacks.LoadEffectiveSkills(overlay.Catalog)
 		if extpacks.HasErrorDiagnostic(diags) {
-			return nil, fmt.Errorf("load skills for overlay %s: %+v", overlay.ID, diags)
+			return nil, "", fmt.Errorf("load skills for overlay %s: %+v", overlay.ID, diags)
+		}
+		if cached == nil {
+			cached = []skills.Skill{}
 		}
 		overlaySkillsCache[overlay.ID] = cached
-		return cached, nil
+		return cached, rev, nil
 	}
 	for _, cp := range coordPairs {
 		st := cp.state
-		overlaySkills, err := effectiveSkillsOf(st.Overlay)
+		overlaySkills, catalogRev, err := effectiveSkillsOf(st.Overlay)
 		if err != nil {
 			return audit, err
 		}
-		if err := processState(st.ID, st.PackOverlayID, prompts.CoordinatorProfileID, overlayProfiles(stock, st.Overlay), st.SessionMode, st.Posture, cp.auth, overlaySkills, false); err != nil {
+		if err := processState(st.ID, st.PackOverlayID, catalogRev, prompts.CoordinatorProfileID, overlayProfiles(stock, st.Overlay), st.SessionMode, st.Posture, cp.auth, overlaySkills, false); err != nil {
 			return audit, err
 		}
 	}
@@ -339,7 +342,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		return audit, err
 	}
 	for _, wp := range workerPairs {
-		overlaySkills, err := effectiveSkillsOf(wp.ws.Overlay)
+		overlaySkills, catalogRev, err := effectiveSkillsOf(wp.ws.Overlay)
 		if err != nil {
 			return audit, err
 		}
@@ -348,7 +351,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			wp.ws.Loading == hoststate.WorkerLoadingStickyOnly &&
 			wp.ws.Posture == api.SessionPostureBuild && wp.ws.ParentSessionMode == api.SessionModeAgent &&
 			wp.ws.RootCount == 1 && wp.ws.HasGit && !wp.ws.CommandExternalHidden
-		if err := processState(wp.ws.ID, overlayID, wp.ws.ToolProfile, overlayProfiles(stock, wp.ws.Overlay), wp.ws.ParentSessionMode, wp.ws.Posture, wp.auth, overlaySkills, recImpl); err != nil {
+		if err := processState(wp.ws.ID, overlayID, catalogRev, wp.ws.ToolProfile, overlayProfiles(stock, wp.ws.Overlay), wp.ws.ParentSessionMode, wp.ws.Posture, wp.auth, overlaySkills, recImpl); err != nil {
 			return audit, err
 		}
 	}
@@ -358,7 +361,11 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		return audit, err
 	}
 	for _, sb := range boundaryAuths {
-		if err := processState(sb.label, "", sb.profileID, stock.Profiles, sb.mode, sb.posture, sb.auth, sb.onlySkills, false); err != nil {
+		rev := stock.Catalog.Revision
+		if sb.onlySkills != nil {
+			rev = boundarySkillsRevision(stock.Catalog.Revision, sb.onlySkills)
+		}
+		if err := processState(sb.label, "", rev, sb.profileID, stock.Profiles, sb.mode, sb.posture, sb.auth, sb.onlySkills, false); err != nil {
 			return audit, err
 		}
 	}
@@ -420,8 +427,8 @@ func compileSkillTemplateCached(unitID, text string) (compiledSkillUnit, error) 
 	return entry, nil
 }
 
-func skillMarkdownResourcesCached(sk skills.Skill) ([]cachedSkillResource, error) {
-	key := sk.Name + "\x00" + sk.PackID + "\x00" + sk.UnitID + "\x00" + sk.Dir
+func skillMarkdownResourcesCached(catalogRev string, sk skills.Skill) ([]cachedSkillResource, error) {
+	key := catalogRev + "\x00" + sk.Name + "\x00" + sk.PackID + "\x00" + sk.UnitID + "\x00" + sk.Dir
 	if v, ok := skillResourcesCache.Load(key); ok {
 		return v.([]cachedSkillResource), nil
 	}
@@ -493,7 +500,7 @@ func renderSkillCachedWithDigest(
 	if err != nil {
 		return nil, err
 	}
-	resources, err := skillMarkdownResourcesCached(sk)
+	resources, err := skillMarkdownResourcesCached(catalogRev, sk)
 	if err != nil {
 		return nil, err
 	}
@@ -516,6 +523,7 @@ func verifySkillDiscoveryAndPreloads(
 	auth hoststate.TurnAuthority,
 	admitted []skills.Skill,
 	renderedBody map[string]string,
+	checkInjections bool,
 	audit *SkillSurfaceAudit,
 ) {
 	surface := prompts.AgentPromptSurface{FullCatalog: true}
@@ -545,151 +553,19 @@ func verifySkillDiscoveryAndPreloads(
 	for _, row := range rows {
 		name, _ := row["name"].(string)
 		if !admittedSet[name] {
-			audit.Violations = append(audit.Violations, fmt.Sprintf("%s discovery listing includes excluded skill %q", label, name))
+			audit.Violations = append(audit.Violations, fmt.Sprintf("%s discovery listing includes excluded or repeated skill %q", label, name))
 		}
+		delete(admittedSet, name)
+	}
+	if hasSkillsRead && len(admittedSet) > 0 {
+		audit.Violations = append(audit.Violations, fmt.Sprintf("%s discovery listing omitted admitted skills %v", label, sortedKeys(admittedSet)))
 	}
 
-	if len(admitted) == 0 || injRenderer == nil {
+	if len(admitted) == 0 || !checkInjections {
 		return
 	}
-	// Exercise both resource-bearing and resource-free skill preloads and
-	// pointers; assembly names a fitted skill whether or not skills_read is
-	// offered (skillPointerInject).
-	for _, sk := range admitted {
-		if len(sk.Resources) > 0 || sk.Name == admitted[0].Name {
-			bodyText := renderedBody[sk.Name]
-			if bodyText == "" {
-				continue
-			}
-			triggerTool := "command"
-			if len(auth.Offered) > 0 {
-				triggerTool = auth.Offered[0]
-			}
-			procBlock, procErr := inject.RenderSkillProcedureBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillPreload{
-				Name:      sk.Name,
-				Body:      bodyText,
-				Tool:      triggerTool,
-				Resources: sk.Resources,
-			})
-			if procErr != nil {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("%s RenderSkillProcedureBlock(%s): %v", label, sk.Name, procErr))
-			} else if strings.TrimSpace(procBlock) != "" {
-				audit.PreloadProcedureChecks++
-			}
-			ptrBlock, ptrErr := inject.RenderSkillPointerBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillRank{Name: sk.Name})
-			if ptrErr != nil {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("%s RenderSkillPointerBlock(%s): %v", label, sk.Name, ptrErr))
-			} else if strings.TrimSpace(ptrBlock) != "" {
-				audit.PreloadPointerChecks++
-			}
-			if len(sk.Resources) > 0 {
-				break
-			}
-		}
-	}
-}
-
-func verifyWarmColdSkillSchemaNarrowing(ctx context.Context, stock *Stock, loaded []skills.Skill, audit *SkillSurfaceAudit) error {
-	var secretSkill, hostResSkill *skills.Skill
-	for i := range loaded {
-		if loaded[i].Name == "use-secrets-without-reading-them" {
-			secretSkill = &loaded[i]
-		}
-		if loaded[i].Name == "work-with-github" {
-			hostResSkill = &loaded[i]
-		}
-	}
-	askMeta, ok := stock.Schemas.ToolMeta("ask_user")
-	if !ok {
-		return fmt.Errorf("missing ask_user schema")
-	}
-	verifyMeta, ok := stock.Schemas.ToolMeta("verify")
-	if !ok {
-		return fmt.Errorf("missing verify schema")
-	}
-	cmdMeta, ok := stock.Schemas.ToolMeta("command")
-	if !ok {
-		return fmt.Errorf("missing command schema")
-	}
-	wideAsk := toolschema.ProjectToolArgsSchema("ask_user", askMeta.ArgsSchema, toolschema.ProjectOptions{AskMode: false})
-	narrowAsk := toolschema.ProjectToolArgsSchema("ask_user", askMeta.ArgsSchema, toolschema.ProjectOptions{AskMode: true})
-	wideVerify := toolschema.ProjectToolArgsSchema("verify", verifyMeta.ArgsSchema, toolschema.ProjectOptions{})
-	narrowVerify := map[string]any{"type": "object", "properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}}}
-	wideCmd := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{CommandReadOnly: false})
-	narrowCmd := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{CommandReadOnly: true})
-
-	prof := sandbox.ToolProfile{
-		ID:             "narrow_probe",
-		Tools:          map[string]bool{"ask_user": true, "verify": true, "command": true, "secret_generate": true, "secret_list": true},
-		CommandEffects: toolcontract.CommandEffects(0xFF),
-	}
-	offered := []string{"ask_user", "command", "secret_generate", "secret_list", "verify"}
-	loadedMap := map[string]bool{"ask_user": true, "command": true, "secret_generate": true, "secret_list": true, "verify": true}
-
-	buildReader := func(wide bool) (prompts.Reader, error) {
-		proj := map[string]map[string]any{"ask_user": narrowAsk, "verify": narrowVerify, "command": narrowCmd}
-		if wide {
-			proj = map[string]map[string]any{"ask_user": wideAsk, "verify": wideVerify, "command": wideCmd}
-		}
-		return prompts.NewReader(prompts.HostFacts{
-			Profiles:  []sandbox.ToolProfile{prof},
-			Schemas:   stock.Schemas,
-			RootCount: 1,
-			HasGit:    true,
-			WebSearch: true,
-		}, prompts.TurnProjection{
-			ProfileID:        "narrow_probe",
-			Offered:          readerDeclaredOffer([]sandbox.ToolProfile{prof}, "narrow_probe", offered, loadedMap),
-			ProjectedSchemas: proj,
-			Declared:         true,
-		})
-	}
-	wideR, err := buildReader(true)
-	if err != nil {
-		return err
-	}
-	narrowR, err := buildReader(false)
-	if err != nil {
-		return err
-	}
-	for _, wideFirst := range []bool{true, false} {
-		seq := []struct {
-			wide bool
-			r    prompts.Reader
-		}{{wideFirst, wideR}, {!wideFirst, narrowR}}
-		if !wideFirst {
-			seq = []struct {
-				wide bool
-				r    prompts.Reader
-			}{{false, narrowR}, {true, wideR}}
-		}
-		for _, step := range seq {
-			vars, vErr := prompts.SkillVars(step.r)
-			if vErr != nil {
-				return vErr
-			}
-			if got, _ := vars["can_ask_user_secret"].(bool); got != step.wide {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold schema narrowing (wideFirst=%t, wide=%t): can_ask_user_secret=%t", wideFirst, step.wide, got))
-			}
-			if hostResSkill != nil {
-				if got := toolvocab.SkillToolsOfferedForReader(*hostResSkill, step.r); got != step.wide {
-					audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold host_resources skill %s (wideFirst=%t, wide=%t): offered=%t", hostResSkill.Name, wideFirst, step.wide, got))
-				}
-			}
-			if secretSkill != nil {
-				parts, rErr := RenderSkill(ctx, *secretSkill, vars)
-				if rErr != nil {
-					return rErr
-				}
-				joined := parts[0].Text
-				if !step.wide && strings.Contains(joined, "response_type: secret") {
-					audit.Violations = append(audit.Violations, fmt.Sprintf("narrowed ask_user render leaked response_type: secret (wideFirst=%t)", wideFirst))
-				}
-			}
-			audit.WarmColdNarrowingChecks++
-		}
-	}
-	return nil
+	verifySkillInjections(label, auth, admitted, audit)
+	instrumentSkillGuidanceBranches(ctx, injRenderer, label, profileID, auth, admitted, renderedBody, audit)
 }
 
 // StockSkills loads the stock pack skills with their bundled resources; a
