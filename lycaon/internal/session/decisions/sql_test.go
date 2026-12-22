@@ -34,10 +34,10 @@ func seedWorkerJobWithRound(t *testing.T, database *db.Store, jobID, parentSessi
 	workerID := "worker-" + childSessionID
 	_, err = database.ExecContext(ctx, `
 		INSERT OR IGNORE INTO workers (
-			id, session_id, child_session_id, name, agent_type, role, scope_mode,
-			created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'implementer', 'worker', 'read_only', ?, ?)`,
-		workerID, parentSessionID, childSessionID, workerID, now, now,
+			id, project_id, session_id, child_session_id, name, agent_type, scope_mode,
+			operation_id, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, 'implementer', 'read', 'op-seed', ?, ?)`,
+		workerID, testdbseed.DefaultProjectID, parentSessionID, childSessionID, workerID, now, now,
 	)
 	testutil.FailErr(t, "insert worker", err)
 	_, err = database.ExecContext(ctx, `

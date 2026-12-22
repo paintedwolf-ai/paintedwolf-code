@@ -302,9 +302,10 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	}
 
 	var curCount, oldVerifCount int
-	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log_session_seq WHERE session_id = 'coord-1' AND epoch = ?`, newEpoch).Scan(&curCount)
+	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log_session_seq WHERE session_id = 'coord-1' AND epoch = ? AND perm_scope = ?`, newEpoch, questionledgers.PermScopeAll).Scan(&curCount)
 	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, oldVerif.GlobalSeq).Scan(&oldVerifCount)
 	if curCount != 3 || oldVerifCount != 1 {
+		_ = tx.Rollback()
 		t.Fatalf("post-prune counts: current_epoch=%d (want 3), old_verif=%d (want 1)", curCount, oldVerifCount)
 	}
 	if err := tx.Commit(); err != nil {
