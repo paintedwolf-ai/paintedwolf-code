@@ -14,3 +14,10 @@ func directoryStampOf(info os.FileInfo) DirectoryStamp {
 	}
 	return stamp
 }
+
+// entryChangeFloor is the earliest time an entry change would rewrite: adding,
+// removing or renaming an entry sets both times to the same instant, so the
+// stamp stays unmoved only when both already sit in that instant's step.
+func entryChangeFloor(s DirectoryStamp) int64 {
+	return min(s.Modified, s.Changed)
+}
