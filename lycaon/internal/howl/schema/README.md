@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 6e64af8a3bfdc9964efc32c28dd1597ace34b6bc277a0c6be641e2967973e085
+DDL SHA-256 a41002bdbdf6234562fcff2d663c60c88a4ece42ccabd8e855e1924d64e487ac
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -274,25 +274,25 @@ CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL,
 ## git_commits
 
 ```sql
-CREATE TABLE git_commits(sha TEXT NOT NULL PRIMARY KEY, author_time TEXT NOT NULL, commit_time TEXT NOT NULL, subject TEXT NOT NULL, parent_count INTEGER NOT NULL, first_parent TEXT);
+CREATE TABLE git_commits(root_id TEXT NOT NULL, sha TEXT NOT NULL, author_time TEXT NOT NULL, commit_time TEXT NOT NULL, subject TEXT NOT NULL, parent_count INTEGER NOT NULL, first_parent TEXT, PRIMARY KEY(root_id,sha));
 ```
 
 ## git_commit_files
 
 ```sql
-CREATE TABLE git_commit_files(sha TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, old_path TEXT, added INTEGER, deleted INTEGER, PRIMARY KEY(sha,path));
+CREATE TABLE git_commit_files(root_id TEXT NOT NULL, sha TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, old_path TEXT, added INTEGER, deleted INTEGER, PRIMARY KEY(root_id,sha,path));
 ```
 
 ## git_refs
 
 ```sql
-CREATE TABLE git_refs(name TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, sha TEXT NOT NULL, is_head INTEGER NOT NULL);
+CREATE TABLE git_refs(root_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, sha TEXT NOT NULL, is_head INTEGER NOT NULL, PRIMARY KEY(root_id,name));
 ```
 
 ## git_status
 
 ```sql
-CREATE TABLE git_status(path TEXT NOT NULL PRIMARY KEY, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL);
+CREATE TABLE git_status(root_id TEXT NOT NULL, path TEXT NOT NULL, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL, PRIMARY KEY(root_id,path));
 ```
 
 ## howl.investigations
@@ -515,4 +515,16 @@ CREATE TABLE command_results(rerun_key TEXT NOT NULL PRIMARY KEY, command TEXT N
 
 ```sql
 CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, method TEXT NOT NULL, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
+```
+
+## records.coverage
+
+```sql
+CREATE TABLE coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL);
+```
+
+## records.diagnostics
+
+```sql
+CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
 ```

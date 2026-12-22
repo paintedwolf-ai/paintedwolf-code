@@ -558,3 +558,21 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+  coverage:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  diagnostics:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none

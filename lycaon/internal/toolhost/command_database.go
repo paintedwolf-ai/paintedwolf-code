@@ -5,12 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/gitrelations"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -210,6 +215,8 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, err
 	}
 	attach := databaseAnalysis(parent, parser, frame)
+	var rootReadersMu sync.Mutex
+	rootReaders := map[string]*recordrelations.Readers{}
 	base, err := frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
 		for _, r := range tc.Source.Roots {
 			if r.ID != rootID || r.Outside {
@@ -228,7 +235,19 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			capture, closeReads := revisions.InventorySources(tc, rootID)
 			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
-			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
+			boundReaders := composeRootRecordReaders(tc, r, scope)
+			rootReadersMu.Lock()
+			rootReaders[key] = boundReaders
+			rootReadersMu.Unlock()
+			return source, databaseRelease(func() error {
+				rootReadersMu.Lock()
+				delete(rootReaders, key)
+				rootReadersMu.Unlock()
+				err := source.Close()
+				view.Close()
+				closeReads()
+				return err
+			}), nil
 		}
 		return nil, nil, workspace.ErrUnavailable
 	})
@@ -250,16 +269,21 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
 		reachPtr = &reach
 	}
-	if reachPtr != nil || tc.Host.RecordReaders != nil {
-		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders}, nil
-	}
-	return base, nil
+	return &reachBroker{
+		Broker:        base,
+		reach:         reachPtr,
+		readers:       tc.Host.RecordReaders,
+		rootReadersMu: &rootReadersMu,
+		rootReaders:   rootReaders,
+	}, nil
 }
 
 type reachBroker struct {
 	shell.Broker
-	reach   *recordrelations.Reach
-	readers *recordrelations.Readers
+	reach         *recordrelations.Reach
+	readers       *recordrelations.Readers
+	rootReadersMu *sync.Mutex
+	rootReaders   map[string]*recordrelations.Readers
 }
 
 func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
@@ -270,10 +294,105 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 	if b.reach != nil {
 		lease.Reach = b.reach
 	}
-	if b.readers != nil && lease.RecordReaders == nil {
-		lease.RecordReaders = b.readers
+	if lease.RecordReaders == nil {
+		if !lease.Records && b.rootReadersMu != nil {
+			b.rootReadersMu.Lock()
+			rr := b.rootReaders[lease.RootID]
+			b.rootReadersMu.Unlock()
+			if rr != nil {
+				lease.RecordReaders = rr
+			}
+		}
+		if lease.RecordReaders == nil && b.readers != nil {
+			lease.RecordReaders = b.readers
+		}
 	}
 	return lease, nil
+}
+
+// composeRootRecordReaders is the shared per-root reader composition point
+// across session-level readers, root-scoped providers (tc.Host.RootRecordReaders),
+// and the root's lazy Git relation reader.
+func composeRootRecordReaders(tc tools.ToolContext, root projectroot.RootRef, scope sandbox.CompiledReadScope) *recordrelations.Readers {
+	var out recordrelations.Readers
+	if tc.Host.RecordReaders != nil {
+		out = *tc.Host.RecordReaders
+	}
+	if tc.Host.RootRecordReaders != nil {
+		if perRoot := tc.Host.RootRecordReaders(root.ID); perRoot != nil {
+			mergeRecordReaders(&out, perRoot)
+		}
+	}
+	// Resolve the actor's authoritative branch view: when the caller is a worker
+	// session whose isolated worktree root is unavailable, refuse to silently
+	// read the coordinator's physical HEAD by marking the view unavailable.
+	rootDir := root.Path
+	viewUnavailable := false
+	if branch, err := tc.SourceBranch(root.ID); err != nil {
+		viewUnavailable = true
+	} else if branch.IsWorker() && strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" {
+		viewUnavailable = true
+	}
+	reader := gitrelations.NewReader(gitrelations.Config{
+		RootID:          root.ID,
+		RootDir:         rootDir,
+		ViewUnavailable: viewUnavailable,
+		PathVisible: func(rel string) bool {
+			if !fs.ValidPath(rel) || rel == "." || strings.Contains(rel, "\\") {
+				return false
+			}
+			if scope.Filter == nil {
+				return true
+			}
+			for i, r := range rel {
+				if r == '/' && !scope.Filter(rel[:i], true) {
+					return false
+				}
+			}
+			return scope.Filter(rel, false)
+		},
+		DraftPaths: func(ctx context.Context) (map[string]bool, error) {
+			docs, ok := tools.ProjectDocuments(tc)
+			if !ok {
+				return nil, nil
+			}
+			branch, err := tc.SourceBranch(root.ID)
+			if err != nil {
+				return nil, err
+			}
+			drafts := map[string]bool{}
+			err = docs.VisitUnsavedDocuments(ctx, tc.Identity.ProjectID, branch, root.ID, "", true, func(state tools.EditorDocumentState) error {
+				if state.RootID != root.ID || state.ID == "" || !fs.ValidPath(state.Path) || strings.Contains(state.Path, "\\") {
+					return nil
+				}
+				drafts[state.Path] = true
+				return ctx.Err()
+			})
+			return drafts, err
+		},
+	})
+	var gitOnly recordrelations.Readers
+	reader.Bind(&gitOnly)
+	fillNilRecordReaders(&out, &gitOnly)
+	return &out
+}
+
+func mergeRecordReaders(dst, src *recordrelations.Readers) {
+	dv, sv := reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem()
+	for i := range dv.NumField() {
+		if !sv.Field(i).IsNil() {
+			dv.Field(i).Set(sv.Field(i))
+		}
+	}
+}
+
+func fillNilRecordReaders(dst, fallback *recordrelations.Readers) {
+	dv, fv := reflect.ValueOf(dst).Elem(), reflect.ValueOf(fallback).Elem()
+	for i := range dv.NumField() {
+		if dv.Field(i).IsNil() && !fv.Field(i).IsNil() {
+			dv.Field(i).Set(fv.Field(i))
+		}
+	}
 }
 
 // One invocation can acquire the same verified root more than once. Each

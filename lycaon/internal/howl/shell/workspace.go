@@ -166,6 +166,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
+	s.records.SetOrigin("main", main.RootID, "")
 	ok = true
 	return s, nil
 }
@@ -294,7 +295,11 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 		}
 	}
 	for _, o := range records {
-		s.policy.Objects[o.Name] = o
+		if _, exists := s.policy.Objects[o.Name]; exists {
+			s.policy.Objects[o.Qualified()] = o
+		} else {
+			s.policy.Objects[o.Name] = o
+		}
 	}
 	var n int
 	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&n); err != nil {
