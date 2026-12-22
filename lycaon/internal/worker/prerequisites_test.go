@@ -223,7 +223,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	depID, err := q.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
 		WorkspacePath: rootDir, AgentType: "repo-researcher",
-		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		Scope:  &api.TaskScope{Mode: api.TaskScopeModeRead},
 		Prompt: "consume", Brief: "consume", AfterWorkers: []string{r1ID},
 	})
 	testutil.FailErr(t, "enqueue dependent", err)
@@ -271,20 +271,16 @@ type assignmentRoundSpec struct {
 	changeDisp string // "", "shelved", "landed", "rejected"
 }
 
-// Invariant I11: across generated producer histories, every reader
-// (NextPendingWorkerJob, ClaimWorkerJob, PrerequisitePending,
-// WorkerPrerequisiteStates, and ListBlockedWorkerPrerequisites) agrees with
-// api.WorkerAssignmentReady and api.WorkerAssignmentState.
-func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) {
-	type scenario struct {
-		name      string
-		jobOnly   bool
-		closed    bool
-		rounds    []assignmentRoundSpec
-		wantBlock string // "", "failed", "rejected", "closed"
-	}
+type readinessParityScenario struct {
+	name      string
+	jobOnly   bool
+	closed    bool
+	rounds    []assignmentRoundSpec
+	wantBlock string // "", "failed", "rejected", "closed"
+}
 
-	var scenarios []scenario
+func buildReadinessParityScenarios() []readinessParityScenario {
+	var scenarios []readinessParityScenario
 
 	// 1. Job-only producers across modes, statuses, result statuses, and merge statuses.
 	for _, mode := range []api.TaskScopeMode{api.TaskScopeModeRead, api.TaskScopeModeWrite} {
@@ -299,16 +295,17 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 				}
 				for _, merge := range merges {
 					wantBlock := ""
-					if status == api.WorkerStatusFailed || status == api.WorkerStatusCanceled {
+					switch status {
+					case api.WorkerStatusFailed, api.WorkerStatusCanceled:
 						wantBlock = "failed"
-					} else if status == api.WorkerStatusComplete {
+					case api.WorkerStatusComplete:
 						if resStatus != "complete" && resStatus != "open" {
 							wantBlock = "rejected"
 						} else if mode == api.TaskScopeModeWrite && (merge == api.WorkerMergeStatusRejected || merge == api.WorkerMergeStatusOrphaned) {
 							wantBlock = "rejected"
 						}
 					}
-					scenarios = append(scenarios, scenario{
+					scenarios = append(scenarios, readinessParityScenario{
 						name:    fmt.Sprintf("job-only/%s/%s/%s/%s", mode, status, resStatus, merge),
 						jobOnly: true,
 						rounds: []assignmentRoundSpec{{
@@ -372,7 +369,7 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 				} else if f.settled && (f.merge == api.WorkerMergeStatusRejected || f.merge == api.WorkerMergeStatusOrphaned) {
 					wantBlock = "rejected"
 				}
-				scenarios = append(scenarios, scenario{
+				scenarios = append(scenarios, readinessParityScenario{
 					name:      fmt.Sprintf("multi/%s/%s/closed=%v", e.label, f.label, closed),
 					rounds:    rounds,
 					closed:    closed,
@@ -390,7 +387,7 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 			r2Status = api.WorkerStatusComplete
 			r2Res = "complete"
 		}
-		scenarios = append(scenarios, scenario{
+		scenarios = append(scenarios, readinessParityScenario{
 			name: fmt.Sprintf("read-multi/r2-settled=%v", r2Settled),
 			rounds: []assignmentRoundSpec{
 				{mode: api.TaskScopeModeRead, status: api.WorkerStatusComplete, resStatus: "complete", settled: true},
@@ -399,124 +396,137 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 		})
 	}
 
-	for _, sc := range scenarios {
-		t.Run(sc.name, func(t *testing.T) {
-			database := testdbfixture.Open(t, "workers.db")
-			testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
-			testdbseed.InsertChildSession(t, database, "child-p", "coord")
-			svc := NewSQLServices(database, 4)
-			q := svc.Queue
-			queries := db.New(database)
-			records := workerrecords.New(database)
-			now := timelayout.Format(time.Now().UTC())
+	return scenarios
+}
 
-			var workerID string
-			if !sc.jobOnly {
-				workerID = seedProducerWorker(t, database, "coord", "child-p", "producer", string(sc.rounds[0].mode), now)
-			}
-			var firstJobID string
-			for idx, r := range sc.rounds {
-				jobID := fmt.Sprintf("p-job-%d", idx+1)
-				if idx == 0 {
-					firstJobID = jobID
-				}
-				testutil.FailErr(t, "insert producer job", q.store.InsertTask(t.Context(), api.WorkerTask{
-					ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
-					WorkspacePath: t.TempDir(), AgentType: "implementer", Scope: &api.TaskScope{Mode: r.mode},
-					Status: r.status, ExecutionTarget: api.ExecutionTargetLocal, Prompt: "work", Brief: "work",
-				}))
-				setJobState(t, database, jobID, r.status, r.resStatus, r.merge, now)
-				if !sc.jobOnly {
-					seedRoundRow(t, database, workerID, idx+1, jobID, now, r.settled, r.checkpoint)
-					if r.settled {
-						resID := fmt.Sprintf("res-%d", idx+1)
-						seedResultRow(t, database, resID, jobID, string(r.status), now)
-						if r.changeDisp != "" {
-							shelveReason := ""
-							if r.changeDisp == "shelved" {
-								shelveReason = "deferred"
-							}
-							_, err := queries.SetWorkerResultChangeState(t.Context(), db.SetWorkerResultChangeStateParams{
-								ResultID: resID, WorkerID: workerID, ChangeState: r.changeDisp,
-								OperationID: "op-" + resID, ShelveReason: shelveReason, ChangedAt: db.NullString(now),
-							})
-							testutil.FailErr(t, "set disposition", err)
-						}
+func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
+	t.Helper()
+	database := testdbfixture.Open(t, "workers.db")
+	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-p", "coord")
+	svc := NewSQLServices(database, 4)
+	q := svc.Queue
+	queries := db.New(database)
+	records := workerrecords.New(database)
+	now := timelayout.Format(time.Now().UTC())
+
+	var workerID string
+	if !sc.jobOnly {
+		workerID = seedProducerWorker(t, database, "coord", "child-p", "producer", string(sc.rounds[0].mode), now)
+	}
+	var firstJobID string
+	for idx, r := range sc.rounds {
+		jobID := fmt.Sprintf("p-job-%d", idx+1)
+		if idx == 0 {
+			firstJobID = jobID
+		}
+		testutil.FailErr(t, "insert producer job", q.store.InsertTask(t.Context(), api.WorkerTask{
+			ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-p",
+			WorkspacePath: t.TempDir(), AgentType: "implementer", Scope: &api.TaskScope{Mode: r.mode},
+			Status: r.status, ExecutionTarget: api.ExecutionTargetLocal, Prompt: "work", Brief: "work",
+		}))
+		setJobState(t, database, jobID, r.status, r.resStatus, r.merge, now)
+		if !sc.jobOnly {
+			seedRoundRow(t, database, workerID, idx+1, jobID, now, r.settled, r.checkpoint)
+			if r.settled {
+				resID := fmt.Sprintf("res-%d", idx+1)
+				seedResultRow(t, database, resID, jobID, string(r.status), now)
+				if r.changeDisp != "" {
+					shelveReason := ""
+					if r.changeDisp == "shelved" {
+						shelveReason = "deferred"
 					}
+					_, err := queries.SetWorkerResultChangeState(t.Context(), db.SetWorkerResultChangeStateParams{
+						ResultID: resID, WorkerID: workerID, ChangeState: r.changeDisp,
+						OperationID: "op-" + resID, ShelveReason: shelveReason, ChangedAt: db.NullString(now),
+					})
+					testutil.FailErr(t, "set disposition", err)
 				}
 			}
-			if !sc.jobOnly && sc.closed {
-				_, err := queries.CloseWorker(t.Context(), db.CloseWorkerParams{
-					ID: workerID, ClosedAt: db.NullString(now), ClosedReason: "done",
-				})
-				testutil.FailErr(t, "close producer", err)
-			}
+		}
+	}
+	if !sc.jobOnly && sc.closed {
+		_, err := queries.CloseWorker(t.Context(), db.CloseWorkerParams{
+			ID: workerID, ClosedAt: db.NullString(now), ClosedReason: "done",
+		})
+		testutil.FailErr(t, "close producer", err)
+	}
 
-			depID := "dep-job"
-			testutil.FailErr(t, "insert dependent", q.store.InsertTask(t.Context(), api.WorkerTask{
-				ID: depID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
-				WorkspacePath: t.TempDir(), AgentType: "repo-researcher",
-				Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
-				Status: api.WorkerStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
-				Prompt: "consume", Brief: "consume", AfterWorkers: []string{firstJobID},
-			}))
+	depID := "dep-job"
+	testutil.FailErr(t, "insert dependent", q.store.InsertTask(t.Context(), api.WorkerTask{
+		ID: depID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
+		WorkspacePath: t.TempDir(), AgentType: "repo-researcher",
+		Scope:  &api.TaskScope{Mode: api.TaskScopeModeRead},
+		Status: api.WorkerStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
+		Prompt: "consume", Brief: "consume", AfterWorkers: []string{firstJobID},
+	}))
 
-			facts := expectedFacts(sc.rounds)
-			wantReady := api.WorkerAssignmentReady(facts)
-			wantState := api.WorkerAssignmentState(facts)
+	facts := expectedFacts(sc.rounds)
+	wantReady := api.WorkerAssignmentReady(facts)
+	wantState := api.WorkerAssignmentState(facts)
 
-			// 1. NextPendingWorkerJob
-			nextRow, nextErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
-			gotNextDep := nextErr == nil && nextRow.ID == depID
-			if gotNextDep != wantReady {
-				t.Fatalf("NextPendingWorkerJob selected dep=%v (id=%q err=%v), want ready=%v", gotNextDep, nextRow.ID, nextErr, wantReady)
-			}
+	// 1. NextPendingWorkerJob
+	nextRow, nextErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
+	gotNextDep := nextErr == nil && nextRow.ID == depID
+	if gotNextDep != wantReady {
+		t.Fatalf("NextPendingWorkerJob selected dep=%v (id=%q err=%v), want ready=%v", gotNextDep, nextRow.ID, nextErr, wantReady)
+	}
 
-			// 2. PrerequisitePending
-			pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.Get, api.WorkerTask{AfterWorkers: []string{firstJobID}})
-			testutil.FailErr(t, "PrerequisitePending", err)
-			if pending != !wantReady {
-				t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)
-			}
+	// 2. PrerequisitePending
+	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.Get, api.WorkerTask{AfterWorkers: []string{firstJobID}})
+	testutil.FailErr(t, "PrerequisitePending", err)
+	if pending != !wantReady {
+		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)
+	}
 
-			// 3. WorkerPrerequisiteStates via Queue.Get (jobstate.Reader.FromRow)
-			depTask, ok := q.Get(depID)
-			if !ok || len(depTask.Dependencies) != 1 {
-				t.Fatalf("dependent task = %+v, ok=%v", depTask, ok)
-			}
-			if depTask.Dependencies[0].State != wantState {
-				t.Fatalf("Dependencies[0].State = %q, want %q", depTask.Dependencies[0].State, wantState)
-			}
+	// 3. WorkerPrerequisiteStates via Queue.Get (jobstate.Reader.FromRow)
+	depTask, ok := q.Get(depID)
+	if !ok || len(depTask.Dependencies) != 1 {
+		t.Fatalf("dependent task = %+v, ok=%v", depTask, ok)
+	}
+	if depTask.Dependencies[0].State != wantState {
+		t.Fatalf("Dependencies[0].State = %q, want %q", depTask.Dependencies[0].State, wantState)
+	}
 
-			// 4. ListBlockedWorkerPrerequisites
-			blockedRows, err := queries.ListBlockedWorkerPrerequisites(t.Context())
-			testutil.FailErr(t, "ListBlockedWorkerPrerequisites", err)
-			gotBlock := ""
-			for _, row := range blockedRows {
-				if row.ConsumerID == depID {
-					gotBlock = row.Reason
-				}
-			}
-			if gotBlock != sc.wantBlock {
-				t.Fatalf("ListBlockedWorkerPrerequisites reason = %q, want %q", gotBlock, sc.wantBlock)
-			}
-			if wantReady && gotBlock != "" {
-				t.Fatalf("ready producer reported as blocked (%q)", gotBlock)
-			}
+	// 4. ListBlockedWorkerPrerequisites
+	blockedRows, err := queries.ListBlockedWorkerPrerequisites(t.Context())
+	testutil.FailErr(t, "ListBlockedWorkerPrerequisites", err)
+	gotBlock := ""
+	for _, row := range blockedRows {
+		if row.ConsumerID == depID {
+			gotBlock = row.Reason
+		}
+	}
+	if gotBlock != sc.wantBlock {
+		t.Fatalf("ListBlockedWorkerPrerequisites reason = %q, want %q", gotBlock, sc.wantBlock)
+	}
+	if wantReady && gotBlock != "" {
+		t.Fatalf("ready producer reported as blocked (%q)", gotBlock)
+	}
 
-			// 5. ClaimWorkerJob (UPDATE ... RETURNING runs on a write transaction)
-			tx, txErr := database.BeginTx(t.Context(), nil)
-			testutil.FailErr(t, "begin claim tx", txErr)
-			defer func() { _ = tx.Rollback() }()
-			_, claimErr := db.New(tx).ClaimWorkerJob(t.Context(), db.ClaimWorkerJobParams{
-				ID: depID, StartedAt: db.NullString(now), ClaimedBy: db.NullString("test"),
-				ClaimToken: db.NullString("tok-1"), HeartbeatAt: db.NullString(now),
-				LeaseExpiresAt: db.NullString(now), EligibleMs: time.Now().UnixMilli(), MaxRunning: 4,
-			})
-			gotClaimed := claimErr == nil
-			if gotClaimed != wantReady {
-				t.Fatalf("ClaimWorkerJob claimed=%v (err=%v), want ready=%v", gotClaimed, claimErr, wantReady)
-			}
+	// 5. ClaimWorkerJob (UPDATE ... RETURNING runs on a write transaction)
+	tx, txErr := database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin claim tx", txErr)
+	defer func() { _ = tx.Rollback() }()
+	_, claimErr := db.New(tx).ClaimWorkerJob(t.Context(), db.ClaimWorkerJobParams{
+		ID: depID, StartedAt: db.NullString(now), ClaimedBy: db.NullString("test"),
+		ClaimToken: db.NullString("tok-1"), HeartbeatAt: db.NullString(now),
+		LeaseExpiresAt: db.NullString(now), EligibleMs: time.Now().UnixMilli(), MaxRunning: 4,
+	})
+	gotClaimed := claimErr == nil
+	if gotClaimed != wantReady {
+		t.Fatalf("ClaimWorkerJob claimed=%v (err=%v), want ready=%v", gotClaimed, claimErr, wantReady)
+	}
+}
+
+// Invariant I11: across generated producer histories, every reader
+// (NextPendingWorkerJob, ClaimWorkerJob, PrerequisitePending,
+// WorkerPrerequisiteStates, and ListBlockedWorkerPrerequisites) agrees with
+// api.WorkerAssignmentReady and api.WorkerAssignmentState.
+func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) {
+	for _, sc := range buildReadinessParityScenarios() {
+		t.Run(sc.name, func(t *testing.T) {
+			assertReadinessParityScenario(t, sc)
 		})
 	}
 }
