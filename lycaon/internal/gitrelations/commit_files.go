@@ -99,10 +99,12 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	limitArg := fmt.Sprintf("%d", r.cfg.MaxCommitFilesWork+1)
 	revArgs := []string{"rev-list", "-n", limitArg}
 	if hasPathFilter || subPrefix != "" {
-		// Disable history simplification so path-limited and subdirectory scans
-		// preserve reachable side-branch commits even when a merge retains the
-		// first parent's tree, matching unfiltered and pinned-SHA queries.
-		revArgs = append(revArgs, "--full-history")
+		// Disable history simplification (--full-history) so path-limited and
+		// subdirectory scans preserve reachable side-branch commits even when a
+		// merge retains P1's tree, and include --show-pulls so merges that adopt
+		// P2's tree unchanged (differing from P1) are also preserved, matching
+		// unfiltered and pinned-SHA first-parent diffs.
+		revArgs = append(revArgs, "--full-history", "--show-pulls")
 	}
 	revArgs = append(revArgs, view.tipSHA)
 	if hasPathFilter {
