@@ -96,6 +96,43 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 
 var errQuit = errors.New("end of SQLite input")
 
+type stmtClass int
+
+const (
+	stmtEmpty stmtClass = iota
+	stmtAttach
+	stmtMetadata
+	stmtSQL
+)
+
+type stmtDispatch struct {
+	class   stmtClass
+	attach  attachRequest
+	metaDB  string
+	metaSQL string
+}
+
+// classifyStatement performs side-effect-free statement classification and
+// static admission shared by preflight and execution.
+func (s *session) classifyStatement(toks []string) (stmtDispatch, error) {
+	if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
+		return stmtDispatch{class: stmtEmpty}, nil
+	}
+	switch admit.Fold(toks[0]) {
+	case "attach", "detach":
+		req, err := s.admitAttach(toks)
+		return stmtDispatch{class: stmtAttach, attach: req}, err
+	}
+	db, query, err := metadataQuery(toks)
+	if err != nil {
+		return stmtDispatch{class: stmtMetadata}, err
+	}
+	if query != "" {
+		return stmtDispatch{class: stmtMetadata, metaDB: db, metaSQL: query}, nil
+	}
+	return stmtDispatch{class: stmtSQL}, nil
+}
+
 func (s *session) statement(ctx context.Context, text string, toks []string) error {
 	if len(toks) == 0 || len(toks) == 1 && toks[0] == ";" {
 		return nil
@@ -109,15 +146,16 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	}
 	start := len(s.result.Evidence)
 	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
-		switch admit.Fold(toks[0]) {
-		case "attach", "detach":
-			clear(s.store.evaluated)
-			return s.attach(ctx, toks)
-		}
-		if db, query, err := metadataQuery(toks); err != nil {
+		d, err := s.classifyStatement(toks)
+		if err != nil {
 			return err
-		} else if query != "" {
-			return s.metadata(ctx, db, query)
+		}
+		switch d.class {
+		case stmtAttach:
+			clear(s.store.evaluated)
+			return s.executeAttach(ctx, d.attach)
+		case stmtMetadata:
+			return s.metadata(ctx, d.metaDB, d.metaSQL)
 		}
 		before := s.module.Declarations()
 		p, err := s.store.policy.Compile(s.store.c, text, toks)
@@ -290,14 +328,18 @@ func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) erro
 				if err := s.store.leases["main"].Validate(ctx); err != nil {
 					return err
 				}
-				first := admit.Fold(toks[0])
-				if first == "attach" || first == "detach" {
-					return nil
-				}
-				if _, query, err := metadataQuery(toks); err != nil {
+				d, err := s.classifyStatement(toks)
+				if err != nil {
 					return errPreflightStop
-				} else if query != "" {
+				}
+				switch d.class {
+				case stmtEmpty, stmtMetadata:
 					return nil
+				case stmtAttach:
+					// A valid ATTACH/DETACH alters attached schemas and cannot
+					// be modeled without peer opens or effects; defer dependent
+					// demand to runtime.
+					return errPreflightStop
 				}
 				var p *admit.Plan
 				compileErr := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(context.Context) error {

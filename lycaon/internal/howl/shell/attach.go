@@ -13,12 +13,24 @@ import (
 
 var aliasPattern = regexp.MustCompile("^[a-z_][a-z_0-9]{0,63}$")
 
-func (s *session) attach(ctx context.Context, tokens []string) (err error) {
+type attachRequest struct {
+	add     bool
+	alias   string
+	operand string
+}
+
+// admitAttach performs side-effect-free static admission for ATTACH and DETACH
+// statements without opening any peer lease, shared between preflight and
+// execution.
+func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 	if !s.store.autocommit() {
-		return fail(Admission, "attachment requires autocommit")
+		return attachRequest{}, fail(Admission, "attachment requires autocommit")
 	}
-	if tokens[len(tokens)-1] == ";" {
+	if len(tokens) > 0 && tokens[len(tokens)-1] == ";" {
 		tokens = tokens[:len(tokens)-1]
+	}
+	if len(tokens) == 0 {
+		return attachRequest{}, fail(Admission, "missing attachment")
 	}
 	add := strings.EqualFold(tokens[0], "attach")
 	tokens = tokens[1:]
@@ -26,34 +38,23 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		tokens = tokens[1:]
 	}
 	if len(tokens) == 0 {
-		return fail(Admission, "missing attachment")
+		return attachRequest{}, fail(Admission, "missing attachment")
 	}
 	alias := admit.Identifier(tokens[len(tokens)-1])
 	if !aliasPattern.MatchString(alias) || alias == "main" || alias == "temp" || alias == "howl" || s.store.policy.Reserved(alias) {
-		return fail(Admission, "invalid attachment alias")
+		return attachRequest{}, fail(Admission, "invalid attachment alias")
 	}
 	if !add {
 		if s.reader != nil && (len(s.params.Positional)+len(s.params.Named) != 0) {
-			return fail(Syntax, "unexpected detach parameters")
+			return attachRequest{}, fail(Syntax, "unexpected detach parameters")
 		}
 		if len(tokens) != 1 || s.store.leases[alias] == nil {
-			return fail(Missing, "unknown peer")
+			return attachRequest{}, fail(Missing, "unknown peer")
 		}
-		if _, err := s.store.c.ExecContext(ctx, "DETACH DATABASE \""+alias+"\""); err != nil {
-			return err
-		}
-		s.module.Unbind(alias)
-		s.records.Unbind(alias)
-		l := s.store.leases[alias]
-		s.retired[alias] = true
-		delete(s.store.leases, alias)
-		delete(s.store.generations, alias)
-		delete(s.store.policy.Schemas, alias)
-		delete(s.store.policy.Sourceless, alias)
-		return l.Close()
+		return attachRequest{add: false, alias: alias}, nil
 	}
 	if len(tokens) != 3 || !strings.EqualFold(tokens[1], "as") || len(s.store.leases) >= sqlconn.MaxAttached || s.store.leases[alias] != nil || s.retired[alias] {
-		return fail(Admission, "invalid attachment request")
+		return attachRequest{}, fail(Admission, "invalid attachment request")
 	}
 	value := tokens[0]
 	var operand string
@@ -72,9 +73,28 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		operand, _ = s.bindings[value].(string)
 	}
 	if operand == "" {
-		return fail(AttachRefused, "expected managed attachment path")
+		return attachRequest{}, fail(AttachRefused, "expected managed attachment path")
 	}
-	l, err := s.store.in.Broker.Open(ctx, operand, true)
+	return attachRequest{add: true, alias: alias, operand: operand}, nil
+}
+
+func (s *session) executeAttach(ctx context.Context, req attachRequest) (err error) {
+	alias := req.alias
+	if !req.add {
+		if _, err := s.store.c.ExecContext(ctx, "DETACH DATABASE \""+alias+"\""); err != nil {
+			return err
+		}
+		s.module.Unbind(alias)
+		s.records.Unbind(alias)
+		l := s.store.leases[alias]
+		s.retired[alias] = true
+		delete(s.store.leases, alias)
+		delete(s.store.generations, alias)
+		delete(s.store.policy.Schemas, alias)
+		delete(s.store.policy.Sourceless, alias)
+		return l.Close()
+	}
+	l, err := s.store.in.Broker.Open(ctx, req.operand, true)
 	if err != nil {
 		return err
 	}
