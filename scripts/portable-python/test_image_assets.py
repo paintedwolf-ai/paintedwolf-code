@@ -5,11 +5,18 @@ from __future__ import annotations
 
 import hashlib
 import base64
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
-from image_assets import apply_wasi_package_patches
+from image_assets import (
+    STANDALONE_MARKER,
+    apply_wasi_package_patches,
+    resolve_builder_layout,
+    write_standalone_marker,
+)
 
 
 def _record_hash(path: Path) -> tuple[str, int]:
@@ -163,6 +170,52 @@ class TestImageAssetsFpdfPatch(unittest.TestCase):
             self.assertIn("PyJWKClientConnectionError(", jwks.read_text(encoding="utf-8"))
             self.assertIn("self.use_mmap = bool(use_mmap and mmap is not None)", book.read_text(encoding="utf-8"))
             self.assertTrue(ical.read_text(encoding="utf-8").startswith("import dateutil.tz as _pw_dateutil_tz"))
+
+    def test_resolve_builder_layout_enforces_standalone_marker_and_module_origin(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            kit = root / "custom-kit"
+            kit.mkdir()
+            write_standalone_marker(kit)
+            saved_path = list(sys.path)
+            mod_prefix = "_pw_layout_test_pkg"
+            try:
+                layout = resolve_builder_layout(kit)
+                self.assertTrue(layout.standalone)
+                self.assertEqual(layout.policy_dir, kit)
+
+                with self.assertRaises(ModuleNotFoundError):
+                    layout.load_module(f"{mod_prefix}.sub")
+
+                pkg_dir = kit / mod_prefix
+                pkg_dir.mkdir()
+                (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+                with self.assertRaises(ModuleNotFoundError):
+                    layout.load_module(f"{mod_prefix}.sub")
+
+                (pkg_dir / "sub.py").write_text("VALUE = 42\n", encoding="utf-8")
+                loaded = layout.load_module(f"{mod_prefix}.sub")
+                self.assertEqual(loaded.VALUE, 42)
+                self.assertEqual(Path(loaded.__file__).resolve(), (pkg_dir / "sub.py").resolve())
+
+                (pkg_dir / "shadow.py").write_text("VALUE = 1\n", encoding="utf-8")
+                foreign = types.ModuleType(f"{mod_prefix}.shadow")
+                foreign.__file__ = str(root / "foreign.py")
+                sys.modules[f"{mod_prefix}.shadow"] = foreign
+                with self.assertRaises(ImportError):
+                    layout.load_module(f"{mod_prefix}.shadow")
+
+                (kit / STANDALONE_MARKER).write_text('{"layout": "other"}\n', encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    resolve_builder_layout(kit)
+
+                with self.assertRaises(FileNotFoundError):
+                    resolve_builder_layout(Path("/"))
+            finally:
+                sys.path[:] = saved_path
+                for name in list(sys.modules):
+                    if name == mod_prefix or name.startswith(f"{mod_prefix}."):
+                        sys.modules.pop(name, None)
 
 
 if __name__ == "__main__":
