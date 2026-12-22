@@ -55,8 +55,8 @@ var security = []invariants.Invariant{{
 }, {
 	// Equivalence classes document a pack; the matcher, selection and rule
 	// code never read them, so they cannot widen a match.
-	Name: "detection-pack-matcher-ignores-equivalents",
-	Claim:   "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
+	Name:  "detection-pack-matcher-ignores-equivalents",
+	Claim: "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/detectionpack", "Pack.Equivalents"),
 		invariants.GoPath("internal/detectionpack/matcher.go"),
@@ -191,7 +191,7 @@ var runnerNeutrality = []invariants.Invariant{{
 	// Sensitive-path classification resolves symlinks first, through
 	// (*sensitivepath.Catalog).ClassifyResolved.
 	Name:    "sensitive-path-classification-has-one-source",
-	Claim:   "Sensitive-path classification resolves symlinks first, through (*sensitivepath.Catalog).ClassifyResolved.",
+	Claim:   "Sensitive-path classification checks catalog descendants on a miss or fallback through (*sensitivepath.Catalog).ClassifyResolved.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sensitivepath", "Catalog.ClassifyResolved")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/sensitivepath/sensitivepath.go:ClassifyResolved", Reason: "classifies the resolved path and checks its descendants"},
@@ -200,7 +200,7 @@ var runnerNeutrality = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			const catalog = "github.com/lycaon/lycaon/internal/sensitivepath"
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "Catalog.%s bypasses ClassifyResolved, which checks descendants on a miss or fallback", ref.Object.Name)
 			},
 				invariants.Identity{Pkg: catalog, Recv: "Catalog", Name: "Match"},
 				invariants.Identity{Pkg: catalog, Recv: "Catalog", Name: "MatchCovering"},

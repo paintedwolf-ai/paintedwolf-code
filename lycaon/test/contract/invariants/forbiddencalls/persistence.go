@@ -99,8 +99,8 @@ var projectFiles = []invariants.Invariant{{
 }, {
 	// Source recording receives its history, command and checkpoint ports
 	// explicitly; it never recovers them from the recorder by assertion.
-	Name: "source-recording-port-recovers-no-peer-capabilities",
-	Claim:   "Source recording receives its history, command and checkpoint ports explicitly, it never recovers them from the recorder by assertion.",
+	Name:  "source-recording-port-recovers-no-peer-capabilities",
+	Claim: "Source recording receives its history, command and checkpoint ports explicitly, it never recovers them from the recorder by assertion.",
 	Anchors: []invariants.Anchor{invariants.AnchorFunc("a SourceLedger field", func(c *invariants.Corpus) error {
 		return anyProductionSelector(c, "internal", "SourceLedger")
 	})},

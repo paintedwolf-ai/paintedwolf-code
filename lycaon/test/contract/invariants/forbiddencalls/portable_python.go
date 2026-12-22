@@ -26,8 +26,8 @@ var portablePython = []invariants.Invariant{
 		//   - internal/httpaction.Perform
 		// Staging artifact fetch (pythonruntime.FetchEngineArtifact, image_stage)
 		// is unreachable from guest dispatch and therefore passes cleanly.
-		Name: "portable-python-guest-http-uses-mediated-bridge",
-		Claim:   "Guest HTTP enters the mediated bridge so host network policy applies.",
+		Name:  "portable-python-guest-http-uses-mediated-bridge",
+		Claim: "Guest HTTP enters the mediated bridge so host network policy applies.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/portablepython", "Service.ExecuteTool"),
 			invariants.Func("internal/portablepython", "NewGuestHTTPBridgeFS"),
@@ -46,14 +46,18 @@ var portablePython = []invariants.Invariant{
 		//   - "/usr/local/lib" (read-only stdlib)
 		//   - DefaultGuestPackagesMount ("/packages", read-only bundled packages)
 		//   - DefaultGuestScratchMount ("/tmp", private per-invocation scratch)
-		Name: "portable-python-workspace-mounts-use-mediated-fs",
-		Claim:   "Guest workspace mounts use the mediated filesystem on both runtime paths.",
+		Name:  "portable-python-workspace-mounts-use-mediated-fs",
+		Claim: "Guest workspace mounts use the mediated filesystem on both runtime paths.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/pythonruntime", "NewWorkspaceSysFS"),
 			invariants.Func("internal/pythonruntime", "WazeroRuntime.buildModuleConfig"),
 			invariants.Func("internal/pythonruntime", "NativeEngineRuntime.buildPreopens"),
 			invariants.Func("internal/pythonruntime", "newHostDirSysFS"),
 		},
+		Exempt: []invariants.Exemption{{
+			Key:    "internal/pythonruntime/native_wasi_host_fs.go:newHostDirSysFS",
+			Reason: "The host directory constructor normalizes the root before creating the private adapter.",
+		}},
 		Check: checkPortablePythonWorkspaceMounts,
 	},
 }
@@ -210,7 +214,7 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 	// 1. Direct-tool Python dispatch entry.
 	execTool := invariants.Identity{Pkg: ppPkg, Recv: "Service", Name: "ExecuteTool"}
 	if _, ok := bodies[execTool]; !ok {
-		r.Report("missing required guest HTTP traversal root %s.(*Service).ExecuteTool", ppPkg)
+		r.ReportAt(r.TypedPackage("internal/portablepython").Syntax()[0].Package, "Service.ExecuteTool", "missing required guest HTTP traversal root %s.(*Service).ExecuteTool", ppPkg)
 	} else {
 		addRoot(execTool)
 	}
@@ -221,7 +225,7 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 	bridgeBody, hasBridgeCtor := bodies[bridgeCtor]
 	bridgeType := namedTypeFromResult(bridgeBody.fn)
 	if !hasBridgeCtor || bridgeType == nil {
-		r.Report("missing required HTTP bridge constructor %s.NewGuestHTTPBridgeFS", ppPkg)
+		r.ReportAt(r.TypedPackage("internal/portablepython").Syntax()[0].Package, "NewGuestHTTPBridgeFS", "missing required HTTP bridge constructor %s.NewGuestHTTPBridgeFS", ppPkg)
 	} else {
 		var openFileFn invariants.Identity
 		for _, m := range collectTypeMethods(bridgeType, bodies) {
@@ -231,7 +235,7 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 			}
 		}
 		if openFileFn == (invariants.Identity{}) {
-			r.Report("registered HTTP bridge %s missing OpenFile method", bridgeType.Obj().Name())
+			r.ReportAt(bridgeType.Obj().Pos(), bridgeType.Obj().Name()+".OpenFile", "registered HTTP bridge %s missing OpenFile method", bridgeType.Obj().Name())
 		} else {
 			fileTypes := collectReturnedNamedTypes(bodies[openFileFn])
 			hasRead, hasSeek := false, false
@@ -247,7 +251,7 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 				}
 			}
 			if !hasRead || !hasSeek {
-				r.Report("registered HTTP bridge file returned by %s.OpenFile missing required Read/Seek methods (read=%v seek=%v)", bridgeType.Obj().Name(), hasRead, hasSeek)
+				r.ReportAt(bodies[openFileFn].decl.Pos(), bridgeType.Obj().Name()+".OpenFile", "registered HTTP bridge file returned by %s.OpenFile missing required Read/Seek methods (read=%v seek=%v)", bridgeType.Obj().Name(), hasRead, hasSeek)
 			}
 		}
 	}
@@ -256,12 +260,12 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 	handleJSON := invariants.Identity{Pkg: admPkg, Recv: "GuestHTTPAdapter", Name: "HandleJSON"}
 	readChunk := invariants.Identity{Pkg: admPkg, Recv: "GuestHTTPAdapter", Name: "ReadStreamChunk"}
 	if _, ok := bodies[handleJSON]; !ok {
-		r.Report("missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).HandleJSON", admPkg)
+		r.ReportAt(r.TypedPackage("internal/pythonhttp").Syntax()[0].Package, "GuestHTTPAdapter.HandleJSON", "missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).HandleJSON", admPkg)
 	} else {
 		addRoot(handleJSON)
 	}
 	if _, ok := bodies[readChunk]; !ok {
-		r.Report("missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).ReadStreamChunk", admPkg)
+		r.ReportAt(r.TypedPackage("internal/pythonhttp").Syntax()[0].Package, "GuestHTTPAdapter.ReadStreamChunk", "missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).ReadStreamChunk", admPkg)
 	} else {
 		addRoot(readChunk)
 	}
@@ -644,11 +648,7 @@ func checkPreopenComposite(
 	if !ok || tv.Type == nil {
 		return
 	}
-	var curID invariants.Identity
-	if curFn != nil {
-		curID, _, _ = invariants.IdentityOf(curFn)
-	}
-	if isRawHostDirType(modulePath, tv.Type) && !isNewHostDirSysFS(modulePath, curID) {
+	if isRawHostDirType(modulePath, tv.Type) {
 		r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s: constructs hostDirSysFS literal directly outside newHostDirSysFS", funcNameOrAnon(curFn))
 		return
 	}

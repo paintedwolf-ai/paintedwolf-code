@@ -91,8 +91,8 @@ import "github.com/lycaon/lycaon/internal/confine"
 func probe() { confine.$() }
 `, "EnableAutoConfine", "Explicit", 3, map[string]string{
 				"lycaon/internal/confine/confine.go": "package confine\nfunc EnableAutoConfine() {}\nfunc Explicit() {}\n",
-				"lycaon/internal/app/main.go": "package app\nimport \"github.com/lycaon/lycaon/internal/confine\"\nfunc start() { confine.EnableAutoConfine() }\n",
-				"lycaon/config/config.go": "package config\n",
+				"lycaon/internal/app/main.go":        "package app\nimport \"github.com/lycaon/lycaon/internal/confine\"\nfunc start() { confine.EnableAutoConfine() }\n",
+				"lycaon/config/config.go":            "package config\n",
 			},
 		},
 	} {
@@ -135,8 +135,8 @@ func Parse() {}
 func probe(t tree.Tagger) { t.$() }
 `, method, "TagTree", 4, map[string]string{
 					"lycaon/go.mod": invariantstest.FixtureModule + "require github.com/odvcencio/gotreesitter v0.0.0\nreplace github.com/odvcencio/gotreesitter => ../tree\n",
-					"tree/go.mod": "module github.com/odvcencio/gotreesitter\n\ngo 1.26\n",
-					"tree/tags.go": "package tree\ntype Tagger struct{}\nfunc (Tagger) TagTree() {}\nfunc (Tagger) "+method+"() {}\n",
+					"tree/go.mod":   "module github.com/odvcencio/gotreesitter\n\ngo 1.26\n",
+					"tree/tags.go":  "package tree\ntype Tagger struct{}\nfunc (Tagger) TagTree() {}\nfunc (Tagger) " + method + "() {}\n",
 				},
 			}
 			tc.check(t)
@@ -204,7 +204,7 @@ func probe(live func() bool) { _ = webresearch.WarmRunner{$} }
 import "github.com/lycaon/lycaon/internal/git"
 func probe(m git.GitManager) { m.$() }
 `, "ChangedPaths", "CommittedPaths", 3, map[string]string{
-				"lycaon/internal/git/paths.go": "package git\ntype GitManager struct{}\nfunc (GitManager) ChangedPaths() {}\nfunc (GitManager) CommittedPaths() {}\n",
+				"lycaon/internal/git/paths.go":                       "package git\ntype GitManager struct{}\nfunc (GitManager) ChangedPaths() {}\nfunc (GitManager) CommittedPaths() {}\n",
 				"lycaon/internal/tools/native/git_commit_staging.go": "package native\n",
 			},
 		}, {

@@ -104,6 +104,8 @@ var toolOutput = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"},
 		{Key: "internal/visual/sidecar.go:AttachToolResult", Reason: "stamps the tool call when attaching the result"},
+		{Key: "internal/visual/store.go:LiveToolRecordingMeta", Reason: "uses the invocation ID supplied by the caller for a live recording preview"},
+		{Key: "internal/visual/store.go:prepareEntry", Reason: "preserves the existing tool call ID from entry.Meta while validating the stored bytes"},
 		{Key: "internal/visual/storage_state.go:metaFromRecord", Reason: "restores the stamp from persisted metadata"},
 	},
 	Check: func(r *invariants.Run) {
@@ -122,12 +124,12 @@ var toolOutput = []invariants.Invariant{{
 							r.ReportAt(rhs.Pos(), f.Rel, "attaches a tool visual outside promptloop")
 						}
 						if id, ok := node.Lhs[0].(*ast.Ident); ok && id.Name == "_" && isAttachToolResultCall(rhs) {
-							r.ReportAt(rhs.Pos(), f.Site(rhs.Pos()), "discards AttachToolResult's stamped content")
+							r.ReportAt(rhs.Pos(), f.Site(rhs.Pos())+":discard", "discards AttachToolResult's stamped content")
 						}
 					}
 				case *ast.ExprStmt:
 					if isAttachToolResultCall(node.X) {
-						r.ReportAt(node.Pos(), f.Site(node.Pos()), "discards AttachToolResult's stamped content")
+						r.ReportAt(node.Pos(), f.Site(node.Pos())+":discard", "discards AttachToolResult's stamped content")
 					}
 				case *ast.CompositeLit:
 					if invariants.TypeName(node.Type) == "VisualArtifact" && setsField(node, "ToolCallID") {
