@@ -26,8 +26,9 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 		d.SourceInventory = inventory
 	})
 
-	sharedDir, err := filepath.EvalSymlinks(t.TempDir())
+	sharedDir, err := filepath.EvalSymlinks(fixtureTempDir(t, server))
 	testutil.FailErr(t, "resolve physical checkout path", err)
+	trackFixtureRoot(server, sharedDir)
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(sharedDir, "src"), 0o755))
 	testutil.FailErr(t, "write main.go", os.WriteFile(filepath.Join(sharedDir, "src/main.go"), []byte("package main\n"), 0o600))
 

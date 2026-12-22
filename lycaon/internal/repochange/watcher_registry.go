@@ -174,7 +174,8 @@ func watchTarget(root, dir string) string {
 	return target
 }
 
-// Ensure starts watching projectDir if not already.
+// Ensure starts watching projectDir if not already. Work whose context is
+// done opens nothing.
 func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	if r == nil {
 		return
@@ -190,7 +191,9 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		return
 	}
 	r.mu.Lock()
-	if r.closed {
+	// Under the lock, so work its owner cancels before CloseRoot cannot
+	// reopen the root afterwards.
+	if r.closed || ctx.Err() != nil {
 		r.mu.Unlock()
 		return
 	}

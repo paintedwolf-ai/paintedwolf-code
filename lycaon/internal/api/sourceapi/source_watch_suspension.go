@@ -9,6 +9,29 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 )
 
+// ProjectWatchBinding installs and removes a project's physical source watch.
+type ProjectWatchBinding interface {
+	Ensure(ctx context.Context, lifetime *sourcefeed.WatchLifetime, projectID, scopeID string, roots []sourcefeed.RootSpec, external sourcefeed.ExternalObserver) bool
+	Stop(ctx context.Context, projectID string) error
+}
+
+type sourcefeedBinding struct{}
+
+func (sourcefeedBinding) Ensure(ctx context.Context, lifetime *sourcefeed.WatchLifetime, projectID, scopeID string, roots []sourcefeed.RootSpec, external sourcefeed.ExternalObserver) bool {
+	return sourcefeed.EnsureProjectWatch(ctx, lifetime, projectID, scopeID, roots, external)
+}
+
+func (sourcefeedBinding) Stop(ctx context.Context, projectID string) error {
+	return sourcefeed.StopProjectWatch(ctx, projectID)
+}
+
+func (s *Watch) projectWatches() ProjectWatchBinding {
+	if s.BindProjectWatch != nil {
+		return s.BindProjectWatch
+	}
+	return sourcefeedBinding{}
+}
+
 func (s *Watch) bindWorkspaceWatch(ctx context.Context, p *project.Project) (bound bool, active bool, state *projectWatchCoverage, boundGen uint64) {
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
@@ -23,7 +46,7 @@ func (s *Watch) bindWorkspaceWatch(ctx context.Context, p *project.Project) (bou
 	for _, r := range p.Roots {
 		roots = append(roots, sourcefeed.RootSpec{ID: r.ID, WorkspaceID: p.WorkspaceID(), Path: r.Path})
 	}
-	bound = sourcefeed.EnsureProjectWatch(ctx, &s.watches, p.ID, p.SourceBranch.String(), roots, func(ctx context.Context, _ string, batch sourcefeed.ExternalBatch) {
+	bound = s.projectWatches().Ensure(ctx, &s.watches, p.ID, p.SourceBranch.String(), roots, func(ctx context.Context, _ string, batch sourcefeed.ExternalBatch) {
 		s.observeWorkspaceChanges(ctx, p, batch)
 	})
 	state, boundGen = s.bindWatchCoverageState(p.ID, p.Roots)
@@ -50,7 +73,7 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 	defer s.watchBindingMu.Unlock()
 	if len(p.Roots) == 0 {
 		s.clearProjectWatchCoverage(p.ID)
-		return sourcefeed.StopProjectWatch(ctx, p.ID)
+		return s.projectWatches().Stop(ctx, p.ID)
 	}
 	s.retainProjectWatchCoverageRoots(p.ID, p.Roots)
 	if s.suspendedWatches[p.ID] > 0 {
@@ -64,7 +87,7 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 	for _, r := range p.Roots {
 		roots = append(roots, sourcefeed.RootSpec{ID: r.ID, WorkspaceID: p.WorkspaceID(), Path: r.Path})
 	}
-	sourcefeed.EnsureProjectWatch(ctx, &s.watches, p.ID, p.SourceBranch.String(), roots, func(ctx context.Context, _ string, batch sourcefeed.ExternalBatch) {
+	s.projectWatches().Ensure(ctx, &s.watches, p.ID, p.SourceBranch.String(), roots, func(ctx context.Context, _ string, batch sourcefeed.ExternalBatch) {
 		s.observeWorkspaceChanges(ctx, p, batch)
 	})
 	return nil
@@ -73,7 +96,7 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 // StopProjectWatch stops the project's source watch and clears its tracked coverage state.
 func (s *Watch) StopProjectWatch(ctx context.Context, projectID string) error {
 	s.clearProjectWatchCoverage(projectID)
-	return sourcefeed.StopProjectWatch(ctx, projectID)
+	return s.projectWatches().Stop(ctx, projectID)
 }
 
 // SuspendProjectWatch closes binding admission and drains callbacks until resume.
@@ -94,7 +117,7 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 			s.suspendedWatches[projectID]--
 		}
 	})
-	return resume, sourcefeed.StopProjectWatch(ctx, projectID)
+	return resume, s.projectWatches().Stop(ctx, projectID)
 }
 
 // Uncovered roots cannot account for edits made before binding; roots whose

@@ -32,12 +32,15 @@ func sourceViewErrorCode(t *testing.T, response *httptest.ResponseRecorder, stat
 
 func sourceViewFixtureProject(t *testing.T, server *Handler) *project.Project {
 	t.Helper()
-	root := t.TempDir()
+	root := fixtureTempDir(t, server)
 	testutil.FailErr(t, "create file", os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600))
 	created, err := projecttest.CreateWithRoot(t.Context(), server.Workspace.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
 	physical, err := server.Workspace.ProjectRegistry.Get(t.Context(), created.ID)
 	testutil.FailErr(t, "resolve workspace", err)
+	for _, r := range physical.Roots {
+		trackFixtureRoot(server, r.Path)
+	}
 	return physical
 }
 

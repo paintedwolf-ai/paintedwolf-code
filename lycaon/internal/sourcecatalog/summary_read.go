@@ -318,7 +318,7 @@ type summaryStore struct {
 
 func (s *summaryStore) schema() string { return summarySchema }
 func (s *summaryStore) workKey() string {
-	return s.projectID + ":" + s.root.ID + ":summary:" + s.scope.Key
+	return rootWorkKey(s.projectID, s.root, "summary:"+s.scope.Key)
 }
 
 // Literal blooms belong to the file index.
