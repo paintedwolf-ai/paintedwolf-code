@@ -463,7 +463,7 @@ func TestSummaryDemandOrdersAndPass2RebuildRefusal(t *testing.T) {
 		probeCache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
 		defer probeCache.Close()
 		var pass1Reserves atomic.Int64
-		countBudget := &countingBudget{count: &pass1Reserves}
+		countBudget := &reserveCounterBudget{count: &pass1Reserves}
 		probeSrc := graph.NewSourceWithBudget(probeCache, view, New(), countBudget)
 		_, err := probeSrc.Load(t.Context(), []string{"definitions"})
 		testutil.FailErr(t, "probe pass1 definitions", err)
@@ -509,12 +509,12 @@ func TestSummaryDemandOrdersAndPass2RebuildRefusal(t *testing.T) {
 	})
 }
 
-type countingBudget struct {
+type reserveCounterBudget struct {
 	inner peakBudget
 	count *atomic.Int64
 }
 
-func (b *countingBudget) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+func (b *reserveCounterBudget) Reserve(ctx context.Context, root string, n int64) (func(), error) {
 	b.count.Add(1)
 	return b.inner.Reserve(ctx, root, n)
 }
