@@ -361,6 +361,13 @@ func (m *PrepProgressMonitor) RecordCumulativeWork(jobID string, totalCompleted 
 	return true
 }
 
+// Close releases the call context after consumers have finished using it.
+// Transport can outlive the local progress timer.
+func (m *PrepProgressMonitor) Close() {
+	m.Stop()
+	m.cancel(nil)
+}
+
 // Stop halts the monitor goroutine and invalidates any stale stall callbacks.
 func (m *PrepProgressMonitor) Stop() {
 	if m == nil {

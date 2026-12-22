@@ -513,7 +513,7 @@ func TestDeclaredCredentialBodyRedactsEveryLeafShape(t *testing.T) {
 func TestCredentialFieldBoundariesAcrossCaptureFormats(t *testing.T) {
 	for field, want := range map[string]string{
 		"appKey": redacted, "xApiKey": redacted, "subscriptionKey": redacted, "authorizationHeader": redacted,
-		"monkey": "ordinary", "keyboard": "ordinary", "hockeyScore": "ordinary",
+		"key": "ordinary", "workspace_key": "ordinary", "monkey": "ordinary", "keyboard": "ordinary", "hockeyScore": "ordinary",
 	} {
 		for _, shape := range []string{field + "=", "--" + field + " "} {
 			if got := RedactString(shape + "ordinary"); got != shape+want {
@@ -558,6 +558,22 @@ func TestCaptureProtectsEscapedValuesAndInterleavedFlags(t *testing.T) {
 			if got := RedactString(input); got != strings.Replace(input, "sensitive-marker", redacted, 1) {
 				t.Errorf("%q lost flag boundaries: %q", name, got)
 			}
+		}
+	}
+}
+
+func TestCapturePreservesUnscreenedJSONSpans(t *testing.T) {
+	const ordinary = " \n[ { \"z\":\"<>&\", \"a\":1.0, \"z\":\"\\u0041\" } ]\t"
+	if got := RedactCaptureText(ordinary); got != ordinary {
+		t.Fatalf("ordinary content changed to %q", got)
+	}
+	for _, field := range catalogFieldCredentialNames() {
+		member := `"` + field + `" : `
+		doc := "{ " + member + "123, " + member + `{"nested":true}, "body":` + ordinary + "}"
+		masked := member + `"` + redacted + `"`
+		want := "{ " + masked + ", " + masked + `, "body":` + ordinary + "}"
+		if got := RedactCaptureJSON([]byte(doc)); got != want {
+			t.Errorf("field %q changed surrounding bytes: %q", field, got)
 		}
 	}
 }

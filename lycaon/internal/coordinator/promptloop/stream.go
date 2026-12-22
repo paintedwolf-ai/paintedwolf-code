@@ -353,6 +353,7 @@ func (l *modelTurn) prepareTurnWithMonitor(
 	st *promptLoopTurnState,
 ) (coordinatorTurnRequest, error) {
 	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, observability.PhaseTurnPreparation, l.Deps.PrepClock)
+	defer prepMon.Close()
 	prepLease.advanceMonitor(prepMon.ID(), api.ActivityLocalPhaseTurnPreparation)
 	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, observability.PhaseTurnPreparation, observability.PhaseOwner{}, nil)
 	prepSpan.MarkInfoTerminal()
@@ -429,7 +430,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	// and stop the local no-progress monitor as soon as transport dispatch begins.
 	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, observability.PhaseOutboundGate, l.Deps.PrepClock)
 	prepLease.advanceMonitor(gateMon.ID(), api.ActivityLocalPhaseOutboundGate)
-	defer gateMon.Stop()
+	defer gateMon.Close()
 	var dispatched atomic.Bool
 	finishGateAndPreparing := func() {
 		dispatched.Store(true)
