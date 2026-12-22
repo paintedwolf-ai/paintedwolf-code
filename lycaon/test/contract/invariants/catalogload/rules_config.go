@@ -5,6 +5,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/boolexpr"
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -20,12 +22,16 @@ import (
 func postureRules(r *invariants.Run) map[string]*rules.RulesConfig {
 	out := map[string]*rules.RulesConfig{}
 	for _, rel := range r.Glob("lycaon/config/packs/painted-wolf/platform/host/posture-rules/*.yaml") {
-		name := rel[strings.LastIndex(rel, "/")+1:]
-		cfg, err := rules.LoadRulesConfig(config.PostureRulesDir.Join(name))
-		r.Must(err)
-		out[name] = cfg
+		var cfg rules.RulesConfig
+		r.Must(config.DecodeYAML(r.Bytes(rel), &cfg))
+		out[rel] = &cfg
 	}
 	return out
+}
+
+func postureSite(r *invariants.Run, name string, i int, id string) snib.InputSite {
+	rows := invariants.YAML(r, name).Child(r, "rules")
+	return snib.InputSite{File: name, Line: rows.Node.Content[i].Line, Key: id}
 }
 
 // ruleConditions returns the condition registry with the rule conditions.
@@ -52,16 +58,17 @@ var rulesConfig = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		reg := ruleConditions(r)
 		for name, cfg := range postureRules(r) {
-			for _, rule := range cfg.Rules {
+			for i, rule := range cfg.Rules {
+				site := postureSite(r, name, i, rule.ID)
 				if err := rules.ValidateWhen(reg, rule.When); err != nil {
-					r.Report("%s rule %s: %v", name, rule.ID, err)
+					r.ReportInput(site, "%s rule %s: %v", name, rule.ID, err)
 				}
 				for key, raw := range rule.When {
 					if !knownWhenKey(reg, key) {
-						r.Report("%s rule %s: unknown when key %s", name, rule.ID, key)
+						r.ReportInput(site, "%s rule %s: unknown when key %s", name, rule.ID, key)
 					}
 					if val, _ := raw.(string); key == "posture_is" && !sessionposture.ValidSessionPosture(val) {
-						r.Report("%s rule %s: invalid posture_is %q", name, rule.ID, val)
+						r.ReportInput(site, "%s rule %s: invalid posture_is %q", name, rule.ID, val)
 					}
 				}
 			}
@@ -76,10 +83,11 @@ var rulesConfig = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		reg := ruleConditions(r)
 		for name, cfg := range postureRules(r) {
-			for _, rule := range cfg.Rules {
+			for i, rule := range cfg.Rules {
+				site := postureSite(r, name, i, rule.ID)
 				leaves, err := rules.CanonicalWhenLeaves(rule.When)
 				if err != nil {
-					r.Report("%s rule %s: %v", name, rule.ID, err)
+					r.ReportInput(site, "%s rule %s: %v", name, rule.ID, err)
 					continue
 				}
 				rendered := make([]string, 0, len(leaves))
@@ -93,15 +101,15 @@ var rulesConfig = []invariants.Invariant{{
 				canon := strings.Join(rendered, " and ")
 				tree, err := boolexpr.Parse(canon)
 				if err != nil {
-					r.Report("%s rule %s: parse %q: %v", name, rule.ID, canon, err)
+					r.ReportInput(site, "%s rule %s: parse %q: %v", name, rule.ID, canon, err)
 					continue
 				}
 				if err := boolexpr.ValidateWhitelist(tree); err != nil {
-					r.Report("%s rule %s: whitelist: %v", name, rule.ID, err)
+					r.ReportInput(site, "%s rule %s: whitelist: %v", name, rule.ID, err)
 				}
 				for _, id := range boolexpr.CollectIdents(tree) {
 					if !strings.HasPrefix(id, "posture_is_") && !knownWhenKey(reg, id) {
-						r.Report("%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
+						r.ReportInput(site, "%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
 					}
 				}
 			}
@@ -140,9 +148,11 @@ var rulesConfig = []invariants.Invariant{{
 				} `yaml:"agents"`
 			}
 			r.Must(yaml.Unmarshal(f.Bytes(), &doc))
-			for _, agent := range doc.Agents {
+			for i, agent := range doc.Agents {
 				if strings.TrimSpace(agent.Tools) == "" {
-					r.Report("%s: agent %s declares no tools policy", f.Rel, agent.ID)
+					file := "lycaon/config/packs/painted-wolf/" + f.Rel
+					rows := invariants.YAML(r, file).Child(r, "agents")
+					r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: agent.ID}, "%s: agent %s declares no tools policy", f.Rel, agent.ID)
 				}
 			}
 		}

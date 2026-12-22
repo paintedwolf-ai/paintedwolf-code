@@ -4,10 +4,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/lycaon/lycaon/config"
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -40,10 +40,10 @@ func codesOnChannel(name, emit string, goSite bool, codes ...string) invariants.
 			for _, code := range codes {
 				entry := cfg.HintCodes[code]
 				if emit != "" && entry.Emit != emit {
-					r.Report("hint %s emits on %q, want %q", code, entry.Emit, emit)
+					r.ReportInput(invariants.HintSite(r, code), "hint %s emits on %q, want %q", code, entry.Emit, emit)
 				}
 				if goSite && !scan.HasEmissionSite(code) {
-					r.Report("hint %s has no production emission site", code)
+					r.ReportInput(invariants.HintSite(r, code), "hint %s has no production emission site", code)
 				}
 			}
 		},
@@ -89,7 +89,7 @@ var guidanceCodes = []invariants.Invariant{
 			cfg := invariants.HintConfig(r.Corpus)
 			for _, code := range SynthesisGroundingCodes {
 				if want := code != guidance.SynthCitationsRequiredCode; cfg.IsInSessionRetry(code) != want {
-					r.Report("synthesis code %s in-session retry = %v, want %v", code, !want, want)
+					r.ReportInput(invariants.HintSite(r, code), "synthesis code %s in-session retry = %v, want %v", code, !want, want)
 				}
 			}
 		},
@@ -108,7 +108,7 @@ var guidanceCodes = []invariants.Invariant{
 				}
 				banners++
 				if !scan.HasEmissionSite(code) {
-					r.Report("banner hint %s has no production emission site", code)
+					r.ReportInput(invariants.HintSite(r, code), "banner hint %s has no production emission site", code)
 				}
 			}
 			r.Expect(banners, "banner hint codes")
@@ -122,13 +122,13 @@ var guidanceCodes = []invariants.Invariant{
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
 			for _, f := range r.Tree("lycaon/config/packs/painted-wolf/platform/agents/prompts", ".md") {
-				for _, line := range strings.Split(f.Text(), "\n") {
+				for i, line := range strings.Split(f.Text(), "\n") {
 					if strings.Contains(line, "Code: {{") {
 						continue
 					}
 					for _, m := range promptCodeRE.FindAllStringSubmatch(line, -1) {
 						if _, ok := cfg.HintCodes[m[1]]; !ok {
-							r.Report("prompts/%s names unregistered Code: %s", f.Rel, m[1])
+							r.ReportInput(snib.InputSite{File: "lycaon/config/packs/painted-wolf/platform/agents/prompts/" + f.Rel, Line: i + 1, Key: m[1]}, "prompts/%s names unregistered Code: %s", f.Rel, m[1])
 						}
 					}
 				}
@@ -142,15 +142,12 @@ var guidanceCodes = []invariants.Invariant{
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/host/posture-rules")},
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
-			for _, rel := range r.Glob("lycaon/config/packs/painted-wolf/platform/host/posture-rules/*.yaml") {
-				name := rel[strings.LastIndex(rel, "/")+1:]
-				rulesCfg, err := rules.LoadRulesConfig(config.PostureRulesDir.Join(name))
-				r.Must(err)
-				for _, rule := range rulesCfg.Rules {
+			for name, rulesCfg := range postureRules(r) {
+				for i, rule := range rulesCfg.Rules {
 					deny, _ := rule.Then["deny"].(map[string]any)
 					code, _ := deny["code"].(string)
 					if _, known := cfg.HintCodes[code]; code != "" && !known && !postureNamespaced(code) {
-						r.Report("%s rule %s denies with unknown code %s", name, rule.ID, code)
+						r.ReportInput(postureSite(r, name, i, rule.ID), "%s rule %s denies with unknown code %s", name, rule.ID, code)
 					}
 				}
 			}
@@ -166,7 +163,7 @@ var guidanceCodes = []invariants.Invariant{
 		Check: func(r *invariants.Run) {
 			for code, entry := range invariants.HintConfig(r.Corpus).HintCodes {
 				if (strings.HasPrefix(code, "WORKFLOW_") || strings.HasPrefix(code, "DOOM_LOOP_")) && strings.TrimSpace(entry.Message) == "" {
-					r.Report("hint %s has no message", code)
+					r.ReportInput(invariants.HintSite(r, code), "hint %s has no message", code)
 				}
 			}
 		},

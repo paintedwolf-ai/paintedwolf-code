@@ -4,10 +4,16 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 )
 
 // GuidanceEmission is the inventory of agent-feedback emission sites in
@@ -67,13 +73,43 @@ func appendUnique(items []string, item string) []string {
 	return append(items, item)
 }
 
-// HintConfig returns the stock hint registry, loaded once.
+type hintRegistry struct {
+	cfg   guidance.HintConfig
+	files map[string]string
+}
+
+// HintConfig reads policy from this checkout, preserving the loader's
+// document identity (which need not be the filename).
 func HintConfig(c *Corpus) *guidance.HintConfig {
-	return Part(c, "hint registry", func() (*guidance.HintConfig, error) {
-		cfg, err := guidance.LoadHintConfigStock()
-		if err == nil && len(cfg.HintCodes) == 0 {
-			err = fmt.Errorf("the hint registry is empty")
+	return &hints(c).cfg
+}
+
+func HintSite(r *Run, code string) snib.InputSite {
+	file := hints(r.Corpus).files[code]
+	return snib.InputSite{File: file, Line: YAML(r, file).Node.Line, Key: code}
+}
+
+func hints(c *Corpus) *hintRegistry {
+	return Part(c, "hint registry", func() (*hintRegistry, error) {
+		out := &hintRegistry{files: map[string]string{}}
+		out.cfg.HintCodes = map[string]guidance.HintEntry{}
+		for _, dir := range c.Glob("lycaon/config/packs/painted-wolf/*/policy") {
+			entries, err := hintregistry.List(extpacks.OnDisk(c.Path(dir)))
+			if err != nil {
+				return nil, err
+			}
+			for _, e := range entries {
+				if old := out.files[e.Code]; old != "" {
+					return nil, fmt.Errorf("duplicate hint %s in %s and %s", e.Code, old, e.Path)
+				}
+				var row guidance.HintEntry
+				if err := config.DecodeYAML(e.Body, &row); err != nil {
+					return nil, fmt.Errorf("%s: %w", e.Path, err)
+				}
+				out.cfg.HintCodes[e.Code] = row
+				out.files[e.Code] = dir + "/" + filepath.Base(e.Path.String())
+			}
 		}
-		return cfg, err
+		return out, nil
 	})
 }
