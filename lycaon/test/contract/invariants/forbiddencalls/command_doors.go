@@ -1,6 +1,9 @@
 package forbiddencalls
 
 import (
+	"go/ast"
+	"go/types"
+
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
