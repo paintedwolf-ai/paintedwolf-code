@@ -8,9 +8,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -70,10 +70,20 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 		b.execution.Host.Commands.SetWatchBuiltins(func(tc tools.ToolContext) command.WatchBuiltinPort {
 			// Register any live database frame entries for this session's bound operands.
 			if tc.Host.Databases != nil {
+				ns := tc.Host.Databases.Namespace()
 				for _, entry := range tc.Host.Databases.Entries() {
-					if entry.Path != "" && entry.Name != "" {
-						evaluator.BindDatabase(tc.Identity.SessionID, "$db/"+entry.Name, entry.Path)
-						evaluator.BindDatabase(tc.Identity.SessionID, entry.Name, entry.Path)
+					if entry.Name == "" {
+						continue
+					}
+					if entry.Records() && b.storage.Path != "" {
+						evaluator.BindDatabase(tc.Identity.SessionID, "$db/"+entry.Name, b.storage.Path)
+						evaluator.BindDatabase(tc.Identity.SessionID, entry.Name, b.storage.Path)
+						continue
+					}
+					if ns != "" {
+						dbPath := filepath.Join(ns, entry.Name)
+						evaluator.BindDatabase(tc.Identity.SessionID, "$db/"+entry.Name, dbPath)
+						evaluator.BindDatabase(tc.Identity.SessionID, entry.Name, dbPath)
 					}
 				}
 			}

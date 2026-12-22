@@ -216,7 +216,7 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 	}
 
 	// 5. WAL checkpoint with active watches must succeed cleanly.
-	if _, err := store.ExecContext(db.WithConnectionMaintenance(ctx), `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+	if _, err := store.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
 		t.Fatalf("wal_checkpoint with active watch: %v", err)
 	}
 
@@ -271,9 +271,9 @@ INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('wa
 
 func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.T) {
 	ctx := t.Context()
-	store, err := db.OpenInMemory(ctx)
+	store, err := db.OpenWithOptions(ctx, filepath.Join(t.TempDir(), "auth.db"), db.UpgradeHooks{}, db.StoreOptions{FastTestSync: true})
 	if err != nil {
-		t.Fatalf("db.OpenInMemory: %v", err)
+		t.Fatalf("db.OpenWithOptions: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
