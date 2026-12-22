@@ -64,11 +64,11 @@ func TestProductionPresentationRecoveryCrashWindowsAndKickSettlement(t *testing.
 	testdbseed.InsertChildSession(t, database, "child-app", "coord-app")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := database.ExecContext(ctx, `
-		INSERT INTO worker_jobs (id, parent_session_id, child_session_id, agent, prompt, status, created_at, updated_at)
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, workspace_key, created_at)
 		VALUES
-			('job-admitted', 'coord-app', 'child-app', 'worker', 'p', 'complete', ?, ?),
-			('job-unadmitted', 'coord-app', 'child-app', 'worker', 'p', 'complete', ?, ?)`,
-		now, now, now, now)
+			('job-admitted', ?, 'coord-app', 'child-app', 'implementer', 'complete', 'p', 'b', 'ws-1', ?),
+			('job-unadmitted', ?, 'coord-app', 'child-app', 'implementer', 'complete', 'p', 'b', 'ws-2', ?)`,
+		testdbseed.DefaultProjectID, now, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed worker_jobs", err)
 
 	// 1. Crash after admission before ack: worker_outcome_deliveries has a real
