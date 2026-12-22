@@ -100,8 +100,9 @@ pub async fn fetch_with_deadline(
         .map_err(|e| UpdateError::new(Failure::InvalidVersion, e))?;
     let endpoint = trust.endpoint(channel);
     let (manifest, signature) = tokio::time::timeout_at(deadline, async {
-        let manifest = fetch_bytes(&endpoint, MAX_MANIFEST_BYTES).await?;
-        let signature = fetch_bytes(&format!("{endpoint}.sig"), MAX_SIGNATURE_BYTES).await?;
+        let manifest = fetch_bytes(&endpoint, MAX_MANIFEST_BYTES, deadline).await?;
+        let signature =
+            fetch_bytes(&format!("{endpoint}.sig"), MAX_SIGNATURE_BYTES, deadline).await?;
         Ok::<_, UpdateError>((manifest, signature))
     })
     .await
@@ -157,44 +158,111 @@ fn feed_request(client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder 
         .header("Cache-Control", "no-cache, no-store")
 }
 
-async fn fetch_bytes(url: &str, cap: u64) -> Result<Vec<u8>, UpdateError> {
-    let client = crate::http_transport::update_client(url, CHECK_REQUEST_TIMEOUT).await
-        .map_err(|error| UpdateError::new(Failure::CheckFailed, error))?;
-    let response = feed_request(&client, url)
-        .send()
+async fn fetch_bytes(
+    url: &str,
+    cap: u64,
+    deadline: tokio::time::Instant,
+) -> Result<Vec<u8>, UpdateError> {
+    let client = crate::http_transport::update_client(url, CHECK_REQUEST_TIMEOUT)
         .await
-        .map_err(UpdateError::transport)?;
-    let status = response.status();
-    if !status.is_success() {
-        let code = if status.is_server_error() {
-            Failure::CheckFailed
-        } else {
-            Failure::InvalidRelease
-        };
-        return Err(UpdateError::new(
-            code,
-            format!("{url} returned HTTP {status}"),
-        ));
-    }
-    if response.content_length().is_some_and(|length| length > cap) {
-        return Err(UpdateError::new(
-            Failure::InvalidRelease,
-            format!("{url} exceeds its size limit"),
-        ));
-    }
-    let mut bytes = Vec::new();
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(UpdateError::transport)?;
-        if bytes.len() as u64 + chunk.len() as u64 > cap {
-            return Err(UpdateError::new(
-                Failure::InvalidRelease,
-                format!("{url} exceeds its size limit"),
-            ));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+        .map_err(|error| UpdateError::new(Failure::CheckFailed, error))?;
+    fetch_bytes_with_client(
+        &client,
+        url,
+        cap,
+        deadline,
+        crate::http_transport::retry::RetryPolicy::default(),
+    )
+    .await
+}
+
+async fn fetch_bytes_with_client(
+    client: &reqwest::Client,
+    url: &str,
+    cap: u64,
+    deadline: tokio::time::Instant,
+    policy: crate::http_transport::retry::RetryPolicy,
+) -> Result<Vec<u8>, UpdateError> {
+    use crate::http_transport::retry::{
+        is_transient_reqwest_error, is_transient_status, parse_retry_after, run_with_retry,
+        AttemptError,
+    };
+
+    run_with_retry(
+        policy,
+        deadline,
+        || false,
+        || UpdateError::from(Failure::Cancelled),
+        |_| async {
+            let response = match feed_request(client, url).send().await {
+                Ok(response) => response,
+                Err(error) => {
+                    let transient = is_transient_reqwest_error(&error);
+                    let mapped = UpdateError::transport(error);
+                    return Err(if transient {
+                        AttemptError::transient(mapped)
+                    } else {
+                        AttemptError::permanent(mapped)
+                    });
+                }
+            };
+            let status = response.status();
+            if !status.is_success() {
+                let transient = is_transient_status(status);
+                let code = if transient || status.is_server_error() {
+                    Failure::CheckFailed
+                } else {
+                    Failure::InvalidRelease
+                };
+                let error = UpdateError::new(code, format!("{url} returned HTTP {status}"));
+                return Err(if transient {
+                    let retry_after =
+                        parse_retry_after(response.headers(), std::time::SystemTime::now());
+                    AttemptError::transient_with_retry_after(error, retry_after)
+                } else {
+                    AttemptError::permanent(error)
+                });
+            }
+            let expected_len = response.content_length();
+            if expected_len.is_some_and(|length| length > cap) {
+                return Err(AttemptError::permanent(UpdateError::new(
+                    Failure::InvalidRelease,
+                    format!("{url} exceeds its size limit"),
+                )));
+            }
+            let mut bytes = Vec::new();
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let chunk = match chunk {
+                    Ok(chunk) => chunk,
+                    Err(error) => {
+                        let transient = is_transient_reqwest_error(&error);
+                        let mapped = UpdateError::transport(error);
+                        return Err(if transient {
+                            AttemptError::transient(mapped)
+                        } else {
+                            AttemptError::permanent(mapped)
+                        });
+                    }
+                };
+                if bytes.len() as u64 + chunk.len() as u64 > cap {
+                    return Err(AttemptError::permanent(UpdateError::new(
+                        Failure::InvalidRelease,
+                        format!("{url} exceeds its size limit"),
+                    )));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            if expected_len.is_some_and(|expected| (bytes.len() as u64) < expected) {
+                return Err(AttemptError::transient(UpdateError::new(
+                    Failure::CheckFailed,
+                    format!("{url} ended before its declared length"),
+                )));
+            }
+            Ok(bytes)
+        },
+    )
+    .await
 }
 
 /// Interprets a verified manifest for this build. `now` is the unix time used for the rollout age.
@@ -570,5 +638,201 @@ mod tests {
             "{} is not a release platform",
             target()
         );
+    }
+
+    fn fast_policy() -> crate::http_transport::retry::RetryPolicy {
+        crate::http_transport::retry::RetryPolicy {
+            max_attempts: 4,
+            base_delay: std::time::Duration::from_millis(5),
+            max_delay: std::time::Duration::from_millis(20),
+            jitter: false,
+        }
+    }
+
+    fn test_client() -> reqwest::Client {
+        crate::http_transport::client_builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn fetch_bytes_retries_503_and_429_and_recovers() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 1..=3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let resp = match attempt {
+                    1 => "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                    2 => "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                    _ => "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nfeed-ok".to_string(),
+                };
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+        let bytes = fetch_bytes_with_client(
+            &test_client(),
+            &format!("http://{addr}/latest.json"),
+            MAX_MANIFEST_BYTES,
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
+            fast_policy(),
+        )
+        .await
+        .expect("recovers after transient 503 and 429");
+        assert_eq!(bytes, b"feed-ok");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fetch_bytes_retries_mid_stream_truncation_and_recovers() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let body = vec![b'm'; 128];
+        let body_server = body.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 1..=2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body_server.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                if attempt == 1 {
+                    let _ = socket.write_all(&body_server[..20]).await;
+                } else {
+                    let _ = socket.write_all(&body_server).await;
+                }
+            }
+        });
+        let bytes = fetch_bytes_with_client(
+            &test_client(),
+            &format!("http://{addr}/latest.json"),
+            MAX_MANIFEST_BYTES,
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
+            fast_policy(),
+        )
+        .await
+        .expect("recovers after mid-stream truncation");
+        assert_eq!(bytes, body);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fetch_bytes_fails_fast_on_404_size_cap_and_unbounded_retry_after() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // 404 fails fast on attempt 1.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let err = fetch_bytes_with_client(
+            &test_client(),
+            &format!("http://{addr}/latest.json"),
+            MAX_MANIFEST_BYTES,
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
+            fast_policy(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, Failure::InvalidRelease);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        server.await.unwrap();
+
+        // Oversized payload fails fast on attempt 1.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let err = fetch_bytes_with_client(
+            &test_client(),
+            &format!("http://{addr}/latest.json"),
+            16,
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
+            fast_policy(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, Failure::InvalidRelease);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        server.await.unwrap();
+
+        // Retry-After exceeding remaining deadline stops immediately on attempt 1.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut req = [0u8; 1024];
+                let _ = socket.read(&mut req).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 999999999999999999999999999\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let err = fetch_bytes_with_client(
+            &test_client(),
+            &format!("http://{addr}/latest.json"),
+            MAX_MANIFEST_BYTES,
+            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
+            fast_policy(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, Failure::CheckFailed);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        server.await.unwrap();
     }
 }

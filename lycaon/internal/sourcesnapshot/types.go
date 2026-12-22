@@ -197,6 +197,9 @@ type Snapshot struct {
 	Roots         []Root
 	// Boundaries are the directories this generation did not observe.
 	Boundaries []Boundary
+	// ComparisonOnly marks a direct comparison made without delivery proof.
+	// It cannot be reused for a verification receipt.
+	ComparisonOnly bool `json:"-"`
 }
 
 // Unobserved returns coverage gaps from observation caps or unreadable directories.
@@ -218,12 +221,14 @@ const (
 	VerifyStat Verify = "stat"
 	// VerifyContent re-hashes every admitted file.
 	VerifyContent Verify = "content"
+	// VerifyContentOnLag allows direct comparison when watcher delivery is uncertain.
+	VerifyContentOnLag Verify = "content_on_lag"
 )
 
 // Normalized returns a recognized mode, defaulting to VerifyStat.
 func (v Verify) Normalized() Verify {
-	if v == VerifyContent {
-		return VerifyContent
+	if v == VerifyContent || v == VerifyContentOnLag {
+		return v
 	}
 	return VerifyStat
 }

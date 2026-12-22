@@ -13,7 +13,7 @@ inputs:
     default: verification
     required: false
   ci-input-profile:
-    description: Pinned offline inputs for all verification or Go admission tests
+    description: Pinned offline inputs with or without the Python test environments
     default: verification
   runtime-engines:
     description: Provision Git and OCR engines used by host behavior checks

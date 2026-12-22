@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
@@ -19,11 +19,7 @@ import (
 
 func loadWorkerFailureNoticeCatalog(t *testing.T) *usernotice.Catalog {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..")
+	root := testpath.ModuleRoot()
 	cfg, err := usernotice.LoadNoticeDir(filepath.Join(root, "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
 	testutil.FailErr(t, "usernotice.Load", err)
 	return usernotice.NewCatalog(cfg)

@@ -16,6 +16,7 @@ import zipfile
 import zlib
 
 from ci_policy import decide_sidecar
+from ci_policy.download import download_file
 
 
 REPOSITORY = "paintedwolf-ai/paintedwolf-code"
@@ -116,25 +117,45 @@ class ActionsAPI:
             raise ValueError("oversized Actions metadata")
         return json.loads(raw)
 
-    def download(self, artifact_id, destination):
-        try:
-            response = self.open(f"artifacts/{artifact_id}/zip")
-        except request.HTTPError as redirect:
-            with redirect:
-                signed_url = redirect.headers.get("Location", "")
-                target = parse.urlparse(signed_url)
-                if redirect.code != 302 or target.scheme != "https" or not target.hostname or target.username is not None:
-                    raise
+    def download(self, artifact_id, destination, *, sleep=time.sleep, monotonic=time.monotonic, jitter=None):
+        artifact_url = f"{API_ROOT}/artifacts/{artifact_id}/zip"
+        deadline = monotonic() + 45.0
+        signed_url = None
+
+        def open_artifact(timeout):
+            nonlocal signed_url
+            if signed_url is None:
+                try:
+                    return self.opener.open(request.Request(artifact_url, headers=self.headers), timeout=timeout)
+                except request.HTTPError as redirect:
+                    if redirect.code != 302:
+                        raise
+                    with redirect:
+                        location = redirect.headers.get("Location", "")
+                        target = parse.urlparse(location)
+                        if target.scheme != "https" or not target.hostname or target.username is not None:
+                            raise
+                        signed_url = location
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Actions archive exceeded its transfer bound")
+                timeout = min(10.0, remaining)
             # The signed asset server needs no API token and must not receive it.
-            response = self.opener.open(signed_url, timeout=10)
-        deadline = time.monotonic() + 45
-        remaining = ARCHIVE_LIMIT
-        with response, destination.open("xb") as archive:
-            while chunk := response.read1(CHUNK_SIZE):
-                remaining -= len(chunk)
-                if remaining < 0 or time.monotonic() > deadline:
-                    raise ValueError("Actions archive exceeded its transfer bound")
-                archive.write(chunk)
+            return self.opener.open(signed_url, timeout=timeout)
+
+        download_file(
+            artifact_url,
+            destination,
+            max_bytes=ARCHIVE_LIMIT,
+            socket_timeout=10.0,
+            total_timeout=max(0.0, deadline - monotonic()),
+            max_attempts=4,
+            chunk_size=CHUNK_SIZE,
+            open_response=open_artifact,
+            sleep=sleep,
+            monotonic=monotonic,
+            jitter=jitter,
+        )
 
 
 def manifest(path, features, expected_tree):

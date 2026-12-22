@@ -19,12 +19,62 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 
 
-@unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
-class BatchFixture(unittest.TestCase):
+def write_fixture_gitengine_pin(repo: Path, git_version="9.9.9", lfs_version="9.8.7", sha256="0" * 64):
+    """Write a self-contained gitengine pin manifest independent of the live repository pin."""
+    pin = repo / "lycaon" / "config" / "gitengine" / "pin.yaml"
+    pin.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f'git_version: "{git_version}"',
+        f'lfs_version: "{lfs_version}"',
+        "platforms:",
+    ]
+    for plat in ("darwin-arm64", "linux-amd64", "linux-arm64"):
+        lines.extend([
+            f"  {plat}:",
+            '    url: "https://example.invalid/git.tar.gz"',
+            '    build: "fixture.1"',
+            f'    reported_version: "{git_version}"',
+            f'    sha256: "{sha256}"',
+            '    git: "bin/git"',
+            '    lfs: "bin/git-lfs"',
+            '    exec_path: "libexec/git-core"',
+        ])
+    pin.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return pin
+
+
+def stage_fixture_gitengine(repo: Path, git_version="9.9.9", lfs_version="9.8.7", bin_git_version=None):
+    """Stage a self-contained pin manifest and matching executable git/git-lfs stubs."""
+    write_fixture_gitengine_pin(repo, git_version=git_version, lfs_version=lfs_version)
+    base = repo / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine"
+    (base / "bin").mkdir(parents=True, exist_ok=True)
+    (base / "libexec" / "git-core").mkdir(parents=True, exist_ok=True)
+    reported = bin_git_version or git_version
+    for name, out in (("git", f"git version {reported}"), ("git-lfs", f"git-lfs/{lfs_version} (fixture)")):
+        tool = base / "bin" / name
+        tool.write_text(f"#!/bin/sh\necho '{out}'\n", encoding="utf-8")
+        tool.chmod(0o755)
+    return base
+
+
+class GoFixture(unittest.TestCase):
+    """A private queue must never maintain the enclosing verification run's caches."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="verification-fixture-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.host_temp = self.root / "host-temp"
+        self.host_temp.mkdir()
+        self.enterContext(unittest.mock.patch.dict(os.environ,
+            GOCACHE=str(self.root / "go-cache"), GOMODCACHE=str(self.root / "go-mod"),
+            GOTMPDIR=str(self.host_temp), PW_HOST_TMPDIR=str(self.host_temp)))
+
+
+@unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
+class BatchFixture(GoFixture):
+    def setUp(self):
+        super().setUp()
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.scripts = self.repo / "scripts"
@@ -37,11 +87,12 @@ class BatchFixture(unittest.TestCase):
                         ignore=shutil.ignore_patterns("__pycache__"))
         for name in ["test-execution.py", "test-source-snapshot.sh", "test-run-isolation.sh", "test-run-lease.py",
                      "digest-run-lock.sh", "repo-snapshot-lock.sh", "snapshot-publish.sh",
-                     "artifact-paths.sh", "artifact_paths.py", "checkout-cache-dir.sh", "sha256.sh"]:
+                     "artifact-paths.sh", "artifact_paths.py", "checkout-cache-dir.sh", "sha256.sh",
+                     "gitengine-fetch.sh"]:
             shutil.copy2(SCRIPT.with_name(name), self.scripts / name)
         live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog = {"resources": {}, "private": [], "capacity": {}, "provisions": {},
-            "not_run": {"tags": {}, "tests": []}, "den_shell": [], "ready_drift": {},
+            "worktree_inputs": {}, "not_run": {"tags": {}, "tests": []}, "den_shell": [], "ready_drift": {},
             "passthrough_arguments": {}, "impact": live["impact"], "scheduling": live["scheduling"],
             "fuzz": {"tags": [], "smoke_seconds": 1, "targets": {"./good": {"FuzzFixture": 1}}},
             "ci": {"fixture": {"targets": ["test:digest"], "minutes": 30}},
@@ -139,7 +190,7 @@ sys.exit(code)
         self.env = {**host, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
                     "PW_ARTIFACT_ROOT": str(self.artifacts),
                     "PW_LOCK_ROOT": str(self.root / "locks"),
-                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache"),
+                    "XDG_CACHE_HOME": str(self.root / "user-cache"),
                     "PW_TEST_SNAPSHOT_ROOT": str(self.root / "snapshots"), "FIXTURE_CALLS": str(self.calls),
                     "FIXTURE_HOLD": str(self.hold), "FIXTURE_RELEASE": str(self.release),
                     "PATH": str(self.tools) + os.pathsep + os.environ["PATH"]}

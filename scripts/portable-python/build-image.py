@@ -22,10 +22,15 @@ import struct
 import subprocess
 import sys
 import tarfile
-import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 from image_assets import (
     apply_wasi_package_patches,
@@ -259,16 +264,16 @@ def download_verified(url: str, dest: Path, expected_sha256: str) -> Path:
         if actual == expected_sha256:
             return dest
         dest.unlink()
-    tmp = dest.with_suffix(dest.suffix + ".tmp")
-    urllib.request.urlretrieve(url, tmp)
-    actual = sha256_file(tmp)
-    if actual != expected_sha256:
-        tmp.unlink(missing_ok=True)
-        raise RuntimeError(
-            f"SHA-256 mismatch for {url}: expected {expected_sha256}, got {actual}"
+    try:
+        return download_file(
+            url,
+            dest,
+            sha256=expected_sha256,
+            socket_timeout=60.0,
+            total_timeout=600.0,
         )
-    tmp.replace(dest)
-    return dest
+    except ValueError as error:
+        raise RuntimeError(f"SHA-256 mismatch for {url}: {error}") from error
 
 
 def record_hash(path: Path) -> tuple[str, int]:

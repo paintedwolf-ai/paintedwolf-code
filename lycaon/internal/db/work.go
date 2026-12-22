@@ -183,7 +183,8 @@ type workConn struct {
 	inTx               bool
 	observe            CommitObserver
 	// writes are the open transaction's table writes, kept only when observed.
-	writes []TableWrite
+	writes     []TableWrite
+	statements statementCache
 }
 
 func (c *workConn) settle(committed bool) {
@@ -231,24 +232,122 @@ func (c *workConn) exec(ctx context.Context, run func() (driver.Result, error)) 
 	return result, err
 }
 
-func (c *workConn) query(ctx context.Context, run func() (driver.Rows, error)) (driver.Rows, error) {
+func (c *workConn) query(ctx context.Context, run func(*workRows) (driver.Rows, error)) (driver.Rows, error) {
 	workcount.CountStatement(ctx)
 	tally, before := contextTally(ctx), c.changed
 	c.stmtTally = tally
-	rows, err := run()
+	rows := &workRows{conn: c, tally: tally, changedBefore: before}
+	inner, err := run(rows)
 	if err != nil {
+		c.statements.release(rows.statement, err)
 		c.note(tally, before, 0)
 		return nil, err
 	}
-	return &workRows{inner: rows, conn: c, tally: tally, changedBefore: before}, nil
+	rows.inner = inner
+	return rows, nil
+}
+
+// These fixed sqlc queries account for most of the preparation time in
+// the command refusal sweeps. The set bounds each connection to one
+// program per listed text. Schema work and one-off SQL never enter it.
+func reusableStatement(query string) bool {
+	switch query {
+	case getProjectWithStats, listProjectRoots, getProjectPromotion, getProjectOutsideRootID,
+		getProjectRootByID, listProjects, listAllProjectRoots, listProjectPromotions, listProjectOutsideRoots,
+		getSession, getSessionUserTurnOrdinal, getSessionWorktree, getSessionModeAuthority,
+		insertSession, updateSession, listAttentionCandidateSessions, listPendingCheckpointSessions,
+		getUserTurnOpeningMessageID, insertMessage, updateMessage, bumpSessionTranscriptSeq,
+		listSessionMessages, listSessionMessagesAfterOrd, listSessionMessagesTail,
+		listSessionWorkers, listSessionWorkerJobs, listPendingWorkerOutcomeIDs,
+		activeWorkflowRunBySession, getScaffoldVars, getRunManifest, currentApprovalReviewIntent, upsertScanSeries:
+		return true
+	}
+	return false
+}
+
+type statementCache struct {
+	entries map[string]*cachedStatement
+}
+
+type cachedStatement struct {
+	driver.Stmt
+	query string
+	busy  bool
+}
+
+func (s *statementCache) acquire(ctx context.Context, conn sqliteConn, query string) (*cachedStatement, error) {
+	stmt := s.entries[query]
+	if stmt == nil {
+		if !reusableStatement(query) {
+			return nil, nil
+		}
+		prepared, err := conn.PrepareContext(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		if s.entries == nil {
+			s.entries = make(map[string]*cachedStatement)
+		}
+		stmt = &cachedStatement{Stmt: prepared, query: query}
+		s.entries[query] = stmt
+	}
+	// A transaction can issue the same query with its first cursor still open.
+	if stmt.busy {
+		return nil, nil
+	}
+	stmt.busy = true
+	return stmt, nil
+}
+
+func (s *statementCache) release(stmt *cachedStatement, err error) {
+	if stmt == nil {
+		return
+	}
+	// A failed bind or reset can leave the program unusable.
+	if err != nil {
+		delete(s.entries, stmt.query)
+		_ = stmt.Close()
+		return
+	}
+	stmt.busy = false
+}
+
+func (c *workConn) Close() error {
+	var err error
+	for _, stmt := range c.statements.entries {
+		err = errors.Join(err, stmt.Close())
+	}
+	c.statements.entries = nil
+	return errors.Join(err, c.inner.Close())
 }
 
 func (c *workConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	return c.exec(ctx, func() (driver.Result, error) { return c.inner.ExecContext(ctx, query, args) })
+	return c.exec(ctx, func() (driver.Result, error) {
+		stmt, err := c.statements.acquire(ctx, c.inner, query)
+		if err != nil {
+			return nil, err
+		}
+		if stmt == nil {
+			return c.inner.ExecContext(ctx, query, args)
+		}
+		result, err := stmt.Stmt.(driver.StmtExecContext).ExecContext(ctx, args)
+		c.statements.release(stmt, err)
+		return result, err
+	})
 }
 
 func (c *workConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.query(ctx, func() (driver.Rows, error) { return c.inner.QueryContext(ctx, query, args) })
+	return c.query(ctx, func(rows *workRows) (driver.Rows, error) {
+		stmt, err := c.statements.acquire(ctx, c.inner, query)
+		if err != nil {
+			return nil, err
+		}
+		if stmt == nil {
+			return c.inner.QueryContext(ctx, query, args)
+		}
+		rows.statement = stmt
+		return stmt.Stmt.(driver.StmtQueryContext).QueryContext(ctx, args)
+	})
 }
 
 func (c *workConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
@@ -275,7 +374,6 @@ func (c *workConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
 
-func (c *workConn) Close() error                                 { return c.inner.Close() }
 func (c *workConn) Ping(ctx context.Context) error               { return c.inner.Ping(ctx) }
 func (c *workConn) ResetSession(ctx context.Context) error       { return c.inner.ResetSession(ctx) }
 func (c *workConn) IsValid() bool                                { return c.inner.IsValid() }
@@ -296,7 +394,7 @@ func (s *workStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (d
 }
 
 func (s *workStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	return s.conn.query(ctx, func() (driver.Rows, error) {
+	return s.conn.query(ctx, func(*workRows) (driver.Rows, error) {
 		return s.inner.(driver.StmtQueryContext).QueryContext(ctx, args)
 	})
 }
@@ -321,6 +419,7 @@ func namedValues(args []driver.Value) []driver.NamedValue {
 // Close, when every page it fetched has been fetched.
 type workRows struct {
 	inner         driver.Rows
+	statement     *cachedStatement
 	conn          *workConn
 	tally         *WorkTally
 	changedBefore int64
@@ -339,11 +438,13 @@ func (r *workRows) Next(dest []driver.Value) error {
 }
 
 func (r *workRows) Close() error {
-	err := r.inner.Close()
-	if !r.closed {
-		r.closed = true
-		r.conn.note(r.tally, r.changedBefore, r.returned)
+	if r.closed {
+		return nil
 	}
+	r.closed = true
+	err := r.inner.Close()
+	r.conn.statements.release(r.statement, err)
+	r.conn.note(r.tally, r.changedBefore, r.returned)
 	return err
 }
 

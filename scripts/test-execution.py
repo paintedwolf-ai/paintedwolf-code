@@ -17,6 +17,7 @@ import time
 import uuid
 
 from verification_advisories import admission_notice
+from verification_lifecycle.cache_lock import stage_cache
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import user_cache_base
 from verification_history import record_duration
@@ -157,6 +158,12 @@ def validate_task_selection(arguments):
     from verification_plan import validate_selection
     separator = arguments.index("--") if "--" in arguments else len(arguments)
     validate_selection(task_names(arguments), arguments[separator + 1:])
+
+
+def validate_worktree_inputs(root, arguments):
+    from verification_lifecycle.worktree_inputs import verify_worktree_inputs
+    separator = arguments.index("--") if "--" in arguments else len(arguments)
+    verify_worktree_inputs(root, task_names(arguments), arguments[separator + 1:])
 
 
 def refuse_below_shell_floor(arguments):
@@ -418,6 +425,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
     with Lease(queue, name, ceiling, {"kind": "invocation"}) as lease, \
             Reservation(queue, lock_file, lease.entry["ticket"], name, spec, ceiling,
                         order_of(lease.entry)) as reservation, \
+            contextlib.ExitStack() as leases, \
             (operation_temp("run") if os.name != "nt" else contextlib.nullcontext((None, None))) as (temp, temp_lease):
         workers = reservation.entry["workers"]
         with queue.locked():
@@ -433,10 +441,10 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
             progress.unlink(missing_ok=True)
             env["PW_TEST_STAGE_PROGRESS"] = str(progress)
         if "*" in reservation.entry["locks"]:
-            # Cache eviction needs every other operation drained, which only exclusive admission ensures.
             from verification_cache import Maintenance
             Maintenance(queue, env).admitted()
         env.update(PW_TEST_EXECUTION_ROOT=str(queue.root), PW_TEST_EXECUTION_TICKET=lease.entry["ticket"])
+        readers = leases.enter_context(stage_cache(env, name, reservation.entry))
         # The child retains admission and its reservation if its supervisor is interrupted.
         fd = fcntl.fcntl(lease.file.fileno(), fcntl.F_DUPFD, 200) if os.name != "nt" else None
         if fd is not None:
@@ -445,7 +453,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
             with queue.locked():
                 lease.entry["lease_fd"] = fd
                 lease.write()
-        process_options = ({"pass_fds": (fd, reservation.file.fileno(), temp_lease), "start_new_session": True}
+        process_options = ({"pass_fds": (fd, reservation.file.fileno(), temp_lease, *readers), "start_new_session": True}
                            if fd is not None else {})
         child = None
         cleanup_blocked = False
@@ -545,12 +553,14 @@ def main():
             if not scheduled_task(background_arguments):
                 raise ValueError("--background requires a queued verification command")
             validate_task_selection(background_arguments)
+            validate_worktree_inputs(root, background_arguments)
             probe_task_request(binary, root, background_arguments)
             return submit(root, binary, background_arguments, str(Path(__file__).resolve()), callback)
         refuse_below_shell_floor(arguments)
         if not scheduled_task(arguments):
             os.execv(binary, [binary, "-d", root, *arguments])
         validate_task_selection(arguments)
+        validate_worktree_inputs(root, arguments)
         # A nested request inside an admitted check runs at once, so there is no wait to protect.
         if not queue.inherited():
             probe_task_request(binary, root, arguments)
@@ -574,7 +584,11 @@ def main():
         return 0
     if args.action == "status":
         from verification_batch import status_details
-        print(json.dumps(status_details(queue), indent=2))
+        from verification_cache import SCAN_INTERVAL
+        from verification_lifecycle.cache_lock import cache_advisories
+        status = status_details(queue)
+        status["advisories"].extend(cache_advisories(os.environ, SCAN_INTERVAL))
+        print(json.dumps(status, indent=2))
         return 0
     if args.action == "cancel":
         from verification_cancel import cancel
