@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -51,6 +52,7 @@ type Service struct {
 	editorDocuments tools.EditorDocuments
 	CredentialFiles tools.CredentialFiles
 	repoProvider    repoinfo.Provider
+	recordReaders   func(context.Context, tools.ToolContext) *recordrelations.Readers
 	dataDir         string
 }
 
@@ -87,4 +89,9 @@ func (m *Service) SetSourceLedger(source sourceledger.Recorder, outsideReads sou
 func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.sourceMutations = source }
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
-func (m *Service) SetRepoProvider(provider repoinfo.Provider)         { m.repoProvider = provider }
+func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }
+
+// SetRecordReaders wires the host record-relation reader builder for each invocation.
+func (m *Service) SetRecordReaders(fn func(context.Context, tools.ToolContext) *recordrelations.Readers) {
+	m.recordReaders = fn
+}

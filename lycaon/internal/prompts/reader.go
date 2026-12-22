@@ -40,6 +40,8 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
+	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
+	DeniedRecordKinds map[recordrelations.Kind]bool
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -360,14 +362,17 @@ func (r Reader) CanReachProgram(name string) bool {
 	return toolcontract.CommandLanguageReachable(name, r.held)
 }
 
-// CanReadRelation reports whether this reader has command reach and profile
-// record-kind authority for the named relation.
+// CanReadRelation reports whether this reader has command reach and effective
+// record-kind authority (profile minus denied kinds) for the named relation.
 func (r Reader) CanReadRelation(name recordrelations.Name) bool {
 	if !slices.Contains(r.offered, "command") {
 		return false
 	}
 	rel, ok := recordrelations.Lookup(string(name))
 	if !ok {
+		return false
+	}
+	if r.host.DeniedRecordKinds[rel.Kind] {
 		return false
 	}
 	for _, p := range r.host.Profiles {

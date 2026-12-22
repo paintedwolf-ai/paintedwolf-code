@@ -39,4 +39,19 @@ func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 	if got, _ := limited.Facts()["can_orient"].(bool); got {
 		t.Fatalf("expected can_orient=false when neither workers relation nor list_dir is reachable")
 	}
+
+	denied, err := NewReader(
+		HostFacts{
+			Profiles:          []sandbox.ToolProfile{coordProfile},
+			RootCount:         1,
+			DeniedRecordKinds: map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
+		},
+		TurnProjection{ProfileID: "coordinator", Offered: []string{"command"}, Declared: true},
+	)
+	if err != nil {
+		t.Fatalf("NewReader denied: %v", err)
+	}
+	if got, _ := denied.Facts()["can_orient"].(bool); got {
+		t.Fatalf("expected can_orient=false when coordination record kind is denied in effective reach")
+	}
 }

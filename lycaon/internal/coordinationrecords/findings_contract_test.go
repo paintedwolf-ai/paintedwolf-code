@@ -3,100 +3,48 @@ package coordinationrecords
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-type memoryFindingsStore struct {
-	mu    sync.Mutex
-	next  int64
-	items map[string][]findings.Finding
-}
-
-func newMemoryFindingsStore() *memoryFindingsStore {
-	return &memoryFindingsStore{items: map[string][]findings.Finding{}}
-}
-
-func (m *memoryFindingsStore) Append(_ context.Context, sessionID, agent, summary, ref, body string) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, f := range m.items[sessionID] {
-		if f.Agent == agent && f.Summary == summary && f.Ref == ref {
-			return false, nil
-		}
+func openRealFindingsDB(t *testing.T, dbPath, sessionID string) (*db.Store, *findings.SQLStore) {
+	t.Helper()
+	sqlDB, err := db.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatalf("open db %s: %v", dbPath, err)
 	}
-	m.next++
-	m.items[sessionID] = append(m.items[sessionID], findings.Finding{
-		ID:      m.next,
-		Agent:   agent,
-		Summary: summary,
-		Ref:     ref,
-		Body:    body,
-		HasBody: body != "",
-		TS:      time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
-	})
-	return true, nil
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if sessionID != "" {
+		testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	}
+	return sqlDB, findings.NewSQLStore(sqlDB)
 }
 
-func (m *memoryFindingsStore) Delivery(_ context.Context, _ string) (findings.Delivery, error) {
-	return findings.Delivery{}, nil
-}
-func (m *memoryFindingsStore) CommitDelivery(_ context.Context, _, _ string, _ findings.Delivery) error {
-	return nil
-}
-func (m *memoryFindingsStore) Get(_ context.Context, sessionID string, id int64) (findings.Finding, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, f := range m.items[sessionID] {
-		if f.ID == id {
-			return f, nil
-		}
-	}
-	return findings.Finding{}, findings.ErrNotFound
-}
-func (m *memoryFindingsStore) Recent(_ context.Context, sessionID, _ string, after int64, limit int, _ time.Time) ([]findings.Finding, int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []findings.Finding
-	var next int64 = after
-	for _, f := range m.items[sessionID] {
-		if f.ID <= after {
-			continue
-		}
-		out = append(out, f)
-		next = f.ID
-		if limit > 0 && len(out) >= limit {
-			break
-		}
-	}
-	return out, next, nil
-}
-func (m *memoryFindingsStore) List(_ context.Context, sessionID string, _ int) ([]findings.Finding, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cp := make([]findings.Finding, len(m.items[sessionID]))
-	copy(cp, m.items[sessionID])
-	return cp, nil
-}
-
-// TestFindingsContractR121AcrossModes exercises R121 in off, warn, and block
-// modes: observed-ref enforcement in off, single warning per (receipt, ordinal),
-// duplicate unchanged, host-owned refusal, and crash-after-commit outbox recovery.
+// TestFindingsContractR121AcrossModes exercises R121 on a real SQLite
+// findings.SQLStore across off, warn, and block modes: mandatory ObservedRef
+// and AuditFinding, escalated breaker in warn mode, strict type checking,
+// ASCII-folded host-owned column refusal, concurrent once-per-row audit
+// accounting, and ordinal reuse across commits.
 func TestFindingsContractR121AcrossModes(t *testing.T) {
 	for _, mode := range []GroundingMode{GroundingOff, GroundingWarn, GroundingBlock} {
 		t.Run("mode="+string(mode), func(t *testing.T) {
-			store := newMemoryFindingsStore()
-			outbox := NewMemoryFindingOutbox()
-			delivered := map[string]int{}
-			auditCalls := 0
+			sqlDB := testdbfixture.Open(t, "r121.db")
+			testdbseed.InsertSession(t, sqlDB, "sess-1", testdbseed.DefaultProjectID)
+			store := findings.NewSQLStore(sqlDB)
 
+			var auditCalls atomic.Int32
 			fs := NewFindingsSettlement(FindingsSettlementConfig{
-				ReceiptID:     "rcpt-1",
+				ReceiptID:     "rcpt-" + string(mode),
+				ProjectID:     testdbseed.DefaultProjectID,
 				RootSessionID: "sess-1",
 				WorkerID:      "worker-1",
 				Mode:          mode,
@@ -104,134 +52,258 @@ func TestFindingsContractR121AcrossModes(t *testing.T) {
 					return ref == "src/auth.go" || ref == "src/db.go"
 				},
 				AuditFinding: func(_ context.Context, summary, _ string) error {
-					auditCalls++
-					if summary == "ungrounded claim" {
+					auditCalls.Add(1)
+					if summary == "escalated breaker" {
+						return &toolrejection.ToolReject{Code: "FINDING_UNGROUNDED", Data: map[string]any{"reason": "grounding_escalated"}}
+					}
+					if summary == "ungrounded claim" && mode == GroundingBlock {
 						return &toolrejection.ToolReject{Code: "FINDING_UNGROUNDED", Data: map[string]any{"reason": "summary_ungrounded"}}
 					}
 					return nil
 				},
-				Store:  store,
-				Outbox: outbox,
-				Deliver: func(_ context.Context, entry FindingOutboxEntry) error {
-					delivered[entry.FindingID]++
-					return nil
-				},
-				SkipPostCommit: true, // simulate crash after commit before delivery
+				Applier: store,
 			})
 
-			// 1. Unobserved ref is refused in EVERY mode (including off!).
-			unobs := []shell.HostRequest{{
+			// 1. Unobserved ref is refused in EVERY mode (including off).
+			err := fs.Validate(t.Context(), []shell.HostRequest{{
 				Table:   "shared_findings",
 				Columns: []string{"summary", "ref"},
-				Payload: map[string]any{"summary": "saw unseen file", "ref": "src/unseen.go"},
-			}}
-			err := fs.Validate(t.Context(), unobs)
+				Payload: map[string]any{"summary": "saw unseen", "ref": "src/unseen.go"},
+			}})
 			var rej *toolrejection.ToolReject
 			if !errors.As(err, &rej) || rej.Code != "FINDING_UNGROUNDED" || rej.Data["reason"] != "reference_unobserved" {
-				t.Fatalf("mode %s: unobserved ref got err=%v, want FINDING_UNGROUNDED/reference_unobserved", mode, err)
+				t.Fatalf("mode %s: unobserved ref got err=%v", mode, err)
 			}
 
-			// 2. Host-owned column is refused with COMMAND_DATABASE_HOST_OWNED.
-			hostOwned := []shell.HostRequest{{
-				Table:   "shared_findings",
-				Columns: []string{"finding_id", "summary", "ref"},
-				Payload: map[string]any{"finding_id": "custom", "summary": "x", "ref": "src/auth.go"},
-			}}
-			err = fs.Validate(t.Context(), hostOwned)
+			// 2. ASCII-folded host-owned column refused with COMMAND_DATABASE_HOST_OWNED.
+			err = fs.Validate(t.Context(), []shell.HostRequest{{
+				Table:   "SHARED_FINDINGS",
+				Columns: []string{"FINDING_ID", "summary", "ref"},
+				Payload: map[string]any{"FINDING_ID": "custom", "summary": "x", "ref": "src/auth.go"},
+			}})
 			if !errors.As(err, &rej) || rej.Code != "COMMAND_DATABASE_HOST_OWNED" {
-				t.Fatalf("mode %s: host-owned column got err=%v, want COMMAND_DATABASE_HOST_OWNED", mode, err)
+				t.Fatalf("mode %s: host-owned column got err=%v", mode, err)
 			}
 
-			// 3. Two valid rows in one commit: crash after commit, then DeliverPending delivers each once.
-			twoRows := []shell.HostRequest{
-				{Table: "shared_findings", Columns: []string{"summary", "body", "ref"}, Payload: map[string]any{"summary": "auth uses hmac", "body": "detail 1", "ref": "src/auth.go"}},
-				{Table: "shared_findings", Columns: []string{"summary", "ref"}, Payload: map[string]any{"summary": "db uses wal", "ref": "src/db.go"}},
+			// 3. Invalid non-string body rejected with TOOL_ARGS_INVALID (never silently dropped).
+			err = fs.Validate(t.Context(), []shell.HostRequest{{
+				Table:   "shared_findings",
+				Columns: []string{"summary", "body", "ref"},
+				Payload: map[string]any{"summary": "typed body check", "body": int64(42), "ref": "src/auth.go"},
+			}})
+			if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+				t.Fatalf("mode %s: non-string body got err=%v, want TOOL_ARGS_INVALID", mode, err)
 			}
-			if err := fs.Validate(t.Context(), twoRows); err != nil {
-				t.Fatalf("mode %s: validate two rows: %v", mode, err)
-			}
-			if err := fs.Apply(t.Context(), twoRows); err != nil {
-				t.Fatalf("mode %s: apply two rows: %v", mode, err)
-			}
-			if len(delivered) != 0 {
-				t.Fatalf("expected 0 deliveries before recovery, got %d", len(delivered))
-			}
-			if err := fs.DeliverPending(t.Context()); err != nil {
-				t.Fatalf("deliver pending: %v", err)
-			}
-			if len(delivered) != 2 {
-				t.Fatalf("expected 2 delivered findings after recovery, got %d", len(delivered))
-			}
-			// Re-running delivery delivers nothing more (deduplicated by finding_id).
-			if err := fs.DeliverPending(t.Context()); err != nil {
-				t.Fatalf("second deliver pending: %v", err)
-			}
-			for id, n := range delivered {
-				if n != 1 {
-					t.Fatalf("finding %s delivered %d times, want 1", id, n)
+
+			// 4. Escalated breaker refusal is honored even in warn mode.
+			if mode != GroundingOff {
+				err = fs.Validate(t.Context(), []shell.HostRequest{{
+					Table:   "shared_findings",
+					Columns: []string{"summary", "ref"},
+					Payload: map[string]any{"summary": "escalated breaker", "ref": "src/auth.go"},
+				}})
+				if !errors.As(err, &rej) || rej.Code != "FINDING_UNGROUNDED" || rej.Data["reason"] != "grounding_escalated" {
+					t.Fatalf("mode %s: escalated breaker must refuse, got %v", mode, err)
 				}
 			}
 
-			// 4. Duplicate row reports unchanged and notifies no one.
-			dupRow := []shell.HostRequest{{
-				Table:   "shared_findings",
-				Columns: []string{"summary", "ref"},
-				Payload: map[string]any{"summary": "auth uses hmac", "ref": "src/auth.go"},
-			}}
-			if err := fs.Apply(t.Context(), dupRow); err != nil {
-				t.Fatalf("apply duplicate: %v", err)
-			}
-			last := fs.Statuses[len(fs.Statuses)-1]
-			if last.Status != "unchanged" {
-				t.Fatalf("duplicate status=%q, want unchanged", last.Status)
-			}
-
-			// 5. Ungrounded summary: warn audits once across repeated validation; block refuses.
-			auditCalls = 0
-			fs2 := NewFindingsSettlement(FindingsSettlementConfig{
-				ReceiptID:     "rcpt-warn",
+			// 5. Concurrent revalidation audits strictly once per attempted row; next commit re-audits ordinal 0.
+			auditCalls.Store(0)
+			fsConc := NewFindingsSettlement(FindingsSettlementConfig{
+				ReceiptID:     "rcpt-conc-" + string(mode),
+				ProjectID:     testdbseed.DefaultProjectID,
 				RootSessionID: "sess-1",
 				WorkerID:      "worker-1",
 				Mode:          mode,
 				ObservedRef:   func(_ context.Context, _ string) bool { return true },
 				AuditFinding: func(_ context.Context, _, _ string) error {
-					auditCalls++
-					return &toolrejection.ToolReject{Code: "FINDING_UNGROUNDED", Data: map[string]any{"reason": "summary_ungrounded"}}
+					auditCalls.Add(1)
+					return nil
 				},
-				Store:  store,
-				Outbox: outbox,
+				Applier: store,
 			})
-			ungrounded := []shell.HostRequest{{
+			commit1 := []shell.HostRequest{{
 				Table:   "shared_findings",
 				Columns: []string{"summary", "ref"},
-				Payload: map[string]any{"summary": "ungrounded claim", "ref": "src/auth.go"},
+				Payload: map[string]any{"summary": "commit 1 row 0", "ref": "src/auth.go"},
 			}}
-			err1 := fs2.Validate(t.Context(), ungrounded)
-			err2 := fs2.Validate(t.Context(), ungrounded)
-			switch mode {
-			case GroundingOff:
-				if err1 != nil || auditCalls != 0 {
-					t.Fatalf("off mode: err=%v auditCalls=%d, want nil/0", err1, auditCalls)
-				}
-			case GroundingWarn:
-				if err1 != nil || err2 != nil || auditCalls != 1 {
-					t.Fatalf("warn mode: err1=%v err2=%v auditCalls=%d, want nil/nil/1", err1, err2, auditCalls)
-				}
-			case GroundingBlock:
-				if err1 == nil || err2 == nil || auditCalls != 1 {
-					t.Fatalf("block mode: err1=%v err2=%v auditCalls=%d, want err/err/1", err1, err2, auditCalls)
-				}
+			var wg sync.WaitGroup
+			for range 8 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_ = fsConc.Validate(t.Context(), commit1)
+				}()
+			}
+			wg.Wait()
+			wantAfterC1 := int32(1)
+			if mode == GroundingOff {
+				wantAfterC1 = 0
+			}
+			if got := auditCalls.Load(); got != wantAfterC1 {
+				t.Fatalf("mode %s: concurrent revalidation auditCalls=%d, want %d", mode, got, wantAfterC1)
+			}
+			if err := fsConc.Apply(t.Context(), commit1); err != nil {
+				t.Fatalf("apply commit 1: %v", err)
+			}
+			// Commit 2 reuses ordinal 0 and must be audited independently.
+			commit2 := []shell.HostRequest{{
+				Table:   "shared_findings",
+				Columns: []string{"summary", "ref"},
+				Payload: map[string]any{"summary": "commit 2 row 0", "ref": "src/db.go"},
+			}}
+			if err := fsConc.Validate(t.Context(), commit2); err != nil {
+				t.Fatalf("validate commit 2: %v", err)
+			}
+			wantAfterC2 := int32(2)
+			if mode == GroundingOff {
+				wantAfterC2 = 0
+			}
+			if got := auditCalls.Load(); got != wantAfterC2 {
+				t.Fatalf("mode %s: ordinal reuse across commits auditCalls=%d, want %d", mode, got, wantAfterC2)
 			}
 		})
 	}
 }
 
+// TestFindingsValidationFailsClosedWithoutAuthorities proves missing
+// ObservedRef or missing AuditFinding (when enabled) fails closed.
+func TestFindingsValidationFailsClosedWithoutAuthorities(t *testing.T) {
+	req := []shell.HostRequest{{
+		Table:   "shared_findings",
+		Columns: []string{"summary", "ref"},
+		Payload: map[string]any{"summary": "note", "ref": "src/a.go"},
+	}}
+	noObs := NewFindingsSettlement(FindingsSettlementConfig{Mode: GroundingOff})
+	if err := noObs.Validate(t.Context(), req); err == nil {
+		t.Fatal("Validate with nil ObservedRef must fail closed")
+	}
+	noAudit := NewFindingsSettlement(FindingsSettlementConfig{
+		Mode:        GroundingWarn,
+		ObservedRef: func(context.Context, string) bool { return true },
+	})
+	if err := noAudit.Validate(t.Context(), req); err == nil {
+		t.Fatal("Validate with nil AuditFinding in warn mode must fail closed")
+	}
+}
+
+// TestFindingsAtomicRollbackReopenAndLostAck proves Decision 259 item 3 on a
+// real on-disk SQLite database:
+//   - failure on row 2 rolls back row 1, its outbox row, and the receipt;
+//   - reopen binds retry to original request and principal (replaying identical
+//     requests and rejecting conflicting principal/payload);
+//   - restart + lost acknowledgement delivers from durable event_outbox with
+//     exactly one effect per finding at each destination.
+func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "durable.db")
+	sqlDB, store := openRealFindingsDB(t, dbPath, "sess-durable")
+
+	// 1. Rollback on row 2 via real SQLite trigger on findings.
+	if _, err := sqlDB.ExecContext(t.Context(), `
+		CREATE TRIGGER fail_row_two BEFORE INSERT ON findings
+		WHEN NEW.summary = 'boom-row-2'
+		BEGIN SELECT RAISE(ABORT, 'injected row 2 failure'); END;
+	`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	_, err := store.ApplyBatchTx(t.Context(), findings.BatchApplyRequest{
+		ReceiptID:     "rcpt-rollback",
+		ProjectID:     testdbseed.DefaultProjectID,
+		RootSessionID: "sess-durable",
+		WorkerID:      "worker-a",
+		Rows: []findings.BatchRowInput{
+			{Ordinal: 0, Summary: "row-1-must-rollback", Ref: "src/a.go"},
+			{Ordinal: 1, Summary: "boom-row-2", Ref: "src/b.go"},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected row 2 failure to abort batch")
+	}
+	if list, err := store.List(t.Context(), "sess-durable", 0); err != nil || len(list) != 0 {
+		t.Fatalf("rollback left %d findings, want 0 (err=%v)", len(list), err)
+	}
+	var outboxCount int
+	if err := sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox WHERE facet = 'shared_findings'`).Scan(&outboxCount); err != nil || outboxCount != 0 {
+		t.Fatalf("rollback left %d outbox rows, want 0 (err=%v)", outboxCount, err)
+	}
+
+	// 2. Commit two valid rows atomically, then close and reopen the database (simulated restart).
+	req := findings.BatchApplyRequest{
+		ReceiptID:     "rcpt-commit-1",
+		ProjectID:     testdbseed.DefaultProjectID,
+		RootSessionID: "sess-durable",
+		WorkerID:      "worker-a",
+		Rows: []findings.BatchRowInput{
+			{Ordinal: 0, Summary: "first durable finding", Body: "body-1", Ref: "src/a.go"},
+			{Ordinal: 1, Summary: "second durable finding", Ref: "src/b.go"},
+		},
+	}
+	res1, err := store.ApplyBatchTx(t.Context(), req)
+	if err != nil || res1.Replayed || len(res1.Rows) != 2 || res1.Rows[0].Seq == 0 || res1.Rows[1].Seq == 0 {
+		t.Fatalf("initial commit failed: res=%+v err=%v", res1, err)
+	}
+	_ = sqlDB.Close()
+
+	// Reopen database after simulated crash/restart.
+	sqlDB2, err := db.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatalf("reopen db: %v", err)
+	}
+	defer func() { _ = sqlDB2.Close() }()
+	store2 := findings.NewSQLStore(sqlDB2)
+
+	// 3. Principal & request-bound retry across reopen.
+	resReplay, err := store2.ApplyBatchTx(t.Context(), req)
+	if err != nil || !resReplay.Replayed || len(resReplay.Rows) != 2 || resReplay.Rows[0].FindingID != res1.Rows[0].FindingID {
+		t.Fatalf("idempotent replay failed: res=%+v err=%v", resReplay, err)
+	}
+	wrongPrincipal := req
+	wrongPrincipal.WorkerID = "worker-imposter"
+	if _, err := store2.ApplyBatchTx(t.Context(), wrongPrincipal); !errors.Is(err, findings.ErrReceiptConflict) {
+		t.Fatalf("retry with different principal: err=%v, want ErrReceiptConflict", err)
+	}
+
+	// 4. Lost acknowledgement on first drain leaves row in durable outbox; second drain succeeds with 1 effect per finding.
+	destEffects := map[string]int{}
+	seenAtDest := map[string]bool{}
+	lostAckOnce := true
+	_, drainErr := store2.DrainFindingOutbox(t.Context(), func(_ context.Context, n findings.OutboxNotification) error {
+		if !seenAtDest[n.FindingID] {
+			seenAtDest[n.FindingID] = true
+			destEffects[n.FindingID]++
+		}
+		if lostAckOnce {
+			lostAckOnce = false
+			return errors.New("simulated lost acknowledgement")
+		}
+		return nil
+	})
+	if drainErr == nil {
+		t.Fatal("expected simulated lost acknowledgement error")
+	}
+	delivered, err := store2.DrainFindingOutbox(t.Context(), func(_ context.Context, n findings.OutboxNotification) error {
+		if !seenAtDest[n.FindingID] {
+			seenAtDest[n.FindingID] = true
+			destEffects[n.FindingID]++
+		}
+		return nil
+	})
+	if err != nil || delivered != 2 {
+		t.Fatalf("second drain: delivered=%d err=%v, want 2/nil", delivered, err)
+	}
+	for _, r := range res1.Rows {
+		if destEffects[r.FindingID] != 1 {
+			t.Fatalf("destination effect count for %s = %d, want 1", r.FindingID, destEffects[r.FindingID])
+		}
+	}
+}
+
 // TestFindingsCopyStateProtectionF25 verifies Decision 189's copy-state
 // contract for shared_findings: summary/body/ref are persistent protected
-// writes that are refused after reading a non-persistable relation.
+// writes refused after reading a non-persistable relation.
 func TestFindingsCopyStateProtectionF25(t *testing.T) {
 	cs := shell.NewCopyState()
-	cs.RecordRead("messages") // non-persistable
+	cs.RecordRead("messages")
 	req := shell.HostRequest{
 		Table:   "shared_findings",
 		Columns: []string{"summary", "body", "ref"},

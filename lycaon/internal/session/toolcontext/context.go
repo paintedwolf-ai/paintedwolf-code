@@ -123,6 +123,9 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
+		if m.recordReaders != nil {
+			tctx.Host.RecordReaders = m.recordReaders(ctx, tctx)
+		}
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)
