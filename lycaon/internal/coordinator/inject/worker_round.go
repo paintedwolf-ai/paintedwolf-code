@@ -36,7 +36,7 @@ func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, 
 	if renderer == nil {
 		return "", nil, fmt.Errorf("worker charter inject renderer not configured")
 	}
-	rendered, err := renderer.Render(ctx, "worker-charter", map[string]any{"charter": rows})
+	rendered, err := anchor.RenderInform(ctx, anchor.InjectWorkerCharter, anchor.MatchContext{Surface: "worker"}, renderer, map[string]any{"charter": rows})
 	if err != nil {
 		return "", nil, err
 	}
