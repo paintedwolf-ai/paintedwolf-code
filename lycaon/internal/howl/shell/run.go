@@ -48,11 +48,6 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 		}
 	}()
 	pending := s.store.deliverIntents(ctx)
-	if in.RecoveryStore != nil && in.RequestSettler != nil {
-		if _, recErr := RecoverReservations(ctx, in.RecoveryStore, in.RequestSettler); recErr != nil {
-			pending = errors.Join(pending, recErr)
-		}
-	}
 	if err := s.checkDelivery(ctx); err != nil {
 		return s.result, errors.Join(err, pending)
 	}
@@ -76,7 +71,8 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	if errors.Is(err, errQuit) {
 		err = nil
 	}
-	if s.reqState != nil && s.store.in.RequestSettler != nil {
+	ownsInvocation := in.RequestState == nil && in.CopyState == nil
+	if ownsInvocation && s.reqState != nil && s.store.in.RequestSettler != nil {
 		endOutcomes, endErr := s.reqState.SettleInvocationEnd(context.WithoutCancel(ctx), s.store.in.RequestSettler)
 		if len(endOutcomes) > 0 {
 			s.result.RequestCommits = append(s.result.RequestCommits, endOutcomes...)
@@ -175,21 +171,16 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 			s.copyState.RecordRead(rel)
 		}
 	}
-	if p.HasRequestWrites() {
-		extNonPersistable := nonPersistableExcludingTargets(nonPersistable, p.RequestWrites)
-		if copyErr := s.checkRequestWriteCopyPreStep(p, extNonPersistable); copyErr != nil {
-			return copyErr
-		}
-		s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
-			return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, s.store.in.IsMintedID, extNonPersistable)
-		})
-		defer s.records.SetCopyCheck(nil)
+	if err := s.settlement.beginStatement(p, nonPersistable); err != nil {
+		return err
 	}
 	if s.reader != nil && deps.incomplete() {
+		s.settlement.endStatement(ctx, p, false, ErrPartial)
 		return ErrPartial
 	}
 	auto, err := s.beginWrite(ctx, p, deps)
 	if err != nil {
+		s.settlement.endStatement(ctx, p, false, err)
 		return err
 	}
 	if p.Intent != "" && deps.incomplete() {
@@ -209,10 +200,8 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 			}
 		}
 	}
+	s.settlement.endStatement(ctx, p, auto, execErr)
 	if execErr != nil {
-		if auto && p.HasRequestWrites() {
-			s.rollbackUncommitted(ctx)
-		}
 		if s.records.Untrusted() {
 			s.result.Untrusted = true
 			s.copyState.MarkUntrusted()

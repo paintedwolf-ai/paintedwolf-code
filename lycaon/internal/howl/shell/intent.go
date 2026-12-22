@@ -283,6 +283,12 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 		return err
 	}
 	for _, r := range pending {
+		if strings.HasPrefix(r.id, recordCommitWitnessPrefix) {
+			if err := s.deliverRecordCommitWitnessOutbox(ctx, r.id, r.payload); err != nil {
+				return err
+			}
+			continue
+		}
 		if strings.HasPrefix(r.id, hostRequestOutboxPrefix) {
 			if err := s.deliverHostRequestOutbox(ctx, r.id, r.payload); err != nil {
 				return err
@@ -297,6 +303,27 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (s *workspaceStore) deliverRecordCommitWitnessOutbox(ctx context.Context, id, payload string) error {
+	if s.in.RequestSettler == nil {
+		return nil
+	}
+	receipt, err := decodeRecordCommitWitness(id, payload)
+	if err != nil {
+		return err
+	}
+	if err := s.leases["main"].Validate(ctx); err != nil {
+		return err
+	}
+	if _, ok, err := s.in.RequestSettler.LookupDecision(ctx, receipt); err != nil {
+		return err
+	} else if !ok {
+		if _, err := s.in.RequestSettler.CommitReservation(ctx, receipt); err != nil {
+			return err
+		}
+	}
+	return s.deleteOutboxRow(ctx, s.leases["main"].RootID, id)
 }
 
 func (s *workspaceStore) deliverHostRequestOutbox(ctx context.Context, id, payload string) error {

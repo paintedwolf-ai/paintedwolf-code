@@ -56,6 +56,7 @@ type session struct {
 	records         *recordsql.Module
 	copyState       *CopyState
 	reqState        *RequestInvocationState
+	settlement      *requestSettlement
 	unregister      func()
 	inStep          bool
 	pendingRollback bool
@@ -162,6 +163,14 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
+	s.settlement = &requestSettlement{
+		records:   s.records,
+		copyState: s.copyState,
+		reqState:  s.reqState,
+		in:        &s.store.in,
+		result:    &s.result,
+		rollback:  s.rollbackUncommitted,
+	}
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
@@ -170,19 +179,22 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	reservedNames := make(map[string]bool, len(in.ReservedRequestNames)+len(in.WritableRecords))
 	for k, spec := range in.WritableRecords {
 		folded := admit.Fold(k)
+		reservedNames[folded] = true
+		if readonly {
+			continue
+		}
 		c := spec.Canonicalize()
 		if c.Relation == "" {
 			c.Relation = recordrelations.Name(folded)
 		}
 		writableRecords[folded] = c
-		reservedNames[folded] = true
 	}
 	for _, name := range in.ReservedRequestNames {
 		if name != "" {
 			reservedNames[admit.Fold(name)] = true
 		}
 	}
-	if main.Records && len(writableRecords) > 0 {
+	if main.Records && !readonly && len(writableRecords) > 0 {
 		s.records.BindWriteSpecs("main", writableRecords)
 	}
 	if in.IDMinter != nil {

@@ -382,7 +382,7 @@ func hasConflictClause(tokens []string) bool {
 		if depth != 0 {
 			continue
 		}
-		if tok == "replace" {
+		if tok == "replace" && i+1 < len(tokens) && Fold(tokens[i+1]) == "into" {
 			return true
 		}
 		if (tok == "insert" || tok == "update") && i+1 < len(tokens) && Fold(tokens[i+1]) == "or" {

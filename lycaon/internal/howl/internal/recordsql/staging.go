@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -27,6 +29,7 @@ type StagedMutation struct {
 	Relation string
 	Op       StagedOp
 	RowID    int64
+	IDColumn string
 	MintedID any
 	Columns  []string
 	Values   map[string]any
@@ -52,6 +55,15 @@ type stagedRowKey struct {
 	rowID    int64
 }
 
+// stagedIdentityKey maps a base row's stable typed identity within (alias,
+// relation) to a transaction-stable SQLite rowid so filtered scans and
+// unfiltered scans never alias different rows to the same positional rowid.
+type stagedIdentityKey struct {
+	alias    string
+	relation string
+	key      string
+}
+
 // stagedSnapshot holds a deep-copied savepoint state of staged mutations.
 type stagedSnapshot struct {
 	id        int
@@ -61,23 +73,31 @@ type stagedSnapshot struct {
 }
 
 type stagingState struct {
-	specs     map[string]map[string]recordrelations.WriteSpec // alias -> folded relation -> spec
-	minter    IDMinter
-	copyCheck CopyCheck
-	nextRowID int64
-	mutations []StagedMutation
-	baseRows  map[stagedRowKey][]any // rowids read from backing store during this tx
-	spSQLite  []stagedSnapshot       // SQLite numeric savepoints (xSavepoint / xRollbackTo)
-	spNamed   []stagedSnapshot       // Shell named savepoints
+	specs         map[string]map[string]recordrelations.WriteSpec // alias -> folded relation -> spec
+	minter        IDMinter
+	copyCheck     CopyCheck
+	nextBaseRowID int64
+	nextRowID     int64
+	mutations     []StagedMutation
+	baseRows      map[stagedRowKey][]any      // rowids read from backing store during this tx
+	rowIdentity   map[stagedIdentityKey]int64 // stable typed row identity -> base rowid
+	stmtSnap      *stagedSnapshot             // statement-level rollback snapshot
+	spSQLite      []stagedSnapshot            // SQLite numeric savepoints (xSavepoint / xRollbackTo)
+	spNamed       []stagedSnapshot            // Shell named savepoints
 }
 
-const stagedRowIDBase int64 = 1 << 40
+const (
+	baseRowIDBase   int64 = 1 << 30
+	stagedRowIDBase int64 = 1 << 40
+)
 
 func newStagingState() *stagingState {
 	return &stagingState{
-		specs:     map[string]map[string]recordrelations.WriteSpec{},
-		nextRowID: stagedRowIDBase,
-		baseRows:  map[stagedRowKey][]any{},
+		specs:         map[string]map[string]recordrelations.WriteSpec{},
+		nextBaseRowID: baseRowIDBase,
+		nextRowID:     stagedRowIDBase,
+		baseRows:      map[stagedRowKey][]any{},
+		rowIdentity:   map[stagedIdentityKey]int64{},
 	}
 }
 
@@ -142,8 +162,44 @@ func (m *Module) DiscardStaged() {
 	}
 	m.staging.mutations = nil
 	m.staging.baseRows = map[stagedRowKey][]any{}
+	m.staging.rowIdentity = map[stagedIdentityKey]int64{}
+	m.staging.stmtSnap = nil
 	m.staging.spSQLite = nil
 	m.staging.spNamed = nil
+}
+
+// BeginStatementWrite snapshots staged mutations before executing a DML
+// statement so a mid-statement failure inside an explicit transaction rolls
+// back only that statement while preserving earlier statements and savepoints.
+func (m *Module) BeginStatementWrite() {
+	if m == nil || m.staging == nil {
+		return
+	}
+	m.staging.stmtSnap = &stagedSnapshot{
+		mutations: cloneStagedMutations(m.staging.mutations),
+		baseRows:  cloneBaseRows(m.staging.baseRows),
+	}
+}
+
+// RollbackStatementWrite restores staged mutations to the snapshot taken by
+// BeginStatementWrite. Never rolls back nextRowID, rowIdentity, or IDMinter.
+func (m *Module) RollbackStatementWrite() {
+	if m == nil || m.staging == nil || m.staging.stmtSnap == nil {
+		return
+	}
+	snap := m.staging.stmtSnap
+	m.staging.mutations = cloneStagedMutations(snap.mutations)
+	m.staging.baseRows = cloneBaseRows(snap.baseRows)
+	m.staging.stmtSnap = nil
+}
+
+// CommitStatementWrite clears the statement-level snapshot after a DML
+// statement succeeds.
+func (m *Module) CommitStatementWrite() {
+	if m == nil || m.staging == nil {
+		return
+	}
+	m.staging.stmtSnap = nil
 }
 
 // PushSavepoint records a named savepoint snapshot across all staged relations.
@@ -280,6 +336,7 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 		Relation: t.rel.object.Name,
 		Op:       StagedInsert,
 		RowID:    rid,
+		IDColumn: spec.IDColumn,
 		MintedID: minted,
 		Columns:  writtenCols,
 		Values:   values,
@@ -372,6 +429,7 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 		Relation: t.rel.object.Name,
 		Op:       StagedUpdate,
 		RowID:    oldRowid,
+		IDColumn: spec.IDColumn,
 		Columns:  changedCols,
 		Values:   after,
 		Before:   before,
@@ -407,6 +465,7 @@ func (t *table) Delete(oldRowid int64) error {
 		Relation: t.rel.object.Name,
 		Op:       StagedDelete,
 		RowID:    oldRowid,
+		IDColumn: spec.IDColumn,
 		Before:   before,
 		Settles:  spec.Settles,
 		Effect:   spec.Effect,
@@ -511,16 +570,8 @@ func (t *table) overlayStagedRows(base []recordrelations.ReadRow) ([]recordrelat
 	if !spec.ReadBackStagedOnly {
 		rows = make([]recordrelations.ReadRow, 0, len(base))
 		rowIDs = make([]int64, 0, len(base))
-		for i, r := range base {
-			rid := int64(i + 1)
-			// If IDColumn is an int64, use it as rowid for stable identity.
-			if spec.IDColumn != "" {
-				if pos := t.rel.object.Position(spec.IDColumn); pos >= 0 && pos < len(r.Values) {
-					if intID, ok := r.Values[pos].(int64); ok && intID > 0 {
-						rid = intID
-					}
-				}
-			}
+		for _, r := range base {
+			rid := t.stableBaseRowID(spec, r.Values)
 			key := stagedRowKey{alias: t.alias, relation: t.rel.object.Name, rowID: rid}
 			if _, exists := t.m.staging.baseRows[key]; !exists {
 				t.m.staging.baseRows[key] = copyAnySlice(r.Values)
@@ -570,6 +621,72 @@ func (t *table) overlayStagedRows(base []recordrelations.ReadRow) ([]recordrelat
 	return rows, rowIDs
 }
 
+func (t *table) stableBaseRowID(spec recordrelations.WriteSpec, values []any) int64 {
+	var idKey string
+	if spec.IDColumn != "" {
+		if pos := t.rel.object.Position(spec.IDColumn); pos >= 0 && pos < len(values) && values[pos] != nil {
+			if intID, ok := values[pos].(int64); ok && intID > 0 && intID < baseRowIDBase {
+				return intID
+			}
+			var b strings.Builder
+			writeTypedKeyValue(&b, values[pos])
+			idKey = b.String()
+		}
+	}
+	if idKey == "" {
+		var b strings.Builder
+		b.WriteString("ROW:")
+		b.WriteString(strconv.Itoa(len(values)))
+		b.WriteByte(';')
+		for _, v := range values {
+			writeTypedKeyValue(&b, v)
+		}
+		idKey = b.String()
+	}
+	ik := stagedIdentityKey{alias: t.alias, relation: t.rel.object.Name, key: idKey}
+	if rid, exists := t.m.staging.rowIdentity[ik]; exists {
+		return rid
+	}
+	t.m.staging.nextBaseRowID++
+	rid := t.m.staging.nextBaseRowID
+	t.m.staging.rowIdentity[ik] = rid
+	return rid
+}
+
+func writeTypedKeyValue(b *strings.Builder, v any) {
+	switch x := v.(type) {
+	case nil:
+		b.WriteString("N;")
+	case int64:
+		b.WriteString("I:")
+		b.WriteString(strconv.FormatInt(x, 10))
+		b.WriteByte(';')
+	case float64:
+		b.WriteString("F:")
+		b.WriteString(strconv.FormatUint(math.Float64bits(x), 16))
+		b.WriteByte(';')
+	case string:
+		b.WriteString("S:")
+		b.WriteString(strconv.Itoa(len(x)))
+		b.WriteByte(':')
+		b.WriteString(x)
+		b.WriteByte(';')
+	case []byte:
+		b.WriteString("B:")
+		b.WriteString(strconv.Itoa(len(x)))
+		b.WriteByte(':')
+		b.Write(x)
+		b.WriteByte(';')
+	default:
+		s := fmt.Sprintf("%T=%v", x, x)
+		b.WriteString("O:")
+		b.WriteString(strconv.Itoa(len(s)))
+		b.WriteByte(':')
+		b.WriteString(s)
+		b.WriteByte(';')
+	}
+}
+
 func copyVtabValue(v any) any {
 	switch x := v.(type) {
 	case []byte:
@@ -617,6 +734,7 @@ func cloneStagedMutations(in []StagedMutation) []StagedMutation {
 			Relation: m.Relation,
 			Op:       m.Op,
 			RowID:    m.RowID,
+			IDColumn: m.IDColumn,
 			MintedID: copyVtabValue(m.MintedID),
 			Columns:  slices.Clone(m.Columns),
 			Values:   cloneValueMap(m.Values),

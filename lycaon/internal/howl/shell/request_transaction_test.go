@@ -60,6 +60,8 @@ type fakeRequestSettler struct {
 	findings           []recordrelations.SharedFindingsRow
 	deferredApplied    []string
 	reservations       map[string]Reservation
+	liveReservations   map[string]bool
+	witnesses          map[string]bool
 	decisions          map[string]SettlementOutcome
 	approveErr         error
 	validateFn         func(CommitReceipt, []StagedMutation) error
@@ -75,13 +77,16 @@ type fakeRequestSettler struct {
 	applyDeferredCalls int
 	releaseCalls       int
 	recoveryFailures   []string
+	events             []string
 	heldDuringAppr     bool
 }
 
 func newFakeRequestSettler() *fakeRequestSettler {
 	return &fakeRequestSettler{
-		reservations: map[string]Reservation{},
-		decisions:    map[string]SettlementOutcome{},
+		reservations:     map[string]Reservation{},
+		liveReservations: map[string]bool{},
+		witnesses:        map[string]bool{},
+		decisions:        map[string]SettlementOutcome{},
 	}
 }
 
@@ -144,6 +149,7 @@ func (f *fakeRequestSettler) CommitReservation(_ context.Context, receipt Commit
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.commitResCalls++
+	f.events = append(f.events, "commit_reservation:"+receiptKey(receipt))
 	k := receiptKey(receipt)
 	res, ok := f.reservations[k]
 	if !ok {
@@ -217,6 +223,7 @@ func (f *fakeRequestSettler) ApplyCommit(_ context.Context, res Reservation) (Se
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.applyCommitCalls++
+	f.events = append(f.events, "apply_commit:"+receiptKey(res.Receipt))
 	if f.applyCommitErr != nil {
 		err := f.applyCommitErr
 		if f.applyCommitErrOnce {
@@ -275,14 +282,47 @@ func (f *fakeRequestSettler) ReleaseReservation(_ context.Context, receipt Commi
 	return nil
 }
 
-func (f *fakeRequestSettler) ListReservations(_ context.Context) ([]Reservation, error) {
+func (f *fakeRequestSettler) ListAbandonedReservations(_ context.Context, scope RecoveryScope) ([]Reservation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]Reservation, 0, len(f.reservations))
-	for _, r := range f.reservations {
+	for k, r := range f.reservations {
+		if f.liveReservations[k] {
+			continue
+		}
+		if scope.SessionID != "" && r.Receipt.SessionID != scope.SessionID {
+			continue
+		}
 		out = append(out, cloneReservation(r))
 	}
 	return out, nil
+}
+
+func (f *fakeRequestSettler) ClaimReservation(_ context.Context, receipt CommitReceipt, scope RecoveryScope) (Reservation, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := receiptKey(receipt)
+	if f.liveReservations[k] {
+		return Reservation{}, false, nil
+	}
+	res, ok := f.reservations[k]
+	if !ok {
+		return Reservation{}, false, nil
+	}
+	res.ClaimOwner = scope.OwnerID
+	res.ClaimFence = scope.Fence
+	f.reservations[k] = res
+	return cloneReservation(res), true, nil
+}
+
+func (f *fakeRequestSettler) HasCommitWitness(_ context.Context, receipt CommitReceipt) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.witnesses[receiptKey(receipt)], nil
+}
+
+func (f *fakeRequestSettler) RecordFailureAndRelease(ctx context.Context, res Reservation, outcome SettlementOutcome, cause error) error {
+	return f.RecordRecoveryFailureAndRelease(ctx, res, outcome, cause)
 }
 
 func (f *fakeRequestSettler) RecordRecoveryFailureAndRelease(_ context.Context, res Reservation, outcome SettlementOutcome, cause error) error {
@@ -379,7 +419,7 @@ func TestRecordsTransactionStagingReadBackSavepointRollbackAndCommit(t *testing.
 		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
 		IDMinter:           minter,
 		RequestSettler:     settler,
-	}, true)
+	}, false)
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
 	}
@@ -465,7 +505,7 @@ func TestRecordsTransactionShellRunAutocommitAndAttachedRecords(t *testing.T) {
 
 	var out, stderr bytes.Buffer
 	res, err := Run(t.Context(), Invocation{
-		Args:               []string{"-readonly", recordsPath, "INSERT INTO shared_findings(summary, body, ref) VALUES ('auto1', 'b1', 'r1'); SELECT finding_id, summary FROM shared_findings"},
+		Args:               []string{recordsPath, "INSERT INTO shared_findings(summary, body, ref) VALUES ('auto1', 'b1', 'r1'); SELECT finding_id, summary FROM shared_findings"},
 		Broker:             broker,
 		Budget:             h,
 		OperationID:        "run-op-1",
@@ -491,8 +531,8 @@ func TestRecordsTransactionShellRunAutocommitAndAttachedRecords(t *testing.T) {
 	out.Reset()
 	stderr.Reset()
 	res, err = Run(t.Context(), Invocation{
-		Args:               []string{"-readonly", mainPath, "ATTACH '" + recordsPath + "' AS records; INSERT INTO records.shared_findings(summary, body, ref) VALUES ('attached1', 'b2', 'r2')"},
-		Broker:             broker,
+		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; INSERT INTO records.shared_findings(summary, body, ref) VALUES ('attached1', 'b2', 'r2')"},
+		Broker:             forceReadOnly{broker},
 		Budget:             h,
 		OperationID:        "run-op-2",
 		SessionID:          "sess-1",
@@ -512,8 +552,8 @@ func TestRecordsTransactionShellRunAutocommitAndAttachedRecords(t *testing.T) {
 	}
 
 	_, err = Run(t.Context(), Invocation{
-		Args:               []string{"-readonly", mainPath, "CREATE TABLE main.should_fail(x INT)"},
-		Broker:             broker,
+		Args:               []string{mainPath, "CREATE TABLE main.should_fail(x INT)"},
+		Broker:             forceReadOnly{broker},
 		Budget:             h,
 		OperationID:        "run-op-3",
 		SessionID:          "sess-1",
@@ -530,7 +570,7 @@ func TestRecordsTransactionShellRunAutocommitAndAttachedRecords(t *testing.T) {
 	}
 
 	_, err = Run(t.Context(), Invocation{
-		Args:        []string{"-readonly", recordsPath, "INSERT INTO shared_findings(summary, body, ref) VALUES ('no', 'no', 'no')"},
+		Args:        []string{recordsPath, "INSERT INTO shared_findings(summary, body, ref) VALUES ('no', 'no', 'no')"},
 		Broker:      broker,
 		Budget:      h,
 		OperationID: "run-op-ask",
@@ -551,7 +591,7 @@ func TestRecordsTransactionSharedRefusals(t *testing.T) {
 	runSQL := func(spec recordrelations.WriteSpec, sql string) error {
 		var out, stderr bytes.Buffer
 		_, err := Run(t.Context(), Invocation{
-			Args:                 []string{"-readonly", recordsPath, sql},
+			Args:                 []string{recordsPath, sql},
 			Broker:               broker,
 			Budget:               h,
 			OperationID:          "refusal-op",
@@ -662,7 +702,7 @@ func TestRecordsTransactionCopyRefusalDiscardsOpenTxPreservesPriorCommit(t *test
 		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
 		IDMinter:           minter,
 		RequestSettler:     settler,
-	}, true)
+	}, false)
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
 	}
@@ -716,7 +756,7 @@ func TestRecordsTransactionMixedCommitConsecutiveEndAndMultiConnectionGuest(t *t
 	// and deferred part settles ONCE at actual invocation end even after a later error.
 	var out, stderr bytes.Buffer
 	res, err := Run(t.Context(), Invocation{
-		Args: []string{"-readonly", recordsPath,
+		Args: []string{recordsPath,
 			"BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('c1', 'b1'); INSERT INTO host_resources(name) VALUES ('d1'); COMMIT; " +
 				"INSERT INTO host_resources(name) VALUES ('d2'); " +
 				"BEGIN; INSERT INTO host_resources(name) VALUES ('rolled-back'); ROLLBACK; " +
@@ -769,7 +809,7 @@ func TestRecordsTransactionMixedCommitConsecutiveEndAndMultiConnectionGuest(t *t
 		WritableRecords:    specs,
 		IDMinter:           minter,
 		RequestSettler:     settler,
-	}, true)
+	}, false)
 	if err != nil {
 		t.Fatalf("OpenSession conn1: %v", err)
 	}
@@ -798,7 +838,7 @@ func TestRecordsTransactionMixedCommitConsecutiveEndAndMultiConnectionGuest(t *t
 		WritableRecords:    specs,
 		IDMinter:           minter,
 		RequestSettler:     settler,
-	}, true)
+	}, false)
 	if err != nil {
 		t.Fatalf("OpenSession conn2: %v", err)
 	}
@@ -849,17 +889,18 @@ func TestRecordsTransactionPayloadCodecAndReceiptConflictRejection(t *testing.T)
 		t.Fatalf("int64(1) aliased float64(1.0): %s", dInt)
 	}
 
-	// 2. Retry with identical payload/principal/incarnation succeeds idempotently;
-	// retry with changed payload or different principal/incarnation fails with ErrOperationConflict.
+	// 2. Retry with identical payload/principal/incarnation succeeds idempotently
+	// even under a genuine strictly monotonic ID minter; retry with changed
+	// payload or different principal/incarnation fails with ErrOperationConflict.
 	h := graphHost(t)
 	settler := newFakeRequestSettler()
 	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
-	fixedMinter := func(_ context.Context, _, _ string) (any, error) { return "f-fixed", nil }
+	monotonicMinter := newSequentialMinter("f")
 
 	var out, stderr bytes.Buffer
 	runWith := func(inc, principal, summary string) error {
 		_, err := Run(t.Context(), Invocation{
-			Args:               []string{"-readonly", recordsPath, fmt.Sprintf("INSERT INTO shared_findings(summary, body) VALUES ('%s', 'b')", summary)},
+			Args:               []string{recordsPath, fmt.Sprintf("INSERT INTO shared_findings(summary, body) VALUES ('%s', 'b')", summary)},
 			Broker:             broker,
 			Budget:             h,
 			OperationID:        "idem-op-1",
@@ -867,7 +908,7 @@ func TestRecordsTransactionPayloadCodecAndReceiptConflictRejection(t *testing.T)
 			SessionIncarnation: inc,
 			Principal:          principal,
 			WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
-			IDMinter:           fixedMinter,
+			IDMinter:           monotonicMinter,
 			RequestSettler:     settler,
 			Stdout:             &out,
 			Stderr:             &stderr,
@@ -961,7 +1002,8 @@ func TestRecordsTransactionPreparedAbortAndFailClosedRecovery(t *testing.T) {
 	settler.recordFailErr = errors.New("transient outcome store error")
 	settler.recordFailErrOnce = true
 
-	reports, recErr := RecoverReservations(t.Context(), settler, settler)
+	scope := RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2", Fence: "fence-1"}
+	reports, recErr := RecoverReservations(t.Context(), settler, settler, scope)
 	if recErr == nil {
 		t.Fatal("expected surfaced recovery error when ApplyCommit and RecordRecoveryFailureAndRelease failed")
 	}
@@ -984,7 +1026,7 @@ func TestRecordsTransactionPreparedAbortAndFailClosedRecovery(t *testing.T) {
 	}
 
 	// Second recovery attempt succeeds now that transient failure cleared.
-	reports2, recErr2 := RecoverReservations(t.Context(), settler, settler)
+	reports2, recErr2 := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2", Fence: "fence-2"})
 	if recErr2 != nil || len(reports2) != 1 {
 		t.Fatalf("second recovery: reports=%+v err=%v", reports2, recErr2)
 	}
@@ -1014,7 +1056,7 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 
 	var out, stderr bytes.Buffer
 	_, err := Run(t.Context(), Invocation{
-		Args:               []string{"-readonly", recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('v1', 'b1')"},
+		Args:               []string{recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('v1', 'b1')"},
 		Broker:             broker,
 		Budget:             h,
 		OperationID:        "rw-op-1",
@@ -1033,7 +1075,7 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 
 	out.Reset()
 	_, err = Run(t.Context(), Invocation{
-		Args:               []string{"-readonly", recordsPath, "BEGIN; UPDATE shared_findings SET summary = 'v2' WHERE finding_id = 'f-1'; SELECT summary FROM shared_findings WHERE finding_id = 'f-1'; COMMIT"},
+		Args:               []string{recordsPath, "BEGIN; UPDATE shared_findings SET summary = 'v2' WHERE finding_id = 'f-1'; SELECT summary FROM shared_findings WHERE finding_id = 'f-1'; COMMIT"},
 		Broker:             broker,
 		Budget:             h,
 		OperationID:        "rw-op-2",
@@ -1057,7 +1099,7 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 	}
 
 	_, err = Run(t.Context(), Invocation{
-		Args:               []string{"-readonly", recordsPath, "DELETE FROM shared_findings WHERE finding_id = 'f-1'"},
+		Args:               []string{recordsPath, "DELETE FROM shared_findings WHERE finding_id = 'f-1'"},
 		Broker:             broker,
 		Budget:             h,
 		OperationID:        "rw-op-3",
@@ -1077,9 +1119,9 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 		t.Fatalf("findings after delete=%+v, want empty", settler.findings)
 	}
 
-	settler.approveErr = errors.New("user declined")
+	settler.approveErr = fmt.Errorf("%w: user declined", ErrReviewDenied)
 	_, err = Run(t.Context(), Invocation{
-		Args:               []string{"-readonly", recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('declined', 'b')"},
+		Args:               []string{recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('declined', 'b')"},
 		Broker:             broker,
 		Budget:             h,
 		OperationID:        "rw-op-4",
@@ -1101,7 +1143,7 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 	settler.approveErr = nil
 
 	_, err = Run(t.Context(), Invocation{
-		Args:            []string{"-readonly", recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('no-owner', 'b')"},
+		Args:            []string{recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('no-owner', 'b')"},
 		Broker:          broker,
 		Budget:          h,
 		OperationID:     "rw-op-5",
@@ -1119,7 +1161,7 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 	stagedOnly.ReadBackStagedOnly = true
 	out.Reset()
 	_, err = Run(t.Context(), Invocation{
-		Args:               []string{"-readonly", recordsPath, "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('new-only', 'b'); SELECT summary FROM shared_findings; ROLLBACK"},
+		Args:               []string{recordsPath, "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('new-only', 'b'); SELECT summary FROM shared_findings; ROLLBACK"},
 		Broker:             broker,
 		Budget:             h,
 		OperationID:        "rw-op-6",

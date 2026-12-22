@@ -157,13 +157,13 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.rollbackUncommitted(ctx)
 		return classify(RecordsCopyRefused, ref)
 	}
-	prepared, err := s.prepareStagedRecords(ctx)
+	prepared, err := s.settlement.prepare(ctx)
 	if err != nil {
 		s.rollbackUncommitted(ctx)
 		return err
 	}
 	defer func() {
-		s.abortPreparedRecords(ctx, prepared)
+		s.settlement.abort(ctx, prepared)
 	}()
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
@@ -191,7 +191,10 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		}
 	}
 	if !s.store.tx.dirty {
-		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
+		if err := s.settlement.commitWitness(ctx, prepared); err != nil {
+			return err
+		}
+		if _, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql); err != nil {
 			return err
 		}
 		if s.records != nil {
@@ -199,7 +202,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		return s.commitPreparedRecords(ctx, prepared)
+		return s.settlement.applyCommitted(ctx, prepared)
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -233,6 +236,10 @@ func (s *session) finish(ctx context.Context, sql string) error {
 			return err
 		}
 	}
+	witnessOutboxID, err := s.settlement.writeOutboxWitness(ctx, s.store.c, prepared)
+	if err != nil {
+		return err
+	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
 	err = s.store.publish(ctx, ids, func() error {
 		if err := ctx.Err(); err != nil {
@@ -253,7 +260,13 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
 	s.store.releaseWriter()
-	if err := s.commitPreparedRecords(ctx, prepared); err != nil {
+	if err := s.settlement.commitWitness(ctx, prepared); err != nil {
+		return err
+	}
+	if witnessOutboxID != "" {
+		_ = s.store.deleteOutboxRow(context.WithoutCancel(ctx), s.store.leases["main"].RootID, witnessOutboxID)
+	}
+	if err := s.settlement.applyCommitted(ctx, prepared); err != nil {
 		return err
 	}
 	if commit.Partial {
