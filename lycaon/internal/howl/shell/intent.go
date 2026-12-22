@@ -117,7 +117,7 @@ type outboxScalarValue struct {
 	Int   int64   `json:"i,omitempty"`
 	Float float64 `json:"f,omitempty"`
 	Bool  bool    `json:"b,omitempty"`
-	Bytes []byte  `json:"y,omitempty"`
+	Bytes *[]byte `json:"y,omitempty"`
 }
 
 type hostRequestOutboxItem struct {
@@ -138,6 +138,9 @@ func encodeOutboxScalar(v any) (outboxScalarValue, error) {
 	case nil:
 		return outboxScalarValue{Kind: "null"}, nil
 	case string:
+		if !utf8.ValidString(x) {
+			return outboxScalarValue{}, errors.New("invalid utf-8 host request scalar")
+		}
 		return outboxScalarValue{Kind: "text", Text: x}, nil
 	case bool:
 		return outboxScalarValue{Kind: "bool", Bool: x}, nil
@@ -146,7 +149,12 @@ func encodeOutboxScalar(v any) (outboxScalarValue, error) {
 	case float64:
 		return outboxScalarValue{Kind: "float", Float: x}, nil
 	case []byte:
-		return outboxScalarValue{Kind: "blob", Bytes: x}, nil
+		if x == nil {
+			return outboxScalarValue{Kind: "null"}, nil
+		}
+		cp := make([]byte, len(x))
+		copy(cp, x)
+		return outboxScalarValue{Kind: "blob", Bytes: &cp}, nil
 	default:
 		return outboxScalarValue{}, errors.New("unsupported host request scalar")
 	}
@@ -157,6 +165,9 @@ func decodeOutboxScalar(v outboxScalarValue) (any, error) {
 	case "null":
 		return nil, nil
 	case "text":
+		if !utf8.ValidString(v.Text) {
+			return nil, errors.New("invalid utf-8 host request outbox scalar")
+		}
 		return v.Text, nil
 	case "bool":
 		return v.Bool, nil
@@ -165,7 +176,12 @@ func decodeOutboxScalar(v outboxScalarValue) (any, error) {
 	case "float":
 		return v.Float, nil
 	case "blob":
-		return v.Bytes, nil
+		if v.Bytes == nil {
+			return nil, errors.New("missing blob bytes in host request outbox")
+		}
+		cp := make([]byte, len(*v.Bytes))
+		copy(cp, *v.Bytes)
+		return cp, nil
 	default:
 		return nil, errors.New("invalid host request outbox scalar")
 	}
