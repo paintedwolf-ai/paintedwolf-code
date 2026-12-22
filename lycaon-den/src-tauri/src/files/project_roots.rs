@@ -31,15 +31,24 @@ struct CacheState {
     entries: HashMap<String, Vec<String>>,
 }
 
-/// Project and source workspace responses share a root list.
 #[derive(Deserialize)]
 struct ProjectRootsResponse {
-    id: Option<String>,
+    id: String,
     roots: Vec<ProjectRootPath>,
 }
 
 #[derive(Deserialize)]
 struct ProjectRootPath {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct SourceWorkspace {
+    roots: Vec<SourceWorkspaceRoot>,
+}
+
+#[derive(Deserialize)]
+struct SourceWorkspaceRoot {
     worktree_id: Option<String>,
     path: String,
 }
@@ -245,16 +254,24 @@ fn fetch_project_roots(
         .call();
     match response {
         Ok(resp) => {
-            let project: ProjectRootsResponse = serde_json::from_reader(resp.into_reader())
-                .map_err(|e| format!("decode project roots from engine: {e}"))?;
-            if project.id.as_deref().map_or(worktree_id.is_none(), |id| id != project_id) {
-                return Err("engine returned mismatched project_id".to_string());
-            }
-            Ok(project
-                .roots
-                .into_iter()
-                .filter(|root| worktree_id.is_none() || root.worktree_id.as_deref() == worktree_id)
-                .map(|root| root.path.trim().to_string())
+            let reader = resp.into_reader();
+            let paths: Vec<String> = if let Some(id) = worktree_id {
+                let workspace: SourceWorkspace = serde_json::from_reader(reader)
+                    .map_err(|e| format!("decode workspace roots from engine: {e}"))?;
+                workspace.roots.into_iter()
+                    .filter(|root| root.worktree_id.as_deref() == Some(id))
+                    .map(|root| root.path)
+                    .collect()
+            } else {
+                let project: ProjectRootsResponse = serde_json::from_reader(reader)
+                    .map_err(|e| format!("decode project roots from engine: {e}"))?;
+                if project.id != project_id {
+                    return Err("engine returned mismatched project_id".to_string());
+                }
+                project.roots.into_iter().map(|root| root.path).collect()
+            };
+            Ok(paths.into_iter()
+                .map(|path| path.trim().to_owned())
                 .filter(|path| !path.is_empty())
                 .collect())
         }

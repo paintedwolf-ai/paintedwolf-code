@@ -48,6 +48,8 @@ func TestRustHostWireFixturesMatchGoTypes(t *testing.T) {
 		"project_event":                  goTypeFixture(t, "pkg/api.ProjectEvent", wire.ProjectEvent{}),
 		"project_event_envelope":         projectEventEnvelopeFixture(t),
 		"project_root":                   goTypeFixture(t, "pkg/api.ProjectRoot", wire.ProjectRoot{}),
+		"source_workspace":               goTypeFixture(t, "pkg/api.SourceWorkspace", wire.SourceWorkspace{}),
+		"source_workspace_root":          goTypeFixture(t, "pkg/api.SourceWorkspaceRoot", wire.SourceWorkspaceRoot{}),
 		"error_response":                 goTypeFixture(t, "pkg/api.ErrorResponse", wire.ErrorResponse{}),
 		"attachment_upload_response":     goTypeFixture(t, "pkg/api.AttachmentUploadResponse", wire.AttachmentUploadResponse{}),
 		"attachment_video_facts":         goTypeFixture(t, "pkg/api.AttachmentVideoFacts", wire.AttachmentVideoFacts{}),
