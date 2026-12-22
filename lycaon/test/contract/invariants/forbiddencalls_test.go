@@ -79,7 +79,7 @@ func TestProcessLaunchRejectsPreparedStartBypasses(t *testing.T) {
 			"\t_, _ = cleanup, err\n\tcmd.Start(); cmd.Run(); cmd.Output(); cmd.CombinedOutput(); cmd.Wait()\n" +
 			"\tprocess.StartPrepared(nil, cmd)\n}\n",
 	}
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "process-launches-use-the-typed-door")), invariantstest.Violates, 4)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "process-launches-use-the-typed-door"))), invariantstest.Violates, 4)
 }
 
 // A zero options value returned beside a non-nil error is not a launch
@@ -93,7 +93,7 @@ func TestProcessLaunchOptionsErrorReturnIsNotExempt(t *testing.T) {
 			"func success() (ExecOpts, error) { return ExecOpts{}, nil }\n\n" +
 			"func unattributed() (ExecOpts, error) { return ExecOpts{Dir: \".\"}, validate() }\n",
 	}
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "process-launches-use-the-typed-door")), invariantstest.Violates, 2)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "process-launches-use-the-typed-door"))), invariantstest.Violates, 2)
 }
 
 // An engine call made while depsMu is held invariantstest.Fails; the snapshot-then-unlock
