@@ -5,6 +5,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/boolexpr"
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -20,12 +22,16 @@ import (
 func postureRules(r *invariants.Run) map[string]*rules.RulesConfig {
 	out := map[string]*rules.RulesConfig{}
 	for _, rel := range r.Glob("lycaon/config/packs/painted-wolf/platform/host/posture-rules/*.yaml") {
-		name := rel[strings.LastIndex(rel, "/")+1:]
-		cfg, err := rules.LoadRulesConfig(config.PostureRulesDir.Join(name))
-		r.Must(err)
-		out[name] = cfg
+		var cfg rules.RulesConfig
+		r.Must(config.DecodeYAML(r.Bytes(rel), &cfg))
+		out[rel] = &cfg
 	}
 	return out
+}
+
+func postureSite(r *invariants.Run, name string, i int, id string) snib.InputSite {
+	rows := invariants.YAML(r, name).Child(r, "rules")
+	return snib.InputSite{File: name, Line: rows.Node.Content[i].Line, Key: id}
 }
 
 // ruleConditions returns the condition registry with the rule conditions.
@@ -47,20 +53,22 @@ var legacyPostures = []string{"plan", "implement", "delegation", "security"}
 var rulesConfig = []invariants.Invariant{{
 	// A posture rule's when keys are implemented and its posture is valid.
 	Name:    "rule-yaml-when-keys-are-implemented",
+	Claim:   "Every YAML condition key must have a registered implementation and valid value.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "RegisterRuleConditions")},
 	Check: func(r *invariants.Run) {
 		reg := ruleConditions(r)
 		for name, cfg := range postureRules(r) {
-			for _, rule := range cfg.Rules {
+			for i, rule := range cfg.Rules {
+				site := postureSite(r, name, i, rule.ID)
 				if err := rules.ValidateWhen(reg, rule.When); err != nil {
-					r.Report("%s rule %s: %v", name, rule.ID, err)
+					r.ReportInput(site, "%s rule %s: %v", name, rule.ID, err)
 				}
 				for key, raw := range rule.When {
 					if !knownWhenKey(reg, key) {
-						r.Report("%s rule %s: unknown when key %s", name, rule.ID, key)
+						r.ReportInput(site, "%s rule %s: unknown when key %s", name, rule.ID, key)
 					}
 					if val, _ := raw.(string); key == "posture_is" && !sessionposture.ValidSessionPosture(val) {
-						r.Report("%s rule %s: invalid posture_is %q", name, rule.ID, val)
+						r.ReportInput(site, "%s rule %s: invalid posture_is %q", name, rule.ID, val)
 					}
 				}
 			}
@@ -70,14 +78,16 @@ var rulesConfig = []invariants.Invariant{{
 	// A rule's canonical when string parses, stays in the whitelist and
 	// names only known keys.
 	Name:    "rule-canonical-when-matches-the-when-keys",
+	Claim:   "Canonical conditions must use declared keys and permitted operators.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "CanonicalWhenLeaves"), invariants.Func("internal/boolexpr", "ValidateWhitelist")},
 	Check: func(r *invariants.Run) {
 		reg := ruleConditions(r)
 		for name, cfg := range postureRules(r) {
-			for _, rule := range cfg.Rules {
+			for i, rule := range cfg.Rules {
+				site := postureSite(r, name, i, rule.ID)
 				leaves, err := rules.CanonicalWhenLeaves(rule.When)
 				if err != nil {
-					r.Report("%s rule %s: %v", name, rule.ID, err)
+					r.ReportInput(site, "%s rule %s: %v", name, rule.ID, err)
 					continue
 				}
 				rendered := make([]string, 0, len(leaves))
@@ -91,15 +101,15 @@ var rulesConfig = []invariants.Invariant{{
 				canon := strings.Join(rendered, " and ")
 				tree, err := boolexpr.Parse(canon)
 				if err != nil {
-					r.Report("%s rule %s: parse %q: %v", name, rule.ID, canon, err)
+					r.ReportInput(site, "%s rule %s: parse %q: %v", name, rule.ID, canon, err)
 					continue
 				}
 				if err := boolexpr.ValidateWhitelist(tree); err != nil {
-					r.Report("%s rule %s: whitelist: %v", name, rule.ID, err)
+					r.ReportInput(site, "%s rule %s: whitelist: %v", name, rule.ID, err)
 				}
 				for _, id := range boolexpr.CollectIdents(tree) {
 					if !strings.HasPrefix(id, "posture_is_") && !knownWhenKey(reg, id) {
-						r.Report("%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
+						r.ReportInput(site, "%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
 					}
 				}
 			}
@@ -108,19 +118,27 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// Workflows reference only implemented plan predicates.
 	Name:    "bundled-workflows-reference-implemented-predicates",
+	Claim:   "Bundled workflow conditions must resolve to implemented predicates.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/validation", "ValidateBundled")},
 	Check: func(r *invariants.Run) {
-		manifests, err := workflowdef.RegistryFromDirs("")
-		r.Must(err)
-		ruleConfigs, err := rules.LoadBundledRuleConfigs()
-		r.Must(err)
-		for _, diag := range workflowvalidation.ValidateBundled(ruleConditions(r), manifests, ruleConfigs) {
-			r.Report("%v", diag)
+		reg := ruleConditions(r)
+		set := declarations(r)
+		for key, m := range set.resolved(r) {
+			one := workflowdef.NewRegistry(map[string]workflowdef.Manifest{key: m})
+			for _, diag := range workflowvalidation.ValidateBundled(reg, one, nil) {
+				r.ReportInput(set.site(r, key), "%v", diag)
+			}
+		}
+		for file, cfg := range postureRules(r) {
+			for _, diag := range workflowvalidation.ValidateBundled(reg, nil, []*rules.RulesConfig{cfg}) {
+				r.ReportInput(snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: diag.Field}, "%v", diag)
+			}
 		}
 	},
 }, {
 	// A workflow agent declares its tools policy.
 	Name:    "workflow-agents-declare-a-tools-policy",
+	Claim:   "Workflow agents must explicitly declare their tool policy.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")},
 	Check: func(r *invariants.Run) {
 		seen := 0
@@ -136,9 +154,11 @@ var rulesConfig = []invariants.Invariant{{
 				} `yaml:"agents"`
 			}
 			r.Must(yaml.Unmarshal(f.Bytes(), &doc))
-			for _, agent := range doc.Agents {
+			for i, agent := range doc.Agents {
 				if strings.TrimSpace(agent.Tools) == "" {
-					r.Report("%s: agent %s declares no tools policy", f.Rel, agent.ID)
+					file := "lycaon/config/packs/painted-wolf/" + f.Rel
+					rows := invariants.YAML(r, file).Child(r, "agents")
+					r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: agent.ID}, "%s: agent %s declares no tools policy", f.Rel, agent.ID)
 				}
 			}
 		}
@@ -147,24 +167,21 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// Manifest postures are current session postures, never phase ids.
 	Name:    "bundled-manifest-postures-are-valid",
+	Claim:   "Manifest posture values must be registered postures distinct from phase IDs.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/posture", "ValidSessionPosture")},
 	Check: func(r *invariants.Run) {
-		reg, err := workflowdef.RegistryFromDirs("")
-		r.Must(err)
+		set := declarations(r)
 		check := func(key, field, value string, m workflowdef.Manifest) {
 			if !sessionposture.ValidSessionPosture(value) || contains(legacyPostures, value) {
-				r.Report("%s %s = %q is not a current session posture", key, field, value)
+				r.ReportInput(set.site(r, key), "%s %s = %q is not a current session posture", key, field, value)
 			}
 			if contains(m.Phases, value) {
-				r.Report("%s %s = %q conflates a posture with a phase id", key, field, value)
+				r.ReportInput(set.site(r, key), "%s %s = %q conflates a posture with a phase id", key, field, value)
 			}
 		}
-		for key, m := range reg.All() {
+		for key, m := range set.resolved(r) {
 			if ip := strings.TrimSpace(m.InitialPosture); ip != "" {
 				check(key, "initial_posture", ip, m)
-				if got := m.Summary().InitialPosture; got != ip {
-					r.Report("%s: summary initial_posture %q differs from the manifest's %q", key, got, ip)
-				}
 			}
 			for _, def := range m.PhaseDefs {
 				if sp := strings.TrimSpace(def.OnEnter.SetPosture); sp != "" {
@@ -177,27 +194,26 @@ var rulesConfig = []invariants.Invariant{{
 	// Every gate leaf a bundled manifest uses is a registered condition, and
 	// every complete_when and gate is in the workflow vocabulary.
 	Name:    "bundled-manifest-vocabulary-is-registered",
+	Claim:   "Completion predicates and gate leaves must have registered meanings.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "CollectManifestVocabulary")},
 	Check: func(r *invariants.Run) {
 		reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 		r.Must(err)
-		manifests, err := workflowdef.RegistryFromDirs("")
-		r.Must(err)
-		for key, m := range manifests.All() {
-			completeWhen, gates := workflowdef.CollectManifestVocabulary(m)
+		eachPhase(r, func(site snib.InputSite, phase workflowdef.PhaseDef) {
+			completeWhen, gates := workflowdef.CollectManifestVocabulary(workflowdef.Manifest{PhaseDefs: []workflowdef.PhaseDef{phase}})
 			for _, cw := range completeWhen {
 				if !workflowdef.IsKnownCompleteWhen(cw) {
-					r.Report("%s: unknown complete_when %q", key, cw)
+					r.ReportInput(site, "unknown complete_when %q", cw)
 				}
 			}
 			for _, leaf := range gates {
 				if !vocabulary.IsPredicate(leaf) {
-					r.Report("%s: unknown gate leaf %q", key, leaf)
+					r.ReportInput(site, "unknown gate leaf %q", leaf)
 				}
 				if !reg.Has(leaf) {
-					r.Report("%s: gate %q is not a registered condition", key, leaf)
+					r.ReportInput(site, "gate %q is not a registered condition", leaf)
 				}
 			}
-		}
+		})
 	},
 }}

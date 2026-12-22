@@ -13,6 +13,15 @@ func TestBB10CommandDoorInvariants(t *testing.T) {
 
 	launchRule := invariantstest.Rule(t, forbiddencalls.Family, "command-external-starts-through-launch-door")
 	launchClean := map[string]string{
+		"lycaon/internal/exec/launch.go": `package exec
+func RunPipeline() {}
+func PrepareCommand() {}
+func StartPrepared() {}
+func StartPreparedWith() {}
+func StartPTY() {}
+func StartInOwnGroup() {}
+func StartDescriptorHelper() {}
+`,
 		"lycaon/internal/exec/pipeline.go": "package exec\n\nfunc StartPipelineAsync() {}\n",
 		"lycaon/internal/tools/native/command/program_external.go": "package command\n\n" +
 			"import lycexec \"github.com/lycaon/lycaon/internal/exec\"\n\n" +
@@ -126,7 +135,16 @@ func TestBB10CommandDoorInvariants(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, tc.wantCount)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
+			invariantstest.Expect(t, result, tc.want, tc.wantCount)
+			switch tc.name {
+			case "i11_seeded_second_dispatch_bypass":
+				const file = "internal/tools/native/command/bypass.go"
+				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":secondDispatch")
+			case "i13_seeded_direct_read_credit_in_command_runtime":
+				const file = "internal/tools/native/command/delivery.go"
+				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":deliver")
+			}
 		})
 	}
 }

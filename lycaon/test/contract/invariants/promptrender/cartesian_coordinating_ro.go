@@ -7,22 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
-	"github.com/lycaon/lycaon/test/contract/invariants"
 )
-
-// checkCoordinatingReadOnlyInvariant enforces systemic invariant I14:
-//  1. In every state where CoordinatorState.CoordinatingReadOnly() holds, no
-//     rendered coordinator prompt, kick, inject or rejection names a
-//     file-mutating or executing call as available.
-//  2. In every state where CoordinatorState.DirectWorkReturns is false, no
-//     render carries the return clause (verified by reading the gating
-//     template variable direct_work_returns from the render inputs).
-func checkCoordinatingReadOnlyInvariant(r *invariants.Run) {
-	sum := cartesianSummary(r)
-	for _, v := range sum.CoordinatingReadOnlyViolations {
-		r.Report("%s", v)
-	}
-}
 
 // checkCoordinatingReadOnlyRender verifies I14 part 1 for one coordinator
 // render using the typed reach and claim results (extended with the state's

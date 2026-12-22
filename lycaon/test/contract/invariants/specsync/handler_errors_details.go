@@ -3,6 +3,7 @@ package specsync
 import (
 	"fmt"
 	"go/constant"
+	"go/token"
 	"go/types"
 	"sort"
 	"strings"
@@ -14,11 +15,11 @@ import (
 // keys the scan could not trace.
 type keySet struct {
 	keys       map[string]bool
-	unresolved map[string]bool
+	unresolved map[handlerIssue]bool
 }
 
 func newKeySet() *keySet {
-	return &keySet{keys: map[string]bool{}, unresolved: map[string]bool{}}
+	return &keySet{keys: map[string]bool{}, unresolved: map[handlerIssue]bool{}}
 }
 
 // detailPair ties the codes of one error body to the details keys it carries.
@@ -29,32 +30,36 @@ type detailPair struct {
 	codes      map[string]bool
 	keyParams  map[int]bool
 	keys       map[string]bool
-	unresolved map[string]bool
+	unresolved map[handlerIssue]bool
 }
 
 func newDetailPair() detailPair {
 	return detailPair{
 		codeParams: map[int]bool{}, codes: map[string]bool{},
-		keyParams: map[int]bool{}, keys: map[string]bool{}, unresolved: map[string]bool{},
+		keyParams: map[int]bool{}, keys: map[string]bool{}, unresolved: map[handlerIssue]bool{},
 	}
 }
 
 func (d detailPair) identity() string {
+	sites := map[string]bool{}
+	for issue := range d.unresolved {
+		sites[issue.message] = true
+	}
 	return strings.Join([]string{
-		joinIntSet(d.codeParams), joinSet(d.codes), joinIntSet(d.keyParams), joinSet(d.keys), joinSet(d.unresolved),
+		joinIntSet(d.codeParams), joinSet(d.codes), joinIntSet(d.keyParams), joinSet(d.keys), joinSet(sites),
 	}, "|")
 }
 
 // detailEmissions are the details keys each code is answered with, and the
 // details values the scan could not trace to literal keys.
 type detailEmissions struct {
-	keys       map[string]map[string]bool
-	unresolved map[string]bool
+	keys       map[string]map[string]token.Pos
+	unresolved map[handlerIssue]bool
 }
 
 // detailsOf collects every (code, details key) pair the handlers can answer.
 func (p *handlerErrorProgram) detailsOf(handlers []*handlerErrors) detailEmissions {
-	out := detailEmissions{keys: map[string]map[string]bool{}, unresolved: map[string]bool{}}
+	out := detailEmissions{keys: map[string]map[string]token.Pos{}, unresolved: map[handlerIssue]bool{}}
 	for _, h := range handlers {
 		for fn := range p.reach(h.roots...) {
 			for _, pair := range p.pairsOf(fn) {
@@ -64,9 +69,12 @@ func (p *handlerErrorProgram) detailsOf(handlers []*handlerErrors) detailEmissio
 				for code := range pair.codes {
 					for key := range pair.keys {
 						if out.keys[code] == nil {
-							out.keys[code] = map[string]bool{}
+							out.keys[code] = map[string]token.Pos{}
 						}
-						out.keys[code][key] = true
+						// Handlers are sorted by operation. Keep the first witness for a shared key.
+						if !out.keys[code][key].IsValid() {
+							out.keys[code][key] = h.site
+						}
 					}
 				}
 			}
@@ -242,7 +250,7 @@ func (p *handlerErrorProgram) resolveKeyReturns(out *keySet, common *ssa.CallCom
 	}
 	for _, target := range targets {
 		if len(target.Blocks) == 0 {
-			out.unresolved[fmt.Sprintf("%s (returned by %s, which has no body)", p.position(common.Pos()), target)] = true
+			out.unresolved[p.bodyless(common, target)] = true
 			continue
 		}
 		for _, block := range target.Blocks {
@@ -262,28 +270,33 @@ func (p *handlerErrorProgram) resolveKeyReturns(out *keySet, common *ssa.CallCom
 // undeclaredDetailViolations reports each details key a code is answered with
 // that its notice's context_schema does not declare. Details are the notice's
 // render context, so an undeclared key is a fact no client contract names.
-func undeclaredDetailViolations(emitted detailEmissions, declared func(code string) (map[string]bool, bool)) []string {
-	var out []string
+func undeclaredDetailViolations(emitted detailEmissions, declared func(code string) (map[string]bool, bool)) []handlerIssue {
+	var out []handlerIssue
 	for code, keys := range emitted.keys {
 		schema, ok := declared(code)
 		if !ok {
-			out = append(out, fmt.Sprintf("%s: answered with details %s but has no notice", code, joinSet(keys)))
+			var pos token.Pos
+			for _, witness := range keys {
+				if !pos.IsValid() || witness < pos {
+					pos = witness
+				}
+			}
+			out = append(out, handlerIssue{pos, code, fmt.Sprintf("%s: answered with details %s but has no notice", code, joinSet(keys))})
 			continue
 		}
-		for key := range keys {
+		for key, pos := range keys {
 			if !schema[key] {
-				out = append(out, fmt.Sprintf("%s: details.%s is not declared by its notice context_schema", code, key))
+				out = append(out, handlerIssue{pos, code + "." + key, fmt.Sprintf("%s: details.%s is not declared by its notice context_schema", code, key)})
 			}
 		}
 	}
 	for site := range emitted.unresolved {
-		out = append(out, fmt.Sprintf("details at %s do not resolve to literal keys", site))
+		out = append(out, handlerIssue{site.pos, "details:" + site.key, fmt.Sprintf("details at %s do not resolve to literal keys", site.message)})
 	}
-	sort.Strings(out)
 	return out
 }
 
-func joinSet(set map[string]bool) string {
+func joinSet[V any](set map[string]V) string {
 	out := make([]string, 0, len(set))
 	for key := range set {
 		out = append(out, key)
