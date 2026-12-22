@@ -759,7 +759,8 @@ describe("GitStrip checkout flow", () => {
     await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature/project", false));
   });
 
-  it("closes an open branch menu when switching sessions or switching known repositories", async () => {
+  it("keeps branch actions bound to the originating session and repository", async () => {
+    const checkout = vi.fn(async () => {});
     const [sessionId, setSessionId] = createSignal("s1");
     const [repos, setRepos] = createSignal<GitRepoEntry[]>([alpha, beta]);
     const [scopePin, setScopePin] = createSignal<{ kind: "repo"; repoId: string } | undefined>({
@@ -776,6 +777,7 @@ describe("GitStrip checkout flow", () => {
         status={status()}
         repos={repos()}
         scopePin={scopePin()}
+        onCheckout={checkout}
       />
     ));
     await waitFor(() =>
@@ -801,6 +803,23 @@ describe("GitStrip checkout flow", () => {
     setScopePin({ kind: "repo", repoId: "ra" });
     setStatus(loaded({ ...dirty, repo_id: "ra" }));
     await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
+
+    await openBranchMenu();
+    click(screen.getByTestId("git-new-branch-open"));
+    const field = await waitFor(() => screen.getByTestId("git-new-branch"));
+    inputEvent(field, { target: { value: "feature/pending" } });
+    setScopePin(undefined);
+    setRepos([]);
+    setStatus(loaded({ ...dirty, repo_id: "" }));
+    await waitFor(() => expect((field as HTMLInputElement).disabled).toBe(true));
+    fireEvent.submit(field.closest("form")!);
+    expect(checkout).not.toHaveBeenCalled();
+
+    setRepos([beta]);
+    setScopePin({ kind: "repo", repoId: "rb" });
+    setStatus(loaded({ ...dirty, repo_id: "rb" }));
+    await waitFor(() => expect(screen.queryByTestId("git-checkout-create-modal")).toBeNull());
+    expect(checkout).not.toHaveBeenCalled();
 
     await openBranchMenu();
     expect(screen.getByTestId("git-branches")).toBeTruthy();
