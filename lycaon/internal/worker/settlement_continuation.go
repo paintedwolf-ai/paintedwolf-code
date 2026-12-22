@@ -88,7 +88,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	q *db.Queries,
-	jobID, _ string,
+	jobID string,
 	result api.WorkerResult,
 	mergeStatus api.WorkerMergeStatus,
 	overlayPath, checkpointID, completedAt string,

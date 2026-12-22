@@ -250,9 +250,10 @@ func (m *Summaries) completeWorkerSummary(
 	if err := MergeWorkerSecretExposureIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {
 		return "", fmt.Errorf("merge worker secret-exposure state: %w", err)
 	}
-	// Completed child transcripts remain durable; turn state does not.
-	if err := m.resources.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), draft.input.ChildSessionID); err != nil {
-		return "", fmt.Errorf("dispose worker runtime: %w", err)
+	// Completed child transcripts remain durable; turn state and background
+	// processes reset at each round boundary while leaving the child scope open.
+	if err := m.resources.ResetRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), draft.input.ChildSessionID); err != nil {
+		return "", fmt.Errorf("reset worker runtime: %w", err)
 	}
 	// Worker events refresh the parent without a session-status edge.
 	if m.grounding != nil && draft.input.DelegationID != "" {

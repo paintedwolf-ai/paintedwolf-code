@@ -748,15 +748,7 @@ components:
       - instruction
       - continuation
     WorkerRoundNextRefused:
-      type: string
-      enum:
-      - spend_limit
-      - workflow_stopped
-      - approval_withdrawn
-      - results_waiting
-      - result_unsealed
-      - write_overlap
-      - coordination_denied
+      $ref: worker-round-next-refused.generated.yaml#/components/schemas/WorkerRoundNextRefused
     WorkerResultProvenance:
       type: string
       enum:

@@ -34609,6 +34609,7 @@ components:
         - spend_limit
     WorkerRoundNextRefused:
       type: string
+      description: Why a next round called for at settlement was not admitted.
       enum:
         - spend_limit
         - workflow_stopped
@@ -34616,7 +34617,6 @@ components:
         - results_waiting
         - result_unsealed
         - write_overlap
-        - coordination_denied
     WorkerFailure:
       x-go-generate: true
       type: object

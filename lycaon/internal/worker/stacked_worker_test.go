@@ -391,3 +391,61 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("rollback left refs in the secondary root: %q", refs)
 	}
 }
+
+func TestStackedChildPrivateGitDivergence(t *testing.T) {
+	runCase := func(t *testing.T, selector *adapter.Selector) {
+		t.Helper()
+		fixture := newLayeredWorkerFixture(t, selector)
+		// Worker storage sits under the engine's state root, as it does in production.
+		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
+		parent := fixture.claim(t)
+		t.Cleanup(func() {
+			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
+		})
+		if selector != nil {
+			if snap, _, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+				t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
+			}
+		}
+		parentClean, err := workspace.BranchHasPrivateGitDivergence(t.Context(), parent.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence clean parent", err)
+		if parentClean {
+			t.Fatal("clean parent reported private Git divergence")
+		}
+		fixture.completeWithChange(t, parent, func() {
+			gittest.Run(t, parent.WorkspaceRoot, "commit", "--allow-empty", "-m", "parent commit")
+		})
+
+		child := fixture.claimChild(t, parent.ID)
+		t.Cleanup(func() {
+			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
+		})
+		if selector != nil {
+			if snap, _, ok := workspace.BranchWorkspaceState(child.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+				t.Fatalf("the child worker did not get a mounted view: %+v", snap.Adapter)
+			}
+		}
+		diverged, err := workspace.BranchHasPrivateGitDivergence(t.Context(), child.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence unchanged child", err)
+		if diverged {
+			t.Fatal("stacked child that did nothing reported private Git divergence")
+		}
+
+		gittest.Run(t, child.WorkspaceRoot, "commit", "--allow-empty", "-m", "child commit")
+		diverged, err = workspace.BranchHasPrivateGitDivergence(t.Context(), child.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence child commit", err)
+		if !diverged {
+			t.Fatal("stacked child with its own commit did not report private Git divergence")
+		}
+	}
+
+	t.Run("materialized", func(t *testing.T) {
+		runCase(t, nil)
+	})
+	t.Run("real mount", func(t *testing.T) {
+		selector := workspace.HostSelector()
+		selector.BudgetFor = adaptertest.ZeroBudget
+		skipWithoutMount(t, selector)
+		runCase(t, selector)
+	})
+}

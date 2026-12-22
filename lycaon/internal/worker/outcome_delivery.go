@@ -232,6 +232,27 @@ func committedResult(stored *api.WorkerResult) api.WorkerResult {
 	return result
 }
 
+// outcomeAlreadyDelivered re-checks under the parent outcome lock whether
+// jobID's outcome was already acknowledged by a concurrent delivery path.
+func outcomeAlreadyDelivered(ctx context.Context, q WorkerQueue, jobID string) (bool, error) {
+	if q == nil {
+		return false, nil
+	}
+	if sq, ok := q.(*SQLQueue); ok && sq != nil && sq.store != nil {
+		return sq.store.HasOutcomeDelivery(ctx, jobID)
+	}
+	pending, err := q.ListPendingOutcomes(ctx)
+	if err != nil {
+		return false, err
+	}
+	for i := range pending {
+		if pending[i].ID == jobID {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // deliverOutcome projects and acknowledges a committed outcome.
 func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
 	// A peer must observe earlier delivery acknowledgements before evaluating the cycle.
@@ -245,6 +266,13 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 
 	if p.Outcomes == nil {
 		return errors.New("outcome recorder required")
+	}
+	delivered, err := outcomeAlreadyDelivered(ctx, p.Queue, task.ID)
+	if err != nil {
+		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
+	}
+	if delivered {
+		return nil
 	}
 	switch task.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:

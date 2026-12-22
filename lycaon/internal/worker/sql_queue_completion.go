@@ -34,16 +34,6 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
-	if result.ChangeReport == nil && result.Status != string(api.WorkerSummaryStatusNeedsDecision) {
-		var changed []string
-		if checkpointID != "" || overlayPath != "" {
-			changed = session.OverlayWorkspaceChangedPaths(ctx, task, nil, "")
-		}
-		result.ChangeReport = &api.WorkerChangeReport{
-			ChangedPaths:   append([]string(nil), changed...),
-			WorkspaceDirty: len(changed) > 0,
-		}
-	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
 	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
@@ -197,7 +187,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
-// anything, and whether the view could answer.
+// anything (files or private Git history), and whether the view could answer.
 func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (bool, bool) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return false, false
@@ -206,7 +196,11 @@ func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (boo
 	if !handled {
 		return false, false
 	}
-	return err != nil || len(paths) > 0, true
+	if err != nil || len(paths) > 0 {
+		return true, true
+	}
+	gitDiverged, gitErr := workspace.BranchHasPrivateGitDivergence(ctx, task.WorkspaceRoot)
+	return gitErr != nil || gitDiverged, true
 }
 
 func (q *SQLQueue) evaluateRoundCriteria(
