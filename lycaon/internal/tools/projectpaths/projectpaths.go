@@ -549,7 +549,9 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	} else {
 		display += "/" + scopeRel
 	}
-	if b != nil {
+	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	isVersionRead := toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/")
+	if b != nil && !isVersionRead {
 		if op == sandbox.PathOpRead {
 			err = b.AssertReadScope(ctx, dir, scopeRel, tctx.ProfileID())
 		} else {
@@ -559,9 +561,12 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			return Resolved{}, false, err
 		}
 	}
-	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
 	var histMeta *sourcerelations.VersionMeta
-	if toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/") {
+	if isVersionRead {
+		// Version reads enforce the authoritative SD04 reach, effective approval
+		// rules, and source-root AssertReadScope(root.Path, ref.RelPath) inside
+		// MaterializeVersionFile rather than matching project ReadGlobs against
+		// the synthetic @output/versions/ prefix.
 		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
 		if _, meta, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
 			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
