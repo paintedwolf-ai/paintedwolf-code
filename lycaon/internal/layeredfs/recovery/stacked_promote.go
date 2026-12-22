@@ -22,8 +22,8 @@ type StackedPromotionRequest struct {
 	Promoter          *checkpoint.Promoter
 	Transaction       *checkpoint.Transaction
 	Resolutions       map[layeredfs.QualifiedPath]checkpoint.ConflictResolution
-	ImportGitRefs bool
-	TransactionID string
+	ImportGitRefs     bool
+	TransactionID     string
 	// CheckAncestorRejected, when set, is called for each ancestor checkpoint in
 	// the resolved chain; returning a non-nil error refuses the plan and promotion.
 	CheckAncestorRejected func(ctx context.Context, ancestor checkpoint.Manifest) error

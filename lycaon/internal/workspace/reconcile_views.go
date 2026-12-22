@@ -319,7 +319,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 	if errors.Is(err, os.ErrNotExist) {
 		if branchID := jobIDForBranch(root); branchID != "" && branchID != journalID {
 			journalID = branchID
-			coord, journal, err = m.recoveryCoordinatorForJob(journalID)
+			coord, journal, err = m.recoveryCoordinatorForJob(journalID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		}
 	}
 	if errors.Is(err, os.ErrNotExist) || coord == nil {

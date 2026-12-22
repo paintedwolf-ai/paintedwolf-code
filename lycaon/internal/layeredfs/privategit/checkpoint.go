@@ -33,7 +33,7 @@ type LiveGitState struct {
 func (m *Manager) InspectGitState(ctx context.Context, viewID string) (LiveGitState, bool, error) {
 	view, err := getManagedView(m, viewID)
 	if err != nil {
-		return LiveGitState{}, false, nil
+		return LiveGitState{}, false, nil //nolint:nilerr // An unmanaged view has no initialized private repository.
 	}
 	view.mu.Lock()
 	repo := view.repos["."]
