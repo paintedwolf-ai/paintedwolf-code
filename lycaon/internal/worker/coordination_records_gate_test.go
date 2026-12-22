@@ -3,16 +3,14 @@ package worker_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -26,10 +24,8 @@ import (
 
 func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission(t *testing.T) {
 	ctx := t.Context()
-	sqlDB, err := db.Open(filepath.Join(t.TempDir(), "state.db"))
-	testutil.FailErr(t, "open db", err)
-	defer sqlDB.Close()
-	testdbseed.SeedProjectAndSession(t, sqlDB, testdbseed.DefaultProjectID, "coord-sess", t.TempDir())
+	sqlDB := testdbfixture.Open(t, "coord-gate.db")
+	testdbseed.InsertSession(t, sqlDB, "coord-sess", testdbseed.DefaultProjectID)
 
 	denied := false
 	profiles := []sandbox.ToolProfile{
@@ -40,10 +36,8 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	regAgents := orchestrationtest.Registry(t)
-	if mem, ok := regAgents.(*orchestration.MemoryRegistry); ok {
-		mem.Register(agentdef.Profile{ID: "ok-worker", ToolProfile: "worker_ok"})
-		mem.Register(agentdef.Profile{ID: "no-coord-worker", ToolProfile: "worker_no_coord"})
-	}
+	regAgents.Register(agentdef.Profile{ID: "ok-worker", ToolProfile: "worker_ok"})
+	regAgents.Register(agentdef.Profile{ID: "no-coord-worker", ToolProfile: "worker_no_coord"})
 
 	gate := &workeradmission.CoordinationRecordsGate{
 		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
@@ -108,17 +102,17 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 				ProjectID:  testdbseed.DefaultProjectID,
 				SessionID:  "coord-sess",
 				ToolCallID: callID,
-				ProfileID:  profile,
+				Agent:      profile,
 			},
-			Source: tools.SourceView{
+			Source: tools.InvocationSource{
 				ActiveRootID: "root-1",
-				Roots:        []tools.SourceRoot{{ID: "root-1", Path: rootDir}},
+				Roots:        []api.ProjectRootRef{{ID: "root-1", Path: rootDir}},
 			},
 		}
 	}
 
 	// 1. Coordinator profile omitting coordination is refused on task.
-	_, err = reg.Execute(ctx, "task", map[string]any{
+	_, err := reg.Run(ctx, "task", map[string]any{
 		"agent_type": "ok-worker",
 		"name":       "w-bad-coord",
 		"brief":      taskBrief("Inspect code"),
@@ -130,7 +124,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	}
 
 	// 2. Worker profile omitting coordination is refused on task.
-	_, err = reg.Execute(ctx, "task", map[string]any{
+	_, err = reg.Run(ctx, "task", map[string]any{
 		"agent_type": "no-coord-worker",
 		"name":       "w-bad-worker",
 		"brief":      taskBrief("Inspect code"),
@@ -141,7 +135,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	}
 
 	// 3. Valid coordinator + worker starts cleanly when no deny rule is active.
-	_, err = reg.Execute(ctx, "task", map[string]any{
+	_, err = reg.Run(ctx, "task", map[string]any{
 		"agent_type": "ok-worker",
 		"name":       "w-live",
 		"brief":      taskBrief("Inspect code"),
@@ -161,7 +155,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	denied = true
 
 	// New task is refused with COORDINATION_RECORDS_DENIED naming the rule.
-	_, err = reg.Execute(ctx, "task", map[string]any{
+	_, err = reg.Run(ctx, "task", map[string]any{
 		"agent_type": "ok-worker",
 		"name":       "w-blocked",
 		"brief":      taskBrief("Second worker"),
@@ -172,7 +166,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	}
 
 	// Instructing the running worker is refused with COORDINATION_RECORDS_DENIED naming the rule.
-	_, err = reg.Execute(ctx, "instruct_worker", map[string]any{
+	_, err = reg.Run(ctx, "instruct_worker", map[string]any{
 		"worker":       "w-live",
 		"instructions": "Continue with phase 2.",
 	}, baseCtx("coordinator", "call-5"))
@@ -186,7 +180,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	if len(running) != 1 {
 		t.Fatalf("running tasks after deny rule = %d, want 1 untouched running round", len(running))
 	}
-	msgs, err := records.ListMessages(ctx, coordActor, wRec.ID)
+	msgs, err := records.History(ctx, coordActor, wRec.ID, 0, 100)
 	testutil.FailErr(t, "list worker messages", err)
 	foundWorkerMsg := false
 	for _, m := range msgs {

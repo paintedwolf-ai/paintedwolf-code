@@ -126,7 +126,7 @@ func TestInstructEnforcesAffirmativeEligibilityAfterReplayAndBeforeMutation(t *t
 	if enqueues != 0 {
 		t.Fatalf("refused instructions triggered %d enqueues, want 0", enqueues)
 	}
-	msgs, err := f.records.ListMessages(ctx, f.coord, w.WorkerID)
+	msgs, err := f.records.History(ctx, f.coord, w.WorkerID, 0, 100)
 	testutil.FailErr(t, "list messages", err)
 	if len(msgs) != 2 {
 		t.Fatalf("messages count = %d, want 2 (refusals must leave messages unchanged)", len(msgs))

@@ -13,7 +13,7 @@ message: Profile omits coordination records required for worker coordination
 what: >-
   {% if paintedwolf.agent_type %}Agent {{ paintedwolf.agent_type }} uses profile {{ paintedwolf.records_profile }}{% else %}Profile {{ paintedwolf.records_profile }}{% endif %}, which omits {{ paintedwolf.records_kind }} records.
 cause: >-
-  {% if paintedwolf.rejection_reason == "worker_profile_missing_coordination" %}A profile whose records list omits coordination cannot be used as a worker profile.{% else %}A profile whose records list omits coordination cannot dispatch or instruct workers.{% endif %}
+  A profile whose records list omits coordination cannot dispatch workers and cannot be used as a worker profile.
 why: >-
   Every coordinator and worker in a coordination topology must read coordination records.
 fix: >-

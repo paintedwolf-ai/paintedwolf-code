@@ -987,11 +987,12 @@ func TestRecordsAskPreflightBoundedToExecutableScript(t *testing.T) {
 func TestCoordinationReadFailureReportsAndEmitsNoFallback(t *testing.T) {
 	storeErr := errors.New("worker_rounds store unavailable")
 	var readCalls int
-	readers := &recordrelations.Readers{}
-	readers.Set(recordrelations.WorkerRounds, func(context.Context, recordrelations.ReadQuery) ([][]any, error) {
-		readCalls++
-		return nil, storeErr
-	})
+	readers := &recordrelations.Readers{
+		WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, error) {
+			readCalls++
+			return nil, storeErr
+		},
+	}
 	reach := recordrelations.Reach{
 		Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true},
 		Topology: recordrelations.Topology{
