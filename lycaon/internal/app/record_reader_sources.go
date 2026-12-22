@@ -67,12 +67,14 @@ func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string
 }
 
 func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error) {
-	if s.records == nil || strings.TrimSpace(sessionID) == "" {
+	sessionID = strings.TrimSpace(sessionID)
+	if s.records == nil || sessionID == "" {
 		return nil, nil
 	}
 	return s.records.Workers(ctx, workerrecords.Actor{
-		SessionID: sessionID,
-		Role:      workerrecords.RoleCoordinator,
+		SessionID:   sessionID,
+		Role:        workerrecords.RoleCoordinator,
+		PrincipalID: sessionID,
 	})
 }
 
@@ -80,7 +82,7 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
 		return nil, nil, nil
 	}
-	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator}
+	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
 	rounds, err := s.records.Rounds(ctx, actor, workerID)
 	if err != nil {
 		return nil, nil, err
@@ -146,8 +148,9 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	workerIDByName := make(map[string]string)
 	if s.records != nil {
 		if recs, recErr := s.records.Workers(ctx, workerrecords.Actor{
-			SessionID: sessionID,
-			Role:      workerrecords.RoleCoordinator,
+			SessionID:   sessionID,
+			Role:        workerrecords.RoleCoordinator,
+			PrincipalID: sessionID,
 		}); recErr == nil {
 			for _, rec := range recs {
 				if name := strings.TrimSpace(rec.Name); name != "" {
