@@ -30,9 +30,21 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	if err != nil {
 		return scanbase.FullPass{}, err
 	}
+	allPaths := []string{canonical}
+	seenPaths := map[string]bool{canonical: true}
+	for _, extra := range bind.AdditionalRootPaths {
+		cp, cpErr := scanbase.CanonicalPath(extra)
+		if cpErr != nil {
+			return scanbase.FullPass{}, cpErr
+		}
+		if !seenPaths[cp] {
+			seenPaths[cp] = true
+			allPaths = append(allPaths, cp)
+		}
+	}
 	admission := fullPassAdmission{c: c}
 	c.mu.Lock()
-	passID, err := admission.admitLocked(ctx, canonical, scannerIDs, trigger, bind.RequiredRoots)
+	passID, err := admission.admitLocked(ctx, canonical, allPaths, scannerIDs, trigger, bind)
 	if err == nil {
 		// Bound before dispatch can start the pass, so its scans carry the binding.
 		err = c.fullPasses.BindFullPassRequester(ctx, passID, bind)
@@ -41,8 +53,10 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	if err != nil {
 		return scanbase.FullPass{}, err
 	}
-	admission.preemptPathScans(ctx, canonical, passID)
-	(rootDispatcher{c: c}).dispatchRoot(ctx, canonical)
+	for _, cp := range allPaths {
+		admission.preemptPathScans(ctx, cp, passID)
+		(rootDispatcher{c: c}).dispatchRoot(ctx, cp)
+	}
 	pass, err := c.fullPasses.FullPass(ctx, passID)
 	if err != nil {
 		return scanbase.FullPass{}, err
@@ -53,7 +67,45 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	return *pass, nil
 }
 
-func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger, explicitRoots []scanbase.RequiredRoot) (string, error) {
+func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []string, bind scanbase.FullScanContext) ([]scanbase.RequiredRoot, error) {
+	if len(bind.RequiredRoots) > 0 {
+		return scanbase.ValidateRequiredRoots(bind.RequiredRoots)
+	}
+	if len(allPaths) > 1 {
+		if f.c.RootIdentity == nil {
+			return nil, fmt.Errorf("multi-root pass requires root identity resolution")
+		}
+		roots := make([]scanbase.RequiredRoot, 0, len(allPaths))
+		for _, cp := range allPaths {
+			r, ok := f.c.RootIdentity(ctx, bind.ProjectID, cp)
+			if !ok || r.RootID == "" {
+				return nil, fmt.Errorf("cannot resolve root identity for %s in project %q", cp, bind.ProjectID)
+			}
+			roots = append(roots, r)
+		}
+		return scanbase.ValidateRequiredRoots(roots)
+	}
+	canonical := allPaths[0]
+	if f.c.RootIdentity != nil {
+		if r, ok := f.c.RootIdentity(ctx, bind.ProjectID, canonical); ok && r.RootID != "" {
+			return scanbase.ValidateRequiredRoots([]scanbase.RequiredRoot{r})
+		}
+	}
+	if f.c.RootResolver != nil {
+		resolved, err := f.c.RootResolver(ctx, bind.ProjectID, canonical)
+		if err != nil {
+			return nil, err
+		}
+		return scanbase.ValidateRequiredRoots(resolved)
+	}
+	return nil, nil
+}
+
+func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, allPaths []string, scannerIDs []string, trigger api.ScanTrigger, bind scanbase.FullScanContext) (string, error) {
+	validatedRoots, err := f.resolveRequiredRoots(ctx, allPaths, bind)
+	if err != nil {
+		return "", err
+	}
 	series, err := seriesPlanner(f).syncLocked(ctx, canonical)
 	if err != nil {
 		return "", err
@@ -66,31 +118,24 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, sc
 	if err != nil {
 		return "", err
 	}
+	// Only reuse an open pass whose frozen required-root obligation matches the
+	// requested scope; never join an incompatible single-root or cross-project pass.
 	if open := newestUnfinishedPass(passes); open != nil {
-		if !passStarting(*open, series) {
-			widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))
-			if err != nil {
-				return "", err
+		openRoots, _, rErr := f.c.fullPasses.RequiredRootsForPass(ctx, open.ID)
+		if rErr == nil && scanbase.RequiredRootsEqual(openRoots, validatedRoots) {
+			if !passStarting(*open, series) && len(allPaths) == 1 {
+				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))
+				if err != nil {
+					return "", err
+				}
+				if widened {
+					return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
+				}
 			}
-			if widened {
-				return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
+			if open.Covers(members) {
+				return open.ID, nil
 			}
 		}
-		if open.Covers(members) {
-			return open.ID, nil
-		}
-	}
-	requiredRoots := explicitRoots
-	if len(requiredRoots) == 0 && f.c.RootResolver != nil {
-		resolved, err := f.c.RootResolver(ctx, canonical)
-		if err != nil {
-			return "", err
-		}
-		requiredRoots = resolved
-	}
-	validatedRoots, err := scanbase.ValidateRequiredRoots(requiredRoots)
-	if err != nil {
-		return "", err
 	}
 	startOrder, err := f.c.fullPasses.NextStartOrder(ctx)
 	if err != nil {
@@ -108,7 +153,24 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, sc
 	}); err != nil {
 		return "", err
 	}
-	return id, f.oweLocked(ctx, series, members, id, trigger)
+	if err := f.oweLocked(ctx, series, members, id, trigger); err != nil {
+		return "", err
+	}
+	// Link scanner work for every additional required root under the same pass ID.
+	for _, extraCP := range allPaths[1:] {
+		extraSeries, sErr := seriesPlanner(f).syncLocked(ctx, extraCP)
+		if sErr != nil {
+			return "", sErr
+		}
+		extraMembers, mErr := f.members(ctx, extraCP, extraSeries, scannerIDs)
+		if mErr != nil {
+			return "", mErr
+		}
+		if err := f.oweLocked(ctx, extraSeries, extraMembers, id, trigger); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
 }
 
 // members validates named scanners or selects all runnable scanners when unnamed.

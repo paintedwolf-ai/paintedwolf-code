@@ -91,6 +91,52 @@ func (s *FullPassStore) NextStartOrder(ctx context.Context) (int64, error) {
 	return next, nil
 }
 
+// RequiredRootsEqual reports whether a and b describe the exact same set of
+// frozen required roots and incarnations (independent of slice order).
+func RequiredRootsEqual(a, b []RequiredRoot) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	am := make(map[string]string, len(a))
+	for _, r := range a {
+		am[r.RootID] = r.Incarnation
+	}
+	for _, r := range b {
+		inc, ok := am[r.RootID]
+		if !ok || inc != r.Incarnation {
+			return false
+		}
+	}
+	return true
+}
+
+// RequiredRootsForPass loads and validates the frozen required roots for passID.
+func (s *FullPassStore) RequiredRootsForPass(ctx context.Context, passID string) ([]RequiredRoot, bool, error) {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
+		return nil, false, nil
+	}
+	var raw string
+	err := s.tx.db.QueryRowContext(ctx, `SELECT required_roots_json FROM security_full_passes WHERE id = ?`, strings.TrimSpace(passID)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var parsed []RequiredRoot
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return nil, false, fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, passID, err)
+	}
+	validated, err := ValidateRequiredRoots(parsed)
+	if err != nil {
+		return nil, false, fmt.Errorf("pass %s: %w", passID, err)
+	}
+	return validated, len(validated) > 0, nil
+}
+
 // RecordPassRootProof persists one root's proof completion state for passID.
 func (s *FullPassStore) RecordPassRootProof(ctx context.Context, proof PassRootProof) error {
 	if s == nil || s.tx.db == nil {
@@ -115,12 +161,11 @@ func (s *FullPassStore) RecordPassRootProof(ctx context.Context, proof PassRootP
 	_, err := s.tx.db.ExecContext(ctx, `
 		INSERT INTO scan_pass_root_proofs (pass_id, root_id, incarnation, operation, result_digest, inventory_revision, audience, complete, withheld, proof_digest, recorded_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (pass_id, root_id) DO UPDATE SET
+		ON CONFLICT (pass_id, root_id, audience) DO UPDATE SET
 			incarnation = excluded.incarnation,
 			operation = excluded.operation,
 			result_digest = excluded.result_digest,
 			inventory_revision = excluded.inventory_revision,
-			audience = excluded.audience,
 			complete = excluded.complete,
 			withheld = excluded.withheld,
 			proof_digest = excluded.proof_digest,
@@ -140,7 +185,7 @@ func (s *FullPassStore) ListPassRootProofs(ctx context.Context, passID string) (
 		SELECT pass_id, root_id, incarnation, operation, result_digest, inventory_revision, audience, complete, withheld, proof_digest, recorded_at
 		FROM scan_pass_root_proofs
 		WHERE pass_id = ?
-		ORDER BY root_id`, strings.TrimSpace(passID))
+		ORDER BY root_id, audience`, strings.TrimSpace(passID))
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +301,10 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID, scannersJ
 	}
 	proofByRoot := make(map[string]PassRootProof, len(proofs))
 	for _, pr := range proofs {
-		proofByRoot[pr.RootID] = pr
+		prev, exists := proofByRoot[pr.RootID]
+		if !exists || (!prev.Complete || prev.Withheld) && (pr.Complete && !pr.Withheld) {
+			proofByRoot[pr.RootID] = pr
+		}
 	}
 	scans, err := s.tx.queries.ListFullPassScans(ctx, passID)
 	if err != nil && err != sql.ErrNoRows {

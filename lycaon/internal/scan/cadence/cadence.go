@@ -32,18 +32,30 @@ type Service struct {
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
 	// RootResolver resolves the logical project roots (with incarnations) to
-	// freeze on a new full pass for canonicalPath. Physical paths are never
-	// used as root IDs.
-	RootResolver func(ctx context.Context, canonicalPath string) ([]scanbase.RequiredRoot, error)
-	// RootIdentity resolves the logical root ID and incarnation for canonicalPath
-	// when recording durable per-root proofs at scan completion.
-	RootIdentity func(ctx context.Context, canonicalPath string) (scanbase.RequiredRoot, bool)
+	// freeze on a new full pass for projectID and canonicalPath. Physical paths
+	// are never used as root IDs.
+	RootResolver func(ctx context.Context, projectID, canonicalPath string) ([]scanbase.RequiredRoot, error)
+	// RootIdentity resolves the logical root ID and incarnation for (projectID,
+	// canonicalPath). When projectID is empty and multiple projects share
+	// canonicalPath, implementations must fail closed (return false).
+	RootIdentity func(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool)
+	// RootIdentities returns all logical root identities across projects that
+	// correspond to canonicalPath so terminal proof settlement can match the
+	// exact frozen root belonging to a pass without cross-project guessing.
+	RootIdentities func(ctx context.Context, canonicalPath string) []scanbase.RequiredRoot
 	// ProofAudience resolves the bound recipient audience (session:profile) for
 	// a pass when recording durable per-root proofs.
 	ProofAudience func(ctx context.Context, sessionID, passID string) string
+	// RootVisible reports whether sessionID is authorized to read rootID's scan
+	// results. When nil, all frozen roots are treated as visible.
+	RootVisible func(ctx context.Context, sessionID, rootID string) bool
+	// ProofPersistHook is an optional fault-injection / observation hook called
+	// before persisting a durable PassRootProof.
+	ProofPersistHook func(ctx context.Context, proof scanbase.PassRootProof) error
 
-	mu    sync.Mutex
-	roots rootTracker
+	mu                 sync.Mutex
+	roots              rootTracker
+	pendingProofPasses map[string]bool
 }
 
 func New(store *scanbase.SQLStore, coord scanbase.ScanCoordinator, registry scanbase.CodeScannerRegistry, settingsStore *settings.SecurityScannersStore, gates scancfg.GatesConfig, triggers *scanbase.TriggerService) *Service {
@@ -211,6 +223,7 @@ func (c *Service) Tick(ctx context.Context) {
 	for _, root := range dispatcher.dueRoots(ctx) {
 		dispatcher.dispatchRoot(ctx, root)
 	}
+	c.reconcilePendingProofs(ctx)
 }
 
 func drifted(delta, baseline int, cfg scancfg.CadenceConfig) bool {
