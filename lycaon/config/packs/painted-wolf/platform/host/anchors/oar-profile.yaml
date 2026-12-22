@@ -858,6 +858,8 @@ host_facts:
    type: string
  - name: paintedwolf.scan_new_status
    type: string
+ - name: paintedwolf.scan_wait_command
+   type: string
  - name: paintedwolf.can_stat
    type: bool
  - name: paintedwolf.can_view_image

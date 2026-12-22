@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: SCAN_ACCOUNTING_NOT_IN_WORKFLOW
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - command
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCAN_ACCOUNTING_NOT_IN_WORKFLOW"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Scan accounting requires an active workflow run
+what: scan_accounting() was queried outside an active workflow run.
+cause: Workflow finding-group accounting and set-aside previews exist only while a workflow run with bound scans is active for this session.
+why: scan_accounting() computes a pure read-only preview against the active workflow run's accepted verdicts and inventory revision.
+fix: 'For standalone scans outside a workflow, query scan_runs, scan_findings, scan_groups, and scan_totals() directly instead of scan_accounting().'
+instead: 'Use scan_accounting() only inside an active workflow run.'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: command

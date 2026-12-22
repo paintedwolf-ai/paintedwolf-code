@@ -189,6 +189,34 @@ func TestFormatScansLineCompleteShowsRuleWarning(t *testing.T) {
 	if !strings.Contains(line, "warn:") || !strings.Contains(line, "1 analysis limitation") {
 		t.Fatalf("line = %q", line)
 	}
+	if strings.Contains(line, "scan_summary") {
+		t.Fatalf("line still mentions retired scan_summary: %q", line)
+	}
+	// With root-record reach, the scan_coverage query pointer renders; without it, no query is shown.
+	withReach := packboard.FormatScansLineWithOptions(&api.BoardScanSummary{
+		AssessmentID:   "pass-1",
+		Status:         api.CodeScanStatusComplete,
+		Categories:     []api.ScanCategory{api.ScanCategorySecurity},
+		FindingsCount:  0,
+		WarningSummary: []api.ScanWarningSummary{{Kind: api.ScanWarningRuleParseError, Count: 2, Rules: 1}},
+		CreatedAt:      completed,
+		CompletedAt:    &completed,
+	}, nil, "", now, packboard.ScanBoardOptions{CanReadRootRecords: true, RootDB: "$db/app.db"})
+	if !strings.Contains(withReach, "2 analysis limitations") || !strings.Contains(withReach, "scan_coverage") {
+		t.Fatalf("expected scan_coverage query pointer with root reach, got %q", withReach)
+	}
+	withoutReach := packboard.FormatScansLineWithOptions(&api.BoardScanSummary{
+		AssessmentID:   "pass-1",
+		Status:         api.CodeScanStatusComplete,
+		Categories:     []api.ScanCategory{api.ScanCategorySecurity},
+		FindingsCount:  0,
+		WarningSummary: []api.ScanWarningSummary{{Kind: api.ScanWarningRuleParseError, Count: 2, Rules: 1}},
+		CreatedAt:      completed,
+		CompletedAt:    &completed,
+	}, nil, "", now, packboard.ScanBoardOptions{CanReadRootRecords: false, RootDB: "$db/app.db"})
+	if strings.Contains(withoutReach, "scan_coverage") || strings.Contains(withoutReach, "sqlite3") {
+		t.Fatalf("control failed: rendered scan_coverage pointer without root reach: %q", withoutReach)
+	}
 }
 
 func TestFormatScansLineIncludesHeadAndStaleHint(t *testing.T) {

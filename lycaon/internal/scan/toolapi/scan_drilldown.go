@@ -206,6 +206,18 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 	return marshalDrilldownJSON(resp)
 }
 
+// ScanGroupsQueryResult is the typed result of scan_query's groups view.
+type ScanGroupsQueryResult struct {
+	PageContract      tooloutput.PageContract     `json:"page_contract"`
+	InventoryRevision string                      `json:"inventory_revision"`
+	ScanIDs           []string                    `json:"scan_ids"`
+	Groups            []scanfindings.FindingGroup `json:"groups"`
+	TotalMatch        int                         `json:"total_match"`
+	Offset            int                         `json:"offset"`
+	NextOffset        *int                        `json:"next_offset,omitempty"`
+	Truncated         bool                        `json:"truncated"`
+}
+
 func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids []string, req scanbase.QueryRequest, expected string) (string, error) {
 	var findings []api.SecurityFinding
 	var scans []api.CodeScan
@@ -242,16 +254,16 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 	if end < len(groups) {
 		next = &end
 	}
-	return marshalDrilldownJSON(struct {
-		PageContract      tooloutput.PageContract     `json:"page_contract"`
-		InventoryRevision string                      `json:"inventory_revision"`
-		ScanIDs           []string                    `json:"scan_ids"`
-		Groups            []scanfindings.FindingGroup `json:"groups"`
-		TotalMatch        int                         `json:"total_match"`
-		Offset            int                         `json:"offset"`
-		NextOffset        *int                        `json:"next_offset,omitempty"`
-		Truncated         bool                        `json:"truncated"`
-	}{tooloutput.PageContract{Collection: "groups", Revision: revision}, revision, ids, groups[offset:end], len(groups), offset, next, next != nil})
+	return marshalDrilldownJSON(ScanGroupsQueryResult{
+		PageContract:      tooloutput.PageContract{Collection: "groups", Revision: revision},
+		InventoryRevision: revision,
+		ScanIDs:           ids,
+		Groups:            groups[offset:end],
+		TotalMatch:        len(groups),
+		Offset:            offset,
+		NextOffset:        next,
+		Truncated:         next != nil,
+	})
 }
 
 func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {

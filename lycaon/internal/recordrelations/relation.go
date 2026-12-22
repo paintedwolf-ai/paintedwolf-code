@@ -73,6 +73,16 @@ func (e *FilterRequiredError) Error() string {
 // ErrNoReader reports a relation whose reader is not bound in this session.
 var ErrNoReader = errors.New("record relation has no reader")
 
+// CodedError is implemented by domain-typed reader failures (such as
+// SCAN_COMPARE_*, SCAN_PASS_NOT_FOUND, SCAN_NOT_FOUND, SCAN_NOT_COMPLETE,
+// SCAN_ACCOUNTING_NOT_IN_WORKFLOW) that surface through the command database
+// stop channel with their typed code and facts.
+type CodedError interface {
+	error
+	RejectCode() string
+	RejectData() map[string]any
+}
+
 // Example is a query of the right shape for a relation that requires a value:
 // each required value comes from the newest row of its declared source.
 // Names are catalog identifiers, never model text.

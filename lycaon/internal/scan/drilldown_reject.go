@@ -27,6 +27,20 @@ func (e *DrilldownReject) Error() string {
 	return e.Code
 }
 
+func (e *DrilldownReject) RejectCode() string {
+	if e == nil {
+		return ""
+	}
+	return e.Code
+}
+
+func (e *DrilldownReject) RejectData() map[string]any {
+	if e == nil {
+		return nil
+	}
+	return e.Data
+}
+
 // FormatDrilldownReject maps DrilldownReject to a structured reject block for the model.
 func FormatDrilldownReject(err error, formatter *guidance.StaticRejectFormatter) error {
 	if err == nil {

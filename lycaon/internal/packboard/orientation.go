@@ -3,8 +3,11 @@ package packboard
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/flosch/pongo2/v6"
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -237,8 +240,25 @@ func FormatScansLines(scans *api.BoardScansSlice, gitHeadShort string, now time.
 	return lines
 }
 
+// ScanBoardOptions carries host-resolved recipient reach and database address
+// facts for rendering scan board pointers without hardcoded prose.
+type ScanBoardOptions struct {
+	CanReadRootRecords bool
+	RootDB             string
+}
+
+// FormatScansLineWithOptions renders a one-line summary of the most recent scan
+// using typed recipient reach and root database options for any query pointer.
+func FormatScansLineWithOptions(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time, opts ScanBoardOptions) string {
+	return formatScansLine(summary, compare, gitHeadShort, now, opts)
+}
+
 // FormatScansLine renders a one-line summary of the most recent scan.
 func FormatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time) string {
+	return formatScansLine(summary, compare, gitHeadShort, now, ScanBoardOptions{})
+}
+
+func formatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time, opts ScanBoardOptions) string {
 	if summary == nil {
 		return ""
 	}
@@ -277,7 +297,7 @@ func FormatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompar
 				parts = append(parts, top)
 			}
 		}
-		if warn := formatScanWarningsBoardSegment(s.WarningSummary); warn != "" {
+		if warn := formatScanWarningsBoardSegment(s.WarningSummary, s.AssessmentID, opts); warn != "" {
 			parts = append(parts, "warn: "+warn)
 		}
 	case api.CodeScanStatusFailed:
@@ -459,7 +479,30 @@ func formatFindingsLevelTail(byLevel map[string]int) string {
 	return strings.Join(parts, " ")
 }
 
-func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary) string {
+var boardScanLimitationsTemplate = sync.OnceValues(func() (*pongo2.Template, error) {
+	raw, err := config.Read("packs/painted-wolf/scan-guidance/guidance/board-scan-limitations.md")
+	if err != nil {
+		return nil, err
+	}
+	return pongo2.FromString(strings.TrimSpace(string(raw)))
+})
+
+// ScanCoverageQuery returns the host-supplied sqlite3 query over scan_coverage
+// for a root database and scan or pass identifier.
+func ScanCoverageQuery(rootDB, passID string) string {
+	rootDB = strings.TrimSpace(rootDB)
+	passID = strings.TrimSpace(passID)
+	if rootDB == "" {
+		return ""
+	}
+	if passID != "" {
+		escaped := strings.ReplaceAll(passID, "'", "''")
+		return fmt.Sprintf(`sqlite3 %q "SELECT c.scan_id, c.scanner, c.warning_kind, c.path, c.line, c.construct, c.detail FROM scan_coverage c JOIN scan_runs r ON r.scan_id = c.scan_id WHERE r.pass_id = '%s'"`, rootDB, escaped)
+	}
+	return fmt.Sprintf(`sqlite3 %q "SELECT scan_id, scanner, warning_kind, path, line, construct, detail FROM scan_coverage"`, rootDB)
+}
+
+func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary, passID string, opts ScanBoardOptions) string {
 	count := 0
 	for _, summary := range summaries {
 		count += summary.Count
@@ -467,10 +510,23 @@ func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary) string {
 	if count == 0 {
 		return ""
 	}
-	if count == 1 {
-		return "1 analysis limitation; inspect scan_summary"
+	tpl, err := boardScanLimitationsTemplate()
+	if err != nil {
+		return ""
 	}
-	return fmt.Sprintf("%d analysis limitations; inspect scan_summary", count)
+	query := ""
+	if opts.CanReadRootRecords {
+		query = ScanCoverageQuery(opts.RootDB, passID)
+	}
+	rendered, err := tpl.Execute(pongo2.Context{
+		"count":                 count,
+		"can_read_root_records": opts.CanReadRootRecords,
+		"coverage_query":        query,
+	})
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(rendered)
 }
 
 func shortScanBoardID(id string) string {

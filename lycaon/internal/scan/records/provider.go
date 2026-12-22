@@ -1,0 +1,221 @@
+// Package records backs the host scan record relations in each root database
+// and the session-level scan_status relation in records.db from internal/scan.
+package records
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// ClosedSeverities is the closed severity vocabulary emitted by scan_status.
+var ClosedSeverities = []string{"critical", "high", "medium", "low", "info", "unknown"}
+
+// RootScope binds a root database's scan readers to one root's identity and
+// visibility state.
+type RootScope struct {
+	RootID          string
+	RootIncarnation string
+	CanonicalPath   string
+	Audience        string
+	// Withheld marks whether any part of the scan for this root is withheld
+	// from the reader (never revealing which part).
+	Withheld bool
+	// Partial marks whether the reader's view is filtered or incomplete.
+	Partial bool
+}
+
+// PassStore supplies frozen pass metadata and per-pass completeness.
+type PassStore interface {
+	ListPassesForRoot(ctx context.Context, rootID string) ([]PassRecord, error)
+	ListAllPasses(ctx context.Context) ([]PassRecord, error)
+	GetFullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
+}
+
+// AccountingRow is one group's read-only accounting preview row.
+type AccountingRow struct {
+	GroupID        string
+	Status         string
+	Selected       bool
+	Candidate      bool
+	Locationless   bool
+	MixedLocations bool
+}
+
+// AccountingPreview is the pure read-only result of workflow scan accounting.
+type AccountingPreview struct {
+	InventoryRevision string
+	WorkflowRevision  string
+	Rows              []AccountingRow
+}
+
+// AccountingPreviewer computes the pure read-only set-aside preview for a
+// session's active workflow run without recording any state.
+type AccountingPreviewer interface {
+	PreviewAccounting(ctx context.Context, sessionID string, selector scanfindings.SetAside, expectedRevision string) (AccountingPreview, error)
+}
+
+// Provider wires internal/scan and optional workflow accounting into the
+// record relation reader slots.
+type Provider struct {
+	Coordinator scanbase.ScanCoordinator
+	Passes      PassStore
+	Accounting  AccountingPreviewer
+	// AccountingWrites counts any mutation triggered by scan_accounting().
+	// Pure read-only evaluation must leave this counter at zero.
+	AccountingWrites atomic.Int64
+	// ArtifactDigest resolves the current content digest for a (rootID, path)
+	// pair when populating historical correlation metadata on scan_findings.
+	ArtifactDigest func(rootID, path string) string
+}
+
+// BindRoot attaches all 11 per-root scan relation readers scoped to scope.
+func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, sessionID string) {
+	if readers == nil || p == nil {
+		return
+	}
+	readers.ScanPasses = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanPassesRow, error) {
+		return p.readScanPasses(ctx, scope, req)
+	}
+	readers.ScanRuns = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanRunsRow, error) {
+		return p.readScanRuns(ctx, scope, req)
+	}
+	readers.ScanFindings = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+		return p.readScanFindings(ctx, scope, req)
+	}
+	readers.ScanGroups = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, error) {
+		return p.readScanGroups(ctx, scope, req)
+	}
+	readers.ScanCoverage = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, error) {
+		return p.readScanCoverage(ctx, scope, req)
+	}
+	readers.ScanTotals = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
+		return p.readScanTotals(ctx, scope, req)
+	}
+	readers.ScanTotalsForPass = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
+		return p.readScanTotalsForPass(ctx, scope, req)
+	}
+	readers.ScanComparison = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, error) {
+		return p.readScanComparison(ctx, scope, req)
+	}
+	readers.ScanCurrentAssessment = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, error) {
+		return p.readScanCurrentAssessment(ctx, scope, req)
+	}
+	readers.ScanLatestAttempt = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, error) {
+		return p.readScanLatestAttempt(ctx, scope, req)
+	}
+	readers.ScanAccounting = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, error) {
+		return p.readScanAccounting(ctx, scope, sessionID, req)
+	}
+}
+
+// BindSession attaches the session-level scan_status reader for records.db.
+func (p *Provider) BindSession(readers *recordrelations.Readers, projectRoots []RootScope) {
+	if readers == nil || p == nil {
+		return
+	}
+	roots := append([]RootScope(nil), projectRoots...)
+	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
+		return p.readScanStatus(ctx, roots, req)
+	}
+}
+
+func stringPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	v := s
+	return &v
+}
+
+func int64Ptr(n int) *int64 {
+	if n == 0 {
+		return nil
+	}
+	v := int64(n)
+	return &v
+}
+
+func boolInt64(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func marshalJSONPtr(v any) *string {
+	if v == nil {
+		return nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil || len(raw) == 0 || string(raw) == "null" || string(raw) == "[]" {
+		return nil
+	}
+	s := string(raw)
+	return &s
+}
+
+func normalizeSeverity(level api.FindingLevel) string {
+	switch strings.ToLower(strings.TrimSpace(string(level))) {
+	case "critical":
+		return "critical"
+	case "high", "error":
+		return "high"
+	case "medium", "warning":
+		return "medium"
+	case "low", "note":
+		return "low"
+	case "info":
+		return "info"
+	default:
+		return "unknown"
+	}
+}
+
+func severityRank(sev string) int64 {
+	switch sev {
+	case "critical":
+		return 0
+	case "high":
+		return 1
+	case "medium":
+		return 2
+	case "low":
+		return 3
+	case "info":
+		return 4
+	default:
+		return 5
+	}
+}
+
+func reqString(req recordrelations.Request, key string) string {
+	v, ok := req.Equal[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s, _ := v.(string)
+	return strings.TrimSpace(s)
+}
+
+func parseSelectorArg(raw string) (scanfindings.SetAside, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return scanfindings.SetAside{}, nil
+	}
+	if strings.HasPrefix(raw, "{") {
+		var s scanfindings.SetAside
+		if err := json.Unmarshal([]byte(raw), &s); err != nil {
+			return scanfindings.SetAside{}, fmt.Errorf("invalid selector JSON: %w", err)
+		}
+		return s, nil
+	}
+	return scanfindings.SetAside{Scanner: raw}, nil
+}

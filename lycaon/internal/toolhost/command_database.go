@@ -250,16 +250,17 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
 		reachPtr = &reach
 	}
-	if reachPtr != nil || tc.Host.RecordReaders != nil {
-		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders}, nil
+	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Host.RootRecordReaders != nil {
+		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders, rootReaders: tc.Host.RootRecordReaders}, nil
 	}
 	return base, nil
 }
 
 type reachBroker struct {
 	shell.Broker
-	reach   *recordrelations.Reach
-	readers *recordrelations.Readers
+	reach       *recordrelations.Reach
+	readers     *recordrelations.Readers
+	rootReaders func(rootID string) *recordrelations.Readers
 }
 
 func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
@@ -270,8 +271,13 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 	if b.reach != nil {
 		lease.Reach = b.reach
 	}
-	if b.readers != nil && lease.RecordReaders == nil {
-		lease.RecordReaders = b.readers
+	if lease.RecordReaders == nil {
+		if !lease.Records && b.rootReaders != nil && lease.RootID != "" {
+			lease.RecordReaders = b.rootReaders(lease.RootID)
+		}
+		if lease.RecordReaders == nil && b.readers != nil {
+			lease.RecordReaders = b.readers
+		}
 	}
 	return lease, nil
 }

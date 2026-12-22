@@ -47,6 +47,7 @@ const (
 	RecordsFilterRequired ErrorKind = "records_filter_required"
 	RecordsNotAvailable   ErrorKind = "records_not_available"
 	RecordsCopyRefused    ErrorKind = "records_copy_refused"
+	RecordsCoded          ErrorKind = "records_coded"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -89,6 +90,17 @@ func RecordsCopy(err error) (*CopyRefusedError, bool) {
 	var refused *CopyRefusedError
 	ok := errors.As(err, &refused)
 	return refused, ok
+}
+
+// RecordsCodedReject returns a domain-typed coded error raised by a record
+// reader (such as SCAN_COMPARE_*, SCAN_PASS_NOT_FOUND, SCAN_NOT_FOUND,
+// SCAN_NOT_COMPLETE, SCAN_ACCOUNTING_NOT_IN_WORKFLOW).
+func RecordsCodedReject(err error) (recordrelations.CodedError, bool) {
+	var coded recordrelations.CodedError
+	if errors.As(err, &coded) && coded != nil && coded.RejectCode() != "" {
+		return coded, true
+	}
+	return nil, false
 }
 
 type StatementError struct {
@@ -137,6 +149,9 @@ func Kind(err error) ErrorKind {
 	}
 	if _, ok := RecordsCopy(err); ok {
 		return RecordsCopyRefused
+	}
+	if _, ok := RecordsCodedReject(err); ok {
+		return RecordsCoded
 	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
@@ -260,7 +275,7 @@ func Discovery(err error) (string, bool) {
 // replay or extend an earlier committed write in the same batch (for example,
 // a prose-only refusal or a read-only example query).
 func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	return k == RecordsReadOnly || k == RecordsFilterRequired || k == RecordsNotAvailable || k == RecordsCopyRefused
+	return k == RecordsReadOnly || k == RecordsFilterRequired || k == RecordsNotAvailable || k == RecordsCopyRefused || k == RecordsCoded
 }
 
 // RecoveryTarget extracts the public relation name, if any, that recovery
