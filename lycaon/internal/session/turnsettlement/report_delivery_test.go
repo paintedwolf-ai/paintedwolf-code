@@ -182,6 +182,13 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 		{name: "eligibility changed during drain", queued: true, successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
 			f.candidate.SubstantiveKey = "new obligation"
 		}},
+		{name: "stale report stays retired across a wake", successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
+			f.candidate = f.admitted
+			if f.rechecks.Load() == 1 {
+				f.candidate.IntentID = "next"
+				f.rt.CoordinatorLoop().Nudges.Nudge(f.t.Context(), f.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+			}
+		}},
 		{name: "phase advances at commit", successor: true, rechecks: 1, atCheck: (*deliveryFixture).advancePhase},
 		{name: "transcript changes at commit", successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
 			err := f.store.AppendMessages(f.t.Context(), f.sess.ID, api.Message{ID: "next", Role: api.MessageRoleUser, Content: "Continue"})

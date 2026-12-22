@@ -66,10 +66,10 @@ func committedReportForPhase(msg api.Message, closeoutID, runID, phase string) (
 	return report, true
 }
 
-func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry deferredTurnSettlement, facts loopwake.TurnSettlementFacts) loopwake.UserTurnContinuation {
+func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry *deferredTurnSettlement, facts loopwake.TurnSettlementFacts) loopwake.UserTurnContinuation {
 	loop := m.runtime.CoordinatorLoop()
 	if m.deliverReport != nil {
-		delivered, err := m.deliverReport(ctx, sess, entry, facts.ProgressSessionID)
+		delivered, err := m.deliverReport(ctx, sess, *entry, facts.ProgressSessionID)
 		if delivered {
 			loop.Nudges.ResetSettlement(sess.ID)
 			m.publishIdle(ctx, sess.ID, api.SessionIdleDispositionCompleted, nil)
@@ -79,8 +79,9 @@ func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry def
 			return loop.Nudges.RetrySettlementCheck(ctx, sess.ID, err)
 		}
 	}
-	// A stale report cannot settle a later obligation.
-	fresh := m.buildTurnSettlementFacts(ctx, ctx, sess.ID, entry.hostTurn, "", nil)
+	// A wake can defer the fresh decision. Retire the stale report before requeueing.
+	entry.closeoutID, entry.eligibility = "", nil
+	fresh := m.buildTurnSettlementFacts(ctx, ctx, sess.ID, entry.hostTurn, entry.closeoutID, entry.eligibility)
 	fresh.TurnID = entry.turnID
 	return loop.Waits.OnTurnComplete(ctx, sess.ID, fresh)
 }
