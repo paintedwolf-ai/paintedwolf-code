@@ -3,6 +3,8 @@ package workerops_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -229,17 +231,24 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 		t.Fatalf("uncommitted prepare = (%q, %t), want replay of %q", occ1Replay, ok2, occ1)
 	}
 
-	// 3. Stale request ID or uncommitted response ID is refused without consuming occ1.
+	// 3. Stale request ID, uncommitted response ID, and valid bound request paired with
+	//    an UNRELATED committed assistant reply in the same session are all refused without consuming occ1.
 	testutil.FailErr(t, "bind req-1", tracker.BindCoordinationDeniedRequest(ctx, sess.ID, occ1, "req-1"))
-	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-1", 1)
+	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-unrelated", 1)
+	testutil.FailErr(t, "record unrelated request provenance", tracker.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-other", "resp-unrelated"))
+	if err := tracker.CommitCoordinationDenied(ctx, sess.ID, occ1, "req-1", "resp-unrelated"); !errors.Is(err, workerops.ErrCoordinationResponseNotCommitted) {
+		t.Fatalf("valid binding + unrelated committed response = %v, want ErrCoordinationResponseNotCommitted", err)
+	}
+	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-1", 2)
+	testutil.FailErr(t, "record req-1 provenance", tracker.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-1", "resp-1"))
 	if err := tracker.CommitCoordinationDenied(ctx, sess.ID, occ1, "req-stale", "resp-1"); !errors.Is(err, workerops.ErrCoordinationRequestMismatch) {
 		t.Fatalf("stale request commit = %v, want ErrCoordinationRequestMismatch", err)
 	}
-	if err := tracker.CommitCoordinationDenied(ctx, sess.ID, occ1, "req-1", "resp-uncommitted"); !errors.Is(err, workerops.ErrCoordinationResponseNotCommitted) {
-		t.Fatalf("uncommitted response commit = %v, want ErrCoordinationResponseNotCommitted", err)
+	if err := tracker.CommitCoordinationDenied(ctx, sess.ID, occ1, "req-1", "resp-unrelated"); !errors.Is(err, workerops.ErrCoordinationResponseMismatch) {
+		t.Fatalf("mismatched response commit = %v, want ErrCoordinationResponseMismatch", err)
 	}
 
-	// 4. Matching bound request + committed response consumes occ1 (and is idempotent).
+	// 4. Matching bound request + committed provenance consumes occ1 (and is idempotent).
 	testutil.FailErr(t, "commit 1", tracker.CommitCoordinationDenied(ctx, sess.ID, occ1, "req-1", "resp-1"))
 	testutil.FailErr(t, "commit 1 idempotent", tracker.CommitCoordinationDenied(ctx, sess.ID, occ1, "req-1", "resp-1"))
 	restarted := newTracker()
@@ -287,7 +296,8 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 		t.Fatalf("second denial under same rule reused occurrence ID %q, want distinct durable occurrence ID", occ2)
 	}
 	testutil.FailErr(t, "bind req-2", afterRestart.BindCoordinationDeniedRequest(ctx, sess.ID, occ2, "req-2"))
-	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-2", 2)
+	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-2", 3)
+	testutil.FailErr(t, "record req-2 provenance", afterRestart.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-2", "resp-2"))
 	testutil.FailErr(t, "commit after close", afterRestart.CommitCoordinationDenied(ctx, sess.ID, occ2, "req-2", "resp-2"))
 	_, _, okRepeat, err := afterRestart.PrepareCoordinationDenied(ctx, sess)
 	testutil.FailErr(t, "prepare after close commit", err)
@@ -315,6 +325,7 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 		t.Fatalf("lifted observed denial = (%+v, %q, %t), want delivered once", memNotice, memOcc, memOK)
 	}
 	testutil.FailErr(t, "bind mem", memTracker.BindCoordinationDeniedRequest(ctx, sess.ID, memOcc, "req-mem"))
+	testutil.FailErr(t, "record mem provenance", memTracker.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-mem", "resp-mem"))
 	testutil.FailErr(t, "commit lifted observed denial", memTracker.CommitCoordinationDenied(ctx, sess.ID, memOcc, "req-mem", "resp-mem"))
 	if _, _, again, err := memTracker.PrepareCoordinationDenied(ctx, sess); err != nil || again {
 		t.Fatalf("repeat after lifted commit = (%t, %v), want (false, nil)", again, err)
@@ -423,24 +434,129 @@ func TestCoordinationDeniedFailedObservationRetryAndFailedAckReconciliation(t *t
 		t.Fatalf("unrelated response consumed pending: (%q, %t, %v), want %q", occStill, okStill, err, occID)
 	}
 
-	// 4. Bind request, commit matching response, then CommitCoordinationDenied FAILS on store_meta ->
-	//    spooled durably so a fresh restarted tracker reconciles without duplicate presentation!
+	// 4. Bind request, commit matching response with durable provenance, then simulate:
+	//    (a) response lookup failure + unwritable spool during CommitCoordinationDenied (both errors surfaced),
+	//    (b) restart immediately after commit -> durable provenance STILL reconciles without duplicate!
 	testutil.FailErr(t, "bind req-match", afterObsRestart.BindCoordinationDeniedRequest(ctx, sess.ID, occID, "req-match"))
 	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-match", 2)
-	blockWrites()
-	ackErr := afterObsRestart.CommitCoordinationDenied(ctx, sess.ID, occID, "req-match", "resp-match")
-	if ackErr == nil {
-		t.Fatal("CommitCoordinationDenied unexpectedly succeeded while store_meta writes were blocked")
+	testutil.FailErr(t, "record req-match provenance", afterObsRestart.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-match", "resp-match"))
+
+	badSpoolFile := filepath.Join(t.TempDir(), "not-a-dir")
+	testutil.FailErr(t, "create blocking spool file", os.WriteFile(badSpoolFile, []byte("x"), 0o600))
+	failingTracker := newTracker()
+	failingTracker.SpoolDir = badSpoolFile
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	lookupAndSpoolErr := failingTracker.CommitCoordinationDenied(canceledCtx, sess.ID, occID, "req-match", "resp-match")
+	if lookupAndSpoolErr == nil || !errors.Is(lookupAndSpoolErr, context.Canceled) {
+		t.Fatalf("lookup+spool failure = %v, want context.Canceled surfaced alongside spool error", lookupAndSpoolErr)
 	}
-	unblockWrites()
 
 	afterAckRestart := newTracker()
+	testutil.FailErr(t, "FlushPending reconciles committed provenance", afterAckRestart.FlushPending(ctx))
 	if _, _, dup, err := afterAckRestart.PrepareCoordinationDenied(ctx, sess); err != nil || dup {
-		t.Fatalf("prepare after failed ack + restart = (%t, %v), want (false, nil)", dup, err)
+		t.Fatalf("prepare after lookup failure + restart = (%t, %v), want (false, nil)", dup, err)
 	}
 	snap, err := afterAckRestart.Snapshot(ctx, sess.ID)
 	testutil.FailErr(t, "snapshot after ack recovery", err)
 	if len(snap.Pending) != 0 || len(snap.Delivered) != 1 || snap.Delivered[0].OccurrenceID != occID || snap.Delivered[0].RequestID != "req-match" || snap.Delivered[0].ResponseID != "resp-match" {
 		t.Fatalf("unexpected delivery snapshot after restart: %+v", snap)
+	}
+}
+
+func TestCoordinationDeniedRestartImmediatelyAfterCommitAndFIFOOnFailedReplay(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	sess := &api.Session{ID: f.coord.SessionID, ProjectID: testdbseed.DefaultProjectID}
+	spoolDir := t.TempDir()
+
+	seedChildSession(t, f, "child-fifo")
+	w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "wf:w"}, workerrecords.WorkerSpec{
+		Name: "w-fifo", ChildSessionID: "child-fifo", AgentType: "implementer", ScopeMode: "read",
+	})
+	testutil.FailErr(t, "create w-fifo", err)
+	seedChildJob(t, f, "job-fifo", "child-fifo", api.WorkerStatusRunning)
+	_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "wf:r"}, w.WorkerID, workerrecords.RoundStart{
+		JobID: "job-fifo", ExecutionTarget: "local", Instruction: "work",
+	})
+	testutil.FailErr(t, "start w-fifo", err)
+
+	denied := true
+	ruleName := "approvals/rules/deny-first"
+	newTracker := func() *workerops.CoordinationDeniedTracker {
+		return &workerops.CoordinationDeniedTracker{
+			DB:       f.db,
+			SpoolDir: spoolDir,
+			Reader:   workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
+			CheckRuleDenial: func(context.Context, string, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+				if !denied {
+					return nil, nil
+				}
+				return &workeradmission.CoordinationRuleDenial{
+					Category: "records", Pattern: "coordination",
+					UnitID: ruleName, Scope: "project",
+				}, nil
+			},
+		}
+	}
+	blockWrites := func() {
+		_, err := f.db.ExecContext(ctx, `CREATE TRIGGER fail_meta_fifo_ins BEFORE INSERT ON store_meta BEGIN SELECT RAISE(ABORT, 'disk busy'); END;`)
+		testutil.FailErr(t, "install insert trigger", err)
+		_, err = f.db.ExecContext(ctx, `CREATE TRIGGER fail_meta_fifo_upd BEFORE UPDATE ON store_meta BEGIN SELECT RAISE(ABORT, 'disk busy'); END;`)
+		testutil.FailErr(t, "install update trigger", err)
+	}
+	unblockWrites := func() {
+		_, err := f.db.ExecContext(ctx, `DROP TRIGGER IF EXISTS fail_meta_fifo_ins`)
+		testutil.FailErr(t, "drop insert trigger", err)
+		_, err = f.db.ExecContext(ctx, `DROP TRIGGER IF EXISTS fail_meta_fifo_upd`)
+		testutil.FailErr(t, "drop update trigger", err)
+	}
+
+	// 1. Failed replay followed by newer transitions preserves strict FIFO order and surfaces errors.
+	tr := newTracker()
+	blockWrites()
+	if err := tr.ObserveDenial(ctx, sess.ProjectID, sess.ID); err == nil {
+		t.Fatal("first ObserveDenial succeeded while writes blocked")
+	}
+	denied = false
+	if err := tr.ObserveDenial(ctx, sess.ProjectID, sess.ID); err == nil {
+		t.Fatal("allow ObserveDenial during failed replay must surface persistence error")
+	}
+	denied = true
+	ruleName = "approvals/rules/deny-second"
+	if err := tr.ObserveDenial(ctx, sess.ProjectID, sess.ID); err == nil {
+		t.Fatal("second ObserveDenial during failed replay must surface persistence error")
+	}
+	unblockWrites()
+
+	restarted := newTracker()
+	testutil.FailErr(t, "FlushPending after failed replay", restarted.FlushPending(ctx))
+	snapFIFO, err := restarted.Snapshot(ctx, sess.ID)
+	testutil.FailErr(t, "snapshot FIFO", err)
+	if len(snapFIFO.Pending) != 2 ||
+		snapFIFO.Pending[0].RuleName != "approvals/rules/deny-first" ||
+		snapFIFO.Pending[1].RuleName != "approvals/rules/deny-second" {
+		t.Fatalf("FIFO violated after failed replay: %+v", snapFIFO.Pending)
+	}
+	occ1, occ2 := snapFIFO.Pending[0].ID, snapFIFO.Pending[1].ID
+
+	// 2. Restart immediately after durable response commit BEFORE any CommitCoordinationDenied callback.
+	testutil.FailErr(t, "bind req-immediate", restarted.BindCoordinationDeniedRequest(ctx, sess.ID, occ1, "req-immediate"))
+	seedCommittedAssistantMessage(t, f.db, sess.ID, "resp-immediate", 1)
+	testutil.FailErr(t, "record provenance at commit", restarted.RecordCoordinationDeniedResponse(ctx, sess.ID, "req-immediate", "resp-immediate"))
+
+	// Crash/restart before CommitCoordinationDenied is ever called: fresh tracker reconciles occ1
+	// and serves occ2 next without repeating occ1.
+	afterCrash := newTracker()
+	noticeNext, nextOcc, okNext, err := afterCrash.PrepareCoordinationDenied(ctx, sess)
+	testutil.FailErr(t, "prepare after crash right after commit", err)
+	if !okNext || nextOcc != occ2 || noticeNext.RuleName != "approvals/rules/deny-second" {
+		t.Fatalf("after crash = (%+v, %q, %t), want occ2=%q (occ1 must be reconciled)", noticeNext, nextOcc, okNext, occ2)
+	}
+	snapAfterCrash, err := afterCrash.Snapshot(ctx, sess.ID)
+	testutil.FailErr(t, "snapshot after crash", err)
+	if len(snapAfterCrash.Delivered) != 1 || snapAfterCrash.Delivered[0].OccurrenceID != occ1 ||
+		snapAfterCrash.Delivered[0].RequestID != "req-immediate" || snapAfterCrash.Delivered[0].ResponseID != "resp-immediate" {
+		t.Fatalf("delivered after crash = %+v, want (occ1, req-immediate, resp-immediate)", snapAfterCrash.Delivered)
 	}
 }

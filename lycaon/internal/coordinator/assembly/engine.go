@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"sync/atomic"
 
@@ -92,11 +91,13 @@ type SelectionSource interface {
 }
 
 // CoordinationDeniedDeliveryRecorder prepares the coordinator's typed
-// coordination-denied host notice, binds occurrence membership to the actual
-// delivered request, and commits delivery against the matching response.
+// coordination-denied host notice, binds occurrence membership at final request
+// dispatch, records durable request-to-response provenance at response commit,
+// and reconciles delivery against that association.
 type CoordinationDeniedDeliveryRecorder interface {
 	PrepareCoordinationDenied(ctx context.Context, sess *api.Session) (notice inject.CoordinationDeniedNotice, occurrenceID string, ok bool, err error)
 	BindCoordinationDeniedRequest(ctx context.Context, sessionID, occurrenceID, requestID string) error
+	RecordCoordinationDeniedResponse(ctx context.Context, sessionID, requestID, responseID string) error
 	CommitCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID, responseID string) error
 }
 
@@ -478,13 +479,32 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 		turn.PendingWatches = inject.WatchDelivery{}
 		turn.WatchRequestSeq++
 	}
-	if recorder := deps.Deliveries.CoordinationDenied; recorder != nil && turn.PendingCoordinationDenied.OccurrenceID != "" && turn.PendingCoordinationDenied.RequestID != "" {
-		d := turn.PendingCoordinationDenied
-		if err := recorder.CommitCoordinationDenied(ctx, sessionID, d.OccurrenceID, d.RequestID, responseID); err != nil {
-			slog.WarnContext(ctx, "commit coordination denied notice", "session_id", sessionID, "occurrence_id", d.OccurrenceID, "request_id", d.RequestID, "error", err)
-		} else {
-			turn.PendingCoordinationDenied = CoordinationDeniedDelivery{}
-		}
+	return nil
+}
+
+// BindDispatchedCoordinationDenied records occurrence membership at final
+// request dispatch, after assembly and request fitting have finalized req.Messages.
+func (e *AssemblyEngine) BindDispatchedCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID string) error {
+	if recorder := e.deps().Deliveries.CoordinationDenied; recorder != nil {
+		return recorder.BindCoordinationDeniedRequest(ctx, sessionID, occurrenceID, requestID)
+	}
+	return nil
+}
+
+// RecordCommittedCoordinationDeniedResponse associates a dispatched request ID
+// with its durably committed response ID.
+func (e *AssemblyEngine) RecordCommittedCoordinationDeniedResponse(ctx context.Context, sessionID, requestID, responseID string) error {
+	if recorder := e.deps().Deliveries.CoordinationDenied; recorder != nil {
+		return recorder.RecordCoordinationDeniedResponse(ctx, sessionID, requestID, responseID)
+	}
+	return nil
+}
+
+// CommitDispatchedCoordinationDenied reconciles a bound occurrence against the
+// committed response associated with its dispatched request.
+func (e *AssemblyEngine) CommitDispatchedCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID, responseID string) error {
+	if recorder := e.deps().Deliveries.CoordinationDenied; recorder != nil {
+		return recorder.CommitCoordinationDenied(ctx, sessionID, occurrenceID, requestID, responseID)
 	}
 	return nil
 }

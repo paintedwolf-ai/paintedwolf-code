@@ -63,7 +63,10 @@ type ContextDeps struct {
 type ContextSurfaceDeps struct {
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
-	CommitTurnContext  func(context.Context, string, string) error
+	CommitTurnContext                         func(context.Context, string, string) error
+	BindDispatchedCoordinationDenied          func(ctx context.Context, sessionID, occurrenceID, requestID string) error
+	RecordCommittedCoordinationDeniedResponse func(ctx context.Context, sessionID, requestID, responseID string) error
+	CommitDispatchedCoordinationDenied        func(ctx context.Context, sessionID, occurrenceID, requestID, responseID string) error
 	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
 	ToolProcedures     func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
 	// PromptSurface reports the host facts that selected a request's tools and units.

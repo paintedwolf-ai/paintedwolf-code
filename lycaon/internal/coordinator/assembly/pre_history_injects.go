@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostmarker"
@@ -179,24 +178,16 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	if coordinator && !sess.IsWorkerChild() && deps.Deliveries.CoordinationDenied != nil && deps.Injects != nil {
 		notice, occID, ok, err := deps.Deliveries.CoordinationDenied.PrepareCoordinationDenied(ctx, sess)
 		if err != nil {
-			// Do not fail the coordinator turn on a transient notice error; leaving
-			// PendingCoordinationDenied unset preserves the durable occurrence for retry.
+			// Do not fail the coordinator turn on a transient notice error; the
+			// durable occurrence stays pending for retry.
 			slog.WarnContext(ctx, "prepare coordination denied notice", "session_id", sess.ID, "error", err)
 		} else if ok {
 			if block := inject.RenderCoordinationDeniedBlock(ctx, deps.Injects, sess.ID, notice); block != "" {
-				reqID := uuid.NewString()
-				if bindErr := deps.Deliveries.CoordinationDenied.BindCoordinationDeniedRequest(ctx, sess.ID, occID, reqID); bindErr != nil {
-					slog.WarnContext(ctx, "bind coordination denied request", "session_id", sess.ID, "occurrence_id", occID, "error", bindErr)
-				} else {
-					if turn != nil {
-						turn.PendingCoordinationDenied = CoordinationDeniedDelivery{OccurrenceID: occID, RequestID: reqID}
-					}
-					tail = append(tail, api.Message{
-						ID:   inject.CoordinationDeniedMessageID(occID, reqID),
-						Role: api.MessageRoleSystem, Content: block,
-						Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-					})
-				}
+				tail = append(tail, api.Message{
+					ID:   inject.CoordinationDeniedMessageID(occID),
+					Role: api.MessageRoleSystem, Content: block,
+					Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+				})
 			}
 		}
 	}

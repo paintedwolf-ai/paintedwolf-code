@@ -85,12 +85,25 @@ func (t *CoordinationDeniedTracker) loadSpoolLocked() ([]coordinationDeniedEvent
 		}
 		out = append(out, ev)
 	}
-	// Disk spool is authoritative when SpoolDir is configured; merge any in-memory
-	// events not yet on disk only if SpoolDir write had failed.
-	if len(out) == 0 && len(t.dirtyEvents) > 0 {
-		out = append(out, t.dirtyEvents...)
+	// Preserve any in-memory tail events whose disk append previously failed.
+	if len(t.dirtyEvents) > len(out) {
+		out = append(out, t.dirtyEvents[len(out):]...)
 	}
 	return out, nil
+}
+
+func (t *CoordinationDeniedTracker) hasPendingSpoolForSessionLocked(sessionID string) bool {
+	events, err := t.loadSpoolLocked()
+	if err != nil {
+		// Fail closed on unreadable spool so newer transitions cannot leapfrog it.
+		return true
+	}
+	for _, ev := range events {
+		if ev.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *CoordinationDeniedTracker) rewriteSpoolLocked(remaining []coordinationDeniedEvent) error {
@@ -148,14 +161,38 @@ func (t *CoordinationDeniedTracker) replayEventsLocked(ctx context.Context) erro
 			errs = append(errs, lErr)
 			continue
 		}
+		var consumed []string
+		var sessErr error
 		for _, ev := range sessEvents {
+			if ev.Kind == transitionAck {
+				if isDelivered(st, ev.OccurrenceID, ev.RequestID, ev.ResponseID) {
+					continue
+				}
+				committedRespID, rErr := t.committedResponseForRequest(ctx, sid, ev.RequestID)
+				if rErr != nil {
+					sessErr = rErr
+					break
+				}
+				if committedRespID != "" && committedRespID == ev.ResponseID {
+					if applyCommittedAck(st, ev.OccurrenceID, ev.RequestID, ev.ResponseID) {
+						consumed = append(consumed, coordinationDeniedResponseKey(sid, ev.RequestID))
+					}
+				}
+				continue
+			}
 			applyTransitionEvent(st, ev)
+		}
+		if sessErr != nil {
+			remaining = append(remaining, sessEvents...)
+			errs = append(errs, sessErr)
+			continue
 		}
 		if sErr := t.saveStateLocked(ctx, sid, st); sErr != nil {
 			remaining = append(remaining, sessEvents...)
 			errs = append(errs, sErr)
 			continue
 		}
+		t.deleteResponseProvenanceKeysLocked(ctx, consumed)
 	}
 	if rErr := t.rewriteSpoolLocked(remaining); rErr != nil {
 		errs = append(errs, rErr)

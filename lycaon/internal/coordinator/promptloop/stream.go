@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -121,7 +122,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 		}
 		return nil
 	}
-	completion, tokens, err := l.completeStream(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, func(partial *modelcall.Completion) {
+	completion, tokens, dispatchedNotice, err := l.completeStream(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, func(partial *modelcall.Completion) {
 		if partial == nil {
 			return
 		}
@@ -150,10 +151,18 @@ func (l *modelTurn) runAssistantStreamTurn(
 	}
 	clearStream()
 	promptAssistant, err := l.Projection.settleAssistantStreamTurn(
-		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, sess != nil && !sess.IsWorkerChild(),
+		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, dispatchedNotice.requestID, sess != nil && !sess.IsWorkerChild(),
 	)
 	if err != nil {
 		return api.Message{}, completion, withdrawFailedDraft(err)
+	}
+	if dispatchedNotice.requestID != "" && l.Context.Deps.RecordCommittedCoordinationDeniedResponse != nil {
+		if recErr := l.Context.Deps.RecordCommittedCoordinationDeniedResponse(ctx, sessionID, dispatchedNotice.requestID, promptAssistant.ID); recErr != nil {
+			slog.WarnContext(ctx, "record coordination denied response provenance", "session_id", sessionID, "request_id", dispatchedNotice.requestID, "response_id", promptAssistant.ID, "error", recErr)
+		}
+	}
+	if st != nil {
+		st.dispatchedCoordinationDenied = dispatchedNotice
 	}
 	if st != nil && st.observePrompt != nil {
 		st.observePrompt(st.coordinatorFrame)
@@ -171,6 +180,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 	tokens []string,
 	outputID string,
 	iteration int,
+	dispatchedRequestID string,
 	coordinatorSpeaks bool,
 ) (api.Message, error) {
 	assistantMsg.Content = completion.Content
@@ -207,7 +217,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 		}
 		committed, settleErr := l.Deps.SettleModelOutput(ctx, store.ModelOutput{
 			ID: outputID, TurnAttemptID: st.attemptID, SessionID: sessionID,
-			Iteration: iteration, MessageID: assistantMsg.ID,
+			Iteration: iteration, MessageID: assistantMsg.ID, RequestID: dispatchedRequestID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
 			Content: wireAssistant.Content, ToolCallsJSON: string(callsJSON),
 			ReasoningJSON: string(reasoningJSON), FinishReason: completion.FinishReason, CreatedAt: assistantMsg.CreatedAt,
@@ -293,7 +303,7 @@ func (l *modelTurn) completeStream(
 	hostTurn bool,
 	st *promptLoopTurnState,
 	onProgress func(*modelcall.Completion),
-) (_ *modelcall.Completion, _ []string, err error) {
+) (_ *modelcall.Completion, _ []string, _ dispatchedCoordinationDenied, err error) {
 	return l.completeStreamWithOverflowRetry(
 		ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, onProgress, false,
 	)
@@ -311,7 +321,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	st *promptLoopTurnState,
 	onProgress func(*modelcall.Completion),
 	overflowRecovered bool,
-) (_ *modelcall.Completion, _ []string, err error) {
+) (_ *modelcall.Completion, _ []string, _ dispatchedCoordinationDenied, err error) {
 	// Secret overlays live for one outbound decision.
 	if st.hasSecretStorageOverlays() {
 		defer st.clearSecretStorageOverlays()
@@ -337,7 +347,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 				)
 			}
 		}
-		return nil, nil, err
+		return nil, nil, dispatchedCoordinationDenied{}, err
 	}
 	if st != nil {
 		st.turnToolPlan = turn.ToolPlan
@@ -372,6 +382,19 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
 	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
 	req, sourceRequest := modelcall.CaptureSourceRequest(req)
+	var dispatchedNotice dispatchedCoordinationDenied
+	if occID, ok := inject.CoordinationDeniedOccurrenceID(req.Messages); ok {
+		if l.Context.Deps.BindDispatchedCoordinationDenied != nil {
+			if bindErr := l.Context.Deps.BindDispatchedCoordinationDenied(ctx, sessionID, occID, llmCallID); bindErr != nil {
+				slog.WarnContext(ctx, "bind dispatched coordination denied request", "session_id", sessionID, "occurrence_id", occID, "request_id", llmCallID, "error", bindErr)
+				req.Messages = stripCoordinationDeniedMessage(req.Messages, occID)
+			} else {
+				dispatchedNotice = dispatchedCoordinationDenied{occurrenceID: occID, requestID: llmCallID}
+			}
+		} else {
+			dispatchedNotice = dispatchedCoordinationDenied{occurrenceID: occID, requestID: llmCallID}
+		}
+	}
 	if st != nil {
 		st.output.recoveryAdmitted = false
 	}
@@ -391,20 +414,20 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		recovered, rerr := handleStreamCollectError(ctx, l, req, collected, collectErr, func() (*modelcall.Completion, error) {
 			return l.recoverRejectedResponse(ctx, sess, st, req, sourceRequest, collected.completion, collectErr, maxIter-iterIndex-1)
 		}, callFailed)
-		return recovered, nil, rerr
+		return recovered, nil, dispatchedCoordinationDenied{}, rerr
 	}
 	completion, tokens := collected.completion, collected.tokens
 	providerID, model := collected.providerID, collected.model
 	// What the provider delivered, before the tool-call contract rewrites it.
 	delivered := completion
 	if truncErr := truncatedCompletionFault(ctx, l, sess, llmCallID, req, providerID, model, completion); truncErr != nil {
-		return completion, nil, truncErr
+		return completion, nil, dispatchedCoordinationDenied{}, truncErr
 	}
 
 	response, err := llm.ClassifyToolResponse(l.providerProfile(providerID), req, st.deferredToolNames(), completion, providerID, model)
 	if err != nil {
 		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, delivered)
-		return nil, nil, err
+		return nil, nil, dispatchedCoordinationDenied{}, err
 	}
 	completion = response.Completion
 	completion.SourceContext = sourceRequest.ForCompletion(completion)
@@ -416,7 +439,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		slog.WarnContext(ctx, "record llm call usage", "call_id", llmCallID, "error", err)
 	}
 	if stop, gateErr := l.checkModelOutput(ctx, sess, st, req, response, llmCallID, sessionID); stop {
-		return nil, nil, gateErr
+		return nil, nil, dispatchedCoordinationDenied{}, gateErr
 	}
 	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
@@ -435,13 +458,13 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		}
 		// Calls the final turn will not run are the model's miss, not a silent provider.
 		if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
-			return nil, nil, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
+			return nil, nil, dispatchedCoordinationDenied{}, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
 		}
 		completion.ToolCalls = kept
 	}
 	// Empty completions fail before the terminal event.
 	if !modelcall.CompletionHasPayload(completion) {
-		return completion, nil, emptyOrTruncatedCompletionError(ctx, l, req, providerID, model, completion)
+		return completion, nil, dispatchedCoordinationDenied{}, emptyOrTruncatedCompletionError(ctx, l, req, providerID, model, completion)
 	}
 	if isCoordinatorTurn {
 		l.publishLLMCallOK(ctx, sess, sessionID, llmCallID, providerID, model, completion.Usage,
@@ -449,7 +472,19 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	completion.ProviderID = providerID
 	completion.Model = model
-	return completion, tokens, nil
+	return completion, tokens, dispatchedNotice, nil
+}
+
+func stripCoordinationDeniedMessage(messages []api.Message, occurrenceID string) []api.Message {
+	targetID := inject.CoordinationDeniedMessageID(occurrenceID)
+	out := make([]api.Message, 0, len(messages))
+	for _, m := range messages {
+		if m.Role == api.MessageRoleSystem && m.Origin == api.MessageOriginHost && m.ID == targetID {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st *promptLoopTurnState, req modelcall.CompletionRequest, response *llm.ToolResponse, llmCallID, sessionID string) (bool, error) {

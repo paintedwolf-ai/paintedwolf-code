@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 
@@ -215,6 +216,15 @@ loop:
 		if l.Context.Deps.CommitTurnContext != nil {
 			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID); err != nil {
 				return nil, err
+			}
+		}
+		if st.dispatchedCoordinationDenied.occurrenceID != "" && st.dispatchedCoordinationDenied.requestID != "" {
+			d := st.dispatchedCoordinationDenied
+			st.dispatchedCoordinationDenied = dispatchedCoordinationDenied{}
+			if l.Context.Deps.CommitDispatchedCoordinationDenied != nil {
+				if commitErr := l.Context.Deps.CommitDispatchedCoordinationDenied(turnCtx, id, d.occurrenceID, d.requestID, assistantMsg.ID); commitErr != nil {
+					slog.WarnContext(turnCtx, "commit coordination denied notice", "session_id", id, "occurrence_id", d.occurrenceID, "request_id", d.requestID, "response_id", assistantMsg.ID, "error", commitErr)
+				}
 			}
 		}
 		if err := l.Model.commitCompletionCue(turnCtx, st); err != nil {

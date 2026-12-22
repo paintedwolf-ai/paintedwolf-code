@@ -78,7 +78,13 @@ type turnStreamState struct {
 	// could not be established.
 	reader prompts.Reader
 
-	decisionCue *completioncue.DecisionBinding
+	decisionCue                  *completioncue.DecisionBinding
+	dispatchedCoordinationDenied dispatchedCoordinationDenied
+}
+
+type dispatchedCoordinationDenied struct {
+	occurrenceID string
+	requestID    string
 }
 
 type turnBatchState struct {

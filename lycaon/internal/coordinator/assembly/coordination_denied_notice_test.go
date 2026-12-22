@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -24,6 +23,7 @@ type coordDeniedRecorderStub struct {
 	notice     inject.CoordinationDeniedNotice
 	occID      string
 	boundReq   string
+	provenance map[string]string
 	committed  string
 	prepareErr error
 }
@@ -46,39 +46,42 @@ func (s *coordDeniedRecorderStub) BindCoordinationDeniedRequest(_ context.Contex
 	return nil
 }
 
-func (s *coordDeniedRecorderStub) CommitCoordinationDenied(_ context.Context, _, occID, reqID, _ string) error {
+func (s *coordDeniedRecorderStub) RecordCoordinationDeniedResponse(_ context.Context, _, reqID, respID string) error {
+	if s.provenance == nil {
+		s.provenance = map[string]string{}
+	}
+	s.provenance[reqID] = respID
+	return nil
+}
+
+func (s *coordDeniedRecorderStub) CommitCoordinationDenied(_ context.Context, _, occID, reqID, respID string) error {
 	if occID != s.occID || reqID != s.boundReq {
 		return workerops.ErrCoordinationRequestMismatch
+	}
+	if s.provenance[reqID] != respID {
+		return workerops.ErrCoordinationResponseMismatch
 	}
 	s.committed = occID
 	return nil
 }
 
-func parseCoordinationDeniedMessageID(id string) (occurrenceID, requestID string, ok bool) {
-	rest, found := strings.CutPrefix(id, inject.CoordinationDeniedMessagePrefix)
-	if !found {
-		return "", "", false
-	}
-	occ, req, sep := strings.Cut(rest, ":")
-	if !sep || occ == "" || req == "" {
-		return "", "", false
-	}
-	return occ, req, true
-}
-
-func findTypedCoordinationDeniedMessage(t *testing.T, msgs []api.Message) (occID, reqID string, found bool) {
+func findTypedCoordinationDeniedMessage(t *testing.T, msgs []api.Message) (occID string, found bool) {
 	t.Helper()
+	occ, ok := inject.CoordinationDeniedOccurrenceID(msgs)
+	if !ok {
+		return "", false
+	}
+	targetID := inject.CoordinationDeniedMessageID(occ)
 	for _, m := range msgs {
-		occ, req, ok := parseCoordinationDeniedMessageID(m.ID)
-		if !ok {
+		if m.ID != targetID {
 			continue
 		}
 		if m.Role != api.MessageRoleSystem || m.Origin != api.MessageOriginHost || m.Authority != api.ContentAuthoritySystem || m.TrustTier != api.ContentTrustTierTrusted {
 			t.Fatalf("coordination denied message metadata = (%q,%q,%q,%q), want system/host/system/trusted", m.Role, m.Origin, m.Authority, m.TrustTier)
 		}
-		return occ, req, true
+		return occ, true
 	}
-	return "", "", false
+	return "", false
 }
 
 func TestCoordinatorReceivesTypedNoticeOnceWhenCoordinationDeniedWithWorkersRunning(t *testing.T) {
@@ -121,64 +124,43 @@ func TestCoordinatorReceivesTypedNoticeOnceWhenCoordinationDeniedWithWorkersRunn
 	if err != nil {
 		t.Fatalf("BuildCompletionMessages under transient prepare error failed turn: %v", err)
 	}
-	if _, _, found := findTypedCoordinationDeniedMessage(t, msgs0); found {
+	if _, found := findTypedCoordinationDeniedMessage(t, msgs0); found {
 		t.Fatal("unexpected coordination denied message during prepare error")
-	}
-	if err := eng.CommitTurnContext(context.Background(), sess.ID, "resp-0"); err != nil {
-		t.Fatalf("CommitTurnContext after prepare error: %v", err)
 	}
 	if rec.committed != "" || rec.boundReq != "" {
 		t.Fatalf("notice bound/committed despite prepare failure: bound=%q committed=%q", rec.boundReq, rec.committed)
 	}
 	rec.prepareErr = nil
 
-	// Turn 1 (uncommitted): notice is delivered with typed occurrence + request ID.
+	// Turn 1: assembly renders the occurrence ID WITHOUT binding any request yet.
 	eng.BeginPromptTurn(sess.ID, "")
 	msgs1, err := eng.BuildCompletionMessages(context.Background(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
 	if err != nil {
 		t.Fatalf("BuildCompletionMessages 1: %v", err)
 	}
-	occ1, req1, found1 := findTypedCoordinationDeniedMessage(t, msgs1)
-	if !found1 || occ1 != "occ-stub-1" || req1 == "" || rec.boundReq != req1 {
-		t.Fatalf("turn 1 delivery = (occ=%q req=%q found=%t bound=%q), want occ-stub-1 bound", occ1, req1, found1, rec.boundReq)
+	occ1, found1 := findTypedCoordinationDeniedMessage(t, msgs1)
+	if !found1 || occ1 != "occ-stub-1" || rec.boundReq != "" {
+		t.Fatalf("turn 1 assembly = (occ=%q found=%t bound=%q), want occ-stub-1 unbound at assembly", occ1, found1, rec.boundReq)
 	}
 
-	// Turn 2 before commit (failed request): notice is replayed with a fresh request ID.
+	// Dispatch binding + durable response provenance + commit -> turn 2 does NOT repeat.
+	if err := eng.BindDispatchedCoordinationDenied(context.Background(), sess.ID, occ1, "call-1"); err != nil {
+		t.Fatalf("BindDispatchedCoordinationDenied: %v", err)
+	}
+	if err := eng.RecordCommittedCoordinationDeniedResponse(context.Background(), sess.ID, "call-1", "resp-1"); err != nil {
+		t.Fatalf("RecordCommittedCoordinationDeniedResponse: %v", err)
+	}
+	if err := eng.CommitDispatchedCoordinationDenied(context.Background(), sess.ID, occ1, "call-1", "resp-1"); err != nil {
+		t.Fatalf("CommitDispatchedCoordinationDenied: %v", err)
+	}
 	eng.BeginPromptTurn(sess.ID, "")
 	msgs2, err := eng.BuildCompletionMessages(context.Background(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
 	if err != nil {
 		t.Fatalf("BuildCompletionMessages 2: %v", err)
 	}
-	occ2, req2, found2 := findTypedCoordinationDeniedMessage(t, msgs2)
-	if !found2 || occ2 != occ1 || req2 == req1 {
-		t.Fatalf("turn 2 replay = (occ=%q req=%q found=%t), want occ=%q with fresh reqID", occ2, req2, found2, occ1)
+	if occ2, found2 := findTypedCoordinationDeniedMessage(t, msgs2); found2 {
+		t.Fatalf("notice repeated after committed delivery: occ=%q", occ2)
 	}
-
-	// Commit successful response -> turn 3 does NOT repeat the notice.
-	if err := eng.CommitTurnContext(context.Background(), sess.ID, "resp-1"); err != nil {
-		t.Fatalf("CommitTurnContext: %v", err)
-	}
-	eng.BeginPromptTurn(sess.ID, "")
-	msgs3, err := eng.BuildCompletionMessages(context.Background(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
-	if err != nil {
-		t.Fatalf("BuildCompletionMessages 3: %v", err)
-	}
-	if occ3, _, found3 := findTypedCoordinationDeniedMessage(t, msgs3); found3 {
-		t.Fatalf("notice repeated after successful commit: occ=%q", occ3)
-	}
-}
-
-type faultCountingRecorder struct {
-	*workerops.CoordinationDeniedTracker
-	ackFaults int
-}
-
-func (r *faultCountingRecorder) CommitCoordinationDenied(ctx context.Context, sessionID, occID, reqID, respID string) error {
-	err := r.CoordinationDeniedTracker.CommitCoordinationDenied(ctx, sessionID, occID, reqID, respID)
-	if err != nil {
-		r.ackFaults++
-	}
-	return err
 }
 
 func seedAssemblyAssistantMessage(t *testing.T, sqlDB *db.Store, sessionID, msgID string, ord int64) {
@@ -289,54 +271,59 @@ func TestAssemblyTurnPathWithProductionCoordinationDeniedTracker(t *testing.T) {
 
 	// 1. Backend failure preserves a usable turn without consuming any occurrence.
 	tr := h.newTracker()
-	rec := &faultCountingRecorder{CoordinationDeniedTracker: tr}
-	eng := h.newEngine(rec, true)
+	eng := h.newEngine(tr, true)
 	h.backendErr = errors.New("approval store timeout")
 	eng.BeginPromptTurn(h.sess.ID, "")
 	msgsErr, err := eng.BuildCompletionMessages(ctx, h.sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
 	if err != nil {
 		t.Fatalf("backend error turn failed: %v", err)
 	}
-	if _, _, found := findTypedCoordinationDeniedMessage(t, msgsErr); found {
+	if _, found := findTypedCoordinationDeniedMessage(t, msgsErr); found {
 		t.Fatal("unexpected notice during backend error")
 	}
 	h.backendErr = nil
 
-	// 2. Omitted notice (Injects nil) + unrelated committed response + restart MUST NOT consume pending.
+	// 2. Render in assembly 1, then reassemble omitting the notice (Injects nil) + commit
+	//    unrelated response -> MUST NOT bind or consume pending.
 	if err := tr.ObserveDenial(ctx, h.sess.ProjectID, h.sess.ID); err != nil {
 		t.Fatalf("ObserveDenial: %v", err)
 	}
-	engOmit := h.newEngine(rec, false)
+	eng.BeginPromptTurn(h.sess.ID, "")
+	msgsRendered, err := eng.BuildCompletionMessages(ctx, h.sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
+	if err != nil {
+		t.Fatalf("initial assembly: %v", err)
+	}
+	occ1, found1 := findTypedCoordinationDeniedMessage(t, msgsRendered)
+	if !found1 || occ1 == "" {
+		t.Fatalf("initial assembly missing notice: (%q, %t)", occ1, found1)
+	}
+	// Reassembly omits the notice before dispatch.
+	engOmit := h.newEngine(tr, false)
 	engOmit.BeginPromptTurn(h.sess.ID, "")
 	msgsOmit, err := engOmit.BuildCompletionMessages(ctx, h.sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
 	if err != nil {
-		t.Fatalf("omitted notice turn failed: %v", err)
+		t.Fatalf("reassembly omitting notice: %v", err)
 	}
-	if _, _, found := findTypedCoordinationDeniedMessage(t, msgsOmit); found {
+	if _, found := findTypedCoordinationDeniedMessage(t, msgsOmit); found {
 		t.Fatal("notice unexpectedly rendered when Injects nil")
 	}
 	seedAssemblyAssistantMessage(t, h.sqlDB, h.sess.ID, "resp-unrelated", 1)
 	if err := engOmit.CommitTurnContext(ctx, h.sess.ID, "resp-unrelated"); err != nil {
-		t.Fatalf("CommitTurnContext after omitted notice: %v", err)
+		t.Fatalf("CommitTurnContext after omitted reassembly: %v", err)
 	}
 	snapAfterOmit, err := h.newTracker().Snapshot(ctx, h.sess.ID)
 	if err != nil || len(snapAfterOmit.Pending) != 1 || len(snapAfterOmit.BoundRequests) != 0 || len(snapAfterOmit.Delivered) != 0 {
-		t.Fatalf("omitted notice + unrelated response mutated delivery state: %+v err=%v", snapAfterOmit, err)
+		t.Fatalf("omitted reassembly mutated delivery state: %+v err=%v", snapAfterOmit, err)
 	}
-	occ1 := snapAfterOmit.Pending[0].ID
 
-	// 3. Deny -> failed turn -> allow -> second deny BEFORE first acknowledgment preserves
-	//    both ordered occurrences (occ1, occ2) without overwriting occ1.
-	eng.BeginPromptTurn(h.sess.ID, "")
-	msgsFail, err := eng.BuildCompletionMessages(ctx, h.sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
-	if err != nil {
-		t.Fatalf("failed turn prepare: %v", err)
+	// 3. Valid dispatch binding + unrelated committed response refuses commit without consuming occ1;
+	//    intervening allow + second deny preserves both ordered occurrences (occ1, occ2).
+	if err := eng.BindDispatchedCoordinationDenied(ctx, h.sess.ID, occ1, "call-1"); err != nil {
+		t.Fatalf("BindDispatchedCoordinationDenied: %v", err)
 	}
-	gotOcc1, reqFail, foundFail := findTypedCoordinationDeniedMessage(t, msgsFail)
-	if !foundFail || gotOcc1 != occ1 || reqFail == "" {
-		t.Fatalf("failed turn notice = (%q, %q, %t), want occ1=%q", gotOcc1, reqFail, foundFail, occ1)
+	if err := eng.CommitDispatchedCoordinationDenied(ctx, h.sess.ID, occ1, "call-1", "resp-unrelated"); !errors.Is(err, workerops.ErrCoordinationResponseNotCommitted) {
+		t.Fatalf("valid binding + unrelated response = %v, want ErrCoordinationResponseNotCommitted", err)
 	}
-	// Intervening allow while occ1 is still unacknowledged, followed by a second denial under the same rule.
 	h.denied = false
 	if err := tr.ObserveDenial(ctx, h.sess.ProjectID, h.sess.ID); err != nil {
 		t.Fatalf("ObserveDenial allow: %v", err)
@@ -351,32 +338,13 @@ func TestAssemblyTurnPathWithProductionCoordinationDeniedTracker(t *testing.T) {
 	}
 	occ2 := snapTwo.Pending[1].ID
 
-	// 4. Deliver occ1, commit matching response, inject store_meta ack fault (verify fault actually fires!),
-	//    restart tracker -> occ1 is reconciled as delivered (not duplicated) and occ2 is now next!
-	eng.BeginPromptTurn(h.sess.ID, "")
-	msgsDeliver1, err := eng.BuildCompletionMessages(ctx, h.sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
-	if err != nil {
-		t.Fatalf("deliver occ1: %v", err)
-	}
-	gotOcc1, req1, found1 := findTypedCoordinationDeniedMessage(t, msgsDeliver1)
-	if !found1 || gotOcc1 != occ1 {
-		t.Fatalf("deliver occ1 = (%q, %q, %t), want %q", gotOcc1, req1, found1, occ1)
-	}
+	// 4. Durable response commit provenance for call-1 -> resp-occ1 followed by immediate restart
+	//    (before CommitDispatchedCoordinationDenied ever runs) reconciles occ1 and serves occ2 next.
 	seedAssemblyAssistantMessage(t, h.sqlDB, h.sess.ID, "resp-occ1", 2)
-	if _, err := h.sqlDB.ExecContext(ctx, `CREATE TRIGGER fail_ack BEFORE UPDATE ON store_meta BEGIN SELECT RAISE(ABORT, 'disk busy'); END;`); err != nil {
-		t.Fatalf("install fail_ack trigger: %v", err)
-	}
-	if err := eng.CommitTurnContext(ctx, h.sess.ID, "resp-occ1"); err != nil {
-		t.Fatalf("CommitTurnContext failed turn on ack error: %v", err)
-	}
-	if _, err := h.sqlDB.ExecContext(ctx, `DROP TRIGGER IF EXISTS fail_ack`); err != nil {
-		t.Fatalf("drop fail_ack trigger: %v", err)
-	}
-	if rec.ackFaults != 1 {
-		t.Fatalf("injected ack fault fired %d times, want 1", rec.ackFaults)
+	if err := eng.RecordCommittedCoordinationDeniedResponse(ctx, h.sess.ID, "call-1", "resp-occ1"); err != nil {
+		t.Fatalf("RecordCommittedCoordinationDeniedResponse: %v", err)
 	}
 
-	// Restart: occ1 is reconciled from durable spool (not repeated), and occ2 delivers cleanly!
 	restartedTracker := h.newTracker()
 	engRestarted := h.newEngine(restartedTracker, true)
 	engRestarted.BeginPromptTurn(h.sess.ID, "")
@@ -384,26 +352,33 @@ func TestAssemblyTurnPathWithProductionCoordinationDeniedTracker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deliver occ2 after restart: %v", err)
 	}
-	gotOcc2, req2, found2 := findTypedCoordinationDeniedMessage(t, msgsDeliver2)
-	if !found2 || gotOcc2 != occ2 || req2 == "" {
-		t.Fatalf("after restart = (%q, %q, %t), want occ2=%q (occ1 must not repeat)", gotOcc2, req2, found2, occ2)
+	gotOcc2, found2 := findTypedCoordinationDeniedMessage(t, msgsDeliver2)
+	if !found2 || gotOcc2 != occ2 {
+		t.Fatalf("after restart = (%q, %t), want occ2=%q (occ1 must not repeat)", gotOcc2, found2, occ2)
+	}
+	if err := engRestarted.BindDispatchedCoordinationDenied(ctx, h.sess.ID, occ2, "call-2"); err != nil {
+		t.Fatalf("bind call-2: %v", err)
 	}
 	seedAssemblyAssistantMessage(t, h.sqlDB, h.sess.ID, "resp-occ2", 3)
-	if err := engRestarted.CommitTurnContext(ctx, h.sess.ID, "resp-occ2"); err != nil {
+	if err := engRestarted.RecordCommittedCoordinationDeniedResponse(ctx, h.sess.ID, "call-2", "resp-occ2"); err != nil {
+		t.Fatalf("record provenance call-2: %v", err)
+	}
+	if err := engRestarted.CommitDispatchedCoordinationDenied(ctx, h.sess.ID, occ2, "call-2", "resp-occ2"); err != nil {
 		t.Fatalf("commit occ2: %v", err)
 	}
+
 	engRestarted.BeginPromptTurn(h.sess.ID, "")
 	msgsNone, err := engRestarted.BuildCompletionMessages(ctx, h.sess, []api.Message{{Role: api.MessageRoleUser, Content: "status"}}, nil)
 	if err != nil {
 		t.Fatalf("post-commit turn: %v", err)
 	}
-	if gotDup, _, foundDup := findTypedCoordinationDeniedMessage(t, msgsNone); foundDup {
+	if gotDup, foundDup := findTypedCoordinationDeniedMessage(t, msgsNone); foundDup {
 		t.Fatalf("unexpected duplicate after both occurrences committed: %q", gotDup)
 	}
 	finalSnap, err := h.newTracker().Snapshot(ctx, h.sess.ID)
 	if err != nil || len(finalSnap.Pending) != 0 || len(finalSnap.Delivered) != 2 ||
-		finalSnap.Delivered[0].OccurrenceID != occ1 || finalSnap.Delivered[0].RequestID != req1 || finalSnap.Delivered[0].ResponseID != "resp-occ1" ||
-		finalSnap.Delivered[1].OccurrenceID != occ2 || finalSnap.Delivered[1].RequestID != req2 || finalSnap.Delivered[1].ResponseID != "resp-occ2" {
+		finalSnap.Delivered[0].OccurrenceID != occ1 || finalSnap.Delivered[0].RequestID != "call-1" || finalSnap.Delivered[0].ResponseID != "resp-occ1" ||
+		finalSnap.Delivered[1].OccurrenceID != occ2 || finalSnap.Delivered[1].RequestID != "call-2" || finalSnap.Delivered[1].ResponseID != "resp-occ2" {
 		t.Fatalf("final delivery snapshot = %+v err=%v", finalSnap, err)
 	}
 }

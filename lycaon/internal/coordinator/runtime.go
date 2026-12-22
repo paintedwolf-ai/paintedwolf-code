@@ -78,8 +78,12 @@ func (r *Runtime) refreshDepsLocked() {
 	}
 	if r.loopDeps != nil {
 		deps := r.loopDeps()
+		eng := r.assemblyEngineLocked()
 		deps.Context.ObservePrompt = r.coordLoop.Observations.ObservePrompt
-		deps.Context.CommitTurnContext = r.assemblyEngineLocked().CommitTurnContext
+		deps.Context.CommitTurnContext = eng.CommitTurnContext
+		deps.Context.BindDispatchedCoordinationDenied = eng.BindDispatchedCoordinationDenied
+		deps.Context.RecordCommittedCoordinationDeniedResponse = eng.RecordCommittedCoordinationDeniedResponse
+		deps.Context.CommitDispatchedCoordinationDenied = eng.CommitDispatchedCoordinationDenied
 		deps.Context.SwapObservedSessionMode = r.swapObservedSessionMode
 		r.loop = promptloop.NewPromptLoop(deps)
 	}

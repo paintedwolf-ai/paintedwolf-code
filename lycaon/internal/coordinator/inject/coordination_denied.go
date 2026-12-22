@@ -6,16 +6,33 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // CoordinationDeniedMessagePrefix prefixes host system messages carrying a
-// coordination-denied notice so callers and tests inspect typed message identity.
+// coordination-denied notice so dispatch and tests inspect typed message identity.
 const CoordinationDeniedMessagePrefix = "host-coordination-denied-"
 
-// CoordinationDeniedMessageID encodes occurrence and request membership on the
-// delivered host system message.
-func CoordinationDeniedMessageID(occurrenceID, requestID string) string {
-	return CoordinationDeniedMessagePrefix + strings.TrimSpace(occurrenceID) + ":" + strings.TrimSpace(requestID)
+// CoordinationDeniedMessageID encodes the pending denial occurrence ID on the
+// rendered host system message. Request binding occurs at final dispatch.
+func CoordinationDeniedMessageID(occurrenceID string) string {
+	return CoordinationDeniedMessagePrefix + strings.TrimSpace(occurrenceID)
+}
+
+// CoordinationDeniedOccurrenceID extracts the occurrence ID from a final
+// request's host coordination-denied system message, if present.
+func CoordinationDeniedOccurrenceID(messages []api.Message) (string, bool) {
+	for _, m := range messages {
+		if m.Role != api.MessageRoleSystem || m.Origin != api.MessageOriginHost {
+			continue
+		}
+		if id, ok := strings.CutPrefix(m.ID, CoordinationDeniedMessagePrefix); ok {
+			if id = strings.TrimSpace(id); id != "" {
+				return id, true
+			}
+		}
+	}
+	return "", false
 }
 
 // CoordinationDeniedNotice carries host facts for a coordinator when a records

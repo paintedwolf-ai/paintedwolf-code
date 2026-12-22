@@ -24,8 +24,11 @@ var (
 	// was not bound to the named denial occurrence.
 	ErrCoordinationRequestMismatch = errors.New("coordination denied request does not match occurrence")
 	// ErrCoordinationResponseNotCommitted reports an acknowledgment whose
-	// response ID is not a committed assistant message for the session.
+	// dispatched request has no committed assistant response provenance.
 	ErrCoordinationResponseNotCommitted = errors.New("coordination denied response is not committed")
+	// ErrCoordinationResponseMismatch reports an acknowledgment whose response ID
+	// does not match the committed response associated with the bound request.
+	ErrCoordinationResponseMismatch = errors.New("coordination denied response does not match dispatched request")
 )
 
 // CoordinationDeniedOccurrence is one durable observed denial transition.
@@ -65,18 +68,19 @@ const (
 )
 
 // CoordinationDeniedTracker tracks ordered coordination-records deny transitions
-// per coordinator session, binds each occurrence to the delivered request that
-// carried its rendered block, reconciles idempotently against the matching
-// committed response, and spools failed persistence durably for restart-safe retry.
+// per coordinator session, binds each occurrence at final request dispatch,
+// reconciles idempotently against durable request-to-response commit provenance,
+// and spools failed persistence in FIFO order for restart-safe retry.
 type CoordinationDeniedTracker struct {
 	DB              *db.Store
 	SpoolDir        string
 	Reader          Reader
 	CheckRuleDenial func(ctx context.Context, projectID, sessionID, rootSessionID, tool string) (*workeradmission.CoordinationRuleDenial, error)
 
-	mu          sync.Mutex
-	bySess      map[string]*coordinationDeniedRecord
-	dirtyEvents []coordinationDeniedEvent
+	mu             sync.Mutex
+	bySess         map[string]*coordinationDeniedRecord
+	inMemResponses map[string]string
+	dirtyEvents    []coordinationDeniedEvent
 }
 
 func (t *CoordinationDeniedTracker) loadStateLocked(ctx context.Context, sessionID string) (*coordinationDeniedRecord, error) {
@@ -130,30 +134,17 @@ func (t *CoordinationDeniedTracker) saveStateLocked(ctx context.Context, session
 	return err
 }
 
-func (t *CoordinationDeniedTracker) responseCommitted(ctx context.Context, sessionID, responseID string) (bool, error) {
-	responseID = strings.TrimSpace(responseID)
-	if responseID == "" {
-		return false, nil
-	}
-	if t.DB == nil {
-		return true, nil
-	}
-	var exists int
-	err := t.DB.QueryRowContext(ctx,
-		`SELECT 1 FROM messages WHERE id = ? AND session_id = ? AND role = 'assistant' LIMIT 1`,
-		responseID, sessionID,
-	).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return exists == 1, nil
-}
-
 func denialKey(ruleName, ruleScope string) string {
 	return strings.TrimSpace(ruleName) + "|" + strings.TrimSpace(ruleScope)
+}
+
+func isDelivered(st *coordinationDeniedRecord, occurrenceID, requestID, responseID string) bool {
+	for _, d := range st.Delivered {
+		if d.OccurrenceID == occurrenceID && d.RequestID == requestID && d.ResponseID == responseID {
+			return true
+		}
+	}
+	return false
 }
 
 func applyObserveOccurrence(st *coordinationDeniedRecord, occ CoordinationDeniedOccurrence) bool {
@@ -172,10 +163,8 @@ func applyObserveOccurrence(st *coordinationDeniedRecord, occ CoordinationDenied
 }
 
 func applyCommittedAck(st *coordinationDeniedRecord, occurrenceID, requestID, responseID string) bool {
-	for _, d := range st.Delivered {
-		if d.OccurrenceID == occurrenceID && d.RequestID == requestID && d.ResponseID == responseID {
-			return true
-		}
+	if isDelivered(st, occurrenceID, requestID, responseID) {
+		return true
 	}
 	if st.BoundRequests == nil || st.BoundRequests[requestID] != occurrenceID {
 		return false
@@ -207,15 +196,17 @@ func applyCommittedAck(st *coordinationDeniedRecord, occurrenceID, requestID, re
 	return true
 }
 
-// FlushPending replays any spooled transitions into store_meta independently of
-// prompt presentation. Safe to call after a process restart.
+// FlushPending replays spooled transitions and reconciles any durably committed
+// request-to-response provenance independently of prompt presentation or callbacks.
 func (t *CoordinationDeniedTracker) FlushPending(ctx context.Context) error {
 	if t == nil {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.replayEventsLocked(ctx)
+	replayErr := t.replayEventsLocked(ctx)
+	reconcileErr := t.reconcileAllSessionsLocked(ctx)
+	return errors.Join(replayErr, reconcileErr)
 }
 
 // Snapshot returns the session's typed coordination-denied delivery state.
@@ -242,8 +233,8 @@ func (t *CoordinationDeniedTracker) Snapshot(ctx context.Context, sessionID stri
 	}, nil
 }
 
-// ForgetSession removes persisted store_meta state, spooled events, and
-// in-memory state when a coordinator session is deleted or disposed.
+// ForgetSession removes persisted store_meta state, response provenance keys,
+// spooled events, and in-memory state when a coordinator session is deleted.
 func (t *CoordinationDeniedTracker) ForgetSession(ctx context.Context, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if t == nil || sessionID == "" {
@@ -252,20 +243,35 @@ func (t *CoordinationDeniedTracker) ForgetSession(ctx context.Context, sessionID
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.bySess, sessionID)
-	if events, err := t.loadSpoolLocked(); err == nil && len(events) > 0 {
+	respPrefix := coordinationDeniedResponsePrefix + sessionID + ":"
+	for k := range t.inMemResponses {
+		if strings.HasPrefix(k, respPrefix) {
+			delete(t.inMemResponses, k)
+		}
+	}
+	var errs []error
+	if events, err := t.loadSpoolLocked(); err != nil {
+		errs = append(errs, err)
+	} else if len(events) > 0 {
 		var kept []coordinationDeniedEvent
 		for _, ev := range events {
 			if ev.SessionID != sessionID {
 				kept = append(kept, ev)
 			}
 		}
-		_ = t.rewriteSpoolLocked(kept)
+		if rErr := t.rewriteSpoolLocked(kept); rErr != nil {
+			errs = append(errs, rErr)
+		}
 	}
-	if t.DB == nil {
-		return nil
+	if t.DB != nil {
+		if _, err := t.DB.ExecContext(ctx, `DELETE FROM store_meta WHERE key = ?`, coordinationDeniedMetaPrefix+sessionID); err != nil {
+			errs = append(errs, err)
+		}
+		if _, err := t.DB.ExecContext(ctx, `DELETE FROM store_meta WHERE key LIKE ?`, respPrefix+"%"); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	_, err := t.DB.ExecContext(ctx, `DELETE FROM store_meta WHERE key = ?`, coordinationDeniedMetaPrefix+sessionID)
-	return err
+	return errors.Join(errs...)
 }
 
 // RecordObservedDenial preserves an observed denial transition for sessionID,
@@ -289,28 +295,26 @@ func (t *CoordinationDeniedTracker) recordObservedDenial(ctx context.Context, se
 		RuleScope: ruleScope,
 		RuleKey:   denialKey(ruleName, ruleScope),
 	}
+	ev := coordinationDeniedEvent{
+		SessionID: sessionID, Kind: transitionObserve,
+		OccurrenceID: occ.ID, RuleName: occ.RuleName, RuleScope: occ.RuleScope, RuleKey: occ.RuleKey,
+	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_ = t.replayEventsLocked(ctx)
+	if replayErr := t.replayEventsLocked(ctx); replayErr != nil && t.hasPendingSpoolForSessionLocked(sessionID) {
+		return errors.Join(replayErr, t.appendEventLocked(ev))
+	}
 
 	st, err := t.loadStateLocked(ctx, sessionID)
 	if err != nil {
-		_ = t.appendEventLocked(coordinationDeniedEvent{
-			SessionID: sessionID, Kind: transitionObserve,
-			OccurrenceID: occ.ID, RuleName: occ.RuleName, RuleScope: occ.RuleScope, RuleKey: occ.RuleKey,
-		})
-		return err
+		return errors.Join(err, t.appendEventLocked(ev))
 	}
 	if !applyObserveOccurrence(st, occ) {
 		return nil
 	}
 	if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-		_ = t.appendEventLocked(coordinationDeniedEvent{
-			SessionID: sessionID, Kind: transitionObserve,
-			OccurrenceID: occ.ID, RuleName: occ.RuleName, RuleScope: occ.RuleScope, RuleKey: occ.RuleKey,
-		})
-		return err
+		return errors.Join(err, t.appendEventLocked(ev))
 	}
 	return nil
 }
@@ -323,27 +327,28 @@ func (t *CoordinationDeniedTracker) ObserveDenial(ctx context.Context, projectID
 	if t == nil || t.CheckRuleDenial == nil || sessionID == "" {
 		return nil
 	}
-	_ = t.FlushPending(ctx)
 
 	denial, err := t.CheckRuleDenial(ctx, projectID, sessionID, sessionID, "task")
 	if err != nil {
 		return err
 	}
 	if denial == nil {
+		ev := coordinationDeniedEvent{SessionID: sessionID, Kind: transitionAllow}
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		if replayErr := t.replayEventsLocked(ctx); replayErr != nil && t.hasPendingSpoolForSessionLocked(sessionID) {
+			return errors.Join(replayErr, t.appendEventLocked(ev))
+		}
 		st, lErr := t.loadStateLocked(ctx, sessionID)
 		if lErr != nil {
-			_ = t.appendEventLocked(coordinationDeniedEvent{SessionID: sessionID, Kind: transitionAllow})
-			return lErr
+			return errors.Join(lErr, t.appendEventLocked(ev))
 		}
 		if st.ActiveRuleKey == "" {
 			return nil
 		}
 		st.ActiveRuleKey = ""
 		if sErr := t.saveStateLocked(ctx, sessionID, st); sErr != nil {
-			_ = t.appendEventLocked(coordinationDeniedEvent{SessionID: sessionID, Kind: transitionAllow})
-			return sErr
+			return errors.Join(sErr, t.appendEventLocked(ev))
 		}
 		return nil
 	}
@@ -354,12 +359,11 @@ func (t *CoordinationDeniedTracker) ObserveDenial(ctx context.Context, projectID
 	if running > 0 || open > 0 {
 		return t.recordObservedDenial(ctx, sessionID, *denial)
 	}
-	return nil
+	return t.FlushPending(ctx)
 }
 
-// PrepareCoordinationDenied prepares the next undelivered occurrence without
-// assuming the notice block was rendered or delivered. Request membership is
-// recorded only when BindCoordinationDeniedRequest is called after rendering.
+// PrepareCoordinationDenied reconciles committed deliveries and prepares the
+// next undelivered occurrence without binding a request during assembly.
 func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Context, sess *api.Session) (inject.CoordinationDeniedNotice, string, bool, error) {
 	if t == nil || sess == nil || sess.IsWorkerChild() || t.CheckRuleDenial == nil {
 		return inject.CoordinationDeniedNotice{}, "", false, nil
@@ -380,20 +384,26 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_ = t.replayEventsLocked(ctx)
+	if replayErr := t.replayEventsLocked(ctx); replayErr != nil && t.hasPendingSpoolForSessionLocked(sessionID) {
+		return inject.CoordinationDeniedNotice{}, "", false, replayErr
+	}
 
 	st, err := t.loadStateLocked(ctx, sessionID)
 	if err != nil {
 		return inject.CoordinationDeniedNotice{}, "", false, err
 	}
+	reconciled, consumed, err := t.reconcileCommittedLocked(ctx, sessionID, st)
+	if err != nil {
+		return inject.CoordinationDeniedNotice{}, "", false, err
+	}
+	dirty := reconciled
+	var fallbackEvent *coordinationDeniedEvent
 
 	if denial == nil {
 		if st.ActiveRuleKey != "" {
 			st.ActiveRuleKey = ""
-			if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-				_ = t.appendEventLocked(coordinationDeniedEvent{SessionID: sessionID, Kind: transitionAllow})
-				return inject.CoordinationDeniedNotice{}, "", false, err
-			}
+			dirty = true
+			fallbackEvent = &coordinationDeniedEvent{SessionID: sessionID, Kind: transitionAllow}
 		}
 	} else {
 		ruleName := denial.RuleName()
@@ -407,15 +417,23 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 				RuleKey:   ruleKey,
 			}
 			if applyObserveOccurrence(st, occ) {
-				if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-					_ = t.appendEventLocked(coordinationDeniedEvent{
-						SessionID: sessionID, Kind: transitionObserve,
-						OccurrenceID: occ.ID, RuleName: occ.RuleName, RuleScope: occ.RuleScope, RuleKey: occ.RuleKey,
-					})
-					return inject.CoordinationDeniedNotice{}, "", false, err
+				dirty = true
+				fallbackEvent = &coordinationDeniedEvent{
+					SessionID: sessionID, Kind: transitionObserve,
+					OccurrenceID: occ.ID, RuleName: occ.RuleName, RuleScope: occ.RuleScope, RuleKey: occ.RuleKey,
 				}
 			}
 		}
+	}
+
+	if dirty {
+		if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
+			if fallbackEvent != nil {
+				return inject.CoordinationDeniedNotice{}, "", false, errors.Join(err, t.appendEventLocked(*fallbackEvent))
+			}
+			return inject.CoordinationDeniedNotice{}, "", false, err
+		}
+		t.deleteResponseProvenanceKeysLocked(ctx, consumed)
 	}
 
 	if len(st.Pending) == 0 {
@@ -431,7 +449,7 @@ func (t *CoordinationDeniedTracker) PrepareCoordinationDenied(ctx context.Contex
 }
 
 // BindCoordinationDeniedRequest persists explicit membership of occurrenceID in
-// delivered requestID. Must be called only after the notice block is rendered.
+// dispatched requestID. Must be called at final request dispatch.
 func (t *CoordinationDeniedTracker) BindCoordinationDeniedRequest(ctx context.Context, sessionID, occurrenceID, requestID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	occurrenceID = strings.TrimSpace(occurrenceID)
@@ -441,7 +459,9 @@ func (t *CoordinationDeniedTracker) BindCoordinationDeniedRequest(ctx context.Co
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_ = t.replayEventsLocked(ctx)
+	if replayErr := t.replayEventsLocked(ctx); replayErr != nil && t.hasPendingSpoolForSessionLocked(sessionID) {
+		return replayErr
+	}
 	st, err := t.loadStateLocked(ctx, sessionID)
 	if err != nil {
 		return err
@@ -464,9 +484,9 @@ func (t *CoordinationDeniedTracker) BindCoordinationDeniedRequest(ctx context.Co
 }
 
 // CommitCoordinationDenied acknowledges occurrenceID for the matching bound
-// requestID and committed responseID. Unrelated responses and stale/mismatched
-// requests are refused without consuming pending occurrences. Failed store_meta
-// writes are durably spooled for restart-safe FlushPending retry.
+// requestID and durably associated committed responseID. Unrelated responses
+// and unbound requests are refused without consuming pending occurrences.
+// Transient lookup or persistence errors are spooled and surfaced.
 func (t *CoordinationDeniedTracker) CommitCoordinationDenied(ctx context.Context, sessionID, occurrenceID, requestID, responseID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	occurrenceID = strings.TrimSpace(occurrenceID)
@@ -475,36 +495,44 @@ func (t *CoordinationDeniedTracker) CommitCoordinationDenied(ctx context.Context
 	if t == nil || sessionID == "" || occurrenceID == "" || requestID == "" {
 		return nil
 	}
-	committed, err := t.responseCommitted(ctx, sessionID, responseID)
-	if err != nil {
-		return err
-	}
-	if !committed {
-		return ErrCoordinationResponseNotCommitted
+	ev := coordinationDeniedEvent{
+		SessionID: sessionID, Kind: transitionAck,
+		OccurrenceID: occurrenceID, RequestID: requestID, ResponseID: responseID,
 	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_ = t.replayEventsLocked(ctx)
+	if replayErr := t.replayEventsLocked(ctx); replayErr != nil && t.hasPendingSpoolForSessionLocked(sessionID) {
+		return errors.Join(replayErr, t.appendEventLocked(ev))
+	}
 
 	st, err := t.loadStateLocked(ctx, sessionID)
 	if err != nil {
-		_ = t.appendEventLocked(coordinationDeniedEvent{
-			SessionID: sessionID, Kind: transitionAck,
-			OccurrenceID: occurrenceID, RequestID: requestID, ResponseID: responseID,
-		})
-		return err
+		return errors.Join(err, t.appendEventLocked(ev))
+	}
+	if isDelivered(st, occurrenceID, requestID, responseID) {
+		return nil
+	}
+	if st.BoundRequests == nil || st.BoundRequests[requestID] != occurrenceID {
+		return ErrCoordinationRequestMismatch
+	}
+	committedRespID, err := t.committedResponseForRequest(ctx, sessionID, requestID)
+	if err != nil {
+		return errors.Join(err, t.appendEventLocked(ev))
+	}
+	if committedRespID == "" {
+		return ErrCoordinationResponseNotCommitted
+	}
+	if committedRespID != responseID {
+		return ErrCoordinationResponseMismatch
 	}
 	if !applyCommittedAck(st, occurrenceID, requestID, responseID) {
 		return ErrCoordinationRequestMismatch
 	}
 	if err := t.saveStateLocked(ctx, sessionID, st); err != nil {
-		_ = t.appendEventLocked(coordinationDeniedEvent{
-			SessionID: sessionID, Kind: transitionAck,
-			OccurrenceID: occurrenceID, RequestID: requestID, ResponseID: responseID,
-		})
-		return err
+		return errors.Join(err, t.appendEventLocked(ev))
 	}
+	t.deleteResponseProvenanceKeysLocked(ctx, []string{coordinationDeniedResponseKey(sessionID, requestID)})
 	return nil
 }
 
