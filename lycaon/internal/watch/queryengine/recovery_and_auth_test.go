@@ -475,7 +475,9 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 		t.Fatalf("RestoreFromStore without bindings = %d, %v; want 0, ErrAuthorityUnavailable", n, rErr)
 	}
 
-	// 3. RestoreFromStore when authority is revoked emits ZERO presentations and marks terminal.
+	// 3. RestoreFromStore when authority is revoked suppresses the old data
+	// presentation (zero rows disclosed) and delivers only the owed
+	// WATCH_TERMINAL(authority_lost) notice.
 	var revokedDel []DeliveryEnvelope
 	engRevoked := NewEngine(Config{
 		BootID: "b-rev", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(true),
@@ -485,8 +487,8 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	if n, rErr := engRevoked.RestoreFromStore(t.Context()); rErr != nil || n != 0 {
 		t.Fatalf("RestoreFromStore revoked = %d, %v; want 0, nil", n, rErr)
 	}
-	if len(revokedDel) != 0 {
-		t.Fatalf("revoked watch emitted presentations on restore: %+v", revokedDel)
+	if len(revokedDel) != 1 || revokedDel[0].Reason != DeliveryTerminal || revokedDel[0].TerminalReason != TerminalAuthorityLost || len(revokedDel[0].Rows) != 0 {
+		t.Fatalf("revoked watch must emit only owed terminal(authority_lost) notice with 0 rows, got: %+v", revokedDel)
 	}
 
 	// 4. Register a second watch, verify typed param preserved across restore, then Cancel and verify fresh engine does NOT reactivate.
