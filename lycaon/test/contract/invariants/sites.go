@@ -97,3 +97,16 @@ func (d Document) entries(r *Run, step int) []snib.Item {
 func TextSite(file, text string, offset int, key string) snib.InputSite {
 	return snib.InputSite{File: file, Line: 1 + strings.Count(text[:offset], "\n"), Key: key}
 }
+
+// WorkflowFiles selects the stock workflow declarations before resolution.
+func WorkflowFiles(r *Run) []string {
+	const packRoot = "lycaon/config/packs/painted-wolf"
+	var files []string
+	for _, f := range r.Tree(packRoot, ".yaml") {
+		if strings.HasSuffix(f.Rel, "/workflow.yaml") {
+			files = append(files, packRoot+"/"+f.Rel)
+		}
+	}
+	r.Expect(len(files), "workflow manifests")
+	return files
+}
