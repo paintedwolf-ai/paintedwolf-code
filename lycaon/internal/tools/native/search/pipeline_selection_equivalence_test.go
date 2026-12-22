@@ -176,6 +176,7 @@ func TestIndexedRgCandidateAdmitterAccountsLiveMetadataWork(t *testing.T) {
 	w := &walker{inv: inv}
 	dir, err := w.operand(".", false)
 	testutil.FailErr(t, "bind root dir", err)
+	dir.display = ""
 	sel := &selection{rg: true, hidden: true, noIgnore: true, types: []*regexp.Regexp{regexp.MustCompile(`\.js$`)}}
 	admitter := newIndexedRgCandidateAdmitter(inv, w, sel, dir, h.root, "", nil)
 	onLiveBindErr := func(bindErr error) (bool, string, error) {

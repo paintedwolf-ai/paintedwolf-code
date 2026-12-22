@@ -297,6 +297,8 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 	r.walker.work.indexedFrontiers += stats.FrontierScopes
 	if plan.TotalLogicalRecords == 0 {
 		r.inv.status = 1
+	} else {
+		r.selected = true
 	}
 	return true, nil
 }

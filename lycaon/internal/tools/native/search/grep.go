@@ -127,7 +127,7 @@ func runRg(inv *invocation) error {
 		if err := r.searchOperands(); err != nil {
 			return err
 		}
-		if inv.status == 0 && inv.out.written == 0 {
+		if inv.status == 0 && inv.out.written == 0 && !r.selected {
 			inv.status = 1
 		}
 		return nil
