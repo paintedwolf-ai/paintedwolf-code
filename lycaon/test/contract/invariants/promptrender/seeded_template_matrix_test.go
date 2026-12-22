@@ -4,14 +4,14 @@ package promptrender
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"path/filepath"
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 const seededKick = "coordinator-roots-changed"
