@@ -52,15 +52,14 @@ func TestSelectedReleaseControllerAdmission(t *testing.T) {
 	run("git", "tag", "v1.0.2")
 	run("git", "checkout", "main")
 	run("git", "remote", "add", "origin", repo)
-	contractcheck.FailErr(t, "create fixture scripts", os.MkdirAll(filepath.Join(repo, "scripts", "ci_policy"), 0o755))
+	contractcheck.FailErr(t, "copy controller policy package", os.CopyFS(
+		filepath.Join(repo, "scripts", "ci_policy"), os.DirFS(filepath.Join(root, "scripts", "ci_policy")),
+	))
 	for _, name := range []string{
 		"release-source-validate.sh",
 		"semver-compare.py",
 		"release_semver.py",
 		"verification_plan.py",
-		"ci_policy/__init__.py",
-		"ci_policy/github.py",
-		"ci_policy/qualification_source.py",
 	} {
 		data, err := os.ReadFile(filepath.Join(root, "scripts", name))
 		contractcheck.FailErr(t, "read "+name, err)
