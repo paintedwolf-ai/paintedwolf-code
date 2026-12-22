@@ -18,20 +18,6 @@ func CoordinationDeniedMessageID(occurrenceID, requestID string) string {
 	return CoordinationDeniedMessagePrefix + strings.TrimSpace(occurrenceID) + ":" + strings.TrimSpace(requestID)
 }
 
-// ParseCoordinationDeniedMessageID extracts (occurrenceID, requestID) from a
-// coordination-denied host system message ID.
-func ParseCoordinationDeniedMessageID(id string) (occurrenceID, requestID string, ok bool) {
-	rest, found := strings.CutPrefix(id, CoordinationDeniedMessagePrefix)
-	if !found {
-		return "", "", false
-	}
-	occ, req, sep := strings.Cut(rest, ":")
-	if !sep || occ == "" || req == "" {
-		return "", "", false
-	}
-	return occ, req, true
-}
-
 // CoordinationDeniedNotice carries host facts for a coordinator when a records
 // deny rule on coordination is observed while workers are open.
 type CoordinationDeniedNotice struct {

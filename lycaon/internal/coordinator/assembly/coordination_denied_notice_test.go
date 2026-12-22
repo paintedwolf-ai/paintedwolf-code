@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -53,10 +54,22 @@ func (s *coordDeniedRecorderStub) CommitCoordinationDenied(_ context.Context, _,
 	return nil
 }
 
+func parseCoordinationDeniedMessageID(id string) (occurrenceID, requestID string, ok bool) {
+	rest, found := strings.CutPrefix(id, inject.CoordinationDeniedMessagePrefix)
+	if !found {
+		return "", "", false
+	}
+	occ, req, sep := strings.Cut(rest, ":")
+	if !sep || occ == "" || req == "" {
+		return "", "", false
+	}
+	return occ, req, true
+}
+
 func findTypedCoordinationDeniedMessage(t *testing.T, msgs []api.Message) (occID, reqID string, found bool) {
 	t.Helper()
 	for _, m := range msgs {
-		occ, req, ok := inject.ParseCoordinationDeniedMessageID(m.ID)
+		occ, req, ok := parseCoordinationDeniedMessageID(m.ID)
 		if !ok {
 			continue
 		}
