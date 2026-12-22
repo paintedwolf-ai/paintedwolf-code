@@ -163,6 +163,7 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 				leftOutSet = set
 			case uncertainOutsideScope:
 				outsideScope = true
+			default:
 			}
 			return kind
 		}

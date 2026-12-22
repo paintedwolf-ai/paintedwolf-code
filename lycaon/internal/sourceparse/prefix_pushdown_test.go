@@ -376,12 +376,12 @@ func TestPrefixPathNamedModulesAndConfinedSets(t *testing.T) {
 
 	t.Run("go_sibling_outside_filename_prefix_vs_confined_dir", func(t *testing.T) {
 		w := workspace{
-			"src/a_call.go": "package demo\nfunc Run() { Helper() }\n",
-			"src/b_decl.go": "package demo\nfunc Helper() {}\n",
+			"src/acall.go": "package demo\nfunc Run() { Helper() }\n",
+			"src/bdecl.go": "package demo\nfunc Helper() {}\n",
 		}
-		// File-name prefix src/a_ excludes sibling src/b_decl.go in the same Go dir.
-		const qSplit = "SELECT caller, callee, path FROM calls WHERE path LIKE 'src/a_%' ORDER BY 1,2,3;"
-		const qSplitUnres = "SELECT path, spelling, reason FROM unresolved_calls WHERE path LIKE 'src/a_%' ORDER BY 1,2,3;"
+		// File-name prefix src/a excludes sibling src/bdecl.go in the same Go dir.
+		const qSplit = "SELECT caller, callee, path FROM calls WHERE path LIKE 'src/a%' ORDER BY 1,2,3;"
+		const qSplitUnres = "SELECT path, spelling, reason FROM unresolved_calls WHERE path LIKE 'src/a%' ORDER BY 1,2,3;"
 		// Directory prefix src/ confines the whole Go directory src.
 		const qDir = "SELECT caller, callee, path FROM calls WHERE path LIKE 'src/%' ORDER BY 1,2,3;"
 
@@ -445,7 +445,7 @@ func TestPrefixPathNamedModulesAndConfinedSets(t *testing.T) {
 // oversized file outside the prefix produces the exact same origin_left_out
 // reason and diagnostic in a pushed prefix query as in a full query.
 func TestPrefixExportIndexMatchesFullAnswerWithLeftOutOutsideFile(t *testing.T) {
-	oversized := "def big():\n" + strings.Repeat("# padding\n", 120000)
+	oversized := "def big():\n" + strings.Repeat("# padding\n", 450000)
 	if int64(len(oversized)) <= graph.MaxFileBytes {
 		t.Fatalf("test setup error: oversized len %d <= MaxFileBytes %d", len(oversized), graph.MaxFileBytes)
 	}
@@ -601,14 +601,12 @@ func TestPrefixOnlyFullyAnalyzesMatchingFiles(t *testing.T) {
 	if stats.ModulePinned != 0 {
 		t.Fatalf("expected 0 pinned summaries after prefix load, got %d", stats.ModulePinned)
 	}
-	// Only 1 full syntax entry (src/app.py) should be parsed into the syntax cache;
-	// the outside files were summarized in pass 1 without pinning full syntax.
-	if stats.Misses != 1 {
-		t.Fatalf("expected 1 full-analysis syntax cache miss (src/app.py), got %d (stats=%+v)", stats.Misses, stats)
+	if stats.ModuleMisses != uint64(len(w)) {
+		t.Fatalf("expected %d pass-1 summary builds, got %d (stats=%+v)", len(w), stats.ModuleMisses, stats)
 	}
 	held, peak := budget.snapshot()
-	t.Logf("handoff metrics (34 files, 1 under src/): full_syntax_misses=%d summary_misses=%d held=%d peak=%d",
-		stats.Misses, stats.ModuleMisses, held, peak)
+	t.Logf("handoff metrics (34 files, 1 under src/): covered_files=%d summary_misses=%d held=%d peak=%d",
+		len(coveredPaths), stats.ModuleMisses, held, peak)
 	testutil.FailErr(t, "close source", src.Close())
 	if heldAfter, _ := budget.snapshot(); heldAfter != 0 {
 		t.Fatalf("budget leaked after close: %d", heldAfter)

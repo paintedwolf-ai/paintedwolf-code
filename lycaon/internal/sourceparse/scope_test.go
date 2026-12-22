@@ -82,7 +82,7 @@ func TestPathPrefixLeavesCallsOutOfScopeUnresolved(t *testing.T) {
 			}
 			qFull := fmt.Sprintf("SELECT count(*) FROM calls WHERE path = '%s';", m.Caller)
 			qScoped := fmt.Sprintf("SELECT count(*) FROM calls WHERE path LIKE '%s%%';", stem)
-			qUnres := fmt.Sprintf("SELECT reason FROM unresolved_calls WHERE path LIKE '%s%%';", stem)
+			qUnres := fmt.Sprintf("SELECT DISTINCT reason FROM unresolved_calls WHERE path LIKE '%s%%' ORDER BY 1;", stem)
 
 			full := runWithin(t, w, 1<<40, qFull)
 			scoped := runWithin(t, w, 1<<40, qScoped)

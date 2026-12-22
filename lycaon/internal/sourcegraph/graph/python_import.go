@@ -100,6 +100,7 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *def
 			leftOutSet = set
 		case uncertainOutsideScope:
 			outsideScope = true
+		default:
 		}
 		return kind
 	}
