@@ -7,7 +7,7 @@ import (
 // unit retains the syntax necessary for lowering. It never points at a
 // parser arena or a mutable editor buffer. Sibling chains end in zero.
 type unit struct {
-	specialComments bool
+	generated       bool
 	comments        []CommentSpan
 	file            File
 	text            string
@@ -36,10 +36,6 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		end = c.End
 	}
 	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed, recoveredPublic: syn.RecoveredPublic}
-	if f.Lang == "go" {
-		// Cgo consumes the preamble and example tests consume comment output.
-		u.specialComments = strings.Contains(u.text, `"C"`) || strings.Contains(u.text, "`C`") || strings.Contains(u.text, "func Example")
-	}
 	for i := n - 1; i >= 0; i-- {
 		v := u.nodes[i]
 		if v.Start < 0 || v.End > len(src) || v.Start > v.End || v.Kind == "" || v.Line < 1 || v.Column < 1 {
@@ -61,6 +57,7 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		u.next[i] = u.first[v.Parent]
 		u.first[v.Parent] = i
 	}
+	u.generated = f.Generated || u.hasGeneratorDirective()
 	return u, nil
 }
 
