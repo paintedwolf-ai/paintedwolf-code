@@ -20,7 +20,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sqlshape"
-	"github.com/lycaon/lycaon/internal/testutil/testdbseed"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -279,7 +279,7 @@ func TestVerticalLiveAuthorityPermissionLossOutageAndStrictScreening(t *testing.
 
 	sessions := sessionstore.NewSQL(store)
 	projects := project.NewSQLRegistry(store)
-	testdbseed.SeedDefaultProject(t, store)
+	testdbseed.InsertProject(t, store, testdbseed.DefaultProjectID)
 
 	sess, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{
 		ProjectID: testdbseed.DefaultProjectID,
