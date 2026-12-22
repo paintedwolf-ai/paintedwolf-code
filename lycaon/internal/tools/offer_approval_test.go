@@ -18,7 +18,7 @@ import (
 type checkpointPolicy struct{}
 
 func (checkpointPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
-	return &platform.PolicyDecision{Allowed: true, RequiresApproval: true}, nil
+	return &platform.PolicyDecision{RequiresApproval: true}, nil
 }
 
 func TestMCPApprovalKeepsOfferedGenerationUntilOwnerReturns(t *testing.T) {
