@@ -219,7 +219,7 @@ var templates = []invariants.Invariant{{
 	Name:    "pongo-templates-carry-the-host-ceiling",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pongoplain", "Compile"), invariants.Func("internal/pongoplain", "Execute")},
 	Check: func(r *invariants.Run) {
-		render := pongoTemplateMethods(r)
+		render, pongo := pongoTemplateMethods(r)
 		compileTarget := invariants.Identity{Pkg: pongoplainPkg, Name: "Compile"}
 		var pongoMethodTargets []invariants.Identity
 		for name := range render {
@@ -257,6 +257,9 @@ var templates = []invariants.Invariant{{
 				if ref.ObjKind == invariants.ObjType {
 					return
 				}
+				if _, isType := pongo.Scope().Lookup(ref.Object.Name).(*types.TypeName); isType {
+					return
+				}
 				if ref.Use != invariants.RefCall {
 					r.ReportAt(ref.Pos, "pongo2.%s used as a value outside internal/pongoplain; its arguments cannot be checked", ref.Object.Name)
 					return
@@ -280,7 +283,7 @@ var templates = []invariants.Invariant{{
 }}
 
 // pongoTemplateMethods derives the exported methods of *pongo2.Template.
-func pongoTemplateMethods(r *invariants.Run) map[string]bool {
+func pongoTemplateMethods(r *invariants.Run) (map[string]bool, *types.Package) {
 	var pongo *types.Package
 	for _, imp := range r.TypedPackage("internal/pongoplain").Types.Imports() {
 		if imp.Path() == pongoPkg {
@@ -302,7 +305,7 @@ func pongoTemplateMethods(r *invariants.Run) map[string]bool {
 		}
 	}
 	r.Expect(len(methods), "exported *pongo2.Template methods")
-	return methods
+	return methods, pongo
 }
 
 // isAssembledSource reports template source built by concatenation or
