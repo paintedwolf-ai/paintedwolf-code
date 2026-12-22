@@ -11,12 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/session/promptinput"
-	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -273,17 +269,11 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 				t.Fatalf("pending repair did not survive SQLite close+reopen: got %+v want token %q", pending, token)
 			}
 
-			_, err = h2.Sessions.Manager.Submissions.HostTurnWithAdmission(
-				t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry,
-				promptinput.Input{
-					Text: surface.HostLoopWakeSentinel,
-					HostSignal: &promptinput.HostSignal{
-						Kind: wire.MessageKindHostLoopWake,
-						ID:   string(anchor.LoopWake),
-					},
-				}, nil,
-			)
-			testutil.FailErr(t, "HostTurn same intent for pending repair", err)
+			result, err := h2.Sessions.Manager.Submissions.LoopWake(t.Context(), sessionID)
+			testutil.FailErr(t, "wake same intent after reopen", err)
+			if result == nil {
+				t.Fatal("repair wake was not admitted")
+			}
 
 			rec, err := h2.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
 			testutil.FailErr(t, "load published repair", err)
@@ -332,17 +322,11 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 			h3 := BuildForTestAt(t, stateDir, WithLLMClient(script))
 			AttachDefaultAmbient(t, h3, t.Context(), sessionID)
 
-			_, err := h3.Sessions.Manager.Submissions.HostTurnWithAdmission(
-				t.Context(), sessionID, store.PromptSubmissionOriginGroundingRetry,
-				promptinput.Input{
-					Text: surface.HostLoopWakeSentinel,
-					HostSignal: &promptinput.HostSignal{
-						Kind: wire.MessageKindHostLoopWake,
-						ID:   string(anchor.LoopWake),
-					},
-				}, nil,
-			)
-			testutil.FailErr(t, "HostTurn same intent for accepted duplicate replay after eviction", err)
+			result, err := h3.Sessions.Manager.Submissions.LoopWake(t.Context(), sessionID)
+			testutil.FailErr(t, "wake same intent after reopen", err)
+			if result == nil {
+				t.Fatal("repair wake was not admitted")
+			}
 
 			rec, err := h3.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
 			testutil.FailErr(t, "load repair by token after reopen+eviction", err)

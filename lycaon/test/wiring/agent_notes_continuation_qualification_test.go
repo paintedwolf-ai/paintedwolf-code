@@ -34,8 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
-	"github.com/lycaon/lycaon/internal/session/limits"
-	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -754,12 +753,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	_ = turn1RawReqs
 
 	// --- Phase 2: Forced compaction — refusal of `pending` array, then controlled 3-array acceptance ---
-	qualCompactCfg := compaction.DefaultCompactionConfig()
-	qualCompactCfg.WindowSource = compaction.WindowSourceExplicit
-	qualCompactCfg.ModelContextWindow = 4096
-	qualCompactCfg.HardCeilingTokens = 3072
-	qualCompactCfg.TargetTokens = 512
-	qualCompactCfg.TargetTokensPct = 0
+	qualCompactCfg := limitstest.Budget(t, compaction.DefaultCompactionConfig(), limitstest.Window{
+		Tokens: 4096, TriggerPct: 75, HardCeilingPct: 75, TargetPct: 12,
+	})
 	qualCompactCfg.KeepRecentMessages = 1
 	qualCompactCfg.SessionMinSavingsTokens = 1
 	qualCompactCfg.SummaryInputTokens = 1400
@@ -769,7 +765,6 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	qualCompactCfg.ChunkTokenThreshold = 100_000
 
 	histSvc := h.Sessions.Manager.Runner.History
-	histSvc.Limits = limits.New(settings.DefaultSessionLimits(), nil)
 
 	// 2a. Controlled reply with a `pending` array is refused and deterministic baseline is published.
 	pendingSummarizer := &controlledQualSummarizer{
@@ -783,7 +778,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	_, pendingReport, err := pendingCompactor.Compact(pendingRecallCtx, compaction.SessionInfo{
 		ID:              sess.ID + "-pending-check",
 		RecallAvailable: true,
-	}, compaction.ContextMessagesFromAPI(canonicalAfterT1), 512)
+	}, compaction.ContextMessagesFromAPI(canonicalAfterT1), qualCompactCfg.TargetTokens)
 	testutil.FailErr(t, "compact with pending array", err)
 	if !pendingReport.SessionCompacted || pendingReport.Continuation == nil {
 		t.Fatalf("pending-refusal compaction did not publish baseline: %+v", pendingReport)
@@ -1585,7 +1580,6 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			return `{"facts":["Rebuilt continuation in current format."],"completed":[],"reacquire":[]}`, nil
 		},
 	}
-	reopenFmt1.Sessions.Manager.Runner.History.Limits = limits.New(settings.DefaultSessionLimits(), nil)
 	reopenFmt1.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(qualCompactCfg, rebuildSummarizer))
 	_ = forceCompactSettled(t, ctx, reopenFmt1, sess.ID)
 	rebuiltView, ok, err := reopenFmt1.Store.Compaction.GetCompactionView(reopenFmt1Ctx, sess.ID)
