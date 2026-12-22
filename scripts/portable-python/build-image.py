@@ -27,17 +27,23 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
-from ci_policy.download import download_file
-
-from image_assets import (
+from image_assets import (  # noqa: E402
+    BUILDER_LAYOUT,
     apply_wasi_package_patches,
     install_bundled_fonts,
     write_third_party_notices,
 )
+
+if BUILDER_LAYOUT.script_dir != SCRIPT_DIR:
+    raise ImportError(
+        f"builder layout mismatch: expected {SCRIPT_DIR}, got {BUILDER_LAYOUT.script_dir}"
+    )
+POLICY_DIR = BUILDER_LAYOUT.policy_dir
+download_file = BUILDER_LAYOUT.load_module("ci_policy.download").download_file
 
 PINNED_CPYTHON_WASM_SHA256 = "be0a1d02d3fae2b9e69513f76bab1ae98f2981729ca6ed0ff78b08c644cf18df"
 PINNED_METERED_WASM_SHA256 = "a699cd6448c346ff92c60c8869cec49a358b9cf27b79795e810139163e868a21"
@@ -132,9 +138,6 @@ def load_wasi_imports(path: Path) -> dict[str, str]:
 
 
 # The LGPL kit carries the same declaration next to the standalone builder.
-SCRIPT_DIR = Path(__file__).resolve().parent
-POLICY_DIR = (SCRIPT_DIR if SCRIPT_DIR.name == "build-scripts"
-              else SCRIPT_DIR.parents[1] / "lycaon/internal/pythonruntime")
 WASI_IMPORTS = load_wasi_imports(POLICY_DIR / "wasi-imports.json")
 
 
