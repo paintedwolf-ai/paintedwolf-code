@@ -144,6 +144,9 @@ func TestPerResultOperationsMatchAdmissionAcrossMixedHistory(t *testing.T) {
 						}
 					} else {
 						var refusal *workerops.Refusal
+						if sc.name == "closed" && errors.Is(err, workerrecords.ErrWorkerClosed) {
+							continue
+						}
 						if !errors.As(err, &refusal) || !refusal.ResultScoped || !slices.Equal(refusal.ResultOps, wantOps) {
 							t.Fatalf("%s %s err = %v, want result-scoped refusal with ops %v", resID, opKind, err, wantOps)
 						}

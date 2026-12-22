@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,7 +39,11 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	testutil.FailErr(t, "create reviewer", err)
 	rawSubj, err := json.Marshal(subject)
 	testutil.FailErr(t, "marshal review subject", err)
-	f.queue.add(t, "rev-job-1", api.WorkerStatusComplete)
+	testutil.FailErr(t, "insert reviewer job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
+		ID: "rev-job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		AgentType: "code-reviewer", Status: api.WorkerStatusComplete, ExecutionTarget: api.ExecutionTargetLocal,
+		Prompt: "review", Brief: "review",
+	}))
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-rev"}, reviewer.WorkerID, workerrecords.RoundSpec{
 		JobID: "rev-job-1", ExecutionTarget: "local", ReviewSubject: rawSubj,
 	})

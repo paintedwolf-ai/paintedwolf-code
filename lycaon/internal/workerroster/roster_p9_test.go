@@ -1,13 +1,9 @@
 package workerroster_test
 
 import (
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -37,27 +33,12 @@ func TestRosterTracksEarlierUnresolvedCountAndPerResultOps(t *testing.T) {
 	if slices.Contains(row.ResultOps, workerstate.OpReject) || slices.Contains(row.ResultOps, workerstate.OpShelve) {
 		t.Fatalf("ResultOps = %v, must not admit reject or shelve while working", row.ResultOps)
 	}
-
-	// Render turn-state orientation and verify P9 behavior:
-	// - offers preview_overlay and promote_overlay
-	// - does not offer reject_overlay or shelve_overlay
-	// - shows count of earlier unresolved results and worker_history query
-	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
-	testutil.FailErr(t, "DeclaredReader", err)
-	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join("..", "..")}))
-	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "coord", inject.TurnStateInjectInput{
-		Reader:  reader,
-		Workers: roster.Vars(),
-	})
-	testutil.FailErr(t, "RenderTurnStateBlock", err)
-	for _, want := range []string{"`preview_overlay`", "`promote_overlay`", "worker_history(worker=\"builder\")", "1"} {
-		if !strings.Contains(block, want) {
-			t.Fatalf("turn-state missing %q:\n%s", want, block)
-		}
+	vars := roster.Vars()
+	if len(vars) != 1 || vars[0]["earlier_unresolved_count"] != 1 {
+		t.Fatalf("vars = %+v, want earlier_unresolved_count=1", vars)
 	}
-	for _, forbid := range []string{"`reject_overlay`", "`shelve_overlay`"} {
-		if strings.Contains(block, forbid) {
-			t.Fatalf("turn-state unexpectedly offered %s while working:\n%s", forbid, block)
-		}
+	gotOps, _ := vars[0]["result_ops"].([]string)
+	if !slices.Contains(gotOps, "preview") || !slices.Contains(gotOps, "promote") || slices.Contains(gotOps, "reject") || slices.Contains(gotOps, "shelve") {
+		t.Fatalf("vars result_ops = %v, want preview/promote without reject/shelve", gotOps)
 	}
 }

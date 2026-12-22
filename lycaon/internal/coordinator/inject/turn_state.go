@@ -48,7 +48,6 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 			for _, op := range stringSlice(rawOps) {
 				switch op {
 				case "preview":
-					occ["result_admits_preview"] = true
 					occ["has_admitted_result_changes"] = true
 				case "promote":
 					occ["result_admits_promote"] = true
@@ -62,7 +61,6 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 				}
 			}
 		} else if state == "delivered" {
-			occ["result_admits_preview"] = true
 			occ["result_admits_promote"] = true
 			occ["result_admits_reject"] = true
 			occ["result_admits_shelve"] = true

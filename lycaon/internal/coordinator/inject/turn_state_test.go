@@ -211,3 +211,34 @@ func TestTurnStateNamesOmittedWorkers(t *testing.T) {
 		t.Fatalf("omitted workers not counted: %s", block)
 	}
 }
+
+func TestTurnStateOrientationFollowsPerResultOps(t *testing.T) {
+	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+	coordReader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
+	testutil.FailErr(t, "DeclaredReader coordinator", err)
+	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "p9-working", inject.TurnStateInjectInput{
+		Reader: coordReader,
+		Workers: []map[string]any{{
+			"name":                     "builder",
+			"agent":                    "implementer",
+			"scope_mode":               "write",
+			"state":                    "working",
+			"about":                    "Second round",
+			"result_handle":            "result-job-1",
+			"result_disposition":       "open",
+			"result_ops":               []string{"preview", "promote", "review"},
+			"earlier_unresolved_count": 2,
+		}},
+	})
+	testutil.FailErr(t, "RenderTurnStateBlock", err)
+	for _, want := range []string{"`preview_overlay`", "`promote_overlay`", `worker_history(worker="builder")`, "2"} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("turn-state missing %q:\n%s", want, block)
+		}
+	}
+	for _, forbid := range []string{"`reject_overlay`", "`shelve_overlay`"} {
+		if strings.Contains(block, forbid) {
+			t.Fatalf("turn-state offered %s while working:\n%s", forbid, block)
+		}
+	}
+}
