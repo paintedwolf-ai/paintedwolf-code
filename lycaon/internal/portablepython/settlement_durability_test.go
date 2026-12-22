@@ -719,3 +719,71 @@ open("/workspace/b.txt", "w").write("file-2")
 		})
 	}
 }
+
+// TestReceiptStoreIsolatesNestedMutationFrames verifies that mutating nested
+// WriteOriginFrame and FlushCloseFrame pointers after Save or through a loaded
+// receipt never alters stored provenance in either memory or disk stores.
+func TestReceiptStoreIsolatesNestedMutationFrames(t *testing.T) {
+	for _, mode := range []string{"memory", "disk"} {
+		t.Run(mode, func(t *testing.T) {
+			var dir string
+			if mode == "disk" {
+				dir = t.TempDir()
+			}
+			store, err := portablepython.NewSettlementReceiptStore(dir)
+			testutil.FailErr(t, "new receipt store", err)
+
+			writeFrame := &pythonruntime.DeclaredFrame{File: "script.py", Line: 10, Function: "write_fn", Confidence: pythonruntime.FrameExact}
+			flushFrame := &pythonruntime.DeclaredFrame{File: "script.py", Line: 12, Function: "close_fn", Confidence: pythonruntime.FrameExact}
+			dec := portablepython.SettlementDecision{
+				ExecutionID:    "frame-iso-" + mode,
+				Kind:           portablepython.CommitKindFileOnly,
+				Decision:       portablepython.DatabaseOverlayPending,
+				OverlayPending: true,
+				OverlayMutations: []pythondocuments.StagedFileMutation{{
+					Operation:        "write",
+					Target:           pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"},
+					Data:             []byte("hello"),
+					WriteOriginFrame: writeFrame,
+					FlushCloseFrame:  flushFrame,
+				}},
+			}
+			testutil.FailErr(t, "save receipt", store.Save(dec))
+
+			// Mutate caller's frame pointers after Save.
+			writeFrame.File = "mutated-after-save.py"
+			writeFrame.Line = 999
+			flushFrame.Function = "mutated_after_save"
+
+			loaded1, ok, err := store.Load(dec.ExecutionID)
+			testutil.FailErr(t, "first load", err)
+			if !ok || len(loaded1.OverlayMutations) != 1 {
+				t.Fatalf("unexpected first load: ok=%t dec=%+v", ok, loaded1)
+			}
+			m1 := loaded1.OverlayMutations[0]
+			if m1.WriteOriginFrame == nil || m1.WriteOriginFrame.File != "script.py" || m1.WriteOriginFrame.Line != 10 {
+				t.Fatalf("caller mutation leaked into WriteOriginFrame: %+v", m1.WriteOriginFrame)
+			}
+			if m1.FlushCloseFrame == nil || m1.FlushCloseFrame.Function != "close_fn" {
+				t.Fatalf("caller mutation leaked into FlushCloseFrame: %+v", m1.FlushCloseFrame)
+			}
+
+			// Mutate loaded receipt's frame pointers and verify subsequent Load stays intact.
+			m1.WriteOriginFrame.File = "mutated-after-load.py"
+			m1.FlushCloseFrame.Line = 777
+
+			loaded2, ok, err := store.Load(dec.ExecutionID)
+			testutil.FailErr(t, "second load", err)
+			if !ok || len(loaded2.OverlayMutations) != 1 {
+				t.Fatalf("unexpected second load: ok=%t dec=%+v", ok, loaded2)
+			}
+			m2 := loaded2.OverlayMutations[0]
+			if m2.WriteOriginFrame == nil || m2.WriteOriginFrame.File != "script.py" || m2.WriteOriginFrame.Line != 10 {
+				t.Fatalf("loaded mutation leaked into WriteOriginFrame: %+v", m2.WriteOriginFrame)
+			}
+			if m2.FlushCloseFrame == nil || m2.FlushCloseFrame.Line != 12 || m2.FlushCloseFrame.Function != "close_fn" {
+				t.Fatalf("loaded mutation leaked into FlushCloseFrame: %+v", m2.FlushCloseFrame)
+			}
+		})
+	}
+}

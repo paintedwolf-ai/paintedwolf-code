@@ -157,6 +157,14 @@ func (d SettlementDecision) Clone() SettlementDecision {
 				m.SourceBaseRevision = &rev
 			}
 			m.Data = slices.Clone(m.Data)
+			if m.WriteOriginFrame != nil {
+				wf := *m.WriteOriginFrame
+				m.WriteOriginFrame = &wf
+			}
+			if m.FlushCloseFrame != nil {
+				ff := *m.FlushCloseFrame
+				m.FlushCloseFrame = &ff
+			}
 			out.OverlayMutations[i] = m
 		}
 	}
@@ -353,7 +361,7 @@ func (s *SettlementReceiptStore) Save(decision SettlementDecision) error {
 		}
 	}
 	if s.dir == "" {
-		s.inMem[isolated.ExecutionID] = isolated.Clone()
+		s.inMem[isolated.ExecutionID] = isolated
 		return nil
 	}
 	p, err := s.pathFor(isolated.ExecutionID)
