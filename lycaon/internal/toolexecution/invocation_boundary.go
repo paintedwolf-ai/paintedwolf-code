@@ -131,7 +131,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	e.applySocketPreflight(&tc, socketPreflight)
+	e.Capabilities.applySocketPreflight(&tc, socketPreflight)
 	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
 	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
 		ctx,
@@ -143,7 +143,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	e.applyDirectIPPreflight(&tc, directPreflight, args)
+	e.Capabilities.applyDirectIPPreflight(&tc, directPreflight, args)
 	// Live leases first, then combined or single-axis preflight.
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
@@ -243,7 +243,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	e.applySocketPreflight(&tc, socketPreflight)
+	e.Capabilities.applySocketPreflight(&tc, socketPreflight)
 	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
 	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
 		ctx,
@@ -255,7 +255,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	e.applyDirectIPPreflight(&tc, directPreflight, args)
+	e.Capabilities.applyDirectIPPreflight(&tc, directPreflight, args)
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
 	listenPreflight, connectPreflight, err := e.Capabilities.preflightLocalNetworkCapability(ctx, tool, args, tc)
@@ -405,7 +405,7 @@ func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args ma
 }
 
 // applySocketPreflight carries the socket preflight's authority into the call.
-func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socketCapabilityPreflightResult) {
+func (c *Capabilities) applySocketPreflight(tc *tools.ToolContext, preflight *socketCapabilityPreflightResult) {
 	if preflight == nil {
 		return
 	}
@@ -413,14 +413,14 @@ func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socket
 	tc.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), preflight.DurableSocketGrants...)
 	tc.Socket.AuthorizedSocketDigests = append([]string(nil), preflight.AuthorizedSocketDigests...)
 	tc.Socket.SocketActionDigest = preflight.ActionDigest
-	tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
+	tc.Socket.SocketCapabilityRuntime = c.socketRuntime
 	tc.Socket.SocketAuthorizationSource = preflight.AuthorizationSource
 	tc.Socket.SocketScopes = append([]string(nil), preflight.SocketScopes...)
 	tc.Socket.SocketGrantStates = append([]string(nil), preflight.SocketGrantStates...)
 }
 
 // applyDirectIPPreflight carries the direct-network preflight into the call.
-func (e *Executor) applyDirectIPPreflight(tc *tools.ToolContext, preflight *directIPCapabilityPreflightResult, args map[string]any) {
+func (c *Capabilities) applyDirectIPPreflight(tc *tools.ToolContext, preflight *directIPCapabilityPreflightResult, args map[string]any) {
 	if preflight == nil {
 		return
 	}
@@ -430,8 +430,8 @@ func (e *Executor) applyDirectIPPreflight(tc *tools.ToolContext, preflight *dire
 	tc.Direct.DirectIPRequestDigest = preflight.RequestDigest
 	tc.Direct.DirectIPConfineDigest = preflight.ConfineDigest
 	tc.Direct.DirectIPAuthorized = preflight.Authorized
-	tc.Direct.DirectIPCapabilityRuntime = e.Capabilities.directIPRuntime
-	tc.Direct.DirectIPLifecycle = e.Capabilities.directIPLifecycle
+	tc.Direct.DirectIPCapabilityRuntime = c.directIPRuntime
+	tc.Direct.DirectIPLifecycle = c.directIPLifecycle
 	tc.Direct.DirectIPBackground = capabilityrequest.BoolArg(args, "background")
 }
 
