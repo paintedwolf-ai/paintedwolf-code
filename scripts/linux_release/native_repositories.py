@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import argparse
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime, parsedate_to_datetime
@@ -13,11 +14,12 @@ import re
 import shutil
 import subprocess
 
+from .support_matrix import setup_packages
+from .support_matrix import architectures as supported_architectures
 from .signing import CATALOG, digest, sign, verify
 from .openpgp import selection
 
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._~-]*\Z")
-ARCHITECTURES = {"amd64": "x86_64", "arm64": "aarch64"}
 
 
 def checked_input(row: dict, directory: Path, family: str, package: str) -> Path:
@@ -27,14 +29,14 @@ def checked_input(row: dict, directory: Path, family: str, package: str) -> Path
     path = directory / name
     if path.is_symlink() or not path.is_file() or digest(path) != row["sha256"]:
         raise ValueError("repository package differs from the selected immutable input")
-    if row["architecture"] not in ARCHITECTURES:
+    if row["architecture"] not in supported_architectures():
         raise ValueError("repository package architecture is unsupported")
     if family == "deb":
         arguments = ["dpkg-deb", "--show", "--showformat=${Package}\\t${Version}\\t${Architecture}", str(path)]
         expected_arch = row["architecture"]
     else:
         arguments = ["rpm", "-qp", "--nomanifest", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}", str(path)]
-        expected_arch = ARCHITECTURES[row["architecture"]]
+        expected_arch = supported_architectures()[row["architecture"]]["machine"]
     actual = subprocess.check_output(arguments, text=True, timeout=60).strip().split("\t")
     if actual != [package, row["native_version"], expected_arch]:
         raise ValueError("native package identity disagrees with its selected input receipt")
@@ -143,7 +145,7 @@ def assemble(family: str, manifest: dict, inputs: Path, destination: Path, chann
     """An empty package selection is a withdrawal generation for the named architectures."""
     if private is None:
         raise ValueError("batch repository signing requires an owner-only private key file")
-    if family not in {"deb", "rpm"} or channel not in {"stable", "preview"}:
+    if family not in setup_packages() or channel not in release_channels():
         raise ValueError("select a supported repository family and release channel")
     if (manifest.get("format_version") != 1 or not re.fullmatch(r"[0-9a-f]{40}", manifest.get("source_commit", ""))
             or not SAFE_NAME.fullmatch(manifest.get("version", ""))):
@@ -152,7 +154,7 @@ def assemble(family: str, manifest: dict, inputs: Path, destination: Path, chann
     if (not isinstance(rows, list) or len({row["file"] for row in rows}) != len(rows)
             or bool(rows) == (architectures is not None)):
         raise ValueError("repository input receipt requires distinct packages or explicit withdrawal architectures")
-    if architectures is not None and (not architectures or set(architectures) - set(ARCHITECTURES)):
+    if architectures is not None and (not architectures or set(architectures) - set(supported_architectures())):
         raise ValueError("withdrawal generation requires supported architectures")
     signer, _ = selection(catalog, rehearsal)
     sources = [(row, checked_input(row, inputs, family, package)) for row in rows]
@@ -198,7 +200,7 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--destination", type=Path, required=True)
-    parser.add_argument("--channel", choices=["stable", "preview"], required=True)
+    parser.add_argument("--channel", choices=release_channels(), required=True)
     parser.add_argument("--catalog", type=Path, default=CATALOG)
     parser.add_argument("--private-key", type=Path, required=True)
     parser.add_argument("--rehearsal", action="store_true")

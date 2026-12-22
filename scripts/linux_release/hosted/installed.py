@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 
+from .. import installed_evidence as evidence
 from . import update_source
 from .desktop import USER, fresh, validate_host
 from .plan import controller, read as selection
@@ -108,9 +109,15 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     if len(variants) != 1:
         raise ValueError('hosted Ubuntu baseline differs from the independently declared support catalog')
     nonce = secrets.token_hex(16)
-    request = {'format_version': 1, 'execution_nonce': nonce, 'source_commit': selected['source_commit'],
-               'driver_tree': selected['controller_tree'], 'artifact_id': artifact['id'],
-               'environment_id': environment, 'variant_id': variants[0]['id']}
+    request = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=nonce,
+        source_commit=selected['source_commit'],
+        driver_tree=selected['controller_tree'],
+        artifact_id=artifact['id'],
+        environment_id=environment,
+        variant_id=variants[0]['id'],
+    )
     inputs = {'native_packages': {'format_version': 1, 'current_package': str(target),
                                  'installation': {'operation': 'fresh-install', 'expected_absent': True}}}
     output = Path(account.pw_dir) / 'installed-observations'

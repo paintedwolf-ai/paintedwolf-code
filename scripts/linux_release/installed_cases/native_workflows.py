@@ -9,6 +9,7 @@ import platform
 import re
 import stat
 
+from ..support_matrix import package_extensions
 from ..installed_evidence import artifacts
 from ..campaign.runtime import bind
 from .native_package.native import command, current_package, operations, owner_commands
@@ -57,7 +58,7 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
     if operation != {"operation": "fresh-install", "expected_absent": True} or type(operation.get("expected_absent")) is not bool:
         raise ValueError("native installation requires its exact fresh absent-package operation")
     selected = artifacts(final, source)
-    if artifact_id not in selected or selected[artifact_id]["installation"] not in {"deb", "rpm", "pacman"}:
+    if artifact_id not in selected or selected[artifact_id]["installation"] not in package_extensions():
         raise ValueError("fresh native installation requires its selected native artifact")
     host_architecture = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
     if platform.system() != "Linux" or host_architecture != selected[artifact_id]["architecture"]:
@@ -128,7 +129,7 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
                 raise ValueError("native installation snapshot is not private and root owned")
             snapshot_identity = (info.st_dev, info.st_ino)
-            staged = snapshot / {"deb": "package.deb", "rpm": "package.rpm", "pacman": "package.pkg.tar.zst"}[family]
+            staged = snapshot / ("package." + package_extensions()[family])
             code, _ = run("snapshot-copy", ["sudo", "-n", "install", "--mode=0600", "--owner=0", "--group=0", "--", str(package), str(staged)], capture=False)
             if code:
                 raise ValueError("native installation could not retain selected bytes")

@@ -4,9 +4,14 @@ for scripts/portable-python/build-image.py.
 
 from __future__ import annotations
 
+import sys
 import tarfile
 from pathlib import Path
 from typing import Any, Callable
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from license_policy import GuestLicense, guest_license
 
 
 def install_bundled_fonts(
@@ -76,6 +81,7 @@ def write_third_party_notices(
     image_dir: Path,
     manifest_dists: list[dict[str, Any]],
     bundled_fonts: list[dict[str, Any]],
+    locked=(),
 ) -> str:
     """Write THIRD_PARTY_NOTICES.txt listing all bundled distributions, fonts, and native libs."""
     lines = [
@@ -127,7 +133,7 @@ def write_third_party_notices(
         ])
     lgpl_dists = [
         d for d in sorted(manifest_dists, key=lambda x: x["normalized_name"])
-        if "LGPL" in d.get("license", "").upper()
+        if guest_license(d, locked) == GuestLicense.LGPL_SOURCE
     ]
     if lgpl_dists:
         lines.extend([

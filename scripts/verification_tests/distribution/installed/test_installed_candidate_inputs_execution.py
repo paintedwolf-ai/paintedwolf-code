@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from linux_release.campaign import candidate_inputs as owner
+from linux_release.support_matrix import package_extensions
 from release_preparation import STAMP, content_digest, inventory
 
 
@@ -22,7 +23,7 @@ class CandidateInstalledInputsTests(unittest.TestCase):
              'event':'workflow_dispatch','status':'completed','conclusion':'failure' if partial else 'success','run_attempt':1}
         selection={'artifact_id':12,'artifact_bytes':100,'artifact_sha256':'d'*64}
         rows=[]
-        for family,extension in owner.EXTENSIONS.items():
+        for family,extension in package_extensions().items():
             if partial and family=='pacman' and not include_pacman:
                 continue
             name='painted-wolf-code_v1.2.3_linux-aarch64.'+extension

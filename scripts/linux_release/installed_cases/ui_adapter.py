@@ -374,7 +374,7 @@ def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
             app,
             label,
             fixture.base_url,
-            expected_kind='litellm-proxy',
+            expected_kind='litellm-proxy', requires_credential=True,
             credential_observed=True,
         )
         if witness is not None and witness.get('requires_api_key') is True and witness.get('credential_present') is True:
@@ -562,14 +562,13 @@ class GuiToolTurn:
             return False
         return any(isinstance(row, dict) and row.get('completed') is True for row in obs[self._provider_obs_start:])
 
-    def wait(self, timeout: float = 90.0) -> list[dict]:
+    def wait(self, timeout: float = 90.0, *, include_result: bool = False) -> list[dict]:
         # A turn may call one tool more than once; the observer reads each tool once.
         names = list(dict.fromkeys(call['name'] for call in self.provider.calls))
-        need_result = bool({'page_open', 'capture_page'}.intersection(names))
         deadline = time.monotonic() + timeout
         last_found: list[dict] = []
         while time.monotonic() < deadline:
-            found = invocations(self.app, self.session_id, names, include_result=need_result) if need_result else invocations(self.app, self.session_id, names)
+            found = invocations(self.app, self.session_id, names, include_result=True) if include_result else invocations(self.app, self.session_id, names)
             last_found = found
             if found and (not self.vision or self._provider_completed()):
                 self.observations['results'] = [

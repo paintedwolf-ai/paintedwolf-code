@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import argparse
 import json
 import os
@@ -256,7 +257,7 @@ def main():
         candidates.add_argument("--" + name, type=Path, required=True)
     candidates.add_argument("--source-commit", required=True)
     candidates.add_argument("--version", required=True)
-    candidates.add_argument("--channel", choices=["stable", "preview"], required=True)
+    candidates.add_argument("--channel", choices=release_channels(), required=True)
     candidates.add_argument("--release-build", type=int, required=True)
     candidates.add_argument("--architecture", choices=["amd64", "arm64"], action="append", default=[])
     args = parser.parse_args()

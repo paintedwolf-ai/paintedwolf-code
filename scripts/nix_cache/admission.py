@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 
-from scripts.linux_release.nix_closure_notices import SYSTEMS
+from scripts.linux_release.support_matrix import nix_systems
 from scripts.release_semver import parse
 
 # The headers each cache object phase is published with: content-addressed archives are immutable, and the
@@ -55,7 +55,7 @@ def validate_source_request(request: dict) -> None:
     for key, length in [("application_commit", 40), ("flake_lock_sha256", 64)]:
         if not isinstance(request[key], str) or not re.fullmatch(r"[a-f0-9]{" + str(length) + "}", request[key]):
             raise ValueError(f"Nix cache request has an invalid {key}")
-    if request["system"] not in SYSTEMS.values():
+    if request["system"] not in nix_systems().values():
         raise ValueError("Nix cache request has an unsupported system")
     outputs = request["outputs"]
     if not isinstance(outputs, list) or not outputs or len(outputs) > 128 or any(

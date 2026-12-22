@@ -8,10 +8,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from .support_matrix import package_families
 from .repository_objects import activation_plan, encoded, marker as activation_marker_record
 from .repository_transaction import publish
 from .r2_objects import prefix, public_bytes, current, put
-from .repository_operations import OPERATIONS, transition, identity, withdrawal, version_marker
+from .repository_objects import OPERATIONS
+from .repository_operations import transition, identity, withdrawal, version_marker
 
 def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: str,
                base_url: str, expected: str | None, rehearsal=False, operation="publish", phase="activate", *, authorize=None, transport=None) -> dict:
@@ -71,7 +73,8 @@ def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: st
                 relative = source.relative_to(work / "origin").as_posix()
                 upload(storage_prefix + "/" + relative, source)
                 verify_public(origin + "/" + relative, source)
-        authority = f"dists/{receipt['channel']}/InRelease" if receipt["family"] == "deb" else "mirrorlist"
+        authority = {"inrelease": f"dists/{receipt['channel']}/InRelease", "mirrorlist": "mirrorlist"}[
+            package_families()[receipt["family"]]["repository_activation"]]
         channels = work / "origin" / channel
         if phase == "activate":
             pending = retain_activation("pending")

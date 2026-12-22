@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import shutil
 
-from scripts.linux_release.nix_closure_notices import SYSTEMS
+from scripts.linux_release.support_matrix import nix_systems
 
 from .adapter import construct, nix, path_info, verify
 from .admission import inventory, validate_request
@@ -28,7 +28,7 @@ def main() -> None:
         cache, report = fixture.cache, fixture.report
         request = report["request"]
         policy = {"schema_version": 1, "mode": "rehearsal", "public_keys": [keys[0]]}
-        wrong_system = next(other for other in SYSTEMS.values() if other != system)
+        wrong_system = next(other for other in nix_systems().values() if other != system)
         must_refuse(lambda: construct({**request, "system": wrong_system}, policy, files[0], work / "wrong-system", source_store=source), "a mislabeled architecture")
         if len(report["closure"]) < 2 or not report["closure"][output]["references"]:
             raise ValueError("Nix cache rehearsal did not construct a dependent closure")

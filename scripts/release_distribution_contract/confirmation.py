@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 import urllib.request
 
-from release_semver import parse
+from release_semver import release_channels, parse
 from release_distribution import PUBLIC_READ_HEADERS
 from .platforms import package_urls, ORIGIN
 
@@ -16,7 +16,7 @@ def validate_website_receipt(receipt: dict, expected: dict) -> None:
     version = receipt.get("schema_version")
     if type(version) is not int or version not in (1, 2) or "distribution_sha256" in expected and version != 2:
         raise ValueError("website release receipt has an unsupported shape")
-    if receipt.get("channel") not in {"stable", "preview"}:
+    if receipt.get("channel") not in release_channels():
         raise ValueError("website receipt requires its typed release channel")
     release = receipt.get("version")
     if release is None:
@@ -40,7 +40,7 @@ def validate_website_receipt(receipt: dict, expected: dict) -> None:
 class WebsiteDownloads(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.channels = {"stable": [], "preview": []}
+        self.channels = {channel: [] for channel in release_channels()}
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -72,7 +72,7 @@ def wait_for_website(base: str, expected: dict, seconds: int = 1800, *, catalog:
     trust(rehearsal, registry, origin)
     if rehearsal and not callable(fetch):
         raise ValueError("rehearsal confirmation requires its explicit isolated document transport")
-    if not base.startswith("https://") or expected["channel"] not in ("stable", "preview"):
+    if not base.startswith("https://") or expected["channel"] not in release_channels():
         raise ValueError("website verification requires HTTPS and a release channel")
     if type(legacy_catalog) is not bool:
         raise ValueError("legacy publication selection must be explicit")
@@ -103,7 +103,7 @@ def wait_for_website(base: str, expected: dict, seconds: int = 1800, *, catalog:
             elif expected["version"] is not None and not legacy_catalog:
                 raise ValueError("new publication cannot select the legacy package baseline")
             # Preview builds are offered only on the unlisted preview page.
-            page = "/download/" if expected["channel"] == "stable" else "/download/preview/"
+            page = release_channels()[expected["channel"]]["download_page"]
             request = urllib.request.Request(base.rstrip("/") + page, headers=PUBLIC_READ_HEADERS)
             with urllib.request.urlopen(request, timeout=20) as response:
                 no_store(response.headers)

@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 
 from update_keys import feed_key, generation, load_registry, validate_binding
-from release_semver import compare, parse
+from release_semver import publication_channels, release_channels, compare, parse
 from release_distribution import read_storage, read_storage_bytes
 
 # Clients embedding these generations ignore a pointer's `withdrawn` marker, so their
@@ -23,18 +23,40 @@ def require_replacement(number: int, last_good: str | None) -> None:
         raise ValueError(f"generation {number} clients ignore withdrawn markers; name a last-good release")
 
 
+ACTION_FIELDS = {"withdraw": {"bad", "last_good"}, "keep": {"keep_version"}}
+
+
+def feed_row(row):
+    """Read typed feed rows and the disjoint fields of an older reviewed plan."""
+    base = {"generation", "channel"}
+    if "action" not in row:
+        for action, fields in ACTION_FIELDS.items():
+            if row.keys() == base | fields:
+                return {**row, "action": action}
+    elif isinstance(row["action"], str) and row["action"] in ACTION_FIELDS:
+        if row.keys() == base | {"action"} | ACTION_FIELDS[row["action"]]:
+            return row
+    raise ValueError("each feed must halt bad to last_good, or explicitly keep its current version")
+
+
+def feed_action(row):
+    version = row["bad"] if row["action"] == "withdraw" else row["keep_version"]
+    return {"generation": row["generation"], "channel": row["channel"], "action": row["action"], "version": version}
+
+
 def distribution_plan(rows: list[dict], bad: str | None = None, last_good: str | None = None) -> dict:
     if bad is not None:
-        channels = ("stable", "preview") if parse(bad).channel == "stable" else ("preview",)
+        channels = publication_channels(parse(bad).channel)
         return {"bad_versions": [bad], "channels": [{"channel": channel, "bad": bad, "last_good": last_good} for channel in channels]}
+    rows = [feed_row(row) for row in rows]
     latest = {}
     for row in rows:
         channel = row["channel"]
         if channel not in latest or row["generation"] > latest[channel]["generation"]:
             latest[channel] = row
-    return {"bad_versions": sorted({row["bad"] for row in rows if "bad" in row}),
+    return {"bad_versions": sorted({row["bad"] for row in rows if row["action"] == "withdraw"}),
             "channels": [{key: row[key] for key in ("channel", "bad", "last_good")}
-                         for row in latest.values() if "bad" in row]}
+                         for row in latest.values() if row["action"] == "withdraw"]}
 
 
 def plan_withdrawal(registry: dict, source: int, bad: str, last_good: str | None) -> dict:
@@ -44,7 +66,7 @@ def plan_withdrawal(registry: dict, source: int, bad: str, last_good: str | None
     generation(registry, source)
     rows = []
     for number in range(source, len(registry["generations"]) + 1):
-        for channel in ("stable", "preview"):
+        for channel in release_channels():
             manifest = read_storage(feed_key(channel, number))
             if manifest is None:
                 continue
@@ -53,9 +75,9 @@ def plan_withdrawal(registry: dict, source: int, bad: str, last_good: str | None
             row = {"generation": number, "channel": channel}
             if version == bad:
                 require_replacement(number, last_good)
-                row.update(bad=bad, last_good=last_good)
+                row.update(action="withdraw", bad=bad, last_good=last_good)
             else:
-                row["keep_version"] = version
+                row.update(action="keep", keep_version=version)
             rows.append(row)
     return {"source_generation": source, "feeds": rows, "distribution": distribution_plan(rows, bad, last_good)}
 
@@ -110,20 +132,19 @@ def validate_selection(plan, registry):
     rows = {}
     for row in plan["feeds"]:
         if (not isinstance(row, dict) or type(row.get("generation")) is not int
-                or row["generation"] < 1 or row.get("channel") not in {"stable", "preview"}):
+                or row["generation"] < 1 or row.get("channel") not in release_channels()):
             raise ValueError("halt feed requires a typed generation and channel")
         key = (row["generation"], row["channel"])
         if key in rows:
             raise ValueError("duplicate halt feed")
-        if set(row) not in ({"generation", "channel", "bad", "last_good"}, {"generation", "channel", "keep_version"}):
-            raise ValueError("each feed must halt bad to last_good, or explicitly keep its current version")
-        if "bad" in row:
+        row = feed_row(row)
+        if row["action"] == "withdraw":
             require_replacement(row["generation"], row["last_good"])
         rows[key] = row
     affected = range(source, len(registry["generations"]) + 1)
     current = {}
     for number in affected:
-        for channel in ("stable", "preview"):
+        for channel in release_channels():
             key = (number, channel)
             manifest = read_storage(feed_key(channel, number))
             if manifest is None:
@@ -135,14 +156,14 @@ def validate_selection(plan, registry):
             if key not in rows:
                 raise ValueError(f"plan omits affected feed {key}; declare halt or keep_version")
             row = rows[key]
-            accepted = {row["keep_version"]} if "keep_version" in row else {row["bad"], row["last_good"]}
+            accepted = {row["keep_version"]} if row["action"] == "keep" else {row["bad"], row["last_good"]}
             if manifest["version"] not in accepted:
                 raise ValueError(f"affected feed changed: {key}")
     if set(rows) != set(current):
         raise ValueError("plan names a feed outside the affected generation chain")
-    withdrawals = {(row["generation"], row["bad"]) for row in rows.values() if "bad" in row}
+    withdrawals = {(row["generation"], row["bad"]) for row in rows.values() if row["action"] == "withdraw"}
     for row in rows.values():
-        if "keep_version" in row and (row["generation"], row["keep_version"]) in withdrawals:
+        if row["action"] == "keep" and (row["generation"], row["keep_version"]) in withdrawals:
             raise ValueError("a withdrawn bridge cannot remain offered on the other source channel")
     from release_distribution_contract.halt_plan import classify
     distribution = classify(plan.get("distribution", distribution_plan(list(rows.values()))))
@@ -160,12 +181,10 @@ def prepare(rows: dict, plan: dict, distribution: dict, directory: Path, *, ledg
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "prepared.json").unlink(missing_ok=True)
     index = {"format_version": 1, "plan": plan, "distribution": distribution, "ledger": ledger_rows, "actions": [
-        {"generation": number, "channel": channel, "action": "withdraw" if "bad" in row else "keep",
-         "version": row["bad"] if "bad" in row else row["keep_version"]}
-        for (number, channel), row in rows.items()], "feeds": []}
+        feed_action(row) for row in rows.values()], "feeds": []}
     script = Path(__file__).with_name("release-halt.sh")
     for (number, channel), row in rows.items():
-        if "bad" not in row:
+        if row["action"] != "withdraw":
             continue
         key = feed_key(channel, number)
         before_bytes = read_storage_bytes(key)
@@ -199,12 +218,10 @@ def validate_prepared(rows: dict, plan: dict, directory: Path, registry: dict) -
         raise ValueError("prepared distribution withdrawal differs from the reviewed plan")
     from release_distribution_contract import ledger
     ledger.validate(index["ledger"], index["distribution"]["bad_versions"], read=read_storage)
-    actions = [{"generation": number, "channel": channel, "action": "withdraw" if "bad" in row else "keep",
-                "version": row["bad"] if "bad" in row else row["keep_version"]}
-               for (number, channel), row in rows.items()]
+    actions = [feed_action(row) for row in rows.values()]
     if index["actions"] != actions:
         raise ValueError("prepared feed actions differ from the selected plan")
-    expected = {key for key, row in rows.items() if "bad" in row}
+    expected = {key for key, row in rows.items() if row["action"] == "withdraw"}
     seen = set()
     for item in index["feeds"]:
         number, channel = item["generation"], item["channel"]

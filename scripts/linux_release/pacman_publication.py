@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from .openpgp import selection
 from .pacman_validation import admit
 from .repository_objects import encoded, immutable, replace
-from .repository_operations import OPERATIONS, identity, transition, retained, mark_withdrawal, archive_trust
+from .repository_objects import OPERATIONS
+from .repository_operations import identity, transition, retained, mark_withdrawal, archive_trust
 
 
 def configuration(receipt: dict, url: str, fingerprint: str) -> str:

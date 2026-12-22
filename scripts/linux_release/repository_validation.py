@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
 import xml.etree.ElementTree as ET
 
+from .support_matrix import architectures, setup_packages
 from .signing import verify
 from .openpgp import selection
 
@@ -96,8 +98,8 @@ def rpm(directory: Path, catalog: Path, rehearsal: bool):
 def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if type(rehearsal) is not bool or not isinstance(receipt, dict):
         raise ValueError("repository admission requires typed mode and manifest")
-    if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") not in {"deb", "rpm"}
-            or receipt.get("channel") not in {"stable", "preview"} or receipt.get("rehearsal") is not rehearsal
+    if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") not in setup_packages()
+            or receipt.get("channel") not in release_channels() or receipt.get("rehearsal") is not rehearsal
             or not re.fullmatch(r"[0-9a-f]{40}", receipt.get("source_commit", ""))
             or not isinstance(receipt.get("version"), str) or not receipt["version"]):
         raise ValueError("unsupported or cross-trust repository generation")
@@ -134,7 +136,7 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
             name for name in names if name.endswith("." + receipt["family"])}):
         raise ValueError("repository final package inventory is incomplete")
     for row in packages:
-        if (row['architecture'] not in {'amd64', 'arm64'} or not isinstance(row['native_version'], str) or not row['native_version']
+        if (row['architecture'] not in architectures() or not isinstance(row['native_version'], str) or not row['native_version']
                 or not isinstance(row['input_sha256'], str) or not re.fullmatch('[a-f0-9]{64}', row['input_sha256'])):
             raise ValueError('repository package has an invalid native identity')
         selected = next(item for item in objects if item["path"] == row["file"])

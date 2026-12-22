@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 import re
+from typing import TypedDict
 
 from .support_matrix import variants
 
@@ -14,6 +15,22 @@ IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]*\Z")
 STORE_PATH = re.compile(r"/nix/store/[a-z0-9]{32}-[^/\s]+\Z")
 SNAPSHOT = {"package-inventory": re.compile(r"[0-9a-f]{64}\Z"), "nixos-revision": re.compile(r"[0-9a-f]{40}\Z")}
 STATUSES = {"passed", "failed", "unverified", "skipped"}
+
+
+class ExecutionBinding(TypedDict):
+    format_version: int
+    execution_nonce: str
+    source_commit: str
+    driver_tree: str
+    artifact_id: str
+    environment_id: str
+    variant_id: str
+
+
+class CaseResult(TypedDict):
+    id: str
+    status: str
+    evidence: list[dict]
 
 
 def object_fields(value: object, required: set[str], optional: set[str] = frozenset()) -> dict:

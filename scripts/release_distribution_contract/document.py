@@ -8,8 +8,8 @@ import os
 from pathlib import Path
 import stat
 
-from .document_schema import PLATFORMS, exact, require, validate
-from .platforms import parse_platforms
+from .document_schema import exact, require, validate
+from .platforms import parse_platforms, supported_platforms
 
 REQUEST = {"mode", "version", "origin", "source_commit", "source_tree", "controller_commit", "signing_generation",
            "package_content_types", "repositories", "nix"}
@@ -52,8 +52,9 @@ def construct(request, catalog: Path, updater_manifest: Path, artifacts: Path, *
     require(artifacts.is_dir() and not artifacts.is_symlink(), "distribution artifact root must be a physical directory")
     packages = {}
     for key, row in public.items():
-        require(key in PLATFORMS, "distribution catalog names an unsupported canonical platform")
-        system, architecture, _ = PLATFORMS[key]
+        require(key in supported_platforms(), "distribution catalog names an unsupported canonical platform")
+        rule = supported_platforms()[key]
+        system, architecture = rule["goos"], rule["artifact_arch"]
         require(row["goos"] == system and row["artifact_arch"] == architecture, "source catalog platform identity differs")
         entries = {}
         for extension in row["package_extensions"]:

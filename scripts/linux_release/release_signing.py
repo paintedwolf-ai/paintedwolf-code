@@ -13,10 +13,11 @@ import tempfile
 
 from . import candidate_inventory
 from .pacman_repository import binary_signature
+from .support_matrix import package_families, package_extensions
 from .signing import CATALOG, digest, sign
 
 # RPM carries its signature in the package header; the other forms use detached signatures.
-DETACHED = ("deb", "pkg.tar.zst")
+DETACHED = tuple(row["package_extension"] for row in package_families().values() if row["package_signature"] == "detached")
 
 
 def require(source_commit: str):
@@ -51,7 +52,7 @@ def sign_staged(directory: Path, platform: str, architecture: str, version: str,
     if type(rehearsal) is not bool:
         raise ValueError("Linux release signing requires an explicit trust mode")
     stem = f"painted-wolf-code_v{version}_{platform}"
-    packages = {extension: directory / f"{stem}.{extension}" for extension in ("deb", "rpm", "pkg.tar.zst")}
+    packages = {extension: directory / f"{stem}.{extension}" for extension in package_extensions().values()}
     for path in packages.values():
         if path.is_symlink() or not path.is_file() or not (path.parent / (path.name + ".sha256")).is_file():
             raise ValueError(f"staged Linux release set is incomplete: {path.name}")

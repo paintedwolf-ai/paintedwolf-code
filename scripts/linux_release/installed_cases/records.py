@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from ..installed_evidence import IDENTIFIER, source
+from ..installed_evidence import IDENTIFIER, STATUSES, CaseResult, source
 
 class CaseUnavailable(ValueError):
     """A required native interaction cannot run in the selected guest state."""
@@ -15,7 +15,16 @@ class CaseFailed(ValueError):
     """A captured installed product or interaction failed its required contract."""
 
 
-STATUSES = {"passed", "failed", "unverified"}
+def failure_observations(error: Exception, *, include_details: bool = False) -> dict:
+    details = getattr(error, "observations", {}) or {}
+    return {
+        **(details if include_details else {}),
+        "error_type": type(error).__name__,
+        "reason": str(error),
+        "failure_observations": details,
+    }
+
+
 MAX_STREAMS = 16
 MAX_STREAM_BYTES = 8 << 20
 MAX_CASE_BYTES = 32 << 20
@@ -24,7 +33,7 @@ MAX_OBSERVATION_BYTES = 1 << 20
 
 def retain(binding: dict, capability: str, case: str, evidence_root: Path, status: str,
            observations: dict, streams: dict[str, bytes] | None = None) -> dict:
-    if status not in STATUSES or not all(IDENTIFIER.fullmatch(value) for value in (capability, case)):
+    if status == "skipped" or status not in STATUSES or not all(IDENTIFIER.fullmatch(value) for value in (capability, case)):
         raise ValueError("installed case has an invalid identity or outcome")
     source(binding["source_commit"])
     if not isinstance(observations, dict):
@@ -54,4 +63,4 @@ def retain(binding: dict, capability: str, case: str, evidence_root: Path, statu
         stream.write(document_raw)
     records.append({"path": path.relative_to(evidence_root).as_posix(),
                     "sha256": hashlib.sha256(document_raw).hexdigest()})
-    return {"id": case, "status": status, "evidence": records}
+    return CaseResult(id=case, status=status, evidence=records)
