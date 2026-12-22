@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -32,7 +31,6 @@ import (
 //   - real workspace.Frame logical root ID + RootsGeneration (Epoch) validation
 //     where current rows survive and detached/stale roots fail closed.
 func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
-	testutil.SkipIfShort(t, "assembles the full app graph with shipped config")
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 
@@ -160,7 +158,8 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 
 	// Production RootVisible + WorkflowObligation:
 	// - sessA (authorized for both roots) completes.
-	// - sessB (pinned to rootP1Shared) fails closed with withheld_scope.
+	// - sessB (pinned to rootP1Shared) fails closed with structured withheld
+	//   proof evidence on rootP1App (never matching prose error text).
 	// - proj2 does not cross-claim proj1's settled scan.
 	statusA, err := app.scanning.Obligation.Status(ctx, "wf-app-p1-a", "verify")
 	testutil.FailErr(t, "Status sessA", err)
@@ -169,8 +168,30 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	}
 	statusB, err := app.scanning.Obligation.Status(ctx, "wf-app-p1-b", "verify")
 	testutil.FailErr(t, "Status sessB", err)
-	if statusB.Status != wire.ObligationStatusFailed || !strings.Contains(statusB.Error, "withheld_scope") {
-		t.Fatalf("sessB status = %q (err=%q), want failed withheld_scope", statusB.Status, statusB.Error)
+	if statusB.Status != wire.ObligationStatusFailed {
+		t.Fatalf("sessB status = %q (err=%q), want failed", statusB.Status, statusB.Error)
+	}
+	storedP1Proofs, err := app.scanning.Store.FullPasses.ListPassRootProofs(ctx, p1Passes[0].PassID)
+	testutil.FailErr(t, "ListPassRootProofs proj1", err)
+	sessBAudience := scanbase.BoundAudience(sessB.ID, "workflow")
+	var sessBSharedProof, sessBAppProof *scanbase.PassRootProof
+	for i := range storedP1Proofs {
+		pr := &storedP1Proofs[i]
+		if pr.Audience != sessBAudience {
+			continue
+		}
+		switch pr.RootID {
+		case rootP1Shared:
+			sessBSharedProof = pr
+		case rootP1App:
+			sessBAppProof = pr
+		}
+	}
+	if sessBSharedProof == nil || sessBSharedProof.Withheld || !sessBSharedProof.Complete {
+		t.Fatalf("sessB shared proof = %+v, want complete unwithheld", sessBSharedProof)
+	}
+	if sessBAppProof == nil || !sessBAppProof.Withheld || sessBAppProof.Complete {
+		t.Fatalf("sessB app proof = %+v, want withheld incomplete", sessBAppProof)
 	}
 	statusP2Before, err := app.scanning.Obligation.Status(ctx, "wf-app-p2", "verify")
 	testutil.FailErr(t, "Status sessP2 before", err)

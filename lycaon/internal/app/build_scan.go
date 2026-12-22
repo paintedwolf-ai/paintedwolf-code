@@ -335,49 +335,25 @@ func (b *serveBuilder) wireScan() error {
 	})
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(func(ctx context.Context, _ *api.Session, tctx tools.ToolContext, readers *recordrelations.Readers) {
 		projectID := strings.TrimSpace(tctx.Identity.ProjectID)
-		if projectID == "" {
-			return
+		sessionID := strings.TrimSpace(tctx.Identity.SessionID)
+		authorized := projectID != "" && sessionID != ""
+		if authorized && b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil {
+			sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+			if err != nil || sess == nil || sess.ProjectID != projectID {
+				authorized = false
+			}
 		}
-		liveInc := ""
-		attachedRoots := map[string]bool{}
-		if b.storage.Projects != nil {
+		if authorized && b.storage.Projects != nil {
 			p, err := b.storage.Projects.Get(ctx, projectID)
 			if err != nil || p == nil {
-				return
+				authorized = false
 			}
-			liveInc = strconv.Itoa(p.RootsGeneration)
-			if tctx.Host.Databases != nil && strconv.FormatInt(tctx.Host.Databases.Epoch(), 10) != liveInc {
-				return
-			}
-			for _, pr := range p.Roots {
-				if pr.ID != "" && pr.Kind != project.RootKindOutside {
-					attachedRoots[pr.ID] = true
-				}
-			}
-		} else if tctx.Host.Databases != nil {
-			liveInc = strconv.FormatInt(tctx.Host.Databases.Epoch(), 10)
 		}
-		var roots []scanrecords.RootScope
-		for _, r := range tctx.Source.Roots {
-			if r.Outside || r.ID == "" {
-				continue
-			}
-			if len(attachedRoots) > 0 && !attachedRoots[r.ID] {
-				continue
-			}
-			canonical, err := scanbase.CanonicalPath(r.Path)
-			if err != nil {
-				canonical = r.Path
-			}
-			roots = append(roots, scanrecords.RootScope{
-				ProjectID:       projectID,
-				RootID:          r.ID,
-				RootIncarnation: liveInc,
-				CanonicalPath:   canonical,
-				Audience:        scanbase.BoundAudience(tctx.Identity.SessionID, tctx.ProfileID()),
-			})
-		}
-		scanProvider.BindSession(readers, projectID, roots)
+		scanProvider.BindSession(readers, scanrecords.SessionSummaryScope{
+			ProjectID:  projectID,
+			SessionID:  sessionID,
+			Authorized: authorized,
+		})
 	})
 	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory); err != nil {
 		return err

@@ -33,6 +33,17 @@ type RootScope struct {
 	Partial bool
 }
 
+// SessionSummaryScope authorizes session-level scan_status summary reads
+// independently of whether project roots are mounted in the session. Summary
+// rows expose only aggregate pass status and open/reopened counts by closed
+// severity, never finding details, paths, or rules, and never serve as
+// recipient workflow gate proofs.
+type SessionSummaryScope struct {
+	ProjectID  string
+	SessionID  string
+	Authorized bool
+}
+
 // PassStore supplies durable frozen pass metadata and per-pass completeness.
 // In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
@@ -124,15 +135,15 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 }
 
 // BindSession attaches the session-level scan_status reader for records.db
-// scoped explicitly to projectID and its accessible roots.
-func (p *Provider) BindSession(readers *recordrelations.Readers, projectID string, projectRoots []RootScope) {
+// authorized by session and project scope independently of root mounting.
+func (p *Provider) BindSession(readers *recordrelations.Readers, scope SessionSummaryScope) {
 	if readers == nil || p == nil {
 		return
 	}
-	pid := strings.TrimSpace(projectID)
-	roots := append([]RootScope(nil), projectRoots...)
+	scope.ProjectID = strings.TrimSpace(scope.ProjectID)
+	scope.SessionID = strings.TrimSpace(scope.SessionID)
 	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
-		return p.readScanStatus(ctx, pid, roots, req)
+		return p.readScanStatus(ctx, scope, req)
 	}
 }
 
