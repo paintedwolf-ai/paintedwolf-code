@@ -93,13 +93,21 @@ func (tx *transaction) mark(deps proof) {
 }
 
 func (s *session) rollbackUncommitted(ctx context.Context) {
-	if s == nil || s.store.c == nil {
+	if s == nil {
 		return
 	}
-	if !s.store.autocommit() {
-		_, _ = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	if s.records != nil {
+		s.records.DiscardStaged()
 	}
 	s.discard(0)
+	if s.inStep {
+		s.pendingRollback = true
+		s.store.tx.requests = nil
+		return
+	}
+	if s.store.c != nil && !s.store.autocommit() {
+		_, _ = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	}
 	s.store.releaseWriter()
 	s.store.tx = transaction{}
 }
@@ -149,6 +157,12 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.rollbackUncommitted(ctx)
 		return classify(RecordsCopyRefused, ref)
 	}
+	if s.records != nil && s.records.HasStagedMutations() {
+		if err := s.settleStagedRecords(ctx); err != nil {
+			s.rollbackUncommitted(ctx)
+			return err
+		}
+	}
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
 		if s.store.in.ApplyRequests == nil {
@@ -177,6 +191,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if !s.store.tx.dirty {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
+		}
+		if s.records != nil {
+			s.records.DiscardStaged()
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
@@ -276,6 +293,9 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		saved := proof{}
 		saved.merge(tx.deps)
 		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending), requests: len(tx.requests)})
+		if s.records != nil {
+			s.records.PushSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
@@ -285,10 +305,19 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		tx.deps.merge(m.deps)
 		tx.requests = tx.requests[:m.requests]
 		tx.marks = tx.marks[:index+1]
+		if s.records != nil {
+			s.records.RollbackSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
+		if s.records != nil {
+			s.records.ReleaseSavepoint(p.Savepoint)
+		}
 	case "ROLLBACK":
 		s.discard(0)
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.releaseWriter()
 		*tx = transaction{}
 	case "BEGIN":

@@ -50,6 +50,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		delete(s.store.generations, alias)
 		delete(s.store.policy.Schemas, alias)
 		delete(s.store.policy.Sourceless, alias)
+		delete(s.store.policy.RecordsSchemas, alias)
 		return l.Close()
 	}
 	if len(tokens) != 3 || !strings.EqualFold(tokens[1], "as") || len(s.store.leases) >= sqlconn.MaxAttached || s.store.leases[alias] != nil || s.retired[alias] {
@@ -98,6 +99,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 				}
 				delete(s.store.policy.Schemas, alias)
 				delete(s.store.policy.Sourceless, alias)
+				delete(s.store.policy.RecordsSchemas, alias)
 				s.module.Unbind(alias)
 				s.records.Unbind(alias)
 				return
@@ -105,6 +107,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		}
 		delete(s.store.policy.Schemas, alias)
 		delete(s.store.policy.Sourceless, alias)
+		delete(s.store.policy.RecordsSchemas, alias)
 		delete(s.store.generations, alias)
 		delete(s.store.leases, alias)
 		s.module.Unbind(alias)
@@ -138,6 +141,9 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		return err
 	}
 	s.records.BindReach(alias, l.Reach)
+	if l.Records && len(s.store.policy.WritableRecords) > 0 {
+		s.records.BindWriteSpecs(alias, s.store.policy.WritableRecords)
+	}
 	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
 		return fail(Admission, "cannot open authorized peer")
 	}
@@ -158,6 +164,9 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	}
 	s.store.policy.Schemas[alias] = true
 	s.store.policy.Sourceless[alias] = l.Records
+	if l.Records {
+		s.store.policy.RecordsSchemas[alias] = true
+	}
 	if err := s.store.identity(ctx, alias); err != nil {
 		return err
 	}

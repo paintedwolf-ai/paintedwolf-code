@@ -70,7 +70,11 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	}
 	if errors.Is(err, errQuit) {
 		err = nil
-	} else if err != nil {
+	}
+	if err == nil {
+		err = s.settleInvocationEnd(ctx)
+	}
+	if err != nil {
 		err = &StatementError{Index: max(1, s.statements), Err: err}
 	}
 	return s.result, err
@@ -155,6 +159,15 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 			s.copyState.RecordRead(rel)
 		}
 	}
+	if p.HasRequestWrites() {
+		if copyErr := s.checkRequestWriteCopyPreStep(p, nonPersistable); copyErr != nil {
+			return copyErr
+		}
+		s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
+			return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, s.store.in.IsMintedID, nonPersistable)
+		})
+		defer s.records.SetCopyCheck(nil)
+	}
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
@@ -165,15 +178,25 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	if p.Intent != "" && deps.incomplete() {
 		return errors.New("incomplete edit selection")
 	}
-	if err := s.execute(ctx, p, deps); err != nil {
+	s.inStep = true
+	execErr := s.execute(ctx, p, deps)
+	s.inStep = false
+	if s.pendingRollback {
+		s.pendingRollback = false
+		s.rollbackUncommitted(ctx)
+	}
+	if execErr != nil {
+		if auto && p.HasRequestWrites() {
+			s.rollbackUncommitted(ctx)
+		}
 		if s.records.Untrusted() {
 			s.result.Untrusted = true
 			s.copyState.MarkUntrusted()
 		}
 		if cause := s.records.Failure(); cause != nil {
-			return errors.Join(cause, err)
+			return errors.Join(cause, execErr)
 		}
-		return err
+		return execErr
 	}
 	if s.records.Untrusted() {
 		s.result.Untrusted = true

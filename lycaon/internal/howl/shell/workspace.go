@@ -54,10 +54,13 @@ type session struct {
 	result        Result
 	module        *graphsql.Module
 	records       *recordsql.Module
-	copyState     *CopyState
-	unregister    func()
-	deadlineAfter sqlconn.After
-	release       func()
+	copyState              *CopyState
+	unregister             func()
+	inStep                 bool
+	pendingRollback        bool
+	pendingEndReservations []Reservation
+	deadlineAfter          sqlconn.After
+	release                func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -158,11 +161,47 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		return nil, err
 	}
 	s.records.BindReach("main", main.Reach)
+	writableRecords := make(map[string]recordrelations.WriteSpec, len(in.WritableRecords))
+	reservedNames := make(map[string]bool, len(in.ReservedRequestNames)+len(in.WritableRecords))
+	for k, spec := range in.WritableRecords {
+		folded := admit.Fold(k)
+		c := spec.Canonicalize()
+		if c.Relation == "" {
+			c.Relation = recordrelations.Name(folded)
+		}
+		writableRecords[folded] = c
+		reservedNames[folded] = true
+	}
+	for _, name := range in.ReservedRequestNames {
+		if name != "" {
+			reservedNames[admit.Fold(name)] = true
+		}
+	}
+	if main.Records && len(writableRecords) > 0 {
+		s.records.BindWriteSpecs("main", writableRecords)
+	}
+	if in.IDMinter != nil {
+		s.records.SetIDMinter(in.IDMinter)
+	}
 	ro := readonly || main.ReadOnly
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
 		ro = true
 	}
-	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
+	recordsSchemas := map[string]bool{}
+	if main.Records {
+		recordsSchemas["main"] = true
+	}
+	s.store.policy = admit.Policy{
+		ReadOnly:             ro,
+		Records:              main.Records,
+		Objects:              map[string]schema.Object{},
+		Schemas:              map[string]bool{"main": true, "temp": true, "howl": true},
+		Sourceless:           map[string]bool{"main": main.Records},
+		Reach:                main.Reach,
+		WritableRecords:      writableRecords,
+		ReservedRequestNames: reservedNames,
+		RecordsSchemas:       recordsSchemas,
+	}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}

@@ -28,6 +28,7 @@ type Module struct {
 	readCols  map[string]map[string]bool
 	untrusted bool
 	failure   error
+	staging   *stagingState
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -49,7 +50,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 		return nil, err
 	}
 	tables := map[recordrelations.Name]recordrelations.Table{}
-	m := &Module{objects: map[string]relation{}, readers: map[string]*recordrelations.Readers{}, reach: map[string]*recordrelations.Reach{}}
+	m := &Module{objects: map[string]relation{}, readers: map[string]*recordrelations.Readers{}, reach: map[string]*recordrelations.Reach{}, staging: newStagingState()}
 	for _, o := range append(roots, records...) {
 		if o.Kind != schema.Record {
 			continue
@@ -95,6 +96,9 @@ func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
 	delete(m.reach, alias)
+	if m.staging != nil {
+		delete(m.staging.specs, strings.ToLower(alias))
+	}
 }
 
 // Begin starts a statement: each reader runs at most once per distinct
@@ -197,6 +201,7 @@ func (t *table) Destroy() error    { return errors.New("protected record relatio
 type cursor struct {
 	t                 *table
 	rows              []recordrelations.ReadRow
+	rowIDs            []int64
 	args              []any
 	offset            int
 	untrustedEligible bool
@@ -253,27 +258,33 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: column}
 		}
 	}
-	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
-	rows, ok := t.m.reads[key]
-	if !ok {
-		var err error
-		t.m.Calls++
-		rows, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
-		if err != nil {
-			return err
-		}
-		visible := len(t.rel.catalog.Columns)
-		for _, row := range rows {
-			if len(row.Values) != visible {
-				return fmt.Errorf("invalid width in %s", t.rel.object.Name)
+	spec, writable := t.writeSpec()
+	var rows []recordrelations.ReadRow
+	if !writable || !spec.ReadBackStagedOnly {
+		key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
+		var ok bool
+		rows, ok = t.m.reads[key]
+		if !ok {
+			var err error
+			t.m.Calls++
+			rows, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
+			if err != nil {
+				return err
 			}
+			visible := len(t.rel.catalog.Columns)
+			for _, row := range rows {
+				if len(row.Values) != visible {
+					return fmt.Errorf("invalid width in %s", t.rel.object.Name)
+				}
+			}
+			if reach := t.m.reach[t.alias]; reach != nil {
+				rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
+			}
+			t.m.reads[key] = rows
 		}
-		if reach := t.m.reach[t.alias]; reach != nil {
-			rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
-		}
-		t.m.reads[key] = rows
 	}
-	c.rows, c.offset = rows, 0
+	c.rows, c.rowIDs = t.overlayStagedRows(rows)
+	c.offset = 0
 	c.untrustedEligible = t.hasUntrustedRead()
 	c.observeRow()
 	c.args = make([]any, len(t.rel.catalog.Arguments))
@@ -325,8 +336,13 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 	}
 	return nil, errors.New("invalid record column")
 }
-func (c *cursor) Rowid() (int64, error) { return int64(c.offset + 1), nil }
-func (c *cursor) Close() error          { c.rows, c.args = nil, nil; return nil }
+func (c *cursor) Rowid() (int64, error) {
+	if c.offset >= 0 && c.offset < len(c.rowIDs) {
+		return c.rowIDs[c.offset], nil
+	}
+	return int64(c.offset + 1), nil
+}
+func (c *cursor) Close() error { c.rows, c.rowIDs, c.args = nil, nil, nil; return nil }
 
 // readCacheKey encodes alias, relation name, and the full typed equality map
 // unambiguously so distinct filters (such as sha="a subject:b" vs sha="a" and
