@@ -66,6 +66,37 @@ func TestApprovalGrantsMapsBoundedLeasesAndUnavailableRoot(t *testing.T) {
 	if !byID["grant-missing"].Unavailable {
 		t.Fatalf("missing root should be unavailable: %+v", byID["grant-missing"])
 	}
+	if _, hasResolved := byID["grant-root"].Subject.Targets[0].Details["resolved_path"]; hasResolved {
+		t.Fatalf("shipped record without ApprovedPath should omit resolved_path: %+v", byID["grant-root"].Subject.Targets[0].Details)
+	}
+}
+
+func TestApprovalGrantsPreservesGrantedSpellingAndResolvedScope(t *testing.T) {
+	canonical := t.TempDir()
+	approved := filepath.Join("/tmp", "alias", filepath.Base(canonical))
+	now := time.Now().UTC()
+	grants := approvals.ApprovalGrants([]hitl.ApprovalGrant{
+		{
+			ID:           "grant-alias",
+			Scope:        hitl.ApprovalGrantScopeDevice,
+			Predicate:    hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: canonical, Path: &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: true}},
+			ApprovedPath: approved,
+			Title:        "Allow on this device for 30 days",
+			GrantedAt:    now,
+		},
+	})
+	if len(grants) != 1 {
+		t.Fatalf("grants = %+v, want 1", grants)
+	}
+	got := grants[0]
+	if got.Unavailable {
+		t.Fatalf("alias grant with existing canonical root marked unavailable: %+v", got)
+	}
+	details := got.Subject.Targets[0].Details
+	if got.Subject.Title != approved || got.Subject.Targets[0].Label != approved ||
+		details["path"] != approved || details["resolved_path"] != canonical {
+		t.Fatalf("unexpected aliased path subject: %+v", got.Subject)
+	}
 }
 
 func TestApprovalGrantsMapsStructuredSubjectsAndSocketUnavailable(t *testing.T) {

@@ -293,6 +293,10 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 		}
 		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 		coverage := "writes within `" + root + "`"
+		approvedPath := ""
+		if raw := strings.TrimSpace(rawRoot); raw != "" && raw != root {
+			approvedPath = raw
+		}
 		grant := hitl.ApprovalGrant{
 			Scope:         scope,
 			Predicate:     hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: root, Path: pathPred},
@@ -303,6 +307,7 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 			GrantedAt:     now,
 			Witness:       idWitness,
 			ReaskWhen:     reaskWhen,
+			ApprovedPath:  approvedPath,
 		}
 		var rung hitl.ApprovalOptionRung
 		switch scope {
@@ -482,7 +487,11 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	if grant.Predicate.Path != nil && strings.TrimSpace(grant.Predicate.Path.Path) != "" {
 		cp := *grant.Predicate.Path
-		if canonical := pathgrant.Canonical(cp.Path); canonical != "" {
+		raw := strings.TrimSpace(cp.Path)
+		if canonical := pathgrant.Canonical(raw); canonical != "" {
+			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
+				grant.ApprovedPath = raw
+			}
 			cp.Path = canonical
 			grant.Predicate.Pattern = canonical
 		}
@@ -490,7 +499,11 @@ func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 		return grant
 	}
 	if ApprovalCategory(grant.Predicate.Category) == ApprovalCategoryPath {
-		if canonical := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir); canonical != "" {
+		raw := strings.TrimSpace(grant.Predicate.Pattern)
+		if canonical := resolveGrantPath(raw, grant.ProjectDir); canonical != "" {
+			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
+				grant.ApprovedPath = raw
+			}
 			grant.Predicate.Pattern = canonical
 			grant.Predicate.Path = &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: false}
 		}
