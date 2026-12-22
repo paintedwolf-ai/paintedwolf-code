@@ -47,7 +47,7 @@ class DispatchIdentity(unittest.TestCase):
 
     def test_dco_dispatches_require_an_exact_target_marker(self):
         spec = workflow('dco')
-        self.assertEqual(set(spec.dispatch_inputs()), {'pull_request', 'pull_request_sha', 'queue_ref', 'queue_sha'})
+        self.assertEqual(set(spec.dispatch_inputs()), {'pull_request', 'pull_request_sha', 'queue_ref', 'queue_sha', 'automatic_recovery'})
         for number, head, ref, queue in product(('', '3', '4'), ('', HEAD, OLD), ('', REF), ('', HEAD, OLD)):
             marker = title('dco', pull_request=number, pull_request_sha=head, queue_ref=ref, queue_sha=queue)
             self.assertEqual(marker, identity.DCO.format(ref, queue, number, (number and head) or '-'))
