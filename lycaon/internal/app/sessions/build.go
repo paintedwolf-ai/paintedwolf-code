@@ -138,8 +138,20 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		slog.WarnContext(ctx, "session work areas awaiting migration", "error", err)
 	}
 	mgr.SetScratchFolders(folders)
+	scratchQuota := scratchexport.NewSessionQuota(256 << 20)
+	scratchQuota.SetDiskUsageFunc(func(ctx context.Context, sessionID string) (int64, bool) {
+		scratchDir, _, exists, err := folders.ExistingScratchExportDirs(ctx, sessionID)
+		if err != nil || !exists || scratchDir == "" {
+			return 0, false
+		}
+		used, err := scratchexport.MeasureScratchDirBytes(scratchDir)
+		if err != nil {
+			return 0, false
+		}
+		return used, true
+	})
 	mgr.ToolContext.SetScratchExport(scratchexport.NewService(
-		scratchexport.NewSessionQuota(256<<20),
+		scratchQuota,
 		scratchexport.FileOutcomes{MetaRoot: func(ctx context.Context, sessionID string) (string, error) {
 			_, metaRoot, exists, err := folders.ExistingScratchExportDirs(ctx, sessionID)
 			if err != nil || !exists {

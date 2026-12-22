@@ -288,3 +288,13 @@ func (s *Service) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessio
 	}
 	return s.Publisher.Recover(ctx, hostMetaRoot, scratchRoot, sessionID)
 }
+
+// ForgetSession releases in-memory quota state for a deleted session.
+func (s *Service) ForgetSession(sessionID string) {
+	if s == nil || s.Publisher == nil || s.Publisher.Quota == nil {
+		return
+	}
+	if forgetter, ok := s.Publisher.Quota.(interface{ ForgetSession(string) }); ok {
+		forgetter.ForgetSession(strings.TrimSpace(sessionID))
+	}
+}

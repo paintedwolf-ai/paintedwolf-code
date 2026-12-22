@@ -65,7 +65,18 @@ func (l *WaitSubscriptions) outputIdleConditionOutcome(sessionID string, cond aw
 	}
 	handle := strings.TrimSpace(cond.Handles[0])
 	known, running, hasOutput, lastActivity := activity(sessionID, handle)
-	if !known || !running {
+	if !known {
+		// Disappearance after admission (restart, prune, close, or disposal)
+		// never certifies a clean exit or idle interval.
+		return awaitstore.Condition{
+			Kind:    string(WaitTriggerOutputIdle),
+			Outcome: "unavailable",
+			Handle:  handle,
+			Handles: []string{handle},
+			IdleMS:  cond.IdleMS,
+		}, true
+	}
+	if !running {
 		return awaitstore.Condition{
 			Kind:    string(WaitTriggerOutputIdle),
 			Outcome: "ended",

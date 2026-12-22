@@ -193,8 +193,11 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		t.Fatalf("replay of late-failed verify re-executed producer: count=%d want %d", n, execBeforeLate+1)
 	}
 
-	// 5. Background/parked verify response must NEVER be published as completed
-	// save_as success: preserve handle with pending status and write no scratch file!
+	// 5. Background verify response with NO durable pending-verify settlement owner
+	// (program_attend returns State:"running" without continuing/parking a pending
+	// verify binding) must NEVER be published as completed save_as success OR an
+	// orphaned save_as_pending promise: it must fail explicitly with export_error
+	// and write no scratch file.
 	bgTool := &native.VerifyTool{
 		Programs:        f.Runtime,
 		DeclaredCommand: func(string) string { return "sleep 5 &" },
@@ -209,14 +212,22 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 			Status string `json:"status"`
 			Handle string `json:"handle"`
 		} `json:"save_as_pending"`
+		ExportError *struct {
+			Code               string `json:"code"`
+			OperationCompleted bool   `json:"operation_completed"`
+			RerunOperation     bool   `json:"rerun_operation"`
+		} `json:"export_error"`
 		Saved *scratchexport.SavedSummary `json:"saved"`
 	}
 	testutil.FailErr(t, "unmarshal bg verify response", json.Unmarshal([]byte(bgRaw), &bgEnv))
 	if bgEnv.Saved != nil {
-		t.Fatalf("background/parked verify must NEVER publish start receipt as completed save_as success: %s", bgRaw)
+		t.Fatalf("background verify must NEVER publish start receipt as completed save_as success: %s", bgRaw)
 	}
-	if bgEnv.SaveAsPending == nil || bgEnv.SaveAsPending.Status != "pending" || bgEnv.SaveAsPending.Path != "@scratch/verify-bg.json" || bgEnv.SaveAsPending.Handle == "" {
-		t.Fatalf("expected save_as_pending with preserved handle, got: %s", bgRaw)
+	if bgEnv.SaveAsPending != nil {
+		t.Fatalf("background verify without durable settlement owner must NOT emit orphaned save_as_pending: %s", bgRaw)
+	}
+	if bgEnv.ExportError == nil || bgEnv.ExportError.Code != "SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED" || bgEnv.ExportError.OperationCompleted || bgEnv.ExportError.RerunOperation {
+		t.Fatalf("expected explicit non-completed export_error for unowned pending verify, got: %s", bgRaw)
 	}
 	if _, statErr := os.Lstat(filepath.Join(scratchDir, "verify-bg.json")); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("background/parked verify must not write scratch file before settlement: %v", statErr)
@@ -995,6 +1006,15 @@ func TestUnsettledVerifyLifecycleFailsClosedOnUnknownInFlightState(t *testing.T)
 		unsettled, handle := native.UnsettledVerifyLifecycle(raw, tools.ToolContext{})
 		if !unsettled || handle != "p2" {
 			t.Errorf("state %q: UnsettledVerifyLifecycle = (%v, %q), want (true, p2)", state, unsettled, handle)
+		}
+	}
+
+	// Terminal parent with surviving BackgroundJobs MUST NOT remain unsettled
+	// (no durable pending-verify owner exists for a terminal parent).
+	for _, terminal := range []string{"completed", "failed", "interrupted", "cancelled"} {
+		raw := `{"program_id":"p3","state":"` + terminal + `","background_jobs":[{"handle":"bg-surviving-1"}]}`
+		if unsettled, handle := native.UnsettledVerifyLifecycle(raw, tools.ToolContext{}); unsettled || handle != "" {
+			t.Errorf("terminal state %q with surviving background_jobs: got (%v, %q), want (false, \"\")", terminal, unsettled, handle)
 		}
 	}
 }

@@ -105,6 +105,13 @@ type LiveOutputSink interface {
 	MaxSessionBytes() int64
 }
 
+// LiveRetainedBytesProvider is optionally implemented by LiveOutputSink to
+// report durably retained session_output_views bytes (ordinary result views,
+// reach views, and finalized live views) so live views share MaxSessionBytes.
+type LiveRetainedBytesProvider interface {
+	SessionRetainedBytes(ctx context.Context, sessionID string) int64
+}
+
 // liveOutputState coordinates coalesced publication without ever inverting
 // lock order with processTable.mu:
 //   - closed / finalized are lock-free atomics used to fence writes after disposal.
@@ -171,6 +178,22 @@ func (r *Registry) ReleaseLiveOutputBudget(sessionID, handle string) {
 		return
 	}
 	r.Output.releaseLiveBudget(sessionID, handle)
+}
+
+// LiveOutputBudgetBytes returns the currently charged live-output bytes (on-disk
+// leaves plus pending replacement reservations) for sessionID.
+func (r *Registry) LiveOutputBudgetBytes(sessionID string) int64 {
+	if r == nil || r.Output == nil {
+		return 0
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	r.Output.liveBudgetMu.Lock()
+	defer r.Output.liveBudgetMu.Unlock()
+	var total int64
+	for _, hb := range r.Output.liveBudget[sessionID] {
+		total += hb.total()
+	}
+	return total
 }
 
 func (r *Output) releaseLiveBudget(sessionID, handle string) {
@@ -526,8 +549,21 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	// Atomically reserve peak aggregate session byte budget BEFORE writing any
 	// file so competing handles cannot concurrently overcommit MaxSessionBytes,
 	// shrinks are not released until rename commits, and partial failures retain
-	// exact per-leaf disk charges.
-	capped := r.reserveLiveBudget(proc.SessionID, proc.Handle, dataFiles, sink.MaxSessionBytes())
+	// exact per-leaf disk charges. Subtract durably retained session_output_views
+	// bytes when available so live views contend fairly with ordinary result views.
+	effectiveMax := sink.MaxSessionBytes()
+	if effectiveMax > 0 {
+		if provider, ok := sink.(LiveRetainedBytesProvider); ok {
+			retained := provider.SessionRetainedBytes(ctx, proc.SessionID)
+			if retained > 0 {
+				effectiveMax -= retained
+				if effectiveMax < 0 {
+					effectiveMax = 0
+				}
+			}
+		}
+	}
+	capped := r.reserveLiveBudget(proc.SessionID, proc.Handle, dataFiles, effectiveMax)
 	defer r.finishLiveBudgetReservation(proc.SessionID, proc.Handle)
 
 	if hook := st.testBeforeWriteHook; hook != nil {
@@ -629,6 +665,9 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	st.published.Store(true)
 	if finalize && retainErr == nil {
 		st.finalized.Store(true)
+		// Durable ownership has transferred to session_output_views; release
+		// the transient live-output charge so ended bytes are charged once.
+		r.releaseLiveBudget(proc.SessionID, proc.Handle)
 	}
 	return retainErr
 }

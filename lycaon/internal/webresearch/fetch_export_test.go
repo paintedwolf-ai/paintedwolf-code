@@ -300,3 +300,84 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		t.Fatalf("slice.txt = %q, want %q", string(sliceBytes), wantSlice)
 	}
 }
+
+func TestFetchURLImageSaveAsReturnsExplicitExportFailureWithoutLosingVisual(t *testing.T) {
+	recordGate(t, true)
+	// Minimal valid 1x1 PNG.
+	png1x1 := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+		0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+		0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(png1x1)
+	}))
+	defer srv.Close()
+
+	scratchRoot := t.TempDir()
+	metaRoot := t.TempDir()
+	outcomes := scratchexport.FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return metaRoot, nil }}
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
+
+	reg := tools.NewDefaultRegistry()
+	crawler := NewCrawler(func(ctx context.Context, req outboundhttp.Request) (outboundhttp.Response, error) {
+		return loopbackOnlyExchange(ctx, req)
+	})
+	crawler.interval = 0
+	testutil.FailErr(t, "register fetch_url", registerFetchTool(reg, ToolDeps{
+		Crawler:     crawler,
+		FetchBudget: NewFetchBudget(DefaultFetchURLLimits()),
+	}))
+
+	tc := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-img-1"},
+		Identity:   tools.InvocationIdentity{SessionID: "sess-img", ToolCallID: "call-img-1"},
+		Effects:    tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           scratchRoot,
+			SessionScratchExportMetaDir: metaRoot,
+			ScratchExport:               svc,
+			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			MaxToolSpillBytes:           64 << 20,
+		},
+	}
+
+	raw, err := reg.Run(t.Context(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/pixel.png",
+		"save_as": "pixel.txt",
+	}, tc)
+	testutil.FailErr(t, "fetch_url image with save_as", err)
+	if hits.Load() != 1 {
+		t.Fatalf("HTTP hits = %d, want 1", hits.Load())
+	}
+	if tc.Effects.Out.Visual == nil || len(tc.Effects.Out.Visual.Bytes) == 0 {
+		t.Fatal("fetch_url image with save_as lost visual capture")
+	}
+	var env map[string]any
+	testutil.FailErr(t, "decode image export fallback", json.Unmarshal([]byte(raw), &env))
+	if env["mode"] != "visual" {
+		t.Fatalf("expected visual receipt preserved, got %+v", env)
+	}
+	expErr, ok := env["export_error"].(map[string]any)
+	if !ok || expErr["code"] != "SCRATCH_EXPORT_INVALID_FORMAT" || expErr["operation_completed"] != true {
+		t.Fatalf("expected explicit SCRATCH_EXPORT_INVALID_FORMAT export_error, got %+v", env["export_error"])
+	}
+	// Replay must return the exact recorded outcome without re-fetching.
+	replay, err := reg.Run(t.Context(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/pixel.png",
+		"save_as": "pixel.txt",
+	}, tc)
+	testutil.FailErr(t, "replay fetch_url image save_as", err)
+	if hits.Load() != 1 {
+		t.Fatalf("replay re-fetched image: HTTP hits = %d, want 1", hits.Load())
+	}
+	if replay != raw {
+		t.Fatalf("replay output differed from initial fallback:\ngot:  %s\nwant: %s", replay, raw)
+	}
+}

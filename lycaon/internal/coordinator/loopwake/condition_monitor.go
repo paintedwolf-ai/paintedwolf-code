@@ -29,9 +29,12 @@ func startConditionMonitor(ctx context.Context, loop *WaitSubscriptions, store *
 }
 
 func hasActiveCondition(conditions []awaitstore.Condition) bool {
+	return hasProbeCondition(conditions) || hasConditionKind(conditions, WaitTriggerOutputIdle)
+}
+
+func hasProbeCondition(conditions []awaitstore.Condition) bool {
 	return hasConditionKind(conditions, WaitTriggerHTTPReady) ||
-		hasConditionKind(conditions, WaitTriggerPortReady) ||
-		hasConditionKind(conditions, WaitTriggerOutputIdle)
+		hasConditionKind(conditions, WaitTriggerPortReady)
 }
 
 func hasConditionKind(conditions []awaitstore.Condition, kind WaitTrigger) bool {
@@ -43,17 +46,78 @@ func hasConditionKind(conditions []awaitstore.Condition, kind WaitTrigger) bool 
 	return false
 }
 
+type dueConditionKinds struct {
+	probe   bool
+	process bool
+	idle    bool
+}
+
 func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease) {
 	defer confine.ForgetEgressAction(lease.SessionID, lease.ToolCallID)
-	delay := conditionProbeStart
+	hasProbe := hasProbeCondition(lease.Conditions)
+	hasProcess := hasConditionKind(lease.Conditions, WaitTriggerProcessDone)
+	hasIdle := hasConditionKind(lease.Conditions, WaitTriggerOutputIdle)
+
+	now := loop.clock().Now()
+	probeDelay := conditionProbeStart
+	probeNextAt := now
+	processNextAt := now
+	idleNextAt := now
+
 	for {
-		if reconcileWaitConditions(ctx, loop, store, lease) {
+		now = loop.clock().Now()
+		due := dueConditionKinds{
+			probe:   hasProbe && !now.Before(probeNextAt),
+			process: hasProcess && !now.Before(processNextAt),
+			idle:    hasIdle && !now.Before(idleNextAt),
+		}
+		if reconcileWaitConditionsDue(ctx, loop, store, lease, due) {
 			return
 		}
-		if !hasActiveCondition(lease.Conditions) {
-			delay = 30 * time.Second
-		} else if idleDelay, ok := nextOutputIdleDelay(loop, lease); ok && idleDelay < delay {
-			delay = idleDelay
+		now = loop.clock().Now()
+		if due.probe {
+			probeNextAt = now.Add(probeDelay)
+			if probeDelay < conditionProbeMax {
+				probeDelay *= 2
+				if probeDelay > conditionProbeMax {
+					probeDelay = conditionProbeMax
+				}
+			}
+		}
+		if due.process {
+			processNextAt = now.Add(30 * time.Second)
+		}
+		if hasIdle {
+			if idleDelay, ok := nextOutputIdleDelay(loop, lease); ok {
+				idleNextAt = now.Add(idleDelay)
+			} else {
+				idleNextAt = now.Add(conditionProbeStart)
+			}
+		}
+
+		var nextWake time.Time
+		haveWake := false
+		consider := func(t time.Time) {
+			if !haveWake || t.Before(nextWake) {
+				nextWake = t
+				haveWake = true
+			}
+		}
+		if hasProbe {
+			consider(probeNextAt)
+		}
+		if hasProcess {
+			consider(processNextAt)
+		}
+		if hasIdle {
+			consider(idleNextAt)
+		}
+		delay := 30 * time.Second
+		if haveWake {
+			delay = nextWake.Sub(now)
+			if delay < 0 {
+				delay = 0
+			}
 		}
 		timerFired := make(chan struct{})
 		stopTimer := loop.clock().AfterFunc(delay, func() { close(timerFired) })
@@ -63,18 +127,16 @@ func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awai
 			return
 		case <-timerFired:
 		}
-		if delay < conditionProbeMax {
-			delay *= 2
-			if delay > conditionProbeMax {
-				delay = conditionProbeMax
-			}
-		}
 	}
 }
 
 // Reconciliation stops only for a terminal lease or a completed settlement.
 // Store failures leave the host monitor alive for a later retry.
 func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease) bool {
+	return reconcileWaitConditionsDue(ctx, loop, store, lease, dueConditionKinds{probe: true, process: true, idle: true})
+}
+
+func reconcileWaitConditionsDue(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease, due dueConditionKinds) bool {
 	if ctx.Err() != nil {
 		return true
 	}
@@ -86,11 +148,26 @@ func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store
 		return true
 	}
 	for _, condition := range lease.Conditions {
-		winner, terminal := conditionOutcome(ctx, lease, condition)
-		if condition.Kind == "process_done" && len(condition.Handles) > 0 {
+		var winner awaitstore.Condition
+		var terminal bool
+		switch condition.Kind {
+		case string(WaitTriggerHTTPReady), string(WaitTriggerPortReady):
+			if !due.probe {
+				continue
+			}
+			winner, terminal = conditionOutcome(ctx, lease, condition)
+		case string(WaitTriggerProcessDone):
+			if !due.process || len(condition.Handles) == 0 {
+				continue
+			}
 			winner, terminal = loop.processConditionOutcome(ctx, lease.SessionID, condition)
-		} else if condition.Kind == string(WaitTriggerOutputIdle) && len(condition.Handles) == 1 {
+		case string(WaitTriggerOutputIdle):
+			if !due.idle || len(condition.Handles) != 1 {
+				continue
+			}
 			winner, terminal = loop.outputIdleConditionOutcome(lease.SessionID, condition)
+		default:
+			continue
 		}
 		if !terminal {
 			continue

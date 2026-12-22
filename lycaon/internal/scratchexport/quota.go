@@ -2,7 +2,11 @@ package scratchexport
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -53,10 +57,55 @@ type Quota interface {
 	Settle(ctx context.Context, sessionID, occurrenceID string, finalBytes int64) error
 }
 
+// MeasureScratchDirBytes sums regular file sizes currently occupied inside
+// scratchRoot, skipping symlinks, non-regular entries, and the private
+// InternalDirName staging area so in-flight staged files are not double-counted
+// against active reservations or holds.
+func MeasureScratchDirBytes(scratchRoot string) (int64, error) {
+	scratchRoot = strings.TrimSpace(scratchRoot)
+	if scratchRoot == "" {
+		return 0, nil
+	}
+	var total int64
+	err := filepath.WalkDir(scratchRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, fs.ErrNotExist) {
+				return nil
+			}
+			return walkErr
+		}
+		if d.IsDir() {
+			if path != scratchRoot && d.Name() == InternalDirName {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if size := info.Size(); size > 0 {
+			total += size
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	return total, err
+}
+
 // SessionQuota is a thread-safe per-session byte quota tracker with idempotent
-// per-occurrence settlement.
+// per-occurrence settlement and optional live disk-usage reconciliation.
 type SessionQuota struct {
 	maxBytes int64
+	diskUsed func(ctx context.Context, sessionID string) (int64, bool)
 
 	mu       sync.Mutex
 	used     map[string]int64
@@ -74,6 +123,35 @@ func NewSessionQuota(maxBytes int64) *SessionQuota {
 		used:     make(map[string]int64),
 		reserved: make(map[string]map[string]int64),
 		settled:  make(map[string]map[string]int64),
+	}
+}
+
+// SetDiskUsageFunc installs a live occupied-bytes reader for session scratch
+// directories so existing files, deletions, clears, and restarts are reflected
+// accurately without resetting live charges or leaking deleted bytes.
+func (q *SessionQuota) SetDiskUsageFunc(fn func(ctx context.Context, sessionID string) (int64, bool)) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.diskUsed = fn
+	q.mu.Unlock()
+}
+
+func (q *SessionQuota) refreshDiskUsed(ctx context.Context, sessionID string) {
+	q.mu.Lock()
+	fn := q.diskUsed
+	q.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	if bytes, ok := fn(ctx, sessionID); ok {
+		if bytes < 0 {
+			bytes = 0
+		}
+		q.mu.Lock()
+		q.used[sessionID] = bytes
+		q.mu.Unlock()
 	}
 }
 
@@ -126,6 +204,7 @@ func (q *SessionQuota) Available(ctx context.Context, sessionID string) (int64, 
 	if ctx != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
+	q.refreshDiskUsed(ctx, sessionID)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	avail := q.maxBytes - q.used[sessionID] - q.reservedSumLocked(sessionID)
@@ -146,6 +225,7 @@ func (q *SessionQuota) Reserve(ctx context.Context, sessionID, occurrenceID stri
 	if bytes < 0 {
 		return nil, fmt.Errorf("%w: negative reservation %d", ErrQuotaExceeded, bytes)
 	}
+	q.refreshDiskUsed(ctx, sessionID)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if _, done := q.settled[sessionID][occurrenceID]; done {
@@ -218,8 +298,8 @@ func (q *SessionQuota) Settle(ctx context.Context, sessionID, occurrenceID strin
 		finalBytes = 0
 	}
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	if _, done := q.settled[sessionID][occurrenceID]; done {
+		q.mu.Unlock()
 		return nil
 	}
 	delete(q.reserved[sessionID], occurrenceID)
@@ -227,7 +307,14 @@ func (q *SessionQuota) Settle(ctx context.Context, sessionID, occurrenceID strin
 		q.settled[sessionID] = make(map[string]int64)
 	}
 	q.settled[sessionID][occurrenceID] = finalBytes
-	q.used[sessionID] += finalBytes
+	hasDisk := q.diskUsed != nil
+	if !hasDisk {
+		q.used[sessionID] += finalBytes
+	}
+	q.mu.Unlock()
+	if hasDisk {
+		q.refreshDiskUsed(ctx, sessionID)
+	}
 	return nil
 }
 

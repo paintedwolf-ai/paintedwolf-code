@@ -43,6 +43,10 @@ func exportFetchURLResult(
 ) (string, error) {
 	selected := selectFetchExportText(res.Text, offset, limit)
 	origTotal := int64(len(selected))
+	totalLines := 0
+	if res.Text != "" {
+		totalLines = strings.Count(res.Text, "\n") + 1
+	}
 	origin := scratchexport.OriginInput{
 		Custody:           scratchexport.CustodyExternal,
 		ExternalUntrusted: true,
@@ -51,9 +55,25 @@ func exportFetchURLResult(
 		ExactMappingValid: true,
 	}
 	meta := map[string]any{
-		"url":    res.URL,
-		"status": res.Status,
-		"cached": cached,
+		"url":         res.URL,
+		"status":      res.Status,
+		"cached":      cached,
+		"total_lines": totalLines,
+	}
+	var continuation any
+	if offset > 0 || limit > 0 {
+		start := offset
+		if start < 1 {
+			start = 1
+		}
+		meta["requested_offset"] = start
+		meta["requested_limit"] = limit
+		if limit > 0 && start+limit-1 < totalLines {
+			continuation = map[string]any{
+				"next_offset": start + limit,
+				"total_lines": totalLines,
+			}
+		}
 	}
 	if strings.TrimSpace(res.Title) != "" {
 		meta["title"] = res.Title
@@ -70,7 +90,11 @@ func exportFetchURLResult(
 		return scratchexport.AttachExportFailure(fallbackInline, rawDest, exportErr)
 	}
 	receipt, err := tools.PublishSaveAsWithResponse(ctx, tctx, rawDest, 0, origin, func(ceiling int64) (scratchexport.FramedPayload, error) {
-		return scratchexport.FrameText([]byte(selected), ceiling, false, &origTotal)
+		framed, fErr := scratchexport.FrameText([]byte(selected), ceiling, false, &origTotal)
+		if fErr == nil && continuation != nil {
+			framed.Continuation = continuation
+		}
+		return framed, fErr
 	}, formatFn, fallbackFn)
 	if err != nil {
 		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
