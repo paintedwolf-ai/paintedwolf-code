@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/testcorpus"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -407,9 +408,10 @@ type captureCompactionSummarizer struct {
 	prompts []string
 }
 
-func (c *captureCompactionSummarizer) Summarize(_ context.Context, _, user string, _ int) (string, error) {
+func (c *captureCompactionSummarizer) Summarize(ctx context.Context, system, user string, budget int) (string, error) {
 	c.prompts = append(c.prompts, user)
-	return `{"facts":[],"completed":[],"reacquire":[]}`, nil
+	fixture := llmtest.Summarizer{Structured: compaction.SummaryFormatRequested}
+	return fixture.Summarize(ctx, system, user, budget)
 }
 
 type capturedCompactionInput struct {
