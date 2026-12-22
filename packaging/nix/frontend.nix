@@ -50,7 +50,7 @@ stdenv.mkDerivation {
       autoPatchelf "$native"
     done < native-modules.list
     cd lycaon-den
-    bun run build
+    TAURI_ENV_PLATFORM=linux bun run build
     cd ..
     runHook postBuild
   '';

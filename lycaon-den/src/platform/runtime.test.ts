@@ -36,9 +36,10 @@ describe("tauri platform chrome", () => {
   });
 
   it("uses custom chrome drag regions on macOS and Linux", () => {
-    for (const platform of ["macos", "linux"] as const) {
+    for (const platform of ["macos", "darwin", "linux"] as const) {
       vi.stubEnv("TAURI_ENV_PLATFORM", platform);
       vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+      expect(tauriPlatform()).toBe(platform === "linux" ? "linux" : "macos");
       expect(usesCustomWindowChrome()).toBe(true);
       expect(tauriDragRegionProps()).toEqual({ "data-tauri-drag-region": "" });
       expect(tauriDragRegionProps({ deep: true })).toEqual({
