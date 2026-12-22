@@ -916,8 +916,8 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		// New tool call with stale observed round 1 after round 2 arrived -> StaleRoundChanged.
 		staleCtx := baseCtx
 		staleCtx.Identity.ToolCallID = "call-2-stale"
-		var staleErr *workerops.StaleRoundError
-		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "stale sibling"}, staleCtx); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundChanged || staleErr.ExpectedRound != 1 || staleErr.ActualRound != 2 {
+		var staleErr *toolrejection.ToolReject
+		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "stale sibling"}, staleCtx); !errors.As(err, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundChanged) || staleErr.Data["expected_round"] != int64(1) || staleErr.Data["actual_round"] != int64(2) {
 			t.Fatalf("stale call err = %v, want StaleRoundChanged(expected=1, actual=2)", err)
 		}
 
@@ -926,7 +926,7 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		unreadableCtx.Identity.ToolCallID = "call-3-unreadable"
 		unreadableCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Unreadable: true}
 		staleErr = nil
-		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "blind steer"}, unreadableCtx); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundUnreadable || staleErr.ActualRound != 2 {
+		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "blind steer"}, unreadableCtx); !errors.As(err, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundUnreadable) || staleErr.Data["actual_round"] != int64(2) {
 			t.Fatalf("unreadable roster err = %v, want StaleRoundUnreadable(actual=2)", err)
 		}
 
@@ -935,7 +935,7 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		absentCtx.Identity.ToolCallID = "call-4-absent"
 		absentCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{}}
 		staleErr = nil
-		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unobserved worker"}, absentCtx); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundUnobserved || staleErr.ActualRound != 2 {
+		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unobserved worker"}, absentCtx); !errors.As(err, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundUnobserved) || staleErr.Data["actual_round"] != int64(2) {
 			t.Fatalf("absent worker err = %v, want StaleRoundUnobserved(actual=2)", err)
 		}
 	})
@@ -950,8 +950,8 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
 			Turn:     tools.InvocationTurn{TurnWorkerRoster: tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"surveyor": 0}}},
 		}
-		var staleErr *workerops.StaleRoundError
-		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "first instruction"}, ctxRoundless); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundChanged || staleErr.ExpectedRound != 0 || staleErr.ActualRound != 1 {
+		var staleErr *toolrejection.ToolReject
+		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "first instruction"}, ctxRoundless); !errors.As(err, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundChanged) || staleErr.Data["expected_round"] != int64(0) || staleErr.Data["actual_round"] != int64(1) {
 			t.Fatalf("roundless->round1 err = %v, want StaleRoundChanged(expected=0, actual=1)", err)
 		}
 	})
@@ -965,8 +965,8 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 			Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-zero-roster"},
 			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
 		}
-		var staleErr *workerops.StaleRoundError
-		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unobserved steer"}, zeroCtx); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundUnreadable || staleErr.ActualRound != 1 {
+		var staleErr *toolrejection.ToolReject
+		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unobserved steer"}, zeroCtx); !errors.As(err, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundUnreadable) || staleErr.Data["actual_round"] != int64(1) {
 			t.Fatalf("zero roster err = %v, want StaleRoundUnreadable(actual=1)", err)
 		}
 		// Unreadable takes precedence even if Known and matching round are also set.
@@ -974,7 +974,7 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		bothCtx.Identity.ToolCallID = "call-both-flags"
 		bothCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Unreadable: true, Known: true, Rounds: map[string]int64{"surveyor": 1}}
 		staleErr = nil
-		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unreadable precedence"}, bothCtx); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundUnreadable || staleErr.ActualRound != 1 {
+		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unreadable precedence"}, bothCtx); !errors.As(err, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundUnreadable) || staleErr.Data["actual_round"] != int64(1) {
 			t.Fatalf("both Unreadable+Known err = %v, want StaleRoundUnreadable(actual=1)", err)
 		}
 		if got := countJobs(t, f.db); got != jobsBefore {

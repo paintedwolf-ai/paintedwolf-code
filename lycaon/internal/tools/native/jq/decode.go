@@ -2,10 +2,13 @@ package jq
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -23,78 +26,78 @@ var (
 	silenceYqlibLogging      sync.Once
 )
 
-func parseFormat(explicit string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(explicit)) {
-	case "", "auto":
-		return "auto", nil
-	case "json", "yaml", "toml":
-		return strings.ToLower(strings.TrimSpace(explicit)), nil
-	default:
-		return "", safecmd.Reject(policycode.JqFormatInvalid, map[string]any{
-			"format":  explicit,
-			"allowed": []string{"auto", "json", "yaml", "toml"},
-		})
-	}
+type documentDecoder struct {
+	priority   int
+	extensions []string
+	decode     func([]byte) ([]any, error)
 }
 
-// DetectFormat resolves an explicit format, or the path's extension; auto
-// means the content decides.
+// Auto detection tries concrete decoders in priority order.
+var documentFormats = map[string]documentDecoder{
+	"auto": {},
+	"json": {1, []string{".json"}, decodeJSONStream},
+	"yaml": {2, []string{".yaml", ".yml"}, func(data []byte) ([]any, error) {
+		return decodeYqlibDocuments(data, yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
+	}},
+	"toml": {3, []string{".toml"}, func(data []byte) ([]any, error) {
+		return decodeYqlibDocuments(data, yqlib.NewTomlDecoder())
+	}},
+}
+
+func formatsByPriority() []string {
+	return slices.SortedFunc(maps.Keys(documentFormats), func(a, b string) int {
+		return cmp.Compare(documentFormats[a].priority, documentFormats[b].priority)
+	})
+}
+
+func parseFormat(explicit string) (string, error) {
+	format := strings.ToLower(strings.TrimSpace(explicit))
+	if format == "" {
+		return "auto", nil
+	}
+	if _, ok := documentFormats[format]; ok {
+		return format, nil
+	}
+	return "", safecmd.Reject(policycode.JqFormatInvalid, map[string]any{
+		"format":  explicit,
+		"allowed": strings.Join(formatsByPriority(), ", "),
+	})
+}
+
+// DetectFormat resolves explicit formats before considering the extension.
 func DetectFormat(path, explicit string) (string, error) {
 	resolved, err := parseFormat(explicit)
-	if err != nil {
-		return "", err
+	if err != nil || resolved != "auto" {
+		return resolved, err
 	}
-	if resolved != "auto" {
-		return resolved, nil
+	ext := strings.ToLower(filepath.Ext(path))
+	for name, decoder := range documentFormats {
+		if slices.Contains(decoder.extensions, ext) {
+			return name, nil
+		}
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".json":
-		return "json", nil
-	case ".yaml", ".yml":
-		return "yaml", nil
-	case ".toml":
-		return "toml", nil
-	default:
-		return "auto", nil
-	}
+	return "auto", nil
 }
 
-// DecodeDocuments decodes every document of one input in format, reporting
-// the format it parsed as. Numbers keep integer and big-integer identity.
+// DecodeDocuments decodes every document, preserving integer identity.
 func DecodeDocuments(data []byte, format string) ([]any, string, error) {
-	switch format {
-	case "json":
-		inputs, err := decodeJSONStream(data)
-		if err != nil {
-			return nil, "json", err
-		}
-		return inputs, "json", nil
-	case "yaml":
-		inputs, err := decodeYqlibDocuments(data, yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
-		if err != nil {
-			return nil, "yaml", err
-		}
-		return inputs, "yaml", nil
-	case "toml":
-		inputs, err := decodeYqlibDocuments(data, yqlib.NewTomlDecoder())
-		if err != nil {
-			return nil, "toml", err
-		}
-		return inputs, "toml", nil
-	case "auto":
-		if inputs, err := decodeJSONStream(data); err == nil {
-			return inputs, "json", nil
-		}
-		if inputs, err := decodeYqlibDocuments(data, yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences)); err == nil {
-			return inputs, "yaml", nil
-		}
-		if inputs, err := decodeYqlibDocuments(data, yqlib.NewTomlDecoder()); err == nil {
-			return inputs, "toml", nil
-		}
-		return nil, "", errors.New("could not parse document as JSON, YAML, or TOML")
-	default:
+	decoder, ok := documentFormats[format]
+	if !ok {
 		return nil, "", fmt.Errorf("unsupported format %q", format)
 	}
+	if format != "auto" {
+		inputs, err := decoder.decode(data)
+		return inputs, format, err
+	}
+	for _, name := range formatsByPriority() {
+		if name == "auto" {
+			continue
+		}
+		if inputs, err := documentFormats[name].decode(data); err == nil {
+			return inputs, name, nil
+		}
+	}
+	return nil, "", errors.New("could not parse document in any supported format")
 }
 
 func decodeYqlibDocuments(data []byte, decoder yqlib.Decoder) ([]any, error) {

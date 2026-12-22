@@ -71,7 +71,7 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 		goTable("session/projectcontrol/root_dependents", "RootDependents.Details", "map"))
 	link(property("operation-schemas/jq", "format"),
 		property("operation-schemas/jq_edit", "format"),
-		goTable("tools/native/jq/decode", "parseFormat", "slice"))
+		goTable("tools/native/jq/decode", "=documentFormats", "map"))
 	link(property("operation-schemas/git_merge", "mode"),
 		goTable("git/operation_plan", "*operationPlan.merge=flags", "map"))
 	link(property("schemas/render_view", "theme"),

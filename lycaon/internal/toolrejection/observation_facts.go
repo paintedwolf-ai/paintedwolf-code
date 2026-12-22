@@ -95,6 +95,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.InstructWorkerWaiting.String():                "instruct_worker_waiting",
 	policycode.InstructWorkerPlanned.String():                "instruct_worker_planned",
 	policycode.InstructWorkerRecovering.String():             "instruct_worker_recovering",
+	policycode.InstructWorkerStaleRound.String():             "instruct_worker_stale_round",
 	policycode.InstructWorkerClosed.String():                 "instruct_worker_closed",
 	policycode.InstructWorkerAgentSealed.String():            "instruct_worker_agent_sealed",
 	policycode.InstructWorkerAgentBetweenRounds.String():     "instruct_worker_agent_between_rounds",

@@ -246,6 +246,7 @@ var (
 	InstructWorkerClosed                        = Code{"INSTRUCT_WORKER_CLOSED", api.ToolResultUiVisibilityBenign}
 	InstructWorkerPlanned                       = Code{"INSTRUCT_WORKER_PLANNED", api.ToolResultUiVisibilityBenign}
 	InstructWorkerRecovering                    = Code{"INSTRUCT_WORKER_RECOVERING", api.ToolResultUiVisibilityBenign}
+	InstructWorkerStaleRound                    = Code{"INSTRUCT_WORKER_STALE_ROUND", api.ToolResultUiVisibilityBenign}
 	InstructWorkerWaiting                       = Code{"INSTRUCT_WORKER_WAITING", api.ToolResultUiVisibilityBenign}
 	InvestCitationUnverifiable                  = Code{"INVEST_CITATION_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
 	InvestCitationsRequired                     = Code{"INVEST_CITATIONS_REQUIRED", api.ToolResultUiVisibilityBenign}

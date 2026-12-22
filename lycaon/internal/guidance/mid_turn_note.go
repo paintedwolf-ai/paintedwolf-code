@@ -91,7 +91,7 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	}
 	if len(unknownArtifacts) > 0 {
 		data := OffenderHintData(unknownArtifacts)
-		data["surface_presentable_ids"] = strings.Join(in.Presentable, ", ")
+		data["surface_presentable_ids"] = append([]string(nil), in.Presentable...)
 		return audit.withhold(policycode.MidTurnNoteArtifactUnknown.String(), data)
 	}
 	if len(unresolved) > 0 {
