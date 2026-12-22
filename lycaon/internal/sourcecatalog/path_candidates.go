@@ -124,32 +124,34 @@ func trimTraversalRoot(p string) string {
 // PathCandidateQuery describes necessary-condition narrowing over the catalog.
 // Callers always run their own final glob, type, visibility, and fuzzy checks.
 type PathCandidateQuery struct {
-	Scope                    FileScope
-	SubtreePrefix            string
-	MinDepth                 int
-	MaxDepth                 int
-	HasMaxDepth              bool
-	Kinds                    []EntryKind
-	BasenameExact            string
-	BasenamePrefix           string
-	BasenameCaseSensitive    bool
-	RequiredLiterals         []string
-	LiteralsCaseSensitive    bool
-	Subsequence              string
-	SubsequenceCaseSensitive bool
-	FollowSymlinks           bool
-	Unrepresentable          bool
-	PageSize                 int
+	Scope                       FileScope
+	SubtreePrefix               string
+	MinDepth                    int
+	MaxDepth                    int
+	HasMaxDepth                 bool
+	Kinds                       []EntryKind
+	BasenameExact               string
+	BasenameExactCaseSensitive  bool
+	BasenamePrefix              string
+	BasenamePrefixCaseSensitive bool
+	RequiredLiterals            []string
+	LiteralsCaseSensitive       bool
+	Subsequence                 string
+	SubsequenceCaseSensitive    bool
+	FollowSymlinks              bool
+	Unrepresentable             bool
+	PageSize                    int
 }
 
 // PathCandidateStats tracks measured query work separately from catalog pass counters.
 type PathCandidateStats struct {
-	QueryRowsExamined int64
-	QueryRowsProbed   int64
-	QueryRowsReturned int64
-	FrontierScopes    int64
-	FrontierVisits    int64
-	PeakBuffered      int
+	QueryRowsExamined   int64
+	QueryRowsProbed     int64
+	QueryRowsReturned   int64
+	FrontierScopes      int64
+	FrontierVisits      int64
+	SubtreeCountQueries int64
+	PeakBuffered        int
 }
 
 var (
@@ -234,7 +236,7 @@ func compilePathCandidateQuery(q PathCandidateQuery) compiledCandidateQuery {
 
 func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 	if q.BasenameExact != "" {
-		if q.BasenameCaseSensitive {
+		if q.BasenameExactCaseSensitive {
 			c.predicateClauses = append(c.predicateClauses, "name=?")
 			c.predicateArgs = append(c.predicateArgs, q.BasenameExact)
 			c.basenameExact = q.BasenameExact
@@ -251,7 +253,7 @@ func (c *compiledCandidateQuery) compileNamePredicates(q PathCandidateQuery) {
 		}
 	}
 	if q.BasenamePrefix != "" {
-		if q.BasenameCaseSensitive {
+		if q.BasenamePrefixCaseSensitive {
 			c.predicateClauses = append(c.predicateClauses, "name GLOB ?")
 			c.predicateArgs = append(c.predicateArgs, pathGlobLiteral(q.BasenamePrefix)+"*")
 			c.basenamePrefix = q.BasenamePrefix
