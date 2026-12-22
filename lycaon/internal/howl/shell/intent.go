@@ -309,22 +309,30 @@ func (s *workspaceStore) deliverRecordCommitWitnessOutbox(ctx context.Context, i
 	if s.in.RequestSettler == nil {
 		return nil
 	}
-	receipt, err := decodeRecordCommitWitness(id, payload)
+	witness, err := decodeRecordCommitWitness(id, payload)
 	if err != nil {
 		return err
 	}
 	if err := s.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
-	if _, ok, err := s.in.RequestSettler.LookupDecision(ctx, receipt); err != nil {
+	prior, ok, err := s.in.RequestSettler.LookupDecision(ctx, witness.Receipt)
+	if err != nil {
 		return err
-	} else if !ok {
-		if _, err := s.in.RequestSettler.CommitReservation(ctx, receipt); err != nil {
-			return err
+	}
+	if !ok || !prior.CommitDone || !prior.DeferredDone {
+		if _, commitErr := s.in.RequestSettler.CommitReservation(ctx, witness.Receipt); commitErr != nil {
+			restorer, canRestore := s.in.RequestSettler.(WitnessRestorer)
+			if !canRestore {
+				return commitErr
+			}
+			if _, restoreErr := restorer.RestoreCommittedWitness(ctx, witness); restoreErr != nil {
+				return errors.Join(commitErr, restoreErr)
+			}
 		}
 		if s.in.Recovery != nil && s.in.Recovery.Store != nil {
-			if _, err := RecoverReservations(ctx, s.in.Recovery.Store, s.in.RequestSettler, s.in.Recovery.Scope); err != nil {
-				return err
+			if _, recErr := RecoverReservations(ctx, s.in.Recovery.Store, s.in.RequestSettler, s.in.Recovery.Scope); recErr != nil {
+				return recErr
 			}
 		}
 	}

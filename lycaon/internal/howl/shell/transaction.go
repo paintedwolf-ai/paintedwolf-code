@@ -152,7 +152,7 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 	return nil
 }
 
-func (s *session) finish(ctx context.Context, sql string) error {
+func (s *session) finish(ctx context.Context, sql string) (err error) {
 	if ref, refused := s.copyState.Refused(); refused {
 		s.rollbackUncommitted(ctx)
 		return classify(RecordsCopyRefused, ref)
@@ -163,7 +163,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		return err
 	}
 	defer func() {
-		s.settlement.abort(ctx, prepared)
+		if abortErr := s.settlement.abort(ctx, prepared); abortErr != nil {
+			err = errors.Join(err, abortErr)
+		}
 	}()
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
@@ -191,17 +193,18 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		}
 	}
 	if !s.store.tx.dirty {
-		if err := s.settlement.commitWitness(ctx, prepared); err != nil {
+		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
-		if _, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql); err != nil {
-			return err
-		}
+		s.settlement.markSQLiteCommitted(prepared)
 		if s.records != nil {
 			s.records.DiscardStaged()
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
+		if err := s.settlement.commitWitness(ctx, prepared); err != nil {
+			return classify(Uncertain, err)
+		}
 		return s.settlement.applyCommitted(ctx, prepared)
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
@@ -259,20 +262,22 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
+	s.settlement.markSQLiteCommitted(prepared)
 	s.store.releaseWriter()
 	if err := s.settlement.commitWitness(ctx, prepared); err != nil {
-		return err
+		return classify(Uncertain, err)
 	}
+	var witnessCleanupErr error
 	if witnessOutboxID != "" {
-		_ = s.store.deleteOutboxRow(context.WithoutCancel(ctx), s.store.leases["main"].RootID, witnessOutboxID)
+		witnessCleanupErr = s.store.deleteOutboxRow(context.WithoutCancel(ctx), s.store.leases["main"].RootID, witnessOutboxID)
 	}
 	if err := s.settlement.applyCommitted(ctx, prepared); err != nil {
-		return err
+		return errors.Join(err, witnessCleanupErr)
 	}
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
+	return errors.Join(witnessCleanupErr, s.flush(ctx), s.store.deliverIntents(ctx))
 }
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx

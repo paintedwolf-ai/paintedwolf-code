@@ -2,12 +2,15 @@ package portablepython
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -257,5 +260,163 @@ func TestF26NamespaceBoundaryInvariant(t *testing.T) {
 		if latch.Stop() != nil {
 			t.Errorf("protected %s latched stop=%+v across adjacent/unrelated namespace boundary", outside, latch.Stop())
 		}
+	}
+}
+
+type deferredOnlySettler struct {
+	mu           sync.Mutex
+	reservations map[string]shell.Reservation
+	decisions    map[string]shell.SettlementOutcome
+	applied      []string
+	applyCalls   int
+}
+
+func (s *deferredOnlySettler) key(r shell.CommitReceipt) string {
+	return fmt.Sprintf("%s|%d", r.OperationID, r.Ordinal)
+}
+
+func (s *deferredOnlySettler) LookupDecision(_ context.Context, r shell.CommitReceipt) (shell.SettlementOutcome, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out, ok := s.decisions[s.key(r)]
+	return out, ok, nil
+}
+
+func (s *deferredOnlySettler) Approve(context.Context, shell.CommitReceipt, []shell.StagedMutation) error {
+	return nil
+}
+
+func (s *deferredOnlySettler) ReserveAndValidate(_ context.Context, r shell.CommitReceipt, muts []shell.StagedMutation) (shell.Reservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res := shell.Reservation{
+		Receipt:    r,
+		Phase:      shell.ReservationPrepared,
+		Deferred:   muts,
+		CommitDone: true,
+	}
+	s.reservations[s.key(r)] = res
+	return res, nil
+}
+
+func (s *deferredOnlySettler) CommitReservation(_ context.Context, r shell.CommitReceipt) (shell.Reservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res := s.reservations[s.key(r)]
+	res.Phase = shell.ReservationCommitted
+	s.reservations[s.key(r)] = res
+	return res, nil
+}
+
+func (s *deferredOnlySettler) ApplyCommit(_ context.Context, r shell.Reservation) (shell.SettlementOutcome, error) {
+	return shell.SettlementOutcome{Receipt: r.Receipt, Status: "applied", CommitDone: true, DeferredDone: r.DeferredDone}, nil
+}
+
+func (s *deferredOnlySettler) ApplyDeferred(_ context.Context, r shell.Reservation) (shell.SettlementOutcome, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applyCalls++
+	for _, m := range r.Deferred {
+		name, _ := m.Values["name"].(string)
+		s.applied = append(s.applied, name)
+	}
+	out := shell.SettlementOutcome{Receipt: r.Receipt, Status: "applied", CommitDone: true, DeferredDone: true}
+	s.decisions[s.key(r.Receipt)] = out
+	delete(s.reservations, s.key(r.Receipt))
+	return out, nil
+}
+
+func (s *deferredOnlySettler) ReleaseReservation(_ context.Context, r shell.CommitReceipt) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.reservations, s.key(r))
+	return nil
+}
+
+// TestWorkspaceDevicePythonCloseReopenSettlesDeferredAtOuterEnd proves that
+// closing and reopening a records.db connection inside one Python invocation
+// never settles invocation_end requests early; they settle once at
+// workspaceDevice.close().
+func TestWorkspaceDevicePythonCloseReopenSettlesDeferredAtOuterEnd(t *testing.T) {
+	settler := &deferredOnlySettler{
+		reservations: map[string]shell.Reservation{},
+		decisions:    map[string]shell.SettlementOutcome{},
+	}
+	var seq int
+	minter := func(context.Context, string, string) (any, error) {
+		seq++
+		return fmt.Sprintf("res-%d", seq), nil
+	}
+	spec := recordrelations.WriteSpec{
+		Relation:      recordrelations.HostResources,
+		Forms:         []recordrelations.WriteForm{recordrelations.WriteFormInsert},
+		HostColumns:   []string{"id"},
+		PermanentRows: true,
+		IDColumn:      "id",
+		Defaults:      map[string]any{"kind": "deferred", "status": "pending", "host_support": "supported", "connection_mode": "local", "access_policy": "open"},
+		Settles:       recordrelations.SettleInvocationEnd,
+		Effect:        recordrelations.EffectHostState,
+	}
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+	broker := &guestCopyBroker{readers: &recordrelations.Readers{
+		HostResources: func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
+			return nil, nil
+		},
+	}}
+	sess := newWorkspaceSession(t.Context(), Databases{
+		Namespace:   "db",
+		Order:       []string{workspace.RecordsName},
+		Roots:       map[string]string{workspace.RecordsName: "records.db"},
+		Broker:      broker,
+		Budget:      p,
+		Validate:    func(ctx context.Context) error { return ctx.Err() },
+		Refusal:     func(err error) string { return err.Error() },
+		OperationID: "py-outer-1",
+		RecordRequests: &shell.RecordRequestHost{
+			SessionID:          "sess-py",
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    map[string]recordrelations.WriteSpec{"host_resources": spec},
+			IDMinter:           minter,
+			RequestSettler:     settler,
+		},
+	}, pythonruntime.NewStopLatch(nil), p)
+	if sess == nil {
+		t.Fatal("newWorkspaceSession returned nil")
+	}
+	dev := &workspaceDevice{session: sess}
+
+	runConn := func(val string) {
+		t.Helper()
+		rep, _, err := sess.handle(workspaceRequestFrame{Action: "connect", Root: "$db/" + workspace.RecordsName})
+		if err != nil {
+			t.Fatalf("connect: %v", err)
+		}
+		_, _, err = sess.handle(workspaceRequestFrame{
+			Action:     "execute",
+			Connection: rep.Connection,
+			SQL:        fmt.Sprintf("INSERT INTO host_resources(name) VALUES ('%s')", val),
+		})
+		if err != nil {
+			t.Fatalf("execute %s: %v", val, err)
+		}
+		if _, _, err := sess.handle(workspaceRequestFrame{Action: "close", Connection: rep.Connection}); err != nil {
+			t.Fatalf("close %s: %v", val, err)
+		}
+	}
+
+	runConn("py-1")
+	if settler.applyCalls != 0 {
+		t.Fatalf("close after first connection settled early: applyCalls=%d", settler.applyCalls)
+	}
+	runConn("py-2")
+	if settler.applyCalls != 0 {
+		t.Fatalf("close after second connection settled early: applyCalls=%d", settler.applyCalls)
+	}
+	if err := dev.close(); err != nil {
+		t.Fatalf("workspaceDevice.close: %v", err)
+	}
+	if settler.applyCalls != 2 || strings.Join(settler.applied, ",") != "py-1,py-2" {
+		t.Fatalf("outer close settlement: calls=%d applied=%v, want 2 [py-1,py-2]", settler.applyCalls, settler.applied)
 	}
 }

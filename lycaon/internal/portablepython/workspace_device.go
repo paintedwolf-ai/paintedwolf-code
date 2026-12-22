@@ -74,8 +74,13 @@ func (d *workspaceDevice) close() error {
 		d.active.clear()
 	}
 	s := d.session
-	if s.closeReader() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
-		return errWorkspace
+	closeErr := s.closeReader()
+	var settleErr error
+	if s.access.RecordRequests != nil && s.access.RecordRequests.RequestSettler != nil {
+		_, settleErr = s.copyState.RequestState().SettleInvocationEnd(context.WithoutCancel(s.ctx), s.access.RecordRequests.RequestSettler)
+	}
+	if closeErr != nil || settleErr != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
+		return errors.Join(errWorkspace, settleErr)
 	}
 	return nil
 }

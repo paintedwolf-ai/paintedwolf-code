@@ -520,3 +520,233 @@ func TestSQ98InvocationEndSettlesAtOuterCommandCompletion(t *testing.T) {
 		t.Fatalf("deferredApplied=%v calls=%d, want 2", settler.deferredApplied, settler.applyDeferredCalls)
 	}
 }
+
+// TestCommitBoundaryCleanRootPreAndPostCommitFailures proves that on a clean
+// root (no dirty SQLite root pages):
+//  1. A failure at COMMIT or outer RELEASE never marks the reservation
+//     committed, releases it, surfaces any release error, and produces zero
+//     service effects even after recovery.
+//  2. A post-COMMIT promotion failure (ambiguous acknowledgement) never
+//     releases the prepared reservation; recovery settles it once and repeated
+//     recovery applies nothing twice.
+func TestCommitBoundaryCleanRootPreAndPostCommitFailures(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
+	// 1a. Deferred FK violation at COMMIT on a clean root.
+	fkCommitSQL := "CREATE TEMP TABLE p(id INTEGER PRIMARY KEY); " +
+		"CREATE TEMP TABLE c(pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED); " +
+		"BEGIN; INSERT INTO c VALUES (999); INSERT INTO shared_findings(summary, body) VALUES ('never-commit', 'b'); COMMIT"
+	_, err := Run(t.Context(), Invocation{
+		Args:               []string{recordsPath, fkCommitSQL},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "clean-fk-commit",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if err == nil {
+		t.Fatal("expected FK failure on COMMIT")
+	}
+	if settler.commitResCalls != 0 || settler.applyCommitCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("failed COMMIT produced effects: commitRes=%d apply=%d findings=%d", settler.commitResCalls, settler.applyCommitCalls, len(settler.findings))
+	}
+	if settler.releaseCalls != 1 || len(settler.reservations) != 0 {
+		t.Fatalf("failed COMMIT did not release prepared reservation: releaseCalls=%d remaining=%d", settler.releaseCalls, len(settler.reservations))
+	}
+
+	// 1b. Deferred FK violation at outer SAVEPOINT RELEASE + release error must be surfaced.
+	relErr := errors.New("reservation store unavailable on abort")
+	settler.releaseErr = relErr
+	settler.releaseErrOnce = true
+	fkReleaseSQL := "CREATE TEMP TABLE p(id INTEGER PRIMARY KEY); " +
+		"CREATE TEMP TABLE c(pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED); " +
+		"SAVEPOINT sp; INSERT INTO c VALUES (999); INSERT INTO shared_findings(summary, body) VALUES ('never-release', 'b'); RELEASE sp"
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{recordsPath, fkReleaseSQL},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "clean-fk-release",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if err == nil || !errors.Is(err, relErr) {
+		t.Fatalf("outer RELEASE failure did not surface release error: err=%v, want %v", err, relErr)
+	}
+	if settler.commitResCalls != 0 || settler.applyCommitCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("failed outer RELEASE produced effects: commitRes=%d apply=%d findings=%d", settler.commitResCalls, settler.applyCommitCalls, len(settler.findings))
+	}
+	// Recovery discards the remaining unwitnessed prepared reservation with zero effects.
+	reports, recErr := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2", Fence: "f-1"})
+	if recErr != nil || len(reports) != 1 || !reports[0].Discarded || len(settler.findings) != 0 {
+		t.Fatalf("recovery after failed RELEASE: reports=%+v err=%v findings=%d", reports, recErr, len(settler.findings))
+	}
+
+	// 2. Post-COMMIT ambiguous acknowledgement (CommitReservation persists then returns error):
+	// abort MUST NOT release the reservation, and recovery settles it exactly once.
+	releaseBefore := settler.releaseCalls
+	settler.commitResErr = errors.New("ambiguous commit ack")
+	settler.commitResErrOnce = true
+	settler.commitResPersistBeforeErr = true
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('ambiguous-ack', 'b')"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "clean-ambig-ack",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if Kind(err) != Uncertain {
+		t.Fatalf("ambiguous CommitReservation: kind=%q err=%v, want Uncertain", Kind(err), err)
+	}
+	if settler.releaseCalls != releaseBefore {
+		t.Fatalf("abort released reservation after SQLite commit: releaseCalls=%d, want %d", settler.releaseCalls, releaseBefore)
+	}
+	if len(settler.findings) != 0 {
+		t.Fatalf("effects applied before recovery: %+v", settler.findings)
+	}
+	// First recovery settles once; repeated recovery applies nothing twice.
+	reports, recErr = RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-3", Fence: "f-2"})
+	if recErr != nil || len(reports) != 1 || reports[0].Outcome.Status != "applied" {
+		t.Fatalf("first recovery after ambiguous ack: reports=%+v err=%v", reports, recErr)
+	}
+	if len(settler.findings) != 1 || settler.findings[0].Summary != "ambiguous-ack" {
+		t.Fatalf("findings after recovery=%+v, want [ambiguous-ack]", settler.findings)
+	}
+	reports2, recErr2 := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-4", Fence: "f-3"})
+	if recErr2 != nil || len(reports2) != 0 || settler.applyCommitCalls != 1 {
+		t.Fatalf("repeated recovery duplicated work: reports=%+v err=%v applyCalls=%d", reports2, recErr2, settler.applyCommitCalls)
+	}
+}
+
+// TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure proves:
+//  1. Pre-commit publish failure releases the prepared reservation (surfacing
+//     release errors) and leaves zero root or service effects.
+//  2. Post-commit CommitReservation failure does NOT release the prepared
+//     reservation; root state and outbox witness survive; restart/reopen
+//     promotes and settles the service effect once (even if the reservation
+//     row was lost and reconstructed solely from the outbox witness), and
+//     repeated recovery applies nothing twice.
+func TestCommitBoundaryDirtyRootPreCommitAndPostCommitPromotionFailure(t *testing.T) {
+	h := graphHost(t)
+	settler := newFakeRequestSettler()
+	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
+	minter := newSequentialMinter("f")
+	var out, stderr bytes.Buffer
+
+	// 1. Pre-commit failure on dirty root + release error surfaced.
+	pubErr := errors.New("publish aborted before commit")
+	relErr := errors.New("release failed after pre-commit abort")
+	broker.failPublish = pubErr
+	settler.releaseErr = relErr
+	settler.releaseErrOnce = true
+	_, err := Run(t.Context(), Invocation{
+		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_aborted(x INT); INSERT INTO records.shared_findings(summary, body) VALUES ('aborted', 'b'); COMMIT"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-pre-abort",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		AdmitWrite:         func(context.Context, Write) error { return nil },
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	broker.failPublish = nil
+	if err == nil || !errors.Is(err, pubErr) || !errors.Is(err, relErr) {
+		t.Fatalf("dirty pre-commit abort must surface both publish and release errors: err=%v", err)
+	}
+	if settler.applyCommitCalls != 0 || len(settler.findings) != 0 {
+		t.Fatalf("aborted dirty tx produced service effects: %+v", settler.findings)
+	}
+	// Clean up the unwitnessed reservation via recovery.
+	_, _ = RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-1", Fence: "f-0"})
+
+	// 2. Post-commit CommitReservation failure on dirty root:
+	// SQLite commits main.t_committed + complete outbox witness, then CommitReservation fails.
+	releaseBefore := settler.releaseCalls
+	settler.commitResErr = errors.New("promotion store temporarily unavailable")
+	settler.commitResErrOnce = true
+	_, err = Run(t.Context(), Invocation{
+		Args:               []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_committed(x INT); INSERT INTO records.shared_findings(summary, body) VALUES ('dirty-post-fail', 'b'); COMMIT"},
+		Broker:             broker,
+		Budget:             h,
+		OperationID:        "dirty-post-fail",
+		SessionID:          "sess-1",
+		SessionIncarnation: "inc-1",
+		Principal:          "worker-1",
+		AdmitWrite:         func(context.Context, Write) error { return nil },
+		WritableRecords:    map[string]recordrelations.WriteSpec{"shared_findings": sharedFindingsSpec()},
+		IDMinter:           minter,
+		RequestSettler:     settler,
+		Stdout:             &out,
+		Stderr:             &stderr,
+	})
+	if Kind(err) != Uncertain {
+		t.Fatalf("post-commit promotion failure: kind=%q err=%v, want Uncertain", Kind(err), err)
+	}
+	if settler.releaseCalls != releaseBefore {
+		t.Fatalf("abort called ReleaseReservation on post-commit error: releaseCalls=%d, want %d", settler.releaseCalls, releaseBefore)
+	}
+	if len(settler.reservations) != 1 || len(settler.findings) != 0 {
+		t.Fatalf("after post-commit failure: reservations=%d findings=%d, want 1 and 0", len(settler.reservations), len(settler.findings))
+	}
+
+	// Simulate restart where the prepared reservation row was also lost, proving
+	// the complete outbox witness in main.howl_outbox reconstructs the payload!
+	clear(settler.reservations)
+	out.Reset()
+	stderr.Reset()
+	_, err = Run(t.Context(), Invocation{
+		Args:           []string{mainPath, "SELECT count(*) FROM main.t_committed"},
+		Broker:         broker,
+		Budget:         h,
+		OperationID:    "dirty-reopen-recover",
+		SessionID:      "sess-1",
+		RequestSettler: settler,
+		Recovery: &RecoveryConfig{
+			Store: settler,
+			Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-2", Fence: "f-2"},
+		},
+		Stdout: &out,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("reopen recovery failed: %v stderr=%q", err, stderr.String())
+	}
+	if strings.TrimSpace(out.String()) != "0" {
+		t.Fatalf("root table main.t_committed not present after restart: stdout=%q", out.String())
+	}
+	if len(settler.findings) != 1 || settler.findings[0].Summary != "dirty-post-fail" || settler.applyCommitCalls != 1 {
+		t.Fatalf("witness recovery did not settle exactly once: findings=%+v applyCalls=%d", settler.findings, settler.applyCommitCalls)
+	}
+	// Repeated recovery applies nothing twice.
+	reports, recErr := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-3", Fence: "f-3"})
+	if recErr != nil || len(reports) != 0 || settler.applyCommitCalls != 1 {
+		t.Fatalf("repeated recovery duplicated work: reports=%+v err=%v applyCalls=%d", reports, recErr, settler.applyCommitCalls)
+	}
+}

@@ -105,7 +105,17 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal}, nil
+		return portablepython.Databases{
+			Namespace:      f.Namespace(),
+			Roots:          bindings,
+			Order:          order,
+			Budget:         budget,
+			Broker:         broker,
+			Validate:       validate,
+			Refusal:        databaseGuestRefusal,
+			OperationID:    execution,
+			RecordRequests: tc.Host.RecordRequests,
+		}, nil
 	}
 }
 

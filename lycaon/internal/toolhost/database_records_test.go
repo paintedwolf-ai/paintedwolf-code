@@ -3,10 +3,12 @@ package toolhost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -685,5 +687,149 @@ func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 				t.Fatalf("%s: synthetic secret leaked unscreened in delivered stdout: %q", tc.name, got.Stdout)
 			}
 		})
+	}
+}
+
+type outerCmdDeferredSettler struct {
+	mu                   sync.Mutex
+	reservations         map[string]shell.Reservation
+	decisions            map[string]shell.SettlementOutcome
+	applied              []string
+	applyCalls           int
+	reserveCalls         int
+	deferredDuringSecond int
+}
+
+func (s *outerCmdDeferredSettler) key(r shell.CommitReceipt) string {
+	return fmt.Sprintf("%s|%d", r.OperationID, r.Ordinal)
+}
+
+func (s *outerCmdDeferredSettler) LookupDecision(_ context.Context, r shell.CommitReceipt) (shell.SettlementOutcome, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out, ok := s.decisions[s.key(r)]
+	return out, ok, nil
+}
+
+func (s *outerCmdDeferredSettler) Approve(context.Context, shell.CommitReceipt, []shell.StagedMutation) error {
+	return nil
+}
+
+func (s *outerCmdDeferredSettler) ReserveAndValidate(_ context.Context, r shell.CommitReceipt, muts []shell.StagedMutation) (shell.Reservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reserveCalls++
+	if s.reserveCalls == 2 {
+		s.deferredDuringSecond = s.applyCalls
+	}
+	res := shell.Reservation{
+		Receipt:    r,
+		Phase:      shell.ReservationPrepared,
+		Deferred:   muts,
+		CommitDone: true,
+	}
+	s.reservations[s.key(r)] = res
+	return res, nil
+}
+
+func (s *outerCmdDeferredSettler) CommitReservation(_ context.Context, r shell.CommitReceipt) (shell.Reservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res := s.reservations[s.key(r)]
+	res.Phase = shell.ReservationCommitted
+	s.reservations[s.key(r)] = res
+	return res, nil
+}
+
+func (s *outerCmdDeferredSettler) ApplyCommit(_ context.Context, r shell.Reservation) (shell.SettlementOutcome, error) {
+	return shell.SettlementOutcome{Receipt: r.Receipt, Status: "applied", CommitDone: true, DeferredDone: r.DeferredDone}, nil
+}
+
+func (s *outerCmdDeferredSettler) ApplyDeferred(_ context.Context, r shell.Reservation) (shell.SettlementOutcome, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applyCalls++
+	for _, m := range r.Deferred {
+		name, _ := m.Values["name"].(string)
+		s.applied = append(s.applied, name)
+	}
+	out := shell.SettlementOutcome{Receipt: r.Receipt, Status: "applied", CommitDone: true, DeferredDone: true}
+	s.decisions[s.key(r.Receipt)] = out
+	delete(s.reservations, s.key(r.Receipt))
+	return out, nil
+}
+
+func (s *outerCmdDeferredSettler) ReleaseReservation(_ context.Context, r shell.CommitReceipt) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.reservations, s.key(r))
+	return nil
+}
+
+// TestCommandOuterInvocationSettlesTwoSQLiteProgramsAfterLaterError proves that
+// in a real multi-program command (`sqlite3 ... && sqlite3 ... && false`),
+// deferred invocation_end requests do not settle when the first sqlite3 returns
+// and instead settle once at outer command completion even after a later error.
+func TestCommandOuterInvocationSettlesTwoSQLiteProgramsAfterLaterError(t *testing.T) {
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "fixture",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+			Records:        []recordrelations.Kind{"session", "root"},
+		}}
+	})
+	settler := &outerCmdDeferredSettler{
+		reservations: map[string]shell.Reservation{},
+		decisions:    map[string]shell.SettlementOutcome{},
+	}
+	var seq int
+	minter := func(context.Context, string, string) (any, error) {
+		seq++
+		return fmt.Sprintf("cmd-res-%d", seq), nil
+	}
+	spec := recordrelations.WriteSpec{
+		Relation:      recordrelations.HostResources,
+		Forms:         []recordrelations.WriteForm{recordrelations.WriteFormInsert},
+		HostColumns:   []string{"id"},
+		PermanentRows: true,
+		IDColumn:      "id",
+		Defaults:      map[string]any{"kind": "deferred", "status": "pending", "host_support": "supported", "connection_mode": "local", "access_policy": "open"},
+		Settles:       recordrelations.SettleInvocationEnd,
+		Effect:        recordrelations.EffectHostState,
+	}
+	baseConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		baseConfigure(tc)
+		tc.Host.RecordReaders = &recordrelations.Readers{
+			HostResources: func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
+				return nil, nil
+			},
+		}
+		tc.Host.RecordRequests = &shell.RecordRequestHost{
+			SessionID:          f.Session,
+			SessionIncarnation: "inc-1",
+			Principal:          "worker-1",
+			WritableRecords:    map[string]recordrelations.WriteSpec{"host_resources": spec},
+			IDMinter:           minter,
+			RequestSettler:     settler,
+		}
+	}
+
+	records := `"$db/` + workspace.RecordsName + `"`
+	script := `sqlite3 ` + records + ` "INSERT INTO host_resources(name) VALUES ('cmd-1')" && sqlite3 ` + records + ` "INSERT INTO host_resources(name) VALUES ('cmd-2')" && false`
+	got := callComposedProgram(t, f, script)
+	if got.Status == 0 {
+		t.Fatalf("expected non-zero status from trailing false, got status=%d stdout=%q stderr=%q", got.Status, got.Stdout, got.Stderr)
+	}
+	if settler.reserveCalls != 2 {
+		t.Fatalf("reserveCalls=%d, want 2", settler.reserveCalls)
+	}
+	if settler.deferredDuringSecond != 0 {
+		t.Fatalf("first sqlite3 settled invocation_end prematurely before second sqlite3 ran: %d", settler.deferredDuringSecond)
+	}
+	if settler.applyCalls != 2 || strings.Join(settler.applied, ",") != "cmd-1,cmd-2" {
+		t.Fatalf("outer command completion settlement: calls=%d applied=%v, want 2 [cmd-1,cmd-2]", settler.applyCalls, settler.applied)
 	}
 }

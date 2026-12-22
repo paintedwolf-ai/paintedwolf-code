@@ -31,7 +31,7 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
-func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		spec, ok, err := commandprogram.ResolveCommand(args)
 		if err != nil || !ok {
@@ -127,7 +127,20 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
 					origin.MessageID = parent.MessageID
 				}
-				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution}
+				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState}
+				if reqs := tc.Host.RecordRequests; reqs != nil {
+					in.SessionID = reqs.SessionID
+					if in.SessionID == "" {
+						in.SessionID = identity.SessionID
+					}
+					in.SessionIncarnation = reqs.SessionIncarnation
+					in.Principal = reqs.Principal
+					in.WritableRecords = reqs.WritableRecords
+					in.ReservedRequestNames = reqs.ReservedRequestNames
+					in.IDMinter = reqs.IDMinter
+					in.RequestSettler = reqs.RequestSettler
+					in.Recovery = reqs.Recovery
+				}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))

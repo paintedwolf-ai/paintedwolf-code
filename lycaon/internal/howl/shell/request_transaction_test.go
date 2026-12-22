@@ -68,9 +68,14 @@ type fakeRequestSettler struct {
 	liveReservations   map[string]bool
 	witnesses          map[string]bool
 	decisions          map[string]SettlementOutcome
-	approveErr         error
-	validateFn         func(CommitReceipt, []StagedMutation) error
-	applyCommitErr     error
+	approveErr                error
+	validateFn                func(CommitReceipt, []StagedMutation) error
+	commitResErr              error
+	commitResErrOnce          bool
+	commitResPersistBeforeErr bool
+	releaseErr                error
+	releaseErrOnce            bool
+	applyCommitErr            error
 	applyCommitErrOnce bool
 	applyDeferredErr   error
 	recordFailErr      error
@@ -156,6 +161,13 @@ func (f *fakeRequestSettler) CommitReservation(_ context.Context, receipt Commit
 	f.commitResCalls++
 	f.events = append(f.events, "commit_reservation:"+receiptKey(receipt))
 	k := receiptKey(receipt)
+	if f.commitResErr != nil && !f.commitResPersistBeforeErr {
+		err := f.commitResErr
+		if f.commitResErrOnce {
+			f.commitResErr = nil
+		}
+		return Reservation{}, err
+	}
 	res, ok := f.reservations[k]
 	if !ok {
 		return Reservation{}, errors.New("missing prepared reservation")
@@ -169,7 +181,30 @@ func (f *fakeRequestSettler) CommitReservation(_ context.Context, receipt Commit
 		CommitDone:   res.CommitDone,
 		DeferredDone: res.DeferredDone,
 	}
+	if f.commitResErr != nil && f.commitResPersistBeforeErr {
+		err := f.commitResErr
+		if f.commitResErrOnce {
+			f.commitResErr = nil
+		}
+		f.commitResPersistBeforeErr = false
+		return Reservation{}, err
+	}
 	return res, nil
+}
+
+func (f *fakeRequestSettler) RestoreCommittedWitness(_ context.Context, res Reservation) (Reservation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := receiptKey(res.Receipt)
+	res.Phase = ReservationCommitted
+	f.reservations[k] = cloneReservation(res)
+	f.decisions[k] = SettlementOutcome{
+		Receipt:      res.Receipt,
+		Status:       "committed",
+		CommitDone:   res.CommitDone,
+		DeferredDone: res.DeferredDone,
+	}
+	return cloneReservation(res), nil
 }
 
 func (f *fakeRequestSettler) applyMutationsLocked(muts []StagedMutation) []string {
@@ -303,6 +338,13 @@ func (f *fakeRequestSettler) ReleaseReservation(_ context.Context, receipt Commi
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.releaseCalls++
+	if f.releaseErr != nil {
+		err := f.releaseErr
+		if f.releaseErrOnce {
+			f.releaseErr = nil
+		}
+		return err
+	}
 	delete(f.reservations, receiptKey(receipt))
 	return nil
 }
