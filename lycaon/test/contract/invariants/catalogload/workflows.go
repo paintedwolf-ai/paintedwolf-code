@@ -14,8 +14,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-const packRoot = "lycaon/config/packs/painted-wolf"
-
 type workflowSet struct {
 	raw   map[string]workflowdef.Manifest
 	files map[string]string
