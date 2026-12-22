@@ -1,6 +1,10 @@
 package filekind
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/odvcencio/gotreesitter/grammars"
+)
 
 func TestLanguageFamilyAndDialects(t *testing.T) {
 	if !IsNavigationSupported("tsx") {
@@ -77,5 +81,38 @@ func TestCallableClassificationCoversSupportedLanguages(t *testing.T) {
 		if got := IsCallableLanguage(lang); got != wantCallable {
 			t.Errorf("IsCallableLanguage(%q) = %v, want %v", lang, got, wantCallable)
 		}
+	}
+}
+
+func TestEmbeddedElementsDeriveEligibilityAndResolveUpstreamGrammars(t *testing.T) {
+	seenEmbedded := 0
+	for _, lang := range SupportedLanguages() {
+		for _, spec := range EmbeddedElements(lang) {
+			seenEmbedded++
+			if spec.ElementKind == "" || spec.DefaultLang == "" {
+				t.Fatalf("%s: incomplete embedded spec %+v", lang, spec)
+			}
+			got, ok := EmbeddedElement(lang, spec.ElementKind)
+			if !ok || got != spec {
+				t.Fatalf("EmbeddedElement(%q, %q) = (%+v, %v), want (%+v, true)", lang, spec.ElementKind, got, ok, spec)
+			}
+			entry := grammars.DetectLanguageByName(spec.DefaultLang)
+			if entry == nil || entry.Language() == nil {
+				t.Fatalf("%s: embedded grammar %q missing from upstream registry", lang, spec.DefaultLang)
+			}
+			fam := LanguageFamily(spec.DefaultLang)
+			if !LanguageMatchesFamily(lang, fam) {
+				t.Fatalf("LanguageMatchesFamily(%q, %q) = false, want true for embedded %s", lang, fam, spec.ElementKind)
+			}
+			if LanguageMatchesFamily(lang, "python") {
+				t.Fatalf("LanguageMatchesFamily(%q, python) = true, want false", lang)
+			}
+		}
+	}
+	if seenEmbedded == 0 {
+		t.Fatal("expected at least one embedded element contract on SupportedLanguages")
+	}
+	if _, ok := EmbeddedElement("go", "script_element"); ok {
+		t.Fatal("go must not declare embedded script_element")
 	}
 }
