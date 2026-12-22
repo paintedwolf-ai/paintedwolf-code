@@ -65,7 +65,7 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 		return nil
 	}
 
-	enqueueLater := func(parentID string, parentTask *api.WorkerTask, laterIDs []string, asRejected bool) {
+	enqueueLater := func(parentTask *api.WorkerTask, laterIDs []string, asRejected bool) {
 		for _, id := range laterIDs {
 			if seen[id] {
 				continue
@@ -93,14 +93,14 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 
 		// 1. Follow the worker's own later rounds that carried curID's changes.
 		if curID == overlayID {
-			enqueueLater(curID, curTask, directLater, true)
+			enqueueLater(curTask, directLater, true)
 		} else {
 			if s.Store != nil {
 				pending, _, err := s.Store.LaterRounds(ctx, curID)
 				if err != nil {
 					return rejectClosure{}, err
 				}
-				enqueueLater(curID, curTask, pending, false)
+				enqueueLater(curTask, pending, false)
 			}
 			// Also catch not-yet-delivered later rounds of an orphaned worker.
 			if curTask != nil && strings.TrimSpace(curTask.ChildSessionID) != "" {
@@ -114,7 +114,7 @@ func (s *MergeService) collectRejectionClosure(ctx context.Context, sessionID, o
 					}
 					inflightLater = append(inflightLater, peer.ID)
 				}
-				enqueueLater(curID, curTask, inflightLater, false)
+				enqueueLater(curTask, inflightLater, false)
 			}
 		}
 
