@@ -83,7 +83,18 @@ func IsRowidAlias(col string) bool {
 // Canonicalize returns a defensive copy of spec with ASCII-folded identifiers
 // and default settlement timing normalized.
 func (s WriteSpec) Canonicalize() WriteSpec {
-	out := WriteSpec{
+	settles := s.Settles
+	if settles == "" {
+		settles = SettleCommit
+	}
+	var defaults map[string]any
+	if len(s.Defaults) > 0 {
+		defaults = make(map[string]any, len(s.Defaults))
+		for k, v := range s.Defaults {
+			defaults[asciiFold(k)] = v
+		}
+	}
+	return WriteSpec{
 		Relation:           Name(asciiFold(string(s.Relation))),
 		Forms:              slices.Clone(s.Forms),
 		HostColumns:        foldSlice(s.HostColumns),
@@ -92,21 +103,12 @@ func (s WriteSpec) Canonicalize() WriteSpec {
 		PermanentRows:      s.PermanentRows,
 		ImmutableRows:      s.ImmutableRows,
 		IDColumn:           asciiFold(s.IDColumn),
-		Settles:            s.Settles,
+		Defaults:           defaults,
+		Settles:            settles,
 		Effect:             s.Effect,
 		Service:            s.Service,
 		ReadBackStagedOnly: s.ReadBackStagedOnly,
 	}
-	if out.Settles == "" {
-		out.Settles = SettleCommit
-	}
-	if len(s.Defaults) > 0 {
-		out.Defaults = make(map[string]any, len(s.Defaults))
-		for k, v := range s.Defaults {
-			out.Defaults[asciiFold(k)] = v
-		}
-	}
-	return out
 }
 
 // AllowsForm reports whether form is admitted by this relation.

@@ -57,8 +57,11 @@ type Invocation struct {
 	// columns on INSERT.
 	IDMinter func(ctx context.Context, relation, column string) (any, error)
 	// RequestSettler settles staged record-relation requests at COMMIT (and
-	// invocation_end) through the shared 4-step reservation/validate/apply seam.
+	// invocation_end) through the shared 2-phase reservation/validate/apply seam.
 	RequestSettler RequestSettler
+	// RecoveryStore optionally supplies held durable reservations to replay
+	// before executing new statements on startup.
+	RecoveryStore RecoveryStore
 	// DeadlineAfter optionally supplies statement deadline timers in place of
 	// the wall clock. Production callers leave it nil.
 	DeadlineAfter func(time.Duration) (<-chan time.Time, func())

@@ -48,6 +48,11 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 		}
 	}()
 	pending := s.store.deliverIntents(ctx)
+	if in.RecoveryStore != nil && in.RequestSettler != nil {
+		if _, recErr := RecoverReservations(ctx, in.RecoveryStore, in.RequestSettler); recErr != nil {
+			pending = errors.Join(pending, recErr)
+		}
+	}
 	if err := s.checkDelivery(ctx); err != nil {
 		return s.result, errors.Join(err, pending)
 	}
