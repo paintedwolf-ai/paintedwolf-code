@@ -73,7 +73,7 @@ func (c *policyRegistryCache) lookup(key string) ([]Entry, bool) {
 	if !ok {
 		return nil, false
 	}
-	return slices.Clone(entries), true
+	return cloneEntries(entries), true
 }
 
 func (c *policyRegistryCache) store(key string, entries []Entry) {
@@ -86,8 +86,18 @@ func (c *policyRegistryCache) store(key string, entries []Entry) {
 		delete(c.entries, c.order[0])
 		c.order = c.order[1:]
 	}
-	c.entries[key] = slices.Clone(entries)
+	c.entries[key] = cloneEntries(entries)
 	c.order = append(c.order, key)
+}
+
+func cloneEntries(entries []Entry) []Entry {
+	out := make([]Entry, len(entries))
+	for i, e := range entries {
+		e.Body = slices.Clone(e.Body)
+		e.NextSteps = slices.Clone(e.NextSteps)
+		out[i] = e
+	}
+	return out
 }
 
 // EffectivePolicyKey digests everything the registry reads: each policy
@@ -140,7 +150,9 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 			continue
 		}
 		at, _ := catalog.UnitPath(id)
-		code, flat, err := parsePolicyFile(at, content)
+		// A cold result goes directly to the caller. YAML normalization can
+		// return its input, so the parser must own its bytes.
+		code, flat, err := parsePolicyFile(at, slices.Clone(content))
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +163,7 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 		seen[code] = true
 		entry := Entry{Code: code, Path: at, Body: flat}
 		if steps, _, ok := catalog.UnitContent(extpacks.NextStepsUnitID(code)); ok {
-			entry.NextSteps = steps
+			entry.NextSteps = slices.Clone(steps)
 		}
 		out = append(out, entry)
 	}
