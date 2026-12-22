@@ -750,10 +750,10 @@ func (b *argvBinding) consume(form toolcontract.OptionForm, spelling string, wor
 	return nil
 }
 
-// optional handles forms that never take a following nonempty word: an
-// attached value (--porcelain=v1), or, for optional-attached-or-empty, also
-// a following empty word (GNU sed -i.bak, or BSD sed -i followed by an empty
-// argument).
+// optional handles forms with an optional value: an attached value
+// (--porcelain=v1), a following empty word for optional-attached-or-empty
+// (GNU sed -i.bak, BSD sed -i ”), or a following digit-led word for
+// optional-attached-or-numeric (fzf -s/--sort).
 func (b *argvBinding) optional(form toolcontract.OptionForm, spelling string, word Field, value Field, attached bool) error {
 	switch form.Consumption {
 	case "optional-attached-value":
@@ -767,6 +767,15 @@ func (b *argvBinding) optional(form toolcontract.OptionForm, spelling string, wo
 		if attached {
 			values = append(values, value)
 		} else if b.index < len(b.argv) && b.argv[b.index].Value == "" {
+			values = append(values, b.argv[b.index])
+			b.index++
+		}
+		b.record(form, spelling, word, values, "")
+	case "optional-attached-or-numeric":
+		values := Fields{}
+		if attached {
+			values = append(values, value)
+		} else if b.index < len(b.argv) && len(b.argv[b.index].Value) > 0 && b.argv[b.index].Value[0] >= '0' && b.argv[b.index].Value[0] <= '9' {
 			values = append(values, b.argv[b.index])
 			b.index++
 		}
