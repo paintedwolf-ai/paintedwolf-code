@@ -29,8 +29,7 @@ func TestAnalyzeRootsSingleRootParity(t *testing.T) {
 	ctx := context.Background()
 	provider := repotest.NewProvider(t)
 	defer func() { _ = provider.Close() }()
-	direct, err := repotest.AwaitBrief(ctx, provider, dir)
-	testutil.FailErr(t, "await brief", err)
+	direct := repotest.AwaitBrief(t, provider, dir)
 	single, err := repoinfo.AnalyzeRoots(ctx, []projectroot.RootRef{{
 		ID: "r1", Path: dir, IsPrimary: true, Label: "main",
 	}}, repoinfo.DefaultBriefBudget(), provider)
@@ -64,8 +63,7 @@ func TestAnalyzeRootsTwoRootComposition(t *testing.T) {
 	provider := repotest.NewProvider(t)
 	defer func() { _ = provider.Close() }()
 	for _, dir := range []string{primary, secondary} {
-		_, err := repotest.AwaitBrief(t.Context(), provider, dir)
-		testutil.FailErr(t, "settle root brief", err)
+		repotest.AwaitBrief(t, provider, dir)
 	}
 	mrb, err := repoinfo.AnalyzeRoots(context.Background(), []projectroot.RootRef{
 		{ID: "p", Path: primary, IsPrimary: true, Label: "lycaon"},

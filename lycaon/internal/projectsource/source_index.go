@@ -55,6 +55,8 @@ type SourceIndexSnapshot struct {
 	readers    []sourceIndexReader
 	// rootPaths lists every selected root, ready or not.
 	rootPaths []string
+	// trees marks searches as foreground work for background warming.
+	trees *sourcecatalog.TreeStores
 }
 
 type sourceIndexReader struct {
@@ -68,6 +70,18 @@ func (s SourceIndexSnapshot) Close() {
 	for _, root := range s.readers {
 		_ = root.reader.Close()
 	}
+}
+
+// OpenPathCandidates opens a complete, traversal-ordered path-candidate
+// iterator over the pinned catalog generation already held by this snapshot for
+// rootID. Closing the iterator leaves the snapshot's pinned reader open.
+func (s SourceIndexSnapshot) OpenPathCandidates(ctx context.Context, rootID string, query sourcecatalog.PathCandidateQuery) (*sourcecatalog.PathCandidateIterator, error) {
+	for _, root := range s.readers {
+		if root.rootID == rootID || (rootID == "" && len(s.readers) == 1) {
+			return root.reader.OpenPathCandidates(ctx, query)
+		}
+	}
+	return nil, fmt.Errorf("source index snapshot has no pinned reader for root %q", rootID)
 }
 
 type SourceIndexCache struct{ catalog *sourcecatalog.Catalog }
@@ -84,7 +98,7 @@ func (c *SourceIndexCache) Snapshot(ctx context.Context, p ProjectSource) Source
 	if c == nil || p == nil || len(p.SourceRoots()) == 0 {
 		return SourceIndexSnapshot{State: SourceIndexFailed}
 	}
-	out := SourceIndexSnapshot{State: SourceIndexFailed}
+	out := SourceIndexSnapshot{State: SourceIndexFailed, trees: c.catalog.Trees}
 	revisions := sha256.New()
 	for _, root := range orderedRootsForSource(p) {
 		out.rootPaths = append(out.rootPaths, root.Path)

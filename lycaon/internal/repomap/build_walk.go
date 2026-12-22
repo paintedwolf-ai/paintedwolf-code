@@ -82,7 +82,7 @@ func parseCandidates(ctx context.Context, absRoot string, cands []candidate, lan
 	}
 	defer func() { _ = fsRoot.Close() }()
 
-	cache := &taggerCache{}
+	cache := defaultTaggerCache
 	files := make([]scannedFile, 0, len(cands))
 	for _, c := range cands {
 		if ctx.Err() != nil {

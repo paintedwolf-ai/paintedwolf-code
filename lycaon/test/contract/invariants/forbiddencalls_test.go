@@ -363,3 +363,37 @@ func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
 	}
 }
+
+func TestEpochSnapshotRequiresWatchCoverage(t *testing.T) {
+	t.Parallel()
+	for name, guard := range map[string]string{
+		"bare":      "",
+		"unrelated": "c, ok := unrelated.TryCoverage(root); if !ok || !c.Complete {return false}",
+		"guarded":   "c, ok := repochange.TryCoverage(root); if !ok || !c.Complete {return false}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
+			files := map[string]string{
+				"lycaon/internal/repochange/notify.go": `package repochange
+type Epoch struct{ Value uint64 }
+type WatchCoverage struct{ Complete bool }
+func EpochCurrent(root string, epoch Epoch) bool { return false }
+func TryEpochSnapshot(string) (Epoch,bool) { return Epoch{},false }
+func TryCoverage(string) (WatchCoverage,bool) { return WatchCoverage{},false }`,
+				"lycaon/internal/probe/probe.go": `package probe
+import "github.com/lycaon/lycaon/internal/repochange"
+func probe(root string, previous repochange.Epoch, unrelated interface{TryCoverage(string)(repochange.WatchCoverage,bool)}) bool {
+    current, known := repochange.TryEpochSnapshot(root)
+    ` + guard + `
+    return known && current == previous
+}`,
+			}
+			want := invariantstest.Violates
+			if name == "guarded" {
+				want = invariantstest.Passes
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), want, 1)
+		})
+	}
+}

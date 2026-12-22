@@ -1087,6 +1087,17 @@
           "fixture_id": "rg-option-case-sensitive",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "-0",
+            "--null"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "rg-option-0-null",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. rg [OPTIONS] [-e PATTERN ...|PATTERN] [--] [PATH ...]",
@@ -1137,7 +1148,7 @@
           }
         }
       },
-      "notes": "grep default BRE; -E ERE; rg default RE2-compatible regex. -F exact bytes; -P uses pcre-common-v1 declared grammar; P13 selects/qualifies engine/adapter from regex.json. grep recursive includes hidden but respects explicit exclusions; rg default ignore/hidden rules reuse owner, -u increments ignore bypass, --hidden enables hidden, no symlink traversal beyond authorized selected -R. Unreadable/capped inputs are error/incomplete, never no-match. No args uses stdin except rg --files inventory. Output lines are PATH:LINE:TEXT for matches and PATH-LINE-TEXT for context; the path prefix appears for multiple or recursive inputs unless --no-filename (or grep -h), the line field only with -n, and -- separates non-adjacent context groups. -o prints each match as its own line with the same prefixes; -l/-L/-c print one LF-terminated path or PATH:COUNT record. No NUL-delimited path form is offered. rg -r/--replace consumes replacement text (capture $N supported); -L/--follow follows authorized symlinks with cycle detection; -h help; --no-filename and --files-without-match are explicit long forms. Recursive discovery is rg default. -s is case-sensitive override, -S smart-case; never reuse grep -s suppression. GNU-only --include/--exclude forms are accepted portable extensions with same stated filtering, not claimed stock ripgrep aliases. rg honours .gitignore, .ignore and the project's ignore rules by default; --no-ignore drops them (as -u does) while still skipping hidden entries; -T excludes a catalogued file type; --color=never|auto prints plain text and --color=always refuses. --json prints ripgrep 15's JSON Lines: begin, match and context messages per file with output, its end message with statistics and one closing summary; field order, escaping, {\"bytes\"} base64 data and statistics follow rg, elapsed times are this search's own; listing and counting forms ignore --json as rg does. Without PATH operands rg searches an attached stdin (a pipe or redirect) and walks the current directory when no producer is attached, as ripgrep does.",
+      "notes": "grep default BRE; -E ERE; rg default RE2-compatible regex. -F exact bytes; -P uses pcre-common-v1 declared grammar; P13 selects/qualifies engine/adapter from regex.json. grep recursive includes hidden but respects explicit exclusions; rg default ignore/hidden rules reuse owner, -u increments ignore bypass, --hidden enables hidden, no symlink traversal beyond authorized selected -R. Unreadable/capped inputs are error/incomplete, never no-match. No args uses stdin except rg --files inventory. Output lines are PATH:LINE:TEXT for matches and PATH-LINE-TEXT for context; the path prefix appears for multiple or recursive inputs unless --no-filename (or grep -h), the line field only with -n, and -- separates non-adjacent context groups. -o prints each match as its own line with the same prefixes; -l/-L/-c print one LF-terminated path or PATH:COUNT record. -0/--null terminates printed file names with NUL instead of ':' or LF, including in --files. rg -r/--replace consumes replacement text (capture $N supported); -L/--follow follows authorized symlinks with cycle detection; -h help; --no-filename and --files-without-match are explicit long forms. Recursive discovery is rg default. -s is case-sensitive override, -S smart-case; never reuse grep -s suppression. GNU-only --include/--exclude forms are accepted portable extensions with same stated filtering, not claimed stock ripgrep aliases. rg honours .gitignore, .ignore and the project's ignore rules by default; --no-ignore drops them (as -u does) while still skipping hidden entries; -T excludes a catalogued file type; --color=never|auto prints plain text and --color=always refuses. --json prints ripgrep 15's JSON Lines: begin, match and context messages per file with output, its end message with statistics and one closing summary; field order, escaping, {\"bytes\"} base64 data and statistics follow rg, elapsed times are this search's own; listing and counting forms ignore --json as rg does. Without PATH operands rg searches an attached stdin (a pipe or redirect) and walks the current directory when no producer is attached, as ripgrep does.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/survey/grep_engine.go",
         "tests": [
@@ -1193,7 +1204,8 @@
         "rg-option-T-typenot",
         "rg-option-no-ignore",
         "rg-option-color",
-        "rg-option-json"
+        "rg-option-json",
+        "rg-option-0-null"
       ]
     },
     {
@@ -2154,6 +2166,702 @@
         "tree-option-gitignore",
         "tree-option-noreport",
         "tree-option-J"
+      ]
+    },
+    {
+      "name": "fzf",
+      "aliases": [],
+      "family": "search",
+      "owner": "filesystem",
+      "argv": "fzf [OPTIONS]",
+      "forms": [
+        {
+          "spellings": [
+            "-f",
+            "--filter"
+          ],
+          "arity": 1,
+          "value_role": "query",
+          "fixture_id": "fzf-option-f-filter",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "-q",
+            "--query"
+          ],
+          "arity": 1,
+          "value_role": "query",
+          "fixture_id": "fzf-option-q-query",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "-e",
+            "--exact"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-e-exact",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-i",
+            "--ignore-case"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-i-ignorecase",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--literal"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-literal",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--algo"
+          ],
+          "arity": 1,
+          "value_role": "algorithm",
+          "fixture_id": "fzf-option-algo",
+          "consumption": "fixed",
+          "sample_values": [
+            "v2"
+          ]
+        },
+        {
+          "spellings": [
+            "-d",
+            "--delimiter"
+          ],
+          "arity": 1,
+          "value_role": "delimiter",
+          "fixture_id": "fzf-option-d-delimiter",
+          "consumption": "fixed",
+          "sample_values": [
+            ":"
+          ]
+        },
+        {
+          "spellings": [
+            "-n",
+            "--nth"
+          ],
+          "arity": 1,
+          "value_role": "field-spec",
+          "fixture_id": "fzf-option-n-nth",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--with-nth"
+          ],
+          "arity": 1,
+          "value_role": "field-spec",
+          "fixture_id": "fzf-option-with-nth",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--accept-nth"
+          ],
+          "arity": 1,
+          "value_role": "field-spec",
+          "fixture_id": "fzf-option-accept-nth",
+          "consumption": "fixed",
+          "sample_values": [
+            "2"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-sort"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-sort",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--tiebreak"
+          ],
+          "arity": 1,
+          "value_role": "tiebreak",
+          "fixture_id": "fzf-option-tiebreak",
+          "consumption": "fixed",
+          "sample_values": [
+            "length"
+          ]
+        },
+        {
+          "spellings": [
+            "--scheme"
+          ],
+          "arity": 1,
+          "value_role": "scheme",
+          "fixture_id": "fzf-option-scheme",
+          "consumption": "fixed",
+          "sample_values": [
+            "path"
+          ]
+        },
+        {
+          "spellings": [
+            "--tac"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-tac",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--ansi"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-ansi",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--tail"
+          ],
+          "arity": 1,
+          "value_role": "count",
+          "fixture_id": "fzf-option-tail",
+          "consumption": "fixed",
+          "sample_values": [
+            "10"
+          ]
+        },
+        {
+          "spellings": [
+            "--read0"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-read0",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--print0"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-print0",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--version"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-version",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--preview"
+          ],
+          "arity": 1,
+          "value_role": "command",
+          "fixture_id": "fzf-option-preview",
+          "consumption": "fixed",
+          "sample_values": [
+            "cat {}"
+          ]
+        },
+        {
+          "spellings": [
+            "--bind"
+          ],
+          "arity": 1,
+          "value_role": "binding",
+          "fixture_id": "fzf-option-bind",
+          "consumption": "fixed",
+          "sample_values": [
+            "enter:accept"
+          ]
+        },
+        {
+          "spellings": [
+            "--history"
+          ],
+          "arity": 1,
+          "value_role": "path",
+          "fixture_id": "fzf-option-history",
+          "consumption": "fixed",
+          "sample_values": [
+            "history.txt"
+          ]
+        },
+        {
+          "spellings": [
+            "--listen"
+          ],
+          "arity": 1,
+          "value_role": "listen-addr",
+          "fixture_id": "fzf-option-listen",
+          "consumption": "fixed",
+          "sample_values": [
+            "6266"
+          ]
+        }
+      ],
+      "operands": "fzf consumes records from stdin in filter mode and takes no positional file operands.",
+      "encoding": "Exact bytes for streams; UTF-8 LF or NUL (--read0/--print0) record framing.",
+      "statuses": {
+        "0": "at least one match or static help/version output",
+        "1": "no match",
+        "2": "invalid options or runtime error",
+        "130": "interrupted"
+      },
+      "effects": [
+        {
+          "requires": [
+            "pure"
+          ],
+          "mode": "read-only"
+        },
+        {
+          "requires": [
+            "session-owned-process-control"
+          ],
+          "mode": "interactive"
+        },
+        {
+          "requires": [
+            "read",
+            "write",
+            "external-exec",
+            "egress"
+          ],
+          "mode": "effect"
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "record_bytes",
+        "stream_bytes",
+        "sort_memory_bytes",
+        "sort_merge_fan_in",
+        "spill_bytes"
+      ],
+      "example": {
+        "program": "printf 'alpha\\nbeta\\n' | fzf -f alpha",
+        "stdout": "alpha\n",
+        "status": 0,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {}
+      },
+      "notes": "Native fzf 0.73.1 filter runtime with isolated per-invocation scoring schemes, tiebreak criteria, field transforms (--delimiter, --nth, --with-nth, --accept-nth), ANSI parsing, NUL framing, metered spill-merge sorting, and typed terminal/effect ports for interactive and effect-capable modes.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/search/fzf.go",
+        "tests": [
+          "lycaon/internal/tools/native/search/fzf_test.go"
+        ],
+        "extension": "Pinned host-adapted fzf 0.73.1 scoring, option parsing, and field transforms over host-owned streams, memory accounting, and spill storage.",
+        "evidence_kind": "differential fixtures against pinned fzf 0.73.1 and concurrent race tests"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "fzf-operands-valid",
+        "fzf-rejection",
+        "fzf-option-f-filter",
+        "fzf-option-q-query",
+        "fzf-option-e-exact",
+        "fzf-option-i-ignorecase",
+        "fzf-option-literal",
+        "fzf-option-algo",
+        "fzf-option-d-delimiter",
+        "fzf-option-n-nth",
+        "fzf-option-with-nth",
+        "fzf-option-accept-nth",
+        "fzf-option-no-sort",
+        "fzf-option-tiebreak",
+        "fzf-option-scheme",
+        "fzf-option-tac",
+        "fzf-option-ansi",
+        "fzf-option-tail",
+        "fzf-option-read0",
+        "fzf-option-print0",
+        "fzf-option-version",
+        "fzf-option-preview",
+        "fzf-option-bind",
+        "fzf-option-history",
+        "fzf-option-listen"
+      ],
+      "unresolved_mode": "effect"
+    },
+    {
+      "name": "readtags",
+      "aliases": [],
+      "family": "search",
+      "owner": "filesystem",
+      "argv": "readtags [OPTIONS] [-l|-D|[-] NAME ...]",
+      "forms": [
+        {
+          "spellings": [
+            "-h",
+            "--help"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-h-help",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-v",
+            "--version"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-v-version",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-H",
+            "--help-expression"
+          ],
+          "arity": 1,
+          "value_role": "postprocessor",
+          "fixture_id": "readtags-option-H-helpexpression",
+          "consumption": "fixed",
+          "sample_values": [
+            "filter"
+          ]
+        },
+        {
+          "spellings": [
+            "-l",
+            "--list"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-l-list",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-D",
+            "--list-pseudo-tags"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-D-listpseudotags",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-P",
+            "--with-pseudo-tags"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-P-withpseudotags",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-p",
+            "--prefix-match"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-p-prefixmatch",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-i",
+            "--icase-match"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-i-icasematch",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-e",
+            "--extension-fields"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-e-extensionfields",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-n",
+            "--line-number"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-n-linenumber",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-E",
+            "--escape-output"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-E-escapeoutput",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-d",
+            "--debug"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-d-debug",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-t",
+            "--tag-file"
+          ],
+          "arity": 1,
+          "value_role": "path",
+          "fixture_id": "readtags-option-t-tagfile",
+          "consumption": "fixed",
+          "sample_values": [
+            "tags"
+          ]
+        },
+        {
+          "spellings": [
+            "--project-tags"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-project-tags",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-s"
+          ],
+          "arity": -1,
+          "value_role": "sort-method",
+          "fixture_id": "readtags-option-s",
+          "consumption": "optional-attached-value",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--override-sort-detection"
+          ],
+          "arity": 1,
+          "value_role": "sort-method",
+          "fixture_id": "readtags-option-override-sort-detection",
+          "consumption": "fixed",
+          "sample_values": [
+            "sorted"
+          ]
+        },
+        {
+          "spellings": [
+            "-C",
+            "--canonicalize-input"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-C-canonicalizeinput",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-A",
+            "--absolute-input"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "readtags-option-A-absoluteinput",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-Q",
+            "--filter"
+          ],
+          "arity": 1,
+          "value_role": "expression",
+          "fixture_id": "readtags-option-Q-filter",
+          "consumption": "fixed",
+          "sample_values": [
+            "#t"
+          ]
+        },
+        {
+          "spellings": [
+            "-S",
+            "--sorter"
+          ],
+          "arity": 1,
+          "value_role": "expression",
+          "fixture_id": "readtags-option-S-sorter",
+          "consumption": "fixed",
+          "sample_values": [
+            "(<> $name &name)"
+          ]
+        },
+        {
+          "spellings": [
+            "-F",
+            "--formatter"
+          ],
+          "arity": 1,
+          "value_role": "expression",
+          "fixture_id": "readtags-option-F-formatter",
+          "consumption": "fixed",
+          "sample_values": [
+            "(list $name #t)"
+          ]
+        }
+      ],
+      "operands": "Declared PATH options accept logical/native identity; NAME operands and expressions remain data. '-' separates options from dash-leading NAME operands. readtags [OPTIONS] [-l|-D|[-] NAME ...]",
+      "encoding": "Exact bytes for streams; UTF-8 LF for generated tags and expressions.",
+      "statuses": {
+        "0": "complete result (including empty output on name miss)",
+        "1": "ordinary command failure (missing tag file, invalid expression, unavailable project tags)"
+      },
+      "effects": [
+        {
+          "requires": [
+            "read"
+          ],
+          "mode": "always"
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "readtags -t tags -ne -l",
+        "stdout": "main\tmain.go\t3;\"\tkind:function\tline:3\n",
+        "status": 0,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {
+          "tags": "main\tmain.go\t3;\"\tkind:function\tline:3\n"
+        }
+      },
+      "notes": "Universal Ctags 6.2.0 compatible readtags over concrete tag files, stdin (-t -), and --project-tags generated declarations from the bound checkout inventory. Supports -l, -D, -P, -p, -i, -e, -n, -E, -d, -t, -s, -C, -A, -Q, -S, -F, -H filter|sorter|formatter, -v, -h, and '-' before dash-leading names. --project-tags cannot be combined with -t.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/search/readtags.go",
+        "tests": [
+          "lycaon/internal/tools/native/search/readtags_test.go"
+        ],
+        "extension": "Independent Go implementation of concrete tag decoding, metered S-expression DSL evaluation, and generated declaration projection over sourcecatalog.",
+        "evidence_kind": "differential parity and bounds tests"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "readtags-operands-valid",
+        "readtags-rejection",
+        "readtags-option-h-help",
+        "readtags-option-v-version",
+        "readtags-option-H-helpexpression",
+        "readtags-option-l-list",
+        "readtags-option-D-listpseudotags",
+        "readtags-option-P-withpseudotags",
+        "readtags-option-p-prefixmatch",
+        "readtags-option-i-icasematch",
+        "readtags-option-e-extensionfields",
+        "readtags-option-n-linenumber",
+        "readtags-option-E-escapeoutput",
+        "readtags-option-d-debug",
+        "readtags-option-t-tagfile",
+        "readtags-option-project-tags",
+        "readtags-option-s",
+        "readtags-option-override-sort-detection",
+        "readtags-option-C-canonicalizeinput",
+        "readtags-option-A-absoluteinput",
+        "readtags-option-Q-filter",
+        "readtags-option-S-sorter",
+        "readtags-option-F-formatter"
       ]
     }
   ]

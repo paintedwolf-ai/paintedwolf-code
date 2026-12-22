@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -124,4 +127,34 @@ func TestParseRetainsCancellationIdentityAndCause(t *testing.T) {
 			t.Fatalf("cancellation lost its identity or cause: tree_present=%t error=%v", tree != nil, err)
 		}
 	}
+}
+
+func TestParseCountsScopedPerOperationConcurrently(t *testing.T) {
+	lang := grammars.DetectLanguageByName("go").Language()
+	src := []byte("package p\nfunc f() {}\n")
+
+	var wg sync.WaitGroup
+	for worker := range 8 {
+		wg.Add(1)
+		go func(expected int) {
+			defer wg.Done()
+			operation := uuid.NewString()
+			ctx := workcount.Operation(t.Context(), operation)
+			for range expected {
+				tree, err := Parse(ctx, lang, src, Analysis)
+				if err != nil {
+					t.Errorf("parse: %v", err)
+					return
+				}
+				tree.Release()
+			}
+			if got := int(Parses.Count(ParseKey(operation, lang))); got != expected {
+				t.Errorf("counted go parses = %d, want %d", got, expected)
+			}
+			if got := int(Parses.Count(ParseKey(operation, &gotreesitter.Language{Name: "python"}))); got != 0 {
+				t.Errorf("counted python parses = %d, want 0", got)
+			}
+		}(worker + 1)
+	}
+	wg.Wait()
 }

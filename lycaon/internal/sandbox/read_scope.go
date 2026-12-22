@@ -55,7 +55,7 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 	}
 	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {
-		return CompiledReadScope{}, fmt.Errorf("unknown tool profile %q", profileID)
+		return CompiledReadScope{}, &UnknownProfileError{Profile: profileID}
 	}
 	globs := SubstituteScopeGlobs(prof.ReadGlobs, ScopeTokensFromContext(ctx))
 	filter := func(relSlash string, isDir bool) bool {

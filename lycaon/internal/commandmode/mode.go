@@ -15,6 +15,21 @@ type BoundInvocation struct {
 	ReadOnlyMode string
 }
 
+// SelectMode returns the effect mode a bound command selects: its one declared
+// mode, or the mode its multi-mode resolver selects.
+func SelectMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
+	if len(spec.Effects) == 1 {
+		return spec.Effects[0].Mode, true
+	}
+	return SelectMultiMode(spec, bound)
+}
+
+// UnresolvedMode returns the declared mode a command takes while SelectMode
+// cannot settle its invocation.
+func UnresolvedMode(spec toolcontract.CommandSpecification) (string, bool) {
+	return spec.UnresolvedMode, spec.UnresolvedMode != ""
+}
+
 // SelectMultiMode returns the effect mode a bound multi-mode command selects, or false when unknown.
 func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
 	if len(spec.Effects) < 2 {
@@ -57,6 +72,8 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 		return "query", true
 	case "find":
 		return FindMode(bound)
+	case "fzf":
+		return FzfModeFromBound(bound)
 	case "sort", "iconv":
 		if hasOpt("-o") {
 			return "-o", true
@@ -125,8 +142,11 @@ func FindMode(bound commandprogram.BoundArgv) (string, bool) {
 	return "default-predicates-print", true
 }
 
-// BindSearchArgv binds find and search invocations with negative -depth counts preserved.
+// BindSearchArgv binds find, fzf, and search invocations.
 func BindSearchArgv(spec toolcontract.CommandSpecification, argv commandprogram.Fields) (commandprogram.BoundArgv, error) {
+	if spec.Name == "fzf" {
+		return bindFzfArgv(argv)
+	}
 	if spec.Name != "find" {
 		return commandprogram.CatalogBinder{}.Bind(spec, argv)
 	}
