@@ -8,10 +8,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func mustActivation(t *testing.T, gc *GuardContext) map[string]any {

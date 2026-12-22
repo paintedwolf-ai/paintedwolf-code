@@ -3,6 +3,7 @@ package toolcontract
 import (
 	"encoding/json"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"testing"
 )
 
@@ -119,9 +120,7 @@ func TestStructuredInvocationUsesActualCallWithoutProgramIdentity(t *testing.T) 
 // command and invocation without classing it as one of the command's modes.
 func TestRefusedStageBindsMultiModeCommandsWithoutAMode(t *testing.T) {
 	catalog, err := LanguageV1()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "LanguageV1 failed", err)
 	invocation := OperationInvocation{Kind: ProgramChildInvocation, Identity: ExecutionIdentity{ProgramID: "p", NodeID: "n", ExecutionID: "e"}, ActorID: "actor", SessionID: "s", Scope: OperationScope{Kind: SessionOperationScope}, SourceUnitID: "source", Span: SourceSpan{Line: 1, Column: 1}, CatalogDigest: LanguageCatalogDigest()}
 	multiMode := 0
 	for _, spec := range catalog.Commands {

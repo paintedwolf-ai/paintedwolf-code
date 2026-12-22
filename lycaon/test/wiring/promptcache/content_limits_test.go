@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -36,7 +37,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
 	"github.com/lycaon/lycaon/test/wiring"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type stubContextLookup map[llm.ModelRef]int

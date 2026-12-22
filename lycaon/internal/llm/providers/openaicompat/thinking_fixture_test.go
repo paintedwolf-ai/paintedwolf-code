@@ -5,9 +5,9 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 )
 
 func withThinkingRules(t *testing.T, rules []modelinfo.ThinkingRule) {

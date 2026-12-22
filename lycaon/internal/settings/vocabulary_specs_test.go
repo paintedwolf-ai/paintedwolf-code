@@ -58,7 +58,7 @@ func TestApprovalConfigHasContentReflectsAllFields(t *testing.T) {
 func TestGrantCategoryConsumersFollowDeclaredSpecs(t *testing.T) {
 	allCats, err := enumvalues.Of[hitl.ApprovalGrantCategory]()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("enumvalues.Of[hitl.ApprovalGrantCategory]: %v", err)
 	}
 	g := &RuleApprovalGate{}
 	action := hitl.ProposedAction{
@@ -202,7 +202,7 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 
 	categories, err := enumvalues.Of[hitl.ApprovalGrantCategory]()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("enumvalues.Of[hitl.ApprovalGrantCategory]: %v", err)
 	}
 	for _, cat := range categories {
 		spec, ok := hitl.ApprovalGrantCategorySpecFor(cat)

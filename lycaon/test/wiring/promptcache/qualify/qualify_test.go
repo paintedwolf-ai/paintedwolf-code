@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // cellShape is a synthetic coordinator session: a large cached standing
@@ -119,9 +121,7 @@ func writeCapture(t *testing.T, dir string, shape cellShape) string {
 			shape.mutateBody(step, body)
 		}
 		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "json.Marshal failed", err)
 		ex := map[string]any{
 			"sequence": step, "method": "POST", "path": path, "route": "POST " + path, "route_id": routeID, "model": model,
 			"producer": "coordinator", "session_id": "s1", "step_index": step, "host": "loopback",
@@ -149,7 +149,7 @@ func writeCapture(t *testing.T, dir string, shape cellShape) string {
 	lines = append(lines, string(line))
 	name := strings.ReplaceAll(cell, "/", "__") + ".jsonl"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	return name
 }
@@ -161,7 +161,7 @@ func suite(t *testing.T, base, cand map[string]cellShape) (string, string) {
 	bd, cd := filepath.Join(root, "base"), filepath.Join(root, "candidate")
 	for _, d := range []string{bd, cd} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "create directory", err)
 		}
 	}
 	for _, route := range []string{routeExplicit, routeAutomatic} {
@@ -358,7 +358,7 @@ func TestRunRequiresNegativesToBeRejected(t *testing.T) {
 	bd, cd := suite(t, nil, nil)
 	nd := filepath.Join(filepath.Dir(cd), "negative")
 	if err := os.MkdirAll(nd, 0o700); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	accepted := defaultShape(routeExplicit)
 	accepted.mutateBody = func(step int, body map[string]any) { body["max_tokens"] = 2048 }
@@ -381,11 +381,9 @@ func TestRunRequiresNegativesToBeRejected(t *testing.T) {
 	}
 
 	identical, err := os.ReadFile(filepath.Join(cd, strings.ReplaceAll(fixtureCellDirect, "/", "__")+".jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	if err := os.WriteFile(filepath.Join(nd, strings.ReplaceAll(fixtureCellDirect, "/", "__")+".jsonl"), identical, 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if _, err := Run(bd, cd, nd); err == nil {
 		t.Fatal("a negative identical to its candidate must be refused")
@@ -424,17 +422,11 @@ func TestRunRejectsCellsRecordedUnderAnotherWindow(t *testing.T) {
 
 func TestReusableTokensFollowsDocumentedRules(t *testing.T) {
 	sched, err := Tariff()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "Tariff failed", err)
 	auto, err := Profile(routeAutomatic, "gpt-5.4", sched)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "Profile failed", err)
 	explicit, err := Profile(routeExplicit, "claude-sonnet-4-6", sched)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "Profile failed", err)
 	counter := Counter()
 	pos := func(key string, tokens int, legal bool) position {
 		return position{key: key, framing: "f", tokens: tokens, legal: legal}
@@ -494,21 +486,15 @@ func TestRunRefusesCapturesWithoutCausalOrder(t *testing.T) {
 // when the second arrived.
 func TestReplayReadsOnlyPrefixesFinishedBeforeArrival(t *testing.T) {
 	sched, err := Tariff()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "Tariff failed", err)
 	profile, err := Profile(routeAutomatic, "gpt-5.4", sched)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "Profile failed", err)
 	parent := []any{map[string]any{"role": "system", "content": filler("standing", 14000)}}
 	first := append(append([]any(nil), parent...), map[string]any{"role": "user", "content": filler("shared brief", 9000)})
 	second := append(append([]any(nil), first...), map[string]any{"role": "user", "content": filler("second worker", 2000)})
 	body := func(msgs []any) json.RawMessage {
 		raw, err := json.Marshal(map[string]any{"model": "gpt-5.4", "messages": msgs})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "json.Marshal failed", err)
 		return raw
 	}
 	capture := func(secondSentAfter int) Capture {

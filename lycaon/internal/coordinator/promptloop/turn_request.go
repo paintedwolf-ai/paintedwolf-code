@@ -190,12 +190,12 @@ func (l *modelTurn) buildTurnRequest(
 }
 
 type turnCandidate struct {
-	projection TurnTools
-	turnTools  []tools.ToolMeta
-	callable   []tools.ToolMeta
-	toolPlan   toolsurface.Plan
-	surfaceID  string
-	toolUse    modelcall.ToolUse
+	projection     TurnTools
+	turnTools      []tools.ToolMeta
+	callable       []tools.ToolMeta
+	toolPlan       toolsurface.Plan
+	surfaceID      string
+	toolUse        modelcall.ToolUse
 	reader         prompts.Reader
 	procedureTools []string
 	messages       []api.Message
@@ -286,32 +286,32 @@ func (l *modelTurn) buildTurnCandidate(
 		ToolUse:   toolUse,
 		TurnClass: surface.TurnClass(surfaceID),
 		Debug: modelcall.RequestDebug{
-			SessionID:         sessionID,
-			ProjectID:         sess.ProjectID,
-			ProjectDir:        l.Context.primaryProjectRoot(ctx, sess),
-			RootSessionID:     rootModelRequestSessionID(sess, sessionID),
-			AgentType:         sess.AgentType,
-			ParentSessionID:   sess.ParentSessionID,
-			ProfileID:         profileID,
-			HostTurn:          hostTurn,
-			Surface:           surfaceID,
-			Iteration:         currentModelIteration(st, iterIndex),
-			MaxIterations:     maxIter,
-			WorkflowRevision:  frameValue.WorkflowRevision,
-			ProducerKind:      producerKind,
-			CommandGuidance:   l.buildCommandGuidanceDebug(ctx, sess, reader, frameValue),
+			SessionID:            sessionID,
+			ProjectID:            sess.ProjectID,
+			ProjectDir:           l.Context.primaryProjectRoot(ctx, sess),
+			RootSessionID:        rootModelRequestSessionID(sess, sessionID),
+			AgentType:            sess.AgentType,
+			ParentSessionID:      sess.ParentSessionID,
+			ProfileID:            profileID,
+			HostTurn:             hostTurn,
+			Surface:              surfaceID,
+			Iteration:            currentModelIteration(st, iterIndex),
+			MaxIterations:        maxIter,
+			WorkflowRevision:     frameValue.WorkflowRevision,
+			ProducerKind:         producerKind,
+			CommandGuidance:      l.buildCommandGuidanceDebug(ctx, sess, reader, frameValue),
 			ReaderFingerprint:    reader.Fingerprint(),
 			LoadedTools:          sortedToolSetKeys(projection.loadedTools),
 			CloseoutObservations: frameValue.CloseoutObservations,
 		},
 	}
 	return turnCandidate{
-		projection: projection,
-		turnTools:  turnTools,
-		callable:   callable,
-		toolPlan:   toolPlan,
-		surfaceID:  surfaceID,
-		toolUse:    toolUse,
+		projection:     projection,
+		turnTools:      turnTools,
+		callable:       callable,
+		toolPlan:       toolPlan,
+		surfaceID:      surfaceID,
+		toolUse:        toolUse,
 		reader:         reader,
 		procedureTools: procedureTools,
 		messages:       messages,

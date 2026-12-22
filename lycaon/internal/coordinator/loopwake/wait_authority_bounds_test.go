@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestHTTPWaitPortBoundsAndAuthority(t *testing.T) {

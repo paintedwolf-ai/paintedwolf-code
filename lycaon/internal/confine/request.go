@@ -77,6 +77,7 @@ func (s SocketScope) LedgerValue() string {
 	}
 	return string(s)
 }
+
 // SocketGrantDropReason is a stable machine reason a grant was not applied.
 type SocketGrantDropReason string
 

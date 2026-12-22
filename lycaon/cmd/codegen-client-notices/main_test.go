@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/clientnotice"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRenderTypeScriptNormalizesCatalogEntries(t *testing.T) {
@@ -86,9 +87,7 @@ func TestRenderTypeScriptEmitsEveryStartFailureFact(t *testing.T) {
 
 func TestRenderTypeScriptCarriesConnectivityForEveryCatalogNotice(t *testing.T) {
 	cat, err := clientnotice.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "clientnotice.Load failed", err)
 	got := renderTypeScript(cat)
 	_, entries, found := strings.Cut(got, "export const CLIENT_NOTICES")
 	entries, _, closed := strings.Cut(entries, "\n};\n")
