@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // ImportDisposition records the host policy for a Wasm binary import.
@@ -95,9 +96,10 @@ func AuditObservedImports(observed []WasmImportSpec, policy []WasmImportSpec) *I
 // ParseWasmImportedFunctions parses the Wasm binary Import Section (section ID 2)
 // and returns every imported function without compiling the module.
 func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
-	if len(wasmBytes) < 8 || !bytes.Equal(wasmBytes[:4], []byte{0x00, 0x61, 0x73, 0x6d}) {
+	if len(wasmBytes) < 8 || !bytes.Equal(wasmBytes[:8], []byte{0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0}) {
 		return nil, fmt.Errorf("invalid wasm binary header")
 	}
+	var out []WasmImportSpec
 	pos := 8
 	for pos < len(wasmBytes) {
 		secID := wasmBytes[pos]
@@ -115,11 +117,14 @@ func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
 			pos = end
 			continue
 		}
-		count, cur, err := readWasmULEB128(wasmBytes, pos)
+		if out != nil {
+			return nil, fmt.Errorf("duplicate wasm import section")
+		}
+		count, cur, err := readWasmULEB128(wasmBytes[:end], pos)
 		if err != nil {
 			return nil, fmt.Errorf("read wasm import count: %w", err)
 		}
-		out := make([]WasmImportSpec, 0, count)
+		out = make([]WasmImportSpec, 0)
 		for i := uint32(0); i < count; i++ {
 			modName, nextCur, err := readWasmName(wasmBytes, cur, end)
 			if err != nil {
@@ -138,7 +143,7 @@ func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
 			cur++
 			switch kind {
 			case 0x00: // func: typeidx
-				_, cur, err = readWasmULEB128(wasmBytes, cur)
+				_, cur, err = readWasmULEB128(wasmBytes[:end], cur)
 				if err != nil {
 					return nil, fmt.Errorf("read wasm func import %d typeidx: %w", i, err)
 				}
@@ -166,40 +171,34 @@ func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
 				return nil, fmt.Errorf("unsupported wasm import %d kind 0x%02x", i, kind)
 			}
 		}
-		sortImportSpecs(out)
-		return out, nil
+		if cur != end {
+			return nil, fmt.Errorf("trailing data in wasm import section")
+		}
+		pos = end
 	}
-	return nil, nil
+	sortImportSpecs(out)
+	return out, nil
 }
 
 func readWasmULEB128(b []byte, pos int) (uint32, int, error) {
-	var result uint32
-	var shift uint
-	for {
-		if pos >= len(b) {
-			return 0, pos, fmt.Errorf("unexpected EOF in LEB128")
-		}
-		v := b[pos]
-		pos++
-		result |= uint32(v&0x7f) << shift
-		if v&0x80 == 0 {
-			return result, pos, nil
-		}
-		shift += 7
-		if shift >= 35 {
-			return 0, pos, fmt.Errorf("LEB128 overflow")
-		}
+	if pos < 0 || pos > len(b) {
+		return 0, pos, fmt.Errorf("wasm offset exceeds section bounds")
 	}
+	value, n, err := readULEB128(b[pos:])
+	return value, pos + n, err
 }
 
 func readWasmName(b []byte, pos, end int) (string, int, error) {
-	n, next, err := readWasmULEB128(b, pos)
+	n, next, err := readWasmULEB128(b[:end], pos)
 	if err != nil {
 		return "", pos, err
 	}
 	strEnd := next + int(n)
 	if strEnd < next || strEnd > end {
 		return "", next, fmt.Errorf("wasm name exceeds section bounds")
+	}
+	if !utf8.Valid(b[next:strEnd]) {
+		return "", next, fmt.Errorf("invalid UTF-8 in wasm name")
 	}
 	return string(b[next:strEnd]), strEnd, nil
 }

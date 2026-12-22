@@ -319,6 +319,9 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	if !resOK.CleanCompletion || resOK.ExitCode != 0 {
 		t.Fatalf("at-limit loop failed: exit=%d clean=%v stop=%+v diag=%v", resOK.ExitCode, resOK.CleanCompletion, resOK.Stop, resOK.Diagnostics)
 	}
+	if rt.compiled != nil || rt.compiledMetered == nil {
+		t.Fatal("metered execution should compile just the fuel variant")
+	}
 	if resOK.Usage.GuestWork != 6 {
 		t.Fatalf("at-limit GuestWork = %d, want 6", resOK.Usage.GuestWork)
 	}
