@@ -32,8 +32,8 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "seed worker job", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO workers
-		(id, project_id, session_id, name, agent_type, scope_mode, child_session_id, created_at)
-		VALUES ('w-sw06', ?, 'session-1', 'fixer', 'implementer', 'write', 'worker-child-1', '2026-11-23T12:00:00Z')`,
+		(id, project_id, session_id, name, agent_type, scope_mode, created_at)
+		VALUES ('w-sw06', ?, 'session-1', 'fixer', 'implementer', 'write', '2026-11-23T12:00:00Z')`,
 		testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "seed worker", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds

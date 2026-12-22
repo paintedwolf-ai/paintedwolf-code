@@ -27,9 +27,9 @@ func New(t testing.TB, jobs ...Job) *decisions.SQL {
 		ordinals[job.Child]++
 		if ordinals[job.Child] == 1 {
 			_, err := database.ExecContext(t.Context(), `
-				INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, child_session_id, created_at)
-				VALUES (?, ?, ?, ?, 'implementer', 'write', ?, ?)`,
-				workerID, testdbseed.DefaultProjectID, job.Child, workerID, job.Child, now)
+				INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, created_at)
+				VALUES (?, ?, ?, ?, 'implementer', 'write', ?)`,
+				workerID, testdbseed.DefaultProjectID, job.Child, workerID, now)
 			testutil.FailErr(t, "seed worker in decisionstest", err)
 		}
 		_, err := database.ExecContext(t.Context(), `
