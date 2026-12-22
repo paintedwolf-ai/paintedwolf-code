@@ -121,11 +121,92 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 }
 
 // readScanStatus returns session-level pass status and open counts by closed
-// severity set (zero counts included), carrying no details, paths, or rules.
+// severity set (zero counts included), scoped strictly to passes whose frozen
+// required roots are all accessible to this session. Passes belonging to other
+// projects or with inaccessible/withheld roots are excluded rather than
+// emitting false zeros.
 func (p *Provider) readScanStatus(ctx context.Context, roots []RootScope, _ recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
-	passes, err := p.loadAllPasses(ctx)
+	accessibleByID := make(map[string]RootScope, len(roots))
+	paths := make([]string, 0, len(roots))
+	seenPaths := make(map[string]bool, len(roots))
+	for _, r := range roots {
+		if r.RootID == "" || r.CanonicalPath == "" || r.Withheld || r.Partial {
+			continue
+		}
+		accessibleByID[r.RootID] = r
+		if !seenPaths[r.CanonicalPath] {
+			seenPaths[r.CanonicalPath] = true
+			paths = append(paths, r.CanonicalPath)
+		}
+	}
+	if len(accessibleByID) == 0 {
+		return nil, nil
+	}
+	allPasses, err := p.loadAllPasses(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if len(allPasses) == 0 {
+		return nil, nil
+	}
+	countsByPass := map[string]map[string]int64{}
+	scansByPass := map[string]bool{}
+	if p.Coordinator != nil && len(paths) > 0 {
+		scans, err := p.Coordinator.List(ctx, paths, 500)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range scans {
+			if s.AssessmentID == "" {
+				continue
+			}
+			scansByPass[s.AssessmentID] = true
+			if s.Status != api.CodeScanStatusComplete {
+				continue
+			}
+			if countsByPass[s.AssessmentID] == nil {
+				countsByPass[s.AssessmentID] = map[string]int64{}
+			}
+			if len(s.Findings) > 0 {
+				for _, f := range s.Findings {
+					if f.Properties != nil && f.Properties.Lycaon != nil && (f.Properties.Lycaon.Disposition == api.FindingDispositionFP || f.Properties.Lycaon.Disposition == api.FindingDispositionAcceptedRisk) {
+						continue
+					}
+					sev := normalizeSeverity(f.Level)
+					countsByPass[s.AssessmentID][sev]++
+				}
+			} else {
+				for lvl, n := range s.FindingsByLevel {
+					sev := normalizeSeverity(api.FindingLevel(lvl))
+					countsByPass[s.AssessmentID][sev] += int64(n)
+				}
+			}
+		}
+	}
+	passes := make([]PassRecord, 0, len(allPasses))
+	for _, pass := range allPasses {
+		if len(pass.RequiredRoots) == 0 {
+			if !scansByPass[pass.PassID] {
+				continue
+			}
+			passes = append(passes, pass)
+			continue
+		}
+		allAccessible := true
+		for _, req := range pass.RequiredRoots {
+			scope, ok := accessibleByID[req.RootID]
+			if !ok {
+				allAccessible = false
+				break
+			}
+			if scope.RootIncarnation != "" && req.Incarnation != "" && scope.RootIncarnation != req.Incarnation {
+				allAccessible = false
+				break
+			}
+		}
+		if allAccessible {
+			passes = append(passes, pass)
+		}
 	}
 	if len(passes) == 0 {
 		return nil, nil
@@ -136,43 +217,6 @@ func (p *Provider) readScanStatus(ctx context.Context, roots []RootScope, _ reco
 		if pass.Complete {
 			currentID = pass.PassID
 			break
-		}
-	}
-	countsByPass := map[string]map[string]int64{}
-	if p.Coordinator != nil {
-		paths := make([]string, 0, len(roots))
-		for _, r := range roots {
-			if r.CanonicalPath != "" {
-				paths = append(paths, r.CanonicalPath)
-			}
-		}
-		if len(paths) > 0 {
-			scans, err := p.Coordinator.List(ctx, paths, 500)
-			if err != nil {
-				return nil, err
-			}
-			for _, s := range scans {
-				if s.AssessmentID == "" || s.Status != api.CodeScanStatusComplete {
-					continue
-				}
-				if countsByPass[s.AssessmentID] == nil {
-					countsByPass[s.AssessmentID] = map[string]int64{}
-				}
-				if len(s.Findings) > 0 {
-					for _, f := range s.Findings {
-						if f.Properties != nil && f.Properties.Lycaon != nil && (f.Properties.Lycaon.Disposition == api.FindingDispositionFP || f.Properties.Lycaon.Disposition == api.FindingDispositionAcceptedRisk) {
-							continue
-						}
-						sev := normalizeSeverity(f.Level)
-						countsByPass[s.AssessmentID][sev]++
-					}
-				} else {
-					for lvl, n := range s.FindingsByLevel {
-						sev := normalizeSeverity(api.FindingLevel(lvl))
-						countsByPass[s.AssessmentID][sev] += int64(n)
-					}
-				}
-			}
 		}
 	}
 	rows := make([]recordrelations.ScanStatusRow, 0, len(passes)*len(ClosedSeverities))

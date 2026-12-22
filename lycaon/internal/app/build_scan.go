@@ -204,7 +204,7 @@ func (b *serveBuilder) wireScan() error {
 		Passes:      b.scanning.Store.FullPasses,
 		Accounting:  workflowAccountingAdapter{inv: b.workflows.Manager.Inventory},
 	}
-	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(func(_ context.Context, _ *api.Session, tctx tools.ToolContext, rootID string, readers *recordrelations.Readers) {
+	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(func(ctx context.Context, _ *api.Session, tctx tools.ToolContext, rootID, incarnation string, readers *recordrelations.Readers) {
 		var scope scanrecords.RootScope
 		for _, r := range tctx.Source.Roots {
 			if r.ID != rootID || r.Outside {
@@ -214,10 +214,17 @@ func (b *serveBuilder) wireScan() error {
 			if err != nil {
 				canonical = r.Path
 			}
+			inc := incarnation
+			if inc == "" && b.scanning.Cadence != nil && b.scanning.Cadence.RootIdentity != nil {
+				if ident, ok := b.scanning.Cadence.RootIdentity(ctx, tctx.Identity.ProjectID, canonical); ok && ident.RootID == r.ID {
+					inc = ident.Incarnation
+				}
+			}
 			scope = scanrecords.RootScope{
-				RootID:        r.ID,
-				CanonicalPath: canonical,
-				Audience:      scanbase.BoundAudience(tctx.Identity.SessionID, tctx.ProfileID()),
+				RootID:          r.ID,
+				RootIncarnation: inc,
+				CanonicalPath:   canonical,
+				Audience:        scanbase.BoundAudience(tctx.Identity.SessionID, tctx.ProfileID()),
 			}
 			break
 		}
@@ -226,7 +233,15 @@ func (b *serveBuilder) wireScan() error {
 		}
 		scanProvider.BindRoot(readers, scope, tctx.Identity.SessionID)
 	})
-	b.sessions.Manager.ToolContext.AddRecordReaderBinder(func(_ context.Context, _ *api.Session, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(func(ctx context.Context, _ *api.Session, tctx tools.ToolContext, readers *recordrelations.Readers) {
+		incByRootID := map[string]string{}
+		if tctx.Host.Databases != nil {
+			for _, entry := range tctx.Host.Databases.Entries() {
+				if !entry.Records() && entry.RootID() != "" && entry.Incarnation() != "" {
+					incByRootID[entry.RootID()] = entry.Incarnation()
+				}
+			}
+		}
 		var roots []scanrecords.RootScope
 		for _, r := range tctx.Source.Roots {
 			if r.Outside || r.ID == "" {
@@ -236,10 +251,17 @@ func (b *serveBuilder) wireScan() error {
 			if err != nil {
 				canonical = r.Path
 			}
+			inc := incByRootID[r.ID]
+			if inc == "" && b.scanning.Cadence != nil && b.scanning.Cadence.RootIdentity != nil {
+				if ident, ok := b.scanning.Cadence.RootIdentity(ctx, tctx.Identity.ProjectID, canonical); ok && ident.RootID == r.ID {
+					inc = ident.Incarnation
+				}
+			}
 			roots = append(roots, scanrecords.RootScope{
-				RootID:        r.ID,
-				CanonicalPath: canonical,
-				Audience:      scanbase.BoundAudience(tctx.Identity.SessionID, tctx.ProfileID()),
+				RootID:          r.ID,
+				RootIncarnation: inc,
+				CanonicalPath:   canonical,
+				Audience:        scanbase.BoundAudience(tctx.Identity.SessionID, tctx.ProfileID()),
 			})
 		}
 		scanProvider.BindSession(readers, roots)

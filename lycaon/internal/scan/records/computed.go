@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -91,13 +92,34 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			return nil, err
 		}
 	}
-	scans, err := p.listRootScans(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
 	var passScans []api.CodeScan
-	for _, s := range scans {
-		if s.AssessmentID == passID {
+	if lister, ok := p.Passes.(interface {
+		PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
+	}); ok {
+		allPassScans, err := lister.PassScans(ctx, passID)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range allPassScans {
+			if scope.CanonicalPath == "" || s.CanonicalPath == scope.CanonicalPath {
+				passScans = append(passScans, s)
+			}
+		}
+	} else {
+		scans, err := p.listRootScans(ctx, scope)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range scans {
+			if s.AssessmentID != passID {
+				continue
+			}
+			if p.Coordinator != nil {
+				if full, gErr := p.Coordinator.Get(ctx, s.ID); gErr == nil && full != nil {
+					passScans = append(passScans, *full)
+					continue
+				}
+			}
 			passScans = append(passScans, s)
 		}
 	}
@@ -164,11 +186,13 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			})
 		}
 	}
+	hasUnstarted := false
 	if fullPass != nil {
 		for _, m := range fullPass.Members {
 			if m.Phase == api.FullPassMemberStarted {
 				continue
 			}
+			hasUnstarted = true
 			state := string(api.CodeScanStatusPending)
 			if m.Phase == api.FullPassMemberNotStarted {
 				state = string(api.CodeScanStatusCanceled)
@@ -187,16 +211,25 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			})
 		}
 	}
+	invRev, err := scanfindings.InventoryRevision(passScans)
+	if err != nil {
+		return nil, err
+	}
+	resultDigest := scanbase.ComputePassRootResultDigest(passID, passScans)
+	if hasUnstarted {
+		resultDigest = ComputeResultDigest("scan_totals_for_pass", canonical...)
+	}
 	proof := Proof{
-		Operation:       "scan_totals_for_pass",
-		ResultDigest:    ComputeResultDigest("scan_totals_for_pass", canonical...),
-		Audience:        scope.Audience,
-		PassID:          passID,
-		RootID:          scope.RootID,
-		RootIncarnation: scope.RootIncarnation,
-		ScopeComplete:   scopeComplete,
-		Withheld:        scope.Withheld,
-		IsSubtotal:      isSubtotal,
+		Operation:         "scan_totals_for_pass",
+		ResultDigest:      resultDigest,
+		Audience:          scope.Audience,
+		PassID:            passID,
+		RootID:            scope.RootID,
+		RootIncarnation:   scope.RootIncarnation,
+		InventoryRevision: invRev,
+		ScopeComplete:     scopeComplete,
+		Withheld:          scope.Withheld,
+		IsSubtotal:        isSubtotal,
 	}
 	digest := ComputeProofDigest(proof)
 	for i := range rows {

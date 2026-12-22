@@ -134,10 +134,13 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		if len(m.rootRecordBinders) > 0 {
 			binders := append([]RootRecordReaderBinder(nil), m.rootRecordBinders...)
 			snapshotTC := tctx
-			tctx.Host.RootRecordReaders = func(rootID string) *recordrelations.Readers {
+			tctx.Host.RootRecordReaders = func(rootID, incarnation string) *recordrelations.Readers {
+				if strings.TrimSpace(rootID) == "" {
+					return nil
+				}
 				readers := &recordrelations.Readers{}
 				for _, bind := range binders {
-					bind(ctx, sess, snapshotTC, rootID, readers)
+					bind(ctx, sess, snapshotTC, rootID, incarnation, readers)
 				}
 				return readers
 			}

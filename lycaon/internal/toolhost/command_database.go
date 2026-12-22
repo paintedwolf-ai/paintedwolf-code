@@ -251,16 +251,38 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		reachPtr = &reach
 	}
 	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Host.RootRecordReaders != nil {
-		return &reachBroker{Broker: base, reach: reachPtr, readers: tc.Host.RecordReaders, rootReaders: tc.Host.RootRecordReaders}, nil
+		rootByKey := make(map[string]rootLeaseIdentity, len(frame.Entries()))
+		for _, entry := range frame.Entries() {
+			if entry.Records() || entry.Key == "" || entry.RootID() == "" {
+				continue
+			}
+			rootByKey[entry.Key] = rootLeaseIdentity{
+				rootID:      entry.RootID(),
+				incarnation: entry.Incarnation(),
+			}
+		}
+		return &reachBroker{
+			Broker:      base,
+			reach:       reachPtr,
+			readers:     tc.Host.RecordReaders,
+			rootReaders: tc.Host.RootRecordReaders,
+			rootByKey:   rootByKey,
+		}, nil
 	}
 	return base, nil
+}
+
+type rootLeaseIdentity struct {
+	rootID      string
+	incarnation string
 }
 
 type reachBroker struct {
 	shell.Broker
 	reach       *recordrelations.Reach
 	readers     *recordrelations.Readers
-	rootReaders func(rootID string) *recordrelations.Readers
+	rootReaders func(rootID, incarnation string) *recordrelations.Readers
+	rootByKey   map[string]rootLeaseIdentity
 }
 
 func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
@@ -272,11 +294,15 @@ func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (
 		lease.Reach = b.reach
 	}
 	if lease.RecordReaders == nil {
-		if !lease.Records && b.rootReaders != nil && lease.RootID != "" {
-			lease.RecordReaders = b.rootReaders(lease.RootID)
-		}
-		if lease.RecordReaders == nil && b.readers != nil {
+		if lease.Records {
 			lease.RecordReaders = b.readers
+		} else if b.rootReaders != nil {
+			// Resolve the authenticated logical root ID and incarnation from the
+			// frame entry keyed by the opaque storage key; never pass the opaque
+			// key itself as a logical root ID.
+			if ident, ok := b.rootByKey[lease.RootID]; ok && ident.rootID != "" {
+				lease.RecordReaders = b.rootReaders(ident.rootID, ident.incarnation)
+			}
 		}
 	}
 	return lease, nil
