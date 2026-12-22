@@ -109,10 +109,11 @@ func TestGitRelationsDivergentWorkerBranchThroughCommandPath(t *testing.T) {
 			tc.Identity.WorkerJobID = "job-w1"
 			tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 			tc.Source.WorkerBranchRoot = workerDir
+			tc.Source.BranchWorkspace = writeLegWorkspace{}
 		}
-		got := decodeProgramOutcome(t, runCommandWithCwd(t, f, `sqlite3 -readonly "$db/root.db" "SELECT sha FROM git_commits; SELECT path FROM git_status"`, "$db"))
+		got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" "SELECT sha FROM git_commits; SELECT path FROM git_status"`)
 		if got.Status != 0 {
-			t.Fatalf("worker query status=%d stderr=%q stdout=%q", got.Status, got.Stderr, got.Stdout)
+			t.Fatalf("worker query status=%d refusal=%+v stderr=%q stdout=%q", got.Status, got.Refusal, got.Stderr, got.Stdout)
 		}
 		if !strings.Contains(got.Stdout, workerSHA) || strings.Contains(got.Stdout, mainSHA) {
 			t.Fatalf("worker commits mismatch: got %q, want workerSHA %s without mainSHA %s", got.Stdout, workerSHA, mainSHA)

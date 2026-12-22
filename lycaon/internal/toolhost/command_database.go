@@ -330,13 +330,8 @@ func composeRootRecordReaders(tc tools.ToolContext, root projectroot.RootRef, sc
 	viewUnavailable := false
 	if branch, err := tc.SourceBranch(root.ID); err != nil {
 		viewUnavailable = true
-	} else if branch.IsWorker() {
-		workerRoot := strings.TrimSpace(tc.Source.WorkerBranchRoot)
-		if workerRoot == "" {
-			viewUnavailable = true
-		} else if root.Label == "" {
-			rootDir = workerRoot
-		}
+	} else if branch.IsWorker() && strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" {
+		viewUnavailable = true
 	}
 	reader := gitrelations.NewReader(gitrelations.Config{
 		RootID:          root.ID,
