@@ -52,11 +52,11 @@ func (s *sqlTranscript) Append(ctx context.Context, sessionID string, msgs ...ap
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO messages (
 				id, entry_id, session_id, role, content, origin, authority, trust_tier,
-				kind, host_signal_id
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				kind, host_signal_id, ts
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			msg.ID, entryID, sessionID, string(msg.Role), msg.Content,
 			string(msg.Origin), string(msg.Authority), string(msg.TrustTier),
-			string(msg.Kind), msg.HostSignalID,
+			string(msg.Kind), msg.HostSignalID, now,
 		); err != nil {
 			return err
 		}
