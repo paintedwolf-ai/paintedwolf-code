@@ -356,10 +356,14 @@ fn checkout_authority_is_scoped_and_never_reuses_or_replaces_cached_project_root
     let other = uuid::Uuid::new_v4().to_string();
     let route = format!("proj/source/workspace?worktree_id={checkout}");
     let publish = |id: &str| {
-        let body = serde_json::json!({ "roots": [
-            { "worktree_id": id, "path": linked.path() },
-            { "worktree_id": other, "path": primary_path }
-        ] });
+        let mut body = host_fixture("source_workspace");
+        let mut selected = host_fixture("source_workspace_root");
+        let mut unrelated = selected.clone();
+        selected["worktree_id"] = id.into();
+        selected["path"] = linked.path().to_string_lossy().as_ref().into();
+        unrelated["worktree_id"] = other.clone().into();
+        unrelated["path"] = primary_path.clone().into();
+        body["roots"] = vec![selected, unrelated].into();
         engine.projects.lock().unwrap().insert(route.clone(), body.to_string());
     };
     publish(&checkout);
