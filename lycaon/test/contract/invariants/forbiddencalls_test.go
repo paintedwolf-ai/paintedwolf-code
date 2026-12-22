@@ -371,6 +371,8 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
 	base := map[string]string{
+		"lycaon/internal/confine/confine.go":               "package confine\nfunc DefaultConfinement() {}\n",
+		"lycaon/internal/tools/projectpaths/paths.go":      "package projectpaths\nfunc ResolveRead() {}\n",
 		"lycaon/internal/tools/safecmd/safecmd.go":         "package safecmd\n",
 		"lycaon/internal/tools/native/toolkit/toolkit.go":  "package toolkit\n\nfunc PathEscapeReject() {}\n",
 		"lycaon/internal/tools/native/survey/find.go":      "package survey\n",
@@ -392,6 +394,17 @@ func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "extension-handlers-submit-one-intent")
 	base := map[string]string{
+		"lycaon/internal/extpacks/mutations.go": `package extpacks
+func PrepareInstallMeta() {}
+func PrepareRemoval() {}
+func PrepareUpdate() {}
+func PrepareReload() {}
+func PrepareLockDesired() {}
+func ApplyMutationToState() {}
+func PrepareMetaMemberMutation() {}
+func EncodeDesired() {}
+func EncodeLock() {}
+`,
 		"lycaon/internal/extpacks/extpacks.go": "package extpacks\n\n" +
 			"func PrepareInstall() {}\n" +
 			"func AcquireIntentLocks() {}\n" +
