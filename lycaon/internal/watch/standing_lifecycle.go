@@ -49,9 +49,13 @@ func (e *StandingEngine) Pause(ctx context.Context, projectID, watchID string, b
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", nextRev)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", nextRev); err != nil {
+		return StandingWatch{}, err
+	}
 	for _, rID := range canceledIDs {
-		publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", watchID, rID, nextRev)
+		if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", watchID, rID, nextRev); err != nil {
+			return StandingWatch{}, err
+		}
 	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, err
@@ -110,7 +114,9 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		nowStr, watchID); err != nil {
 		return StandingWatch{}, err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", nextRev)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", nextRev); err != nil {
+		return StandingWatch{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, err
 	}
@@ -145,7 +151,9 @@ func (e *StandingEngine) Delete(ctx context.Context, projectID, watchID string) 
 	if affected, _ := res.RowsAffected(); affected == 0 {
 		return &UnknownHandleError{Handle: watchID}
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", current.Revision+1)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", current.Revision+1); err != nil {
+		return err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}

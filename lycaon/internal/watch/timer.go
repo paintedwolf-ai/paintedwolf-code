@@ -83,21 +83,16 @@ func resolveTimerAtInstant(raw string, loc *time.Location) (time.Time, error) {
 	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
 		return parsed.UTC(), nil
 	}
-	if len(raw) == len("2006-01-02T15:04") && raw[10] == 'T' {
-		y, errY := strconv.Atoi(raw[0:4])
-		m, errM := strconv.Atoi(raw[5:7])
-		d, errD := strconv.Atoi(raw[8:10])
-		hh, errH := strconv.Atoi(raw[11:13])
-		mm, errMin := strconv.Atoi(raw[14:16])
-		if errY == nil && errM == nil && errD == nil && errH == nil && errMin == nil {
-			return ResolveLocalWallMinute(loc, y, time.Month(m), d, hh, mm), nil
-		}
+	return resolveCivilMinute(raw, loc)
+}
+
+func resolveCivilMinute(raw string, loc *time.Location) (time.Time, error) {
+	const layout = "2006-01-02T15:04"
+	civil, err := time.Parse(layout, raw)
+	if err != nil || civil.Format(layout) != raw {
+		return time.Time{}, fmt.Errorf("invalid local minute")
 	}
-	parsed, err := time.ParseInLocation("2006-01-02T15:04", raw, loc)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return parsed.UTC(), nil
+	return ResolveLocalWallMinute(loc, civil.Year(), civil.Month(), civil.Day(), civil.Hour(), civil.Minute()), nil
 }
 
 // ResolveLocalWallMinute maps a calendar date and HH:MM in loc to UTC:
@@ -107,30 +102,31 @@ func ResolveLocalWallMinute(loc *time.Location, year int, month time.Month, day,
 	if loc == nil {
 		loc = time.UTC
 	}
-	targetMin := hour*60 + minute
-	noonUTC := time.Date(year, month, day, 12, 0, 0, 0, time.UTC)
-	start := noonUTC.Add(-26 * time.Hour)
-	end := noonUTC.Add(28 * time.Hour)
-
-	seenDay := false
-	for u := start; !u.After(end); u = u.Add(time.Minute) {
-		local := u.In(loc)
-		ly, lm, ld := local.Date()
-		sameDay := ly == year && lm == month && ld == day
-		if sameDay {
-			seenDay = true
-			curMin := local.Hour()*60 + local.Minute()
-			if curMin >= targetMin {
-				return u.UTC()
-			}
-			continue
+	// Search offset intervals in UTC order. A fold selects its first
+	// interval, and a gap selects the start of the next interval.
+	civil := time.Date(year, month, day, hour, minute, 0, 0, time.UTC)
+	// Every IANA offset is within one day of UTC.
+	limit := civil.Add(24 * time.Hour)
+	for start := civil.Add(-24 * time.Hour); !start.After(limit); {
+		local := start.In(loc)
+		_, offset := local.Zone()
+		_, end := local.ZoneBounds()
+		candidate := civil.Add(-time.Duration(offset) * time.Second)
+		if !candidate.After(start) {
+			return start.UTC()
 		}
-		if seenDay {
-			// A gap crossing local midnight settles at the first valid minute of the next date.
-			return u.UTC()
+		if end.IsZero() || candidate.Before(end) {
+			return candidate
+		}
+		// Extrapolated zone bounds can end before the query instant on
+		// December 31 of a leap year. Check each minute until they advance.
+		if !end.After(start) {
+			start = start.Add(time.Minute)
+		} else {
+			start = end
 		}
 	}
-	return time.Date(year, month, day, hour, minute, 0, 0, loc).UTC()
+	return time.Time{}
 }
 
 func nextCalendarOccurrences(spec awaitstore.CalendarSpec, loc *time.Location, after time.Time, count int) ([]time.Time, error) {
@@ -162,7 +158,7 @@ func nextCalendarOccurrences(spec awaitstore.CalendarSpec, loc *time.Location, a
 	startDate := time.Date(startLocal.Year(), startLocal.Month(), startLocal.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
 
 	out := make([]time.Time, 0, count)
-	seen := map[int64]bool{}
+	seen := map[time.Time]bool{}
 	maxDays := max(400, count*14)
 	for d := 0; d < maxDays && len(out) < count; d++ {
 		dayUTC := startDate.AddDate(0, 0, d)
@@ -172,8 +168,8 @@ func nextCalendarOccurrences(spec awaitstore.CalendarSpec, loc *time.Location, a
 		var dayCands []time.Time
 		for _, tm := range parsedTimes {
 			inst := ResolveLocalWallMinute(loc, dayUTC.Year(), dayUTC.Month(), dayUTC.Day(), tm.h, tm.m)
-			if inst.After(after) && !seen[inst.Unix()] {
-				seen[inst.Unix()] = true
+			if inst.After(after) && !seen[inst] {
+				seen[inst] = true
 				dayCands = append(dayCands, inst)
 			}
 		}
@@ -220,7 +216,17 @@ func scheduleWatchTimer(s *Store, reg Registration) {
 	if s == nil || reg.Lifecycle.State != StateLive {
 		return
 	}
-	anchor := watchTimerAnchor(reg, s.clock.Now())
+	_, earliest := earliestWatchTimer(reg, s.clock.Now())
+	if earliest.IsZero() {
+		s.heap.Remove(KindTimerTick, watchTimerPrefix+reg.WatchID)
+		return
+	}
+	s.heap.Upsert(KindTimerTick, watchTimerPrefix+reg.WatchID, earliest)
+}
+
+func earliestWatchTimer(reg Registration, now time.Time) (int, time.Time) {
+	anchor := watchTimerAnchor(reg, now)
+	idx := -1
 	var earliest time.Time
 	for i, cond := range reg.Conditions {
 		if cond.Kind != "timer" {
@@ -241,14 +247,10 @@ func scheduleWatchTimer(s *Store, reg Registration) {
 			continue
 		}
 		if earliest.IsZero() || next[0].Before(earliest) {
-			earliest = next[0]
+			idx, earliest = i, next[0]
 		}
 	}
-	if earliest.IsZero() {
-		s.heap.Remove(KindTimerTick, watchTimerPrefix+reg.WatchID)
-		return
-	}
-	s.heap.Upsert(KindTimerTick, watchTimerPrefix+reg.WatchID, earliest)
+	return idx, earliest
 }
 
 func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time) error {
@@ -272,7 +274,14 @@ func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time
 	}
 
 	anchor := watchTimerAnchor(reg, now)
+	winner := -1
+	if !reg.Lifecycle.Repeat {
+		winner, _ = earliestWatchTimer(reg, now)
+	}
 	for i, cond := range reg.Conditions {
+		if !reg.Lifecycle.Repeat && i != winner {
+			continue
+		}
 		if cond.Kind != "timer" {
 			continue
 		}
@@ -283,7 +292,10 @@ func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time
 			}
 		}
 		dueTicks, err := collectDueTimerTicks(cond, anchor, after, now, reg.Lifecycle.ExpiresAt, reg.Lifecycle.Repeat)
-		if err != nil || len(dueTicks) == 0 {
+		if err != nil {
+			return err
+		}
+		if len(dueTicks) == 0 {
 			continue
 		}
 		firstTick := dueTicks[0]
@@ -322,6 +334,9 @@ func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time
 	}
 	refreshed, err := loadRegistrationByIDTx(ctx, rtx, watchID)
 	_ = rtx.Rollback()
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if err == nil && refreshed.Lifecycle.State == StateLive {
 		scheduleWatchTimer(s, refreshed)
 	}

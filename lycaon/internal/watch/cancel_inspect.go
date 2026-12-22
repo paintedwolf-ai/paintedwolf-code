@@ -63,7 +63,9 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 		return CancelReceipt{}, err
 	}
 	if prevFinalID == "" {
-		publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+			return CancelReceipt{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return CancelReceipt{}, err
@@ -179,7 +181,9 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 		string(mode), nowStr, reg.WatchID); err != nil {
 		return "", err
 	}
-	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+	if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+		return "", err
+	}
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
@@ -214,7 +218,9 @@ func (s *Store) MarkSourceLost(ctx context.Context, watchID string) error {
 	if err := transitionTerminalTx(ctx, tx, reg, OutcomeSourceLost, now); err != nil {
 		return err
 	}
-	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+	if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+		return err
+	}
 	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
 	if err != nil {
 		return err
@@ -227,49 +233,6 @@ func (s *Store) MarkSourceLost(ctx context.Context, watchID string) error {
 	for _, w := range woke {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
 		notifyLeaseWake(s, ctx, w.lease, w.winner)
-	}
-	return nil
-}
-
-// AdvanceDue processes overdue watch expiries, timers, sampler probes and wait deadlines in priority order.
-func (s *Store) AdvanceDue(ctx context.Context) error {
-	if !s.Configured() {
-		return nil
-	}
-	now := s.clock.Now()
-	due := s.heap.PopDue(now)
-	var dueProbeGroups []string
-	for _, entry := range due {
-		switch entry.Key.Kind {
-		case KindWatchExpiry:
-			if err := expireWatch(ctx, s, entry.Key.ID, now); err != nil {
-				return err
-			}
-		case KindWaitDeadline:
-			if err := settleDueLease(ctx, s, entry.Key.ID, now); err != nil {
-				return err
-			}
-		case KindTimerTick:
-			if sessionID, ok := strings.CutPrefix(entry.Key.ID, "wake-retry:"); ok && sessionID != "" {
-				_, _ = s.TriggerAmbientWake(ctx, sessionID)
-			} else if watchID, ok := strings.CutPrefix(entry.Key.ID, watchTimerPrefix); ok && watchID != "" {
-				if err := fireWatchTimer(ctx, s, watchID, now); err != nil {
-					return err
-				}
-			}
-		case KindSamplerProbe:
-			dueProbeGroups = append(dueProbeGroups, entry.Key.ID)
-		case KindScheduleRun:
-			if err := handleStandingScheduleEntry(ctx, s.Standing(), entry.Key.ID, now); err != nil {
-				return err
-			}
-		}
-	}
-	if len(dueProbeGroups) > 0 {
-		enqueueDueProbeGroups(s, dueProbeGroups)
-		if err := stepSamplerRoundRobin(s, ctx, now); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -301,7 +264,12 @@ func recoverStore(ctx context.Context, s *Store) error {
 	if err := recoverStandingWatches(ctx, s.Standing(), s.clock.Now()); err != nil {
 		return err
 	}
-	return s.AdvanceDue(ctx)
+	// Deadline errors are reported and rearmed per key. Recovery of
+	// unrelated waits must continue even when a gate is unavailable.
+	if err := s.AdvanceDue(ctx); err != nil {
+		return ctx.Err()
+	}
+	return nil
 }
 
 func recoverStoppedSessions(ctx context.Context, s *Store) error {

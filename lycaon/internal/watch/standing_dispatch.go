@@ -65,11 +65,16 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	}
 	if run.Status == RunPending {
 		if txCheck, cErr := e.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true}); cErr == nil {
-			_, hasActive := activeRunForWatchTx(ctx, txCheck, sw.WatchID)
+			_, hasActive, err := activeRunForWatchTx(ctx, txCheck, sw.WatchID)
 			_ = txCheck.Rollback()
+			if err != nil {
+				return err
+			}
 			if hasActive {
 				return nil
 			}
+		} else {
+			return cErr
 		}
 		if strings.HasPrefix(run.RunKey, "change:") {
 			var lastStartedStr string
@@ -125,7 +130,9 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 			if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'queued' WHERE run_id = ?`, runID); err != nil {
 				return err
 			}
-			publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", sw.WatchID, runID, sw.Revision)
+			if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", sw.WatchID, runID, sw.Revision); err != nil {
+				return err
+			}
 			return commitStandingTx(e, tx)
 		}
 		return nil
@@ -138,7 +145,9 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'skipped_daily_cap', ended_at = ? WHERE run_id = ?`, nowStr, runID); err != nil {
 			return err
 		}
-		publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", sw.WatchID, runID, sw.Revision)
+		if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", sw.WatchID, runID, sw.Revision); err != nil {
+			return err
+		}
 		return commitStandingTx(e, tx)
 	}
 	if sw.Target.Kind == "existing_chat" {
@@ -165,7 +174,9 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	if _, err := tx.ExecContext(ctx, `UPDATE standing_watch_settings SET last_started_at = ? WHERE watch_id = ?`, nowStr, sw.WatchID); err != nil {
 		return err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, targetSession, sw.WatchID, runID, sw.Revision)
+	if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, targetSession, sw.WatchID, runID, sw.Revision); err != nil {
+		return err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
@@ -232,7 +243,7 @@ func summarizeRunConditionDetail(detail map[string]any, scheduledFor time.Time) 
 		if s, ok := detail["scheduled_for"].(string); ok && s != "" {
 			return "timer:" + s
 		}
-		return "timer:" + scheduledFor.UTC().Format(time.RFC3339)
+		return "timer:" + scheduledFor.UTC().Format(time.RFC3339Nano)
 	}
 }
 
@@ -309,7 +320,9 @@ func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, ses
 	if n, rErr := res.RowsAffected(); rErr != nil || n == 0 {
 		return rErr
 	}
-	publishWatchEventTx(ctx, e, tx, "watch_run.updated", run.ProjectID, sessionID, run.WatchID, runID, 0)
+	if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", run.ProjectID, sessionID, run.WatchID, runID, 0); err != nil {
+		return err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
@@ -342,7 +355,9 @@ func (e *StandingEngine) MarkResumed(ctx context.Context, sessionID string) erro
 	if n, rErr := res.RowsAffected(); rErr != nil || n == 0 {
 		return rErr
 	}
-	publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, sessionID, watchID, runID, 0)
+	if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, sessionID, watchID, runID, 0); err != nil {
+		return err
+	}
 	return commitStandingTx(e, tx)
 }
 
@@ -444,9 +459,13 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 		case RunPending, RunQueued, RunRunning, RunWaitingForOwner,
 			RunSkippedOverlap, RunSkippedUnchanged, RunSkippedDailyCap, RunSkippedBusy, RunMissed:
 		}
-		publishWatchEventTx(ctx, e, tx, "watch_run.updated", run.ProjectID, sessionID, run.WatchID, runID, nextRev)
+		if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", run.ProjectID, sessionID, run.WatchID, runID, nextRev); err != nil {
+			return err
+		}
 		if pausedByFailures || completedOneShot {
-			publishWatchEventTx(ctx, e, tx, "watch.updated", run.ProjectID, "", run.WatchID, "", nextRev)
+			if err := publishWatchEventTx(ctx, e, tx, "watch.updated", run.ProjectID, "", run.WatchID, "", nextRev); err != nil {
+				return err
+			}
 		}
 	}
 	if err := commitStandingTx(e, tx); err != nil {
@@ -504,7 +523,10 @@ func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessi
 			continue
 		}
 		_, _ = cancelPendingAndQueuedRunsTx(ctx, tx, t.watchID, nowStr)
-		publishWatchEventTx(ctx, e, tx, "watch.updated", t.projectID, "", t.watchID, "", nextRev)
+		if err := publishWatchEventTx(ctx, e, tx, "watch.updated", t.projectID, "", t.watchID, "", nextRev); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
 		if commitStandingTx(e, tx) == nil {
 			retireWatchRuntime(e.store, t.watchID)
 			emitStandingNotice(ctx, e, t.projectID, t.watchID, t.name, NoticeStandingWatchPaused, "target_unavailable", false)
@@ -542,10 +564,14 @@ func pauseStandingTargetUnavailableWithRun(ctx context.Context, e *StandingEngin
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', ended_at = ? WHERE run_id = ?`, nowStr, runID); err != nil {
 			return err
 		}
-		publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, nextRev)
+		if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, nextRev); err != nil {
+			return err
+		}
 	}
 	_, _ = cancelPendingAndQueuedRunsTx(ctx, tx, sw.WatchID, nowStr)
-	publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", nextRev)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", nextRev); err != nil {
+		return err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
@@ -569,38 +595,19 @@ func disableWatchOnRevokedOwner(ctx context.Context, e *StandingEngine, sw Stand
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', ended_at = ? WHERE run_id = ?`, nowStr, runID); err != nil {
 			return err
 		}
-		publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, nextRev)
+		if err := publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, nextRev); err != nil {
+			return err
+		}
 	}
 	_, _ = cancelPendingAndQueuedRunsTx(ctx, tx, sw.WatchID, nowStr)
-	publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", nextRev)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", nextRev); err != nil {
+		return err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
 	retireWatchRuntime(e.store, sw.WatchID)
 	emitStandingNotice(ctx, e, sw.ProjectID, sw.WatchID, sw.Name, NoticeStandingWatchDisabled, "owner_access_revoked", false)
-	return nil
-}
-
-func markStandingWatchCompleted(ctx context.Context, e *StandingEngine, watchID, projectID string, now time.Time) error {
-	nowStr := now.UTC().Format(time.RFC3339Nano)
-	tx, err := e.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var rev int
-	if err := tx.QueryRowContext(ctx, `SELECT revision FROM watch_registrations WHERE watch_id = ?`, watchID).Scan(&rev); err != nil {
-		return err
-	}
-	nextRev := rev + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state = 'completed', state_reason = NULL, ended_at = ?, revision = ?, updated_at = ? WHERE watch_id = ?`, nowStr, nextRev, nowStr, watchID); err != nil {
-		return err
-	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", nextRev)
-	if err := commitStandingTx(e, tx); err != nil {
-		return err
-	}
-	retireWatchRuntime(e.store, watchID)
 	return nil
 }
 
@@ -652,12 +659,15 @@ func scanWatchRun(row scanner) (WatchRun, error) {
 	return r, nil
 }
 
-func activeRunForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (string, bool) {
+func activeRunForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (string, bool, error) {
 	var runID string
 	err := tx.QueryRowContext(ctx,
 		`SELECT run_id FROM watch_runs WHERE watch_id = ? AND status IN ('queued', 'running', 'waiting_for_owner') ORDER BY created_at DESC LIMIT 1`,
 		watchID).Scan(&runID)
-	return runID, err == nil && runID != ""
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return runID, err == nil, err
 }
 
 func countDispatchedRunsTodayTx(ctx context.Context, tx *sql.Tx, watchID, tz string, now time.Time) (int, error) {
@@ -876,10 +886,11 @@ func emitStandingNotice(ctx context.Context, e *StandingEngine, projectID, watch
 	}
 }
 
-func publishWatchEventTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int) {
+func publishWatchEventTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int) error {
 	if fn := e.callbacks().EventPublisher; fn != nil {
-		fn(ctx, tx, topic, projectID, sessionID, watchID, runID, revision)
+		return fn(ctx, tx, topic, projectID, sessionID, watchID, runID, revision)
 	}
+	return nil
 }
 
 func commitStandingTx(e *StandingEngine, tx *sql.Tx) error {
