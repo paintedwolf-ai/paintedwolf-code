@@ -173,10 +173,10 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			if m.Phase == api.FullPassMemberNotStarted {
 				state = string(api.CodeScanStatusCanceled)
 			}
-			canonical = append(canonical, fmt.Sprintf("%s|%s|%s|%s|0", m.ScanID, m.ScannerID, state, m.Phase))
+			canonical = append(canonical, fmt.Sprintf("|%s|%s|%s|0", m.ScannerID, state, m.Phase))
 			rows = append(rows, recordrelations.ScanTotalsForPassRow{
 				RootId:        scope.RootID,
-				ScanId:        m.ScanID,
+				ScanId:        "",
 				State:         stringPtr(state),
 				FindingCount:  0,
 				Scanner:       stringPtr(m.ScannerID),

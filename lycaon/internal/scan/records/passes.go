@@ -160,7 +160,7 @@ func (p *Provider) readScanStatus(ctx context.Context, roots []RootScope, _ reco
 				}
 				if len(s.Findings) > 0 {
 					for _, f := range s.Findings {
-						if f.Properties != nil && f.Properties.Lycaon != nil && f.Properties.Lycaon.Disposition != "" && f.Properties.Lycaon.Disposition != api.FindingDispositionOpen {
+						if f.Properties != nil && f.Properties.Lycaon != nil && (f.Properties.Lycaon.Disposition == api.FindingDispositionFP || f.Properties.Lycaon.Disposition == api.FindingDispositionAcceptedRisk) {
 							continue
 						}
 						sev := normalizeSeverity(f.Level)
