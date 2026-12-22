@@ -43,6 +43,16 @@ class FakeLibc:
 
 @unittest.skipUnless(sys.platform == "linux", "Linux process environments")
 class LinuxCarriersTests(unittest.TestCase):
+    def test_only_complete_environment_records_authorize_custody(self):
+        marker = os.fsencode(ENTRY)
+        for prefix in (b"", b"HOME=/tmp\0"):
+            for record in (marker, marker + b"0", b"X" + marker):
+                data = prefix + record + b"\0"
+                for end in range(len(prefix), len(data) + 1):
+                    with mock.patch.object(Path, "read_bytes", return_value=data[:end]):
+                        self.assertEqual(custody.carries(os.getpid(), ENTRY),
+                                         record == marker and end == len(data), data[:end])
+
     def test_custody_survives_an_exec_between_open_and_read(self):
         before = "import os, sys; os.read(0, 1); os.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
         after = "import os; os.write(1, b'ready'); os.read(0, 1)"
