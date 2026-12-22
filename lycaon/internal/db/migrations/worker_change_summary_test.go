@@ -32,6 +32,8 @@ func TestWorkerChangeSummaryBackfillAndPreservation(t *testing.T) {
 		`CREATE TABLE worker_jobs (id TEXT PRIMARY KEY, result_json TEXT, scope_json TEXT, files_json TEXT)`,
 		`CREATE TABLE messages (id TEXT PRIMARY KEY, content TEXT, tool_result_json TEXT, worker_summary_json TEXT)`,
 		`INSERT INTO worker_jobs VALUES ('job-1', '{"summary":"ok","big_int":9007199254740993,"change_report":{"nested_int":9223372036854775807,"changed_paths":["src/a.go","src/b.go","docs/readme.md"]}}', '{"mode":"write","paths":["src/**"]}', '')`,
+		`INSERT INTO worker_jobs VALUES ('job-empty', '{"change_report":{"changed_paths":[" ","./","."]}}', '', '')`,
+		`INSERT INTO messages VALUES ('msg-empty', '', '{"change_report":{"changed_paths":[""]}}', '')`,
 		`INSERT INTO worker_jobs VALUES ('job-modern', '` + modernResultJSON + `', '', '')`,
 		`INSERT INTO messages VALUES ('msg-prose', '` + userPastedProse + `', '', '` + workerSummaryJSON + `')`,
 		`INSERT INTO messages VALUES ('msg-tr-prose', 'ordinary text', '` + toolResultProseOnly + `', '')`,
@@ -45,13 +47,13 @@ func TestWorkerChangeSummaryBackfillAndPreservation(t *testing.T) {
 
 	part := migrations.WorkerChangeSummary()
 
-	// Write estimate must account for both typed populations (job-1 + msg-tr-typed),
+	// Write estimate must account for both typed populations,
 	// not prose-only rows.
 	est, err := part.Writes(ctx, db, 0)
 	if err != nil {
 		t.Fatalf("Writes estimate: %v", err)
 	}
-	if est < 2*(4096+4096) {
+	if est < 2*4*4096 {
 		t.Fatalf("Writes estimate = %d, expected both worker_jobs and tool_result_json populations", est)
 	}
 
@@ -67,6 +69,26 @@ func TestWorkerChangeSummaryBackfillAndPreservation(t *testing.T) {
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
+	}
+
+	for _, query := range []string{
+		`SELECT result_json FROM worker_jobs WHERE id = 'job-empty'`,
+		`SELECT tool_result_json FROM messages WHERE id = 'msg-empty'`,
+	} {
+		var carrier string
+		if err := db.QueryRowContext(ctx, query).Scan(&carrier); err != nil {
+			t.Fatal(err)
+		}
+		var typed struct {
+			Report struct {
+				Paths   []string       `json:"changed_paths"`
+				Changed map[string]any `json:"changed"`
+			} `json:"change_report"`
+		}
+		if err := json.Unmarshal([]byte(carrier), &typed); err != nil || len(typed.Report.Paths) == 0 ||
+			typed.Report.Changed == nil || len(typed.Report.Changed) != 0 {
+			t.Fatalf("missing or nonempty zero-file summary in %s: %v", carrier, err)
+		}
 	}
 
 	// 1. Verify worker_jobs.result_json backfill + 64-bit numeric fidelity.
