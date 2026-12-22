@@ -114,20 +114,44 @@ func buildMatcherTemplate(layers ...Layer) (*Matcher, gconfig.Config, ocrConfusi
 	built := detect.NewDetector(cfg)
 	built.MaxDecodeDepth = 2
 	m.detector = built
+	m.detectorKeywords, m.hasKeywordlessRules = extractDetectorKeywords(cfg)
 	return m, cfg, ocrConfusions, nil
+}
+
+func extractDetectorKeywords(cfg gconfig.Config) ([]string, bool) {
+	hasKeywordless := false
+	for _, id := range cfg.OrderedRules {
+		if rule, ok := cfg.Rules[id]; ok && len(rule.Keywords) == 0 {
+			hasKeywordless = true
+			break
+		}
+	}
+	if len(cfg.Keywords) == 0 {
+		return nil, hasKeywordless
+	}
+	kws := make([]string, 0, len(cfg.Keywords))
+	for kw := range cfg.Keywords {
+		if kw != "" {
+			kws = append(kws, kw)
+		}
+	}
+	sort.Strings(kws)
+	return kws, hasKeywordless
 }
 
 func cloneMatcherTemplate(tpl *Matcher, cfg gconfig.Config, ocrConfusions ocrConfusionCatalog) *Matcher {
 	return &Matcher{
-		detector:       tpl.detector,
-		titles:         tpl.titles,
-		severities:     tpl.severities,
-		localIDs:       tpl.localIDs,
-		vendorIDs:      tpl.vendorIDs,
-		requirements:   tpl.requirements,
-		screenCache:    newScreenCache(screenCacheBudgetBytes),
-		catalogVersion: tpl.catalogVersion,
-		placeholders:   tpl.placeholders,
+		detector:            tpl.detector,
+		detectorKeywords:    tpl.detectorKeywords,
+		hasKeywordlessRules: tpl.hasKeywordlessRules,
+		titles:              tpl.titles,
+		severities:          tpl.severities,
+		localIDs:            tpl.localIDs,
+		vendorIDs:           tpl.vendorIDs,
+		requirements:        tpl.requirements,
+		screenCache:         newScreenCache(screenCacheBudgetBytes),
+		catalogVersion:      tpl.catalogVersion,
+		placeholders:        tpl.placeholders,
 		ocr:            newOCRState(cfg, ocrConfusions),
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -526,11 +527,26 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		if err := tctx.Host.SessionOutputViews.VerifyAndRepairView(ctx, tctx.Identity.SessionID, filepath.Clean(dir), scopeRel); err != nil {
 			return Resolved{}, false, &toolrejection.ToolReject{
 				Code: tools.CommandOutputReadUnavailableCode,
-				Data: map[string]any{"path": display, "reason": err.Error()},
+				Data: map[string]any{"path": display, "reason": outputViewUnavailableReason(err)},
 			}
 		}
 	}
 	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput}, true, nil
+}
+
+func outputViewUnavailableReason(err error) string {
+	switch {
+	case errors.Is(err, outputviews.ErrOutputViewNotFound), errors.Is(err, os.ErrNotExist):
+		return "not_found"
+	case errors.Is(err, outputviews.ErrQuotaExceeded):
+		return "quota_exceeded"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "canceled"
+	case errors.Is(err, outputviews.ErrOutputViewUnavailable):
+		return "unavailable"
+	default:
+		return "repair_failed"
+	}
 }
 
 // sessionRel selects the host directory that owns an operand's exact path.

@@ -27,7 +27,9 @@ func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.Coord
 	for _, meta := range out.Metas {
 		callableNames = append(callableNames, meta.Name)
 	}
-	reach := toolreach.Freeze(callableNames, out.Plan).WithProgramTable(programs)
+	reach := toolreach.Freeze(callableNames, out.Plan).
+		WithProgramTable(programs).
+		WithScratchArea(strings.TrimSpace(frame.Machine.Surface.SessionScratchDir) != "")
 	canWriteScratch := sess != nil &&
 		sess.Mode == api.SessionModeAgent &&
 		!readOnly &&

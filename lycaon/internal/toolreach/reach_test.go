@@ -280,4 +280,25 @@ func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *test
 		t.Fatalf("legacy read: CanReadOutputFile=%t CanReadScratchFile=%t, want true/false",
 			legacyRead.CanReadOutputFile(), legacyRead.CanReadScratchFile())
 	}
+
+	// Callable python or command with unavailable/restricted session roots MUST NOT
+	// claim read access; restrictions survive value copy and context round-trip.
+	restrictedBoth := Offered([]string{"python", ProgramTool}).
+		WithPrograms(func(n string) bool { return n == "cat" }).
+		WithSessionAreas(false, false)
+	if restrictedBoth.CanReadOutputFile() || restrictedBoth.CanReadScratchFile() {
+		t.Fatalf("restricted areas: CanReadOutputFile=%t CanReadScratchFile=%t, want false/false",
+			restrictedBoth.CanReadOutputFile(), restrictedBoth.CanReadScratchFile())
+	}
+	outputOnly := Offered([]string{"python"}).WithSessionAreas(true, false)
+	restored := FromContext(WithRequest(t.Context(), outputOnly))
+	if !restored.CanReadOutputFile() || restored.CanReadScratchFile() {
+		t.Fatalf("restored output-only areas: CanReadOutputFile=%t CanReadScratchFile=%t, want true/false",
+			restored.CanReadOutputFile(), restored.CanReadScratchFile())
+	}
+	scratchOnly := Offered([]string{"python"}).WithSessionAreas(false, true)
+	if scratchOnly.CanReadOutputFile() || !scratchOnly.CanReadScratchFile() {
+		t.Fatalf("scratch-only areas: CanReadOutputFile=%t CanReadScratchFile=%t, want false/true",
+			scratchOnly.CanReadOutputFile(), scratchOnly.CanReadScratchFile())
+	}
 }

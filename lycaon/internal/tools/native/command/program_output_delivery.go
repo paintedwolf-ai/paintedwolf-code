@@ -287,7 +287,11 @@ func programRunOutputReach(ctx context.Context, run *programRun) toolreach.Reque
 	}
 	return toolreach.Freeze(run.tc.Turn.TurnOfferedToolNames, run.tc.Turn.TurnToolPlan).
 		WithProgramTable(table).
-		WithSchemas(run.tc.Turn.TurnOfferedToolSchemas)
+		WithSchemas(run.tc.Turn.TurnOfferedToolSchemas).
+		WithSessionAreas(
+			strings.TrimSpace(run.tc.Host.SessionOutputDir) != "",
+			strings.TrimSpace(run.tc.Host.SessionScratchDir) != "",
+		)
 }
 
 func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {

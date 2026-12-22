@@ -3,6 +3,9 @@ package secretmatch
 import (
 	"context"
 	"math"
+	"strings"
+
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
 )
 
 // streamEvidence snapshots source-owned immutable values and charges only the
@@ -73,28 +76,51 @@ func (m *Matcher) streamEvidence(ctx context.Context, memory *streamMemory) ([]s
 	return out, nil
 }
 
-// streamUncertainSuffix computes in strictly linear KMP time O(|needle|) per
-// needle the longest trailing byte suffix of text that is a non-empty proper
-// prefix of any needle in s.needles. It reuses the exact bounded needle snapshot
-// loaded by ScreenBytes, charges scratch memory and detector work against
-// s.memory and s.bounds.DetectorWork, and honors ctx cancellation.
+// streamUncertainSuffix computes the trailing byte count of text that cannot
+// yet be certified safe before EOF, strictly from the owning detectors' actual
+// contracts (zero line/marker heuristics):
+//   - Harvested/registered needles: exact linear KMP proper-prefix-suffix length.
+//   - Managed encoded echoes: any trailing base64 run when managed needles are
+//     active, bounded by screenOverlap.
+//   - Catalog detector: when every active rule is keyword-gated by cfg.Keywords,
+//     holds back from the earliest unredacted catalog keyword or proper keyword
+//     prefix in the trailing screenOverlap window; if any active rule lacks a
+//     keyword gate, falls back to the proven conservative screenOverlap bound.
+//
+// It charges scratch memory and detector work against s.memory and
+// s.bounds.DetectorWork, and honors ctx cancellation.
 func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (int, error) {
-	if len(s.needles) == 0 || len(text) == 0 {
+	if len(text) == 0 {
 		return 0, nil
-	}
-	// If a full match already covers the very end of the stream, no unredacted
-	// partial prefix remains at the tail.
-	streamEnd := s.base + int64(len(s.buffer))
-	for _, hit := range s.hits.values {
-		if hit.end >= streamEnd {
-			return 0, nil
-		}
 	}
 	origin := max(int(s.inputOrigin-s.base), 0)
 	if origin >= len(text) {
 		return 0, nil
 	}
-	body := text[origin:]
+	// Only bytes strictly after the last matched secret span remain unredacted
+	// in the tail; a match that already reached streamEnd leaves no unredacted tail.
+	streamEnd := s.base + int64(len(s.buffer))
+	lastHitEnd := int64(0)
+	for _, hit := range s.hits.values {
+		if hit.end > lastHitEnd {
+			lastHitEnd = hit.end
+		}
+	}
+	if lastHitEnd >= streamEnd {
+		return 0, nil
+	}
+	searchStart := origin
+	if lastHitEnd > s.base {
+		if offset := int(lastHitEnd - s.base); offset > searchStart {
+			searchStart = offset
+		}
+	}
+	if searchStart >= len(text) {
+		return 0, nil
+	}
+	body := text[searchStart:]
+	overlap := s.matcher.screenOverlap()
+
 	var work int64
 	longest := 0
 	for i := range s.needles {
@@ -128,7 +154,75 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 			longest = matched
 		}
 	}
-	return longest, nil
+
+	// Managed encoded echoes: hold any trailing base64 run (bounded by overlap)
+	// when managed needles are active so a chunk-split encoded echo cannot leak.
+	if s.policy.ManagedEchoes {
+		hasManaged := false
+		for i := range s.needles {
+			if IsManagedRule(s.needles[i].value.RuleID) && s.needles[i].needle.whole && s.needles[i].needle.text == s.needles[i].value.Secret {
+				hasManaged = true
+				break
+			}
+		}
+		if hasManaged {
+			b64Tail := 0
+			limit := min(len(body), overlap)
+			for b64Tail < limit {
+				ch := body[len(body)-1-b64Tail]
+				if !base64Byte(ch) && ch != '=' {
+					break
+				}
+				b64Tail++
+			}
+			if b64Tail > longest {
+				longest = b64Tail
+			}
+		}
+	}
+
+	// Catalog detector uncertainty derived directly from the detector's own
+	// keyword prefilter contract and overlap window.
+	if s.matcher.detector != nil {
+		tail := body
+		if len(tail) > overlap {
+			tail = tail[len(tail)-overlap:]
+		}
+		if s.matcher.hasKeywordlessRules || len(s.matcher.detectorKeywords) == 0 {
+			if len(tail) > longest {
+				longest = len(tail)
+			}
+		} else {
+			folded := gconfig.FoldKeyword(tail)
+			if len(folded) != len(tail) {
+				// Non-byte-length-preserving fold: fall back to conservative overlap bound.
+				if len(tail) > longest {
+					longest = len(tail)
+				}
+			} else {
+				for _, kw := range s.matcher.detectorKeywords {
+					if err := ctx.Err(); err != nil {
+						return 0, err
+					}
+					if idx := strings.Index(folded, kw); idx >= 0 {
+						if rem := len(folded) - idx; rem > longest {
+							longest = rem
+						}
+					}
+					if m := len(kw) - 1; m > longest {
+						tailLen := min(len(folded), m)
+						if tailLen > longest {
+							if matched := kmpProperPrefixSuffixLen(kw[:m], folded[len(folded)-tailLen:]); matched > longest {
+								longest = matched
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return min(longest, len(body)), nil
 }
 
 // kmpProperPrefixSuffixLen returns the length of the longest prefix of pat that

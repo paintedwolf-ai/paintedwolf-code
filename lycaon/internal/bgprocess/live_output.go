@@ -12,10 +12,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 const (
@@ -28,12 +30,14 @@ const (
 )
 
 // LiveOutputFileMeta binds one materialized output file to a specific status
-// generation and SHA-256 content digest.
+// generation, SHA-256 content digest, and independent leaf completeness.
 type LiveOutputFileMeta struct {
 	Path       string `json:"path"`
 	SHA256     string `json:"sha256"`
 	Bytes      int64  `json:"bytes"`
 	Generation uint64 `json:"generation"`
+	Complete   bool   `json:"complete"`
+	Truncated  bool   `json:"truncated,omitempty"`
 }
 
 // LiveOutputStatus is written atomically last to status.json in
@@ -62,6 +66,8 @@ type LiveOutputStatus struct {
 	Capped                 bool                          `json:"capped,omitempty"`
 	CursorStart            int64                         `json:"cursor_start"`
 	CursorEnd              int64                         `json:"cursor_end"`
+	VisibleEnd             *int64                        `json:"visible_end,omitempty"`
+	HeldSuffixBytes        int64                         `json:"held_suffix_bytes,omitempty"`
 	HasOutput              bool                          `json:"has_output"`
 	LastActivityAt         string                        `json:"last_activity_at,omitempty"`
 	StartedAt              string                        `json:"started_at,omitempty"`
@@ -515,7 +521,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		return nil
 	}
 
-	subdir, kindName, dataFiles, screeningUnavailable := r.buildLiveDataFiles(ctx, proc, isPTY, finalize, entryVT, projection, confinement)
+	subdir, kindName, dataFiles, screeningUnavailable, heldSuffix, primaryVTStripped := r.buildLiveDataFiles(ctx, proc, isPTY, finalize, entryVT, projection, confinement)
 
 	// Atomically reserve peak aggregate session byte budget BEFORE writing any
 	// file so competing handles cannot concurrently overcommit MaxSessionBytes,
@@ -567,11 +573,13 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			SHA256:     f.SHA256,
 			Bytes:      int64(len(f.Content)),
 			Generation: gen,
+			Complete:   f.Complete,
+			Truncated:  !f.Complete,
 		}
 	}
 
 	// 2. Build trustworthy host status.json separately from untrusted payload.
-	status, statusBytes, err := buildLiveOutputStatus(proc, kindName, gen, finalize, awaiting, hasExit, exitCode, reason, failure, programStop, confinement, projection, screeningUnavailable, capped, hasOutput, lastActivity, startedAt, finishedAt, fileMetas)
+	status, statusBytes, err := buildLiveOutputStatus(proc, kindName, gen, finalize, awaiting, hasExit, exitCode, reason, failure, programStop, confinement, projection, heldSuffix, primaryVTStripped, screeningUnavailable, capped, hasOutput, lastActivity, startedAt, finishedAt, fileMetas)
 	if err != nil {
 		return err
 	}
@@ -693,6 +701,45 @@ func cutTailJSONL(data []byte, maxBytes int) []byte {
 	return out.Bytes()
 }
 
+// clipUTF8HeldSuffix trims at least holdBytes from the end of data while
+// backing up to a valid UTF-8 rune boundary so multibyte runes are never split.
+func clipUTF8HeldSuffix(data []byte, holdBytes int) ([]byte, int) {
+	if holdBytes <= 0 || len(data) == 0 {
+		return data, 0
+	}
+	if holdBytes >= len(data) {
+		return nil, len(data)
+	}
+	cut := len(data) - holdBytes
+	for cut > 0 && !utf8.RuneStart(data[cut]) {
+		cut--
+	}
+	return data[:cut], len(data) - cut
+}
+
+// mapRenderedOffsetToRaw maps a rendered byte offset back into raw input bytes
+// using the exact StreamSpan mapping returned by screening. If renderedOffset
+// lands inside a redacted replacement token, it maps conservatively to that
+// span's InputStart so raw coverage never overclaims past redacted output.
+func mapRenderedOffsetToRaw(renderedOffset, rawLen int64, mappings []secretmatch.StreamSpan) int64 {
+	if renderedOffset <= 0 || rawLen <= 0 {
+		return 0
+	}
+	var outDelta int64
+	for _, span := range mappings {
+		if renderedOffset <= span.OutputStart {
+			rawOff := renderedOffset - outDelta
+			return max(int64(0), min(rawOff, rawLen))
+		}
+		if renderedOffset < span.OutputEnd {
+			return max(int64(0), min(span.InputStart, rawLen))
+		}
+		outDelta += (span.OutputEnd - span.OutputStart) - (span.InputEnd - span.InputStart)
+	}
+	rawOff := renderedOffset - outDelta
+	return max(int64(0), min(rawOff, rawLen))
+}
+
 func (r *Output) buildLiveDataFiles(
 	ctx context.Context,
 	proc *Process,
@@ -700,7 +747,7 @@ func (r *Output) buildLiveDataFiles(
 	entryVT VTSnapshot,
 	projection safeProjection,
 	confinement JobConfinement,
-) (subdir, kindName string, dataFiles []LiveEndedFile, screeningUnavailable bool) {
+) (subdir, kindName string, dataFiles []LiveEndedFile, screeningUnavailable bool, heldSuffix int, primaryVTStripped bool) {
 	screeningUnavailable = !projection.Screened && !projection.Empty
 	r.jobs.mu.Lock()
 	projector := r.projector
@@ -711,6 +758,7 @@ func (r *Output) buildLiveDataFiles(
 		var termBytes []byte
 		if !screeningUnavailable && !projection.Empty {
 			stripped, strippedAny := StripVTFrom(entryVT, projection.Text, finalize)
+			primaryVTStripped = strippedAny
 			uncertain := projection.UncertainSuffixBytes
 			if strippedAny {
 				if projector == nil {
@@ -728,8 +776,8 @@ func (r *Output) buildLiveDataFiles(
 			} else {
 				termBytes = []byte(stripped)
 			}
-			if !finalize && !screeningUnavailable && uncertain > 0 && uncertain <= len(termBytes) {
-				termBytes = termBytes[:len(termBytes)-uncertain]
+			if !finalize && !screeningUnavailable && uncertain > 0 {
+				termBytes, heldSuffix = clipUTF8HeldSuffix(termBytes, uncertain)
 			}
 		}
 		dataFiles = []LiveEndedFile{{
@@ -737,17 +785,17 @@ func (r *Output) buildLiveDataFiles(
 			Representation: "text",
 			Content:        termBytes,
 			SHA256:         sha256Hex(termBytes),
-			Complete:       !projection.Truncated && !screeningUnavailable,
+			Complete:       !projection.Truncated && !screeningUnavailable && heldSuffix == 0,
 		}}
-		return subdir, kindName, dataFiles, screeningUnavailable
+		return subdir, kindName, dataFiles, screeningUnavailable, heldSuffix, primaryVTStripped
 	}
 	subdir = scratch.JobOutputsSubdir
 	kindName = "job"
 	var outBytes []byte
 	if !screeningUnavailable && !projection.Empty {
 		outBytes = []byte(joinOutputChunks(projection.Chunks))
-		if !finalize && projection.UncertainSuffixBytes > 0 && projection.UncertainSuffixBytes <= len(outBytes) {
-			outBytes = outBytes[:len(outBytes)-projection.UncertainSuffixBytes]
+		if !finalize && projection.UncertainSuffixBytes > 0 {
+			outBytes, heldSuffix = clipUTF8HeldSuffix(outBytes, projection.UncertainSuffixBytes)
 		}
 	}
 	netBytes := encodeNetworkJSONL(confinement.Network())
@@ -757,7 +805,7 @@ func (r *Output) buildLiveDataFiles(
 			Representation: "text",
 			Content:        outBytes,
 			SHA256:         sha256Hex(outBytes),
-			Complete:       !projection.Truncated && !screeningUnavailable,
+			Complete:       !projection.Truncated && !screeningUnavailable && heldSuffix == 0,
 		},
 		{
 			Leaf:           "network.jsonl",
@@ -767,7 +815,7 @@ func (r *Output) buildLiveDataFiles(
 			Complete:       true,
 		},
 	}
-	return subdir, kindName, dataFiles, screeningUnavailable
+	return subdir, kindName, dataFiles, screeningUnavailable, heldSuffix, false
 }
 
 func buildLiveOutputStatus(
@@ -781,7 +829,8 @@ func buildLiveOutputStatus(
 	programStop string,
 	confinement JobConfinement,
 	projection safeProjection,
-	screeningUnavailable, capped, hasOutput bool,
+	heldSuffix int,
+	primaryVTStripped, screeningUnavailable, capped, hasOutput bool,
 	lastActivity, startedAt, finishedAt time.Time,
 	fileMetas map[string]LiveOutputFileMeta,
 ) (LiveOutputStatus, []byte, error) {
@@ -795,6 +844,22 @@ func buildLiveOutputStatus(
 	boundaryRefusal := confinement.Report.BoundaryRefusal
 	if boundaryRefusal == "" && len(refusals.Refusals) > 0 {
 		boundaryRefusal = "sandbox_refused"
+	}
+	primaryLeaf := "output.txt"
+	if kindName == "terminal" {
+		primaryLeaf = "terminal.txt"
+	}
+	var visibleEnd *int64
+	if !screeningUnavailable && !capped {
+		if heldSuffix == 0 {
+			v := projection.Next
+			visibleEnd = &v
+		} else if !primaryVTStripped {
+			renderedLen := fileMetas[primaryLeaf].Bytes
+			rawLen := max(int64(0), projection.Next-projection.Head)
+			v := projection.Head + mapRenderedOffsetToRaw(renderedLen, rawLen, projection.Mappings)
+			visibleEnd = &v
+		}
 	}
 	status := LiveOutputStatus{
 		SchemaVersion:        liveOutputSchemaVersion,
@@ -816,6 +881,8 @@ func buildLiveOutputStatus(
 		Capped:               capped,
 		CursorStart:          projection.Head,
 		CursorEnd:            projection.Next,
+		VisibleEnd:           visibleEnd,
+		HeldSuffixBytes:      int64(heldSuffix),
 		HasOutput:            hasOutput,
 		Files:                fileMetas,
 	}

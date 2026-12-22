@@ -54,12 +54,16 @@ const (
 
 // Request is one frozen model request; the zero value reaches nothing.
 type Request struct {
-	offered      []string
-	plan         toolsurface.Plan
-	programs     Programs
-	programModes ProgramModes
-	schemas      map[string]map[string]any
-	known        bool
+	offered        []string
+	plan           toolsurface.Plan
+	programs       Programs
+	programModes   ProgramModes
+	schemas        map[string]map[string]any
+	outputAreaSet  bool
+	hasOutputArea  bool
+	scratchAreaSet bool
+	hasScratchArea bool
+	known          bool
 }
 
 // Programs reports whether a request's profile and surface admit a native command.
@@ -484,9 +488,31 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool 
 	return true
 }
 
+// WithSessionAreas records whether the frozen turn's session @output and
+// @scratch directories are actually mounted and readable on this request.
+// A callable tool name alone never overrides an unavailable or restricted root.
+func (r Request) WithSessionAreas(hasOutput, hasScratch bool) Request {
+	r.outputAreaSet = true
+	r.hasOutputArea = hasOutput
+	r.scratchAreaSet = true
+	r.hasScratchArea = hasScratch
+	return r
+}
+
+// WithScratchArea records whether the frozen turn's session @scratch directory
+// is actually mounted and readable on this request.
+func (r Request) WithScratchArea(hasScratch bool) Request {
+	r.scratchAreaSet = true
+	r.hasScratchArea = hasScratch
+	return r
+}
+
 // CanReadOutputFile reports whether an offered reader can open session files.
 func (reach Request) CanReadOutputFile() bool {
 	if !reach.Known() {
+		return false
+	}
+	if reach.outputAreaSet && !reach.hasOutputArea {
 		return false
 	}
 	if reach.Status("read") == Callable || reach.Status("python") == Callable {
@@ -501,6 +527,9 @@ func (reach Request) CanReadOutputFile() bool {
 // from output-file reach and scratch write authority.
 func (reach Request) CanReadScratchFile() bool {
 	if !reach.Known() {
+		return false
+	}
+	if reach.scratchAreaSet && !reach.hasScratchArea {
 		return false
 	}
 	if reach.Status("python") == Callable {
