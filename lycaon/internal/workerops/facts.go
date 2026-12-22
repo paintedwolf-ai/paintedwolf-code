@@ -34,6 +34,9 @@ type Reader struct {
 	Jobs      Jobs
 	Decisions Decisions
 	Readiness Readiness
+	// PromotionInFlight reports a promotion or recovery in flight on a result
+	// job's lineage. When nil, the reader falls back to the job's merge status.
+	PromotionInFlight func(ctx context.Context, jobID string) (bool, error)
 	// ApprovalWait reports a tool approval pending in the child session.
 	ApprovalWait func(ctx context.Context, childSessionID string) bool
 }
@@ -340,4 +343,99 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 		out.ApprovalWait = r.ApprovalWait(ctx, child)
 	}
 	return out, nil
+}
+
+// ResultFacts gathers the host facts for one result of snap.
+func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string) (workerstate.ResultFacts, error) {
+	idx := -1
+	for i := range snap.Rounds {
+		if snap.Rounds[i].ResultID == resultID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return workerstate.ResultFacts{}, nil
+	}
+	round := snap.Rounds[idx]
+	disp := snap.Dispositions[resultID]
+	rf := workerstate.ResultFacts{
+		Settled:       round.SettledAt != "",
+		HasCheckpoint: round.CheckpointID != "",
+		Change:        resultChangeState(round.CheckpointID != "", disp.ChangeState),
+		Accounted:     disp.AccountedAt != "",
+	}
+	for _, later := range snap.Rounds[idx+1:] {
+		if later.SettledAt == "" {
+			rf.LaterRoundUnsettled = true
+			break
+		}
+	}
+	if !rf.LaterRoundUnsettled && snap.Facts.Latest != nil && !snap.Facts.Latest.Settled {
+		rf.LaterRoundUnsettled = true
+	}
+	if rf.HasCheckpoint {
+		inFlight, err := r.lineagePromotionInFlight(ctx, snap, idx)
+		if err != nil {
+			return workerstate.ResultFacts{}, err
+		}
+		rf.PromotionInFlight = inFlight
+	}
+	return rf, nil
+}
+
+// ResultOps derives the operations admitted on one result of snap.
+func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) ([]workerstate.Operation, error) {
+	rf, err := r.ResultFacts(ctx, snap, resultID)
+	if err != nil {
+		return nil, err
+	}
+	return workerstate.DeriveResult(snap.Facts, rf), nil
+}
+
+func (r Reader) lineagePromotionInFlight(ctx context.Context, snap Snapshot, idx int) (bool, error) {
+	for i := idx; i >= 0; i-- {
+		rd := snap.Rounds[i]
+		if rd.CheckpointID == "" {
+			continue
+		}
+		if i != idx {
+			switch snap.Dispositions[rd.ResultID].ChangeState {
+			case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
+				continue
+			}
+		}
+		inFlight, err := r.jobPromotionInFlight(ctx, rd.JobID)
+		if err != nil || inFlight {
+			return inFlight, err
+		}
+	}
+	return false, nil
+}
+
+func (r Reader) jobPromotionInFlight(ctx context.Context, jobID string) (bool, error) {
+	if r.PromotionInFlight != nil {
+		return r.PromotionInFlight(ctx, jobID)
+	}
+	job, ok := r.job(jobID)
+	if !ok {
+		return false, nil
+	}
+	return job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing, nil
+}
+
+func resultChangeState(hasCheckpoint bool, state string) workerstate.ResultChange {
+	if !hasCheckpoint {
+		return workerstate.ResultChangeNone
+	}
+	switch state {
+	case workerrecords.ChangeLanded:
+		return workerstate.ResultChangeLanded
+	case workerrecords.ChangeRejected:
+		return workerstate.ResultChangeRejected
+	case workerrecords.ChangeShelved:
+		return workerstate.ResultChangeShelved
+	default:
+		return workerstate.ResultChangeOpen
+	}
 }

@@ -197,7 +197,7 @@ func TestStateOperationAdmissionMatrix(t *testing.T) {
 			}
 
 			verifyAskingCell(t, cell, snap.View)
-			verifyChangeCells(t, cell, snap.View, handle)
+			verifyChangeCells(t, cell, snap, handle)
 			verifyStopCell(t, cell, snap.View)
 			verifyInstructCell(t, cell, snap.View)
 		})
@@ -221,15 +221,19 @@ func verifyAskingCell(t *testing.T, cell stateCell, view workerstate.View) {
 	assertRefusalMatchesView(t, err, view, workerstate.OpAnswer)
 }
 
-func verifyChangeCells(t *testing.T, cell stateCell, view workerstate.View, handle string) {
+func verifyChangeCells(t *testing.T, cell stateCell, snap workerops.Snapshot, handle string) {
 	t.Helper()
 	if handle == "" {
 		return
 	}
+	view := snap.View
+	fOps, hOps := cell.setup(t)
+	resultOps, err := fOps.svc.Reader.ResultOps(t.Context(), snap, hOps)
+	testutil.FailErr(t, "result ops", err)
 	for _, opKind := range []workerstate.Operation{workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject} {
 		f, h := cell.setup(t)
 		ref, unlock, err := f.svc.Result(t.Context(), f.coord, h, opKind)
-		if view.Admits(opKind) {
+		if slices.Contains(resultOps, opKind) {
 			testutil.FailErr(t, string(opKind)+" admitted", err)
 			unlock()
 			if ref.ResultID != h {
@@ -237,22 +241,32 @@ func verifyChangeCells(t *testing.T, cell stateCell, view workerstate.View, hand
 			}
 			continue
 		}
-		assertRefusalMatchesView(t, err, view, opKind)
+		assertResultRefusalMatches(t, err, view, resultOps, opKind)
 	}
 	f, h := cell.setup(t)
 	d, err := f.svc.Shelve(t.Context(), f.coord, op("shelve-matrix"), h, "defer landing")
-	if view.Admits(workerstate.OpShelve) {
+	if slices.Contains(resultOps, workerstate.OpShelve) {
 		testutil.FailErr(t, "shelve admitted", err)
 		if d.ChangeState != workerrecords.ChangeShelved {
 			t.Fatalf("shelve disposition = %+v", d)
 		}
 		return
 	}
-	if cell.name == "failed_without_changes" || cell.name == "idle_no_changes" {
-		assertRefusalMatchesView(t, err, view, workerstate.OpShelve)
-		return
+	assertResultRefusalMatches(t, err, view, resultOps, workerstate.OpShelve)
+}
+
+func assertResultRefusalMatches(t *testing.T, err error, view workerstate.View, wantOps []workerstate.Operation, wantOp workerstate.Operation) {
+	t.Helper()
+	var refusal *workerops.Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("err = %v, want *workerops.Refusal for %s in %+v", err, wantOp, view)
 	}
-	assertRefusalMatchesView(t, err, view, workerstate.OpShelve)
+	if refusal.Op != wantOp || refusal.View.State != view.State || refusal.View.Reason != view.Reason || !refusal.ResultScoped {
+		t.Fatalf("refusal = %+v, want op=%s view=%+v resultScoped=true", refusal, wantOp, view)
+	}
+	if !slices.Equal(refusal.ResultOps, wantOps) {
+		t.Fatalf("refusal result ops = %v, want %v", refusal.ResultOps, wantOps)
+	}
 }
 
 func verifyStopCell(t *testing.T, cell stateCell, view workerstate.View) {
