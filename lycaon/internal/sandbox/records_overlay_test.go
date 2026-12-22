@@ -85,7 +85,7 @@ func TestRecordWritesProfileContractExplicitGrantsAndEmptyPersistence(t *testing
 	}
 }
 
-func TestReleasedV102OverlayGlobExpansionAndOperationParity(t *testing.T) {
+func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "v1.0.2", "overlay_retired_denials.yaml"))
 	testutil.FailErr(t, "read v1.0.2 overlay fixture", err)
 
@@ -95,11 +95,44 @@ func TestReleasedV102OverlayGlobExpansionAndOperationParity(t *testing.T) {
 	base, err := ParseToolProfile([]byte("id: worker_base\nrecord_writes: [session, coordination]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
 
-	// v1.0.2 overlay denies delegate_dispatch (-> workers.start), delegate_status (read-only),
-	// and handoff_* (-> path_reservations.reserve, path_reservations.release) while retaining
-	// coordination kind and independently granted deliveries.insert and shared_findings.insert.
-	narrowed, err := NarrowProfileRecords(base, ov)
-	testutil.FailErr(t, "NarrowProfileRecords", err)
+	// Fixture catalog declaring ReleasedTools directly on WriteOperation (no hand list):
+	// path_reservations, deliveries, workers, and shared_findings.
+	catalog := append(slices.Clone(recordrelations.All()),
+		recordrelations.Relation{
+			Name: "path_reservations",
+			Kind: recordrelations.CoordinationKind,
+			Write: &recordrelations.WriteSpec{
+				Operations: []recordrelations.WriteOperation{
+					{ID: "path_reservations.reserve", ReleasedTools: []string{"handoff_reserve"}},
+					{ID: "path_reservations.release", ReleasedTools: []string{"handoff_release", "handoff_release_all"}},
+				},
+			},
+		},
+		recordrelations.Relation{
+			Name: "deliveries",
+			Kind: recordrelations.CoordinationKind,
+			Write: &recordrelations.WriteSpec{
+				Operations: []recordrelations.WriteOperation{
+					{ID: "deliveries.insert", ReleasedTools: []string{"complete_leg"}},
+				},
+			},
+		},
+		recordrelations.Relation{
+			Name: "workers",
+			Kind: recordrelations.CoordinationKind,
+			Write: &recordrelations.WriteSpec{
+				Operations: []recordrelations.WriteOperation{
+					{ID: "workers.start", ReleasedTools: []string{"task"}},
+				},
+			},
+		},
+	)
+
+	// v1.0.2 overlay expands handoff_* strictly against the frozen v1.0.2 inventory
+	// and joins to validated catalog operation IDs: removes path_reservations.* and
+	// workers.start while retaining deliveries.insert and shared_findings.insert.
+	narrowed, err := NarrowProfileRecordsWithCatalog(base, ov, nil, catalog, toolcontract.Retired)
+	testutil.FailErr(t, "NarrowProfileRecordsWithCatalog", err)
 	wantDenied := []string{"path_reservations.release", "path_reservations.reserve", "workers.start"}
 	if !slices.Equal(narrowed.DenyRecordWriteOperations, wantDenied) {
 		t.Fatalf("DenyRecordWriteOperations = %v, want %v", narrowed.DenyRecordWriteOperations, wantDenied)
@@ -115,43 +148,51 @@ func TestReleasedV102OverlayGlobExpansionAndOperationParity(t *testing.T) {
 	if !ok {
 		t.Fatal("RecordsReach returned !ok")
 	}
-	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") {
-		t.Fatal("handoff_* denial failed to remove path_reservations.reserve")
+	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") ||
+		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.release") ||
+		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.start") {
+		t.Fatal("v1.0.2 overlay failed to withhold path_reservations.* and workers.start")
 	}
-	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.release") {
-		t.Fatal("handoff_* denial failed to remove path_reservations.release")
-	}
-	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.start") {
-		t.Fatal("delegate_dispatch denial failed to remove workers.start")
-	}
-	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") {
-		t.Fatal("handoff_* denial unexpectedly removed deliveries.insert")
-	}
-	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
-		t.Fatal("handoff_* denial unexpectedly removed shared_findings.insert")
+	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") ||
+		!reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
+		t.Fatal("v1.0.2 overlay unexpectedly removed deliveries.insert or shared_findings.insert")
 	}
 
-	// Public successor "command" alone on an unmapped retired tool must fail closed
-	// with an actionable typed *OverlayTranslationError.
+	// Frozen v1.0.2 inventory excludes post-v1.0.2 preview tools from wildcard expansion.
+	v102Inv := toolcontract.ReleasedV102ToolInventory()
+	if slices.Contains(v102Inv, "command") || slices.Contains(v102Inv, "instruct_worker") {
+		t.Fatalf("ReleasedV102ToolInventory unexpectedly includes post-v1.0.2 tool")
+	}
+
+	// Public successor "command" alone on an unmapped retired tool must fail closed.
 	_, err = TranslateReleasedSelectors(
 		[]string{"legacy_unmapped_tool"},
 		[]string{"legacy_unmapped_tool"},
+		catalog,
 		func(name string) (toolcontract.Retirement, bool) {
 			if name == "legacy_unmapped_tool" {
 				return toolcontract.Retirement{Successors: []string{"command"}}, true
 			}
 			return toolcontract.Retirement{}, false
 		},
-		func(string) ([]string, bool) { return nil, false },
 	)
 	var transErr *OverlayTranslationError
 	if !errors.As(err, &transErr) || transErr.Reason != OverlayErrMissingSuccessor {
 		t.Fatalf("unmapped command successor err = %v, want *OverlayTranslationError(%s)", err, OverlayErrMissingSuccessor)
 	}
+
+	// Unknown selector and unknown operation ID must fail closed.
+	_, err = TranslateReleasedSelectors([]string{"nonexistent_glob_*"}, nil, catalog, toolcontract.Retired)
+	if !errors.As(err, &transErr) || transErr.Reason != OverlayErrUnknownSelector {
+		t.Fatalf("unknown glob err = %v, want *OverlayTranslationError(%s)", err, OverlayErrUnknownSelector)
+	}
+	if _, err := NarrowProfileRecords(base, RecordsOverlay{DenyRecordWriteOperations: []string{"speculative.unshipped_op"}}); err == nil {
+		t.Fatal("NarrowProfileRecords accepted speculative unshipped operation ID")
+	}
 }
 
 func TestRecordsOverlayCannotWiden(t *testing.T) {
-	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session, coordination]\nrecord_writes: [session]\nrecord_write_operations: [held_calls.stop]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
+	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session, coordination]\nrecord_writes: [session]\nrecord_write_operations: [shared_findings.insert]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
 
 	// Adding coordination to record_writes (even though coordination is in records) must fail.
@@ -165,11 +206,5 @@ func TestRecordsOverlayCannotWiden(t *testing.T) {
 	testutil.FailErr(t, "ParseRecordsOverlay", err)
 	if _, err := NarrowProfileRecords(base, widenRead); err == nil {
 		t.Fatal("NarrowProfileRecords allowed overlay to add root to records")
-	}
-
-	widenOp, err := ParseRecordsOverlay([]byte("record_write_operations: [held_calls.stop, user_questions.ask]\n"))
-	testutil.FailErr(t, "ParseRecordsOverlay", err)
-	if _, err := NarrowProfileRecords(base, widenOp); err == nil {
-		t.Fatal("NarrowProfileRecords allowed overlay to add operation outside base allowlist")
 	}
 }

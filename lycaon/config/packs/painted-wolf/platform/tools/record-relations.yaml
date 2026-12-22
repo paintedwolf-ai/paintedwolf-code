@@ -310,6 +310,7 @@ relations:
           id_column: finding_id
           permanent_rows: true
           immutable_rows: true
+          released_tools: [record_finding]
 
   review_runs:
     database: records

@@ -18,11 +18,12 @@ type OverlayTranslationReason string
 const (
 	OverlayErrMissingSuccessor   OverlayTranslationReason = "missing_permission_successor"
 	OverlayErrAmbiguousSuccessor OverlayTranslationReason = "ambiguous_permission_successor"
+	OverlayErrUnknownSelector    OverlayTranslationReason = "unknown_selector"
 )
 
 // OverlayTranslationError is a typed diagnostic returned at load when a
 // released selector matches a tool with a missing or ambiguous permission
-// successor mapping.
+// successor mapping, or names an unknown tool selector.
 type OverlayTranslationError struct {
 	Selector    string
 	MatchedTool string
@@ -31,15 +32,18 @@ type OverlayTranslationError struct {
 }
 
 func (e *OverlayTranslationError) Error() string {
-	if e.Detail != "" {
+	if e.MatchedTool != "" && e.Detail != "" {
 		return fmt.Sprintf("records overlay selector %q (matched %q): %s: %s", e.Selector, e.MatchedTool, e.Reason, e.Detail)
 	}
-	return fmt.Sprintf("records overlay selector %q (matched %q): %s", e.Selector, e.MatchedTool, e.Reason)
+	if e.Detail != "" {
+		return fmt.Sprintf("records overlay selector %q: %s: %s", e.Selector, e.Reason, e.Detail)
+	}
+	return fmt.Sprintf("records overlay selector %q: %s", e.Selector, e.Reason)
 }
 
 // RecordsOverlay is a profile or project overlay that may only narrow records,
 // record_writes, and record_write_operations, or deny released tools whose
-// selectors translate once at load into denied catalog operation IDs.
+// selectors translate once at load into validated catalog operation IDs.
 type RecordsOverlay struct {
 	Records                   []recordrelations.Kind `yaml:"records,omitempty"`
 	RecordWrites              []recordrelations.Kind `yaml:"record_writes,omitempty"`
@@ -79,29 +83,30 @@ func validateOverlayKinds(field string, kinds []recordrelations.Kind) error {
 }
 
 // TranslateReleasedSelectors expands each released selector (including globs
-// such as handoff_* and state_*) with the released selector engine
-// (matchToolPattern) against the shipped tool inventory, then maps each match
-// through typed permission successor operations in the retirement registry.
-// The public successor "command" alone conveys no record-write authority.
-// Ambiguous or missing mappings fail closed with *OverlayTranslationError.
+// such as handoff_* and state_*) strictly against the frozen v1.0.2 tool
+// inventory + retired declarations using matchToolPattern, then joins matches
+// to validated catalog operation IDs (relations). Live/preview tools outside
+// v1.0.2 never alter released wildcard expansion. Missing, ambiguous, or
+// unknown mappings fail closed with *OverlayTranslationError.
 func TranslateReleasedSelectors(
 	selectors []string,
 	inventory []string,
+	relations []recordrelations.Relation,
 	retiredLookup func(string) (toolcontract.Retirement, bool),
-	permOpsLookup func(string) ([]string, bool),
 ) ([]string, error) {
 	if len(selectors) == 0 {
 		return nil, nil
 	}
 	if len(inventory) == 0 {
-		inventory = toolcontract.ShippedToolInventory()
+		inventory = toolcontract.ReleasedV102ToolInventory()
+	}
+	if relations == nil {
+		relations = recordrelations.All()
 	}
 	if retiredLookup == nil {
 		retiredLookup = toolcontract.Retired
 	}
-	if permOpsLookup == nil {
-		permOpsLookup = toolcontract.PermissionSuccessorOperations
-	}
+	validOps, toolToOps := recordrelations.CatalogWriteOperations(relations)
 
 	seen := map[string]bool{}
 	var out []string
@@ -118,25 +123,48 @@ func TranslateReleasedSelectors(
 		if sel == "" {
 			continue
 		}
-		// Expand selector with the released selector engine against the shipped inventory.
+		// MCP dynamic prefix denials are preserved as live tool denials.
+		if strings.HasPrefix(sel, "mcp_") {
+			continue
+		}
+
+		// Expand selector strictly against the frozen v1.0.2 inventory + retirements.
 		var matches []string
 		for _, toolName := range inventory {
 			if matchToolPattern(sel, toolName) {
 				matches = append(matches, toolName)
 			}
 		}
-		// Also check exact retired lookup in case a custom test registry provides a
-		// retired tool outside the default shipped inventory.
-		if len(matches) == 0 && !strings.Contains(sel, "*") {
-			if _, ok := retiredLookup(sel); ok {
-				matches = []string{sel}
-			} else if _, ok := permOpsLookup(sel); ok {
-				matches = []string{sel}
+		if len(matches) == 0 {
+			if !strings.Contains(sel, "*") {
+				if _, ok := retiredLookup(sel); ok {
+					matches = []string{sel}
+				} else if _, ok := toolcontract.Lookup(sel); ok {
+					// Unrelated live tool denial (post-v1.0.2 live tool): preserve in DenyTools.
+					if ops := toolToOps[sel]; len(ops) > 0 {
+						for _, op := range ops {
+							addOp(op)
+						}
+					}
+					continue
+				} else {
+					return nil, &OverlayTranslationError{
+						Selector: sel,
+						Reason:   OverlayErrUnknownSelector,
+						Detail:   "selector matches no v1.0.2 released tool, retired tool, or live tool contract",
+					}
+				}
+			} else {
+				return nil, &OverlayTranslationError{
+					Selector: sel,
+					Reason:   OverlayErrUnknownSelector,
+					Detail:   "wildcard selector matches no tool in the v1.0.2 released inventory",
+				}
 			}
 		}
 
 		for _, matched := range matches {
-			if ops, ok := permOpsLookup(matched); ok {
+			if ops := toolToOps[matched]; len(ops) > 0 {
 				for _, op := range ops {
 					addOp(op)
 				}
@@ -144,17 +172,25 @@ func TranslateReleasedSelectors(
 			}
 			ret, retired := retiredLookup(matched)
 			if !retired {
-				// Live non-record tool (e.g. secret_*, web_search, mcp_*): no record-write op.
+				// Proven v1.0.2 live tool not retired to a catalog operation:
+				// preserved as a live denial in DenyTools.
 				continue
 			}
 			if len(ret.PermissionOperations) > 0 {
 				for _, op := range ret.PermissionOperations {
+					if !validOps[op] {
+						return nil, &OverlayTranslationError{
+							Selector:    sel,
+							MatchedTool: matched,
+							Reason:      OverlayErrMissingSuccessor,
+							Detail:      fmt.Sprintf("declared permission operation %q is not in the validated relation catalog", op),
+						}
+					}
 					addOp(op)
 				}
 				continue
 			}
 			if ret.ContentContract != "" {
-				// Non-callable content contract narrows no write operation.
 				continue
 			}
 			if len(ret.Successors) == 0 {
@@ -166,17 +202,13 @@ func TranslateReleasedSelectors(
 				}
 			}
 			for _, succ := range ret.Successors {
-				if ops, ok := permOpsLookup(succ); ok {
+				if ops := toolToOps[succ]; len(ops) > 0 {
 					for _, op := range ops {
 						addOp(op)
 					}
 					continue
 				}
 				if succ == "command" {
-					// Public successor "command" alone conveys no record-write authority.
-					// Known non-record command forms (read, write, git_*, etc.) narrow nothing;
-					// any other retired tool with only "command" and no permission_operations
-					// fails closed with a typed diagnostic.
 					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm {
 						continue
 					}
@@ -187,14 +219,15 @@ func TranslateReleasedSelectors(
 						Detail:      "public successor \"command\" alone conveys no record-write permission mapping; declare typed permission_operations",
 					}
 				}
-				if c, ok := toolcontract.Lookup(succ); ok && c.Lifecycle == toolcontract.LifecycleReadOnly {
+				if _, isLive := toolcontract.Lookup(succ); isLive {
+					// Live successor not yet retired to a catalog operation: preserved as live denial.
 					continue
 				}
 				return nil, &OverlayTranslationError{
 					Selector:    sel,
 					MatchedTool: matched,
 					Reason:      OverlayErrMissingSuccessor,
-					Detail:      fmt.Sprintf("successor %q has no typed record-write permission mapping", succ),
+					Detail:      fmt.Sprintf("successor %q has no validated catalog operation or live tool contract", succ),
 				}
 			}
 		}
@@ -203,22 +236,39 @@ func TranslateReleasedSelectors(
 	return out, nil
 }
 
-// NarrowProfileRecords applies overlay to base, enforcing that overlays only
-// narrow records, record_writes, and operation permissions and never widen
-// authority. Released tool selectors in overlay.DenyTools are expanded and
-// translated once at load.
+// NarrowProfileRecords applies overlay to base using the compiled relation
+// catalog and retired tool registry, enforcing that overlays only narrow
+// records, record_writes, and operation permissions and never widen authority.
 func NarrowProfileRecords(base ToolProfile, overlay RecordsOverlay) (ToolProfile, error) {
-	return NarrowProfileRecordsWithRetirements(base, overlay, toolcontract.Retired)
+	return NarrowProfileRecordsWithCatalog(base, overlay, nil, nil, toolcontract.Retired)
 }
 
-// NarrowProfileRecordsWithRetirements applies overlay to base using the
-// supplied retirement lookup, preserving explicit empty slices distinctly from
-// omitted (nil) grants.
-func NarrowProfileRecordsWithRetirements(
+// NarrowProfileRecordsWithCatalog applies overlay to base using the supplied
+// released tool inventory, relation catalog, and retirement lookup, preserving
+// explicit empty slices distinctly from omitted (nil) grants.
+func NarrowProfileRecordsWithCatalog(
 	base ToolProfile,
 	overlay RecordsOverlay,
+	inventory []string,
+	relations []recordrelations.Relation,
 	lookup func(string) (toolcontract.Retirement, bool),
 ) (ToolProfile, error) {
+	if relations == nil {
+		relations = recordrelations.All()
+	}
+	validOps, _ := recordrelations.CatalogWriteOperations(relations)
+
+	for _, op := range overlay.RecordWriteOperations {
+		if !validOps[op] {
+			return ToolProfile{}, fmt.Errorf("records overlay: unknown write operation %q", op)
+		}
+	}
+	for _, op := range overlay.DenyRecordWriteOperations {
+		if !validOps[op] {
+			return ToolProfile{}, fmt.Errorf("records overlay: unknown denied write operation %q", op)
+		}
+	}
+
 	baseRead := profileKinds(base)
 	baseWrite := profileWriteKinds(base, baseRead)
 
@@ -274,7 +324,7 @@ func NarrowProfileRecordsWithRetirements(
 		sort.Strings(nextOps)
 	}
 
-	translatedDeniedOps, err := TranslateReleasedSelectors(overlay.DenyTools, nil, lookup, nil)
+	translatedDeniedOps, err := TranslateReleasedSelectors(overlay.DenyTools, inventory, relations, lookup)
 	if err != nil {
 		return ToolProfile{}, err
 	}

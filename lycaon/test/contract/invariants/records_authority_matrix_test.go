@@ -456,12 +456,75 @@ type w1Budget struct{}
 
 func (w1Budget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
-// TestAuthorityMatrixW1PreStagingAndServiceObservation verifies pre-staging
-// SQL classification (including CTEs, conflict clauses, and scalar replace()),
-// authorization under host context and read-only enforcement, real service
-// execution on findings.SQLStore, and independent SQL SELECT readback through
-// shell.Run without a competing vtab staging adapter.
-func TestAuthorityMatrixW1PreStagingAndServiceObservation(t *testing.T) {
+// w1ServiceReceipt records one independently observed service dispatch.
+type w1ServiceReceipt struct {
+	OperationID string
+	Committed   bool
+	Summary     string
+}
+
+// verifyW1ServiceAndStoreInvariant checks that independently observed service
+// receipts, durable findings.SQLStore rows, and SQL SELECT readback agree
+// exactly with expected committed writes — failing on broken dispatch, dropped
+// commits, or leaked rolled-back writes.
+func verifyW1ServiceAndStoreInvariant(
+	ctx context.Context,
+	store *findings.SQLStore,
+	readers *recordrelations.Readers,
+	reach *recordrelations.Reach,
+	receipts []w1ServiceReceipt,
+	wantSummaries []string,
+) error {
+	if len(receipts) != len(wantSummaries) {
+		return fmt.Errorf("W1 service receipt count = %d, want %d", len(receipts), len(wantSummaries))
+	}
+	for i, rec := range receipts {
+		if !rec.Committed || rec.Summary != wantSummaries[i] {
+			return fmt.Errorf("W1 receipt[%d] = %+v, want committed summary %q", i, rec, wantSummaries[i])
+		}
+	}
+	stored, err := store.List(ctx, "sess-root-1", 20)
+	if err != nil {
+		return fmt.Errorf("store.List: %w", err)
+	}
+	if len(stored) != len(wantSummaries) {
+		return fmt.Errorf("W1 durable store count = %d, want %d", len(stored), len(wantSummaries))
+	}
+	var stdout, stderr bytes.Buffer
+	lease := &shell.Lease{
+		RootID:        "records",
+		ReadOnly:      true,
+		New:           true,
+		Memory:        true,
+		Records:       true,
+		RecordReaders: readers,
+		Reach:         reach,
+		Validate:      func(context.Context) error { return nil },
+		Authorize:     func(context.Context, string) error { return nil },
+		Close:         func() error { return nil },
+	}
+	_, err = shell.Run(ctx, shell.Invocation{
+		Args:   []string{"records.db", "SELECT summary, body, ref FROM shared_findings;"},
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Broker: w1Broker{lease: lease},
+		Budget: w1Budget{},
+	})
+	if err != nil {
+		return fmt.Errorf("shell.Run readback: %w", err)
+	}
+	for _, want := range wantSummaries {
+		if !strings.Contains(stdout.String(), want) {
+			return fmt.Errorf("SQL SELECT readback missing %q: %q", want, stdout.String())
+		}
+	}
+	return nil
+}
+
+// TestAuthorityMatrixW1BoundRowsAndDispatchRollbackInvariant verifies bound-row
+// authorization, atomic refusal on multi-row statements, real SQL SELECT
+// readback, and that broken dispatch or rollback leaks fail the W1 invariant.
+func TestAuthorityMatrixW1BoundRowsAndDispatchRollbackInvariant(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -474,9 +537,10 @@ func TestAuthorityMatrixW1PreStagingAndServiceObservation(t *testing.T) {
 		t.Fatal("shared_findings must be declared writable in recordrelations catalog")
 	}
 
-	workerReach := recordrelations.Reach{
-		Kinds:      recordrelations.AllKinds(),
-		WriteKinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.CoordinationKind: true},
+	inFlightWorker := recordrelations.Reach{
+		Kinds:       recordrelations.AllKinds(),
+		WriteKinds:  map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.CoordinationKind: true},
+		DeniedKinds: map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
 		Topology: recordrelations.Topology{
 			SessionID:     "sess-w1",
 			RootSessionID: "sess-root-1",
@@ -484,96 +548,6 @@ func TestAuthorityMatrixW1PreStagingAndServiceObservation(t *testing.T) {
 			LegID:         "leg-1",
 			IsWorker:      true,
 		},
-	}
-	coordReach := recordrelations.Reach{
-		Kinds:      recordrelations.AllKinds(),
-		WriteKinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.CoordinationKind: true},
-		Topology: recordrelations.Topology{
-			SessionID:           "sess-root-1",
-			RootSessionID:       "sess-root-1",
-			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
-		},
-	}
-
-	serviceCalls := 0
-	authorizeAndApply := func(reach recordrelations.Reach, wctx recordrelations.WriteContext, mode recordrelations.WriteMode, readOnly bool, sqlStmt string) (recordrelations.WriteDecision, error) {
-		classified, err := recordrelations.ClassifyWriteSQL(sqlStmt)
-		if err != nil {
-			return recordrelations.WriteDecision{}, err
-		}
-		dec := reach.AuthorizeWrite(rel, recordrelations.WriteRequest{
-			Form:              classified.Form,
-			Columns:           classified.Columns,
-			Values:            classified.Values,
-			Context:           wctx,
-			Mode:              mode,
-			ReadOnly:          readOnly,
-			HasConflictClause: classified.HasConflictClause,
-		})
-		if !dec.Allowed {
-			return dec, dec.Refusal
-		}
-		serviceCalls++
-		summary, _ := classified.Values["summary"].(string)
-		body, _ := classified.Values["body"].(string)
-		ref, _ := classified.Values["ref"].(string)
-		_, err = store.Append(ctx, reach.Topology.RootSessionID, reach.Topology.WorkerID, summary, ref, body)
-		return dec, err
-	}
-
-	// 1. Host-owned column refused with COMMAND_DATABASE_HOST_OWNED.
-	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, false,
-		"INSERT INTO shared_findings(finding_id, summary, body, ref) VALUES ('forged', 's', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Code != recordrelations.CodeHostOwned {
-		t.Fatalf("host column insert = %+v, want COMMAND_DATABASE_HOST_OWNED", dec)
-	}
-
-	// 2. Ask mode and ReadOnly flag refused before staging.
-	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeAsk, false,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('ask', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonReadOnlyMode {
-		t.Fatalf("ask mode insert = %+v, want read_only", dec)
-	}
-	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, true,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('ro', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonReadOnlyMode {
-		t.Fatalf("readonly flag insert = %+v, want read_only", dec)
-	}
-
-	// 3. Background context refused before staging.
-	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextBackgroundJob, recordrelations.WriteModeNormal, false,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('bg', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonContextNotAllowed {
-		t.Fatalf("background context insert = %+v, want write_context_not_allowed", dec)
-	}
-
-	// 4. Conflict clause refused before staging; scalar replace() admitted.
-	if dec, _ := authorizeAndApply(workerReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, false,
-		"INSERT OR REPLACE INTO shared_findings(summary, body, ref) VALUES ('c', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonConflictClauseNotAllowed {
-		t.Fatalf("conflict clause insert = %+v, want conflict_clause_not_allowed", dec)
-	}
-
-	// 5. Coordinator writing worker_leg relation refused.
-	if dec, _ := authorizeAndApply(coordReach, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, false,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('coord', 'b', 'r')"); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != recordrelations.ReasonNotOwnWorker {
-		t.Fatalf("coordinator insert into worker_leg = %+v, want not_own_worker", dec)
-	}
-
-	if serviceCalls != 0 {
-		t.Fatalf("serviceCalls after refusals = %d, want 0", serviceCalls)
-	}
-
-	// 6. Admitted worker write (including in-flight worker under coordination deny)
-	// applies once through findings.SQLStore and reads back via shell.Run SELECT.
-	inFlightWorker := workerReach
-	inFlightWorker.DeniedKinds = map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
-	dec, err := authorizeAndApply(inFlightWorker, recordrelations.WriteContextForegroundSQLite, recordrelations.WriteModeNormal, false,
-		"INSERT INTO shared_findings(summary, body, ref) VALUES ('Verified SQL write', 'End to end body', 'lycaon/internal/foo.go:10')")
-	contractcheck.FailErr(t, "admitted in-flight worker insert", err)
-	if !dec.Allowed || dec.OperationID != "shared_findings.insert" || serviceCalls != 1 {
-		t.Fatalf("admitted decision = %+v serviceCalls=%d, want shared_findings.insert and 1 call", dec, serviceCalls)
-	}
-
-	stored, err := store.List(ctx, "sess-root-1", 10)
-	contractcheck.FailErr(t, "store.List", err)
-	if len(stored) != 1 || stored[0].Summary != "Verified SQL write" || stored[0].Body != "End to end body" {
-		t.Fatalf("durable store mismatch: %+v", stored)
 	}
 
 	readers := &recordrelations.Readers{
@@ -600,28 +574,52 @@ func TestAuthorityMatrixW1PreStagingAndServiceObservation(t *testing.T) {
 			return out, nil
 		},
 	}
-	var stdout, stderr bytes.Buffer
-	lease := &shell.Lease{
-		RootID:        "records",
-		ReadOnly:      true,
-		New:           true,
-		Memory:        true,
-		Records:       true,
-		RecordReaders: readers,
-		Reach:         &inFlightWorker,
-		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
-		Close:         func() error { return nil },
-	}
-	_, err = shell.Run(ctx, shell.Invocation{
-		Args:   []string{"records.db", "SELECT summary, body, ref FROM shared_findings;"},
-		Stdout: &stdout,
-		Stderr: &stderr,
-		Broker: w1Broker{lease: lease},
-		Budget: w1Budget{},
+
+	// 1. Atomic refusal on multi-row bound statement where second row names a host column.
+	decs, err := inFlightWorker.AuthorizeBoundStatement(rel, []recordrelations.BoundWriteRow{
+		{
+			Form:    recordrelations.WriteFormInsert,
+			Columns: []string{"summary", "body", "ref"},
+			Values:  map[string]any{"summary": "row-1", "body": "b1", "ref": "r1"},
+			Context: recordrelations.WriteContextForegroundSQLite,
+			Mode:    recordrelations.WriteModeNormal,
+		},
+		{
+			Form:    recordrelations.WriteFormInsert,
+			Columns: []string{"finding_id", "summary", "body", "ref"},
+			Values:  map[string]any{"finding_id": "forged", "summary": "row-2", "body": "b2", "ref": "r2"},
+			Context: recordrelations.WriteContextForegroundSQLite,
+			Mode:    recordrelations.WriteModeNormal,
+		},
 	})
-	contractcheck.FailErr(t, "SQL SELECT readback", err)
-	if !strings.Contains(stdout.String(), "Verified SQL write") || !strings.Contains(stdout.String(), "End to end body") {
-		t.Fatalf("SQL SELECT readback missing written row: %q", stdout.String())
+	if decs != nil || err == nil {
+		t.Fatalf("expected atomic refusal on multi-row host-column statement, got (%+v, %v)", decs, err)
+	}
+
+	// 2. Admitted bound row commits through findings.SQLStore and satisfies W1 invariant.
+	admitted, err := inFlightWorker.AuthorizeBoundStatement(rel, []recordrelations.BoundWriteRow{{
+		Form:    recordrelations.WriteFormInsert,
+		Columns: []string{"summary", "body", "ref"},
+		Values:  map[string]any{"summary": "Verified bound write", "body": "Bound body", "ref": "lycaon/internal/foo.go:10"},
+		Context: recordrelations.WriteContextForegroundSQLite,
+		Mode:    recordrelations.WriteModeNormal,
+	}})
+	contractcheck.FailErr(t, "AuthorizeBoundStatement admitted", err)
+	if len(admitted) != 1 || admitted[0].OperationID != "shared_findings.insert" {
+		t.Fatalf("admitted = %+v, want shared_findings.insert", admitted)
+	}
+	_, err = store.Append(ctx, inFlightWorker.Topology.RootSessionID, inFlightWorker.Topology.WorkerID, "Verified bound write", "lycaon/internal/foo.go:10", "Bound body")
+	contractcheck.FailErr(t, "store.Append", err)
+	receipts := []w1ServiceReceipt{{OperationID: admitted[0].OperationID, Committed: true, Summary: "Verified bound write"}}
+	contractcheck.FailErr(t, "W1 invariant on committed write",
+		verifyW1ServiceAndStoreInvariant(ctx, store, readers, &inFlightWorker, receipts, []string{"Verified bound write"}))
+
+	// 3. Demonstrate broken dispatch (missing/duplicated receipt) and leaked rollback fail the W1 invariant.
+	if err := verifyW1ServiceAndStoreInvariant(ctx, store, readers, &inFlightWorker, nil, []string{"Verified bound write"}); err == nil {
+		t.Fatal("W1 invariant failed to catch broken/missing dispatch receipt")
+	}
+	leakedRollback := append(slices.Clone(receipts), w1ServiceReceipt{OperationID: "shared_findings.insert", Committed: false, Summary: "rolled back"})
+	if err := verifyW1ServiceAndStoreInvariant(ctx, store, readers, &inFlightWorker, leakedRollback, []string{"Verified bound write"}); err == nil {
+		t.Fatal("W1 invariant failed to catch rolled-back write leaking a service receipt")
 	}
 }

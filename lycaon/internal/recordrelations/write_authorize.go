@@ -117,11 +117,64 @@ type WriteRequest struct {
 	Form              WriteFormKind
 	Columns           []string
 	Values            map[string]any
+	Before            map[string]any
 	TargetRow         map[string]any
 	Context           WriteContext
 	Mode              WriteMode
 	ReadOnly          bool
 	HasConflictClause bool
+}
+
+// BoundWriteRow is one typed SQL-bound row supplied by the staging adapter
+// after SQLite parameter binding and expression evaluation, so operation
+// resolution, ownership, and immutable-column checks run on actual bound values
+// before any effect executes.
+type BoundWriteRow struct {
+	Form              WriteFormKind
+	Columns           []string
+	Values            map[string]any
+	Before            map[string]any
+	TargetRow         map[string]any
+	Context           WriteContext
+	Mode              WriteMode
+	ReadOnly          bool
+	HasConflictClause bool
+}
+
+// AuthorizeBoundRow resolves the typed WriteOperation from row's bound values
+// and enforces host context, read-only authority, ownership, and immutable
+// field constraints before any effect executes.
+func (r Reach) AuthorizeBoundRow(rel Relation, row BoundWriteRow) WriteDecision {
+	return r.AuthorizeWrite(rel, WriteRequest{
+		Form:              row.Form,
+		Columns:           row.Columns,
+		Values:            row.Values,
+		Before:            row.Before,
+		TargetRow:         row.TargetRow,
+		Context:           row.Context,
+		Mode:              row.Mode,
+		ReadOnly:          row.ReadOnly,
+		HasConflictClause: row.HasConflictClause,
+	})
+}
+
+// AuthorizeBoundStatement authorizes every typed bound row produced by a single
+// SQL statement (including statements with bound parameters or differing
+// discriminators across rows). If any row is refused, the entire statement is
+// refused atomically with zero admitted decisions.
+func (r Reach) AuthorizeBoundStatement(rel Relation, rows []BoundWriteRow) ([]WriteDecision, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	decisions := make([]WriteDecision, 0, len(rows))
+	for _, row := range rows {
+		dec := r.AuthorizeBoundRow(rel, row)
+		if !dec.Allowed {
+			return nil, dec.Refusal
+		}
+		decisions = append(decisions, dec)
+	}
+	return decisions, nil
 }
 
 // WriteDecision is the typed outcome of authorizing a write against Reach and
@@ -262,6 +315,18 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteRequest) WriteDecision {
 		}
 		if _, known := rel.Write.Columns[col]; !known {
 			return refuse(ReasonColumnNotAllowed, "", op.ID, col)
+		}
+	}
+	if req.Form == WriteFormDelete && op.PermanentRows {
+		return refuse(ReasonFormNotAllowed, "", op.ID, "")
+	}
+	if req.Form == WriteFormUpdate && req.Before != nil {
+		for _, col := range op.ImmutableColumns {
+			beforeVal, hasBefore := req.Before[col]
+			afterVal, hasAfter := req.Values[col]
+			if hasBefore && hasAfter && fmt.Sprint(beforeVal) != fmt.Sprint(afterVal) {
+				return refuse(ReasonColumnNotAllowed, "", op.ID, col)
+			}
 		}
 	}
 	if req.Form == WriteFormInsert || req.Form == WriteFormInsertSelect {

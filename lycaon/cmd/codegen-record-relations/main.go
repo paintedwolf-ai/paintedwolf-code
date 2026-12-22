@@ -303,9 +303,9 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			}
 			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
 		}
-		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, StableKey: %s, IDColumn: %q, Defaults: %s, ImmutableColumns: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t}",
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, StableKey: %s, IDColumn: %q, Defaults: %s, ImmutableColumns: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, ReleasedTools: %s}",
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect,
-			strs(op.StableKey), op.IDColumn, defaults, strs(op.ImmutableColumns), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound)
+			strs(op.StableKey), op.IDColumn, defaults, strs(op.ImmutableColumns), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
 	}
 	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, Operations: []WriteOperation{%s}}",
 		strings.Join(cols, ", "), strings.Join(ops, ", "))

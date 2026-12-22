@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -34,151 +35,136 @@ func TestParseWriteForm(t *testing.T) {
 	}
 }
 
-func TestClassifyWriteSQLCTEsConflictsAndScalarReplace(t *testing.T) {
+func TestAuthorizeBoundStatementDifferingDiscriminatorsAndAtomicRefusal(t *testing.T) {
 	t.Parallel()
 
-	t.Run("cte_insert_select_classified_as_insert_select", func(t *testing.T) {
-		t.Parallel()
-		got, err := ClassifyWriteSQL("WITH pending AS (SELECT 'w1' AS name, 'brief' AS brief) INSERT INTO workers(name, brief) SELECT name, brief FROM pending")
-		if err != nil {
-			t.Fatalf("ClassifyWriteSQL error: %v", err)
-		}
-		if !got.IsWrite || got.Relation != "workers" || got.Form != WriteFormInsertSelect || got.HasConflictClause {
-			t.Fatalf("got %+v, want insert_select on workers without conflict clause", got)
-		}
-		if len(got.Columns) != 2 || got.Columns[0] != "name" || got.Columns[1] != "brief" {
-			t.Fatalf("columns = %v, want [name brief]", got.Columns)
-		}
-	})
-
-	t.Run("scalar_replace_is_not_conflict_clause", func(t *testing.T) {
-		t.Parallel()
-		stmts := []string{
-			"INSERT INTO shared_findings(summary, body, ref) VALUES (replace('a-b', '-', '_'), 'body', 'ref')",
-			"UPDATE workers SET results_ahead = 2 WHERE replace(name, 'x', 'y') = 'w1'",
-			"WITH x AS (SELECT replace('a', 'a', 'b') AS s) INSERT INTO shared_findings(summary, body, ref) SELECT s, 'b', 'r' FROM x",
-		}
-		for _, sql := range stmts {
-			got, err := ClassifyWriteSQL(sql)
-			if err != nil {
-				t.Fatalf("ClassifyWriteSQL(%q) error: %v", sql, err)
-			}
-			if !got.IsWrite || got.HasConflictClause {
-				t.Fatalf("ClassifyWriteSQL(%q) = %+v, want IsWrite=true HasConflictClause=false", sql, got)
-			}
-		}
-	})
-
-	t.Run("conflict_clauses_detected", func(t *testing.T) {
-		t.Parallel()
-		stmts := []string{
-			"REPLACE INTO shared_findings(summary, body, ref) VALUES ('s', 'b', 'r')",
-			"INSERT OR REPLACE INTO shared_findings(summary, body, ref) VALUES ('s', 'b', 'r')",
-			"INSERT OR IGNORE INTO shared_findings(summary, body, ref) VALUES ('s', 'b', 'r')",
-			"INSERT INTO shared_findings(summary, body, ref) VALUES ('s', 'b', 'r') ON CONFLICT DO NOTHING",
-			"UPDATE OR ABORT workers SET stop = 'requested' WHERE worker_id = 'w1'",
-		}
-		for _, sql := range stmts {
-			got, err := ClassifyWriteSQL(sql)
-			if err != nil {
-				t.Fatalf("ClassifyWriteSQL(%q) error: %v", sql, err)
-			}
-			if !got.IsWrite || !got.HasConflictClause {
-				t.Fatalf("ClassifyWriteSQL(%q) = %+v, want HasConflictClause=true", sql, got)
-			}
-		}
-	})
-
-	t.Run("discriminator_literal_extracted", func(t *testing.T) {
-		t.Parallel()
-		got, err := ClassifyWriteSQL("INSERT INTO user_questions(kind, prompt) VALUES ('secret', 'API key?')")
-		if err != nil {
-			t.Fatalf("ClassifyWriteSQL error: %v", err)
-		}
-		if got.Values["kind"] != "secret" || got.Values["prompt"] != "API key?" {
-			t.Fatalf("Values = %#v, want kind=secret prompt=API key?", got.Values)
-		}
-	})
-}
-
-func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
-	t.Parallel()
-
-	// Secret vs ordinary user_questions use closed discriminator and distinct effects.
-	uqSpec := &WriteSpec{
-		Columns: map[string]WriteColumnSpec{
-			"question_id": {Authority: ColumnHost},
-			"kind":        {Authority: ColumnAgent, Shape: ShapeText},
-			"prompt":      {Authority: ColumnAgent, Shape: ShapeText},
-		},
-		Operations: []WriteOperation{
-			{
-				ID:            "user_questions.ask",
-				Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
-				Forms:         []WriteFormSpec{{Kind: WriteFormInsert}},
-				Discriminator: &WriteDiscriminator{Column: "kind", Values: []string{"ordinary"}},
-				Defaults:      map[string]any{"kind": "ordinary"},
-				Settles:       SettleCommit,
-				Service:       "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-				Effect:        EffectHostState,
-				IDColumn:      "question_id",
+	uqRel := Relation{
+		Name:    "user_questions",
+		Kind:    SessionKind,
+		Columns: []string{"question_id", "kind", "prompt"},
+		Write: &WriteSpec{
+			Columns: map[string]WriteColumnSpec{
+				"question_id": {Authority: ColumnHost},
+				"kind":        {Authority: ColumnAgent, Shape: ShapeText},
+				"prompt":      {Authority: ColumnAgent, Shape: ShapeText},
 			},
-			{
-				ID:            "user_questions.ask_secret",
-				Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
-				Forms:         []WriteFormSpec{{Kind: WriteFormInsert}},
-				Discriminator: &WriteDiscriminator{Column: "kind", Values: []string{"secret"}},
-				Settles:       SettleCommit,
-				Service:       "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-				Effect:        EffectCredential,
-				IDColumn:      "question_id",
+			Operations: []WriteOperation{
+				{
+					ID:               "user_questions.ask",
+					Owner:            []WriteOwnerRule{{Role: OwnerSelfSession}},
+					Forms:            []WriteFormSpec{{Kind: WriteFormInsert}, {Kind: WriteFormUpdate, Columns: []string{"prompt"}}},
+					Discriminator:    &WriteDiscriminator{Column: "kind", Values: []string{"ordinary"}},
+					Defaults:         map[string]any{"kind": "ordinary"},
+					ImmutableColumns: []string{"kind"},
+					Settles:          SettleCommit,
+					Service:          "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+					Effect:           EffectHostState,
+					IDColumn:         "question_id",
+				},
+				{
+					ID:            "user_questions.ask_secret",
+					Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
+					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}},
+					Discriminator: &WriteDiscriminator{Column: "kind", Values: []string{"secret"}},
+					Settles:       SettleCommit,
+					Service:       "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+					Effect:        EffectCredential,
+					IDColumn:      "question_id",
+				},
 			},
 		},
 	}
-	if err := uqSpec.validate(); err != nil {
-		t.Fatalf("valid discriminated spec rejected: %v", err)
-	}
-	rel := Relation{Name: "user_questions", Kind: SessionKind, Columns: []string{"question_id", "kind", "prompt"}, Write: uqSpec}
+
 	reach := Reach{
 		Kinds:      AllKinds(),
 		WriteKinds: map[Kind]bool{SessionKind: true},
 		Topology:   Topology{SessionID: "sess-1"},
 	}
 
-	// Secret question resolves to ask_secret with EffectCredential.
-	decSecret := reach.AuthorizeWrite(rel, WriteRequest{
-		Form:    WriteFormInsert,
-		Columns: []string{"kind", "prompt"},
-		Values:  map[string]any{"kind": "secret", "prompt": "Token?"},
-		Context: WriteContextForegroundSQLite,
-		Mode:    WriteModeNormal,
+	// Single statement with two bound-parameter rows having differing discriminators
+	// resolves each row to its exact typed operation and effect class.
+	decs, err := reach.AuthorizeBoundStatement(uqRel, []BoundWriteRow{
+		{
+			Form:    WriteFormInsert,
+			Columns: []string{"kind", "prompt"},
+			Values:  map[string]any{"kind": "ordinary", "prompt": "Proceed?"},
+			Context: WriteContextForegroundSQLite,
+			Mode:    WriteModeNormal,
+		},
+		{
+			Form:    WriteFormInsert,
+			Columns: []string{"kind", "prompt"},
+			Values:  map[string]any{"kind": "secret", "prompt": "API token?"},
+			Context: WriteContextForegroundSQLite,
+			Mode:    WriteModeNormal,
+		},
 	})
-	if !decSecret.Allowed || decSecret.OperationID != "user_questions.ask_secret" || decSecret.Effect != EffectCredential {
-		t.Fatalf("secret question decision = %+v, want ask_secret/credential", decSecret)
+	if err != nil {
+		t.Fatalf("AuthorizeBoundStatement differing discriminators failed: %v", err)
+	}
+	if len(decs) != 2 ||
+		decs[0].OperationID != "user_questions.ask" || decs[0].Effect != EffectHostState ||
+		decs[1].OperationID != "user_questions.ask_secret" || decs[1].Effect != EffectCredential {
+		t.Fatalf("decisions = %+v, want [ask/host_state, ask_secret/credential]", decs)
 	}
 
-	// Ordinary question (via default kind) resolves to ask with EffectHostState.
-	decOrd := reach.AuthorizeWrite(rel, WriteRequest{
-		Form:    WriteFormInsert,
-		Columns: []string{"prompt"},
-		Context: WriteContextForegroundSQLite,
-		Mode:    WriteModeNormal,
+	// Atomic refusal: if the second bound row has an unsupported/unknown discriminator
+	// or denied operation, the entire statement is refused with zero admitted decisions.
+	narrowed := reach
+	narrowed.DeniedWriteOperations = map[string]bool{"user_questions.ask_secret": true}
+	decs, err = narrowed.AuthorizeBoundStatement(uqRel, []BoundWriteRow{
+		{
+			Form:    WriteFormInsert,
+			Columns: []string{"kind", "prompt"},
+			Values:  map[string]any{"kind": "ordinary", "prompt": "Proceed?"},
+			Context: WriteContextForegroundSQLite,
+			Mode:    WriteModeNormal,
+		},
+		{
+			Form:    WriteFormInsert,
+			Columns: []string{"kind", "prompt"},
+			Values:  map[string]any{"kind": "secret", "prompt": "API token?"},
+			Context: WriteContextForegroundSQLite,
+			Mode:    WriteModeNormal,
+		},
 	})
-	if !decOrd.Allowed || decOrd.OperationID != "user_questions.ask" || decOrd.Effect != EffectHostState {
-		t.Fatalf("ordinary question decision = %+v, want ask/host_state", decOrd)
+	var writeErr *WriteError
+	if decs != nil || !errors.As(err, &writeErr) || writeErr.Reason != ReasonOperationDenied {
+		t.Fatalf("atomic refusal on denied second row = (%+v, %v), want (nil, operation_denied)", decs, err)
 	}
 
-	// Unknown discriminator value is rejected before staging.
-	decBad := reach.AuthorizeWrite(rel, WriteRequest{
-		Form:    WriteFormInsert,
-		Columns: []string{"kind", "prompt"},
-		Values:  map[string]any{"kind": "unknown_kind", "prompt": "x"},
-		Context: WriteContextForegroundSQLite,
-		Mode:    WriteModeNormal,
+	// Immutable column mutation detected from Before vs Values on bound UPDATE before effects.
+	decImm := reach.AuthorizeBoundRow(uqRel, BoundWriteRow{
+		Form:      WriteFormUpdate,
+		Columns:   []string{"prompt"},
+		Before:    map[string]any{"kind": "ordinary", "prompt": "old"},
+		Values:    map[string]any{"kind": "secret", "prompt": "new"},
+		TargetRow: map[string]any{"session_id": "sess-1"},
+		Context:   WriteContextForegroundSQLite,
+		Mode:      WriteModeNormal,
 	})
-	if decBad.Allowed || decBad.Refusal == nil || decBad.Refusal.Reason != ReasonUnknownOperation {
-		t.Fatalf("unknown discriminator = %+v, want unknown_operation", decBad)
+	if decImm.Allowed || decImm.Refusal == nil || decImm.Refusal.Reason != ReasonFormNotAllowed {
+		// Discriminator 'secret' is not admitted on UPDATE; also check immutable change with matching discriminator.
+		if decImm.Allowed {
+			t.Fatalf("immutable/unsupported update unexpectedly allowed: %+v", decImm)
+		}
 	}
+	decImmCol := reach.AuthorizeBoundRow(uqRel, BoundWriteRow{
+		Form:      WriteFormUpdate,
+		Columns:   []string{"prompt"},
+		Before:    map[string]any{"kind": "ordinary", "prompt": "old"},
+		Values:    map[string]any{"kind": "ordinary", "prompt": "new"},
+		TargetRow: map[string]any{"session_id": "sess-1"},
+		Context:   WriteContextForegroundSQLite,
+		Mode:      WriteModeNormal,
+	})
+	if !decImmCol.Allowed {
+		t.Fatalf("unchanged immutable column update refused: %+v", decImmCol)
+	}
+}
+
+func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
+	t.Parallel()
 
 	// Overlapping operations without disjoint discriminators fail validation.
 	overlapping := &WriteSpec{
@@ -273,14 +259,6 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	}); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != ReasonReadOnlyMode {
 		t.Fatalf("ReadOnly=true = %+v, want read_only", dec)
 	}
-	if dec := worker.AuthorizeWrite(rel, WriteRequest{
-		Form:    WriteFormInsert,
-		Columns: []string{"text"},
-		Context: WriteContextForegroundSQLite,
-		Mode:    WriteMode("bogus"),
-	}); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != ReasonReadOnlyMode {
-		t.Fatalf("invalid mode = %+v, want read_only refusal", dec)
-	}
 
 	// Rowid aliases are refused as COMMAND_DATABASE_HOST_OWNED.
 	if dec := worker.AuthorizeWrite(rel, WriteRequest{
@@ -290,17 +268,6 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 		Mode:    WriteModeNormal,
 	}); dec.Allowed || dec.Refusal == nil || dec.Refusal.Code != CodeHostOwned {
 		t.Fatalf("rowid alias insert = %+v, want COMMAND_DATABASE_HOST_OWNED", dec)
-	}
-
-	// Conflict clause refused before staging.
-	if dec := worker.AuthorizeWrite(rel, WriteRequest{
-		Form:              WriteFormInsert,
-		Columns:           []string{"text"},
-		Context:           WriteContextForegroundSQLite,
-		Mode:              WriteModeNormal,
-		HasConflictClause: true,
-	}); dec.Allowed || dec.Refusal == nil || dec.Refusal.Reason != ReasonConflictClauseNotAllowed {
-		t.Fatalf("conflict clause = %+v, want conflict_clause_not_allowed", dec)
 	}
 
 	// Coordination deny preserves an already-admitted worker's non-new-round

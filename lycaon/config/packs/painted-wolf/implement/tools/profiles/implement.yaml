@@ -2,7 +2,6 @@ id: implement
 description: Implementer — product edits and command execution via command
 command_effects: [read_only, mutation, external_exec, network_egress]
 record_writes: [session, coordination]
-deny_record_write_operations: [blueprint_plans.insert, workflow_proposals.insert]
 tools:
   code_rewrite: sticky
   survey_repo: sticky

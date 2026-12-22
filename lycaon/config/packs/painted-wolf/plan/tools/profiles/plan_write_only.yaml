@@ -2,7 +2,6 @@ id: plan_write_only
 description: Plan markdown writes only under plan_write scope
 command_effects: [read_only, mutation]
 record_writes: [session, coordination]
-deny_record_write_operations: [blueprint_plans.insert, path_reservations.release, path_reservations.reserve, workflow_proposals.insert]
 tools:
   summarize: sticky
   command: sticky

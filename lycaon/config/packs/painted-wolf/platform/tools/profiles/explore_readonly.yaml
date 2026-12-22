@@ -2,7 +2,6 @@ id: explore_readonly
 description: Read-only exploration — command in read-only mode and metadata tools
 command_effects: [read_only]
 record_writes: [session, coordination]
-deny_record_write_operations: [blueprint_plans.insert, path_reservations.release, path_reservations.reserve, workflow_proposals.insert]
 tools:
   survey_repo: sticky
   summarize: sticky

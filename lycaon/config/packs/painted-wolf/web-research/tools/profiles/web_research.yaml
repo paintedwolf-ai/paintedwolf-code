@@ -3,7 +3,6 @@ description: External web research — search and URL fetch (no repo survey or w
 command_effects: [read_only, network_egress]
 records: [session, root, coordination, review]
 record_writes: [session, coordination]
-deny_record_write_operations: [blueprint_plans.insert, path_reservations.release, path_reservations.reserve, workers.start, workflow_proposals.insert]
 command_scope: records
 root_relations: [scans]
 tools:

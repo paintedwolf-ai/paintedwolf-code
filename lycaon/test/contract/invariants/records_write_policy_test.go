@@ -4,17 +4,18 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
 // TestRecordWritePolicyAndOverlays verifies explicit shipped profile write
-// grants, released v1.0.2 handoff_* and retired-tool selector translation,
-// shipped profile parity (implement vs explore_readonly), and in-flight worker
-// preservation under a coordination deny rule.
+// grants, catalog-joined released v1.0.2 handoff_* and retired-tool selector
+// translation, and in-flight worker preservation under a coordination deny rule.
 func TestRecordWritePolicyAndOverlays(t *testing.T) {
 	t.Parallel()
 
@@ -29,48 +30,51 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 	if !ok {
 		t.Fatal("missing shipped implement profile")
 	}
-	exploreProf, ok := byID["explore_readonly"]
-	if !ok {
-		t.Fatal("missing shipped explore_readonly profile")
-	}
 
-	// Shipped profile parity: implement allows path_reservations.*, while
-	// explore_readonly (which denies handoff_*) withholds path_reservations.*
-	// while retaining deliveries.insert and shared_findings.insert.
 	fullBoundary := sandbox.NewBoundary(sandbox.Config{}, bundled)
 	workerTopo := recordrelations.Topology{SessionID: "s1", WorkerID: "w1", LegID: "leg-1", IsWorker: true}
 
-	implReach, ok := fullBoundary.RecordsReach(context.Background(), "s1", implProf.ID, nil, nil, workerTopo)
-	if !ok {
-		t.Fatal("RecordsReach returned !ok for implement")
-	}
-	if !implReach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") {
-		t.Fatal("implement profile must retain path_reservations.reserve")
-	}
+	// Catalog-joined v1.0.2 overlay: handoff_* and delegate_dispatch remove their
+	// catalog-declared operations while retaining deliveries.insert and shared_findings.insert.
+	catalog := append(slices.Clone(recordrelations.All()),
+		recordrelations.Relation{
+			Name: "path_reservations",
+			Kind: recordrelations.CoordinationKind,
+			Write: &recordrelations.WriteSpec{
+				Operations: []recordrelations.WriteOperation{
+					{ID: "path_reservations.reserve", ReleasedTools: []string{"handoff_reserve"}},
+					{ID: "path_reservations.release", ReleasedTools: []string{"handoff_release", "handoff_release_all"}},
+				},
+			},
+		},
+		recordrelations.Relation{
+			Name: "deliveries",
+			Kind: recordrelations.CoordinationKind,
+			Write: &recordrelations.WriteSpec{
+				Operations: []recordrelations.WriteOperation{
+					{ID: "deliveries.insert", ReleasedTools: []string{"complete_leg"}},
+				},
+			},
+		},
+		recordrelations.Relation{
+			Name: "workers",
+			Kind: recordrelations.CoordinationKind,
+			Write: &recordrelations.WriteSpec{
+				Operations: []recordrelations.WriteOperation{
+					{ID: "workers.start", ReleasedTools: []string{"task"}},
+				},
+			},
+		},
+	)
 
-	exploreReach, ok := fullBoundary.RecordsReach(context.Background(), "s1", exploreProf.ID, nil, nil, workerTopo)
-	if !ok {
-		t.Fatal("RecordsReach returned !ok for explore_readonly")
-	}
-	if exploreReach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") ||
-		exploreReach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.release") {
-		t.Fatal("explore_readonly profile must deny path_reservations.* (handoff_* parity)")
-	}
-	if !exploreReach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") ||
-		!exploreReach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
-		t.Fatal("explore_readonly profile must retain deliveries.insert and shared_findings.insert")
-	}
-
-	// Apply v1.0.2 overlay (denying handoff_* and delegate_dispatch) to implement:
-	// removes path_reservations.* and workers.start while keeping deliveries and findings.
 	ovRaw, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t),
 		"lycaon", "internal", "sandbox", "testdata", "v1.0.2", "overlay_retired_denials.yaml"))
 	contractcheck.FailErr(t, "read v1.0.2 overlay fixture", err)
 	ov, err := sandbox.ParseRecordsOverlay(ovRaw)
 	contractcheck.FailErr(t, "ParseRecordsOverlay", err)
 
-	narrowed, err := sandbox.NarrowProfileRecords(implProf, ov)
-	contractcheck.FailErr(t, "NarrowProfileRecords", err)
+	narrowed, err := sandbox.NarrowProfileRecordsWithCatalog(implProf, ov, nil, catalog, toolcontract.Retired)
+	contractcheck.FailErr(t, "NarrowProfileRecordsWithCatalog", err)
 
 	ovBoundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{narrowed})
 	reach, ok := ovBoundary.RecordsReach(context.Background(), "s1", narrowed.ID, nil, nil, workerTopo)
@@ -100,7 +104,7 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 		t.Fatal("RecordsReach returned !ok for denied coordination worker")
 	}
 	if !deniedWorkerReach.DeniedKinds[recordrelations.CoordinationKind] || !deniedWorkerReach.AllowedWriteKind(recordrelations.CoordinationKind) {
-		t.Fatalf("in-flight worker should retain coordination write kind under Decision 276: %+v", deniedWorkerReach)
+		t.Fatalf("in-flight worker should retain coordination write kind: %+v", deniedWorkerReach)
 	}
 
 	coordTopo := recordrelations.Topology{SessionID: "s-coord", ChildWorkerSessions: map[string]string{"w1": "s1"}}

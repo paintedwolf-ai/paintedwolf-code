@@ -232,6 +232,10 @@ type WriteOperation struct {
 	ImmutableRows      bool                `yaml:"immutable_rows,omitempty"`
 	ReadBackStagedOnly bool                `yaml:"read_back_staged_only,omitempty"`
 	OpensNewRound      bool                `yaml:"opens_new_round,omitempty"`
+	// ReleasedTools declares the proven shipped/retiring tool names whose
+	// write permission this catalog operation supersedes. Overlay translation
+	// joins released selectors directly to these validated operation IDs.
+	ReleasedTools []string `yaml:"released_tools,omitempty"`
 }
 
 // WriteSpec declares how a relation may be written. It names no profile, role
@@ -291,6 +295,29 @@ func (w *WriteSpec) OperationByID(id string) (WriteOperation, bool) {
 		}
 	}
 	return WriteOperation{}, false
+}
+
+// CatalogWriteOperations builds the index of validated catalog operation IDs
+// and released-tool -> operation ID mappings from relations. Pass All() for
+// the compiled catalog or a fixture slice in tests.
+func CatalogWriteOperations(relations []Relation) (validOps map[string]bool, toolToOps map[string][]string) {
+	validOps = map[string]bool{}
+	toolToOps = map[string][]string{}
+	for _, rel := range relations {
+		if rel.Write == nil {
+			continue
+		}
+		for _, op := range rel.Write.Operations {
+			validOps[op.ID] = true
+			for _, tool := range op.ReleasedTools {
+				tool = strings.TrimSpace(tool)
+				if tool != "" && !slices.Contains(toolToOps[tool], op.ID) {
+					toolToOps[tool] = append(toolToOps[tool], op.ID)
+				}
+			}
+		}
+	}
+	return validOps, toolToOps
 }
 
 // alwaysHostColumns are authority, identity, state, provenance and reach
