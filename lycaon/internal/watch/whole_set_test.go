@@ -439,3 +439,22 @@ func TestAllWorkersIdleDelayedOldBusyAndInterruptNeverRearmCursor(t *testing.T) 
 		t.Fatalf("expected 0 extra deliveries, got %+v", sel2.Matches)
 	}
 }
+
+func TestWorkerRecoveryPreservesIndependentFacts(t *testing.T) {
+	snap := WorkerWatchStateSnapshot{
+		HasWorkerCycle:          true,
+		AllWorkersIdle:          true,
+		WholeSetInterruptReason: workeroutcomes.WaitInterruptUnknown,
+		CompletedScans:          []ScanDoneFact{{ScanID: "done", Status: "complete"}},
+	}
+	for _, repeat := range []bool{false, true} {
+		req := RegisterRequest{
+			Repeat:     repeat,
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}, {Kind: "scan_done"}},
+		}
+		matches, cursors := coordinatorSnapshotMatches(req, snap, false)
+		if len(matches) != 1 || matches[0].OccurrenceID != "scan_done:done" || len(cursors) != 0 {
+			t.Fatalf("repeat=%v, matches=%+v, cursors=%v", repeat, matches, cursors)
+		}
+	}
+}
