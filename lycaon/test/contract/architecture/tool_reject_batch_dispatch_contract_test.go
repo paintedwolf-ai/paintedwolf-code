@@ -6,10 +6,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/rules"
@@ -17,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
@@ -58,6 +59,8 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		Closeout: promptloop.CloseoutDeps{RejectFmt: guidance.NewStaticRejectFormatter(hints)},
 	})
 	const pkg = "github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surface.SurfaceImplementDispatch}, 1)
+	contractcheck.FailErr(t, "compile dispatch plan", err)
 	var out refusalWitnesses
 	turn := tools.InvocationTurn{TurnOfferedToolNames: []string{"read"}}
 	binding := rejectinventory.MethodIdentity(turn, "BindingDenial")
@@ -66,22 +69,23 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	for _, tc := range []struct {
 		tool, code, decision string
 		turn                 promptloop.ContractTurn
+		surfaceID            string
 		sources              []rejectinventory.Source
 	}{
-		{"read", "TOOL_INVOKE_PROSE_TURN", pkg + ".workerProseAllowsTool", promptloop.ContractTurn{ProseFinish: true}, nil},
-		{"read", "TOOL_NOT_OFFERED", "field github.com/lycaon/lycaon/internal/tools.InvocationTurn.TurnOfferedToolNames", promptloop.ContractTurn{OfferedTools: []string{"command"}}, nil},
-		{"read", policycode.ToolNotOffered.String(), binding, promptloop.ContractTurn{OfferedTools: turn.TurnOfferedToolNames}, []rejectinventory.Source{{
+		{"read", "TOOL_INVOKE_PROSE_TURN", pkg + ".workerProseAllowsTool", promptloop.ContractTurn{ProseFinish: true}, "", nil},
+		{"read", policycode.ToolNotOffered.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{OfferedTools: []string{"command"}}, "", nil},
+		{"read", policycode.ToolNotOffered.String(), binding, promptloop.ContractTurn{OfferedTools: turn.TurnOfferedToolNames}, "", []rejectinventory.Source{{
 			Function: "(*" + pkg + ".toolInvocations).executeToolCall",
 			Target:   "(*" + pkg + ".toolInvocations).rejectToolOccurrence",
 		}}},
-		{"write", "COORDINATOR_ORCHESTRATE_WRITE_DENIED", pkg + ".surfaceAllowsTool", promptloop.ContractTurn{Plan: toolsurface.Compile([]string{"read"}, nil)}, nil},
-		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}, nil},
-		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}, nil},
-		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).fitMeasuredToolOutput", promptloop.ContractTurn{}, nil},
+		{"write", policycode.CoordinatorOrchestrateWriteDenied.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{Plan: plan, OfferedTools: plan.ImmediateNames()}, surface.SurfaceImplementDispatch, nil},
+		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}, "", nil},
+		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}, "", nil},
+		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).fitMeasuredToolOutput", promptloop.ContractTurn{}, "", nil},
 	} {
-		sess := &api.Session{ID: tc.code, AgentType: "coordinator"}
+		sess := &api.Session{ID: tc.code, AgentType: orchestration.ProfileCoordinator, Posture: api.SessionPostureBuild}
 		call := api.ToolCall{ID: "call", Name: tc.tool}
-		history, err := loop.ExecuteBatchForContract(t.Context(), sess, api.CoordinatorRunContext{}, nil, "", tc.turn, []api.ToolCall{call})
+		history, err := loop.ExecuteBatchForContract(t.Context(), sess, api.CoordinatorRunContext{}, nil, tc.surfaceID, tc.turn, []api.ToolCall{call})
 		contractcheck.FailErr(t, tc.code, err)
 		msg := history[len(history)-1]
 		if msg.ToolResult == nil || len(msg.ToolResult.Codes) == 0 || msg.ToolResult.Codes[0] != tc.code {
