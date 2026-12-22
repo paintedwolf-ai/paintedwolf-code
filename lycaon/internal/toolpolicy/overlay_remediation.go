@@ -2,11 +2,11 @@ package toolpolicy
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -128,50 +128,28 @@ func resolveExistingDir(dir string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
+	info, err := os.Stat(abs)
+	if err != nil || !info.IsDir() {
 		return "", false
 	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.IsDir() {
+	resolved := fspath.CanonicalPath(abs)
+	if resolved == "" {
 		return "", false
 	}
 	return resolved, true
 }
 
-// resolveStrictOverlayTarget resolves symlinks on target (or on its existing
-// parent directory up to the overlay root when creating a not-yet-present
-// overlay file). Unresolvable paths and dangling symlinks always fail closed.
+// resolveStrictOverlayTarget resolves target through the shared canonical path
+// authority, refusing relative paths, dangling symlinks, and unresolvable tails.
 func resolveStrictOverlayTarget(absPath string) (string, bool) {
 	clean := filepath.Clean(absPath)
 	if !filepath.IsAbs(clean) {
 		return "", false
 	}
-	if _, err := os.Lstat(clean); err == nil {
-		resolved, err := filepath.EvalSymlinks(clean)
-		if err != nil {
+	if info, err := os.Lstat(clean); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if _, statErr := os.Stat(clean); statErr != nil {
 			return "", false
 		}
-		return resolved, true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", false
 	}
-
-	parent := filepath.Dir(clean)
-	if _, err := os.Lstat(parent); err == nil {
-		resolvedParent, err := filepath.EvalSymlinks(parent)
-		if err != nil {
-			return "", false
-		}
-		return filepath.Join(resolvedParent, filepath.Base(clean)), true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", false
-	}
-
-	grandparent := filepath.Dir(parent)
-	resolvedGrandparent, err := filepath.EvalSymlinks(grandparent)
-	if err != nil {
-		return "", false
-	}
-	return filepath.Join(resolvedGrandparent, filepath.Base(parent), filepath.Base(clean)), true
+	return fspath.CanonicalPathOrMissing(clean)
 }

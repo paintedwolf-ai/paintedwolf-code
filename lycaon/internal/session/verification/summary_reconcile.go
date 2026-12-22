@@ -72,16 +72,13 @@ func ReconcileTerminalObjectives(
 				execState = api.VerificationExecutionStateUnknown
 			}
 			observedVerdict = api.VerificationObservedVerdictUnverifiable
+		case db.InvocationProgramStateRunning,
+			db.InvocationProgramStateWaiting,
+			db.InvocationProgramStateCompleted,
+			db.InvocationProgramStateFailed:
+			exitCode, observedVerdict = reconcileUnsettledExitVerdict(u.StatusCode)
 		default:
-			exitCode = u.StatusCode
-			// Never invent "passed" without source identity and predicate
-			// verification; nonzero exit is an honest failure, while exit 0
-			// stays "unverifiable" until authoritative settlement evaluates it.
-			if exitCode != nil && *exitCode != 0 {
-				observedVerdict = api.VerificationObservedVerdictFailed
-			} else {
-				observedVerdict = api.VerificationObservedVerdictUnverifiable
-			}
+			exitCode, observedVerdict = reconcileUnsettledExitVerdict(u.StatusCode)
 		}
 
 		// Never copy an unrelated attempt's objective_decision: only carry
@@ -148,4 +145,14 @@ func ReconcileTerminalObjectives(
 		}
 	}
 	return nil
+}
+
+// reconcileUnsettledExitVerdict derives the provisional verdict for an unsettled
+// command program: nonzero exit is failed, while exit 0 stays unverifiable until
+// authoritative settlement evaluates source identity and predicate checks.
+func reconcileUnsettledExitVerdict(statusCode *int) (*int, api.VerificationObservedVerdict) {
+	if statusCode != nil && *statusCode != 0 {
+		return statusCode, api.VerificationObservedVerdictFailed
+	}
+	return statusCode, api.VerificationObservedVerdictUnverifiable
 }
