@@ -261,9 +261,11 @@ func (p *Publisher) readLiveManifestEntry(qp layeredfs.QualifiedPath, prev Manif
 		Kind:           attr.Kind,
 		ContentChanged: true,
 		Final: layeredfs.ChangeFinalAttr{
-			Mode:    attr.Mode,
-			Size:    attr.Size,
-			ModTime: attr.ModTime,
+			Mode:       attr.Mode,
+			Size:       attr.Size,
+			ModTime:    attr.ModTime,
+			LinkTarget: attr.LinkTarget,
+			Xattrs:     attr.Xattrs,
 		},
 	}
 	switch attr.Kind {
