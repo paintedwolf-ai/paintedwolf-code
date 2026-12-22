@@ -26,9 +26,13 @@ const (
 // detachedRefreshMaxWait bounds speculative refresh admission.
 const detachedRefreshMaxWait = 30 * time.Second
 
+// ErrRefreshUnresolved reports that bounded catalog refresh attempts ended
+// without settling a current generation.
+var ErrRefreshUnresolved = errors.New("source catalog refresh unresolved")
+
 type buildAttempt struct {
-	done       chan struct{}
-	unresolved bool
+	done          chan struct{}
+	unresolvedErr error
 }
 
 type record struct {
@@ -57,11 +61,11 @@ type record struct {
 
 // settle ends the record's build. The build context carries its caller's
 // values, such as an HTTP request and the host serving it; the record outlives both.
-func (r *record) settle(unresolved bool) {
+func (r *record) settle(unresolvedErr error) {
 	r.building = false
 	r.cancel()
 	r.cancel = nil
-	r.attempt.unresolved = unresolved
+	r.attempt.unresolvedErr = unresolvedErr
 	close(r.attempt.done)
 }
 

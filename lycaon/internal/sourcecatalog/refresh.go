@@ -45,6 +45,7 @@ const (
 // snapshotRoot joins discovery without owning its lifetime.
 func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root, policy rebuildPolicy) (Snapshot, error) {
 	key := rootKey(projectID, root)
+	var lastUnresolved error
 	for range maxRootBuildAttempts {
 		claim := c.claim(ctx, key, projectID, []Root{root}, policy)
 		if claim.build {
@@ -59,7 +60,8 @@ func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root,
 				return c.snapshotAfterCancel(key, root, ctx.Err())
 			case <-claim.attempt.done:
 			}
-			if claim.attempt.unresolved {
+			if claim.attempt.unresolvedErr != nil {
+				lastUnresolved = claim.attempt.unresolvedErr
 				continue
 			}
 		}
@@ -71,7 +73,11 @@ func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root,
 			return published, nil
 		}
 	}
-	return c.published(key), nil
+	published := c.published(key)
+	if lastUnresolved != nil {
+		return published, fmt.Errorf("catalog root %s: %w: %w", root.ID, ErrRefreshUnresolved, lastUnresolved)
+	}
+	return published, fmt.Errorf("catalog root %s: %w", root.ID, ErrRefreshUnresolved)
 }
 
 // runRootBuild detaches admitted walks from request cancellation.
@@ -269,7 +275,11 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 		rec.mustAdvanceRevision = false
 		rec.validatedAt = c.now()
 	}
-	rec.settle(buildErr != nil && unresolvedBuild(buildErr))
+	var unresolvedErr error
+	if buildErr != nil && unresolvedBuild(buildErr) {
+		unresolvedErr = buildErr
+	}
+	rec.settle(unresolvedErr)
 	c.evictLocked(key)
 	return rec.snapshot
 }
@@ -363,13 +373,14 @@ func (c *Catalog) Observe(ctx context.Context, projectID string, roots []Root) (
 	if servable && current.State == StateReady {
 		return current, nil
 	}
-	return c.snapshot(ctx, projectID, roots, rebuildExceptMoving)
+	out := c.snapshot(ctx, projectID, roots, rebuildExceptMoving)
+	return out.snapshot, out.err
 }
 
 // ObserveWithin serves the last complete generation, waiting at most grace for
 // the build replacing an unservable one; the bool reports whether it is current.
 // The build outlives the wait. With no complete generation, the error wraps
-// the expired wait.
+// the expired wait or unresolved refresh failure.
 func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []Root, grace time.Duration) (Snapshot, bool, error) {
 	current, _, servable := c.currentGeneration(ctx, projectID, roots)
 	if servable && current.State == StateReady {
@@ -377,11 +388,14 @@ func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []R
 	}
 	joinCtx, cancel := context.WithTimeout(ctx, grace)
 	defer cancel()
-	snapshot, err := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
-	if err != nil {
-		return Snapshot{}, false, err
+	out := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
+	if out.err != nil {
+		if out.allUnresolved && out.allReady && out.snapshot.State == StateReady {
+			return out.snapshot, false, nil
+		}
+		return Snapshot{}, false, out.err
 	}
-	return snapshot, joinCtx.Err() == nil, nil
+	return out.snapshot, joinCtx.Err() == nil, nil
 }
 
 // reconcileRequest names a root whose generation needs another pass; full
