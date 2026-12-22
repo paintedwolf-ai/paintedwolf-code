@@ -182,8 +182,8 @@ func TestAllLanguageSummaryParityAcrossSamplesAndRoutes(t *testing.T) {
 		before := sharedCache.Stats()
 		snap2 := load(w2, "2")
 		after := sharedCache.Stats()
-		if gotHits, wantHits := after.ModuleHits-before.ModuleHits, uint64(len(w2)-1); gotHits != wantHits {
-			t.Fatalf("expected %d cache hits for unchanged files, got %d", wantHits, gotHits)
+		if gotHits, wantHits := after.ModuleHits-before.ModuleHits, uint64(2*len(w2)-1); gotHits != wantHits {
+			t.Fatalf("expected %d cache hits (pass 1 unchanged + pass 2 all files), got %d", wantHits, gotHits)
 		}
 		if gotMisses := after.ModuleMisses - before.ModuleMisses; gotMisses != 1 {
 			t.Fatalf("expected 1 cache miss for changed real.js, got %d", gotMisses)

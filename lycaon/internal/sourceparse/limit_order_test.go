@@ -256,6 +256,7 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 		t.Run(s.Lang, func(t *testing.T) {
 			w := project(s.Lang, s.Path, s.Text, files, 1)
 			probe := openSession(t, w)
+			defer probe.close()
 			full := probe.run(1<<40, tally)
 			var rows, paths int
 			if full.kind != "" || len(full.rows) != 1 {
@@ -263,7 +264,6 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 			}
 			fmt.Sscanf(full.rows[0], "%d|%d", &rows, &paths)
 			if rows == 0 {
-				probe.close()
 				return // this grammar's sample publishes no call rows
 			}
 			per := rows / files
@@ -273,11 +273,10 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 			if full.limitedFiles != 0 {
 				t.Fatalf("complete analysis reports %d files left out", full.limitedFiles)
 			}
-			cost := fileCost(t, full.analysis, files)
+			callCost := int64(per) * 1024
 			warm := probe.run(1<<40, tally)
 			all := probe.run(1<<40, callRows)
 			at := probe.run(full.peak, tally)
-			probe.close()
 			if warm.kind != "" || warm.status != full.status || !slices.Equal(warm.rows, full.rows) {
 				t.Fatalf("warm repeat changed the answer: %+v versus %+v", warm, full)
 			}
@@ -289,10 +288,8 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 			// Each omitted file still publishes omission rows, so room for
 			// a few files is not room for one beside every omission.
 			for _, keep := range []int64{files - 1, files / 2, files / 8} {
-				limit := steadyPeak - (files-keep)*cost
-				session := openSession(t, w)
-				got := session.run(limit, tally)
-				session.close()
+				limit := steadyPeak - (files-keep)*callCost
+				got := probe.run(limit, tally)
 				var n, kept int
 				if len(got.rows) == 1 {
 					fmt.Sscanf(got.rows[0], "%d|%d", &n, &kept)
@@ -313,9 +310,7 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 				case !got.narrows:
 					t.Fatalf("keep %d: a path prefix narrows calls, but the result says it does not", keep)
 				}
-				session = openSession(t, w)
-				cross := session.run(limit, candidates)
-				session.close()
+				cross := probe.run(limit, candidates)
 				if cross.limitedFiles > 0 {
 					unscoped++
 					if cross.narrows {
@@ -323,9 +318,7 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 					}
 				}
 				// Delivering those rows needs no more room than counting them.
-				session = openSession(t, w)
-				listed := session.run(limit, callRows)
-				session.close()
+				listed := probe.run(limit, callRows)
 				if listed.kind != "" || len(listed.rows) != n || listed.status != got.status || !subset(listed.rows, all.rows) {
 					t.Fatalf("keep %d listed %d rows (%s, status %d) after counting %d", keep, len(listed.rows), listed.kind, listed.status, n)
 				}

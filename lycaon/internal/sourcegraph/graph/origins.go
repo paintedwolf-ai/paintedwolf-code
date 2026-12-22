@@ -91,14 +91,71 @@ func (l *leftOutIndex) init(partial bool, visible func(File) bool) {
 	l.emitted = map[namespace]bool{}
 }
 
+type leftOutUndo struct {
+	langs    []string
+	packages []namespace
+	modules  []namespace
+	goDirs   []string
+}
+
+func (l *leftOutIndex) rollback(u leftOutUndo) {
+	for i := len(u.langs) - 1; i >= 0; i-- {
+		k := u.langs[i]
+		sl := l.byLang[k]
+		sl = sl[:len(sl)-1]
+		if len(sl) == 0 {
+			delete(l.byLang, k)
+		} else {
+			l.byLang[k] = sl
+		}
+	}
+	for i := len(u.packages) - 1; i >= 0; i-- {
+		k := u.packages[i]
+		sl := l.byPackage[k]
+		sl = sl[:len(sl)-1]
+		if len(sl) == 0 {
+			delete(l.byPackage, k)
+		} else {
+			l.byPackage[k] = sl
+		}
+	}
+	for i := len(u.modules) - 1; i >= 0; i-- {
+		k := u.modules[i]
+		sl := l.byModule[k]
+		sl = sl[:len(sl)-1]
+		if len(sl) == 0 {
+			delete(l.byModule, k)
+		} else {
+			l.byModule[k] = sl
+		}
+	}
+	for i := len(u.goDirs) - 1; i >= 0; i-- {
+		k := u.goDirs[i]
+		sl := l.byGoDir[k]
+		sl = sl[:len(sl)-1]
+		if len(sl) == 0 {
+			delete(l.byGoDir, k)
+		} else {
+			l.byGoDir[k] = sl
+		}
+	}
+}
+
 func (l *leftOutIndex) add(ctx context.Context, s *Source, pk pythonPackages, o omission) error {
+	_, err := l.addTracked(ctx, s, pk, o)
+	return err
+}
+
+func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, pk pythonPackages, o omission) (leftOutUndo, error) {
+	var undo leftOutUndo
 	f := o.file
 	if f.Path == "" || o.reason == "visibility_recovery" || o.reason == "missing_grammar" {
-		return nil
+		return undo, nil
 	}
 	switch f.Lang {
 	case "python", "c_sharp", "scala", "php", "elixir", "clojure":
 		l.byLang[f.Lang] = append(l.byLang[f.Lang], o)
+		undo.langs = append(undo.langs, f.Lang)
 	case "java", "kotlin":
 		var pkg string
 		var known bool
@@ -106,29 +163,34 @@ func (l *leftOutIndex) add(ctx context.Context, s *Source, pk pythonPackages, o 
 			var err error
 			pkg, known, err = s.headerPackage(ctx, f)
 			if err != nil {
-				return err
+				return undo, err
 			}
 		}
 		if known {
 			k := namespace{f.Lang, pkg}
 			l.byPackage[k] = append(l.byPackage[k], o)
+			undo.packages = append(undo.packages, k)
 		} else {
 			l.byLang[f.Lang] = append(l.byLang[f.Lang], o)
+			undo.langs = append(undo.langs, f.Lang)
 		}
 	case "go":
 		dir := path.Dir(f.Path)
 		l.byGoDir[dir] = append(l.byGoDir[dir], o)
+		undo.goDirs = append(undo.goDirs, dir)
 		for _, name := range pk.moduleNames(f) {
 			k := moduleKey("go", name)
 			l.byModule[k] = append(l.byModule[k], o)
+			undo.modules = append(undo.modules, k)
 		}
 	default:
 		for _, name := range pk.moduleNames(f) {
 			k := moduleKey(f.Lang, name)
 			l.byModule[k] = append(l.byModule[k], o)
+			undo.modules = append(undo.modules, k)
 		}
 	}
-	return nil
+	return undo, nil
 }
 
 func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, []omission, bool) {

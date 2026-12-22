@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"context"
 	"strconv"
 	"strings"
 )
@@ -223,29 +222,6 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 
 var _ origins = (*summaryView)(nil)
 
-func (v *summaryView) prepareLeftOut(ctx context.Context, s *Source) error {
-	var visible func(File) bool
-	if s != nil {
-		if pv, ok := s.view.(PathVisibility); ok {
-			visible = pv.PathVisible
-		}
-	}
-	v.leftOut.init(s != nil && s.partial, visible)
-	for _, o := range v.omissions {
-		if err := v.leftOut.add(ctx, s, v.packages, o); err != nil {
-			return err
-		}
-	}
-	for _, m := range v.docs {
-		if m.exports.recovered {
-			if err := v.leftOut.add(ctx, s, v.packages, omission{m.exports.file, "parse_recovery"}); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 func (v *summaryView) declFrom(f File, d summaryDecl) decl {
 	id := ""
 	if v.root != "" {
@@ -275,11 +251,11 @@ func (v *summaryView) moduleOrigins(lang, module string) ([]decl, certainty, str
 	}
 	docs := v.modules[moduleKey(lang, module)]
 	var matched []decl
-	for _, m := range docs {
-		if m.exports.recovered || len(m.exports.decls) == 0 {
+	for _, ef := range docs {
+		if ef.recovered || !ef.hasRoot {
 			continue
 		}
-		matched = append(matched, v.declFrom(m.exports.file, m.exports.decls[0]))
+		matched = append(matched, v.declFrom(ef.file, ef.rootDecl))
 		if len(matched) > MaxCandidates {
 			break
 		}
@@ -324,25 +300,25 @@ func (v *summaryView) goPackageFunctions(dir, pkg, name string) ([]decl, certain
 }
 
 func (v *summaryView) originDecls(origin decl, name string) []decl {
-	m := v.byPath[origin.file]
-	if m == nil {
+	ef := v.byPath[origin.file]
+	if ef == nil {
 		return nil
 	}
 	var out []decl
-	for _, d := range m.exports.decls {
+	for _, d := range ef.decls {
 		if d.index != 0 && d.scope == origin.index && d.name == name {
-			out = append(out, v.declFrom(m.exports.file, d))
+			out = append(out, v.declFrom(ef.file, d))
 		}
 	}
 	return out
 }
 
 func (v *summaryView) originReexport(origin decl, name string) (reexport, bool) {
-	m := v.byPath[origin.file]
-	if m == nil {
+	ef := v.byPath[origin.file]
+	if ef == nil {
 		return reexport{}, false
 	}
-	for _, r := range m.exports.reexports {
+	for _, r := range ef.reexports {
 		if r.scope == origin.index && r.alias == name {
 			return reexport{invalid: r.invalid, module: r.module, name: r.name}, true
 		}
@@ -358,5 +334,5 @@ func (v *summaryView) pythonModuleKind(module string) (pythonModule, certainty, 
 	if len(candidates) != 1 || v.writes[module] {
 		return pythonUnknown, certain, ""
 	}
-	return candidates[0].exports.py, certain, ""
+	return candidates[0].py, certain, ""
 }
