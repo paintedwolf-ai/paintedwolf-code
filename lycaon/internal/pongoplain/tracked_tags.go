@@ -2,6 +2,7 @@ package pongoplain
 
 import (
 	"fmt"
+	"reflect"
 
 	"github.com/flosch/pongo2/v6"
 )
@@ -200,6 +201,10 @@ func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 		return err
 	}
 
+	sorted := node.sorted
+	if !sorted && obj.Interface() != nil && reflect.TypeOf(obj.Interface()).Kind() == reflect.Map {
+		sorted = true
+	}
 	entered := false
 	obj.IterateOrder(func(idx, count int, key, value *pongo2.Value) bool {
 		state.step()
@@ -231,7 +236,7 @@ func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 				forError = execErr
 			}
 		}
-	}, node.reversed, node.sorted)
+	}, node.reversed, sorted)
 
 	if rec != nil {
 		rec.record(node.forSite.filename, node.forSite.line, node.forSite.col, BranchFor, entered)

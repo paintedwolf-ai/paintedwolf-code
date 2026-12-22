@@ -22,20 +22,20 @@ func TestDecisionFromRuleAndRenderTrackEmittedCopyValues(t *testing.T) {
 		Category: "test",
 		Effect:   oarcore.EffectBlock,
 		Copy: Copy{
-			What:    "Blocked; run {{paintedwolf.command}}.",
-			Fix:     "Or try {{paintedwolf.extra_shells}}.",
+			What:    "Blocked; run {{paintedwolf.command_loader_call}}.",
+			Fix:     "Or try {{paintedwolf.admitted_mutation_forms}}.",
 			Instead: "{{paintedwolf.unused}}",
 		},
 	}
 
 	gc := &GuardContext{
 		ObservationData: map[string]any{
-			"command":      toolCall,
-			"extra_shells": []hostsyntax.Shell{shellCmd, otherShell},
+			"command_loader_call":    toolCall,
+			"admitted_mutation_forms": []hostsyntax.Shell{shellCmd, otherShell},
 		},
 	}
 	data := map[string]any{
-		"extra_shells": []hostsyntax.Shell{shellCmd, otherShell},
+		"admitted_mutation_forms": []hostsyntax.Shell{shellCmd, otherShell},
 	}
 
 	// When observation is off, EmittedCopyValues stays empty.
