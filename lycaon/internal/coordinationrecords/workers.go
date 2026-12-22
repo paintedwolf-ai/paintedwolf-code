@@ -2,6 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -154,9 +155,9 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		}
 		for _, m := range msgs {
 			r := roundByOrd[m.RoundOrdinal]
-			var replyTo *int64
+			var replyTo *string
 			if m.ReplyToSeq > 0 {
-				replyTo = int64Ptr(m.ReplyToSeq)
+				replyTo = strPtr(fmt.Sprintf("[%d]", m.ReplyToSeq))
 			}
 			out = append(out, recordrelations.WorkerRoundsRow{
 				WorkerId:     w.ID,
