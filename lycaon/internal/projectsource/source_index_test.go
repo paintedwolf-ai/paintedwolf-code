@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -360,5 +361,60 @@ func TestSourceIndexReportsExistingPathsOutsideEveryRoot(t *testing.T) {
 		if outside != tc.outside || got != tc.want {
 			t.Errorf("OutsidePath(%q) = %+v %t, want %+v %t", tc.raw, got, outside, tc.want, tc.outside)
 		}
+	}
+}
+
+func TestSourceIndexSnapshotSharesPathCandidatesAndKeepsUIRankingIntact(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(root, "a", "b"), 0o755))
+	for _, rel := range []string{"a/b/alpha.go", "a-b/alpha_extra.go", "docs/notes.md"} {
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir parent", os.MkdirAll(filepath.Dir(abs), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(abs, []byte("x"), 0o600))
+	}
+	repochangetest.Watch(t, root)
+	testutil.WaitFor(t, "watcher complete", func() bool {
+		cov := repochange.Coverage(root)
+		return cov.Watching && cov.Complete && !cov.Faulted
+	})
+	p := &Project{ID: "p-shared", Roots: []Root{{ID: "r1", Path: root}}}
+	catalog := sourceIndexTestCatalog(t)
+	warmSourceIndex(t, catalog, p)
+	snapshot := (&SourceIndexCache{catalog: catalog}).Snapshot(t.Context(), p)
+	defer snapshot.Close()
+
+	// Complete traversal-ordered candidates (including directories) via shared pinned reader.
+	it, err := snapshot.OpenPathCandidates(t.Context(), "r1", sourcecatalog.PathCandidateQuery{
+		Scope: sourceFileScope,
+	})
+	testutil.FailErr(t, "open shared path candidates", err)
+	defer func() { _ = it.Close() }()
+	if !it.Proof().Clean() {
+		t.Fatalf("expected clean coverage proof, got %+v", it.Proof())
+	}
+	var gotPaths []string
+	for {
+		page, pageErr := it.NextPage(t.Context())
+		testutil.FailErr(t, "read shared candidate page", pageErr)
+		if len(page) == 0 {
+			break
+		}
+		for _, c := range page {
+			gotPaths = append(gotPaths, c.Path)
+		}
+	}
+	wantPaths := []string{".", "a", "a/b", "a/b/alpha.go", "a-b", "a-b/alpha_extra.go", "docs", "docs/notes.md"}
+	if !slices.Equal(gotPaths, wantPaths) {
+		t.Fatalf("shared candidate order mismatch:\ngot:  %v\nwant: %v", gotPaths, wantPaths)
+	}
+
+	// Crossbar UI ranking and cap enforcement remain intact over the same pinned snapshot.
+	matches, err := SearchSourceIndex(t.Context(), snapshot, SourceQuery{Path: "alpha"}, SourcePathStyle{}, "r1", nil, 10)
+	testutil.FailErr(t, "ui ranked search", err)
+	if len(matches) != 2 || matches[0].Path != "a/b/alpha.go" || matches[1].Path != "a-b/alpha_extra.go" {
+		t.Fatalf("UI ranking changed: %+v", matches)
+	}
+	if _, err := SearchSourceIndex(t.Context(), snapshot, SourceQuery{Path: "alpha"}, SourcePathStyle{}, "r1", nil, 202); err == nil {
+		t.Fatal("expected UI search page cap (>201) to remain enforced")
 	}
 }

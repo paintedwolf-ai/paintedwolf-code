@@ -2,6 +2,7 @@ package sourceledger
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -16,7 +17,7 @@ func (i uncoveredInventory) EnsureInventory(ctx context.Context, request Invento
 	err := i.commandsInventoryPort.EnsureInventory(ctx, request)
 	for _, root := range request.Roots {
 		repochange.CloseRoot(root.Path)
-		repochange.WaitQuiet(context.WithoutCancel(ctx), root.Path, repochange.DefaultDebounce, 5*time.Second)
+		repochange.SettleRootStatus(context.WithoutCancel(ctx), root.Path, time.Duration(math.MaxInt64))
 	}
 	return err
 }

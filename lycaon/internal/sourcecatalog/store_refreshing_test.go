@@ -2,11 +2,13 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Refreshing promises a newer generation. A pass that has published its last
@@ -166,4 +168,210 @@ func TestUnrepresentedChangeDuringSettledPassTailKeepsGeneration(t *testing.T) {
 	if err != nil || status.Refreshing {
 		t.Fatalf("status after the pass ended = %+v, %v; want no pass for an unrepresented change", status, err)
 	}
+}
+
+func waitDeadlineCtx(t testing.TB) context.Context {
+	t.Helper()
+	ctx := t.Context()
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		var stop context.CancelFunc
+		ctx, stop = context.WithDeadline(ctx, deadline)
+		t.Cleanup(stop)
+	}
+	return ctx
+}
+
+func awaitWaiterEntered(t testing.TB, what string, waiting <-chan struct{}, done <-chan error) {
+	t.Helper()
+	ctx := waitDeadlineCtx(t)
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("%s returned early (%v) before entering wait", what, err)
+	case <-ctx.Done():
+		t.Fatalf("%s did not enter wait before deadline: %v", what, ctx.Err())
+	}
+}
+
+func awaitErr(t testing.TB, what string, done <-chan error) error {
+	t.Helper()
+	ctx := waitDeadlineCtx(t)
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		t.Fatalf("%s did not finish before deadline: %v", what, ctx.Err())
+		return ctx.Err()
+	}
+}
+
+func startHeldFailureNotification(t testing.TB) (*TreeStores, *indexStore, func()) {
+	t.Helper()
+	trees := &TreeStores{trees: map[string]projectionStore{}}
+	notifyEntered := make(chan struct{})
+	releaseNotify := make(chan struct{})
+	var notifyOnce, releaseOnce sync.Once
+	unblockNotify := func() { releaseOnce.Do(func() { close(releaseNotify) }) }
+	t.Cleanup(unblockNotify)
+	t.Cleanup(trees.ObserveCoverage(func(change CoverageChange) {
+		if change.Status.Error == "" {
+			return
+		}
+		notifyOnce.Do(func() { close(notifyEntered) })
+		<-releaseNotify
+	}))
+
+	missingRoot := Root{ID: "missing", Path: t.TempDir() + "/does-not-exist"}
+	s := &indexStore{
+		storeCore: storeCore{
+			projectID: "p",
+			root:      missingRoot,
+			full:      true,
+			status:    TreeStatus{State: StateWarming},
+		},
+		stores: trees,
+	}
+	trees.trees["index\x00"+rootKey("p", missingRoot)] = s
+	s.mu.Lock()
+	s.startRefresh(t.Context(), s, nil, repochange.CurrentEpoch(missingRoot.Path))
+	done := s.done
+	s.mu.Unlock()
+	t.Cleanup(func() {
+		unblockNotify()
+		<-done
+	})
+
+	testutil.AwaitClosed(t, "failed pass entered coverage notification", notifyEntered)
+	return trees, s, unblockNotify
+}
+
+func TestWaitIndexIdleObservesBuildCompletionAndCancellation(t *testing.T) {
+	var nilTrees *TreeStores
+	if err := nilTrees.WaitIndexIdle(t.Context()); err != nil {
+		t.Fatalf("nil WaitIndexIdle = %v, want nil", err)
+	}
+
+	t.Run("waits for active pass and honors cancellation", func(t *testing.T) {
+		s := newTailStore(t)
+		trees := &TreeStores{trees: map[string]projectionStore{"tail": s}}
+		startTailPass(t, s)
+
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := trees.WaitIndexIdle(canceled); !errors.Is(err, context.Canceled) {
+			t.Fatalf("WaitIndexIdle with canceled ctx = %v, want context.Canceled", err)
+		}
+
+		waiting := make(chan struct{})
+		var waitOnce sync.Once
+		idle := make(chan error, 1)
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			idle <- trees.waitIndexIdle(t.Context(), func() { waitOnce.Do(func() { close(waiting) }) })
+		}()
+		t.Cleanup(func() {
+			s.releaseTail()
+			<-finished
+		})
+		awaitWaiterEntered(t, "WaitIndexIdle", waiting, idle)
+		select {
+		case err := <-idle:
+			t.Fatalf("WaitIndexIdle returned (%v) while build was still active", err)
+		default:
+		}
+
+		s.releaseTail()
+		if err := awaitErr(t, "WaitIndexIdle after build completion", idle); err != nil {
+			t.Fatalf("WaitIndexIdle after build completion = %v, want nil", err)
+		}
+	})
+
+	t.Run("waits through delayed failure coverage notification", func(t *testing.T) {
+		trees, _, unblockNotify := startHeldFailureNotification(t)
+
+		waiting := make(chan struct{})
+		var waitOnce sync.Once
+		idle := make(chan error, 1)
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			idle <- trees.waitIndexIdle(t.Context(), func() { waitOnce.Do(func() { close(waiting) }) })
+		}()
+		t.Cleanup(func() {
+			unblockNotify()
+			<-finished
+		})
+		awaitWaiterEntered(t, "WaitIndexIdle", waiting, idle)
+		select {
+		case err := <-idle:
+			t.Fatalf("WaitIndexIdle returned (%v) before failure coverage notification completed", err)
+		default:
+		}
+
+		unblockNotify()
+		if err := awaitErr(t, "WaitIndexIdle after failure notification", idle); err != nil {
+			t.Fatalf("WaitIndexIdle after failure notification = %v, want nil", err)
+		}
+	})
+
+	t.Run("root retirement during delayed failure notification waits without panicking", func(t *testing.T) {
+		trees, s, unblockNotify := startHeldFailureNotification(t)
+
+		retired := make(chan error, 1)
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			retired <- trees.ReleaseTreeRoot(t.Context(), s.root.Path)
+		}()
+		t.Cleanup(func() {
+			unblockNotify()
+			<-finished
+		})
+		testutil.WaitFor(t, "retirement removed store from map while waiting on notification", func() bool {
+			trees.mu.Lock()
+			defer trees.mu.Unlock()
+			return len(trees.trees) == 0
+		})
+		select {
+		case err := <-retired:
+			t.Fatalf("ReleaseTreeRoot returned (%v) before failure coverage notification completed", err)
+		default:
+		}
+
+		unblockNotify()
+		if err := awaitErr(t, "ReleaseTreeRoot after failure notification", retired); err != nil {
+			t.Fatalf("ReleaseTreeRoot after failure notification = %v, want nil", err)
+		}
+	})
+
+	t.Run("drain during delayed failure notification waits without panicking", func(t *testing.T) {
+		trees, s, unblockNotify := startHeldFailureNotification(t)
+
+		drained := make(chan error, 1)
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			drained <- trees.Drain(t.Context())
+		}()
+		t.Cleanup(func() {
+			unblockNotify()
+			<-finished
+		})
+		testutil.WaitFor(t, "Drain marked store drained while waiting on notification", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.pins.drained
+		})
+		select {
+		case err := <-drained:
+			t.Fatalf("Drain returned (%v) before failure coverage notification completed", err)
+		default:
+		}
+
+		unblockNotify()
+		if err := awaitErr(t, "Drain after failure notification", drained); err != nil {
+			t.Fatalf("Drain after failure notification = %v, want nil", err)
+		}
+	})
 }
