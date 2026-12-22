@@ -430,12 +430,6 @@ func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *y
 	if cand == nil {
 		return nil
 	}
-	if cand.Kind == yqlib.DocumentNode && len(cand.Content) > 0 {
-		cand = cand.Content[0]
-	}
-	if base != nil && base.Kind == yqlib.DocumentNode && len(base.Content) > 0 {
-		base = base.Content[0]
-	}
 	if format == "yaml" {
 		if isCustomCandidateTag(cand.Tag) && (base == nil || base.Tag != cand.Tag || base.Value != cand.Value) {
 			return safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{

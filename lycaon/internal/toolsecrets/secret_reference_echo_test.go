@@ -2,13 +2,12 @@ package toolsecrets
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
-	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/secretcap/testsecret"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -22,30 +21,23 @@ type unmarshalablePayload struct {
 	Bad  func()
 }
 
-func testSecretResolution(t *testing.T, id, value string) *secretcap.Resolution {
-	t.Helper()
-	token := secretmatch.ReferenceToken(id)
-	res, err := secretcap.Resolve(context.Background(), map[string]any{"op": token}, func(_ context.Context, gotID string) (secretcap.ResolvedSecret, error) {
-		if gotID != id {
-			return secretcap.ResolvedSecret{}, errors.New("unknown secret")
-		}
-		return secretcap.ResolvedSecret{Value: value, Name: "synthetic_witness"}, nil
-	}, secretcap.ResolveContext{ToolName: "yq"})
+func TestReferenceEchoesInErrorScrubsTypedWrappingAndFailsClosed(t *testing.T) {
+	const secretValue = "pw_synth_witness_989_alpha"
+	fx := testsecret.New(t, "proj-1", "root-1", "sess-1")
+	token := fx.Put(t, "synthetic_witness", secretValue, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+
+	res, err := fx.Service.Resolve(context.Background(), map[string]any{"op": token}, secretcap.ResolveContext{
+		ProjectID:     "proj-1",
+		ChatSessionID: "root-1",
+		SessionID:     "sess-1",
+		ToolName:      "yq",
+		ToolCallID:    "call-1",
+	})
 	if err != nil {
 		t.Fatalf("resolve synthetic secret: %v", err)
 	}
-	return res
-}
-
-func TestReferenceEchoesInErrorScrubsTypedWrappingAndFailsClosed(t *testing.T) {
-	const (
-		secretID    = "01960000-0000-7000-8000-000000009901"
-		secretValue = "pw_synth_witness_989_alpha"
-	)
-	res := testSecretResolution(t, secretID, secretValue)
 	defer res.Finish(context.Background())
 
-	token := secretmatch.ReferenceToken(secretID)
 	reject := &toolrejection.ToolReject{
 		Code:        "SYNTAX_HEALTH_REFUSED",
 		Observation: "bad token " + secretValue,

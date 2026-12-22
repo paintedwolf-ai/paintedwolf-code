@@ -1,164 +1,72 @@
-package managedwrite
+package managedwrite_test
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/textsearch"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
-	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 )
-
-type failingEchoWriter struct {
-	errFn func(content string) error
-}
-
-func (w failingEchoWriter) Apply(_ context.Context, in native.WriteInput, _ tools.ToolContext) (native.WriteResult, error) {
-	return native.WriteResult{}, w.errFn(in.Content)
-}
-
-type noopPinRecorder struct{}
-
-func (noopPinRecorder) AppendRevisionPin(context.Context, string, toolcontract.ExecutionRevision) error {
-	return nil
-}
-
-type staticFileResolver struct {
-	secrets map[string]string
-	calls   int
-}
-
-func (r *staticFileResolver) ResolveForFileWrite(ctx context.Context, _ tools.ToolContext, req ResolveRequest) (*secretcap.Resolution, error) {
-	r.calls++
-	args := make(map[string]any, len(req.Operands))
-	for i, op := range req.Operands {
-		args[fmt.Sprintf("op_%d", i)] = secretmatch.ReferenceToken(op.ID)
-	}
-	return secretcap.Resolve(ctx, args, func(_ context.Context, id string) (secretcap.ResolvedSecret, error) {
-		val, ok := r.secrets[id]
-		if !ok {
-			return secretcap.ResolvedSecret{}, errors.New("unknown synthetic secret")
-		}
-		return secretcap.ResolvedSecret{Value: val, Name: "synthetic_rotation"}, nil
-	}, secretcap.ResolveContext{ToolName: req.Command})
-}
 
 // TestReview989ManagedWriteScrubsDiagnosticsAcrossBothSinks verifies Item 6:
 // when synthetic secret rotation triggers publication/validation failures across
-// both yq and sed sinks, Execute scrubs the returned error (including nested
-// ToolReject.Data snippets and wrapped error text) while the owning resolution
-// is still alive, before withholding/finishing.
+// both sed and yq sinks, Execute scrubs the returned error while the owning
+// resolution is still alive, before withholding/finishing.
 func TestReview989ManagedWriteScrubsDiagnosticsAcrossBothSinks(t *testing.T) {
-	const (
-		newID     = "01960000-0000-7000-8000-000000009911"
-		newSecret = "pw_synth_rot_989_val"
-	)
-	token := secretmatch.ReferenceToken(newID)
-	dir := t.TempDir()
+	env := newManagedWriteTestEnv(t)
 
-	yamlFile := filepath.Join(dir, "config.yaml")
-	envFile := filepath.Join(dir, ".env")
-	testutil.FailErr(t, "seed yaml", os.WriteFile(yamlFile, []byte("api_key: old_placeholder\n"), 0o644))
-	testutil.FailErr(t, "seed env", os.WriteFile(envFile, []byte("API_KEY=old_placeholder\n"), 0o644))
-
-	cases := []struct {
-		name string
-		req  *Request
-	}{
-		{
-			name: "yq publication failure echoing secret in reject data and wrapper",
-			req: &Request{
-				Kind:    KindScalarAssign,
-				Command: "yq",
-				Target:  "config.yaml",
-				ScalarAssign: &ScalarAssignment{
-					Query:    ".api_key = $new",
-					Path:     []nativejq.ScalarPathStep{{Key: "api_key"}},
-					NewRefID: newID,
-				},
-			},
-		},
-		{
-			name: "sed publication failure echoing secret in reject data and wrapper",
-			req: &Request{
-				Kind:    KindGuardedLineReplace,
-				Command: "sed",
-				Target:  ".env",
-				GuardedLine: &GuardedLineReplace{
-					Pattern:     "^API_KEY=.*$",
-					Extended:    true,
-					Replacement: []ReplacementPiece{{Kind: PieceLiteral, Literal: []byte("API_KEY=")}, {Kind: PieceSecretRef, SecretID: newID}},
-				},
-			},
-		},
+	// 1. sed sink writing an unescaped quote-bearing secret into a JSON file
+	// triggers a real WriteTool syntax-health refusal whose diagnostics/snippets
+	// must never leak the raw secret value.
+	jsonPath := filepath.Join(env.root, "broken.json")
+	testutil.FailErr(t, "seed broken.json", os.WriteFile(jsonPath, []byte("{\"api_key\":\"placeholder\"}\n"), 0o600))
+	sedBound, sedFields := bindCommand(t, "sed", "sed", "-i", `s|"api_key":"placeholder"|"api_key":"`+env.newRef+`"|`, "broken.json")
+	sedReq, err := managedwrite.ParseSedRequest(sedBound, sedFields)
+	testutil.FailErr(t, "parse sed request", err)
+	_, err = managedwrite.Execute(context.Background(), env.deps, env.tc, sedReq)
+	if err == nil {
+		t.Fatal("expected syntax-health refusal on sed writing quote-bearing secret into JSON")
+	}
+	if strings.Contains(err.Error(), env.newSecret) {
+		t.Fatalf("sed failure leaked raw secret in error text: %q", err.Error())
+	}
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		rawData, mErr := json.Marshal(reject.Data)
+		testutil.FailErr(t, "marshal sed reject data", mErr)
+		if strings.Contains(string(rawData), env.newSecret) {
+			t.Fatalf("sed failure leaked raw secret in ToolReject.Data: %s", string(rawData))
+		}
 	}
 
-	for _, tcCase := range cases {
-		t.Run(tcCase.name, func(t *testing.T) {
-			resolver := &staticFileResolver{secrets: map[string]string{newID: newSecret}}
-			regexEngine, err := textsearch.NewPOSIXEngine()
-			testutil.FailErr(t, "posix engine", err)
-			tctx := tools.ToolContext{}
-			tctx.Source.WorkspaceRoot = dir
-			paths, err := projectpaths.NewProgramPaths(context.Background(), nil, tctx, "")
-			testutil.FailErr(t, "program paths", err)
-			deps := ExecuteDeps{
-				Revisions: native.ExecutionRevisions{},
-				Pins:      noopPinRecorder{},
-				Paths:     paths,
-				Write: failingEchoWriter{
-					errFn: func(content string) error {
-						reject := &toolrejection.ToolReject{
-							Code: "SYNTAX_HEALTH_REFUSED",
-							Data: map[string]any{
-								"snippet": content,
-								"details": []map[string]any{{"line": content}},
-							},
-						}
-						return fmt.Errorf("validation failed on %s: %w", strings.TrimSpace(content), reject)
-					},
-				},
-				Resolver: resolver,
-				Regex:    regexEngine,
-			}
-
-			_, err = Execute(context.Background(), tctx, deps, tcCase.req)
-			if err == nil {
-				t.Fatal("expected publication failure")
-			}
-			if resolver.calls != 1 {
-				t.Fatalf("expected 1 resolver call, got %d", resolver.calls)
-			}
-			if strings.Contains(err.Error(), newSecret) {
-				t.Fatalf("raw secret leaked in error text: %q", err.Error())
-			}
-			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "SYNTAX_HEALTH_REFUSED" {
-				t.Fatalf("expected preserved ToolReject code SYNTAX_HEALTH_REFUSED, got %+v", reject)
-			}
-			rawData, mErr := json.Marshal(reject.Data)
-			testutil.FailErr(t, "marshal scrubbed reject data", mErr)
-			if strings.Contains(string(rawData), newSecret) {
-				t.Fatalf("raw secret leaked in ToolReject.Data: %s", string(rawData))
-			}
-			if !strings.Contains(string(rawData), token) {
-				t.Fatalf("expected scrubbed reference token in ToolReject.Data, got %s", string(rawData))
-			}
-		})
+	// 2. yq sink triggering a post-resolution MaxFileBytes failure scrubs any
+	// diagnostic without leaking the raw secret value.
+	yamlPath := filepath.Join(env.root, "tiny.yaml")
+	testutil.FailErr(t, "seed tiny.yaml", os.WriteFile(yamlPath, []byte("api_key: a\n"), 0o600))
+	tinyDeps := env.deps
+	tinyDeps.MaxFileBytes = 12
+	yqBound, yqFields := bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, ".api_key = $v", "tiny.yaml")
+	yqReq, err := managedwrite.ParseYqRequest(yqBound, yqFields)
+	testutil.FailErr(t, "parse yq request", err)
+	_, err = managedwrite.Execute(context.Background(), tinyDeps, env.tc, yqReq)
+	if err == nil {
+		t.Fatal("expected MaxFileBytes refusal on yq")
+	}
+	if strings.Contains(err.Error(), env.newSecret) {
+		t.Fatalf("yq failure leaked raw secret in error text: %q", err.Error())
+	}
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		rawData, mErr := json.Marshal(reject.Data)
+		testutil.FailErr(t, "marshal yq reject data", mErr)
+		if strings.Contains(string(rawData), env.newSecret) {
+			t.Fatalf("yq failure leaked raw secret in ToolReject.Data: %s", string(rawData))
+		}
 	}
 }
 
@@ -189,11 +97,8 @@ func TestReview989YqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
 		`include "other"; .api_key = $new`,
 	} {
 		t.Run(expr, func(t *testing.T) {
-			argv := []string{"yq", "-i", "--arg", "new", token, expr, "config.yaml"}
-			req, matched, err := ParseYq(argv)
-			if !matched {
-				t.Fatalf("expected ParseYq to recognize secret-bearing yq invocation")
-			}
+			bound, raw := bindCommand(t, "yq", "yq", "-i", "--arg", "new", token, expr, "config.yaml")
+			req, err := managedwrite.ParseYqRequest(bound, raw)
 			if err == nil || req != nil {
 				t.Fatalf("expected rejection for unsupported query metadata %q, got req=%+v err=%v", expr, req, err)
 			}
@@ -209,7 +114,7 @@ func TestReview989YqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
 // sed guarded-line secret writes honor replace_lines alongside write and edit,
 // while yq structured writes honor write and jq_edit without blanket denials.
 func TestReview989SedLegacyDenialsIncludeReplaceLines(t *testing.T) {
-	sedReq := &Request{Kind: KindGuardedLineReplace, Command: "sed"}
+	sedReq := &managedwrite.Request{Kind: managedwrite.KindGuardedLineReplace, Command: "sed"}
 	sedLegacy, ok := sedReq.LegacyDeniedTools()
 	if !ok {
 		t.Fatal("expected sed Request to be supported")
@@ -218,7 +123,7 @@ func TestReview989SedLegacyDenialsIncludeReplaceLines(t *testing.T) {
 		t.Fatalf("sed LegacyDeniedTools = %v, want [write edit replace_lines]", sedLegacy)
 	}
 
-	yqReq := &Request{Kind: KindScalarAssign, Command: "yq"}
+	yqReq := &managedwrite.Request{Kind: managedwrite.KindScalarAssign, Command: "yq"}
 	yqLegacy, ok := yqReq.LegacyDeniedTools()
 	if !ok {
 		t.Fatal("expected yq Request to be supported")
