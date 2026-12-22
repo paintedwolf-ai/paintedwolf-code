@@ -572,7 +572,14 @@ func SocketResolveReject(err error) *toolrejection.ToolReject {
 			code = isolation.CodeSocketPathChanged
 		default:
 		}
-		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
+		data := map[string]any{"path": se.Path, "reason": se.Error()}
+		if se.Reason != "" {
+			data["input_shape_reason"] = string(se.Reason)
+			if se.Reason == confine.SocketDropSocketReference {
+				data["socket_reference_in_path"] = true
+			}
+		}
+		return toolrejection.RejectInvalidArguments(code, data)
 	}
 	return &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{
 		"reason": err.Error(),

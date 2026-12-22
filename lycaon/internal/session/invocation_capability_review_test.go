@@ -118,8 +118,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	listener, err := net.Listen("unix", socket)
 	testutil.FailErr(t, "listen on fixture socket", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close fixture socket", listener.Close()) })
-	// A temporary home can already be writable under the default confinement.
-	write := filepath.Join(filepath.VolumeName(dir)+string(filepath.Separator), "capability-review", filepath.Base(dir), "build-state")
+	write := filepath.Join(fspath.CanonicalPath(t.TempDir()), "build-state")
 	read := filepath.Join(fspath.CanonicalPath(t.TempDir()), "protected-config")
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create fixture approval store", err)
@@ -418,8 +417,11 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 		Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read,
 		ApprovalsDisabled: func(string) bool { return true },
 	}
-	write := filepath.Join(f.writeRoots[0], "report")
+	writeDir := filepath.Join(fspath.CanonicalPath(t.TempDir()), "build-state")
+	testutil.FailErr(t, "mkdir controlled write dir", os.MkdirAll(writeDir, 0o700))
+	write := filepath.Join(writeDir, "report")
 	read := f.readPaths[0]
+	testutil.FailErr(t, "create protected-config", os.WriteFile(read, []byte("cfg"), 0o600))
 	in := command.PathRefusalReview{
 		SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 			SessionID: f.context.Identity.SessionID, ProjectID: f.context.Identity.ProjectID,
@@ -470,6 +472,89 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	if paths := f.checkpoints.read.SessionWriteRoots(in.SessionID, ""); len(paths) != 0 {
 		t.Fatalf("pending approval installed read paths: %v", paths)
 	}
+}
+
+func TestSettledPathRefusalsExcludeAlreadyMissingTargets(t *testing.T) {
+	t.Run("mixed valid write and already-missing read preserves valid offer and action identity", func(t *testing.T) {
+		f := newCapabilityReviewFixture(t, false)
+		broker := &WriteRootCheckpointBroker{
+			Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read,
+			Authority: f.checkpoints.authority,
+		}
+		writeDir := filepath.Join(fspath.CanonicalPath(t.TempDir()), "build-state")
+		testutil.FailErr(t, "mkdir controlled write dir", os.MkdirAll(writeDir, 0o700))
+		write := filepath.Join(writeDir, "report")
+		missingRead := filepath.Join(fspath.CanonicalPath(t.TempDir()), "missing-protected-config")
+
+		in := command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: f.context.Identity.SessionID, ProjectID: f.context.Identity.ProjectID,
+				ToolCallID: "finished-mixed-call", ProjectDir: f.context.ActiveRootPath(), ToolName: "command", Command: "build",
+			},
+			ActionID:      "finished-mixed-action",
+			ReadDenyPaths: []string{missingRead},
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
+				Refusals: confine.SandboxRefusals{
+					Witness: confine.WitnessKernel,
+					Refusals: []confine.SandboxRefusal{
+						{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: write, Count: 1},
+						{Operation: "file-read-data", Layer: confine.FloorReadConfigured, Recovery: confine.RecoverReadPath, Target: missingRead, Count: 1},
+					},
+				},
+			},
+		}
+
+		broker.ReviewPathRefusals(t.Context(), in)
+		if len(f.checkpoints.requests) != 1 || f.invocations != 0 {
+			t.Fatalf("reviews = %d, executions = %d, want 1 review and 0 replays", len(f.checkpoints.requests), f.invocations)
+		}
+		req := f.checkpoints.requests[0]
+		if req.ToolCallID != in.ToolCallID || req.ProposedAction.Invocation.ActionID != in.ActionID {
+			t.Fatalf("mixed review lost originating action identity: tool_call_id=%q invocation=%+v", req.ToolCallID, req.ProposedAction.Invocation)
+		}
+		if len(req.ApprovalPlan.PathSubjects) != 1 || req.ApprovalPlan.PathSubjects[0].Access != pathgrant.AccessWrite || req.ApprovalPlan.PathSubjects[0].Path != pathgrant.Canonical(write) {
+			t.Fatalf("mixed review subjects = %+v, want only write subject %q", req.ApprovalPlan.PathSubjects, pathgrant.Canonical(write))
+		}
+		chatOpt, ok := req.ApprovalPlan.Option("path_access_chat")
+		if !ok || len(chatOpt.Authority) != 1 || chatOpt.Authority[0].CheckedPathIdentities[writeDir] == "" {
+			t.Fatalf("surviving write option lost bound parent identity: %+v", chatOpt)
+		}
+	})
+
+	t.Run("single already-missing read target raises no unusable review", func(t *testing.T) {
+		f := newCapabilityReviewFixture(t, false)
+		broker := &WriteRootCheckpointBroker{
+			Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read,
+			Authority: f.checkpoints.authority,
+		}
+		missingRead := filepath.Join(fspath.CanonicalPath(t.TempDir()), "missing-only-config")
+		in := command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: f.context.Identity.SessionID, ProjectID: f.context.Identity.ProjectID,
+				ToolCallID: "finished-missing-only", ProjectDir: f.context.ActiveRootPath(), ToolName: "command", Command: "build",
+			},
+			ActionID:      "finished-missing-only-action",
+			ReadDenyPaths: []string{missingRead},
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
+				Refusals: confine.SandboxRefusals{
+					Witness: confine.WitnessKernel,
+					Refusals: []confine.SandboxRefusal{
+						{Operation: "file-read-data", Layer: confine.FloorReadConfigured, Recovery: confine.RecoverReadPath, Target: missingRead, Count: 1},
+					},
+				},
+			},
+		}
+
+		broker.ReviewPathRefusals(t.Context(), in)
+		if len(f.checkpoints.requests) != 0 || f.invocations != 0 {
+			t.Fatalf("single already-missing target raised %d reviews / %d replays", len(f.checkpoints.requests), f.invocations)
+		}
+		if grants := f.checkpoints.authority.PathGrants(in.SessionID, in.ProjectID); len(grants) != 0 {
+			t.Fatalf("single already-missing target persisted grants: %+v", grants)
+		}
+	})
 }
 
 func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {

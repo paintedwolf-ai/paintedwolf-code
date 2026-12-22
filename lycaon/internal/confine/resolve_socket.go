@@ -18,9 +18,10 @@ import (
 
 // SocketResolveError is a structured failure resolving a model-requested socket path.
 type SocketResolveError struct {
-	Code wire.ApiErrorCode
-	Path string
-	Err  error
+	Code   wire.ApiErrorCode
+	Path   string
+	Reason SocketGrantDropReason
+	Err    error
 }
 
 func (e *SocketResolveError) Error() string {
@@ -53,7 +54,7 @@ const (
 // ResolveSocketRequest validates and resolves one requested socket path.
 func ResolveSocketRequest(path string) (SocketGrant, error) {
 	if reason := socketPathSyntaxReason(path); reason != "" {
-		return SocketGrant{}, &SocketResolveError{Code: SocketResolveInvalid, Path: path}
+		return SocketGrant{}, &SocketResolveError{Code: SocketResolveInvalid, Path: path, Reason: reason}
 	}
 	_, err := os.Lstat(path)
 	if err != nil {
@@ -64,10 +65,10 @@ func ResolveSocketRequest(path string) (SocketGrant, error) {
 	}
 	resolved := fspath.CanonicalPath(path)
 	if resolved == "" {
-		return SocketGrant{}, &SocketResolveError{Code: SocketResolveInvalid, Path: path}
+		return SocketGrant{}, &SocketResolveError{Code: SocketResolveInvalid, Path: path, Reason: SocketDropResolveFailed}
 	}
 	if reason := socketPathSyntaxReason(resolved); reason != "" {
-		return SocketGrant{}, &SocketResolveError{Code: SocketResolveInvalid, Path: path}
+		return SocketGrant{}, &SocketResolveError{Code: SocketResolveInvalid, Path: path, Reason: reason}
 	}
 	fi, err := os.Lstat(resolved)
 	if err != nil {

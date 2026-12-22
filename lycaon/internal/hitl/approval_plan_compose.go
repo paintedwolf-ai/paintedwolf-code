@@ -99,7 +99,14 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		subject.Title = pathAccessTitle(pathSubjects)
 		presentation.Action = subject.Title
 	}
-	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, pathSubjects, FaceContext{})
+	allAfterRefusal := len(plans) > 0
+	for _, p := range plans {
+		if !p.AfterRefusal {
+			allAfterRefusal = false
+			break
+		}
+	}
+	plan, err := newApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, pathSubjects, FaceContext{}, allAfterRefusal)
 	if err != nil {
 		return nil, nil, err
 	}

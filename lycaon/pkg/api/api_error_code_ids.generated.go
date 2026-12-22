@@ -10,6 +10,10 @@ const (
 	// ApiErrorCodeApprovalCapacityExceeded Approval authority exceeds the bounded
 	// decision capacity.
 	ApiErrorCodeApprovalCapacityExceeded ApiErrorCode = "approval_capacity_exceeded"
+	// ApiErrorCodeApprovalPathUnavailable The approved file or folder target or
+	// its parent disappeared, changed identity, was replaced with a symbolic link,
+	// or is inaccessible at submission time.
+	ApiErrorCodeApprovalPathUnavailable ApiErrorCode = "approval_path_unavailable"
 	// ApiErrorCodeSourceViewNotFound The host does not retain this source view,
 	// presentation, or interest handle for the caller (never issued, expired,
 	// released, evicted, or issued before a restart); reopen it with the same
@@ -1043,6 +1047,7 @@ const (
 
 var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeApprovalCapacityExceeded,
+	ApiErrorCodeApprovalPathUnavailable,
 	ApiErrorCodeSourceViewNotFound,
 	ApiErrorCodeSourceViewRevisionChanged,
 	ApiErrorCodeSourceViewCapacity,
@@ -1572,7 +1577,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		return 404
 	case ApiErrorCodeMethodNotAllowed:
 		return 405
-	case ApiErrorCodeSourceViewRevisionChanged,
+	case ApiErrorCodeApprovalPathUnavailable,
+		ApiErrorCodeSourceViewRevisionChanged,
 		ApiErrorCodeSourceViewPreparing,
 		ApiErrorCodeTrustReviewChanged,
 		ApiErrorCodeBackupIncomplete,

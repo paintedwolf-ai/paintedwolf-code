@@ -115,3 +115,181 @@ it("keeps a failed approval pending, shows its recovery on the card, and permits
   expect(resolveCheckpoint.mock.calls[1]?.[2]).toMatchObject({ kind: "tool_approval", action: "reject" });
   await waitFor(() => expect(screen.queryByTestId("approval-decision-error")).toBeNull());
 });
+
+it("refuses vanished leaf and vanished parent on path_access card, then allows explicit valid ancestor", async () => {
+  const pathCard: PendingCheckpoint = {
+    ...checkpoint(),
+    tool_approval: {
+      ...checkpoint().tool_approval!,
+      plan: {
+        ...checkpoint().tool_approval!.plan!,
+        subject: { kind: "path_access", title: "Write outside the project", targets: [] },
+        path_subjects: [
+          {
+            path: "/private/var/folders/k6/T/TemporaryItems/xcode-leaf",
+            access: "write",
+            folder: true,
+            exact: false,
+            create: ["/private/var/folders/k6/T/TemporaryItems/xcode-leaf"],
+          },
+        ],
+        recommended_option_id: "path_access_chat",
+        options: [
+          {
+            id: "path_access_once",
+            kind: "current_action",
+            rung: "once",
+            title: "Allow once",
+            coverage: "this command only",
+            expires_when: "after this action",
+            reask_when: "the action runs again",
+            decision_action: "approve",
+            disabled: true,
+            note: "This command has already finished; choose a duration for future commands.",
+          },
+          {
+            id: "path_access_chat",
+            kind: "lease",
+            rung: "chat",
+            scope: "chat",
+            title: "Allow for this chat",
+            coverage: "writes anything in `/private/var/folders/k6/T/TemporaryItems/xcode-leaf`",
+            expires_when: "when this chat is deleted",
+            reask_when: "a different path is accessed",
+            decision_action: "approve",
+          },
+        ],
+      },
+    },
+  };
+
+  const parentMissing = new LycaonApiError(
+    "The parent folder disappeared before this approval was applied.",
+    409,
+    "approval_path_unavailable",
+    {
+      title: "Path approval could not be applied",
+      suggestedAction: "Dismiss this request or choose an existing accessible folder.",
+      retryable: false,
+      scope: "session",
+    },
+  );
+  const vanishedParent = new LycaonApiError(
+    "This path disappeared before the approval was applied.",
+    409,
+    "approval_path_unavailable",
+    {
+      title: "Path approval could not be applied",
+      suggestedAction: "Dismiss this request or choose an existing accessible folder.",
+      retryable: false,
+      scope: "session",
+    },
+  );
+  const resolveCheckpoint = vi
+    .fn()
+    .mockRejectedValueOnce(parentMissing)
+    .mockRejectedValueOnce(vanishedParent)
+    .mockResolvedValueOnce(undefined);
+  mountCards([pathCard], stubClient({ resolveCheckpoint }));
+
+  // Rung 0 (leaf under vanished parent) -> refused with approval_path_unavailable.
+  fireEvent.click(screen.getByTestId("approval-approve-primary"));
+  const notice0 = await screen.findByTestId("approval-decision-error");
+  expect(notice0.getAttribute("data-code")).toBe("approval_path_unavailable");
+  expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({
+    kind: "tool_approval",
+    action: "approve",
+    option_id: "path_access_chat",
+    path_rungs: [0],
+  });
+
+  // Rung 1 (the vanished immediate parent TemporaryItems) -> also refused.
+  fireEvent.click(screen.getByTestId("approval-path-wider-0"));
+  flush();
+  fireEvent.click(screen.getByTestId("approval-approve-primary"));
+  await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(2));
+  expect(resolveCheckpoint.mock.calls[1]?.[2]).toMatchObject({
+    kind: "tool_approval",
+    action: "approve",
+    option_id: "path_access_chat",
+    path_rungs: [1],
+  });
+  const notice1 = await screen.findByTestId("approval-decision-error");
+  expect(notice1.getAttribute("data-code")).toBe("approval_path_unavailable");
+
+  // Rung 2 (the known valid existing ancestor /private/var/folders/k6/T) -> accepted with explicit consent.
+  fireEvent.click(screen.getByTestId("approval-path-wider-0"));
+  flush();
+  fireEvent.click(screen.getByTestId("approval-approve-primary"));
+  await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(3));
+  expect(resolveCheckpoint.mock.calls[2]?.[2]).toMatchObject({
+    kind: "tool_approval",
+    action: "approve",
+    option_id: "path_access_chat",
+    path_rungs: [2],
+  });
+  await waitFor(() => expect(screen.queryByTestId("approval-decision-error")).toBeNull());
+});
+
+it("permits dismissing a path_access card after approval_path_unavailable with no fallback grant", async () => {
+  const pathCard: PendingCheckpoint = {
+    ...checkpoint(),
+    tool_approval: {
+      ...checkpoint().tool_approval!,
+      plan: {
+        ...checkpoint().tool_approval!.plan!,
+        subject: { kind: "path_access", title: "Write outside the project", targets: [] },
+        path_subjects: [
+          {
+            path: "/private/var/folders/k6/T/TemporaryItems/xcode-leaf",
+            access: "write",
+            folder: true,
+            exact: false,
+            create: ["/private/var/folders/k6/T/TemporaryItems/xcode-leaf"],
+          },
+        ],
+        recommended_option_id: "path_access_chat",
+        options: [
+          {
+            id: "path_access_chat",
+            kind: "lease",
+            rung: "chat",
+            scope: "chat",
+            title: "Allow for this chat",
+            coverage: "writes anything in `/private/var/folders/k6/T/TemporaryItems/xcode-leaf`",
+            expires_when: "when this chat is deleted",
+            reask_when: "a different path is accessed",
+            decision_action: "approve",
+          },
+        ],
+      },
+    },
+  };
+
+  const failure = new LycaonApiError(
+    "The parent folder disappeared before this approval was applied.",
+    409,
+    "approval_path_unavailable",
+    {
+      title: "Path approval could not be applied",
+      suggestedAction: "Dismiss this request or choose an existing accessible folder.",
+      retryable: false,
+      scope: "session",
+    },
+  );
+  const resolveCheckpoint = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined);
+  mountCards([pathCard], stubClient({ resolveCheckpoint }));
+
+  fireEvent.click(screen.getByTestId("approval-approve-primary"));
+  const notice = await screen.findByTestId("approval-decision-error");
+  expect(notice.getAttribute("data-code")).toBe("approval_path_unavailable");
+
+  // Dismiss via Reject ("No") -> sends reject with no option_id or path_rungs (no fallback grant).
+  fireEvent.click(screen.getByTestId("approval-no"));
+  await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(2));
+  const rejectBody = resolveCheckpoint.mock.calls[1]?.[2];
+  expect(rejectBody).toMatchObject({ kind: "tool_approval", action: "reject" });
+  expect(rejectBody).not.toHaveProperty("option_id");
+  expect(rejectBody).not.toHaveProperty("path_rungs");
+  await waitFor(() => expect(screen.queryByTestId("approval-decision-error")).toBeNull());
+});

@@ -121,16 +121,28 @@ func openRootFlags(path string, accessFlags int) (*openedRoot, error) {
 }
 
 func walkRootNoFollow(rawPath, canonical string, accessFlags int) (*openedRoot, error) {
-	fd, err := unix.Open(string(filepath.Separator), accessFlags|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	rawParts := strings.Split(strings.TrimPrefix(canonical, string(filepath.Separator)), string(filepath.Separator))
+	parts := make([]string, 0, len(rawParts))
+	for _, component := range rawParts {
+		if component != "" {
+			parts = append(parts, component)
+		}
+	}
+	rootFlags := accessFlags
+	if len(parts) > 0 {
+		rootFlags = metadataOpenFlags(true)
+	}
+	fd, err := unix.Open(string(filepath.Separator), rootFlags|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open effect root: %w", err)
 	}
-	for _, component := range strings.Split(strings.TrimPrefix(canonical, string(filepath.Separator)), string(filepath.Separator)) {
-		if component == "" {
-			continue
+	for i, component := range parts {
+		flags := metadataOpenFlags(true)
+		if i == len(parts)-1 {
+			flags = accessFlags
 		}
 		next, openErr := unix.Openat(fd, component,
-			accessFlags|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+			flags|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		_ = unix.Close(fd)
 		if openErr != nil {
 			if errors.Is(openErr, unix.ELOOP) || errors.Is(openErr, unix.ENOTDIR) {

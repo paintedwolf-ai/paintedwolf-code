@@ -7,6 +7,11 @@ values:
     status: 422
     comment: >-
       Approval authority exceeds the bounded decision capacity.
+  - id: approval_path_unavailable
+    status: 409
+    comment: >-
+      The approved file or folder target or its parent disappeared, changed identity,
+      was replaced with a symbolic link, or is inaccessible at submission time.
   - id: source_view_not_found
     status: 404
     comment: >-

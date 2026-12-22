@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,17 +38,19 @@ type ApprovalPathSubject struct {
 type PathAccessPlanOption func(*pathAccessPlanConfig)
 
 type pathAccessPlanConfig struct {
-	decision        *gate.Decision
-	reuseCeiling    gate.Scope
-	hasReuseCeiling bool
-	tool            string
-	command         string
-	consequenceBand api.ConsequenceBand
-	consequenceCode api.ConsequenceCode
-	approvalRules   []ApprovalRuleMatch
-	creations       map[string][]ApprovedWriteRootCreation
-	quietOptions    []ApprovalOption
-	afterRefusal    bool
+	decision          *gate.Decision
+	reuseCeiling      gate.Scope
+	hasReuseCeiling   bool
+	tool              string
+	command           string
+	consequenceBand   api.ConsequenceBand
+	consequenceCode   api.ConsequenceCode
+	approvalRules     []ApprovalRuleMatch
+	creations         map[string][]ApprovedWriteRootCreation
+	pathIdentities    map[string]map[string]string
+	identityInspector *pathIdentityInspector
+	quietOptions      []ApprovalOption
+	afterRefusal      bool
 }
 
 // WithPathDecision attaches the gate decision that raised the path_access card.
@@ -93,6 +97,29 @@ func WithPathCreations(subjectPath string, entries []ApprovedWriteRootCreation) 
 	}
 }
 
+// WithPathIdentities attaches checked filesystem identities for existing paths
+// along the subject's rung chain so submission can revalidate them before
+// persisting a grant.
+func WithPathIdentities(subjectPath string, identities map[string]string) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		if len(identities) == 0 {
+			return
+		}
+		if cfg.pathIdentities == nil {
+			cfg.pathIdentities = make(map[string]map[string]string)
+		}
+		cloned := make(map[string]string, len(identities))
+		for k, v := range identities {
+			if k != "" && v != "" {
+				cloned[k] = v
+			}
+		}
+		if len(cloned) > 0 {
+			cfg.pathIdentities[subjectPath] = cloned
+		}
+	}
+}
+
 // WithPathAfterRefusal disables the single-use "Allow once" duration because
 // the command that triggered the refusal has already finished.
 func WithPathAfterRefusal(afterRefusal bool) PathAccessPlanOption {
@@ -131,6 +158,9 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		}
 		canon := pathgrant.Canonical(s.Path)
 		if canon == "" || canon != s.Path {
+			if _, statErr := os.Lstat(s.Path); errors.Is(statErr, fs.ErrPermission) {
+				return nil, &PathAccessRecoveryError{Reason: PathRecoveryTargetInaccessible, Path: s.Path, Err: statErr}
+			}
 			return nil, fmt.Errorf("path subject %q is not canonical", s.Path)
 		}
 		if len(canon) > pathgrant.MaxCanonicalPathBytes {
@@ -179,7 +209,11 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	if cfg.hasReuseCeiling {
 		ceiling = cfg.reuseCeiling
 	}
-	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations)
+	requireIdentity, err := preparePathAccessPreflight(subjects, &cfg)
+	if err != nil {
+		return nil, err
+	}
+	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations, cfg.pathIdentities, requireIdentity)
 	if cfg.afterRefusal {
 		for i := range options {
 			if options[i].Rung == ApprovalRungOnce {
@@ -208,7 +242,75 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		ConsequenceCode: string(cfg.consequenceCode),
 	}
 
-	return NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, wireSubjects, FaceContext{})
+	return newApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, wireSubjects, FaceContext{}, cfg.afterRefusal)
+}
+
+func preparePathAccessPreflight(subjects []pathgrant.Subject, cfg *pathAccessPlanConfig) (map[string]bool, error) {
+	inspector := defaultPathIdentityInspector()
+	if cfg.identityInspector != nil {
+		inspector = *cfg.identityInspector
+	}
+	requireIdentity := make(map[string]bool, len(subjects))
+	for _, s := range subjects {
+		if cfg.pathIdentities != nil && len(cfg.pathIdentities[s.Path]) > 0 {
+			requireIdentity[s.Path] = true
+		} else {
+			ids, idErr := capturePathIdentities(s, inspector)
+			if idErr != nil {
+				var pathErr *PathAccessRecoveryError
+				if cfg.afterRefusal || (errors.As(idErr, &pathErr) && (pathErr.Reason == PathRecoveryTargetInaccessible || pathErr.Reason == PathRecoveryParentInaccessible || pathErr.Reason == PathRecoveryParentMissing || pathErr.Reason == PathRecoveryParentReplaced || pathErr.Reason == PathRecoverySymlinkSubstituted)) {
+					return nil, idErr
+				}
+				// Mark identity required so submission cannot silently install an
+				// unchecked grant if a replacement appears later.
+				requireIdentity[s.Path] = true
+			} else if len(ids) > 0 {
+				if cfg.pathIdentities == nil {
+					cfg.pathIdentities = make(map[string]map[string]string)
+				}
+				cfg.pathIdentities[s.Path] = ids
+				requireIdentity[s.Path] = true
+			}
+		}
+		if len(s.Create) > 0 {
+			parentPath := filepath.Dir(s.Create[0])
+			checkedParentID := ""
+			if cfg.pathIdentities != nil {
+				checkedParentID = cfg.pathIdentities[s.Path][parentPath]
+			}
+			if cfg.creations != nil && len(cfg.creations[s.Path]) > 0 {
+				if existingParentID := cfg.creations[s.Path][0].ParentIdentity; checkedParentID != "" && existingParentID != "" && existingParentID != checkedParentID {
+					return nil, &PathAccessRecoveryError{Reason: PathRecoveryParentReplaced, Path: parentPath}
+				}
+			} else if checkedParentID != "" {
+				if cfg.creations == nil {
+					cfg.creations = make(map[string][]ApprovedWriteRootCreation)
+				}
+				cfg.creations[s.Path] = approvedCreationsFromParentID(s, checkedParentID)
+			} else {
+				creations, createErr := approvedCreationsForSubject(s, inspector.inspectParent)
+				if createErr != nil {
+					return nil, classifyDirectoryInspectError(parentPath, createErr, true)
+				}
+				if len(creations) > 0 {
+					if cfg.creations == nil {
+						cfg.creations = make(map[string][]ApprovedWriteRootCreation)
+					}
+					cfg.creations[s.Path] = creations
+					if creations[0].ParentIdentity != "" {
+						if cfg.pathIdentities == nil {
+							cfg.pathIdentities = make(map[string]map[string]string)
+						}
+						if cfg.pathIdentities[s.Path] == nil {
+							cfg.pathIdentities[s.Path] = make(map[string]string)
+						}
+						cfg.pathIdentities[s.Path][parentPath] = creations[0].ParentIdentity
+					}
+				}
+			}
+		}
+	}
+	return requireIdentity, nil
 }
 
 func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
@@ -291,6 +393,8 @@ func pathAccessDurationOptions(
 	action ProposedAction,
 	ceiling gate.Scope,
 	creations map[string][]ApprovedWriteRootCreation,
+	pathIdentities map[string]map[string]string,
+	requireIdentity map[string]bool,
 ) []ApprovalOption {
 	type durationSpec struct {
 		id      string
@@ -385,6 +489,16 @@ func pathAccessDurationOptions(
 			}
 			if entries := creations[subj.Path]; len(entries) > 0 {
 				delta.CreateDirectories = append([]ApprovedWriteRootCreation(nil), entries...)
+			}
+			if ids := pathIdentities[subj.Path]; len(ids) > 0 {
+				cloned := make(map[string]string, len(ids))
+				for k, v := range ids {
+					cloned[k] = v
+				}
+				delta.CheckedPathIdentities = cloned
+			}
+			if requireIdentity[subj.Path] {
+				delta.RequireCheckedPathIdentity = true
 			}
 			deltas = append(deltas, delta)
 		}
@@ -562,6 +676,15 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 			if chosen.rung < len(rawAncestors) {
 				chosenPath = rawAncestors[chosen.rung]
 			}
+		}
+		if chosen.rung > 0 && len(delta.CreateDirectories) > 0 {
+			kept := make([]ApprovedWriteRootCreation, 0, len(delta.CreateDirectories))
+			for _, entry := range delta.CreateDirectories {
+				if confine.PathAtOrUnder(chosenPath, entry.Path) {
+					kept = append(kept, entry)
+				}
+			}
+			delta.CreateDirectories = kept
 		}
 
 		grantCopy := *delta.Grant

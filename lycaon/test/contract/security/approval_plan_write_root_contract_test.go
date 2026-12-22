@@ -82,6 +82,49 @@ func setupWriteRootAuthority(t *testing.T, mgr *hitl.Checkpoints) (*approvalstat
 	return runtime, ruleGate
 }
 
+type writeRootAuthOutcome struct {
+	result command.SandboxWriteRootResult
+	err    error
+}
+
+// missingChildOutsideProject returns a non-existent leaf path beneath a real,
+// accessible outside parent directory so creation-parent preflight is exercised
+// without depending on host-specific root paths.
+func missingChildOutsideProject(t *testing.T, leaf string) string {
+	t.Helper()
+	parent := pathgrant.Canonical(t.TempDir())
+	if parent == "" {
+		t.Fatalf("canonical temp dir is empty")
+	}
+	return filepath.Join(parent, leaf)
+}
+
+func awaitPendingWriteRootEvent(t *testing.T, ctx context.Context, events <-chan api.CheckpointEvent, outcomeCh <-chan writeRootAuthOutcome) api.CheckpointEvent {
+	t.Helper()
+	select {
+	case event := <-events:
+		return event
+	case out := <-outcomeCh:
+		t.Fatalf("broker.Authorize returned before raising a card: result=%+v err=%v", out.result, out.err)
+		return api.CheckpointEvent{}
+	case <-ctx.Done():
+		t.Fatalf("context canceled before write-root card arrived: %v", ctx.Err())
+		return api.CheckpointEvent{}
+	}
+}
+
+func awaitWriteRootOutcome(t *testing.T, ctx context.Context, outcomeCh <-chan writeRootAuthOutcome) command.SandboxWriteRootResult {
+	t.Helper()
+	select {
+	case out := <-outcomeCh:
+		testutil.FailErr(t, "broker.Authorize", out.err)
+		return out.result
+	case <-ctx.Done():
+		t.Fatalf("context canceled waiting for broker.Authorize result: %v", ctx.Err())
+		return command.SandboxWriteRootResult{}
+	}
+}
+
 // TestWriteRootCardAlwaysHasAnOption requires a task overlay when authority minting returns nothing.
 func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 	events := make(chan api.CheckpointEvent, 1)
@@ -93,16 +136,16 @@ func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 		Checkpoints: mgr, Runtime: runtime,
 		Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
-	project, outside := t.TempDir(), "/Users/approval-plan-contract/floor-cache"
-	resultCh := make(chan command.SandboxWriteRootResult, 1)
+	project, outside := t.TempDir(), missingChildOutsideProject(t, "floor-cache")
+	outcomeCh := make(chan writeRootAuthOutcome, 1)
 	go func() {
-		result, _ := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
+		result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 			SessionID: "session-floor", ProjectDir: project, ToolCallID: "floor-call", Command: "build",
 			ProposedWriteRoot: outside,
 		})
-		resultCh <- result
+		outcomeCh <- writeRootAuthOutcome{result: result, err: err}
 	}()
-	event := <-events
+	event := awaitPendingWriteRootEvent(t, t.Context(), events, outcomeCh)
 	if event.ToolApproval == nil || len(event.ToolApproval.Plan.Options) == 0 {
 		t.Fatalf("floor card missing options: %+v", event.ToolApproval)
 	}
@@ -121,7 +164,10 @@ func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 	}
 	_, err := resolveExactPath(owner, mgr, "session-floor", event, plan.Options[chat].ID)
 	testutil.FailErr(t, "resolve floor option", err)
-	<-resultCh
+	result := awaitWriteRootOutcome(t, t.Context(), outcomeCh)
+	if !result.Raised || !result.Authorized || result.Denied || result.ProposedWriteRoot != outside {
+		t.Fatalf("result = %+v, want raised authorized %q", result, outside)
+	}
 }
 
 type unexpectedApproval struct{ cancel context.CancelFunc }
@@ -135,7 +181,7 @@ func (e unexpectedApproval) PublishCheckpoint(_ context.Context, _, _ string, ev
 func (unexpectedApproval) PublishAttention(context.Context) {}
 
 func TestWriteRootBrokerHomeChildrenWithApprovalsDisabled(t *testing.T) {
-	const home = "/Users/approval-plan-contract"
+	home := pathgrant.Canonical(t.TempDir())
 	t.Setenv("HOME", home)
 	for _, child := range []string{"cache", ".tool"} {
 		t.Run(child, func(t *testing.T) {
@@ -170,21 +216,16 @@ func TestWriteRootBrokerRaisesBalancedCardOutsideRoots(t *testing.T) {
 		Checkpoints: mgr, Runtime: runtime,
 		Posture: func(string) gate.Posture { return gate.PostureBalanced },
 	}
-	blocked := "/Users/approval-plan-contract/outside-root"
-	resultCh := make(chan command.SandboxWriteRootResult, 1)
+	blocked := missingChildOutsideProject(t, "outside-root")
+	outcomeCh := make(chan writeRootAuthOutcome, 1)
 	go func() {
-		result, _ := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
+		result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 			SessionID: "session-balanced-outside-roots", ProjectDir: t.TempDir(),
 			ToolCallID: "mkdir-tool", Command: "mkdir -p " + blocked, ProposedWriteRoot: blocked,
 		})
-		resultCh <- result
+		outcomeCh <- writeRootAuthOutcome{result: result, err: err}
 	}()
-	var event api.CheckpointEvent
-	select {
-	case event = <-events:
-	case result := <-resultCh:
-		t.Fatalf("outside-root write returned without a card: %+v", result)
-	}
+	event := awaitPendingWriteRootEvent(t, t.Context(), events, outcomeCh)
 	if event.ToolApproval == nil || event.ToolApproval.Plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectPathAccess) {
 		t.Fatalf("outside-root write must raise a card: %+v", event.ToolApproval)
 	}
@@ -193,7 +234,7 @@ func TestWriteRootBrokerRaisesBalancedCardOutsideRoots(t *testing.T) {
 	}
 	_, err := resolveExactPath(owner, mgr, "session-balanced-outside-roots", event, event.ToolApproval.Plan.Options[0].ID)
 	testutil.FailErr(t, "resolve outside-root option", err)
-	result := <-resultCh
+	result := awaitWriteRootOutcome(t, t.Context(), outcomeCh)
 	if !result.Raised || !result.Authorized || result.ProposedWriteRoot != blocked {
 		t.Fatalf("result = %+v", result)
 	}
@@ -207,7 +248,7 @@ func TestAdvancedOffGrantsWriteRootWithoutCard(t *testing.T) {
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime, ApprovalsDisabled: func(string) bool { return true },
 	}
-	project, outside := t.TempDir(), "/Users/approval-plan-contract/cache"
+	project, outside := t.TempDir(), missingChildOutsideProject(t, "cache")
 	result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 		SessionID: "session", ProjectDir: project, ToolCallID: "call", Command: "build",
 		ProposedWriteRoot: outside,
@@ -232,21 +273,19 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime, Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
-	project, outside := t.TempDir(), "/Users/approval-plan-contract/cache"
+	project, outside := t.TempDir(), missingChildOutsideProject(t, "cache")
 
-	resultCh := make(chan command.SandboxWriteRootResult, 1)
-	errCh := make(chan error, 1)
+	outcomeCh := make(chan writeRootAuthOutcome, 1)
 	go func() {
-		result, err := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
+		result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 			SessionID: "session", ProjectDir: project, ToolCallID: "call",
 			ToolName: "verify", Command: "build",
 			ProposedWriteRoot: outside,
 		})
-		resultCh <- result
-		errCh <- err
+		outcomeCh <- writeRootAuthOutcome{result: result, err: err}
 	}()
 
-	event := <-events
+	event := awaitPendingWriteRootEvent(t, t.Context(), events, outcomeCh)
 	if event.Kind != api.CheckpointKindToolApproval || event.ToolApproval == nil {
 		t.Fatalf("event = %+v", event)
 	}
@@ -292,8 +331,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	if !installed {
 		t.Fatalf("write-root authority was not installed before release")
 	}
-	result := <-resultCh
-	testutil.FailErr(t, "await write-root result", <-errCh)
+	result := awaitWriteRootOutcome(t, t.Context(), outcomeCh)
 	if !result.Raised || !result.Authorized || result.Denied {
 		t.Fatalf("result = %+v", result)
 	}
@@ -305,7 +343,7 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
 	runtime, _ := setupWriteRootAuthority(t, mgr)
-	project, outside := t.TempDir(), "/Users/approval-plan-contract/rule-cache"
+	project, outside := t.TempDir(), missingChildOutsideProject(t, "rule-cache")
 
 	denyBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime,
@@ -336,21 +374,22 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 		},
 		Posture: func(string) gate.Posture { return gate.PostureLight },
 	}
-	resultCh := make(chan command.SandboxWriteRootResult, 1)
+	outcomeCh := make(chan writeRootAuthOutcome, 1)
 	go func() {
-		result, _ := askBroker.Authorize(context.Background(), command.SandboxWriteRootAsk{
+		result, err := askBroker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 			SessionID: "session", ProjectDir: project, ToolCallID: "ask-call", Command: "build",
 			ProposedWriteRoot: outside,
 		})
-		resultCh <- result
+		outcomeCh <- writeRootAuthOutcome{result: result, err: err}
 	}()
-	event := <-events
+	event := awaitPendingWriteRootEvent(t, t.Context(), events, outcomeCh)
 	if event.ToolApproval == nil || event.ToolApproval.Plan.Presentation.Gate != api.GateUserRule {
 		t.Fatalf("ask-rule event = %+v", event)
 	}
 	_, err = resolveExactPath(owner, mgr, "session", event, event.ToolApproval.Plan.Options[0].ID)
 	testutil.FailErr(t, "resolve ask-rule checkpoint", err)
-	if result := <-resultCh; !result.Raised || !result.Authorized {
+	result := awaitWriteRootOutcome(t, t.Context(), outcomeCh)
+	if !result.Raised || !result.Authorized || result.Denied {
 		t.Fatalf("ask result = %+v", result)
 	}
 }
