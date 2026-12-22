@@ -80,7 +80,8 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return nil, err
 	}
 	if coord.isAborting() {
-		won, cancelErr := r.cancelHeldJob(ctx, jobID)
+		cancelCtx := withBatchAbortHeldCancelOwnership(ctx, batchCopy.SessionID, batchID, unitID)
+		won, cancelErr := r.cancelHeldJob(cancelCtx, jobID)
 		if cancelErr != nil {
 			coord.addPendingJob(jobID)
 			return nil, fmt.Errorf("cancel held job %s during batch %q abort: %w", jobID, batchID, cancelErr)
@@ -117,7 +118,8 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		afterAdmit(batchID, unitID, jobID)
 	}
 	if coord.isAborting() {
-		won, cancelErr := r.cancelHeldJob(ctx, jobID)
+		cancelCtx := withBatchAbortCancelOwnership(ctx, batchCopy.SessionID, batchID, jobID)
+		won, cancelErr := r.cancelHeldJob(cancelCtx, jobID)
 		if cancelErr != nil {
 			r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusDispatched)
 			return nil, fmt.Errorf("cancel admitted job %s during batch %q abort: %w", jobID, batchID, cancelErr)
@@ -237,6 +239,18 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	if reason == "" {
 		reason = "aborted"
 	}
+	actor := coordinatorActorForSession(sessionID)
+	preUnits, err := r.ListUnits(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	intent, err := r.recordBatchAbortIntent(ctx, actor, batchID, reason, preUnits)
+	if err != nil {
+		return err
+	}
+	if intent != nil && strings.TrimSpace(intent.Reason) != "" {
+		reason = intent.Reason
+	}
 	var notifyWaiting func()
 	if onWaiting != nil {
 		notifyWaiting = func() { onWaiting(batchID) }
@@ -253,19 +267,6 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	defer func() {
 		coord.endAbort(aborted, terminalNonAborted)
 	}()
-
-	actor := coordinatorActorForSession(sessionID)
-	preUnits, err := r.ListUnits(ctx, batchID)
-	if err != nil {
-		return err
-	}
-	intent, err := r.recordBatchAbortIntent(ctx, actor, batchID, reason, preUnits)
-	if err != nil {
-		return err
-	}
-	if intent != nil && strings.TrimSpace(intent.Reason) != "" {
-		reason = intent.Reason
-	}
 	if r.Records != nil {
 		if out, hasOut, outErr := r.Records.BatchAbortOutcome(ctx, actor, batchID); outErr != nil {
 			return outErr
@@ -432,9 +433,22 @@ func batchAbortJobCancelOpID(batchID, jobID string) string {
 	return "topology:" + strings.TrimSpace(batchID) + ":abort:job:" + strings.TrimSpace(jobID)
 }
 
+func batchAbortHeldCancelOpID(batchID, unitID string) string {
+	return "topology:" + strings.TrimSpace(batchID) + ":abort:held:" + strings.TrimSpace(unitID)
+}
+
 func withBatchAbortCancelOwnership(ctx context.Context, sessionID, batchID, jobID string) context.Context {
 	return worker.WithCancelOwnership(ctx, worker.CancelOwnership{
 		OperationID: batchAbortJobCancelOpID(batchID, jobID),
+		SessionID:   strings.TrimSpace(sessionID),
+		Kind:        batchAbortJobCancelKind,
+		BatchID:     strings.TrimSpace(batchID),
+	})
+}
+
+func withBatchAbortHeldCancelOwnership(ctx context.Context, sessionID, batchID, unitID string) context.Context {
+	return worker.WithCancelOwnership(ctx, worker.CancelOwnership{
+		OperationID: batchAbortHeldCancelOpID(batchID, unitID),
 		SessionID:   strings.TrimSpace(sessionID),
 		Kind:        batchAbortJobCancelKind,
 		BatchID:     strings.TrimSpace(batchID),
@@ -454,6 +468,15 @@ func (r *Runtime) abortWonInStorage(
 	for _, u := range units {
 		if u.JobID != "" && !slices.Contains(intent.PreCanceledJobIDs, u.JobID) {
 			kind, _, ok, err := r.Records.Operation(ctx, actor, batchAbortJobCancelOpID(batchID, u.JobID))
+			if err != nil {
+				return false, err
+			}
+			if ok && kind == batchAbortJobCancelKind {
+				return true, nil
+			}
+		}
+		if u.ID != "" {
+			kind, _, ok, err := r.Records.Operation(ctx, actor, batchAbortHeldCancelOpID(batchID, u.ID))
 			if err != nil {
 				return false, err
 			}

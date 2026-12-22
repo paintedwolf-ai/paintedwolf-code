@@ -20,12 +20,13 @@ import (
 type interceptQueue struct {
 	worker.WorkerQueue
 
-	mu             sync.Mutex
-	onAfterEnqueue func(ctx context.Context, task api.WorkerTask, jobID string)
-	onBeforeRel    func(ctx context.Context, jobID string) error
-	onBeforeCancel func(ctx context.Context, jobID string) error
-	onAfterCancel  func(ctx context.Context, jobID string)
-	enqueuedJobs   []string
+	mu               sync.Mutex
+	onAfterEnqueue   func(ctx context.Context, task api.WorkerTask, jobID string)
+	onBeforeRel      func(ctx context.Context, jobID string) error
+	onBeforeCancel   func(ctx context.Context, jobID string) error
+	onAfterCancel    func(ctx context.Context, jobID string)
+	onAfterCancelErr func(ctx context.Context, jobID string, won bool) error
+	enqueuedJobs     []string
 }
 
 func (q *interceptQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
@@ -64,6 +65,7 @@ func (q *interceptQueue) CancelTransition(ctx context.Context, jobID string, res
 	q.mu.Lock()
 	before := q.onBeforeCancel
 	after := q.onAfterCancel
+	afterErr := q.onAfterCancelErr
 	q.mu.Unlock()
 	if before != nil {
 		if err := before(ctx, jobID); err != nil {
@@ -76,6 +78,11 @@ func (q *interceptQueue) CancelTransition(ctx context.Context, jobID string, res
 	}
 	if after != nil {
 		after(ctx, jobID)
+	}
+	if afterErr != nil {
+		if injErr := afterErr(ctx, jobID, won); injErr != nil {
+			return false, injErr
+		}
 	}
 	return won, nil
 }
@@ -1040,5 +1047,229 @@ func TestRuntimeAbortPreservesIndependentIndividualCancellation(t *testing.T) {
 	testutil.FailErr(t, "Rounds", err)
 	if len(rounds) != 1 || rounds[0].SettledAt == "" {
 		t.Fatalf("rounds = %+v, want 1 settled round", rounds)
+	}
+}
+
+func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
+	const sessionID = "coord-preadmit-lost-ack"
+	const wfRunID = "wf-preadmit-lost-ack"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "preadmit-lost-ack", sessionID, wfRunID)
+	ctx := t.Context()
+
+	unitSpecs := []orchestration.TopologyUnit{
+		{ID: "u-done", WorkID: "probe-0", AgentType: "path-explorer", Prompt: "Done probe", Phase: "triage"},
+		{ID: "u-pre", WorkID: "probe-1", AgentType: "path-explorer", Prompt: "Pre-admit probe", Phase: "triage"},
+	}
+	batchSpec := orchestration.TopologyBatch{
+		ID:            "batch-preadmit-lost-ack",
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		WorkflowRunID: wfRunID,
+		Pattern:       orchestration.TopologyPack,
+	}
+	batch, units, err := rt.CreateBatch(ctx, batchSpec, unitSpecs)
+	testutil.FailErr(t, "CreateBatch", err)
+
+	settled, err := workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, batch.ID, units[0].ID, api.WorkerResult{
+		Status:  "complete",
+		Summary: "usable probe",
+	})
+	testutil.FailErr(t, "DispatchAndSettle probe-0", err)
+	if settled.Status != api.LegStatusComplete {
+		t.Fatalf("probe-0 status = %q, want complete", settled.Status)
+	}
+
+	enqueued := make(chan string, 1)
+	releaseEnqueue := make(chan struct{})
+	abortWaiting := make(chan struct{}, 1)
+	workertopology.SetOnAbortWaitingForTest(rt, func(string) {
+		select {
+		case abortWaiting <- struct{}{}:
+		default:
+		}
+	})
+
+	var heldJobID string
+	iq.mu.Lock()
+	iq.onAfterEnqueue = func(_ context.Context, _ api.WorkerTask, jobID string) {
+		enqueued <- jobID
+		<-releaseEnqueue
+	}
+	iq.onAfterCancelErr = func(_ context.Context, jobID string, won bool) error {
+		if jobID == heldJobID && won {
+			return errors.New("injected lost cancel ack after SQLite commit")
+		}
+		return nil
+	}
+	iq.mu.Unlock()
+
+	dispatchErrCh := make(chan error, 1)
+	go func() {
+		_, dErr := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+		dispatchErrCh <- dErr
+	}()
+
+	heldJobID = <-enqueued
+
+	abortCtx, cancelAbort := context.WithCancel(ctx)
+	abortErrCh := make(chan error, 1)
+	go func() {
+		abortErrCh <- rt.AbortBatch(abortCtx, batch.ID, "human_abort")
+	}()
+
+	<-abortWaiting
+	cancelAbort()
+	if aErr := <-abortErrCh; !errors.Is(aErr, context.Canceled) {
+		t.Fatalf("first AbortBatch err = %v, want context.Canceled", aErr)
+	}
+
+	close(releaseEnqueue)
+	if dErr := <-dispatchErrCh; dErr == nil {
+		t.Fatal("DispatchUnit returned nil, want lost-ack error")
+	}
+
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	if _, hasIntent, iErr := records.BatchAbortIntent(ctx, actor, batch.ID); iErr != nil || !hasIntent {
+		t.Fatalf("BatchAbortIntent = (%v, %v), want durable intent persisted before pre-admit cancel", hasIntent, iErr)
+	}
+	if task, ok := sqlQueue.Get(heldJobID); !ok || task.Status != api.WorkerStatusCanceled {
+		t.Fatalf("held job %s status = (%v, %+v), want canceled", heldJobID, ok, task)
+	}
+	kind, _, hasHeldOp, opErr := records.Operation(ctx, actor, "topology:"+batch.ID+":abort:held:"+units[1].ID)
+	testutil.FailErr(t, "Operation held abort", opErr)
+	if !hasHeldOp || kind != "topology_batch_abort_job" {
+		t.Fatalf("held cancel op = (%v, %q), want (true, topology_batch_abort_job)", hasHeldOp, kind)
+	}
+
+	_, err = records.Close(ctx, actor, workerrecords.Op{ID: "independent:close:" + units[1].ID}, units[1].WorkerID, "external_close")
+	testutil.FailErr(t, "independent Close", err)
+
+	restarted := workertopology.New(records, sqlQueue)
+	_, restartedUnits, err := restarted.CreateBatch(ctx, batchSpec, unitSpecs)
+	testutil.FailErr(t, "restarted CreateBatch", err)
+	if restartedUnits[1].JobID != "" {
+		t.Fatalf("restarted probe-1 JobID = %q, want empty (never admitted)", restartedUnits[1].JobID)
+	}
+
+	gotBatch, err := restarted.GetBatch(ctx, batch.ID)
+	testutil.FailErr(t, "restarted GetBatch", err)
+	if gotBatch.Status != orchestration.TopologyBatchAborted {
+		t.Fatalf("restarted batch status = %q, want aborted (recovered from durable pre-admit held-job ownership)", gotBatch.Status)
+	}
+	testutil.FailErr(t, "restarted AbortBatch", restarted.AbortBatch(ctx, batch.ID, "human_abort"))
+	gotBatch, err = restarted.GetBatch(ctx, batch.ID)
+	testutil.FailErr(t, "restarted GetBatch after retry", err)
+	if gotBatch.Status != orchestration.TopologyBatchAborted {
+		t.Fatalf("restarted batch status after retry = %q, want aborted", gotBatch.Status)
+	}
+}
+
+func TestRuntimePreAdmitHeldJobIndependentCancelDoesNotClaimAbortWin(t *testing.T) {
+	const sessionID = "coord-preadmit-indep"
+	const wfRunID = "wf-preadmit-indep"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "preadmit-indep", sessionID, wfRunID)
+	ctx := t.Context()
+
+	unitSpecs := []orchestration.TopologyUnit{
+		{ID: "u-done", WorkID: "probe-0", AgentType: "path-explorer", Prompt: "Done probe", Phase: "triage"},
+		{ID: "u-pre", WorkID: "probe-1", AgentType: "path-explorer", Prompt: "Pre-admit probe", Phase: "triage"},
+	}
+	batchSpec := orchestration.TopologyBatch{
+		ID:            "batch-preadmit-indep",
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		WorkflowRunID: wfRunID,
+		Pattern:       orchestration.TopologyPack,
+	}
+	batch, units, err := rt.CreateBatch(ctx, batchSpec, unitSpecs)
+	testutil.FailErr(t, "CreateBatch", err)
+
+	settled, err := workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, batch.ID, units[0].ID, api.WorkerResult{
+		Status:  "complete",
+		Summary: "usable probe",
+	})
+	testutil.FailErr(t, "DispatchAndSettle probe-0", err)
+	if settled.Status != api.LegStatusComplete {
+		t.Fatalf("probe-0 status = %q, want complete", settled.Status)
+	}
+
+	enqueued := make(chan string, 1)
+	releaseEnqueue := make(chan struct{})
+	abortWaiting := make(chan struct{}, 1)
+	workertopology.SetOnAbortWaitingForTest(rt, func(string) {
+		select {
+		case abortWaiting <- struct{}{}:
+		default:
+		}
+	})
+
+	var heldJobID string
+	canceledIndependently := false
+	iq.mu.Lock()
+	iq.onAfterEnqueue = func(_ context.Context, _ api.WorkerTask, jobID string) {
+		enqueued <- jobID
+		<-releaseEnqueue
+	}
+	iq.onBeforeCancel = func(_ context.Context, jobID string) error {
+		if jobID == heldJobID && !canceledIndependently {
+			canceledIndependently = true
+			won, cErr := sqlQueue.CancelTransition(ctx, jobID, &api.WorkerResult{
+				Status:  "canceled",
+				Summary: "topology:" + batch.ID + ":abort:human_abort",
+			})
+			if cErr != nil || !won {
+				t.Fatalf("independent held CancelTransition = (%v, %v)", won, cErr)
+			}
+		}
+		return nil
+	}
+	iq.mu.Unlock()
+
+	dispatchErrCh := make(chan error, 1)
+	go func() {
+		_, dErr := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+		dispatchErrCh <- dErr
+	}()
+
+	heldJobID = <-enqueued
+
+	abortCtx, cancelAbort := context.WithCancel(ctx)
+	abortErrCh := make(chan error, 1)
+	go func() {
+		abortErrCh <- rt.AbortBatch(abortCtx, batch.ID, "human_abort")
+	}()
+
+	<-abortWaiting
+	cancelAbort()
+	if aErr := <-abortErrCh; !errors.Is(aErr, context.Canceled) {
+		t.Fatalf("first AbortBatch err = %v, want context.Canceled", aErr)
+	}
+
+	close(releaseEnqueue)
+	<-dispatchErrCh
+	if !canceledIndependently {
+		t.Fatal("expected onBeforeCancel hook to cancel held job independently")
+	}
+
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	_, _, hasHeldOp, opErr := records.Operation(ctx, actor, "topology:"+batch.ID+":abort:held:"+units[1].ID)
+	testutil.FailErr(t, "Operation held abort", opErr)
+	if hasHeldOp {
+		t.Fatal("independent held-job cancellation must not record batch-abort ownership operation")
+	}
+
+	_, err = records.Close(ctx, actor, workerrecords.Op{ID: "independent:close:" + units[1].ID}, units[1].WorkerID, "external_close")
+	testutil.FailErr(t, "independent Close", err)
+
+	restarted := workertopology.New(records, sqlQueue)
+	_, _, err = restarted.CreateBatch(ctx, batchSpec, unitSpecs)
+	testutil.FailErr(t, "restarted CreateBatch", err)
+
+	gotBatch, err := restarted.GetBatch(ctx, batch.ID)
+	testutil.FailErr(t, "restarted GetBatch", err)
+	if gotBatch.Status != orchestration.TopologyBatchFailed {
+		t.Fatalf("restarted batch status = %q, want failed (independent pre-admit cancel must not become TopologyBatchAborted)", gotBatch.Status)
 	}
 }
