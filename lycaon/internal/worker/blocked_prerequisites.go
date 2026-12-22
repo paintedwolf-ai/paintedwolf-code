@@ -8,8 +8,28 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// BlockedPrerequisiteReason classifies why a waiting job's prerequisite cannot
+// currently be met.
+type BlockedPrerequisiteReason string
+
+const (
+	BlockedPrerequisiteFailed   BlockedPrerequisiteReason = "failed"
+	BlockedPrerequisiteClosed   BlockedPrerequisiteReason = "closed"
+	BlockedPrerequisiteRejected BlockedPrerequisiteReason = "rejected"
+	BlockedPrerequisiteShelved  BlockedPrerequisiteReason = "shelved"
+)
+
+// AllBlockedPrerequisiteReasons enumerates every reason
+// ListBlockedWorkerPrerequisites can emit.
+var AllBlockedPrerequisiteReasons = []BlockedPrerequisiteReason{
+	BlockedPrerequisiteFailed,
+	BlockedPrerequisiteClosed,
+	BlockedPrerequisiteRejected,
+	BlockedPrerequisiteShelved,
+}
+
 // BlockedPrerequisite is a waiting job whose producer cannot currently supply
-// it. Reason is closed, rejected, failed, or shelved.
+// it. Reason is one of AllBlockedPrerequisiteReasons.
 type BlockedPrerequisite struct {
 	ConsumerJobID string
 	ProducerJobID string

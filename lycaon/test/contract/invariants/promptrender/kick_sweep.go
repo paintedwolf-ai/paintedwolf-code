@@ -7,14 +7,19 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -497,6 +502,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"offenders_sample": []string{"ungrounded-ref"},
 		"repair_targets":   []map[string]any{{"claim": "c1", "web_link": true}, {"claim": "c2", "web_link": false}},
 	}
+	if kick == "coordinator-worker-prerequisite-blocked" {
+		return prerequisiteBlockedKickEnvelopes()
+	}
 	if kick == "coordinator-roots-changed" {
 		protected := maps.Clone(extraA)
 		protected["changes"] = []map[string]any{
@@ -512,6 +520,51 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		out = append(out, protected)
 	}
 	return append(out, extraA, extraB, extraC, extraD, extraE)
+}
+
+type staticWorkerNames map[string]string
+
+func (n staticWorkerNames) Name(_ context.Context, jobID string) string { return n[jobID] }
+
+// prerequisiteBlockedKickEnvelopes produces every prerequisite-blocked
+// envelope through the real coordinatorcontrol.Workers.PrerequisiteBlocked
+// producer across the closed worker.AllBlockedPrerequisiteReasons set.
+func prerequisiteBlockedKickEnvelopes() []map[string]any {
+	nameVariants := []staticWorkerNames{
+		{"consumer-job": "impl-1", "producer-job": "scout-1"},
+		{},
+	}
+	var out []map[string]any
+	for _, names := range nameVariants {
+		for _, reason := range worker.AllBlockedPrerequisiteReasons {
+			var captured anchor.Envelope
+			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+				LoopWakeDeps: func() loopwake.LoopDeps {
+					return loopwake.LoopDeps{
+						GetSession: func(_ context.Context, sessionID string) (*api.Session, error) {
+							return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
+						},
+						IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+						Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+						WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+						QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
+							captured = env
+						},
+					}
+				},
+			})
+			w := &coordinatorcontrol.Workers{
+				Runtime: rt,
+				Names:   names,
+			}
+			w.PrerequisiteBlocked(context.Background(), "coord", "consumer-job", "producer-job", string(reason))
+			if len(captured.Vars) == 0 {
+				panic("PrerequisiteBlocked emitted no envelope for reason " + string(reason))
+			}
+			out = append(out, captured.Vars)
+		}
+	}
+	return out
 }
 
 func phaseKickVariants() []map[string]any {
