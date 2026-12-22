@@ -32,7 +32,7 @@ func seedSession(t *testing.T, store *db.Store, sessionID, parentID string) {
 		INSERT INTO sessions (
 			id, project_id, owner_person_id, parent_session_id, root_session_id,
 			posture, status, created_at, activity_at, updated_at, mode
-		) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), ?, ?, 'build', 'idle', ?, ?, ?, 'agent')`,
+		) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), ?, ?, 'build', 'idle', ?, ?, ?, NULL)`,
 		sessionID, testdbseed.DefaultProjectID, parentID, parentID, now, now, now,
 	)
 	if err != nil {
