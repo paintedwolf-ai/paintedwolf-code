@@ -14,8 +14,8 @@ const (
 	hintDir     = platformPack + "policy/"
 	kickSource  = "lycaon/internal/coordinator/kick/kick.go"
 	kickDecl    = "package kick\ntype KickEngine struct{}\nfunc (*KickEngine) QueuePendingText() {}\n"
-	hintChannel = "x-paintedwolf-emit: "
-	hintRetry   = "x-paintedwolf-evidence: {in_session_retry: true}"
+	hintChannel = "emit: "
+	hintRetry   = "evidence: {in_session_retry: true}"
 )
 
 // Keep the names fixed while changing one declared channel, or remove
