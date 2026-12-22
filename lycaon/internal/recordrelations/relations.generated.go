@@ -867,7 +867,7 @@ type WorkerRoundsRow struct {
 	Changed      int64
 	OverlayId    *string
 	NeedsReply   int64
-	ReplyTo      *int64
+	ReplyTo      *string
 	ResultHandle *string
 	CreatedAt    string
 	// RowUntrusted marks whether this row carries untrusted content.
@@ -875,7 +875,7 @@ type WorkerRoundsRow struct {
 }
 
 func (r WorkerRoundsRow) values() []any {
-	return []any{r.WorkerId, r.Round, r.Seq, text(r.AgentType), text(r.ScopeMode), r.FromActor, text(r.Text), r.Settled, r.Changed, text(r.OverlayId), r.NeedsReply, integer(r.ReplyTo), text(r.ResultHandle), r.CreatedAt}
+	return []any{r.WorkerId, r.Round, r.Seq, text(r.AgentType), text(r.ScopeMode), r.FromActor, text(r.Text), r.Settled, r.Changed, text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ResultHandle), r.CreatedAt}
 }
 func (r WorkerRoundsRow) isUntrusted() bool { return r.RowUntrusted }
 
