@@ -130,33 +130,26 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	sub.PendingCausalIDs = nil
 	sub.HasExternalAdvance = false
 
-	restorePending := func() {
-		e.mu.Lock()
-		if sub.State != StateTerminal {
-			restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+	// Default-retain ALL uncommitted pending facts on EVERY exit unless this
+	// evaluation explicitly commits durably or completes as a clean no-op
+	// (Decision 294).
+	committed := false
+	defer func() {
+		if !committed {
+			e.mu.Lock()
+			if sub.State != StateTerminal {
+				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+			}
+			e.mu.Unlock()
 		}
-		e.mu.Unlock()
-	}
+	}()
 
-	// Causal cycle check (SD21 §12): persist cancellation BEFORE mutating live sub.
+	// Causal cycle check (SD21 §12): persist cancellation + owed terminal notice
+	// BEFORE mutating live sub.
 	if len(causalSet) > 0 && !hasExternal && slices.Contains(causalSet, sub.WatchID) {
 		e.mu.Unlock()
-		if e.store != nil {
-			if err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalFeedsOwnDelivery); err != nil {
-				restorePending()
-				return
-			}
-		}
-		e.mu.Lock()
-		if sub.State == StateTerminal {
-			e.mu.Unlock()
-			return
-		}
-		e.terminateLocked(sub, TerminalFeedsOwnDelivery)
-		env := e.buildTerminalEnvelopeLocked(sub, TerminalFeedsOwnDelivery)
-		e.mu.Unlock()
-		if e.onDelivery != nil {
-			_ = e.onDelivery(env)
+		if e.terminateWithNotice(ctx, sub, TerminalFeedsOwnDelivery) {
+			committed = true
 		}
 		return
 	}
@@ -166,6 +159,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	// durable persistence succeeds (Decision 278).
 	e.mu.Lock()
 	if sub.State == StateTerminal {
+		committed = true
 		e.mu.Unlock()
 		return
 	}
@@ -186,7 +180,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		readmitReq.ReAdmission = true
 		auth, err := e.evaluator.Authorize(ctx, cand.Route, readmitReq)
 		if err != nil {
-			e.handleSQLError(ctx, sub, curStep)
+			if e.handleSQLError(ctx, sub, curStep) {
+				committed = true
+			}
 			return
 		}
 		analysis, refusal := sqlshape.Analyze(readmitReq, e.catalog, auth)
@@ -195,20 +191,8 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 			if refusal.Reason == sqlshape.RefusalRelationRemoved {
 				term = TerminalRelationRemoved
 			}
-			if e.store != nil {
-				if err := e.store.CancelAtomic(ctx, sub.WatchID, term); err != nil {
-					e.mu.Lock()
-					sub.PendingEval = true
-					e.mu.Unlock()
-					return
-				}
-			}
-			e.mu.Lock()
-			e.terminateLocked(sub, term)
-			env := e.buildTerminalEnvelopeLocked(sub, term)
-			e.mu.Unlock()
-			if e.onDelivery != nil {
-				_ = e.onDelivery(env)
+			if e.terminateWithNotice(ctx, sub, term) {
+				committed = true
 			}
 			return
 		}
@@ -224,42 +208,20 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	if err != nil {
 		var ee *EvalError
 		if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-			if e.store != nil {
-				if cErr := e.store.CancelAtomic(ctx, sub.WatchID, TerminalBudget); cErr != nil {
-					e.mu.Lock()
-					sub.PendingEval = true
-					e.mu.Unlock()
-					return
-				}
-			}
-			e.mu.Lock()
-			e.terminateLocked(sub, TerminalBudget)
-			env := e.buildTerminalEnvelopeLocked(sub, TerminalBudget)
-			e.mu.Unlock()
-			if e.onDelivery != nil {
-				_ = e.onDelivery(env)
+			if e.terminateWithNotice(ctx, sub, TerminalBudget) {
+				committed = true
 			}
 			return
 		}
-		e.handleSQLError(ctx, sub, curStep)
+		if e.handleSQLError(ctx, sub, curStep) {
+			committed = true
+		}
 		return
 	}
 
 	if len(snap.Rows) > MaxEvaluationRows {
-		if e.store != nil {
-			if cErr := e.store.CancelAtomic(ctx, sub.WatchID, TerminalBudget); cErr != nil {
-				e.mu.Lock()
-				sub.PendingEval = true
-				e.mu.Unlock()
-				return
-			}
-		}
-		e.mu.Lock()
-		e.terminateLocked(sub, TerminalBudget)
-		env := e.buildTerminalEnvelopeLocked(sub, TerminalBudget)
-		e.mu.Unlock()
-		if e.onDelivery != nil {
-			_ = e.onDelivery(env)
+		if e.terminateWithNotice(ctx, sub, TerminalBudget) {
+			committed = true
 		}
 		return
 	}
@@ -267,18 +229,21 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	// Validate basis before committing.
 	valid, vErr := e.evaluator.ValidateBasis(ctx, cand.Route, snap)
 	if vErr != nil || !valid {
-		e.handleContention(ctx, sub, curStep)
+		if e.handleContention(ctx, sub, curStep) {
+			committed = true
+		}
 		return
 	}
 
 	// Commit rule checks on isolated candidate (live sub untouched).
 	e.mu.Lock()
 	if sub.State == StateTerminal {
+		committed = true
 		e.mu.Unlock()
 		return
 	}
 	if !snap.Position.AtLeast(cand.Position) {
-		sub.PendingEval = true
+		// Stale/regressed position: defer restores full pending facts.
 		e.mu.Unlock()
 		return
 	}
@@ -293,6 +258,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		(cand.Analysis.Mode == sqlshape.ModeOccurrence && (snap.HasMorePages || len(cand.PendingOccRows) > 0 || snap.OccurrenceEpoch != cand.OccurrenceEpoch))
 
 	if !somethingChanged {
+		committed = true
 		e.mu.Unlock()
 		return
 	}
@@ -317,7 +283,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		if cand.Analysis.Mode == sqlshape.ModeChange && snap.Complete {
 			if bErr := e.commitChangeBaseline(cand, snap); bErr != nil {
 				e.mu.Unlock()
-				restorePending()
 				return
 			}
 		}
@@ -355,7 +320,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 			if cand.Analysis.Mode == sqlshape.ModeChange {
 				if bErr := e.commitChangeBaseline(cand, snap); bErr != nil {
 					e.mu.Unlock()
-					restorePending()
 					return
 				}
 				break
@@ -385,9 +349,8 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		case sqlshape.ModeChange:
 			env, retEntry, cErr := e.evalChangeCommitLocked(cand, snap, causalSet)
 			if cErr != nil {
-				// Never advance baseline or position on key/digest failure; restore full pending facts!
+				// Defer restores full pending facts; baseline & position stay untouched.
 				e.mu.Unlock()
-				restorePending()
 				return
 			}
 			if env != nil {
@@ -425,16 +388,17 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		if err := e.store.CommitEvaluationAtomic(ctx, cand, firstRet, envelopes); err != nil {
 			if errors.Is(err, ErrSubscriptionTerminal) {
 				// Durable row was already canceled/terminated; sync live state and emit nothing.
+				committed = true
 				e.mu.Lock()
 				e.terminateLocked(sub, TerminalCanceled)
 				e.mu.Unlock()
 				return
 			}
-			// Persistence failed: live sub stays untouched; restore FULL pending facts!
-			restorePending()
+			// Persistence failed: live sub stays untouched; defer restores FULL pending facts!
 			return
 		}
 	}
+	committed = true
 
 	// Guard against concurrent cancellation before publishing persisted candidate to memory.
 	e.mu.Lock()
@@ -643,50 +607,71 @@ func (e *Engine) isCoalesceNewest(sub *Subscription) bool {
 	return false
 }
 
-func (e *Engine) handleContention(ctx context.Context, sub *Subscription, curStep int64) {
+// terminateWithNotice durably persists terminal state together with the owed
+// terminal notice BEFORE mutating live sub, then attempts immediate delivery.
+// If store persistence fails it returns false so the caller's defer retains
+// uncommitted pending facts; if delivery fails the notice stays durably queued
+// in watch_query_pending_deliveries for retry on restart.
+func (e *Engine) terminateWithNotice(ctx context.Context, sub *Subscription, reason TerminalReason) bool {
+	e.mu.Lock()
+	if sub.State == StateTerminal {
+		e.mu.Unlock()
+		return true
+	}
+	notice := e.buildOwedTerminalNotice(sub, reason)
+	e.mu.Unlock()
+
+	if e.store != nil {
+		if err := e.store.CancelWithNoticeAtomic(ctx, sub.WatchID, reason, &notice); err != nil {
+			return false
+		}
+	}
+
+	e.mu.Lock()
+	if sub.State == StateTerminal {
+		e.mu.Unlock()
+		return true
+	}
+	e.terminateLocked(sub, reason)
+	released := e.releaseSubscriptionPinsLocked(sub)
+	projectID := sub.Route.ProjectID
+	e.mu.Unlock()
+
+	if released > 0 {
+		e.drainParkedDeliveries(ctx, projectID)
+	}
+	_ = e.emitOrPark(ctx, sub, notice)
+	return true
+}
+
+func (e *Engine) handleContention(ctx context.Context, sub *Subscription, curStep int64) bool {
 	e.mu.Lock()
 	sub.Contended = true
 	if sub.ContentionRetryIdx >= len(RetryScheduleSteps) {
-		e.terminateLocked(sub, TerminalUnsettledInputs)
-		env := e.buildTerminalEnvelopeLocked(sub, TerminalUnsettledInputs)
 		e.mu.Unlock()
-		if e.store != nil {
-			_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalUnsettledInputs)
-		}
-		if e.onDelivery != nil {
-			_ = e.onDelivery(env)
-		}
-		return
+		return e.terminateWithNotice(ctx, sub, TerminalUnsettledInputs)
 	}
 	delay := RetryScheduleSteps[sub.ContentionRetryIdx]
 	sub.ContentionRetryIdx++
 	sub.RetryAfterStep = curStep + int64(delay)
-	sub.PendingEval = true
 	e.mu.Unlock()
+	return false
 }
 
-func (e *Engine) handleSQLError(ctx context.Context, sub *Subscription, curStep int64) {
+func (e *Engine) handleSQLError(ctx context.Context, sub *Subscription, curStep int64) bool {
 	e.mu.Lock()
 	sub.ConsecutiveSQLFailures++
 	if sub.ConsecutiveSQLFailures >= MaxConsecutiveSQLFail {
-		e.terminateLocked(sub, TerminalSQLError)
-		env := e.buildTerminalEnvelopeLocked(sub, TerminalSQLError)
 		e.mu.Unlock()
-		if e.store != nil {
-			_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalSQLError)
-		}
-		if e.onDelivery != nil {
-			_ = e.onDelivery(env)
-		}
-		return
+		return e.terminateWithNotice(ctx, sub, TerminalSQLError)
 	}
 	idx := sub.ConsecutiveSQLFailures - 1
 	if idx >= len(RetryScheduleSteps) {
 		idx = len(RetryScheduleSteps) - 1
 	}
 	sub.RetryAfterStep = curStep + int64(RetryScheduleSteps[idx])
-	sub.PendingEval = true
 	e.mu.Unlock()
+	return false
 }
 
 func (e *Engine) terminateLocked(sub *Subscription, reason TerminalReason) {
@@ -695,25 +680,6 @@ func (e *Engine) terminateLocked(sub *Subscription, reason TerminalReason) {
 	sub.PendingEval = false
 	e.deadlines.Remove(watch.KindWatchExpiry, sub.WatchID)
 	e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
-}
-
-func (e *Engine) buildTerminalEnvelopeLocked(sub *Subscription, reason TerminalReason) DeliveryEnvelope {
-	pres := PresentationReference
-	if sub.Class == ClassHost {
-		pres = PresentationPrimary
-	}
-	return DeliveryEnvelope{
-		Handle:            sub.Handle,
-		WatchID:           sub.WatchID,
-		StatementHash:     sub.StatementHash,
-		Mode:              sub.Analysis.Mode,
-		Reason:            DeliveryTerminal,
-		TerminalReason:    reason,
-		PositionToken:     opaquePositionToken(sub.Position, sub.LastEvalID),
-		Complete:          sub.Complete,
-		PresentationClass: pres,
-		DeliveredAt:       e.clock.Now(),
-	}
 }
 
 func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {

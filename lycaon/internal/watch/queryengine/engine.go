@@ -79,6 +79,7 @@ type RetrievalEntry struct {
 	Persistable           bool
 	BootID                string
 	Rows                  []Row
+	RetainedBodyHandle    string
 	PinnedCount           int
 	ExpiresAt             time.Time
 	Consumed              bool
@@ -153,15 +154,18 @@ type Subscription struct {
 // Engine is the one shared query subscription engine for host plans, agent
 // wait/subscribe builtins, and standing watches.
 type Engine struct {
-	mu           sync.Mutex
-	bootID       string
-	clock        watch.Clock
-	deadlines    *watch.DeadlineHeap
-	catalog      sqlshape.CatalogView
-	evaluator    SourceEvaluator
-	keyProvider  HostKeyProvider
-	store        DurableStore
-	onDelivery   func(DeliveryEnvelope) error
+	mu            sync.Mutex
+	bootID        string
+	clock         watch.Clock
+	deadlines     *watch.DeadlineHeap
+	catalog       sqlshape.CatalogView
+	evaluator     SourceEvaluator
+	keyProvider   HostKeyProvider
+	store         DurableStore
+	retained      RetainedBodyStore
+	arbiter       PresentationArbiter
+	routeResolver func(ctx context.Context, sub *Subscription) (RouteContext, bool)
+	onDelivery    func(DeliveryEnvelope) error
 
 	subsByID     map[string]*Subscription
 	subsByHandle map[string]*Subscription
@@ -183,15 +187,18 @@ type Engine struct {
 
 // Config configures a new Engine.
 type Config struct {
-	BootID      string
-	Clock       watch.Clock
-	Deadlines   *watch.DeadlineHeap
-	Catalog     sqlshape.CatalogView
-	Evaluator   SourceEvaluator
-	KeyProvider HostKeyProvider
-	Store       DurableStore
-	OnDelivery  func(DeliveryEnvelope) error
-	PinQuota    int // defaults to PerProjectPinQuota (50,000)
+	BootID        string
+	Clock         watch.Clock
+	Deadlines     *watch.DeadlineHeap
+	Catalog       sqlshape.CatalogView
+	Evaluator     SourceEvaluator
+	KeyProvider   HostKeyProvider
+	Store         DurableStore
+	RetainedStore RetainedBodyStore
+	Arbiter       PresentationArbiter
+	RouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, bool)
+	OnDelivery    func(DeliveryEnvelope) error
+	PinQuota      int // defaults to PerProjectPinQuota (50,000)
 }
 
 // NewEngine creates a query subscription engine.
@@ -213,21 +220,24 @@ func NewEngine(cfg Config) *Engine {
 		quota = PerProjectPinQuota
 	}
 	return &Engine{
-		bootID:       boot,
-		clock:        clk,
-		deadlines:    heap,
-		catalog:      cfg.Catalog,
-		evaluator:    cfg.Evaluator,
-		keyProvider:  cfg.KeyProvider,
-		store:        cfg.Store,
-		onDelivery:   cfg.OnDelivery,
-		subsByID:     map[string]*Subscription{},
-		subsByHandle: map[string]*Subscription{},
-		byInvocation: map[string]string{},
-		projectPins:  map[string]int{},
-		parkedQueue:  map[string][]string{},
-		retrievals:   map[string]*RetrievalEntry{},
-		pinQuota:     quota,
+		bootID:        boot,
+		clock:         clk,
+		deadlines:     heap,
+		catalog:       cfg.Catalog,
+		evaluator:     cfg.Evaluator,
+		keyProvider:   cfg.KeyProvider,
+		store:         cfg.Store,
+		retained:      cfg.RetainedStore,
+		arbiter:       cfg.Arbiter,
+		routeResolver: cfg.RouteResolver,
+		onDelivery:    cfg.OnDelivery,
+		subsByID:      map[string]*Subscription{},
+		subsByHandle:  map[string]*Subscription{},
+		byInvocation:  map[string]string{},
+		projectPins:   map[string]int{},
+		parkedQueue:   map[string][]string{},
+		retrievals:    map[string]*RetrievalEntry{},
+		pinQuota:      quota,
 	}
 }
 
@@ -798,124 +808,6 @@ func (e *Engine) pickPendingAgentsLocked(curStep int64) []string {
 	return picked
 }
 
-// RestoreFromStore restores active subscriptions, durable retrievals, pin
-// counts, and uncommitted presentation reservations into a fresh Engine.
-// It FAILS CLOSED when evaluator or catalog bindings are missing, when durable
-// state is malformed, or when re-authorization fails — revoked or invalid
-// subscriptions are terminated in the store and never inserted or presented.
-func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
-	if e.store == nil {
-		return 0, nil
-	}
-	if e.evaluator == nil || e.catalog == nil {
-		return 0, ErrAuthorityUnavailable
-	}
-	subs, retrievals, err := e.store.LoadActive(ctx)
-	if err != nil {
-		return 0, err
-	}
-
-	authorizedIDs := map[string]bool{}
-	restoredCount := 0
-
-	for _, sub := range subs {
-		// Fail closed: every restored subscription MUST re-authorize under current bindings.
-		auth, aErr := e.evaluator.Authorize(ctx, sub.Route, sub.Request)
-		if aErr != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
-			term := TerminalAuthorityLost
-			if len(auth.Removed) > 0 {
-				term = TerminalRelationRemoved
-			}
-			if cErr := e.store.CancelAtomic(ctx, sub.WatchID, term); cErr != nil {
-				return restoredCount, cErr
-			}
-			continue
-		}
-		ana, ref := sqlshape.Analyze(sub.Request, e.catalog, auth)
-		if ref != nil {
-			term := TerminalAuthorityLost
-			if ref.Reason == sqlshape.RefusalRelationRemoved {
-				term = TerminalRelationRemoved
-			}
-			if cErr := e.store.CancelAtomic(ctx, sub.WatchID, term); cErr != nil {
-				return restoredCount, cErr
-			}
-			continue
-		}
-		sub.Analysis = ana
-		sub.StatementHash = StatementHash(ana.NormalizedSQL, ana.Mode, sub.Request.Params, sub.Request.Attached)
-		authorizedIDs[sub.WatchID] = true
-		restoredCount++
-
-		e.mu.Lock()
-		e.subsByID[sub.WatchID] = sub
-		e.subsByHandle[sub.Handle] = sub
-		if sub.InvocationID != "" {
-			e.byInvocation[sub.Route.SessionID+"\x00"+sub.InvocationID] = sub.WatchID
-		}
-		if sub.Class == ClassHost {
-			e.orderHost = append(e.orderHost, sub.WatchID)
-		} else {
-			e.orderAgent = append(e.orderAgent, sub.WatchID)
-		}
-		if sub.PinnedCount > 0 {
-			e.projectPins[sub.Route.ProjectID] += sub.PinnedCount
-		}
-		if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
-			e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
-		}
-		if sub.State != StateTerminal && sub.State != StatePaused {
-			sub.PendingEval = true
-			sub.HasExternalAdvance = true
-		}
-		e.mu.Unlock()
-	}
-
-	e.mu.Lock()
-	for _, ret := range retrievals {
-		if authorizedIDs[ret.WatchID] {
-			e.retrievals[ret.Handle] = ret
-		}
-	}
-	e.mu.Unlock()
-
-	// Drain durable wake work written before crash/restart (lost-hint recovery).
-	wakeRows, wErr := e.store.DrainWakeWork(ctx, 512)
-	if wErr != nil {
-		return restoredCount, wErr
-	}
-	for _, wr := range wakeRows {
-		e.SignalAdvance(AdvanceEvent{
-			Kind:           AdvanceKind(wr.AdvanceKind),
-			Store:          StoreKey{Store: wr.Store, Table: wr.Table},
-			Revision:       wr.Revision,
-			CausalWatchIDs: wr.CausalWatchIDs,
-		})
-	}
-
-	// Recover actual persisted pending deliveries independently of whether a
-	// completed one-shot watch already transitioned to StateTerminal.
-	pendingDeliveries, pErr := e.store.LoadPendingDeliveries(ctx)
-	if pErr != nil {
-		return restoredCount, pErr
-	}
-	for _, rec := range pendingDeliveries {
-		owner := rec.Subscription
-		if existing, ok := e.Subscription(owner.WatchID); ok {
-			owner = existing
-		}
-		if err := e.emitOrPark(ctx, owner, rec.Envelope); err != nil {
-			// Leave pending delivery in watch_query_pending_deliveries for retry.
-			e.mu.Lock()
-			if owner.State != StateTerminal {
-				owner.PendingEval = true
-			}
-			e.mu.Unlock()
-		}
-	}
-	return restoredCount, nil
-}
-
 // cloneForCandidate returns an isolated deep copy of sub's committed state so
 // an evaluation can compute transitions and persist them BEFORE publishing to
 // the live subscription.
@@ -979,33 +871,19 @@ func (s *Subscription) applyCandidateCommit(cand *Subscription) {
 	}
 }
 
-// RecoverOnBoot assigns a new boot identity and schedules every live
-// subscription to evaluate once against its committed state without replaying
-// occurrences or dropping pins.
-func (e *Engine) RecoverOnBoot(newBootID string) int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if newBootID == "" {
-		newBootID = fmt.Sprintf("boot-%d", e.clock.Now().UnixNano())
-	}
-	e.bootID = newBootID
-	count := 0
-	for _, sub := range e.subsByID {
-		if sub.State == StateTerminal || sub.State == StatePaused {
-			continue
-		}
-		sub.PendingEval = true
-		sub.HasExternalAdvance = true
-		count++
-	}
-	return count
-}
-
 // Subscription returns a snapshot pointer of the subscription by ID.
 func (e *Engine) Subscription(watchID string) (*Subscription, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	sub, ok := e.subsByID[watchID]
+	return sub, ok
+}
+
+// SubscriptionByHandle returns the subscription registered under handle.
+func (e *Engine) SubscriptionByHandle(handle string) (*Subscription, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	sub, ok := e.subsByHandle[handle]
 	return sub, ok
 }
 

@@ -57,6 +57,16 @@ func (f *faultyStore) CancelAtomic(ctx context.Context, watchID string, reason T
 	return f.inner.CancelAtomic(ctx, watchID, reason)
 }
 
+func (f *faultyStore) CancelWithNoticeAtomic(ctx context.Context, watchID string, reason TerminalReason, notice *DeliveryEnvelope) error {
+	f.mu.Lock()
+	err := f.failCancel
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return f.inner.CancelWithNoticeAtomic(ctx, watchID, reason, notice)
+}
+
 func (f *faultyStore) DeleteSubscription(ctx context.Context, watchID string) error {
 	return f.inner.DeleteSubscription(ctx, watchID)
 }

@@ -23,6 +23,8 @@ type Relation struct {
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+	// Watch carries compiled watchability metadata when declared in the catalog.
+	Watch *Watch
 }
 
 // All returns a copy of every compiled relation in name order.

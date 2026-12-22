@@ -73,9 +73,10 @@ func (e *Engine) ReadRetrievalHandle(ctx context.Context, handle string, caller 
 		e.mu.Unlock()
 		return nil, ErrEvidenceExpired
 	}
-	// Fail closed on orphan handles (owning subscription missing or terminal/revoked).
+	// Fail closed on orphan handles or revoked/canceled owners; completed
+	// one-shot owners may still serve their unconsumed retrieval handle.
 	sub, hasSub := e.subsByID[entry.WatchID]
-	if !hasSub || sub == nil {
+	if !hasSub || sub == nil || (sub.State == StateTerminal && sub.Terminal != TerminalCompleted) {
 		e.mu.Unlock()
 		return nil, ErrEvidenceExpired
 	}
@@ -108,13 +109,28 @@ func (e *Engine) ReadRetrievalHandle(ctx context.Context, handle string, caller 
 	}
 	watchID := entry.WatchID
 	projectID := entry.ProjectID
+	retainedHandle := entry.RetainedBodyHandle
 	rows := slices.Clone(entry.Rows)
 	e.mu.Unlock()
+
+	if retainedHandle != "" {
+		if e.retained == nil {
+			return nil, ErrEvidenceExpired
+		}
+		loaded, loadErr := e.retained.LoadRetainedRows(ctx, retainedHandle)
+		if loadErr != nil {
+			return nil, ErrEvidenceExpired
+		}
+		rows = loaded
+	}
 
 	if e.store != nil {
 		if err := e.store.ConsumeRetrievalAtomic(ctx, handle, watchID, newSubPins); err != nil {
 			return nil, err
 		}
+	}
+	if retainedHandle != "" && e.retained != nil {
+		_ = e.retained.DeleteRetainedRows(ctx, retainedHandle)
 	}
 
 	e.mu.Lock()
@@ -168,24 +184,28 @@ func (e *Engine) buildEnvelope(
 	sub.PresentationReservedID = presID
 
 	env := DeliveryEnvelope{
-		Handle:            sub.Handle,
-		WatchID:           sub.WatchID,
-		StatementHash:     sub.StatementHash,
-		Mode:              sub.Analysis.Mode,
-		Reason:            reason,
-		PositionToken:     opaquePositionToken(snap.Position, sub.LastEvalID),
-		Complete:          snap.Complete,
-		TotalCount:        len(rows),
-		DeliveredCount:    len(inlineRows),
-		OmittedCount:      len(omittedRows),
-		Change:            change,
-		Overflow:          overflow,
-		Rows:              inlineRows,
-		Untrusted:         untrusted,
-		PresentationClass: pres,
-		PresentationID:    presID,
-		CausalWatchIDs:    appendSelfCausal(causalSet, sub.WatchID),
-		DeliveredAt:       e.clock.Now(),
+		Handle:                sub.Handle,
+		WatchID:               sub.WatchID,
+		StatementHash:         sub.StatementHash,
+		Mode:                  sub.Analysis.Mode,
+		Reason:                reason,
+		PositionToken:         opaquePositionToken(snap.Position, sub.LastEvalID),
+		Complete:              snap.Complete,
+		TotalCount:            len(rows),
+		DeliveredCount:        len(inlineRows),
+		OmittedCount:          len(omittedRows),
+		Change:                change,
+		Overflow:              overflow,
+		Rows:                  inlineRows,
+		Untrusted:             untrusted,
+		VisibilityFingerprint: sub.Route.VisibilityFingerprint,
+		RecipientSessionID:    sub.Route.SessionID,
+		RecipientOwnerID:      sub.Route.OwnerID,
+		CapturedBootID:        e.bootID,
+		PresentationClass:     pres,
+		PresentationID:        presID,
+		CausalWatchIDs:        appendSelfCausal(causalSet, sub.WatchID),
+		DeliveredAt:           e.clock.Now(),
 	}
 
 	var retEntry *RetrievalEntry
@@ -215,21 +235,84 @@ func (e *Engine) buildEnvelope(
 	return env, retEntry
 }
 
-// emitOrPark rechecks current authorization before publication, parks if pin
-// quota is full, requires a nil error from OnDelivery to confirm presentation,
-// and persists presentation_committed_id atomically.
+// emitOrPark rechecks current authorization and visibility binding before
+// publication, rehydrates persistable rows from RetainedBodyStore when needed,
+// parks if pin quota is full, delivers through PresentationArbiter (or
+// OnDelivery) under env.PresentationID, and persists presentation_committed_id
+// atomically.
 func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env DeliveryEnvelope) error {
-	// Recheck authority right before publication (blocks revoked publication).
+	// Recheck authority and visibility binding right before publication.
 	if env.Reason != DeliveryTerminal {
 		if e.evaluator == nil || e.catalog == nil {
 			return ErrAuthorityUnavailable
 		}
-		auth, err := e.evaluator.Authorize(ctx, sub.Route, sub.Request)
+		currentRoute, routeOK := e.resolveCurrentRoute(ctx, sub)
+		if !routeOK {
+			return ErrAuthorityUnavailable
+		}
+		auth, err := e.evaluator.Authorize(ctx, currentRoute, sub.Request)
 		if err != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
 			return ErrAuthorityUnavailable
 		}
 		if _, ref := sqlshape.Analyze(sub.Request, e.catalog, auth); ref != nil {
 			return ErrAuthorityUnavailable
+		}
+		// Visibility narrowing check: even if relation-level admission still passes,
+		// rows captured under a wider visibility fingerprint MUST NOT be disclosed
+		// under a narrower route.
+		if env.Reason != DeliveryBasisChanged &&
+			env.VisibilityFingerprint != "" &&
+			currentRoute.VisibilityFingerprint != "" &&
+			currentRoute.VisibilityFingerprint != env.VisibilityFingerprint {
+			if env.RetrievalHandle != "" && e.store != nil {
+				_ = e.store.ConsumeRetrievalAtomic(ctx, env.RetrievalHandle, sub.WatchID, 0)
+			}
+			if env.RetainedBodyHandle != "" && e.retained != nil {
+				_ = e.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle)
+			}
+			if sub.State != StateTerminal {
+				// Discard stale pre-narrowing reservation and schedule re-evaluation
+				// under the narrower route so basis_changed is delivered cleanly.
+				if env.PresentationID != "" && e.store != nil {
+					if err := e.store.CommitPresentation(ctx, sub.WatchID, env.PresentationID); err != nil {
+						return err
+					}
+				}
+				e.mu.Lock()
+				rCopy := currentRoute
+				sub.PendingEval = true
+				sub.PendingVisReason = VisReadGrantChanged
+				sub.PendingNewRoute = &rCopy
+				e.mu.Unlock()
+				return nil
+			}
+			// Completed one-shot narrowed before presentation: suppress stale rows
+			// and deliver basis_changed without disclosing pre-narrowing rows.
+			env.Reason = DeliveryBasisChanged
+			env.VisibilityReason = VisReadGrantChanged
+			env.Rows = nil
+			env.DeliveredCount = 0
+			env.OmittedCount = 0
+			env.RetrievalHandle = ""
+			env.RetainedBodyHandle = ""
+			env.VisibilityFingerprint = currentRoute.VisibilityFingerprint
+		}
+	}
+
+	// Rehydrate persistable rows from RetainedBodyStore if stored out-of-line.
+	if env.RetainedBodyHandle != "" && len(env.Rows) == 0 {
+		if e.retained == nil {
+			env.EvidenceExpired = true
+			env.DeliveredCount = 0
+		} else {
+			loaded, err := e.retained.LoadRetainedRows(ctx, env.RetainedBodyHandle)
+			if err != nil {
+				env.EvidenceExpired = true
+				env.DeliveredCount = 0
+			} else {
+				env.Rows = loaded
+				env.DeliveredCount = len(loaded)
+			}
 		}
 	}
 
@@ -252,12 +335,9 @@ func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env Delivery
 	}
 	e.mu.Unlock()
 
-	if e.onDelivery == nil {
-		return nil
-	}
-	if err := e.onDelivery(env); err != nil {
+	if err := e.deliverEnvelope(ctx, env); err != nil {
 		// Delivery was NOT confirmed; leave presentation_committed_id unset so
-		// restart recovery retries presentation once.
+		// restart recovery retries presentation once under the same PresentationID.
 		return err
 	}
 	if env.PresentationID != "" {
@@ -266,9 +346,22 @@ func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env Delivery
 				return err
 			}
 		}
+		if env.RetainedBodyHandle != "" && e.retained != nil {
+			_ = e.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle)
+		}
 		e.mu.Lock()
 		sub.PresentationCommittedID = env.PresentationID
 		e.mu.Unlock()
+	}
+	return nil
+}
+
+func (e *Engine) deliverEnvelope(ctx context.Context, env DeliveryEnvelope) error {
+	if e.arbiter != nil {
+		return e.arbiter.Present(ctx, env.PresentationID, env)
+	}
+	if e.onDelivery != nil {
+		return e.onDelivery(env)
 	}
 	return nil
 }
@@ -318,10 +411,8 @@ func (e *Engine) drainParkedDeliveries(ctx context.Context, projectID string) {
 	e.mu.Unlock()
 
 	for _, it := range ready {
-		if e.onDelivery != nil {
-			if err := e.onDelivery(it.env); err != nil {
-				continue
-			}
+		if err := e.deliverEnvelope(ctx, it.env); err != nil {
+			continue
 		}
 		if it.env.PresentationID != "" {
 			if e.store != nil {

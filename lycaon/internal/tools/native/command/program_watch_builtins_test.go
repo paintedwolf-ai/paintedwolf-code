@@ -1,0 +1,240 @@
+package command
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
+)
+
+type stubWatchEval struct {
+	snap queryengine.EvalSnapshot
+}
+
+func (s *stubWatchEval) Authorize(_ context.Context, _ queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+	reads := []sqlshape.ColumnRead{
+		{Database: "main", Relation: "scan_findings", Column: "finding_id"},
+		{Database: "main", Relation: "scan_findings", Column: "state"},
+	}
+	var funcs []string
+	if strings.Contains(strings.ToLower(req.SQL), "datetime(") {
+		funcs = append(funcs, "datetime")
+	}
+	return sqlshape.AuthorizerFacts{Compiled: true, Reads: reads, Functions: funcs}, nil
+}
+
+func (s *stubWatchEval) ReadWatermark(_ context.Context, _ *sql.Tx, _ queryengine.RouteContext, _ *sqlshape.Analysis) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
+	return queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}}, queryengine.OccurrenceWatermark{}, nil
+}
+
+func (s *stubWatchEval) Evaluate(_ context.Context, _ queryengine.RouteContext, _ *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+	return s.snap, nil
+}
+
+func (s *stubWatchEval) ValidateBasis(_ context.Context, _ queryengine.RouteContext, _ queryengine.EvalSnapshot) (bool, error) {
+	return true, nil
+}
+
+func (s *stubWatchEval) RegisterObservedInterest(_ context.Context, _ string, _ []sqlshape.RevisionInput) (map[queryengine.StoreKey]int64, error) {
+	return nil, nil
+}
+
+func (s *stubWatchEval) ReleaseObservedInterest(_ context.Context, _ string) error { return nil }
+
+func (s *stubWatchEval) CheckKnownKeys(_ context.Context, _ queryengine.RouteContext, _ *sqlshape.Analysis) (map[string]bool, error) {
+	return nil, nil
+}
+
+type stubWatchKey struct{}
+
+func (stubWatchKey) HostWatchKey() ([]byte, error) {
+	return []byte("0123456789abcdef0123456789abcdef"), nil
+}
+
+func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatchPort, *queryengine.Engine, *stubWatchEval) {
+	t.Helper()
+	cat := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
+		Relations: []recordrelations.Relation{
+			{
+				Name:        "scan_findings",
+				Database:    recordrelations.RecordsDatabase,
+				Kind:        recordrelations.SandboxKind,
+				Persistable: true,
+				Columns:     []string{"finding_id", "state"},
+				Watch: &recordrelations.Watch{
+					Kind:          recordrelations.WatchKindState,
+					RevisionScope: recordrelations.WatchScopeProject,
+					RevisionInputs: []recordrelations.WatchRevisionInput{
+						{Store: "main", Table: "scan_findings", Contract: recordrelations.WatchContractTransactional},
+					},
+					Keys: []recordrelations.WatchKey{
+						{Columns: []string{"finding_id"}, Stability: recordrelations.WatchKeyStable, Disclosure: recordrelations.WatchKeyRetained},
+					},
+				},
+			},
+		},
+	})
+	eval := &stubWatchEval{snap: snap}
+	var port *EngineWatchPort
+	eng := queryengine.NewEngine(queryengine.Config{
+		BootID:      "boot-cmd",
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: stubWatchKey{},
+		OnDelivery: func(env queryengine.DeliveryEnvelope) error {
+			if port != nil {
+				port.NotifyDelivery(env)
+			}
+			return nil
+		},
+	})
+	port = &EngineWatchPort{
+		Engine:    eng,
+		Route:     queryengine.RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"},
+		RecordsDB: true,
+	}
+	return port, eng, eval
+}
+
+func argvFields(words ...string) commandprogram.Fields {
+	out := make(commandprogram.Fields, len(words))
+	for i, w := range words {
+		out[i] = commandprogram.Field{Value: w}
+	}
+	return out
+}
+
+func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Immediate satisfied `wait "$db/records.db" "SELECT ..."` prints envelope and exits 0.
+	port, eng, eval := newTestWatchPort(t, queryengine.EvalSnapshot{
+		Columns:  []string{"finding_id", "state"},
+		Complete: true,
+		Position: queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
+		Rows: []queryengine.Row{{
+			Values:      []sqlshape.ParamValue{{Kind: sqlshape.ParamText, Text: "f1"}, {Kind: sqlshape.ParamText, Text: "open"}},
+			Persistable: true,
+		}},
+	})
+
+	wb := waitBuiltin(nil, port, nil)
+	sb := subscribeBuiltin(port)
+
+	var out bytes.Buffer
+	res, err := wb.Invoke(ctx, commandprogram.OperationRequest{
+		Argv: argvFields("wait", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
+	}, commandprogram.Streams{Output: &out})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("wait satisfied failed: status=%d err=%v", res.Status, err)
+	}
+	var env queryengine.DeliveryEnvelope
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &env); err != nil {
+		t.Fatalf("unmarshal wait stdout: %v (%s)", err, out.String())
+	}
+	if env.Reason != queryengine.DeliverySatisfied || len(env.Rows) != 1 {
+		t.Fatalf("expected DeliverySatisfied with 1 row, got reason=%s rows=%d", env.Reason, len(env.Rows))
+	}
+
+	// 2. `wait --preview` prints structured PreviewResult and registers nothing.
+	out.Reset()
+	res, err = wb.Invoke(ctx, commandprogram.OperationRequest{
+		Argv: argvFields("wait", "--preview", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
+	}, commandprogram.Streams{Output: &out})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("wait --preview failed: status=%d err=%v", res.Status, err)
+	}
+	var prev queryengine.PreviewResult
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &prev); err != nil {
+		t.Fatalf("unmarshal preview: %v", err)
+	}
+	if !prev.Admitted || prev.HoldsNow == nil || !*prev.HoldsNow {
+		t.Fatalf("expected admitted preview holding now, got %+v", prev)
+	}
+
+	// 3. Refused `wait` (clock_dependent) returns WATCH_QUERY_UNWATCHABLE with structured reason.
+	res, err = wb.Invoke(ctx, commandprogram.OperationRequest{
+		Argv: argvFields("wait", "$db/records.db", "SELECT finding_id FROM scan_findings WHERE state = datetime('now')"),
+	}, commandprogram.Streams{})
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "WATCH_QUERY_UNWATCHABLE" || reject.Data["reason"] != string(sqlshape.RefusalClockDependent) {
+		t.Fatalf("expected WATCH_QUERY_UNWATCHABLE(clock_dependent), got res=%+v err=%v", res, err)
+	}
+
+	// 4. `subscribe` prints handle + `wait <handle>`, and `subscribe --stop <handle>` cancels it.
+	eval.snap = queryengine.EvalSnapshot{
+		Columns:  []string{"finding_id", "state"},
+		Complete: true,
+		Position: queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
+	}
+	out.Reset()
+	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{
+		Argv: argvFields("subscribe", "--repeat", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
+	}, commandprogram.Streams{Output: &out})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("subscribe failed: status=%d err=%v", res.Status, err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "watch#") || lines[1] != "wait "+lines[0] {
+		t.Fatalf("expected handle + 'wait <handle>', got %q", out.String())
+	}
+	handle := lines[0]
+	sub, ok := eng.SubscriptionByHandle(handle)
+	if !ok || sub.State != queryengine.StateArmed {
+		t.Fatalf("expected armed subscription for %s, got ok=%v sub=%+v", handle, ok, sub)
+	}
+
+	out.Reset()
+	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{
+		Argv: argvFields("subscribe", "--stop", handle),
+	}, commandprogram.Streams{Output: &out})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("subscribe --stop failed: status=%d err=%v", res.Status, err)
+	}
+	if sub.State != queryengine.StateTerminal || sub.Terminal != queryengine.TerminalCanceled {
+		t.Fatalf("expected terminal(canceled) after --stop, got %s(%s)", sub.State, sub.Terminal)
+	}
+
+	// 5. Sleep cap (`coordinator_max_sleep_ms`): unsatisfied `wait` exits 124 at cap!
+	wbCapped := waitBuiltin(nil, port, func(context.Context) time.Duration { return 25 * time.Millisecond })
+	var errOut bytes.Buffer
+	res, err = wbCapped.Invoke(ctx, commandprogram.OperationRequest{
+		Argv: argvFields("wait", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
+	}, commandprogram.Streams{Output: &out, Error: &errOut})
+	if err != nil || res.Status != 124 {
+		t.Fatalf("expected exit 124 on sleep cap, got status=%d err=%v", res.Status, err)
+	}
+	if !strings.Contains(errOut.String(), "coordinator_max_sleep_ms") {
+		t.Fatalf("expected stderr to name coordinator_max_sleep_ms, got %q", errOut.String())
+	}
+}
+
+func TestSleepOperationRespectsMaxSleepCap(t *testing.T) {
+	spec := toolcontract.CommandSpecification{Name: "sleep"}
+	op := sleepOperation(spec, func(context.Context) time.Duration { return 10 * time.Millisecond })
+	prepared, err := op.Prepare(context.Background(), nil, nil, commandprogram.OperationRequest{
+		Argv: argvFields("sleep", "600"),
+	})
+	if err != nil {
+		t.Fatalf("sleep Prepare failed: %v", err)
+	}
+	var errOut bytes.Buffer
+	res, err := prepared.Invoke(context.Background(), tools.ToolContext{}, commandprogram.Streams{Error: &errOut})
+	if err != nil || res.Status != 124 {
+		t.Fatalf("expected sleep capped at 124, got status=%d err=%v", res.Status, err)
+	}
+	if !strings.Contains(errOut.String(), "coordinator_max_sleep_ms") {
+		t.Fatalf("expected stderr to name coordinator_max_sleep_ms, got %q", errOut.String())
+	}
+}

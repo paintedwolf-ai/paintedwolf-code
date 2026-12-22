@@ -285,30 +285,61 @@ type MissedInstants struct {
 	Last  time.Time `json:"last"`
 }
 
+// OccurrenceKeyRef carries durable occurrence key metadata when non-persistable
+// row content cannot be persisted across a restart, without fabricating empty
+// row shells in DeliveryEnvelope.Rows (SD21 §13).
+type OccurrenceKeyRef struct {
+	Epoch string `json:"epoch,omitempty"`
+	Seq   int64  `json:"seq"`
+}
+
+// RetainedBodyStore persists screened persistable row payloads through the
+// host retained-result store with explicit lifetime (SD21 §13).
+type RetainedBodyStore interface {
+	StoreRetainedRows(ctx context.Context, watchID, refID string, rows []Row, expiresAt time.Time) (handle string, err error)
+	LoadRetainedRows(ctx context.Context, handle string) ([]Row, error)
+	DeleteRetainedRows(ctx context.Context, handle string) error
+}
+
+// PresentationArbiter owns recipient-visible presentation under a stable
+// reservation ID so acknowledgement loss after presentation never produces a
+// duplicate recipient-visible effect (SD22 §5).
+type PresentationArbiter interface {
+	Present(ctx context.Context, reservationID string, env DeliveryEnvelope) error
+}
+
 // DeliveryEnvelope is the structured output of a subscription fire or notice (SD21 §13).
 type DeliveryEnvelope struct {
-	Handle            string             `json:"handle"`
-	WatchID           string             `json:"watch_id"`
-	StatementHash     string             `json:"statement_hash"`
-	Mode              sqlshape.Mode      `json:"mode"`
-	Reason            DeliveryReason     `json:"reason"`
-	VisibilityReason  VisibilityReason   `json:"visibility_reason,omitempty"`
-	TerminalReason    TerminalReason     `json:"terminal_reason,omitempty"`
-	PositionToken     string             `json:"position_token"`
-	Complete          bool               `json:"complete"`
-	TotalCount        int                `json:"total_count"`
-	DeliveredCount    int                `json:"delivered_count"`
-	OmittedCount      int                `json:"omitted_count"`
-	Change            *ChangeDescription `json:"change,omitempty"`
-	Overflow          *OverflowNotice    `json:"overflow,omitempty"`
-	Missed            *MissedInstants    `json:"missed,omitempty"`
-	Rows              []Row              `json:"rows,omitempty"`
-	Untrusted         bool               `json:"untrusted,omitempty"`
-	RetrievalHandle   string             `json:"retrieval_handle,omitempty"`
-	PresentationClass PresentationClass  `json:"presentation_class"`
-	PresentationID    string             `json:"presentation_id,omitempty"`
-	CausalWatchIDs    []string           `json:"causal_watch_ids,omitempty"`
-	DeliveredAt       time.Time          `json:"delivered_at"`
+	Handle                string             `json:"handle"`
+	WatchID               string             `json:"watch_id"`
+	StatementHash         string             `json:"statement_hash"`
+	Mode                  sqlshape.Mode      `json:"mode"`
+	Reason                DeliveryReason     `json:"reason"`
+	VisibilityReason      VisibilityReason   `json:"visibility_reason,omitempty"`
+	TerminalReason        TerminalReason     `json:"terminal_reason,omitempty"`
+	PositionToken         string             `json:"position_token"`
+	Complete              bool               `json:"complete"`
+	TotalCount            int                `json:"total_count"`
+	DeliveredCount        int                `json:"delivered_count"`
+	OmittedCount          int                `json:"omitted_count"`
+	CompactedCount        int                `json:"compacted_count,omitempty"`
+	EvidenceExpired       bool               `json:"evidence_expired,omitempty"`
+	Change                *ChangeDescription `json:"change,omitempty"`
+	Overflow              *OverflowNotice    `json:"overflow,omitempty"`
+	Missed                *MissedInstants    `json:"missed,omitempty"`
+	Rows                  []Row              `json:"rows,omitempty"`
+	OccurrenceKeys        []OccurrenceKeyRef `json:"occurrence_keys,omitempty"`
+	Untrusted             bool               `json:"untrusted,omitempty"`
+	RetrievalHandle       string             `json:"retrieval_handle,omitempty"`
+	RetainedBodyHandle    string             `json:"retained_body_handle,omitempty"`
+	VisibilityFingerprint string             `json:"visibility_fingerprint,omitempty"`
+	RecipientSessionID    string             `json:"recipient_session_id,omitempty"`
+	RecipientOwnerID      string             `json:"recipient_owner_id,omitempty"`
+	CapturedBootID        string             `json:"captured_boot_id,omitempty"`
+	PresentationClass     PresentationClass  `json:"presentation_class"`
+	PresentationID        string             `json:"presentation_id,omitempty"`
+	CausalWatchIDs        []string           `json:"causal_watch_ids,omitempty"`
+	DeliveredAt           time.Time          `json:"delivered_at"`
 }
 
 // RetentionCounts keeps the four loss counts strictly separate (SD21 §13).
