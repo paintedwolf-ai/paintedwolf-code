@@ -40,7 +40,7 @@ type gitFinding struct {
 
 func scanGitOneDoor(f *invariants.GoFile, inGitexec bool) []gitFinding {
 	var out []gitFinding
-	f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+	invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 		if isLookPathGit(call) {
 			out = append(out, gitFinding{call.Pos(), `LookPath("git")`})
 		} else if bin, ok := gitExecBinaryLiteral(call); ok && !inGitexec {
@@ -181,10 +181,16 @@ var gitArgv = []invariants.Invariant{{
 	Name:    "git-argv-keeps-caller-values-out-of-option-positions",
 	Anchors: []invariants.Anchor{invariants.Func("internal/gitexec", "Run"), invariants.Decl("internal/gitargv", "EndOfOptions")},
 	Check: func(r *invariants.Run) {
+		gitRun := invariants.Identity{Pkg: gitexecPkg, Name: "Run"}
 		checked := 0
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/git" }, "internal/git") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg != gitexecPkg || name != "Run" || len(call.Args) < 3 {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "gitexec.Run used as a value; its arguments cannot be checked")
+					return
+				}
+				call := ref.Node.(*ast.CallExpr)
+				if len(call.Args) < 3 {
 					return
 				}
 				lit, ok := call.Args[2].(*ast.CompositeLit)
@@ -194,7 +200,7 @@ var gitArgv = []invariants.Invariant{{
 				checked++
 				terminated := false
 				for i, elt := range lit.Elts {
-					if isArgvTerminator(f, elt) {
+					if isArgvTerminator(r, f, elt) {
 						terminated = true
 						continue
 					}
@@ -203,19 +209,23 @@ var gitArgv = []invariants.Invariant{{
 					}
 					r.ReportAt(elt.Pos(), "caller value in an option position; insert gitargv.EndOfOptions before it")
 				}
-			})
+			}, gitRun)
 		}
 		r.Expect(checked, "inline gitexec.Run argv in internal/git")
 	},
 }}
 
 // isArgvTerminator reports gitargv.EndOfOptions or a literal "--".
-func isArgvTerminator(f *invariants.GoFile, e ast.Expr) bool {
+func isArgvTerminator(r *invariants.Run, f *invariants.GoFile, e ast.Expr) bool {
 	if value, ok := invariants.StringLit(e); ok {
 		return value == "--"
 	}
-	pkg, name, ok := f.Qualified(e)
-	return ok && pkg == "github.com/lycaon/lycaon/internal/gitargv" && name == "EndOfOptions"
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "EndOfOptions" {
+		return false
+	}
+	id, ok := r.Qualified(f, sel)
+	return ok && id.Is("github.com/lycaon/lycaon/internal/gitargv", "EndOfOptions")
 }
 
 // argvConstant reports a plain string constant element.
