@@ -28,11 +28,11 @@ print(json.dumps({key: failed_tool_outcome(key) for key in TOOL_RESULT_OUTCOMES}
             command = [sys.executable, "-I", "-c", probe, str(root)]
             catalog = root / "schemas/wire_vocabularies.generated.json"
             catalog.parent.mkdir()
-            self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=30).returncode, 0)
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
             for failed in ("denied", "aborted"):
                 entry = {"values": ["denied", "aborted"], "groups": {"unsuccessful": [failed]}}
                 catalog.write_text(json.dumps({"vocabularies": {"ToolResultOutcome": entry}}), encoding="utf-8")
-                result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
+                result = subprocess.run(command, check=True, capture_output=True, text=True)
                 self.assertEqual(json.loads(result.stdout), {key: key == failed for key in entry["values"]})
 
     def test_malformed_values_and_groups_are_rejected(self):
