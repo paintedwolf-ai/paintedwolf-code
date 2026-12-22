@@ -235,183 +235,195 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 	})
 
 	t.Run("generated multi-round sequences", func(t *testing.T) {
-		files := []string{"f0.txt", "f1.txt", "f2.txt", "sub/nested.txt"}
-		type opKind int
-		const (
-			opWrite opKind = iota
-			opDelete
-			opMkdirFile
-			opRename
-			opSymlink
-		)
-		type op struct {
-			kind   opKind
-			file   string
-			target string
-			body   string
-		}
-		type betweenAction int
-		const (
-			betweenNormal betweenAction = iota
-			betweenNoOpRound
-			betweenRejectContinue
-		)
 		for seed := uint64(1); seed <= 6; seed++ {
 			t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-				initial := map[string][]byte{
-					"f0.txt": []byte("a0\nb0\nc0\n"),
-					"f1.txt": []byte("x0\ny0\nz0\n"),
-				}
-				rng := rand.New(rand.NewPCG(seed, seed*19+3))
-				rounds := make([][]op, 3)
-				between := make([]betweenAction, 2)
-				for r := range rounds {
-					for range 2 {
-						name := files[rng.IntN(len(files))]
-						switch rng.IntN(6) {
-						case 0:
-							rounds[r] = append(rounds[r], op{kind: opDelete, file: name})
-						case 1:
-							if orig, ok := initial[name]; ok {
-								rounds[r] = append(rounds[r], op{kind: opWrite, file: name, body: string(orig)})
-							} else {
-								rounds[r] = append(rounds[r], op{kind: opMkdirFile, file: name, body: fmt.Sprintf("r%d-s%d\n", r, seed)})
-							}
-						case 2:
-							rounds[r] = append(rounds[r], op{kind: opRename, file: "f1.txt", target: fmt.Sprintf("moved-%d.txt", r)})
-						case 3:
-							rounds[r] = append(rounds[r], op{kind: opSymlink, file: "link.txt", target: "f0.txt"})
-						default:
-							rounds[r] = append(rounds[r], op{kind: opWrite, file: name, body: fmt.Sprintf("a%d\nb%d\nc%d\n", r+1, rng.IntN(5), seed)})
-						}
-					}
-					if r < len(between) {
-						if r == 0 && seed%3 == 2 {
-							between[r] = betweenRejectContinue
-						} else if (int(seed)+r)%2 == 1 {
-							between[r] = betweenNoOpRound
-						} else {
-							between[r] = betweenNormal
-						}
-					}
-				}
-				applyOps := func(root string, ops []op) {
-					for _, o := range ops {
-						p := filepath.Join(root, filepath.FromSlash(o.file))
-						switch o.kind {
-						case opDelete:
-							_ = os.RemoveAll(p)
-						case opWrite, opMkdirFile:
-							testutil.FailErr(t, "mkdir "+o.file, os.MkdirAll(filepath.Dir(p), 0o755))
-							_ = os.Remove(p)
-							testutil.FailErr(t, "write "+o.file, os.WriteFile(p, []byte(o.body), 0o644))
-						case opRename:
-							if _, err := os.Lstat(p); err == nil {
-								dst := filepath.Join(root, filepath.FromSlash(o.target))
-								_ = os.RemoveAll(dst)
-								testutil.FailErr(t, "rename "+o.file, os.Rename(p, dst))
-							}
-						case opSymlink:
-							_ = os.RemoveAll(p)
-							testutil.FailErr(t, "symlink "+o.file, os.Symlink(o.target, p))
-						}
-					}
-				}
-				run := func(landEach bool) workspaceSnapshot {
-					f := newRetainedLaneFixture(t, initial, false)
-					refDir := t.TempDir()
-					for rel, body := range initial {
-						p := filepath.Join(refDir, filepath.FromSlash(rel))
-						testutil.FailErr(t, "seed ref", os.MkdirAll(filepath.Dir(p), 0o755))
-						testutil.FailErr(t, "write ref", os.WriteFile(p, body, 0o644))
-					}
-					var lastPending *api.WorkerTask
-					jobSeq := 0
-					nextJobID := func(prefix string) string {
-						jobSeq++
-						return fmt.Sprintf("%s-%d", prefix, jobSeq)
-					}
-					for r, ops := range rounds {
-						task := f.startRound(t, nextJobID("gen-r"), jobSeq == 0)
-						if landEach && lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
-							out, err := f.merge.PromoteOverlay(t.Context(), "coord", lastPending.ID, api.PromoteOverlayInput{})
-							testutil.FailErr(t, fmt.Sprintf("promote before r%d", r+1), err)
-							if out.Status != api.WorkerMergeStatusMerged {
-								t.Fatalf("promote before r%d status = %s", r+1, out.Status)
-							}
-							lastPending = nil
-						}
-						applyOps(task.WorkspaceRoot, ops)
-						applyOps(refDir, ops)
-						done := f.completeRound(t, task)
-						if done.MergeStatus == api.WorkerMergeStatusPending {
-							lastPending = done
-						}
-						// After every step: workspace holds exact composed chain,
-						// and nothing saved is reported as unsaved.
-						assertTreeByteIdentical(t, fmt.Sprintf("seed %d r%d workspace", seed, r+1), snapshotWorkspaceTree(t, refDir), snapshotWorkspaceTree(t, task.WorkspaceRoot))
-						if changed, _, handled, cErr := workspace.HasBranchChangesSinceCheckpoint(t.Context(), task.WorkspaceRoot); cErr != nil {
-							t.Fatalf("seed %d r%d HasBranchChangesSinceCheckpoint err: %v", seed, r+1, cErr)
-						} else if handled && changed {
-							t.Fatalf("seed %d r%d reported unsaved changes immediately after sealing", seed, r+1)
-						}
-
-						if r >= len(between) {
-							continue
-						}
-						switch between[r] {
-						case betweenNoOpRound:
-							// A no-op round must settle with no changes and leave the earlier result as it was.
-							noopTask := f.startRound(t, nextJobID("gen-noop"), false)
-							noopDone := f.completeRound(t, noopTask)
-							if noopDone.MergeStatus != api.WorkerMergeStatusAborted {
-								t.Fatalf("seed %d r%d no-op round merge_status = %s, want aborted", seed, r+1, noopDone.MergeStatus)
-							}
-							if lastPending != nil {
-								if prev, ok := f.queue.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
-									t.Fatalf("seed %d r%d earlier result %s changed after no-op round: %+v", seed, r+1, lastPending.ID, prev)
-								}
-							}
-							assertTreeByteIdentical(t, fmt.Sprintf("seed %d r%d post-noop workspace", seed, r+1), snapshotWorkspaceTree(t, refDir), snapshotWorkspaceTree(t, noopTask.WorkspaceRoot))
-						case betweenRejectContinue:
-							// Reject the open result and continue: lane resets cleanly from current project.
-							if lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
-								_, err := f.merge.RejectOverlay(t.Context(), "coord", lastPending.ID, "reset in generator")
-								testutil.FailErr(t, "reject in generator", err)
-								lastPending = nil
-								// Reset refDir to current project state since unlanded changes were rejected.
-								testutil.FailErr(t, "clear refDir", os.RemoveAll(refDir))
-								testutil.FailErr(t, "mkdir refDir", os.MkdirAll(refDir, 0o755))
-								for rel, entry := range snapshotWorkspaceTree(t, f.source) {
-									dst := filepath.Join(refDir, filepath.FromSlash(rel))
-									switch {
-									case entry.mode.IsDir():
-										testutil.FailErr(t, "ref mkdir", os.MkdirAll(dst, 0o755))
-									case entry.mode&os.ModeSymlink != 0:
-										testutil.FailErr(t, "ref symlink", os.Symlink(entry.linkTarget, dst))
-									default:
-										testutil.FailErr(t, "ref dir", os.MkdirAll(filepath.Dir(dst), 0o755))
-										testutil.FailErr(t, "ref write", os.WriteFile(dst, entry.content, 0o644))
-									}
-								}
-							}
-						}
-					}
-					if lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
-						out, err := f.merge.PromoteOverlay(t.Context(), "coord", lastPending.ID, api.PromoteOverlayInput{})
-						testutil.FailErr(t, "promote final", err)
-						if out.Status != api.WorkerMergeStatusMerged {
-							t.Fatalf("promote final status = %s", out.Status)
-						}
-					}
-					return snapshotWorkspaceTree(t, f.source)
-				}
-				seq := run(true)
-				finalOnly := run(false)
-				assertTreeByteIdentical(t, fmt.Sprintf("seed %d", seed), finalOnly, seq)
+				runI9GeneratedSequence(t, seed)
 			})
 		}
 	})
+}
+
+type i9OpKind int
+
+const (
+	i9OpWrite i9OpKind = iota
+	i9OpDelete
+	i9OpMkdirFile
+	i9OpRename
+	i9OpSymlink
+)
+
+type i9Op struct {
+	kind   i9OpKind
+	file   string
+	target string
+	body   string
+}
+
+type i9BetweenAction int
+
+const (
+	i9BetweenNormal i9BetweenAction = iota
+	i9BetweenNoOpRound
+	i9BetweenRejectContinue
+)
+
+func applyI9Ops(t *testing.T, root string, ops []i9Op) {
+	t.Helper()
+	for _, o := range ops {
+		p := filepath.Join(root, filepath.FromSlash(o.file))
+		switch o.kind {
+		case i9OpDelete:
+			_ = os.RemoveAll(p)
+		case i9OpWrite, i9OpMkdirFile:
+			testutil.FailErr(t, "mkdir "+o.file, os.MkdirAll(filepath.Dir(p), 0o755))
+			_ = os.Remove(p)
+			testutil.FailErr(t, "write "+o.file, os.WriteFile(p, []byte(o.body), 0o644))
+		case i9OpRename:
+			if _, err := os.Lstat(p); err == nil {
+				dst := filepath.Join(root, filepath.FromSlash(o.target))
+				_ = os.RemoveAll(dst)
+				testutil.FailErr(t, "rename "+o.file, os.Rename(p, dst))
+			}
+		case i9OpSymlink:
+			_ = os.RemoveAll(p)
+			testutil.FailErr(t, "symlink "+o.file, os.Symlink(o.target, p))
+		}
+	}
+}
+
+func resetDirToSnapshot(t *testing.T, dir string, snap workspaceSnapshot) {
+	t.Helper()
+	testutil.FailErr(t, "clear refDir", os.RemoveAll(dir))
+	testutil.FailErr(t, "mkdir refDir", os.MkdirAll(dir, 0o755))
+	for rel, entry := range snap {
+		dst := filepath.Join(dir, filepath.FromSlash(rel))
+		switch {
+		case entry.mode.IsDir():
+			testutil.FailErr(t, "ref mkdir", os.MkdirAll(dst, 0o755))
+		case entry.mode&os.ModeSymlink != 0:
+			testutil.FailErr(t, "ref symlink", os.Symlink(entry.linkTarget, dst))
+		default:
+			testutil.FailErr(t, "ref dir", os.MkdirAll(filepath.Dir(dst), 0o755))
+			testutil.FailErr(t, "ref write", os.WriteFile(dst, entry.content, 0o644))
+		}
+	}
+}
+
+func runI9GeneratedSequence(t *testing.T, seed uint64) {
+	t.Helper()
+	files := []string{"f0.txt", "f1.txt", "f2.txt", "sub/nested.txt"}
+	initial := map[string][]byte{
+		"f0.txt": []byte("a0\nb0\nc0\n"),
+		"f1.txt": []byte("x0\ny0\nz0\n"),
+	}
+	rng := rand.New(rand.NewPCG(seed, seed*19+3))
+	rounds := make([][]i9Op, 3)
+	between := make([]i9BetweenAction, 2)
+	for r := range rounds {
+		for range 2 {
+			name := files[rng.IntN(len(files))]
+			switch rng.IntN(6) {
+			case 0:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpDelete, file: name})
+			case 1:
+				if orig, ok := initial[name]; ok {
+					rounds[r] = append(rounds[r], i9Op{kind: i9OpWrite, file: name, body: string(orig)})
+				} else {
+					rounds[r] = append(rounds[r], i9Op{kind: i9OpMkdirFile, file: name, body: fmt.Sprintf("r%d-s%d\n", r, seed)})
+				}
+			case 2:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpRename, file: "f1.txt", target: fmt.Sprintf("moved-%d.txt", r)})
+			case 3:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpSymlink, file: "link.txt", target: "f0.txt"})
+			default:
+				rounds[r] = append(rounds[r], i9Op{kind: i9OpWrite, file: name, body: fmt.Sprintf("a%d\nb%d\nc%d\n", r+1, rng.IntN(5), seed)})
+			}
+		}
+		if r < len(between) {
+			if r == 0 && seed%3 == 2 {
+				between[r] = i9BetweenRejectContinue
+			} else if (int(seed)+r)%2 == 1 {
+				between[r] = i9BetweenNoOpRound
+			} else {
+				between[r] = i9BetweenNormal
+			}
+		}
+	}
+	run := func(landEach bool) workspaceSnapshot {
+		f := newRetainedLaneFixture(t, initial, false)
+		refDir := t.TempDir()
+		for rel, body := range initial {
+			p := filepath.Join(refDir, filepath.FromSlash(rel))
+			testutil.FailErr(t, "seed ref", os.MkdirAll(filepath.Dir(p), 0o755))
+			testutil.FailErr(t, "write ref", os.WriteFile(p, body, 0o644))
+		}
+		var lastPending *api.WorkerTask
+		jobSeq := 0
+		nextJobID := func(prefix string) string {
+			jobSeq++
+			return fmt.Sprintf("%s-%d", prefix, jobSeq)
+		}
+		for r, ops := range rounds {
+			task := f.startRound(t, nextJobID("gen-r"), jobSeq == 0)
+			if landEach && lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
+				out, err := f.merge.PromoteOverlay(t.Context(), "coord", lastPending.ID, api.PromoteOverlayInput{})
+				testutil.FailErr(t, fmt.Sprintf("promote before r%d", r+1), err)
+				if out.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("promote before r%d status = %s", r+1, out.Status)
+				}
+				lastPending = nil
+			}
+			applyI9Ops(t, task.WorkspaceRoot, ops)
+			applyI9Ops(t, refDir, ops)
+			done := f.completeRound(t, task)
+			if done.MergeStatus == api.WorkerMergeStatusPending {
+				lastPending = done
+			}
+			assertTreeByteIdentical(t, fmt.Sprintf("seed %d r%d workspace", seed, r+1), snapshotWorkspaceTree(t, refDir), snapshotWorkspaceTree(t, task.WorkspaceRoot))
+			if changed, _, handled, cErr := workspace.HasBranchChangesSinceCheckpoint(t.Context(), task.WorkspaceRoot); cErr != nil {
+				t.Fatalf("seed %d r%d HasBranchChangesSinceCheckpoint err: %v", seed, r+1, cErr)
+			} else if handled && changed {
+				t.Fatalf("seed %d r%d reported unsaved changes immediately after sealing", seed, r+1)
+			}
+			if r >= len(between) {
+				continue
+			}
+			switch between[r] {
+			case i9BetweenNormal:
+			case i9BetweenNoOpRound:
+				noopTask := f.startRound(t, nextJobID("gen-noop"), false)
+				noopDone := f.completeRound(t, noopTask)
+				if noopDone.MergeStatus != api.WorkerMergeStatusAborted {
+					t.Fatalf("seed %d r%d no-op round merge_status = %s, want aborted", seed, r+1, noopDone.MergeStatus)
+				}
+				if lastPending != nil {
+					if prev, ok := f.queue.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
+						t.Fatalf("seed %d r%d earlier result %s changed after no-op round: %+v", seed, r+1, lastPending.ID, prev)
+					}
+				}
+				assertTreeByteIdentical(t, fmt.Sprintf("seed %d r%d post-noop workspace", seed, r+1), snapshotWorkspaceTree(t, refDir), snapshotWorkspaceTree(t, noopTask.WorkspaceRoot))
+			case i9BetweenRejectContinue:
+				if lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
+					_, err := f.merge.RejectOverlay(t.Context(), "coord", lastPending.ID, "reset in generator")
+					testutil.FailErr(t, "reject in generator", err)
+					lastPending = nil
+					resetDirToSnapshot(t, refDir, snapshotWorkspaceTree(t, f.source))
+				}
+			}
+		}
+		if lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
+			out, err := f.merge.PromoteOverlay(t.Context(), "coord", lastPending.ID, api.PromoteOverlayInput{})
+			testutil.FailErr(t, "promote final", err)
+			if out.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promote final status = %s", out.Status)
+			}
+		}
+		return snapshotWorkspaceTree(t, f.source)
+	}
+	seq := run(true)
+	finalOnly := run(false)
+	assertTreeByteIdentical(t, fmt.Sprintf("seed %d", seed), finalOnly, seq)
 }
 
 // Invariant I21: with an earlier result landed and the project then edited,
@@ -540,71 +552,69 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 		_ = r1Done
 	})
 
-	t.Run("land with dropped file then later round edits that file", func(t *testing.T) {
-		f := newRetainedLaneFixture(t, map[string][]byte{
-			"a.txt": []byte("a-orig\n"),
-			"b.txt": []byte("b-orig\n"),
-		}, false)
+	t.Run("land with dropped file then later round edits that file", testI21DroppedFileEditedLater)
+	t.Run("keep_theirs with checkpoint refuses missing path instead of reading live workspace", testI21KeepTheirsMissingCheckpointPath)
+}
 
-		r1 := f.startRound(t, "job-drop-1", true)
-		testutil.FailErr(t, "r1 a.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a-r1\n"), 0o644))
-		testutil.FailErr(t, "r1 b.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "b.txt"), []byte("b-r1\n"), 0o644))
-		r1Done := f.completeRound(t, r1)
+func testI21DroppedFileEditedLater(t *testing.T) {
+	f := newRetainedLaneFixture(t, map[string][]byte{
+		"a.txt": []byte("a-orig\n"),
+		"b.txt": []byte("b-orig\n"),
+	}, false)
 
-		// Start Round 2 before Round 1 lands; land Round 1 with b.txt dropped.
-		r2 := f.startRound(t, "job-drop-2", false)
-		out1, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{
-			Resolutions: []api.WorkerPromoteResolution{{Path: "b.txt", Action: api.WorkerPromoteResolutionActionDrop}},
-		})
-		testutil.FailErr(t, "promote r1 dropping b.txt", err)
-		if out1.Status != api.WorkerMergeStatusMerged {
-			t.Fatalf("r1 status = %s", out1.Status)
-		}
-		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
+	r1 := f.startRound(t, "job-drop-1", true)
+	testutil.FailErr(t, "r1 a.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a-r1\n"), 0o644))
+	testutil.FailErr(t, "r1 b.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "b.txt"), []byte("b-r1\n"), 0o644))
+	r1Done := f.completeRound(t, r1)
 
-		// Round 2 edits b.txt (its base in cp2 is b-r1 while project still holds b-orig).
-		testutil.FailErr(t, "r2 b.txt", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "b.txt"), []byte("b-r2\n"), 0o644))
-		r2Done := f.completeRound(t, r2)
-
-		// Promoting Round 2 without resolution must report a conflict on b.txt rather than silently overwriting.
-		conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-		wantReject(t, err, OverlayPromoteConflictCode)
-		if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "b.txt" {
-			t.Fatalf("conflicts = %+v, want [b.txt]", conflictOut.Conflicts)
-		}
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
-
-		// Resolving b.txt with keep_theirs lands Round 2's b.txt cleanly.
-		out2, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{
-			Resolutions: []api.WorkerPromoteResolution{{Path: "b.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}},
-		})
-		testutil.FailErr(t, "promote r2 keep_theirs", err)
-		if out2.Status != api.WorkerMergeStatusMerged {
-			t.Fatalf("r2 status = %s", out2.Status)
-		}
-		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
-		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-r2\n")
+	r2 := f.startRound(t, "job-drop-2", false)
+	out1, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{{Path: "b.txt", Action: api.WorkerPromoteResolutionActionDrop}},
 	})
+	testutil.FailErr(t, "promote r1 dropping b.txt", err)
+	if out1.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("r1 status = %s", out1.Status)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
+	assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
 
-	t.Run("keep_theirs with checkpoint refuses missing path instead of reading live workspace", func(t *testing.T) {
-		f := newRetainedLaneFixture(t, map[string][]byte{
-			"a.txt": []byte("a-orig\n"),
-		}, false)
-		r1 := f.startRound(t, "job-kt-1", true)
-		testutil.FailErr(t, "r1 a.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a-r1\n"), 0o644))
-		r1Done := f.completeRound(t, r1)
+	testutil.FailErr(t, "r2 b.txt", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "b.txt"), []byte("b-r2\n"), 0o644))
+	r2Done := f.completeRound(t, r2)
 
-		// Write an unsealed file in the live workspace that is NOT in r1's checkpoint.
-		testutil.FailErr(t, "live unsealed", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "live_only.txt"), []byte("secret-live\n"), 0o644))
-		promote := PromoteRootsForTask(r1Done, f.roots)
-		_, _, err := preparePromoteResolution(promote, r1Done, f.roots, "", api.WorkerPromoteResolution{
-			Path: "live_only.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs,
-		})
-		if err == nil {
-			t.Fatal("expected preparePromoteResolution to fail for path missing from checkpoint instead of reading live workspace")
-		}
+	conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
+	wantReject(t, err, OverlayPromoteConflictCode)
+	if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "b.txt" {
+		t.Fatalf("conflicts = %+v, want [b.txt]", conflictOut.Conflicts)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
+
+	out2, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{{Path: "b.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}},
 	})
+	testutil.FailErr(t, "promote r2 keep_theirs", err)
+	if out2.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("r2 status = %s", out2.Status)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
+	assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-r2\n")
+}
+
+func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
+	f := newRetainedLaneFixture(t, map[string][]byte{
+		"a.txt": []byte("a-orig\n"),
+	}, false)
+	r1 := f.startRound(t, "job-kt-1", true)
+	testutil.FailErr(t, "r1 a.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.txt"), []byte("a-r1\n"), 0o644))
+	r1Done := f.completeRound(t, r1)
+
+	testutil.FailErr(t, "live unsealed", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "live_only.txt"), []byte("secret-live\n"), 0o644))
+	promote := PromoteRootsForTask(r1Done, f.roots)
+	_, _, err := preparePromoteResolution(promote, r1Done, f.roots, "", api.WorkerPromoteResolution{
+		Path: "live_only.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs,
+	})
+	if err == nil {
+		t.Fatal("expected preparePromoteResolution to fail for path missing from checkpoint instead of reading live workspace")
+	}
 }
 
 // Invariant I35: rejecting a result transitively rejects later rounds on the
