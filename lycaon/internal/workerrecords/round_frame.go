@@ -34,7 +34,7 @@ const (
 type RoundFrame struct {
 	WorkerID     string
 	Ordinal      int64
-	StartedBy    RoundStartedBy
+	StartedBy    api.WorkerRoundStartedBy
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
 	// Workspace is retained, refreshed or reset; empty on a first round.
@@ -211,7 +211,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			return RoundFrame{}, false, lrErr
 		}
 		if lrErr == nil {
-			if RoundStartedBy(current.StartedBy) == StartedByContinuation {
+			if api.WorkerRoundStartedBy(current.StartedBy) == api.WorkerRoundStartedByContinuation {
 				rev.DeliveredResult = latestRes.ResultID
 			}
 			if legStatus := resultLegStatus(latestRes.ResultJson); legStatus == "blocked" {
@@ -233,7 +233,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	frame := RoundFrame{
 		WorkerID:        w.ID,
 		Ordinal:         current.Ordinal,
-		StartedBy:       RoundStartedBy(current.StartedBy),
+		StartedBy:       api.WorkerRoundStartedBy(current.StartedBy),
 		Charter:         w.Charter,
 		PriorChange:     rev.PriorChange,
 		DeliveredResult: rev.DeliveredResult,

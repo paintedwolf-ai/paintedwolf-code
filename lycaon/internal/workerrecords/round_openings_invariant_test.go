@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Invariant I16: a round's frame lists the exact rows of worker_round_openings
@@ -38,7 +39,7 @@ func TestRoundFrameMatchesExactRoundOpeningsAcrossRestartAndAllStartedBy(t *test
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin tx", err)
 	r2, err := f.store.AdmitRoundTx(t.Context(), tx, host, "admit-r2", w.WorkerID, workerrecords.RoundSpec{
-		JobID: "job-2", StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local",
+		JobID: "job-2", StartedBy: api.WorkerRoundStartedByContinuation, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit continuation round 2", err)
 	testutil.FailErr(t, "commit r2", tx.Commit())
@@ -91,7 +92,7 @@ func TestRoundFrameMatchesExactRoundOpeningsAcrossRestartAndAllStartedBy(t *test
 	f.settle(t, "job-2", "")
 	f.insertJob(t, "job-3", coordSession, "child-1", "pending")
 	r3, err := restarted.AdmitRound(t.Context(), f.coord, op("admit-r3"), w.WorkerID, workerrecords.RoundSpec{
-		JobID: "job-3", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "instruction for round 3",
+		JobID: "job-3", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "instruction for round 3",
 	})
 	testutil.FailErr(t, "admit instruction round 3", err)
 	assertExactOpening(restarted, 3, []int64{c1.Seq, c2.Seq, r3.InstructionSeq})
@@ -141,7 +142,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 		tx, err := f.db.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin admit", err)
 		_, err = f.store.AdmitRoundTx(t.Context(), tx, host, nextOp("admit").ID, w.WorkerID, workerrecords.RoundSpec{
-			JobID: jobID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local",
+			JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local",
 		})
 		testutil.FailErr(t, "admit "+jobID, err)
 		testutil.FailErr(t, "commit admit", tx.Commit())

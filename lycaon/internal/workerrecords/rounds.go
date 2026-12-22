@@ -31,11 +31,11 @@ type Round struct {
 	// any change the admission made; empty when none was recorded.
 	Brief string `json:"brief,omitempty"`
 	// StartedBy names what caused this round to start: dispatch, instruction, or continuation.
-	StartedBy RoundStartedBy `json:"started_by,omitempty"`
+	StartedBy api.WorkerRoundStartedBy `json:"started_by,omitempty"`
 	// NextRound is the round ordinal admitted in this round's settlement; zero when none was.
 	NextRound int64 `json:"next_round,omitempty"`
 	// NextRefused is why a next round called for at settlement was not admitted.
-	NextRefused string `json:"next_refused,omitempty"`
+	NextRefused api.WorkerRoundNextRefused `json:"next_refused,omitempty"`
 }
 
 func roundFromRow(r db.WorkerRounds) Round {
@@ -44,21 +44,12 @@ func roundFromRow(r db.WorkerRounds) Round {
 		InstructionFirstSeq: r.InstructionFirstSeq.Int64, InstructionLastSeq: r.InstructionLastSeq.Int64,
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
 		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID, Brief: r.Brief,
-		StartedBy: RoundStartedBy(r.StartedBy), NextRound: r.NextRound.Int64, NextRefused: r.NextRefused,
+		StartedBy: api.WorkerRoundStartedBy(r.StartedBy), NextRound: r.NextRound.Int64, NextRefused: api.WorkerRoundNextRefused(r.NextRefused),
 	}
 }
 
-// RoundStartedBy names what caused a round to start.
-type RoundStartedBy string
-
-const (
-	StartedByDispatch     RoundStartedBy = "dispatch"
-	StartedByInstruction  RoundStartedBy = "instruction"
-	StartedByContinuation RoundStartedBy = "continuation"
-)
-
-func (b RoundStartedBy) valid() bool {
-	return b == StartedByDispatch || b == StartedByInstruction || b == StartedByContinuation
+func validRoundStartedBy(b api.WorkerRoundStartedBy) bool {
+	return b == api.WorkerRoundStartedByDispatch || b == api.WorkerRoundStartedByInstruction || b == api.WorkerRoundStartedByContinuation
 }
 
 // RoundSpec admits a round on a job. When Instruction is non-empty, admission
@@ -67,8 +58,8 @@ func (b RoundStartedBy) valid() bool {
 // non-empty AgentType and ScopeMode change the worker's profile and child
 // session agent together.
 type RoundSpec struct {
-	JobID               string          `json:"job_id"`
-	StartedBy           RoundStartedBy  `json:"started_by,omitempty"`
+	JobID               string                   `json:"job_id"`
+	StartedBy           api.WorkerRoundStartedBy `json:"started_by,omitempty"`
 	InstructionFirstSeq int64           `json:"instruction_first_seq,omitempty"`
 	InstructionLastSeq  int64           `json:"instruction_last_seq,omitempty"`
 	ExecutionTarget     string          `json:"execution_target"`
@@ -95,12 +86,12 @@ func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
 	spec.AgentType = strings.TrimSpace(spec.AgentType)
 	if spec.StartedBy == "" {
 		if spec.Instruction != "" {
-			spec.StartedBy = StartedByInstruction
+			spec.StartedBy = api.WorkerRoundStartedByInstruction
 		} else {
-			spec.StartedBy = StartedByDispatch
+			spec.StartedBy = api.WorkerRoundStartedByDispatch
 		}
 	}
-	if !spec.StartedBy.valid() || spec.JobID == "" || (spec.ExecutionTarget != "local" && spec.ExecutionTarget != "runner") ||
+	if !validRoundStartedBy(spec.StartedBy) || spec.JobID == "" || (spec.ExecutionTarget != "local" && spec.ExecutionTarget != "runner") ||
 		(len(spec.ReviewSubject) > 0 && !json.Valid(spec.ReviewSubject)) {
 		return RoundSpec{}, ErrInvalidRound
 	}
@@ -108,13 +99,13 @@ func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
 		return RoundSpec{}, ErrInvalidProfile
 	}
 	if spec.Instruction != "" {
-		if spec.StartedBy != StartedByInstruction || role == RoleHost || spec.InstructionFirstSeq != 0 || spec.InstructionLastSeq != 0 {
+		if spec.StartedBy != api.WorkerRoundStartedByInstruction || role == RoleHost || spec.InstructionFirstSeq != 0 || spec.InstructionLastSeq != 0 {
 			return RoundSpec{}, ErrInvalidRound
 		}
 	} else if (spec.InstructionFirstSeq == 0) != (spec.InstructionLastSeq == 0) || spec.InstructionLastSeq < spec.InstructionFirstSeq {
 		return RoundSpec{}, ErrInvalidRound
 	}
-	if (spec.StartedBy == StartedByContinuation || role == RoleHost) && (spec.Goal != "" || spec.AgentType != "") {
+	if (spec.StartedBy == api.WorkerRoundStartedByContinuation || role == RoleHost) && (spec.Goal != "" || spec.AgentType != "") {
 		return RoundSpec{}, ErrInvalidRound
 	}
 	return spec, nil
@@ -335,6 +326,23 @@ func (s *Store) RoundByJob(ctx context.Context, jobID string) (Round, bool, erro
 		return Round{}, false, err
 	}
 	return roundFromRow(r), true, nil
+}
+
+// AdmittedBySettlement reports whether jobID's round was admitted by an earlier
+// round's settlement (that earlier round's next_round names this round).
+func (s *Store) AdmittedBySettlement(ctx context.Context, jobID string) (bool, error) {
+	if s == nil {
+		return false, nil
+	}
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return false, nil
+	}
+	n, err := s.q.IsSettlementAdmittedRoundJob(ctx, jobID)
+	if err != nil {
+		return false, err
+	}
+	return n != 0, nil
 }
 
 // LatestRoundJob is the job of the latest round of the worker that ran jobID,

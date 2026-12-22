@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -88,7 +87,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 
 				res := api.WorkerResult{
 					Status:           string(api.WorkerSummaryStatusComplete),
-					Provenance:       workerstate.ResultProvenanceCompleteLeg,
+					Provenance:       api.WorkerResultProvenanceCompleteLeg,
 					CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus, Brief: "done"},
 				}
 
@@ -219,7 +218,7 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 		settle: func() {
 			_, completeErr = q.Complete(t.Context(), claimed, api.WorkerResult{
 				Status:           string(api.WorkerSummaryStatusComplete),
-				Provenance:       workerstate.ResultProvenanceCompleteLeg,
+				Provenance:       api.WorkerResultProvenanceCompleteLeg,
 				CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
 			})
 		},

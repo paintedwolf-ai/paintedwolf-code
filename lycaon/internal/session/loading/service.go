@@ -63,6 +63,7 @@ type Service struct {
 	implement       ImplementState
 	workflows       Workflow
 	workerQueue     Workers
+	workerBriefs    func(jobID string) (string, bool)
 	skillBody       SkillBodyRenderer
 	hostFacts       func(context.Context, *api.Session) (prompts.HostFacts, error)
 	screenText      func(context.Context, string, string) string
@@ -74,6 +75,7 @@ func New(sessionStore Sessions, compactionStore Compaction, turnStore Turns, wor
 }
 func (m *Service) SetWorkflow(workflow Workflow)         { m.workflows = workflow }
 func (m *Service) SetWorkers(workers Workers)            { m.workerQueue = workers }
+func (m *Service) SetWorkerBriefs(fn func(jobID string) (string, bool)) { m.workerBriefs = fn }
 func (m *Service) SetPublisher(events *events.Publisher) { m.events = events }
 func (m *Service) SetHostFacts(hostFacts func(context.Context, *api.Session) (prompts.HostFacts, error)) {
 	m.hostFacts = hostFacts

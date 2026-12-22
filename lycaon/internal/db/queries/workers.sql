@@ -559,3 +559,10 @@ WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'coordinator'
   AND r.seq IS NULL
   AND b.seq IS NULL;
+
+-- name: IsSettlementAdmittedRoundJob :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    WHERE cur.job_id = ?
+) AS INTEGER);
