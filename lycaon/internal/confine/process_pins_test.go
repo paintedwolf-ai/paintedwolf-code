@@ -240,3 +240,62 @@ func TestLaunchInputAndHandoffValidationRefusals(t *testing.T) {
 	ep := egressproxy.Endpoint{Host: "127.0.0.1", Port: 8080}
 	egressBroker.reportLoopbackOwnershipRefusal(t.Context(), "test-lineage-refusal", ep)
 }
+
+func TestConfirmProcessLaunchReleaseHookAndCanceledRead(t *testing.T) {
+	canceled, cancelNow := context.WithCancel(t.Context())
+	cancelNow()
+	pipeRead, pipeWrite, err := os.Pipe()
+	testutil.FailErr(t, "create canceled read pipe", err)
+	defer pipeWrite.Close()
+	if _, err := readLaunchRecord(canceled, pipeRead, 16); !errors.Is(err, context.Canceled) {
+		t.Fatalf("readLaunchRecord with canceled ctx = %v, want context.Canceled", err)
+	}
+
+	root := t.TempDir()
+	entry := filepath.Join(root, "tool")
+	testutil.FailErr(t, "write tool", os.WriteFile(entry, []byte("#!/bin/sh\n"), 0o700))
+	inputs, err := CaptureProcessInputs(t.Context(), entry, NativeLaunchPaths(root), pinFixtureLimits())
+	testutil.FailErr(t, "capture inputs", err)
+	defer inputs.Close()
+
+	launchCtx, cancelLaunch := context.WithCancel(t.Context())
+	defer cancelLaunch()
+	cmd := exec.Command(entry)
+	cleanup, err := BindProcessInputs(launchCtx, cmd, inputs, entry, "tool", nil, nil, func(context.Context) error { return nil })
+	testutil.FailErr(t, "bind process inputs", err)
+	defer cleanup()
+
+	raw, ok := processHandoffs.Load(cmd)
+	if !ok {
+		t.Fatal("bound command missing handoff")
+	}
+	handoff := raw.(*processHandoff)
+	// Keep one read end open because ConfirmProcessLaunch closes its own copy
+	// before writing the release byte, mirroring the child helper process.
+	releaseDupFD, err := syscall.Dup(int(handoff.releaseRead.Fd()))
+	testutil.FailErr(t, "dup release read fd", err)
+	releaseDup := os.NewFile(uintptr(releaseDupFD), "release-read-dup")
+	defer releaseDup.Close()
+	_, err = handoff.readyWrite.Write([]byte{1})
+	testutil.FailErr(t, "signal helper readiness", err)
+
+	var hookRan bool
+	hook := func(handoffCtx context.Context, target *exec.Cmd) {
+		if target != cmd {
+			return
+		}
+		hookRan = true
+		cancelLaunch()
+		<-handoffCtx.Done()
+	}
+	OnLaunchReleaseForTest.Store(&hook)
+	t.Cleanup(func() { OnLaunchReleaseForTest.Store(nil) })
+
+	err = ConfirmProcessLaunch(t.Context(), cmd)
+	if !hookRan {
+		t.Fatal("release hook did not run")
+	}
+	if !errors.Is(err, ErrLaunchAcknowledgment) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ConfirmProcessLaunch = %v, want ErrLaunchAcknowledgment wrapping context.Canceled", err)
+	}
+}
