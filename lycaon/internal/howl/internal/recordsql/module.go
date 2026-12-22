@@ -161,6 +161,9 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		}
 		pinned[c.Column] = true
 		info.Constraints[i].ArgIndex = arg
+		if t.rel.object.Columns[c.Column].Hidden {
+			info.Constraints[i].Omit = true
+		}
 		arg++
 		used = append(used, strconv.Itoa(c.Column))
 	}
