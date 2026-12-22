@@ -25,6 +25,7 @@ type packInterceptQueue struct {
 	mu             sync.Mutex
 	onBeforeCancel func(ctx context.Context, jobID string) error
 	onAfterCancel  func(ctx context.Context, jobID string)
+	onAfterCancelE func(ctx context.Context, jobID string) error
 }
 
 func (q *packInterceptQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error {
@@ -36,6 +37,7 @@ func (q *packInterceptQueue) CancelTransition(ctx context.Context, jobID string,
 	q.mu.Lock()
 	before := q.onBeforeCancel
 	after := q.onAfterCancel
+	afterErr := q.onAfterCancelE
 	q.mu.Unlock()
 	if before != nil {
 		if err := before(ctx, jobID); err != nil {
@@ -48,6 +50,11 @@ func (q *packInterceptQueue) CancelTransition(ctx context.Context, jobID string,
 	}
 	if after != nil {
 		after(ctx, jobID)
+	}
+	if afterErr != nil {
+		if lostErr := afterErr(ctx, jobID); lostErr != nil {
+			return false, lostErr
+		}
 	}
 	return won, nil
 }
@@ -374,5 +381,98 @@ func TestPackAbortStoragePreservesLegitimateCompletionThatWonFirst(t *testing.T)
 	testutil.FailErr(t, "GetBatch", err)
 	if gotBatch.Status != orchestration.TopologyBatchDone {
 		t.Fatalf("batch status = %q, want done", gotBatch.Status)
+	}
+}
+
+func TestPackAbortStorageRecoversAfterLostCancelAckAndExcludesMerge(t *testing.T) {
+	ctx := t.Context()
+	const sessionID = "coord-pack-lost-cancel-ack"
+	_, sqlQueue, iq, _, rt, orch, projectDir := newStoragePackFixture(t, "pack-lost-cancel-ack", sessionID)
+
+	type packOutcome struct {
+		res *orchestration.RunResult
+		err error
+	}
+	runDone := make(chan packOutcome, 1)
+	go func() {
+		res, err := orch.Run(ctx, orchestration.RunRequest{
+			SessionID: sessionID,
+			Topology:  storagePackSpec(2, orchestration.MergeFirstValid),
+			Input:     map[string]any{"project_dir": projectDir, "project_id": testdbseed.DefaultProjectID},
+		})
+		runDone <- packOutcome{res: res, err: err}
+	}()
+
+	batchID, units := waitForBatchAndDispatchedUnits(t, ctx, rt, sessionID, 2)
+
+	// Settle probe-0 legitimately; leave probe-1 open.
+	c1, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+	testutil.FailErr(t, "ClaimNext 1", err)
+	won, err := sqlQueue.Complete(ctx, c1, api.WorkerResult{Status: "complete", Summary: "legitimate leg"})
+	testutil.FailErr(t, "Complete 1", err)
+	if !won {
+		t.Fatal("Complete 1 lost claim")
+	}
+
+	var openJobID string
+	for _, u := range units {
+		if u.JobID != c1.ID {
+			openJobID = u.JobID
+			break
+		}
+	}
+
+	// Commit probe-1 cancellation in SQLite, then drop the acknowledgment so
+	// in-memory batchCoord never records markAbortCancel on the first Cancel.
+	lostAckErr := errors.New("lost cancel transition acknowledgment")
+	lostOnce := false
+	iq.mu.Lock()
+	iq.onAfterCancelE = func(_ context.Context, jobID string) error {
+		if jobID == openJobID && !lostOnce {
+			lostOnce = true
+			return lostAckErr
+		}
+		return nil
+	}
+	iq.mu.Unlock()
+
+	runID := orchestration.RunIDForBatchForTest(orch, batchID)
+	cancelErr := orch.Cancel(ctx, runID, orchestration.TerminationReasonHumanAbort)
+	if !errors.Is(cancelErr, lostAckErr) {
+		t.Fatalf("first Cancel error = %v, want %v", cancelErr, lostAckErr)
+	}
+
+	// Retry Cancel after the lost acknowledgment; durable abort intent + stored
+	// canceled job must reconcile to TopologyBatchAborted and exclude pack merge.
+	testutil.FailErr(t, "retry Cancel after lost ack", orch.Cancel(ctx, runID, orchestration.TerminationReasonHumanAbort))
+
+	outcome := <-runDone
+	if outcome.res != nil {
+		t.Fatalf("pack run after lost-ack abort returned result %+v, want nil (must not merge completed leg)", outcome.res)
+	}
+	var failure *orchestration.RunFailure
+	if !errors.As(outcome.err, &failure) || failure.Code != orchestration.RunFailureCodeStageFailed || failure.Stage != orchestration.TopologyBindStagePack {
+		t.Fatalf("pack run err = %v, want *RunFailure(stage_failed, pack)", outcome.err)
+	}
+
+	gotBatch, err := rt.GetBatch(ctx, batchID)
+	testutil.FailErr(t, "GetBatch", err)
+	if gotBatch.Status != orchestration.TopologyBatchAborted {
+		t.Fatalf("batch status = %q, want aborted", gotBatch.Status)
+	}
+	actor := workerrecords.Actor{
+		SessionID:   sessionID,
+		Role:        workerrecords.RoleCoordinator,
+		PrincipalID: sessionID,
+	}
+	intent, hasIntent, err := rt.Records.BatchAbortIntent(ctx, actor, batchID)
+	testutil.FailErr(t, "BatchAbortIntent", err)
+	if !hasIntent || intent.BatchID != batchID {
+		t.Fatalf("durable abort intent = (%+v, %v), want present for %q", intent, hasIntent, batchID)
+	}
+	durOutcome, hasOutcome, err := rt.Records.BatchAbortOutcome(ctx, actor, batchID)
+	testutil.FailErr(t, "BatchAbortOutcome", err)
+	if !hasOutcome || durOutcome.Status != string(orchestration.TopologyBatchAborted) {
+		t.Fatalf("durable abort outcome = (%+v, %v), want aborted", durOutcome, hasOutcome)
 	}
 }

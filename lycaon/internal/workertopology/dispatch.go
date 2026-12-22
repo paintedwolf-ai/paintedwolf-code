@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -218,12 +219,14 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	}
 	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
-	_, ok := r.batches[batchID]
+	bSnap, ok := r.batches[batchID]
 	var coord *batchCoord
 	var onWaiting func(string)
+	var sessionID string
 	if ok {
 		coord = r.batchCoordLocked(batchID)
 		onWaiting = r.onAbortWaiting
+		sessionID = bSnap.SessionID
 	}
 	r.mu.Unlock()
 	if !ok {
@@ -250,9 +253,40 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 		coord.endAbort(aborted, terminalNonAborted)
 	}()
 
+	actor := coordinatorActorForSession(sessionID)
+	preUnits, err := r.ListUnits(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	intent, err := r.recordBatchAbortIntent(ctx, actor, batchID, reason, preUnits)
+	if err != nil {
+		return err
+	}
+	if intent != nil && strings.TrimSpace(intent.Reason) != "" {
+		reason = intent.Reason
+	}
+	if r.Records != nil {
+		if out, hasOut, outErr := r.Records.BatchAbortOutcome(ctx, actor, batchID); outErr != nil {
+			return outErr
+		} else if hasOut {
+			r.mu.Lock()
+			if cur, exists := r.batches[batchID]; exists {
+				cur.Status = orchestration.TopologyBatchStatus(out.Status)
+				if strings.TrimSpace(out.Reason) != "" {
+					cur.Reason = out.Reason
+				}
+			}
+			r.mu.Unlock()
+			aborted = orchestration.TopologyBatchStatus(out.Status) == orchestration.TopologyBatchAborted
+			terminalNonAborted = !aborted && orchestration.TopologyBatchStatus(out.Status) != orchestration.TopologyBatchActive
+			return nil
+		}
+	}
+
+	cancelResult := batchAbortCancelResult(batchID, reason)
 	for _, pendingJobID := range coord.pendingJobsSnapshot() {
 		if r.Queue != nil {
-			won, err := r.Queue.CancelTransition(ctx, pendingJobID, nil)
+			won, err := r.Queue.CancelTransition(ctx, pendingJobID, cancelResult)
 			if err != nil {
 				return err
 			}
@@ -273,30 +307,33 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 		r.mu.Unlock()
 		return fmt.Errorf("topology batch %q not found", batchID)
 	}
-	b.Status = computeBatchStatus(units, b.Status)
-	if b.Status != orchestration.TopologyBatchActive {
-		if b.Status == orchestration.TopologyBatchFailed && coord.hadAbortCancel() {
-			b.Status = orchestration.TopologyBatchAborted
-			b.Reason = strings.TrimSpace(reason)
-			aborted = true
-			r.mu.Unlock()
-			return nil
+	curStatus := b.Status
+	curReason := b.Reason
+	r.mu.Unlock()
+	if computeBatchStatus(units, curStatus) != orchestration.TopologyBatchActive {
+		status, outReason, recErr := r.reconcileBatchAbort(ctx, actor, batchID, coord, units, curStatus, curReason)
+		if recErr != nil {
+			return recErr
 		}
-		aborted = b.Status == orchestration.TopologyBatchAborted
-		terminalNonAborted = !aborted
+		r.mu.Lock()
+		if cur, exists := r.batches[batchID]; exists {
+			cur.Status = status
+			if strings.TrimSpace(outReason) != "" {
+				cur.Reason = outReason
+			}
+		}
 		r.mu.Unlock()
+		aborted = status == orchestration.TopologyBatchAborted
+		terminalNonAborted = !aborted && status != orchestration.TopologyBatchActive
 		return nil
 	}
-	sessionID := b.SessionID
-	r.mu.Unlock()
 
-	actor := coordinatorActorForSession(sessionID)
 	for _, u := range units {
 		if u.Status.IsTerminal() {
 			continue
 		}
 		if u.JobID != "" && r.Queue != nil {
-			won, err := r.Queue.CancelTransition(ctx, u.JobID, nil)
+			won, err := r.Queue.CancelTransition(ctx, u.JobID, cancelResult)
 			if err != nil {
 				return err
 			}
@@ -322,18 +359,172 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	if err != nil {
 		return err
 	}
+	status, outReason, recErr := r.reconcileBatchAbort(ctx, actor, batchID, coord, finalUnits, curStatus, curReason)
+	if recErr != nil {
+		return recErr
+	}
 	r.mu.Lock()
 	if cur, exists := r.batches[batchID]; exists {
-		cur.Status = computeBatchStatus(finalUnits, cur.Status)
-		if coord.hadAbortCancel() && (cur.Status == orchestration.TopologyBatchActive || cur.Status == orchestration.TopologyBatchFailed) {
-			cur.Status = orchestration.TopologyBatchAborted
-			cur.Reason = strings.TrimSpace(reason)
+		cur.Status = status
+		if strings.TrimSpace(outReason) != "" {
+			cur.Reason = outReason
 		}
 		aborted = cur.Status == orchestration.TopologyBatchAborted
 		terminalNonAborted = !aborted && cur.Status != orchestration.TopologyBatchActive
 	}
 	r.mu.Unlock()
 	return nil
+}
+
+func (r *Runtime) recordBatchAbortIntent(
+	ctx context.Context,
+	actor workerrecords.Actor,
+	batchID, reason string,
+	units []orchestration.TopologyUnit,
+) (*workerrecords.BatchAbortIntent, error) {
+	if r.Records == nil {
+		return nil, nil
+	}
+	var preCanceledJobs []string
+	var preClosedWorkers []string
+	for _, u := range units {
+		if u.JobID != "" && r.Queue != nil {
+			if task, ok := r.Queue.Get(u.JobID); ok && task.Status == api.WorkerStatusCanceled {
+				preCanceledJobs = append(preCanceledJobs, u.JobID)
+			}
+		}
+		if u.WorkerID != "" {
+			if w, err := r.Records.Worker(ctx, actor, u.WorkerID); err == nil && w.ClosedAt != "" {
+				preClosedWorkers = append(preClosedWorkers, u.WorkerID)
+			}
+		}
+	}
+	intent, err := r.Records.RecordBatchAbortIntent(ctx, actor, workerrecords.BatchAbortIntent{
+		BatchID:            batchID,
+		Reason:             reason,
+		PreCanceledJobIDs:  preCanceledJobs,
+		PreClosedWorkerIDs: preClosedWorkers,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &intent, nil
+}
+
+func batchAbortCancelPrefix(batchID string) string {
+	return "topology:" + strings.TrimSpace(batchID) + ":abort:"
+}
+
+func batchAbortCancelResult(batchID, reason string) *api.WorkerResult {
+	return &api.WorkerResult{
+		Status:  "canceled",
+		Summary: batchAbortCancelPrefix(batchID) + strings.TrimSpace(reason),
+	}
+}
+
+func jobCanceledByBatchAbort(task *api.WorkerTask, batchID string) bool {
+	return task != nil &&
+		task.Status == api.WorkerStatusCanceled &&
+		task.Result != nil &&
+		strings.HasPrefix(task.Result.Summary, batchAbortCancelPrefix(batchID))
+}
+
+func (r *Runtime) abortWonInStorage(
+	ctx context.Context,
+	actor workerrecords.Actor,
+	batchID string,
+	intent *workerrecords.BatchAbortIntent,
+	units []orchestration.TopologyUnit,
+) (bool, error) {
+	if intent == nil || r.Records == nil {
+		return false, nil
+	}
+	for _, u := range units {
+		if u.JobID != "" && r.Queue != nil {
+			if task, ok := r.Queue.Get(u.JobID); ok && jobCanceledByBatchAbort(task, batchID) && !slices.Contains(intent.PreCanceledJobIDs, u.JobID) {
+				return true, nil
+			}
+		}
+		if u.WorkerID != "" && !slices.Contains(intent.PreClosedWorkerIDs, u.WorkerID) {
+			opID := "topology:" + batchID + ":abort:" + u.ID
+			_, _, ok, err := r.Records.Operation(ctx, actor, opID)
+			if err != nil {
+				return false, err
+			}
+			if ok {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (r *Runtime) reconcileBatchAbort(
+	ctx context.Context,
+	actor workerrecords.Actor,
+	batchID string,
+	coord *batchCoord,
+	units []orchestration.TopologyUnit,
+	currentStatus orchestration.TopologyBatchStatus,
+	currentReason string,
+) (orchestration.TopologyBatchStatus, string, error) {
+	status := computeBatchStatus(units, currentStatus)
+	reason := strings.TrimSpace(currentReason)
+	if r.Records != nil {
+		if out, ok, err := r.Records.BatchAbortOutcome(ctx, actor, batchID); err != nil {
+			return currentStatus, reason, err
+		} else if ok {
+			outStatus := orchestration.TopologyBatchStatus(out.Status)
+			if outStatus == orchestration.TopologyBatchAborted {
+				coord.markAborted()
+			}
+			return outStatus, strings.TrimSpace(out.Reason), nil
+		}
+		intent, hasIntent, err := r.Records.BatchAbortIntent(ctx, actor, batchID)
+		if err != nil {
+			return currentStatus, reason, err
+		}
+		if hasIntent {
+			abortWon := coord.hadAbortCancel()
+			if !abortWon {
+				abortWon, err = r.abortWonInStorage(ctx, actor, batchID, &intent, units)
+				if err != nil {
+					return currentStatus, reason, err
+				}
+			}
+			if status != orchestration.TopologyBatchActive {
+				if abortWon && status == orchestration.TopologyBatchFailed {
+					status = orchestration.TopologyBatchAborted
+					if reason == "" {
+						reason = strings.TrimSpace(intent.Reason)
+					}
+					coord.markAborted()
+				}
+				recorded, recErr := r.Records.RecordBatchAbortOutcome(ctx, actor, workerrecords.BatchAbortOutcome{
+					BatchID: batchID,
+					Status:  string(status),
+					Reason:  reason,
+				})
+				if recErr != nil {
+					return currentStatus, reason, recErr
+				}
+				recStatus := orchestration.TopologyBatchStatus(recorded.Status)
+				if recStatus == orchestration.TopologyBatchAborted {
+					coord.markAborted()
+				}
+				return recStatus, strings.TrimSpace(recorded.Reason), nil
+			}
+			return status, reason, nil
+		}
+	}
+	if status == orchestration.TopologyBatchFailed && coord.hadAbortCancel() {
+		status = orchestration.TopologyBatchAborted
+		if reason == "" {
+			reason = coord.reason()
+		}
+		coord.markAborted()
+	}
+	return status, reason, nil
 }
 
 func (r *Runtime) WorkflowWorkStatuses(

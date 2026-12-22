@@ -447,15 +447,18 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 func (r *Runtime) GetBatch(ctx context.Context, batchID string) (*orchestration.TopologyBatch, error) {
 	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
-	_, ok := r.batches[batchID]
+	bSnap, ok := r.batches[batchID]
 	var coord *batchCoord
+	var sessionID string
 	if ok {
 		coord = r.batchCoordLocked(batchID)
+		sessionID = bSnap.SessionID
 	}
 	r.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
 	}
+	actor := coordinatorActorForSession(sessionID)
 	for {
 		if err := coord.waitAbortIdle(ctx); err != nil {
 			return nil, err
@@ -473,19 +476,27 @@ func (r *Runtime) GetBatch(ctx context.Context, batchID string) (*orchestration.
 			r.mu.Unlock()
 			return nil, fmt.Errorf("topology batch %q not found", batchID)
 		}
+		curStatus := b.Status
+		curReason := b.Reason
+		r.mu.Unlock()
+		status, outReason, err := r.reconcileBatchAbort(ctx, actor, batchID, coord, units, curStatus, curReason)
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		b, ok = r.batches[batchID]
+		if !ok {
+			r.mu.Unlock()
+			return nil, fmt.Errorf("topology batch %q not found", batchID)
+		}
 		if coord.isActivelyAborting() {
 			r.mu.Unlock()
 			continue
 		}
-		status := computeBatchStatus(units, b.Status)
-		if status == orchestration.TopologyBatchFailed && coord.hadAbortCancel() {
-			status = orchestration.TopologyBatchAborted
-			if strings.TrimSpace(b.Reason) == "" {
-				b.Reason = coord.reason()
-			}
-			coord.markAborted()
-		}
 		b.Status = status
+		if strings.TrimSpace(outReason) != "" {
+			b.Reason = outReason
+		}
 		out := *b
 		r.mu.Unlock()
 		return &out, nil
