@@ -30,6 +30,20 @@ func TurnReach(tc ToolContext) toolreach.Request {
 		WithSchemas(tc.Turn.TurnOfferedToolSchemas)
 }
 
+// CanCallTool reports whether the "can_<tool>" recovery fact is true on request.
+func CanCallTool(request toolreach.Request, tool string) bool {
+	if request.Status(tool) == toolreach.Callable {
+		return true
+	}
+	if !toolcontract.IsCommandOperation(tool) {
+		return false
+	}
+	if forms, ok := toolcontract.RetiredCommandForms(tool); ok && len(forms) > 0 {
+		return request.Program(forms[0])
+	}
+	return request.Program(tool)
+}
+
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.
 func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	if snapshot, ok := ctx.Value(recoveryContractKey{gc.Invocation.Tool}).(toolcontract.ToolCapabilitySnapshot); ok {
@@ -76,16 +90,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	for _, fact := range oar.CanCallFacts() {
 		tool := strings.TrimPrefix(fact, "can_")
 		put(fact, func(*oar.GuardContext) any {
-			if request.Status(tool) == toolreach.Callable {
-				return true
-			}
-			if !toolcontract.IsCommandOperation(tool) {
-				return false
-			}
-			if forms, ok := toolcontract.RetiredCommandForms(tool); ok && len(forms) > 0 {
-				return request.Program(forms[0])
-			}
-			return request.Program(tool)
+			return CanCallTool(request, tool)
 		})
 	}
 }

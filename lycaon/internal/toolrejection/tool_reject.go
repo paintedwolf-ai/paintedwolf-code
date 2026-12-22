@@ -21,7 +21,23 @@ const (
 	OutboundSecretDeniedCode = "OUTBOUND_SECRET_DENIED"
 	// OutboundSecretScreenFailedCode means review could not be requested.
 	OutboundSecretScreenFailedCode = "OUTBOUND_SECRET_SCREEN_FAILED"
+	// WorkerMessageTooLargeCode is the typed rejection code for an oversized worker message.
+	WorkerMessageTooLargeCode = "WORKER_MESSAGE_TOO_LARGE"
 )
+
+// WorkerMessageTooLarge builds the typed rejection for a worker message whose
+// framed UTF-8 byte length exceeds limit.
+func WorkerMessageTooLarge(tool, field string, bytes, limit int) *ToolReject {
+	return &ToolReject{
+		Code: WorkerMessageTooLargeCode,
+		Data: map[string]any{
+			"tool":            tool,
+			"rejection_field": field,
+			"bytes":           bytes,
+			"cap":             limit,
+		},
+	}
+}
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {

@@ -180,6 +180,9 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		if err != nil {
 			return RoundStartReceipt{}, err
 		}
+		if err := checkMessageSize(Message{Seq: w.NextMessageSeq, Body: start.Instruction}, ""); err != nil {
+			return RoundStartReceipt{}, err
+		}
 		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
 			return RoundStartReceipt{}, ErrRoundUnsettled
 		} else if !db.IsNoRows(err) {

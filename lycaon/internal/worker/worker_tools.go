@@ -88,6 +88,10 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		var started api.WorkerTask
 		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
 		if err != nil {
+			var tooLarge *workerrecords.MessageTooLargeError
+			if errors.As(err, &tooLarge) {
+				return "", toolrejection.WorkerMessageTooLarge(InstructWorkerTool, "instructions", tooLarge.Bytes, tooLarge.Cap)
+			}
 			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
 		if tctx.Effects.Out != nil {
