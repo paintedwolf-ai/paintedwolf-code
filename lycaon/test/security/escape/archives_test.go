@@ -3,8 +3,14 @@
 package escape
 
 import (
+	"archive/zip"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,7 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func buildArchiveWithDraftSymlink(t *testing.T, linkRel, linkTarget string) (archiveFile string, sourceConfig string) {
+func captureDraftLink(t *testing.T, linkRel, linkTarget string) (string, backup.Manifest, error) {
 	t.Helper()
 	ctx := t.Context()
 	configDir := t.TempDir()
@@ -30,16 +36,22 @@ func buildArchiveWithDraftSymlink(t *testing.T, linkRel, linkTarget string) (arc
 	testutil.FailErr(t, "mkdir link parent", os.MkdirAll(filepath.Dir(linkAbs), 0o700))
 	testutil.FailErr(t, "create symlink", os.Symlink(linkTarget, linkAbs))
 
-	archiveFile = filepath.Join(t.TempDir(), "backup.zip")
-	_, err := backup.Create(ctx, backup.CreateOpts{
+	archiveFile := filepath.Join(t.TempDir(), "backup.zip")
+	manifest, err := backup.Create(ctx, backup.CreateOpts{
 		ConfigDir:         configDir,
 		SQLDB:             sqlDB,
 		DBPath:            dbPath,
 		AppVersion:        "test",
 		SchemaUserVersion: db.SchemaVersion,
 	}, archiveFile)
+	return archiveFile, manifest, err
+}
+
+func buildArchiveWithDraftSymlink(t *testing.T, linkRel, linkTarget string) (string, backup.Manifest) {
+	t.Helper()
+	path, manifest, err := captureDraftLink(t, linkRel, linkTarget)
 	testutil.FailErr(t, "create backup archive", err)
-	return archiveFile, configDir
+	return path, manifest
 }
 
 func freshRestoreTarget(t *testing.T) (configDir string, dbPath string) {
@@ -54,69 +66,83 @@ func freshRestoreTarget(t *testing.T) (configDir string, dbPath string) {
 	return configDir, dbPath
 }
 
-// Backup archive containing a symbolic link with an absolute target
-// fails the whole restore before publication, naming the archive entry.
-func TestRestoreRejectsAbsoluteSymlinkTarget(t *testing.T) {
-	t.Parallel()
-	const linkRel = "drafts/project-1/escape-abs"
-	archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, "/etc/passwd")
-	restoreDir, dbPath := freshRestoreTarget(t)
-
-	_, err := backup.Stage(t.Context(), backup.StageOpts{
-		ConfigDir:     restoreDir,
-		DBPath:        dbPath,
-		ArchivePath:   archiveFile,
-		SchemaVersion: db.SchemaVersion,
-	})
-	if err == nil {
-		t.Fatal("Stage accepted backup archive with absolute symlink target")
+// Keep payload integrity valid so Stage must evaluate the target itself.
+func archiveWithReplacedLink(t *testing.T, path string, manifest backup.Manifest, linkRel, target string) string {
+	t.Helper()
+	manifest.Files = slices.Clone(manifest.Files)
+	for i, entry := range manifest.Files {
+		if entry.RelPath == linkRel {
+			manifest.Files[i].Size = int64(len(target))
+			manifest.Files[i].SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(target)))
+		}
 	}
-	if !strings.Contains(err.Error(), linkRel) {
-		t.Fatalf("Stage error %q does not name archive entry %q", err.Error(), linkRel)
+	raw, err := json.Marshal(manifest)
+	testutil.FailErr(t, "encode archive manifest", err)
+	source, err := zip.OpenReader(path)
+	testutil.FailErr(t, "open source archive", err)
+	out, err := os.CreateTemp(t.TempDir(), "backup-*.zip")
+	testutil.FailErr(t, "create archive", err)
+	writer := zip.NewWriter(out)
+	for _, entry := range source.File {
+		var body []byte
+		switch entry.Name {
+		case "manifest.json":
+			body = raw
+		case linkRel:
+			body = []byte(target)
+		default:
+			testutil.FailErr(t, "copy archive entry", writer.Copy(entry))
+			continue
+		}
+		dst, err := writer.Create(entry.Name)
+		testutil.FailErr(t, "create archive entry", err)
+		_, err = dst.Write(body)
+		testutil.FailErr(t, "write archive entry", err)
 	}
-	if _, statErr := os.Lstat(backup.PendingMarkerPath(restoreDir)); !os.IsNotExist(statErr) {
-		t.Fatalf("pending marker published despite rejected symlink: %v", statErr)
-	}
-	got, readErr := os.ReadFile(filepath.Join(restoreDir, "drafts", "existing.txt"))
-	testutil.FailErr(t, "read existing sentinel", readErr)
-	if string(got) != "untouched" {
-		t.Fatalf("live config modified before publication: %q", got)
-	}
+	testutil.FailErr(t, "close source", source.Close())
+	testutil.FailErr(t, "finish archive", writer.Close())
+	testutil.FailErr(t, "close archive", out.Close())
+	return out.Name()
 }
 
-// Backup archive containing a symbolic link with a ".." component or
-// resolving outside the restore root fails the whole restore before publication.
-func TestRestoreRejectsParentTraversalSymlinkTarget(t *testing.T) {
+func TestBackupRejectsUnsafeSymlinkTargets(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name   string
-		target string
-	}{
-		{name: "direct parent traversal", target: "../../../etc/passwd"},
-		{name: "nested parent traversal", target: "scripts/../../outside"},
-		{name: "in-root parent traversal component", target: "scripts/../scripts/run"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			const linkRel = "drafts/project-1/escape-dotdot"
-			archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, tc.target)
+	const linkRel = "drafts/project-1/run"
+	path, manifest := buildArchiveWithDraftSymlink(t, linkRel, "scripts/run")
+	for name, target := range map[string]string{
+		"absolute":                 filepath.Join(t.TempDir(), "outside"),
+		"direct parent traversal":  "../../../outside",
+		"nested parent traversal":  "scripts/../../outside",
+		"in-root parent traversal": "scripts/../scripts/run",
+	} {
+		t.Run(name+"/capture", func(t *testing.T) {
+			dest, _, err := captureDraftLink(t, linkRel, target)
+			if !errors.Is(err, backup.ErrCaptureIncomplete) || !strings.Contains(err.Error(), linkRel) {
+				t.Fatalf("capture of unsafe link %q: %v", target, err)
+			}
+			if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+				t.Fatalf("unsafe archive published: %v", err)
+			}
+		})
+		t.Run(name+"/restore", func(t *testing.T) {
+			archive := archiveWithReplacedLink(t, path, manifest, linkRel, target)
 			restoreDir, dbPath := freshRestoreTarget(t)
-
 			_, err := backup.Stage(t.Context(), backup.StageOpts{
 				ConfigDir:     restoreDir,
 				DBPath:        dbPath,
-				ArchivePath:   archiveFile,
+				ArchivePath:   archive,
 				SchemaVersion: db.SchemaVersion,
 			})
-			if err == nil {
-				t.Fatalf("Stage accepted backup archive with symlink target %q", tc.target)
+			if !errors.Is(err, backup.ErrInvalid) || !strings.Contains(err.Error(), linkRel) {
+				t.Fatalf("restore of unsafe link %q: %v", target, err)
 			}
-			if !strings.Contains(err.Error(), linkRel) {
-				t.Fatalf("Stage error %q does not name archive entry %q", err.Error(), linkRel)
+			if _, err := os.Lstat(backup.PendingMarkerPath(restoreDir)); !os.IsNotExist(err) {
+				t.Fatalf("pending marker published despite rejected symlink: %v", err)
 			}
-			if _, statErr := os.Lstat(backup.PendingMarkerPath(restoreDir)); !os.IsNotExist(statErr) {
-				t.Fatalf("pending marker published despite rejected symlink: %v", statErr)
+			got, err := os.ReadFile(filepath.Join(restoreDir, "drafts", "existing.txt"))
+			testutil.FailErr(t, "read existing sentinel", err)
+			if string(got) != "untouched" {
+				t.Fatalf("live config modified before publication: %q", got)
 			}
 		})
 	}
@@ -232,7 +258,8 @@ func TestRestoreKeepsRelativeSymlinkToMissingDestination(t *testing.T) {
 	t.Parallel()
 	const linkRel = "drafts/project-1/future-link"
 	const linkTarget = "scripts/not-yet-created"
-	archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, linkTarget)
+	path, manifest := buildArchiveWithDraftSymlink(t, linkRel, "scripts/run")
+	archiveFile := archiveWithReplacedLink(t, path, manifest, linkRel, linkTarget)
 	restoreDir, dbPath := freshRestoreTarget(t)
 
 	for _, dir := range localdata.BackupRelDirs() {
