@@ -418,8 +418,11 @@ func TestPrefixPathNamedModulesAndConfinedSets(t *testing.T) {
 			"lib/ext.js":    "export { realFn as extFn } from './target.js';\n",
 			"lib/target.js": "export function realFn() { return 2; }\n",
 		}
-		const qCalls = "SELECT caller, callee, path FROM calls WHERE path LIKE 'src/%' ORDER BY 1,2,3;"
-		const qUnres = "SELECT path, spelling, reason FROM unresolved_calls WHERE path LIKE 'src/%' ORDER BY 1,2,3;"
+		// Prefix 'src' (without trailing '/') provably confines every path that
+		// dotted() maps to 'src.local' (both src/local.js and src.local.js),
+		// while 'lib.ext' remains outside scope.
+		const qCalls = "SELECT caller, callee, path FROM calls WHERE path LIKE 'src%' ORDER BY 1,2,3;"
+		const qUnres = "SELECT path, spelling, reason FROM unresolved_calls WHERE path LIKE 'src%' ORDER BY 1,2,3;"
 
 		s := openPrefixSession(t, prefixView{workspace: w})
 		defer s.close()
@@ -433,12 +436,164 @@ func TestPrefixPathNamedModulesAndConfinedSets(t *testing.T) {
 		noIdxCalls := refused.run(1<<40, qCalls)
 		noIdxUnres := refused.run(1<<40, qUnres)
 		if len(noIdxCalls.rows) != 1 || !strings.Contains(noIdxCalls.rows[0], "localFn") {
-			t.Fatalf("JS without index should still resolve confined src/local.js: got %v", noIdxCalls.rows)
+			t.Fatalf("JS without index should still resolve provably confined src.local under 'src%%': got %v", noIdxCalls.rows)
 		}
 		if len(noIdxUnres.rows) != 1 || !strings.HasSuffix(noIdxUnres.rows[0], "|outside_scope") {
 			t.Fatalf("JS without index outside import should be outside_scope: got %v", noIdxUnres.rows)
 		}
 	})
+}
+
+// TestPrefixDottedPathCollisionPreservesUncertainty verifies that when dotted()
+// collapses '/' and literal '.' to the same module name (for example src/lib.js
+// and src.lib.js both indexing as src.lib), a 'src/' prefix never falsely
+// assumes confinement without a complete export index, across every applicable
+// path-named catalog provider.
+func TestPrefixDottedPathCollisionPreservesUncertainty(t *testing.T) {
+	cases := []struct {
+		lang            string
+		base            workspace
+		competingPath   string
+		competingText   string
+		wantAmbigReason string
+		wantCallee      string
+	}{
+		{
+			lang: "javascript",
+			base: workspace{
+				"src/app.js": "import { ping } from './lib.js';\nfunction run() { return ping(); }\n",
+				"src/lib.js": "export function ping() { return 1; }\n",
+			},
+			competingPath:   "src.lib.js",
+			competingText:   "export function ping() { return 2; }\n",
+			wantAmbigReason: "ambiguous_module",
+			wantCallee:      "src.lib.ping",
+		},
+		{
+			lang: "typescript",
+			base: workspace{
+				"src/app.ts": "import { ping } from './lib.ts';\nfunction run(): number { return ping(); }\n",
+				"src/lib.ts": "export function ping(): number { return 1; }\n",
+			},
+			competingPath:   "src.lib.ts",
+			competingText:   "export function ping(): number { return 2; }\n",
+			wantAmbigReason: "ambiguous_module",
+			wantCallee:      "src.lib.ping",
+		},
+		{
+			lang: "go",
+			base: workspace{
+				"src/app/main.go": "package app\nimport \"src/lib\"\nfunc Run() { lib.Ping() }\n",
+				"src/lib/a.go":    "package lib\nfunc Ping() {}\n",
+			},
+			competingPath:   "src.lib/b.go",
+			competingText:   "package lib\nfunc Ping() {}\n",
+			wantAmbigReason: "ambiguous_import",
+			wantCallee:      "src.lib.Ping",
+		},
+		{
+			lang: "rust",
+			base: workspace{
+				"src/app.rs": "use src::lib::ping;\nfn run() { ping(); }\n",
+				"src/lib.rs": "pub fn ping() {}\n",
+			},
+			competingPath:   "src.lib.rs",
+			competingText:   "pub fn ping() {}\n",
+			wantAmbigReason: "ambiguous_import",
+			wantCallee:      "src.lib.ping",
+		},
+		{
+			lang: "dart",
+			base: workspace{
+				"src/app.dart": "import 'lib.dart' show ping;\nvoid run() { ping(); }\n",
+				"src/lib.dart": "void ping() {}\n",
+			},
+			competingPath:   "src.lib.dart",
+			competingText:   "void ping() {}\n",
+			wantAmbigReason: "ambiguous_import",
+			wantCallee:      "src.lib.ping",
+		},
+	}
+
+	const qSlashCalls = "SELECT caller, callee, callee_id, path FROM calls WHERE path LIKE 'src/%' ORDER BY 1,2,3,4;"
+	const qSlashCTE = "WITH c AS (SELECT caller, callee, callee_id, path FROM calls) SELECT caller, callee, callee_id, path FROM c WHERE path LIKE 'src/%' ORDER BY 1,2,3,4;"
+	const qSlashUnres = "SELECT path, reason FROM unresolved_calls WHERE path LIKE 'src/%' ORDER BY 1,2;"
+	const qNoSlashCalls = "SELECT caller, callee, callee_id, path FROM calls WHERE path LIKE 'src%' ORDER BY 1,2,3,4;"
+
+	for _, tc := range cases {
+		t.Run(tc.lang, func(t *testing.T) {
+			colliding := workspace{}
+			for k, v := range tc.base {
+				colliding[k] = v
+			}
+			colliding[tc.competingPath] = tc.competingText
+
+			// 1. Complete inventory with competing outside file + export index:
+			// pushed prefix matches full CTE (ambiguous, 0 resolved calls).
+			fullSess := openPrefixSession(t, prefixView{workspace: colliding})
+			defer fullSess.close()
+			cteColl := fullSess.run(1<<40, qSlashCTE)
+			idxColl := fullSess.run(1<<40, qSlashCalls)
+			idxUnres := fullSess.run(1<<40, qSlashUnres)
+			if len(cteColl.rows) != 0 || len(idxColl.rows) != 0 {
+				t.Fatalf("complete colliding inventory should have 0 resolved calls: cte=%v idx=%v", cteColl.rows, idxColl.rows)
+			}
+			if len(idxUnres.rows) != 1 || !strings.HasSuffix(idxUnres.rows[0], "|"+tc.wantAmbigReason) {
+				t.Fatalf("complete colliding inventory unresolved: got %v, want %s", idxUnres.rows, tc.wantAmbigReason)
+			}
+
+			// 2. Complete inventory with competing outside file + index refused:
+			// 'src/' must report outside_scope, never falsely resolving to src/lib.
+			refColl := openIndexRefusedSession(t, prefixView{workspace: colliding})
+			defer refColl.close()
+			refCalls := refColl.run(1<<40, qSlashCalls)
+			refUnres := refColl.run(1<<40, qSlashUnres)
+			if len(refCalls.rows) != 0 || !refCalls.incomplete || refCalls.status != 3 {
+				t.Fatalf("refused colliding calls must be empty and incomplete: rows=%v incomplete=%v status=%d", refCalls.rows, refCalls.incomplete, refCalls.status)
+			}
+			if len(refUnres.rows) != 1 || !strings.HasSuffix(refUnres.rows[0], "|outside_scope") {
+				t.Fatalf("refused colliding unresolved: got %v, want outside_scope", refUnres.rows)
+			}
+
+			// 3. Partial whole inventory (prefix 'src/' itself is fully listed):
+			// 'src/' must still report outside_scope, never falsely resolving.
+			partColl := openPrefixSession(t, prefixView{workspace: colliding, partial: true})
+			defer partColl.close()
+			partCalls := partColl.run(1<<40, qSlashCalls)
+			partUnres := partColl.run(1<<40, qSlashUnres)
+			if len(partCalls.rows) != 0 || !partCalls.incomplete || partCalls.status != 3 {
+				t.Fatalf("partial colliding calls must be empty and incomplete: rows=%v incomplete=%v status=%d", partCalls.rows, partCalls.incomplete, partCalls.status)
+			}
+			if len(partUnres.rows) != 1 || !strings.HasSuffix(partUnres.rows[0], "|outside_scope") {
+				t.Fatalf("partial colliding unresolved: got %v, want outside_scope", partUnres.rows)
+			}
+
+			// 4. Complete inventory without competing file:
+			// with export index, 'src/' resolves to the exact full callee_id;
+			// without index, 'src/' is outside_scope (cannot rule out src.lib.*),
+			// while 'src%' (which provably covers both src/lib.* and src.lib.*)
+			// still resolves to the exact same callee_id.
+			cleanSess := openPrefixSession(t, prefixView{workspace: tc.base})
+			defer cleanSess.close()
+			wantClean := cleanSess.run(1<<40, qSlashCTE)
+			gotClean := cleanSess.run(1<<40, qSlashCalls)
+			if len(wantClean.rows) != 1 || !strings.Contains(wantClean.rows[0], "|"+tc.wantCallee+"|") || !slices.Equal(gotClean.rows, wantClean.rows) {
+				t.Fatalf("clean with index: got=%v want=%v (callee %s)", gotClean.rows, wantClean.rows, tc.wantCallee)
+			}
+
+			refClean := openIndexRefusedSession(t, prefixView{workspace: tc.base})
+			defer refClean.close()
+			refSlash := refClean.run(1<<40, qSlashCalls)
+			refSlashUnres := refClean.run(1<<40, qSlashUnres)
+			if len(refSlash.rows) != 0 || !refSlash.incomplete || len(refSlashUnres.rows) != 1 || !strings.HasSuffix(refSlashUnres.rows[0], "|outside_scope") {
+				t.Fatalf("clean refused 'src/': calls=%v incomplete=%v unres=%v, want outside_scope", refSlash.rows, refSlash.incomplete, refSlashUnres.rows)
+			}
+			refConfined := refClean.run(1<<40, qNoSlashCalls)
+			if !slices.Equal(refConfined.rows, wantClean.rows) {
+				t.Fatalf("clean refused 'src%%' (provably confined): got=%v want=%v", refConfined.rows, wantClean.rows)
+			}
+		})
+	}
 }
 
 // TestPrefixExportIndexMatchesFullAnswerWithLeftOutOutsideFile verifies that an

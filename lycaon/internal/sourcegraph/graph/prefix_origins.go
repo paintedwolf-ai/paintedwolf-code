@@ -172,17 +172,39 @@ func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certain
 }
 
 // moduleConfinedToPrefix reports whether every file path that can produce
-// module in lang must match prefix. Python is never confined because an unread
-// file outside prefix can mutate any imported module.
+// module in lang under dotted() must satisfy relation.MatchesPrefix(path, prefix).
+//
+// Because dotted() collapses '/' and literal '.' to '.', any '.' in module can
+// match either '/' or '.' in an admissible path, so prefix cannot prove
+// confinement across a '.' boundary. Python is never confined because an unread
+// file outside prefix can mutate any imported module or define a package root.
 func moduleConfinedToPrefix(lang, module, prefix string) bool {
-	if lang == "python" {
+	if lang == "python" || module == "" || prefix == "" {
 		return false
 	}
-	modPath := strings.ReplaceAll(module, ".", "/")
-	if lang == "go" {
-		return goDirConfinedToPrefix(modPath, prefix)
+	if len(prefix) > len(module) {
+		if lang == "go" && len(prefix) == len(module)+1 && prefix[len(module)] == '/' {
+			prefix = prefix[:len(module)]
+		} else {
+			return false
+		}
 	}
-	return relation.MatchesPrefix(modPath+".", prefix)
+	for i := range len(prefix) {
+		if module[i] == '.' {
+			return false
+		}
+		a, b := module[i], prefix[i]
+		if 'A' <= a && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if 'A' <= b && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
 }
 
 func goDirConfinedToPrefix(dir, prefix string) bool {
