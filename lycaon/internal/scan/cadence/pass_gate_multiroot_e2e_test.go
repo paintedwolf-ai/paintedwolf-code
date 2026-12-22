@@ -183,11 +183,11 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 			RuleID:  ruleID,
 			Level:   api.FindingLevelHigh,
 			Message: "nonempty finding for " + path,
-			Tool:    api.SecurityToolInfo{DriverID: "lycaon-sast"},
-			Fingerprints: api.SecurityFingerprints{
+			Tool:    api.ToolDescriptor{DriverID: "lycaon-sast"},
+			Fingerprints: api.SecurityFindingFingerprints{
 				Primary: fp,
 			},
-			Locations: []api.FindingLocation{{URI: path, StartLine: line}},
+			Locations: []api.SecurityFindingLocation{{URI: path, StartLine: line}},
 		}}
 		return &scanoutput.Result{FindingsCount: len(findings), Findings: findings}
 	}
