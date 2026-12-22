@@ -34,7 +34,7 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 	wasmBytes, err := os.ReadFile(wasmPath)
 	testutil.FailErr(t, "read python.wasm", err)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
 		WasmBytes:           wasmBytes,
 		ImageDir:            imageDir,
@@ -67,7 +67,7 @@ func TestCPythonWASIManifestAndImportAudit(t *testing.T) {
 
 func TestCPythonWASITrustedBootstrapCompletionAndAbruptExit(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("normal completion", func(t *testing.T) {
 		var stdout bytes.Buffer
@@ -78,7 +78,6 @@ func TestCPythonWASITrustedBootstrapCompletionAndAbruptExit(t *testing.T) {
 			Code:        "import sys; print('hello-wasi', sys.version_info[:2])",
 			Stdout:      &stdout,
 			Workspace:   ws,
-			Limits:      ResourceLimits{Timeout: 30 * time.Second},
 		})
 		testutil.FailErr(t, "execute normal CPython", err)
 		if !res.CleanCompletion || res.ExitCode != 0 {
@@ -96,7 +95,6 @@ func TestCPythonWASITrustedBootstrapCompletionAndAbruptExit(t *testing.T) {
 			Mode:        ModeCode,
 			Code:        "import os; os._exit(0)",
 			Workspace:   ws,
-			Limits:      ResourceLimits{Timeout: 30 * time.Second},
 		})
 		testutil.FailErr(t, "execute os._exit(0)", err)
 		if res.ExitCode != 0 {
@@ -115,7 +113,6 @@ func TestCPythonWASITrustedBootstrapCompletionAndAbruptExit(t *testing.T) {
 			Code:        "print('boom', flush=True)",
 			Stdout:      failingWriter{},
 			Workspace:   ws,
-			Limits:      ResourceLimits{Timeout: 30 * time.Second},
 		})
 		testutil.FailErr(t, "execute with failing stdout", err)
 		if res.CleanCompletion {
@@ -138,7 +135,6 @@ except OSError:
 os._exit(0)
 `,
 			Workspace: ws,
-			Limits:    ResourceLimits{Timeout: 30 * time.Second},
 		})
 		testutil.FailErr(t, "execute forge attempt", err)
 		if res.CleanCompletion {
@@ -155,7 +151,7 @@ func (failingWriter) Write([]byte) (int, error) {
 
 func TestCPythonWASIMediatedWorkspaceImportsAndStopSealing(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("cwd import crosses WorkspaceSysFS and OperationObserver", func(t *testing.T) {
 		ws := newMemWorkspaceAdapter(map[string][]byte{
@@ -177,7 +173,6 @@ func TestCPythonWASIMediatedWorkspaceImportsAndStopSealing(t *testing.T) {
 			Stdout:      &stdout,
 			Workspace:   ws,
 			Observer:    obs,
-			Limits:      ResourceLimits{Timeout: 30 * time.Second},
 		})
 		testutil.FailErr(t, "execute cwd import", err)
 		if !res.CleanCompletion || res.ExitCode != 0 {
@@ -212,7 +207,6 @@ func TestCPythonWASIMediatedWorkspaceImportsAndStopSealing(t *testing.T) {
 			Script:      "sub/main.py",
 			Stdout:      &stdout,
 			Workspace:   ws,
-			Limits:      ResourceLimits{Timeout: 30 * time.Second},
 		})
 		testutil.FailErr(t, "execute script mode", err)
 		if !res.CleanCompletion || res.ExitCode != 0 {
@@ -259,7 +253,6 @@ finally:
 			Stderr:    &stderr,
 			Workspace: ws,
 			Observer:  obs,
-			Limits:    ResourceLimits{Timeout: 30 * time.Second},
 		})
 		testutil.FailErr(t, "execute stop seal", err)
 		if res.CleanCompletion {
@@ -279,7 +272,7 @@ finally:
 
 func TestCPythonWASILoopCancellationAndBundledPackages(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("pure python infinite loop cancelled by timeout", func(t *testing.T) {
 		ws := newMemWorkspaceAdapter(nil)
@@ -337,7 +330,6 @@ print("ALL_BUNDLED_OK")
 `,
 			Stdout:    &stdout,
 			Workspace: ws,
-			Limits:    ResourceLimits{Timeout: 120 * time.Second},
 		})
 		testutil.FailErr(t, "execute bundled packages", err)
 		if !res.CleanCompletion || res.ExitCode != 0 {
@@ -357,7 +349,6 @@ print("ALL_BUNDLED_OK")
 			Workspace:   ws,
 			Limits: ResourceLimits{
 				MaxGuestWork: 2_000_000,
-				Timeout:      120 * time.Second,
 			},
 		})
 		testutil.FailErr(t, "execute fuel-bounded python loop", err)
@@ -378,7 +369,6 @@ print("ALL_BUNDLED_OK")
 			Workspace:   ws,
 			Limits: ResourceLimits{
 				MaxGuestWork: 3_000_000,
-				Timeout:      120 * time.Second,
 			},
 		})
 		testutil.FailErr(t, "execute fuel-bounded C regex", err)
@@ -461,7 +451,7 @@ func TestCPythonWASIImageTamperNegativeControls(t *testing.T) {
 
 func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Call 1 writes TMPDIR/leak.txt.
 	var out1 bytes.Buffer
@@ -471,7 +461,6 @@ func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 		Code:        "import os; p = os.path.join(os.environ['TMPDIR'], 'leak.txt'); open(p, 'w').write('secret'); print(os.path.exists(p))",
 		Stdout:      &out1,
 		Workspace:   newMemWorkspaceAdapter(nil),
-		Limits:      ResourceLimits{Timeout: 30 * time.Second},
 	})
 	testutil.FailErr(t, "scratch call 1", err)
 	if !res1.CleanCompletion || strings.TrimSpace(out1.String()) != "True" {
@@ -486,7 +475,6 @@ func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 		Code:        "import os; print(os.path.exists(os.path.join(os.environ['TMPDIR'], 'leak.txt')))",
 		Stdout:      &out2,
 		Workspace:   newMemWorkspaceAdapter(nil),
-		Limits:      ResourceLimits{Timeout: 30 * time.Second},
 	})
 	testutil.FailErr(t, "scratch call 2", err)
 	if !res2.CleanCompletion || strings.TrimSpace(out2.String()) != "False" {
@@ -496,7 +484,7 @@ func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 
 func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	files := map[string][]byte{
 		"root.txt":                  []byte("root-data"),
@@ -566,7 +554,6 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 				Stdout:      &stdout,
 				Stderr:      &stderr,
 				Workspace:   newMemWorkspaceAdapter(files),
-				Limits:      ResourceLimits{Timeout: 30 * time.Second},
 			})
 			testutil.FailErr(t, "execute "+tc.name, err)
 			combined := stdout.String() + "\n" + stderr.String()
@@ -582,7 +569,7 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 
 func TestCPythonWASIDefaultPytest(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	testFile := `import logging
 def test_fixtures(tmp_path, monkeypatch, caplog):
@@ -607,7 +594,6 @@ def test_fixtures(tmp_path, monkeypatch, caplog):
 			Stdout:      &stdout,
 			Stderr:      &stderr,
 			Workspace:   newMemWorkspaceAdapter(files),
-			Limits:      ResourceLimits{Timeout: 180 * time.Second},
 		})
 		testutil.FailErr(t, "execute module pytest", err)
 		if !res.CleanCompletion || res.ExitCode != 0 {
@@ -627,7 +613,6 @@ def test_fixtures(tmp_path, monkeypatch, caplog):
 			Stdout:      &stdout,
 			Stderr:      &stderr,
 			Workspace:   newMemWorkspaceAdapter(files),
-			Limits:      ResourceLimits{Timeout: 180 * time.Second},
 		})
 		testutil.FailErr(t, "execute pytest.main", err)
 		if !res.CleanCompletion || res.ExitCode != 0 {
@@ -641,7 +626,7 @@ def test_fixtures(tmp_path, monkeypatch, caplog):
 
 func TestCPythonWASIInterruptibleSleep(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("short time.sleep succeeds", func(t *testing.T) {
 		var stdout bytes.Buffer
@@ -651,7 +636,6 @@ func TestCPythonWASIInterruptibleSleep(t *testing.T) {
 			Code:        "import time\ntime.sleep(0.05)\nprint('SLEPT_OK')\n",
 			Stdout:      &stdout,
 			Workspace:   newMemWorkspaceAdapter(nil),
-			Limits:      ResourceLimits{Timeout: 30 * time.Second},
 		})
 		testutil.FailErr(t, "execute short sleep", err)
 		if !res.CleanCompletion || res.ExitCode != 0 {
