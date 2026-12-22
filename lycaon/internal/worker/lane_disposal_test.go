@@ -330,13 +330,20 @@ func generateI9Plan(seed uint64, initial map[string][]byte) ([][]i9Op, []i9Betwe
 	rng := rand.New(rand.NewPCG(seed, seed*19+3))
 	rounds := make([][]i9Op, 3)
 	between := make([]i9BetweenAction, 2)
-	actions := []i9BetweenAction{
+	firstSlot := []i9BetweenAction{
 		i9BetweenNormal,
 		i9BetweenNoOpRound,
 		i9BetweenRejectContinue,
 		i9BetweenEvictRebuild,
 		i9BetweenRestart,
 		i9BetweenLandAfterNextSeals,
+	}
+	secondSlot := []i9BetweenAction{
+		i9BetweenEvictRebuild,
+		i9BetweenRestart,
+		i9BetweenLandAfterNextSeals,
+		i9BetweenNoOpRound,
+		i9BetweenNormal,
 	}
 	for r := range rounds {
 		for range 2 {
@@ -360,8 +367,10 @@ func generateI9Plan(seed uint64, initial map[string][]byte) ([][]i9Op, []i9Betwe
 				rounds[r] = append(rounds[r], i9Op{kind: i9OpWrite, file: name, body: fmt.Sprintf("a%d\nb%d\nc%d\n", r+1, rng.IntN(5), seed)})
 			}
 		}
-		if r < len(between) {
-			between[r] = actions[(int(seed)+r*2)%len(actions)]
+		if r == 0 {
+			between[r] = firstSlot[int(seed-1)%len(firstSlot)]
+		} else if r < len(between) {
+			between[r] = secondSlot[int(seed-1)%len(secondSlot)]
 		}
 	}
 	return rounds, between
@@ -933,7 +942,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 		testutil.FailErr(t, "admit b1", err)
 		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-job-b1', 'job-b1', 'complete', ?)`, now)
 		testutil.FailErr(t, "insert result b1", err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ?, merge_status = 'pending' WHERE id = 'job-b1'`, b1Root)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = 'worker-branches/b1', merge_status = 'pending' WHERE id = 'job-b1'`)
 		testutil.FailErr(t, "update b1", err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = 'job-b1'`, now, round1.CheckpointID)
 		testutil.FailErr(t, "settle b1", err)
@@ -953,7 +962,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 		if claimedB2 == nil || claimedB2.ID != "job-b2" {
 			t.Fatalf("claimed %+v, want job-b2", claimedB2)
 		}
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ? WHERE id = 'job-b2'`, b2Root)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = 'worker-branches/b2-rebuilt' WHERE id = 'job-b2'`)
 		testutil.FailErr(t, "set b2 workspace", err)
 
 		out, err := f.merge.RejectOverlay(t.Context(), "coord", r1Done.ID, "bad base")
