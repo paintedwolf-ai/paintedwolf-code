@@ -83,8 +83,8 @@ func TestWorkerContinuationRenderMatrix(t *testing.T) {
 				name: "continuation/instructions-only/refreshed-landed/zero-ahead",
 				frame: inject.WorkerRoundFrame{
 					Ordinal: 2, StartedBy: string(api.WorkerRoundStartedByContinuation),
-					Instructions:    []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Proceed to part 2."}},
-					Workspace:       "refreshed", PriorChange: "landed", EarlierResults: []string{"res-1"},
+					Instructions: []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Proceed to part 2."}},
+					Workspace:    "refreshed", PriorChange: "landed", EarlierResults: []string{"res-1"},
 					DeliveredResult: "res-1", PriorLegStatus: "partial",
 					ResultsAhead: 0, UnhandledResults: 0,
 				},
@@ -93,8 +93,8 @@ func TestWorkerContinuationRenderMatrix(t *testing.T) {
 				name: "instruction/brief-only/reset-rejected/high-below",
 				frame: inject.WorkerRoundFrame{
 					Ordinal: 2, StartedBy: string(api.WorkerRoundStartedByInstruction),
-					Charter:        api.WorkerTaskCharter{Goal: "Fix parser."},
-					Workspace:      "reset", PriorChange: "rejected", EarlierResults: []string{"res-1"},
+					Charter:   api.WorkerTaskCharter{Goal: "Fix parser."},
+					Workspace: "reset", PriorChange: "rejected", EarlierResults: []string{"res-1"},
 					PriorLegStatus: "complete", ResultsAhead: 20, UnhandledResults: 5,
 				},
 			},

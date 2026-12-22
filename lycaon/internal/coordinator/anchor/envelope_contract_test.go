@@ -233,7 +233,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		"result_id": true, "leg_finished": true, "leg_status": true,
 		"next_round": true, "next_refused": true,
 		// Worker round frame continuation facts: delivered result and carried subscriptions.
-		"delivered_result": true,
+		"delivered_result":          true,
 		"has_carried_subscriptions": true, "carried_subscription_count": true,
 		"carried_subscriptions": true, "handle": true,
 	}
