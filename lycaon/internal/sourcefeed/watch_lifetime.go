@@ -40,7 +40,13 @@ func (o *WatchLifetime) observer(key watchKey, fn ExternalObserver) ExternalObse
 	return callback.observe
 }
 func (c *registeredObserver) observe(parent context.Context, projectID string, batch ExternalBatch) {
-	ctx, finish, err := c.lifetime.work.Begin(parent)
+	c.mu.Lock()
+	lifetime := c.lifetime
+	c.mu.Unlock()
+	if lifetime == nil {
+		return
+	}
+	ctx, finish, err := lifetime.work.Begin(parent)
 	if err != nil {
 		return
 	}
@@ -61,6 +67,7 @@ func (o *WatchLifetime) Stop(ctx context.Context) {
 	var removed []*projectWatch
 	for key, watch := range watchers {
 		if watch.lifetime == o {
+			watch.callbacks.Seal()
 			delete(watchers, key)
 			removed = append(removed, watch)
 		}
@@ -95,12 +102,18 @@ func (o *WatchLifetime) Wait(ctx context.Context) error {
 	}
 	watchRegMu.Unlock()
 	o.mu.Lock()
-	for _, watch := range o.draining {
+	drainingWatches := append([]*projectWatch(nil), o.draining...)
+	for _, watch := range drainingWatches {
 		pending = append(pending, watch.changes)
 	}
 	o.mu.Unlock()
 	for _, changes := range pending {
 		if err := changes.wait(ctx); err != nil {
+			return err
+		}
+	}
+	for _, watch := range drainingWatches {
+		if err := watch.callbacks.Wait(ctx); err != nil {
 			return err
 		}
 	}
@@ -116,6 +129,7 @@ func (o *WatchLifetime) Wait(ctx context.Context) error {
 	for _, callback := range o.callbacks {
 		callback.mu.Lock()
 		callback.fn = nil
+		callback.lifetime = nil
 		callback.mu.Unlock()
 	}
 	o.callbacks = nil

@@ -292,6 +292,7 @@ func (c *changeConverger) release() {
 	if c.closed && c.active == 0 && c.timers == 0 {
 		c.flush = nil
 		c.hold = nil
+		c.onAdmit = nil
 	}
 	c.mu.Unlock()
 }
