@@ -320,3 +320,119 @@ func TestCalleeScopedAliasesSharedSuffixBoundParamsAndCoverage(t *testing.T) {
 		}
 	})
 }
+
+// Preserves every site's coverage and unknown_result_use diagnostics under
+// matching, unrelated, and no-match callee names, and rolls back atomically
+// when the separate diagnostic charge is refused.
+func TestCalleeScopedPreservesCoverageAndDiagnostics(t *testing.T) {
+	w := padWorkspaceTo(workspace{
+		"unknown_use.py": "f(def f())\n",
+		"other.py":       "def h():\n    return 1\n\ndef caller():\n    return h()\n",
+	}, 33)
+	parser := unknownResultUseParser{base: New(), targetPath: "unknown_use.py"}
+
+	cache := graph.NewCacheWithBudget(nil)
+	defer cache.Close()
+	fullSrc := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "cov-diag", snapID: "1"}, parser, nil)
+	defer fullSrc.Close()
+	fullSnap, err := fullSrc.Load(t.Context(), []string{"calls"})
+	testutil.FailErr(t, "full load", err)
+
+	for _, tc := range []struct {
+		label    string
+		callee   string
+		wantRows int
+	}{
+		{"matching", "unknown_use.f", 1},
+		{"unrelated", "other.h", 1},
+		{"no_match", "missing.target", 0},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			src := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "cov-diag", snapID: "1"}, parser, nil)
+			defer src.Close()
+			snap, err := src.LoadCallee(t.Context(), []string{"calls"}, tc.callee)
+			testutil.FailErr(t, "LoadCallee "+tc.label, err)
+			if len(snap.Tables["calls"]) != tc.wantRows || src.CallRowsBuilt() != uint64(tc.wantRows) {
+				t.Fatalf("%s: rows=%d built=%d want=%d", tc.label, len(snap.Tables["calls"]), src.CallRowsBuilt(), tc.wantRows)
+			}
+			if !reflect.DeepEqual(snap.Tables["coverage"], fullSnap.Tables["coverage"]) {
+				t.Fatalf("%s: coverage mismatch\ngot:  %v\nwant: %v", tc.label, snap.Tables["coverage"], fullSnap.Tables["coverage"])
+			}
+			if !reflect.DeepEqual(snap.Tables["diagnostics"], fullSnap.Tables["diagnostics"]) {
+				t.Fatalf("%s: diagnostics mismatch\ngot:  %v\nwant: %v", tc.label, snap.Tables["diagnostics"], fullSnap.Tables["diagnostics"])
+			}
+			foundIncomplete := false
+			for _, row := range snap.Tables["coverage"] {
+				if row[0] == "unknown_use.py" && row[1] == "calls" && row[2] == int64(0) {
+					foundIncomplete = true
+				}
+			}
+			if !foundIncomplete {
+				t.Fatalf("%s: expected unknown_use.py calls coverage to remain incomplete (complete=0)", tc.label)
+			}
+		})
+	}
+
+	t.Run("diagnostic_charge_rollback", func(t *testing.T) {
+		probeBudget := &countingBudget{}
+		probeSrc := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "cov-diag", snapID: "1"}, parser, probeBudget)
+		_, err := probeSrc.LoadCallee(t.Context(), []string{"calls"}, "missing.target")
+		testutil.FailErr(t, "probe LoadCallee", err)
+		diagCall := probeBudget.last256Call()
+		if diagCall == 0 {
+			t.Fatal("expected a separate 256-byte diagnostic charge during zero-match LoadCallee")
+		}
+		testutil.FailErr(t, "close probe", probeSrc.Close())
+
+		refuseDiag := &countingBudget{failAt: diagCall}
+		tightSrc := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "cov-diag", snapID: "1"}, parser, refuseDiag)
+		defer tightSrc.Close()
+		snap, err := tightSrc.LoadCallee(t.Context(), []string{"calls"}, "missing.target")
+		if err != nil {
+			t.Fatalf("expected file-level rollback rather than load error, got %v", err)
+		}
+		if !refuseDiag.failed {
+			t.Fatal("expected injected diagnostic charge refusal to trigger")
+		}
+		var sawResourceLimit, sawUnknownUse bool
+		for _, row := range snap.Tables["diagnostics"] {
+			if row[4] == "unknown_use.py" && row[0] == "resource_limit" {
+				sawResourceLimit = true
+			}
+			if row[4] == "unknown_use.py" && row[0] == "unknown_result_use" {
+				sawUnknownUse = true
+			}
+		}
+		if !sawResourceLimit || sawUnknownUse {
+			t.Fatalf("expected atomic rollback to resource_limit without unknown_result_use: sawResourceLimit=%t sawUnknownUse=%t diags=%v", sawResourceLimit, sawUnknownUse, snap.Tables["diagnostics"])
+		}
+	})
+}
+
+type countingBudget struct {
+	mu      sync.Mutex
+	calls   int
+	last256 int
+	failAt  int
+	failed  bool
+}
+
+func (b *countingBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls++
+	if n == 256 {
+		b.last256 = b.calls
+	}
+	if b.failAt > 0 && b.calls == b.failAt {
+		b.failed = true
+		return nil, graph.ErrLimit
+	}
+	return func() {}, nil
+}
+
+func (b *countingBudget) last256Call() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.last256
+}
