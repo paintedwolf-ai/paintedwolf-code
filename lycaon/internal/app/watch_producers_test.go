@@ -361,7 +361,14 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 		t.Fatal("expected error from lookupCoordinatorWatchState on read failure")
 	}
 
-	// 2. Asking worker surfaces decision_pending interrupt reason and handles.
+	readErr = &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownRecoveryRequired, SessionID: parent.ID}
+	recovering, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID)
+	testutil.FailErr(t, "lookup during recovery", err)
+	if recovering.AllWorkersIdle || recovering.WholeSetInterruptReason != workeroutcomes.WaitInterruptUnknown || recovering.HasParentGeneration {
+		t.Fatalf("recovery produced a certified worker set: %+v", recovering)
+	}
+
+	// Asking worker surfaces decision_pending interrupt reason and handles.
 	readErr = nil
 	reading = workeroutcomes.ParentReading{
 		ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parent.ID, Known: true, Generation: 3,

@@ -193,6 +193,9 @@ func TestGateFailureDoesNotStrandDeadlines(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	gate := awaitstore.Condition{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"}
 	broken := createProgressWatch(t, h, "Broken gate", &gate)
+	unusable := createProgressWatch(t, h, "Invalid baseline", &awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watched.txt"})
+	_, err := h.db.ExecContext(ctx, `UPDATE standing_watch_settings SET gate_baseline_json='{"kind":"git_ref"}' WHERE watch_id=?`, unusable.WatchID)
+	testutil.FailErr(t, "seed incompatible baseline", err)
 	ref := filepath.Join(h.rootDir, ".git", "refs", "heads", "main")
 	testutil.FailErr(t, "break gate", os.WriteFile(ref, []byte("ref: ../outside\n"), 0600))
 	h.clock.Advance(time.Minute)
@@ -229,6 +232,9 @@ func TestGateFailureDoesNotStrandDeadlines(t *testing.T) {
 		entry := h.store.heap.byKey[key]
 		if entry == nil || entry.DueAt.Sub(h.clock.Now()) != delay {
 			t.Fatalf("retry after %s: %+v", delay, entry)
+		}
+		if got := progressRegistration(t, h, unusable); got.Lifecycle.State != StatePaused || h.store.heap.byKey[DeadlineKey{KindStandingTimer, unusable.WatchID}] != nil {
+			t.Fatalf("invalid baseline left scheduled: %+v", got)
 		}
 		if delay == time.Second {
 			view, err := h.store.Inspect(ctx, owner, expiring.Handle)
