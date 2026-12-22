@@ -232,23 +232,20 @@ var templates = []invariants.Invariant{{
 			pongoMethodTargets = append(pongoMethodTargets, invariants.Identity{Pkg: pongoPkg, Recv: "TemplateSet", Name: name})
 		}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "config", "test") {
-			inside := invariants.Under(f, "internal/pongoplain")
 			hasPongo := f.Imports(pongoPkg)
-			if f.DotImports(pongoPkg) && !inside {
+			if f.DotImports(pongoPkg) {
 				r.Report("%s dot-imports pongo2", f.Rel)
 				continue
 			}
 			if f.DotImports(pongoplainPkg) {
 				r.Report("%s dot-imports pongoplain", f.Rel)
 			}
-			if !inside {
-				r.CallsTo(f, f.Syntax(), invariants.ReportUse("pongoplain.Compile used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, _ invariants.Identity) {
-					if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
-					}
-				}, compileTarget)
-			}
-			if inside || !hasPongo {
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("pongoplain.Compile used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, _ invariants.Identity) {
+				if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
+				}
+			}, compileTarget)
+			if !hasPongo {
 				continue
 			}
 			r.PackageRefs(f, f.Syntax(), pongoPkg, func(ref invariants.Reference) {

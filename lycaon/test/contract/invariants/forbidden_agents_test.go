@@ -30,11 +30,11 @@ func TestCaptureBoundaries(t *testing.T) {
 	const file = "internal/app/use.go"
 	const literal = "package app\nfunc probe(){ _ = $ }\n"
 	debug := boundaryTree(map[string]string{
-		"lycaon/internal/debugpaths/debug.go": "package debugpaths\nconst FullDebugEnv = \"LYCAON_DEBUG_ALL\"\nfunc Files(){}\nfunc FullDebugEnabled() bool {return true}\nfunc Enabled() bool {return FullDebugEnabled()}\n",
+		"lycaon/internal/debugpaths/debug.go": "package debugpaths\nconst FullDebugEnv = \"TOGGLE\"\nfunc Files(){}\nfunc FullDebugEnabled() bool {return true}\nfunc Enabled() bool {return FullDebugEnabled()}\n",
 	})
 	checkBoundaries(t, []argumentCase{
 		{"debug-capture-names-live-in-debugpaths", file, literal, "\"LYCAON_DEBUG_ALL\"", "\"APP_SETTING\"", 2, debug},
-		{"no-direct-debug-toggle-getenv", file, "package app\nimport \"os\"\nfunc probe(){ os.Getenv(\"LYCAON_\" + \"$\") }\n", "ALL_DEBUG", "ALL_INFO", 3, debug},
+		{"no-direct-debug-toggle-getenv", file, "package app\nimport \"os\"; import _ \"github.com/lycaon/lycaon/config\"\nfunc probe(){ os.Getenv(\"LYCAON_\" + \"$\") }\n", "ALL_DEBUG", "ALL_INFO", 3, debug},
 		{"overlay-dir-name-has-one-definition", file, literal, strconv.Quote(settingsoverlay.DirName()), "\"other\"", 2, boundaryTree(map[string]string{
 			"lycaon/internal/settingsoverlay/basenames.go": "package settingsoverlay\nfunc DirName(){}\n",
 		})},
@@ -102,7 +102,7 @@ func TestCoordinatorBoundaries(t *testing.T) {
 	lock := argumentCase{"runtime-methods-release-deps-mu-before-engine-calls", "internal/coordinator/runtime.go",
 		"package coordinator\nimport \"sync\"\ntype engine struct{}\nfunc (engine) Call(){}\ntype Runtime struct{ depsMu sync.Mutex; assembler, kicks, board, loop engine }\nfunc (r *Runtime) probe(){ r.depsMu.Lock(); $ }\n",
 		"r.loop.Call(); r.depsMu.Unlock()", "r.depsMu.Unlock(); r.loop.Call()", 6, nil}
-	lock.checkKey(t, forbiddencalls.Family, lock.file+":Runtime.probe")
+	lock.checkKey(t, forbiddencalls.Family, lock.file+":probe")
 }
 
 func TestAgentBoundaries(t *testing.T) {
