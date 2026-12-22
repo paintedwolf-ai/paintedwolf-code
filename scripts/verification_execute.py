@@ -19,7 +19,7 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
                                     go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
-from verification_lifecycle.grants import allocated, limited_git, useful_width
+from verification_lifecycle.grants import allocated, limited_git
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch
 from verification_lifecycle.package_workers import PackageTail, allocate
@@ -245,7 +245,6 @@ class StageEvents:
         self.paths = {"events": Path(events), "raw": Path(raw)}
         self.fixed_packages = bool(packages)
         self.tail = PackageTail(packages)
-        self.selection = None
         self.paths["starts"] = Path(events).with_suffix(".starts")
         self.offsets = dict.fromkeys(self.paths, 0)
         self.partial = dict.fromkeys(self.paths, b"")
@@ -282,13 +281,10 @@ class StageEvents:
                 }
                 fresh.add(event["package"])
         for event in self.lines("starts"):
-            if not self.fixed_packages and isinstance(event.get("packages"), list) and isinstance(event.get("bounds"), dict):
+            if not self.fixed_packages and isinstance(event.get("packages"), list):
                 packages = [p for p in event["packages"] if isinstance(p, str) and p]
-                bounds = event["bounds"]
-                if packages and all(isinstance(bounds.get(k), int) and not isinstance(bounds.get(k), bool) and bounds[k] > 0
-                                    for k in ("GO_TEST_P", "GOMAXPROCS")):
+                if packages:
                     self.tail = PackageTail(packages)
-                    self.selection = (packages, bounds)
                 continue
             self.tail.started(event.get("package"), event.get("workers"))
         for event in self.lines("raw"):
@@ -303,15 +299,6 @@ class StageEvents:
                 self.known[package] = detail
                 fresh.add(package)
         return {package: self.known[package] for package in fresh}
-
-    def bound(self, workers):
-        remaining = self.tail.bound()
-        if self.selection is not None:
-            packages, bounds = self.selection
-            self.selection = None
-            width = useful_width(workers, packages, bounds, {})
-            return width if remaining is None else min(width, remaining)
-        return remaining
 
 
 class Executor:
@@ -333,6 +320,7 @@ class Executor:
         self.deferred = set()
         self.finished = set()
         self.cache = {}
+        self.continuations = {}
         self.selections = {}
         self.exclusions = {}
         self.stages = []
@@ -480,7 +468,8 @@ class Executor:
                                        if index not in self.completed[ticket] and index not in self.evidence[ticket]]}
         # A shared stage can contribute to several requests. Include each
         # completed reservation once, without another request's package list.
-        used = {outcome["stage_id"] for evidence in value["evidence"] for outcome in evidence["results"].values()}
+        used = {stage_id for evidence in value["evidence"] for outcome in evidence["results"].values()
+                for stage_id in (outcome["stage_id"], *outcome.get("prior_stage_ids", ()))}
         released = [{k: stage[k] for k in ("stage_id", "workers", "started_at", "finished_at", "released")}
                     for stage in self.stages if stage.get("released") and stage["stage_id"] in used]
         if released:
@@ -606,7 +595,8 @@ class Executor:
         spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
-                            "PW_TEST_STAGE_PROGRESS", "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS",
+                            "PW_TEST_STAGE_PROGRESS", "PW_TEST_STAGE_CONTINUATION", "PW_TEST_STAGE_CONTINUE_STATE",
+                            "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS",
                             "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
@@ -616,6 +606,8 @@ class Executor:
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
         watcher = StageEvents(events, raw, packages if first["kind"] == "go" else ())
+        prior = None
+        continuation_path = None
         if first["kind"] == "go":
             env[go_scratch.POLICY] = go_scratch.stage_scratch(self.catalog["go"], peers)
             if not go_flags(env, flags).fixed_width:
@@ -624,6 +616,12 @@ class Executor:
                        PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
                        PW_TEST_BATCH_DIRECTORY=str(self.directory))
         else:
+            prior = self.continuations.pop(key, None)
+            if prior is not None:
+                env["PW_TEST_STAGE_CONTINUE_STATE"] = str(prior["path"])
+            elif spec.get("continuable") and not go_flags(env).fixed_width:
+                continuation_path = self.directory / (stage_id + "-continue.json")
+                env["PW_TEST_STAGE_CONTINUATION"] = str(continuation_path)
             if not go_flags(env).fixed_width:
                 env["PW_TEST_NESTED_PACKAGE_STARTS"] = str(watcher.paths["starts"])
             env.update(PW_TEST_NESTED_STAGE_RAW=str(raw), PW_TEST_NESTED_STAGE_EVENTS=str(events),
@@ -657,6 +655,10 @@ class Executor:
                "needs": [(request, index, stage, needed) for request, stage, needed, index in peers]}
         if first["kind"] == "go":
             job["failures"] = {}
+        if continuation_path is not None:
+            job["continuation_path"] = continuation_path
+        if prior is not None:
+            job["continued_from"] = prior
         return job
 
     def early_failures(self, job):
@@ -665,7 +667,7 @@ class Executor:
         if "events" not in job:
             return
         fresh = job["events"].failures()
-        remaining = job["events"].bound(job["reservation"].entry["workers"])
+        remaining = job["events"].tail.bound()
         if remaining is not None:
             change = job["reservation"].release_excess(remaining)
             if change is not None:
@@ -719,8 +721,30 @@ class Executor:
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
+        prior = job.get("continued_from")
+        if prior is not None and "started_at" in result:
+            result["continued_from"] = prior["stage_id"]
+            result["continuation_wait"] = round(max(0.0, result["started_at"] - prior["finished_at"]), 3)
+        continuation_path = job.get("continuation_path")
+        if first["kind"] == "task" and continuation_path is not None and continuation_path.exists() and code == 0:
+            try:
+                valid_state = isinstance(json.loads(continuation_path.read_text(encoding="utf-8")), dict)
+            except (OSError, ValueError):
+                valid_state = False
+            if valid_state:
+                result["continued"] = True
+                if self.interested(consumers):
+                    elapsed = (result["finished_at"] - result["started_at"]) if "started_at" in result else 0.0
+                    self.continuations[key] = {"path": continuation_path, "stage_id": stage_id, "log": str(log),
+                                               "elapsed": elapsed, "finished_at": result["finished_at"]}
+                self.stages.append(result)
+                write_json(self.directory / "stages.json", self.stages)
+                return
+            code = 1
+            result["exit_code"] = 1
         if code == 0 and "started_at" in result and unscoped(first):
-            record_duration(self.queue, result["names"], result["finished_at"] - result["started_at"])
+            elapsed = (result["finished_at"] - result["started_at"]) + (prior["elapsed"] if prior is not None else 0.0)
+            record_duration(self.queue, result["names"], elapsed)
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
             write_json(self.directory / "stages.json", self.stages)
@@ -730,6 +754,9 @@ class Executor:
             status = "passed" if code == 0 else ("unverified" if code < 0 or code in {130, 143} else "failed")
             cache["task"] = {"status": status, "exit_code": 2 if status == "unverified" else code,
                              "stage_id": stage_id, "log": str(log)}
+            if prior is not None:
+                cache["task"]["prior_stage_ids"] = [prior["stage_id"]]
+                cache["task"]["prior_logs"] = [prior["log"]]
             if "artifacts" in result:
                 cache["task"]["artifacts"] = result["artifacts"]
                 print(f"test execution: browser artifacts: {result['artifacts']}", flush=True)
