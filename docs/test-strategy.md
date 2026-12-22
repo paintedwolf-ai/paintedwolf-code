@@ -268,18 +268,19 @@ Local verification shares one queue across checkouts and agents
 - **First in, first out per conflict.** Later work passes an earlier waiter only
   when its estimated completion falls before that waiter could start. Work
   without a history of completed runs backfills nothing.
-- **Declared resources, not guesses.** Every catalog stage declares its locks and
-  worker reservation; an undeclared operation holds everything. Locks are
-  inherited by children and survive a parent crash until they exit.
+- **Declared resources, not guesses.** Every stage declares its locks and
+  worker reservation; a `"shared"` resource may declare an integer `ceiling`
+  (>= 2) to cap its grant on larger hosts. Undeclared operations hold the host,
+  and child locks survive a parent crash.
 - **Refuse before admission.** Unsupported selection arguments are rejected
-  before anything is queued ([selection arguments](dev-tasks.md#selection-arguments)).
+  before queuing ([selection arguments](dev-tasks.md#selection-arguments)).
 - **A receipt is the result.** Each requester gets its own receipt and exit
-  status; missing evidence or an interruption is unverified, never passed
+  status; missing evidence or interruption is unverified, never passed
   ([receipts](dev-tasks.md#receipts-retention-and-background-jobs)).
 - **Offline, and no time limits on correctness.** No network route is declared,
-  so a stage that dials is denied. Each run has one limit, which only ends a
-  hang: when it passes, the watchdog makes Go tests print their pending waits
-  before stopping. Advisories describe the queue; they never kill work
+  so dialing is denied. Each run has one hang limit; when it passes, the
+  watchdog prints Go's pending waits before stopping. Advisories describe the
+  queue without killing work
   ([health and queue advisories](dev-tasks.md#health-and-queue-advisories)).
 
 ## Hosted admission and qualification
