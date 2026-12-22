@@ -121,21 +121,7 @@ func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 					}
 				}
 
-				input, err := buildCompactionInputForVisibilityTest(
-					context.Background(),
-					compaction.SessionInfo{ID: "session-visibility"},
-					[]api.Message{msg},
-					4096,
-					1024,
-				)
-				if err != nil {
-					t.Fatalf("BuildCompactionInput source=%q origin=%s authority=%s: %v",
-						source, origin, authority, err)
-				}
-				if gotCompact := strings.Contains(input.Text, sentinel); gotCompact != wantVisible {
-					t.Errorf("BuildCompactionInput source=%q origin=%s authority=%s: visible=%v, want %v",
-						source, origin, authority, gotCompact, wantVisible)
-				}
+				assertCompactionVisibility(t, msg, sentinel, wantVisible)
 			}
 		}
 	}
@@ -290,21 +276,7 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 					}
 				}
 
-				input, err := buildCompactionInputForVisibilityTest(
-					context.Background(),
-					compaction.SessionInfo{ID: "session-inherited"},
-					[]api.Message{msg},
-					4096,
-					1024,
-				)
-				if err != nil {
-					t.Fatalf("BuildCompactionInput envelope=%s source=%q authority=%s: %v",
-						env.name, source, authority, err)
-				}
-				if got := strings.Contains(input.Text, sentinel); got != wantVisible {
-					t.Errorf("BuildCompactionInput envelope=%s source=%q authority=%s: visible=%v, want %v",
-						env.name, source, authority, got, wantVisible)
-				}
+				assertCompactionVisibility(t, msg, sentinel, wantVisible)
 			}
 		}
 	}
@@ -401,6 +373,22 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 		if strings.Contains(input.Text, undeclaredSentinel) {
 			t.Errorf("BuildCompactionInput origin=%s leaked undeclared named source", unknownOrigin)
 		}
+	}
+}
+
+func assertCompactionVisibility(t *testing.T, msg api.Message, sentinel string, visible bool) {
+	t.Helper()
+	// Standalone summaries are live context but cannot summarize themselves.
+	want := visible && msg.ContentParts[0].Source != api.ContentSourceCompactionSummary
+	const control = "ORDINARY_SOURCE_CONTROL"
+	rows := []api.Message{msg, {ID: "control", Role: api.MessageRoleUser, Content: control}}
+	input, err := buildCompactionInputForVisibilityTest(t.Context(), compaction.SessionInfo{ID: "session-visibility"}, rows, 4096, 1024)
+	contractcheck.FailErr(t, "build compaction input", err)
+	if !strings.Contains(input.Text, control) {
+		t.Fatalf("missing ordinary compaction source alongside %s", sentinel)
+	}
+	if got := strings.Contains(input.Text, sentinel); got != want {
+		t.Errorf("compaction source %s visible=%v, want %v", sentinel, got, want)
 	}
 }
 
