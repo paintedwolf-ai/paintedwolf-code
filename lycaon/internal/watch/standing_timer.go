@@ -88,6 +88,10 @@ func fireStandingTimer(ctx context.Context, e *StandingEngine, watchID string, n
 	}
 	if page.eligible && sw.Gate != nil {
 		changed, snapshot, err := evaluateStandingGate(ctx, e, sw)
+		var invalid *ValidationError
+		if errors.Is(err, errLedgerCoverage) || errors.As(err, &invalid) {
+			return suspendStanding(ctx, e, sw, "source_unavailable")
+		}
 		if err != nil {
 			return err
 		}

@@ -254,3 +254,45 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		}
 	})
 }
+
+func TestPythonDirectoryTimesAcrossChildPublications(t *testing.T) {
+	for _, external := range []bool{false, true} {
+		ctx := t.Context()
+		root := t.TempDir()
+		dir := filepath.Join(root, "dst")
+		testutil.FailErr(t, "create existing directory", os.Mkdir(dir, 0o700))
+		base, want := time.Unix(10, 0), time.Unix(20, 0)
+		testutil.FailErr(t, "set directory base", os.Chtimes(dir, base, base))
+		roots := []pythondocuments.HostRootConfig{{ID: "r", Dir: root}}
+		tc := tools.ToolContext{Source: tools.InvocationSource{
+			ActiveRootID: "r",
+			Roots:        []projectroot.RootRef{{ID: "r", Label: "repo", Variable: "repo", Path: root, IsPrimary: true}},
+		}}
+		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			Store: pythondocuments.NewHostDocumentStore(roots, nil, NewPythonMutationDoor(tc, roots)),
+			Roots: []pythondocuments.RootSpec{{ID: "r", Label: "repo", GuestPath: filepath.ToSlash(root), Default: true}},
+		})
+		for _, name := range []string{"dst/a", "dst/b"} {
+			if errno := overlay.Mkdir(ctx, name, 0o700); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("mkdir %s: %v", name, errno)
+			}
+		}
+		if errno := overlay.Utimens(ctx, "dst", want.UnixNano(), want.UnixNano(), true); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("utimens: %v", errno)
+		}
+		if external {
+			other := time.Unix(30, 0)
+			testutil.FailErr(t, "external metadata change", os.Chtimes(dir, other, other))
+		}
+		report, err := overlay.Settle(ctx, true)
+		info, statErr := os.Stat(dir)
+		testutil.FailErr(t, "stat directory", statErr)
+		if external {
+			if err == nil || len(report.Conflicts) != 1 || info.ModTime().Equal(want) {
+				t.Fatalf("external change lost: %+v, %v", report, err)
+			}
+		} else if err != nil || len(report.Published) != 3 || !info.ModTime().Equal(want) {
+			t.Fatalf("child publication conflict: %+v, %v", report, err)
+		}
+	}
+}

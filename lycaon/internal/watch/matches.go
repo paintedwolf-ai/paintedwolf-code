@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -68,13 +69,20 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if !s.Configured() {
 		return RecordedMatch{}, false, fmt.Errorf("watch store is not configured")
 	}
+	// Worktree validation can invoke git. Keep it outside the writer transaction.
+	watchID = strings.TrimSpace(watchID)
+	checked, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=?`, watchID))
+	if err != nil {
+		return RecordedMatch{}, false, err
+	}
+	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	preReg, err := loadRegistrationByIDTx(ctx, tx, strings.TrimSpace(watchID))
+	preReg, err := loadRegistrationByIDTx(ctx, tx, watchID)
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
@@ -85,9 +93,13 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if (preReg.Lifecycle.State != StateLive && input.SourceKind != "process_output") || !acceptsObservation(preReg, cursorUpdates) {
 		return RecordedMatch{}, false, nil
 	}
-	if allowed, _, err := checkWatchAuthority(s, ctx, preReg); err != nil {
-		return RecordedMatch{}, false, err
-	} else if !allowed {
+	if preReg.Owner != checked.Owner || !reflect.DeepEqual(preReg.Authority, checked.Authority) || !reflect.DeepEqual(preReg.Conditions, checked.Conditions) {
+		return RecordedMatch{}, false, fmt.Errorf("watch changed during authority validation")
+	}
+	if authorityErr != nil {
+		return RecordedMatch{}, false, authorityErr
+	}
+	if !allowed {
 		_ = tx.Rollback()
 		return RecordedMatch{}, false, s.MarkSourceLost(ctx, watchID)
 	}

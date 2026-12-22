@@ -228,13 +228,14 @@ func (s *Inventory) recordExactOutsideChange(ctx context.Context, w *openCommand
 	if err != nil {
 		return err
 	}
-	if head.State == "directory" {
+	state := api.SourceVersionState(head.State)
+	if state == api.SourceVersionStateDirectory {
 		return nil
 	}
-	if !after.exists && head.State == "absent" {
+	if !after.exists && state == api.SourceVersionStateAbsent {
 		return nil
 	}
-	if after.exists && head.State == "present" && head.ContentSha256 == after.sha256 {
+	if after.exists && state == api.SourceVersionStateContent && head.ContentSha256 == after.sha256 {
 		return nil
 	}
 	in.FileID = head.FileID

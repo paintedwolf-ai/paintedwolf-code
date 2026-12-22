@@ -290,10 +290,7 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 	return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, k), pythonruntime.ErrnoSuccess
 }
 
-func touchOverlayParentDir(ctx context.Context, a *OverlayAdapter, target pythonruntime.CanonicalTarget, now time.Time) {
-	if target.Namespace != pythonruntime.NamespaceWorkspace || target.RelPath == "" {
-		return
-	}
+func parentTarget(target pythonruntime.CanonicalTarget) pythonruntime.CanonicalTarget {
 	parentRel := path.Dir(cleanRelPath(target.RelPath))
 	if parentRel == "." {
 		parentRel = ""
@@ -302,6 +299,14 @@ func touchOverlayParentDir(ctx context.Context, a *OverlayAdapter, target python
 	parent.RelPath = parentRel
 	parent.DocumentID = ""
 	parent.EntryID = ""
+	return parent
+}
+
+func touchOverlayParentDir(ctx context.Context, a *OverlayAdapter, target pythonruntime.CanonicalTarget, now time.Time) {
+	if target.Namespace != pythonruntime.NamespaceWorkspace || target.RelPath == "" {
+		return
+	}
+	parent := parentTarget(target)
 	pk := a.canonicalKey(parent)
 	effective := a.dirModTime[pk]
 	if n, ok := a.overlay[pk]; ok && n.kind == nodeDir {
