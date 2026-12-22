@@ -61,6 +61,19 @@ func TestGeneratedHostAndPreviewNamesStayCurrentTogether(t *testing.T) {
 	}
 }
 
+func TestContextSelection(t *testing.T) {
+	entries, err := parse([]byte(`version: 1
+names:
+  - {name: token, match: token, in: [all]}
+  - {name: key, match: token, in: [url]}
+`))
+	testutil.FailErr(t, "parse", err)
+	if len(entries) != 2 || !slices.Equal(entries[0].In, credentialname.Contexts()) ||
+		!slices.Equal(entries[1].In, []credentialname.Context{credentialname.URL}) {
+		t.Fatalf("unexpected credential scopes: %v", entries)
+	}
+}
+
 func TestParseRefusesUndeclaredShapes(t *testing.T) {
 	for _, doc := range []string{
 		"version: 2\nnames: [{name: token, match: contains, in: [url]}]\n",
@@ -70,6 +83,7 @@ func TestParseRefusesUndeclaredShapes(t *testing.T) {
 		"version: 1\nnames: [{name: token, match: prefix, in: [url]}]\n",
 		"version: 1\nnames: [{name: token, match: token, in: []}]\n",
 		"version: 1\nnames: [{name: token, match: token, in: [header]}]\n",
+		"version: 1\nnames: [{name: token, match: token, in: [all, url]}]\n",
 		"version: 1\nnames: [{name: token, match: token, in: [url, url]}]\n",
 		"version: 1\nnames: [{name: token, match: token, in: [url]}, {name: token, match: contains, in: [field]}]\n",
 		"version: 1\nnames: [{name: token, match: contains, in: [url], extra: 1}]\n",
