@@ -45,7 +45,7 @@ tokenizers==0.23.3
 torch==2.13.0+cpu ; sys_platform == 'linux'
 torch==2.14.1 ; sys_platform != 'linux'
 tqdm==4.70.1
-transformers==5.20.2
+transformers==5.25.0
 truststore==0.10.5 ; sys_platform != 'emscripten'
 typer==0.27.3
 typing-extensions==4.16.0
