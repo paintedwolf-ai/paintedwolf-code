@@ -436,7 +436,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 	}
 	fitted := compaction.DeterministicFitWithReserve(cfg, contexts, fitTokens, reserve)
 	if canShrinkTools && compaction.EstimateMessagesTokens(fitted) > fitTokens {
-		rows = projectRecordedToolBodies(ctx, recall, rows)
+		rows = projectOlderToolBodies(ctx, recall, rows)
 		cfg.KeepRecentMessages = max(1, retainedToolTailMessages(rows, 0))
 		contexts = compaction.ContextMessagesFromAPI(rows)
 		fitted = compaction.DeterministicFitWithReserve(cfg, contexts, fitTokens, reserve)
