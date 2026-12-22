@@ -319,7 +319,7 @@ func seedCommittedAssistantMessage(t *testing.T, sqlDB *db.Store, sessionID, msg
 	entryID := "entry-" + msgID
 	testdbseed.InsertSessionEntry(t, sqlDB, entryID, sessionID, ord)
 	_, err := sqlDB.ExecContext(t.Context(), `
-		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, created_at)
+		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, ts)
 		VALUES (?, ?, ?, 'assistant', 'ok', 'model', 'none', 'trusted', ?)`,
 		msgID, entryID, sessionID, now())
 	testutil.FailErr(t, "insert committed assistant message "+msgID, err)

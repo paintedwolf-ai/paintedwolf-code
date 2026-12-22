@@ -355,10 +355,11 @@ func tb04NewDispositionHarness(t *testing.T, initialFiles map[string][]byte) *tb
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    f.svcs.Queue.ReleaseAdmitted,
+		Reader:           workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		WakeParked:       func(context.Context, string) error { return nil },
+		Release:          f.svcs.Queue.ReleaseAdmitted,
+		CoordinationGate: allowAllWorkerCoordGate(),
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
