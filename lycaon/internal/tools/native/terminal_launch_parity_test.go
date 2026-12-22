@@ -220,6 +220,8 @@ func TestTerminalCompletionGateRetainsReleaseBeforeChildOpensReader(t *testing.T
 	_, err := gate.WriteString("go\n")
 	testutil.FailErr(t, "pre-release terminal completion gate", err)
 	testutil.FailErr(t, "fixture executable", os.WriteFile(filepath.Join(executableDir, "terminal-launch-probe"), []byte(terminalLaunchProbeScript), 0o755))
+	_, err = f.Call(t, t.Context(), "TERMINAL_FIXTURE_VALUE=provided terminal-launch-probe command.txt")
+	testutil.FailErr(t, "initialize fixture tool context", err)
 	f.Background.Output.SetCaptureProjector(f.Runtime.Projector)
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register terminal owners", RegisterTerminalSessionTools(registry, f.Background))
