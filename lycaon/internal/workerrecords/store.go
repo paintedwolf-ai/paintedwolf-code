@@ -80,6 +80,7 @@ var (
 	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
 	ErrJobBinding          = errors.New("job belongs to another worker")
 	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
+	ErrMessageTooLarge     = errors.New("message exceeds size limit")
 	ErrReplyUnknown        = errors.New("reply names no earlier message of this worker")
 	ErrMessageNotFound     = errors.New("message not found")
 	ErrNotRecipient        = errors.New("reader session is not the message recipient")

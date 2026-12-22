@@ -279,6 +279,9 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if err := json.Unmarshal(raw, &start); err != nil {
 			return Receipt{}, false, err
 		}
+		if start.WorkerID != "" && start.WorkerID != snap.Worker.ID {
+			return Receipt{}, false, workerrecords.ErrOperationConflict
+		}
 		receipt := Receipt{Worker: name, Outcome: OutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: start.JobID, AgentType: snap.Worker.AgentType, InstructionSeq: start.InstructionSeq}
 		if err := s.Release(ctx, start.JobID); err != nil {
 			return Receipt{}, false, err
@@ -297,6 +300,9 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return Receipt{}, false, err
+		}
+		if m.WorkerID != "" && m.WorkerID != snap.Worker.ID {
+			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
 		receipt := Receipt{Worker: name, Outcome: OutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, JobID: m.JobID, AgentType: snap.Worker.AgentType, InstructionSeq: m.Seq}
 		if receipt.JobID == "" {

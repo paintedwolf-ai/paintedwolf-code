@@ -281,6 +281,10 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	return frame, true, nil
 }
 
+// frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round
+// frame's instruction list ("Instructions this round:\n").
+const frameInstructionsHeaderBytes = len("Instructions this round:\n")
+
 // EarlierResults lists up to MaxFrameEarlierResults handles of the settled
 // rounds of the worker whose child session the actor runs in, oldest first.
 func (s *Store) EarlierResults(ctx context.Context, actor Actor) ([]string, error) {

@@ -83,9 +83,19 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 			out.More = true
 			break
 		}
+		sep := 0
+		if len(out.Lines) > 0 {
+			sep = 1
+		}
+		avail := remBytes - sep
+		if avail <= 0 {
+			out.More = true
+			break
+		}
 		remWorkers := len(pending) - i
 		lineQuota := max(1, remLines/remWorkers)
-		byteQuota := max(1, remBytes/remWorkers)
+		byteQuota := min(max(1, remBytes/remWorkers), avail)
+		prevMore := out.More
 		addedBytes, err := d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
 			Limit:    lineQuota,
 			MaxBytes: byteQuota,
@@ -93,7 +103,19 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
-		usedBytes += addedBytes
+		if addedBytes == 0 && byteQuota < avail {
+			out.More = prevMore
+			addedBytes, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
+				Limit:    lineQuota,
+				MaxBytes: avail,
+			}, &out)
+			if err != nil {
+				return assembly.MessageDelivery{}, err
+			}
+		}
+		if addedBytes > 0 {
+			usedBytes += sep + addedBytes
+		}
 	}
 	return out, nil
 }
@@ -106,9 +128,19 @@ func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.A
 	if page.More {
 		out.More = true
 	}
+	if len(page.Messages) == 0 {
+		return 0, nil
+	}
+	framedName := ""
+	if out.Recipient == RecipientCoordinator {
+		framedName = workerName
+	}
 	addedBytes := 0
-	for _, m := range page.Messages {
-		addedBytes += len(m.Body) + len(m.ArtifactRef)
+	for i, m := range page.Messages {
+		if i > 0 {
+			addedBytes++
+		}
+		addedBytes += workerrecords.FramedMessageBytes(m, framedName)
 		out.Lines = append(out.Lines, inject.WorkerMessageLine{
 			Worker: workerName, Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, NeedsReply: m.NeedsReply,
 			Body: m.Body, ArtifactRef: m.ArtifactRef,

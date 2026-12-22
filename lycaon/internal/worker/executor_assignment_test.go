@@ -630,11 +630,12 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			wantNextRound:   0,
 		},
 		{
-			name:            "oversized instruction cannot be shown and starts nothing (I15)",
+			name:            "max-size instruction fits opening and starts round (I15)",
 			legStatus:       "complete",
 			sendInstruction: true,
-			instructionBody: strings.Repeat("x", workerrecords.MaxFrameInstructionBytes+64),
-			wantNextRound:   0,
+			instructionBody: strings.Repeat("x", workerrecords.MaxMessageBodyBytes-workerrecords.FramedMessageBytes(workerrecords.Message{Seq: 1}, "")),
+			wantNextRound:   2,
+			wantStartedBy:   api.WorkerRoundStartedByInstruction,
 		},
 	}
 

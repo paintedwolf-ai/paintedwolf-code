@@ -110,4 +110,16 @@ func TestMessageCoordinatorRejections(t *testing.T) {
 			t.Fatalf("reply_to %v accepted", bad)
 		}
 	}
+	records := &fakeMessageRecords{appendErr: &workerrecords.MessageTooLargeError{Bytes: workerrecords.MaxMessageBodyBytes + 1, Cap: workerrecords.MaxMessageBodyBytes}}
+	wakes, _, err := runMessage(t, records, map[string]any{"text": "oversized", "needs_reply": true}, workerIdentity)
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != toolrejection.WorkerMessageTooLargeCode {
+		t.Fatalf("oversized err = %v, want %s", err, toolrejection.WorkerMessageTooLargeCode)
+	}
+	if reject.Data["rejection_field"] != "text" || reject.Data["bytes"] != workerrecords.MaxMessageBodyBytes+1 || reject.Data["cap"] != workerrecords.MaxMessageBodyBytes {
+		t.Fatalf("oversized data = %+v", reject.Data)
+	}
+	if len(records.specs) != 0 || len(wakes) != 0 {
+		t.Fatalf("oversized message stored=%d wakes=%d", len(records.specs), len(wakes))
+	}
 }
