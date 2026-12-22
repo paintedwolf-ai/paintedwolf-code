@@ -80,7 +80,8 @@ type indexWalk struct {
 	pending     int
 	lastPublish time.Time
 	// Subtree passes retain coverage; root passes gain it on completion.
-	covering bool
+	covering  bool
+	wholeWalk bool
 }
 
 func newIndexWalk(store *indexStore, db *sql.DB, root *os.Root) *indexWalk {
@@ -159,6 +160,9 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 	w.store.mu.Lock()
 	// Counted before the complete generation becomes visible to readers.
 	catalogWalksCompleted.Inc(w.store.root.ID)
+	if w.wholeWalk && status.Complete && !w.store.full {
+		w.store.wholeWalk = status.ValidatedAt
+	}
 	w.store.publishFinalLocked(status, epoch)
 	change := w.store.coverageLocked()
 	beforeAdmit := w.store.diagBeforeAdmit
@@ -168,6 +172,11 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 		beforeAdmit()
 	}
 	w.store.scheduleDiagnostic(ctx, status)
+	if status.Complete && !w.store.root.OnDemand &&
+		w.store.stores.defaultDeclarationExtractor() != nil &&
+		w.store.stores.isRootAttached(ctx, w.store.root.watchRoot()) {
+		w.store.stores.WarmDeclarations(ctx, w.store.projectID, w.store.root, FileScope{Audience: HumanAudience, IncludeHidden: true}, nil)
+	}
 	return nil
 }
 
@@ -221,6 +230,7 @@ func (w *indexWalk) prepare(ctx context.Context, full bool, changed []string) er
 		paths = []string{"."}
 		catalogWalksFull.Inc(w.store.root.ID)
 	}
+	w.wholeWalk = wholeTree
 	w.covering = !wholeTree && !resumed
 	if !resumed {
 		if err := w.budget.reset(ctx, w.tx); err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -49,6 +50,8 @@ func (d DeleteRemover) RemoveRecoverable(ctx context.Context, tc tools.ToolConte
 type Owners struct {
 	// Admission is the invoking program's existing session spill quota.
 	Admission tooloutput.SpillAdmission
+	// Spills provides managed private sort runs for spill-backed readtags sorting.
+	Spills    textutil.SpillStorage
 	Revisions native.ExecutionRevisions
 	Pins      PinRecorder
 	// Remover is required for find -delete; without it -delete refuses
@@ -76,7 +79,7 @@ type Owners struct {
 
 type utility func(*invocation) error
 
-var utilities = map[string]utility{"grep": runGrep, "rg": runRg, "find": runFind, "tree": runTree}
+var utilities = map[string]utility{"grep": runGrep, "rg": runRg, "find": runFind, "tree": runTree, "readtags": runReadtags}
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
 func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Remover) (*Owners, error) {
@@ -230,6 +233,9 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 			}
 		}
 	}
+	if bound.Command == "readtags" {
+		return targets
+	}
 	if bound.Command == "find" {
 		_, deletes := bound.Last("-delete")
 		items := bound.Items
@@ -275,7 +281,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" {
+	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "readtags" {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}
@@ -288,7 +294,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 			release()
 		}
 	}()
-	if p.spec.Name == "find" {
+	if p.spec.Name == "find" || p.spec.Name == "readtags" {
 		inv.failure = 1
 	}
 	var err error

@@ -3,6 +3,8 @@ package repotest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,21 +34,45 @@ func NewProvider(t testing.TB) repoinfo.Provider {
 	return provider
 }
 
-// AwaitBrief accepts settled summaries even when coverage has omissions.
-func AwaitBrief(ctx context.Context, p repoinfo.Provider, projectDir string) (*repoinfo.Brief, error) {
+var errBriefStalled = errors.New("repository brief is unsettled and no background work can settle it")
+
+// AwaitBrief waits for a settled summary, accepting recorded omissions. It
+// joins the provider's scheduled work rather than polling, is bounded only by
+// the test deadline, and fails at once if an unsettled brief has no work that
+// could settle it.
+func AwaitBrief(t testing.TB, p repoinfo.Provider, projectDir string) *repoinfo.Brief {
+	t.Helper()
+	ctx := t.Context()
+	if bounded, ok := t.(interface{ Deadline() (time.Time, bool) }); ok {
+		if deadline, ok := bounded.Deadline(); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
+	}
+	brief, err := awaitBrief(ctx, p, projectDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return brief
+}
+
+func awaitBrief(ctx context.Context, p repoinfo.Provider, projectDir string) (*repoinfo.Brief, error) {
 	p.Warm(projectDir)
 	for {
+		idle, epoch := !p.Busy(), p.Epoch()
 		brief, err := p.Brief(ctx, projectDir)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read the repository brief for %s: %w", projectDir, err)
 		}
-		if brief != nil && brief.Materialized && !brief.Refreshing {
+		if repoinfo.Settled(brief) {
 			return brief, nil
 		}
-		select {
-		case <-ctx.Done():
-			return brief, ctx.Err()
-		case <-time.After(10 * time.Millisecond):
+		if idle && !p.Busy() && p.Epoch() == epoch {
+			return nil, fmt.Errorf("%w for %s before measurement pacing allows: %+v", errBriefStalled, projectDir, *brief)
+		}
+		if err := p.Wait(ctx); err != nil {
+			return nil, fmt.Errorf("the repository brief for %s did not settle: %w; last brief %+v", projectDir, err, *brief)
 		}
 	}
 }

@@ -52,3 +52,21 @@ func codeIndexSelections(ctx context.Context, catalog *sourcecatalog.Catalog, ro
 	}
 	return result
 }
+
+// TargetsBoundaryPaths reports whether the symbol leg requests dependency or
+// boundary subtrees (via IncludeDependencies or literal path targets) that the
+// first-party declaration inventory excludes.
+func (l *SymbolPlanLeg) TargetsBoundaryPaths(ctx context.Context, catalog *sourcecatalog.Catalog, rootPath string) bool {
+	if l == nil {
+		return false
+	}
+	if l.IncludeDependencies {
+		return true
+	}
+	for _, sel := range codeIndexSelections(ctx, catalog, CodeRoot{Path: rootPath}, l.Query, l.Flags, false) {
+		if sel.include || len(sel.paths) > 0 {
+			return true
+		}
+	}
+	return false
+}

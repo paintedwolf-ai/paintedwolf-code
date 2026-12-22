@@ -60,17 +60,24 @@ func (c *TreeStores) watchNewIndexRoot(ctx context.Context, projectID string, ro
 	return nil
 }
 
+func (c *TreeStores) isRootAttached(ctx context.Context, root string) bool {
+	c.attachmentsMu.Lock()
+	registrations := slices.Clone(c.attachments)
+	c.attachmentsMu.Unlock()
+	if len(registrations) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(registrations, func(r *attachmentRegistration) bool {
+		attached, err := r.attached(ctx, root)
+		return err == nil && attached
+	})
+}
+
 func (c *TreeStores) openRootWatch(ctx context.Context, root string) {
 	if c.watch == nil {
 		return
 	}
-	c.attachmentsMu.Lock()
-	registrations := slices.Clone(c.attachments)
-	c.attachmentsMu.Unlock()
-	if len(registrations) > 0 && !slices.ContainsFunc(registrations, func(r *attachmentRegistration) bool {
-		attached, err := r.attached(ctx, root)
-		return err == nil && attached
-	}) {
+	if !c.isRootAttached(ctx, root) {
 		return
 	}
 	c.watch(ctx, root)
