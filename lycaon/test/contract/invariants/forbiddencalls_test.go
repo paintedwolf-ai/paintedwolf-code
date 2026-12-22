@@ -56,7 +56,15 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, 0)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
+			invariantstest.Expect(t, result, tc.want, 0)
+			if tc.want == invariantstest.Violates {
+				file := "internal/app/app_test.go"
+				if name == "shared helper outside the guard" {
+					file = "internal/testutil/helper.go"
+				}
+				invariantstest.ExpectSite(t, result.Violations, file, 5, file)
+			}
 		})
 	}
 }
@@ -113,18 +121,23 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	}
 }
 
-// A direct read of the guarded field invariantstest.Fails; reads through the accessor pass.
+// A direct field read fails. The same method may use the accessor.
 func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 	t.Parallel()
-	files := map[string]string{
-		"lycaon/internal/coordinator/loopwake/admission.go": "package loopwake\n\nimport \"sync\"\n\n" +
-			"type Admission struct {\n\tdepsMu sync.RWMutex\n\tdeps   int\n}\n\n" +
-			"func (l *Admission) setDeps(d int) { l.depsMu.Lock(); l.deps = d; l.depsMu.Unlock() }\n" +
-			"func (l *Admission) loopDeps() int { l.depsMu.RLock(); defer l.depsMu.RUnlock(); return l.deps }\n" +
-			"func (l *Admission) Good() int     { return l.loopDeps() }\n" +
-			"func (l *Admission) Bad() int      { return l.deps }\n",
+	tc := argumentCase{
+		"loop-admission-deps-read-through-accessor", "internal/coordinator/loopwake/admission.go",
+		`package loopwake
+import "sync"
+type Admission struct {
+ depsMu sync.RWMutex
+ deps int
+}
+func (l *Admission) setDeps(d int) { l.depsMu.Lock(); l.deps = d; l.depsMu.Unlock() }
+func (l *Admission) loopDeps() int { l.depsMu.RLock(); defer l.depsMu.RUnlock(); return l.deps }
+func (l *Admission) probe() int { return l.$ }
+`, "deps", "loopDeps()", 9, nil,
 	}
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "loop-admission-deps-read-through-accessor")), invariantstest.Violates, 1)
+	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
 }
 
 // Comparing an epoch with nil asks whether one exists; comparing two
@@ -200,8 +213,12 @@ func TestPongoCeilingCatchesEachRoute(t *testing.T) {
 		"source concatenated":          {src: plainImport + "func f(when string) { _, _ = pongoplain.Compile(\"{% if \" + when + \" %}1{% endif %}\"); _ = fmt.Sprint() }\n", want: invariantstest.Violates},
 		"source formatted":             {src: plainImport + "func f(when string) { _, _ = pongoplain.Compile(fmt.Sprintf(\"{%% if %s %%}1{%% endif %%}\", when)) }\n", want: invariantstest.Violates},
 		"the ceiling builds sets": {
+			path: "lycaon/internal/pongoplain/pongoplain.go",
+			src:  pongoImport + "func NewSet(l any) { set := pongo2.NewSet(\"x\", l); _ = set }\n", want: invariantstest.Passes,
+		},
+		"a second set constructor in the adapter": {
 			path: "lycaon/internal/pongoplain/sets.go",
-			src:  pongoImport + "func f(l any) { set := pongo2.NewSet(\"x\", l); _ = set }\n", want: invariantstest.Passes,
+			src:  pongoImport + "func f(l any) { set := pongo2.NewSet(\"x\", l); _ = set }\n", want: invariantstest.Violates,
 		},
 		"authored body passed through": {src: plainImport + "func f(body string) { _, _ = pongoplain.Compile(body); _ = fmt.Sprint() }\n", want: invariantstest.Passes},
 		"bounded execution":            {src: mixedImport + "func f(t *pongo2.Template) { _, _ = pongoplain.Execute(nil, t, nil) }\n", want: invariantstest.Passes},
@@ -215,7 +232,20 @@ func TestPongoCeilingCatchesEachRoute(t *testing.T) {
 				path, pkg = "lycaon/internal/p/p.go", "p"
 			}
 			files := invariantstest.With(pongoStub, map[string]string{path: "package " + pkg + "\n\n" + tc.src})
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "pongo-templates-carry-the-host-ceiling")), tc.want, 1)
+			rule := invariantstest.Rule(t, forbiddencalls.Family, "pongo-templates-carry-the-host-ceiling")
+			fixture := invariantstest.Bare(rule)
+			if tc.path != "" && tc.want == invariantstest.Passes {
+				for _, e := range rule.Exempt {
+					if e.Key == "internal/pongoplain/pongoplain.go:NewSet:NewSet" {
+						fixture.Exempt = append(fixture.Exempt, e)
+					}
+				}
+			}
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), fixture)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.path != "" && tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, "internal/pongoplain/sets.go", 4, "internal/pongoplain/sets.go:f:NewSet")
+			}
 		})
 	}
 }
@@ -454,7 +484,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/p/p.go",
 			line: 5,
-			fn:   "<package>",
+			fn:   "<package>:FromString",
 			bad:  "var fn = pongo2.FromString",
 			good: "var _ *pongo2.Template",
 		},
@@ -563,6 +593,7 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			path := "lycaon/" + tc.file
 			row := argumentCase{
 				tc.rule, tc.file, strings.Replace(tc.files[path], tc.bad, "$", 1),

@@ -124,7 +124,7 @@ var noticeClosure = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		inv := errorCodeInventory(r)
-		surfaceClosure(r, "http", inv.handlers, noticeSurfaceCodes(notices(r), "http"), func(code string) bool { return inv.typed[code].IsValid() || r.Exempt(code) })
+		surfaceClosure(r, "http", inv.handlers, noticeSurfaceCodes(notices(r), "http"), func(code string) bool { return inv.typed[code].IsValid() })
 	},
 }, {
 	// The ledger and the notice catalog list the same codes, beyond the
@@ -149,7 +149,7 @@ var noticeClosure = []invariants.Invariant{{
 			}
 		}
 		for code := range cfg.UserNotices {
-			if !declared[code] && !r.Exempt(code) {
+			if !declared[code] {
 				r.ReportInput(noticeSite(r, code), "user notice %s is not in the ApiErrorCode vocabulary", code)
 			}
 		}

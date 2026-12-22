@@ -23,6 +23,7 @@ func TestEmbeddedConfigMatchesCheckout(t *testing.T) {
 		config.SecretMintProvenance,
 		config.ScannersList,
 		config.Providers,
+		config.CoordinatorSurface,
 		config.EvidenceKinds,
 		config.WebResearchProviders,
 		config.PathScopes,

@@ -45,6 +45,7 @@ func TestDescriptorAdmissionOrder(t *testing.T) {
 			continue
 		}
 		t.Run(row.owner, func(t *testing.T) {
+			t.Parallel()
 			tc := descriptorOrderCase(row.dir, row.owner, row.reserve, row.open)
 			tc.checkKey(t, forbiddencalls.Family, row.owner)
 		})
@@ -180,6 +181,7 @@ func (*GuestHTTPAdapter) ReadStreamChunk(any, string, int) ([]byte, error) { ret
 		}, "internal/pythonruntime/probe.go:probe", true},
 	} {
 		t.Run(row.tc.rule, func(t *testing.T) {
+			t.Parallel()
 			rule := invariantstest.Rule(t, forbiddencalls.Family, row.tc.rule)
 			if !row.owner {
 				rule = invariantstest.Bare(rule)

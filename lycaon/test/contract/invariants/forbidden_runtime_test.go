@@ -31,9 +31,10 @@ func probe() { _ = api.$ }
 			},
 		},
 	} {
-		t.Run(tc.rule, tc.check)
+		tc.run(t, tc.rule)
 	}
 	t.Run("directory", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"worker-view-processes-enter-through-the-launch-helper", "internal/worker/launch.go",
 			`package worker
@@ -53,6 +54,7 @@ func TestFixtureBoundarySites(t *testing.T) {
 		"lycaon/test/sample/sample_test.go": "package sample\n",
 	}
 	t.Run("setup", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"test-main-uses-shared-setup", "internal/app/main_test.go",
 			`package app
@@ -65,6 +67,7 @@ func TestMain(m *testing.M) { testsetup.$(m) }
 		tc.checkKey(t, forbiddencalls.Family, tc.file+":TestMain")
 	})
 	t.Run("pinned binary", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"git-fixtures-enable-the-pinned-binary", "internal/app/repo_test.go",
 			`package app
@@ -79,6 +82,7 @@ func TestMain(m *testing.M) { git.$() }
 		tc.checkKey(t, forbiddencalls.Family, "internal/app")
 	})
 	t.Run("disposable database", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"disposable-databases-use-the-fixture", "internal/app/store_test.go",
 			`package app
@@ -96,6 +100,7 @@ func probe() { db.Open("memory") }
 func TestOutputBoundarySites(t *testing.T) {
 	t.Parallel()
 	t.Run("JSON", func(t *testing.T) {
+		t.Parallel()
 		files := policyPackages("tools/native", "scan", "repomap", "git", "webresearch", "coordinator/loopwake", "tooloutput")
 		files["lycaon/pkg/literaljson/json.go"] = "package literaljson\nfunc Marshal(any) ([]byte, error) { return nil, nil }\n"
 		tc := argumentCase{
@@ -106,6 +111,7 @@ func TestOutputBoundarySites(t *testing.T) {
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
 	})
 	t.Run("stamp", func(t *testing.T) {
+		t.Parallel()
 		files := map[string]string{
 			"lycaon/internal/visual/sidecar.go":       "package visual\nfunc AttachToolResult(id string) VisualArtifact { return VisualArtifact{ToolCallID: id} }\n",
 			"lycaon/internal/visual/storage_state.go": "package visual\nfunc metaFromRecord(rec VisualArtifact) VisualArtifact { return VisualArtifact{ToolCallID: rec.ToolCallID} }\n",

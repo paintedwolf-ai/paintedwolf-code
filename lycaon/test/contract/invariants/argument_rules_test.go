@@ -18,6 +18,14 @@ type argumentCase struct {
 	support            map[string]string
 }
 
+func (tc argumentCase) run(t *testing.T, name string) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		t.Parallel()
+		tc.check(t)
+	})
+}
+
 func (tc argumentCase) check(t *testing.T) {
 	t.Helper()
 	tc.checkFamily(t, forbiddencalls.Family)
@@ -87,7 +95,7 @@ func TestLookupAndWriteArguments(t *testing.T) {
 		"cache entry":         {write, file, "package app\nimport cache \"github.com/lycaon/lycaon/internal/blobcache\"\nfunc probe(dir string) { cache.WriteFile(dir, \"$\", nil, 42, nil) }\n", "AGENTS.md", "README.md", 3, writers},
 		"survey helper":       {"survey-walks-use-the-shared-primitive", "internal/sandbox/survey_walk.go", "package sandbox\nimport \"path/filepath\"\nfunc SurveyWalk() {}\nfunc probe() { _ = filepath.$ }\n", "WalkDir", "Base", 4, survey},
 	} {
-		t.Run(name, tc.check)
+		tc.run(t, name)
 	}
 }
 
@@ -178,7 +186,7 @@ func probe() { _ = exec.$ }
 			},
 		},
 	} {
-		t.Run(name, tc.check)
+		tc.run(t, name)
 	}
 }
 

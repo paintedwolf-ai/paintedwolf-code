@@ -51,6 +51,14 @@ func (s workflowSet) site(r *invariants.Run, key string) snib.InputSite {
 	return snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: key}
 }
 
+// EachResolvedWorkflow pairs a resolved manifest with its declaration.
+func EachResolvedWorkflow(r *invariants.Run, check func(snib.InputSite, workflowdef.Manifest)) {
+	set := declarations(r)
+	for key, m := range set.resolved(r) {
+		check(set.site(r, key), m)
+	}
+}
+
 // Inspect the declared predicate before schema validation can stop the load.
 func eachPhase(r *invariants.Run, check func(snib.InputSite, workflowdef.PhaseDef)) {
 	count := 0

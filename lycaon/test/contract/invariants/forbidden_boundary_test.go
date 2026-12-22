@@ -43,9 +43,10 @@ func probe() bootrecovery.Entry { $ }
 			},
 		},
 	} {
-		t.Run(tc.rule, tc.check)
+		tc.run(t, tc.rule)
 	}
 	t.Run("codes", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"isolation-codes-have-one-registry", "internal/app/codes.go",
 			"package app\nconst code = \"$_UNAVAILABLE\"\n", "SANDBOX", "SERVICE", 2, map[string]string{
@@ -55,6 +56,7 @@ func probe() bootrecovery.Entry { $ }
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
 	})
 	t.Run("person", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"acting-fallback-only-for-admitted-authorship", "internal/people/fallback.go",
 			`package people
@@ -96,9 +98,10 @@ func probe() { confine.$() }
 			},
 		},
 	} {
-		t.Run(tc.rule, tc.check)
+		tc.run(t, tc.rule)
 	}
 	t.Run("dispatch", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"helper-dispatch-is-confine-init", "internal/confine/helper.go",
 			`package confine
@@ -113,6 +116,7 @@ func CommandWithLaunchMark() bool { return IsHelperInvocation && $ }
 		tc.checkKey(t, forbiddencalls.Family, "CommandWithLaunchMark")
 	})
 	t.Run("stream", func(t *testing.T) {
+		t.Parallel()
 		tc := argumentCase{
 			"engine-serving-path-never-writes-stdout", "internal/startupprotocol/start.go",
 			"package startupprotocol\nimport \"os\"\nfunc probe() { _ = os.$ }\n", "Stdout", "Stderr", 3, map[string]string{
@@ -127,6 +131,7 @@ func TestParserBudgetSites(t *testing.T) {
 	t.Parallel()
 	for _, method := range []string{"TagStrict", "TagIncrementalStrict"} {
 		t.Run(method, func(t *testing.T) {
+			t.Parallel()
 			tc := argumentCase{
 				"parses-go-through-the-bounded-seam", "internal/tsparse/tag.go",
 				`package tsparse
@@ -195,7 +200,7 @@ func probe(live func() bool) { _ = webresearch.WarmRunner{$} }
 			},
 		},
 	} {
-		t.Run(tc.rule, tc.check)
+		tc.run(t, tc.rule)
 	}
 	for _, tc := range []argumentCase{
 		{
@@ -213,6 +218,9 @@ func probe(m git.GitManager) { m.$() }
 			"TrimSpace", "Clone", 3, map[string]string{"lycaon/internal/argv/whitespace.go": "package argv\n"},
 		},
 	} {
-		t.Run(tc.rule, func(t *testing.T) { tc.checkKey(t, forbiddencalls.Family, tc.file) })
+		t.Run(tc.rule, func(t *testing.T) {
+			t.Parallel()
+			tc.checkKey(t, forbiddencalls.Family, tc.file)
+		})
 	}
 }

@@ -107,6 +107,6 @@ func probe() { args := []string{verb}; exec.Command(program, args...) }
 			},
 		},
 	} {
-		t.Run(name, tc.check)
+		tc.run(t, name)
 	}
 }

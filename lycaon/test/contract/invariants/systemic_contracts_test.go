@@ -390,7 +390,7 @@ func TestSharedAnalysisRepeatedRunsPreserveFindingsAndLoadOnce(t *testing.T) {
 	corpus := invariantstest.Fixture(t, files)
 
 	gcRule := invariantstest.Rule(t, forbiddencalls.Family, "contract-suites-avoid-forced-gc")
-	pongoRule := invariantstest.Rule(t, forbiddencalls.Family, "pongo-templates-carry-the-host-ceiling")
+	pongoRule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "pongo-templates-carry-the-host-ceiling"))
 	memoRule := invariantstest.Rule(t, forbiddencalls.Family, "shared-once-memo-results-stay-immutable")
 
 	type snapshot struct {
@@ -419,7 +419,7 @@ func TestSharedAnalysisRepeatedRunsPreserveFindingsAndLoadOnce(t *testing.T) {
 		{File: "test/contract/sample/seeded_test.go", Line: 5, Key: "test/contract/sample/seeded_test.go:seeded"},
 	})
 	invariantstest.ExpectSites(t, forward[pongoRule.Name].violations, []invariants.Finding{
-		{File: "internal/fixture/render.go", Line: 6, Key: "internal/fixture/render.go:example"},
+		{File: "internal/fixture/render.go", Line: 6, Key: "internal/fixture/render.go:example:Execute"},
 	})
 	if len(forward[memoRule.Name].violations) != 0 {
 		t.Fatalf("memoRule violations = %v, want 0", forward[memoRule.Name].violations)
