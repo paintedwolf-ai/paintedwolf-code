@@ -221,6 +221,7 @@ func (f *fakeRequestSettler) applyMutationsLocked(muts []StagedMutation) []strin
 			added = append(added, id)
 		case "scan_runs":
 			switch m.Op {
+			case StagedInsert:
 			case StagedUpdate:
 				id, _ := m.Values["scan_id"].(string)
 				state, _ := m.Values["state"].(string)
