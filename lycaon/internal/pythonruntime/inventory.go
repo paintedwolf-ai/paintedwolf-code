@@ -33,7 +33,7 @@ type WasmImportSpec struct {
 	FailureMode string            `json:"failure_mode,omitempty"`
 }
 
-// ImportAuditReport is the result of auditing a compiled Wasm module's actual
+// ImportAuditReport is the result of auditing a Wasm module's actual
 // imported functions against a declared disposition policy.
 type ImportAuditReport struct {
 	Observed   []WasmImportSpec `json:"observed"`

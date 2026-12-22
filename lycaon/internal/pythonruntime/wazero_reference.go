@@ -109,8 +109,7 @@ func newProcExitListenerFactory() experimental.FunctionListenerFactory {
 	})
 }
 
-// WazeroRuntime hosts an immutable compiled WASI module and instantiates a
-// fresh guest per Execute call.
+// WazeroRuntime caches each requested module variant and creates a fresh guest per execution.
 type WazeroRuntime struct {
 	backend             BackendKind
 	rt                  wazero.Runtime
@@ -240,8 +239,14 @@ func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero
 		}
 		raw = instrumented
 	}
+	if ctx.Err() != nil {
+		return nil, nil
+	}
 	compiled, err := r.rt.CompileModule(ctx, raw)
 	if err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("compile wasm module: %w", err)
 	}
 	if !slices.Equal(compiledImports(compiled), r.imports) {
@@ -260,7 +265,7 @@ func (r *WazeroRuntime) Info() RuntimeInfo {
 // Manifest returns the image manifest associated with this runtime.
 func (r *WazeroRuntime) Manifest() *ImageManifest { return r.manifest }
 
-// ImportAudit returns the compiled module's import audit report.
+// ImportAudit returns the verified image import policy report.
 func (r *WazeroRuntime) ImportAudit() *ImportAuditReport { return r.audit }
 
 // Close releases the wazero runtime.
@@ -376,6 +381,8 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	)
 	if execCtx.Err() != nil {
 		runErr = execCtx.Err()
+	} else if target == nil {
+		runErr = context.Canceled
 	} else if inv.Limits.MaxGuestWork > 0 {
 		mod, runErr = runMeteredWasmModule(execCtx, r.rt, target, modCfg, inv.Limits.MaxGuestWork, meter, latch)
 	} else {
@@ -659,12 +666,6 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 	res.Stop = latch.Stop()
 	res.CleanCompletion = false
 	res.Diagnostics = append(res.Diagnostics, runErr.Error())
-}
-
-// AuditCompiledModule inspects an already-compiled wazero module's imported
-// functions against policy.
-func AuditCompiledModule(compiled wazero.CompiledModule, policy []WasmImportSpec) *ImportAuditReport {
-	return AuditObservedImports(compiledImports(compiled), policy)
 }
 
 func compiledImports(compiled wazero.CompiledModule) []WasmImportSpec {

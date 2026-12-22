@@ -326,7 +326,13 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 		t.Fatalf("at-limit GuestWork = %d, want 6", resOK.Usage.GuestWork)
 	}
 
-	// Over-limit (5 < 6): traps deterministically with policycode.PythonWorkLimitExceeded.
+	plain, err := rt.Execute(ctx, Invocation{ExecutionID: "plain", Mode: ModeCode, Code: "pass"})
+	testutil.FailErr(t, "switch to plain guest", err)
+	if !plain.CleanCompletion || plain.Usage.GuestWork != 0 || rt.compiled == nil {
+		t.Fatalf("plain execution after fuel: %+v", plain)
+	}
+
+	// The next guest must still honor its independent fuel limit.
 	resOver, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "loop-over-limit",
 		Mode:        ModeCode,
