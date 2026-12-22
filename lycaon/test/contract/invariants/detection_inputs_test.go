@@ -57,7 +57,7 @@ func TestSandboxNoticeInputs(t *testing.T) {
 func TestStockDetectionInputs(t *testing.T) {
 	stock, err := extpacks.ResolveStockCatalog(t.Context(), nil)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("resolve stock detection packs: %v", err)
 	}
 	packs, warnings := extpacks.LoadEffectiveDetectionPacks(stock)
 	if len(warnings) != 0 {
@@ -65,11 +65,11 @@ func TestStockDetectionInputs(t *testing.T) {
 	}
 	cat, err := detectionpack.LoadCatalog(detectionpack.Input{ConfigDir: t.TempDir(), Contributed: packs})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load detection catalog: %v", err)
 	}
 	c, err := invariants.Shared()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load detection corpus: %v", err)
 	}
 	if len(cat.Packs) == 0 || len(cat.Packs) != len(c.Glob(workflowPack+"*/host/detection-packs/*/pack.yaml")) {
 		t.Fatalf("expected one loaded detection pack per manifest, got %d", len(cat.Packs))

@@ -32,11 +32,11 @@ func TestSurfaceInputs(t *testing.T) {
 func TestCompiledSurfaceInputs(t *testing.T) {
 	plans, err := surface.CompileToolPlans(1)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("compile surface tool plans: %v", err)
 	}
 	catalog, err := surfacecatalog.Load()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load surface catalog: %v", err)
 	}
 	ids := catalog.SurfaceIDs()
 	if len(ids) == 0 || len(ids) != len(plans) {

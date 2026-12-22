@@ -62,7 +62,7 @@ func TestToolInputs(t *testing.T) {
 func TestToolListInputs(t *testing.T) {
 	cfg, err := nativemanifest.Load()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load native tool manifest: %v", err)
 	}
 	native := map[string]string{"lycaon/internal/nativemanifest/config.go": "package nativemanifest\nfunc Load() {}\n"}
 	for _, name := range cfg.AllTools() {

@@ -48,7 +48,7 @@ var discoveryRule = invariants.Invariant{
 
 // discoveryKeepSet records the listing capabilities each strategy needs.
 //
-//nolint:unused // The rule reads this declaration through the corpus to preserve source positions and fixture overrides.
+//nolint:unused // The rule reads the corpus for source positions and fixture overrides.
 var discoveryKeepSet = map[providerprofile.DiscoveryStrategy]string{
 	providerprofile.DiscoveryConfigured: "Composable DiscoveryProfile over OpenAI-shaped /models " +
 		"(Together type=chat + token pricing, OpenRouter output modalities, " +

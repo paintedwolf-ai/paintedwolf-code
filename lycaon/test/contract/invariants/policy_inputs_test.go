@@ -14,7 +14,7 @@ const anchorsFile = hostConfig + "anchors/catalog.yaml"
 func TestBindingInputs(t *testing.T) {
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load policy registry: %v", err)
 	}
 	ids := map[string]bool{}
 	for _, b := range append(reg.AllInform(), reg.BindingsOn(anchor.PhaseEntered)...) {
