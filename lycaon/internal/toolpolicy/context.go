@@ -117,6 +117,17 @@ func (f policyFacts) forNativeOperation(sess *api.Session, bound toolcontract.Bo
 	return eval
 }
 
+func (f policyFacts) forReachedEffect(sess *api.Session, effect toolcontract.ReachedEffect) rules.EvalContext {
+	ef := effect
+	var args map[string]any
+	if ef.TargetPath != "" {
+		args = map[string]any{"path": ef.TargetPath}
+	}
+	eval := f.forTool(sess, ef.InitiatingTool, args)
+	eval.ReachedEffect = &ef
+	return eval
+}
+
 func postureRulesForSession(ctx context.Context, deps EngineDeps, sess *api.Session) []string {
 	if deps.Postures == nil || sess == nil || sess.Posture == "" {
 		return nil

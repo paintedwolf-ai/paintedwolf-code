@@ -471,21 +471,13 @@ func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readO
 	return func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		switch op.Family {
 		case pythonruntime.EffectFilesystemWrite:
-			if op.Target.Namespace == pythonruntime.NamespaceWorkspace && tc.Effects.EvaluateNativeRules != nil {
-				bound, err := toolcontract.BindWorkspacePublication(initiatingTool)
-				if err != nil {
-					ruleReject.record(err)
-					return pythonadmission.PolicyDecision{
-						Kind:      pythonruntime.DecisionStop,
-						Condition: pythonadmission.ConditionEffectDenied,
-						Reason:    err.Error(),
-					}
+			if op.Target.Namespace == pythonruntime.NamespaceWorkspace && tc.Effects.EvaluateEffectRules != nil {
+				effect := toolcontract.ReachedEffect{
+					InitiatingTool: initiatingTool,
+					TargetPath:     strings.TrimSpace(op.Target.RelPath),
+					Effects:        pyEffectMutation,
 				}
-				args := map[string]any{}
-				if rel := strings.TrimSpace(op.Target.RelPath); rel != "" {
-					args["path"] = rel
-				}
-				if err := tc.Effects.EvaluateNativeRules(ctx, bound, args); err != nil {
+				if err := tc.Effects.EvaluateEffectRules(ctx, effect); err != nil {
 					ruleReject.record(err)
 					return pythonadmission.PolicyDecision{
 						Kind:      pythonruntime.DecisionStop,

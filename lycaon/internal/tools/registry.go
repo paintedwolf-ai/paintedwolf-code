@@ -448,6 +448,9 @@ type InvocationEffects struct {
 	CheckMutationProgress func(context.Context, string, string) error
 	// EvaluateNativeRules evaluates project rules for a reached native effect operation.
 	EvaluateNativeRules func(context.Context, toolcontract.BoundOperation, map[string]any) error
+	// EvaluateEffectRules evaluates project rules for a reached host effect
+	// (such as direct or embedded Portable Python workspace mutation).
+	EvaluateEffectRules func(context.Context, toolcontract.ReachedEffect) error
 	// ReportProgress publishes host-measured work on this invocation's activity.
 	ReportProgress func(api.ToolProgress)
 	// ArgsTruncated marks arguments cut before parsing.

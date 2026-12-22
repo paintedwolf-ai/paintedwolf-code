@@ -41,6 +41,7 @@ type EvalContext struct {
 	ToolName            string
 	ToolArgs            map[string]any
 	NativeOperation     *toolcontract.BoundOperation
+	ReachedEffect       *toolcontract.ReachedEffect
 	AllowedAgents       []string
 	Vars                map[string]any
 	ConditionID         string

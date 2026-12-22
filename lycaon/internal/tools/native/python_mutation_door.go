@@ -108,18 +108,18 @@ func (d *PythonMutationDoor) mutationTargetFor(root pythondocuments.HostRootConf
 }
 
 func (d *PythonMutationDoor) checkNativeRules(ctx context.Context, target pythonruntime.CanonicalTarget, resolved mutationTarget, displayPath string) error {
-	if d == nil || d.tctx.Effects.EvaluateNativeRules == nil || d.isScratchTarget(target, resolved) {
+	if d == nil || d.tctx.Effects.EvaluateEffectRules == nil || d.isScratchTarget(target, resolved) {
 		return nil
 	}
-	bound, err := toolcontract.BindWorkspacePublication(d.operationName())
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	if err != nil {
 		return err
 	}
-	args := map[string]any{}
-	if displayPath != "" {
-		args["path"] = displayPath
-	}
-	return d.tctx.Effects.EvaluateNativeRules(ctx, bound, args)
+	return d.tctx.Effects.EvaluateEffectRules(ctx, toolcontract.ReachedEffect{
+		InitiatingTool: d.operationName(),
+		TargetPath:     displayPath,
+		Effects:        mutation,
+	})
 }
 
 // ApplyFile publishes a create or write through stageAgentStream/Commit with

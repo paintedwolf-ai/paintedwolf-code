@@ -227,6 +227,10 @@ func toolIsWrite(ec EvalContext) bool {
 		facts := ec.NativeOperation.Definition().ReadOnlyFacts()
 		return facts.Contract.Supports(toolcontract.CapabilityFileChange) || toolcontract.MutatesContent(facts.Identity)
 	}
+	if ec.ReachedEffect != nil {
+		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+		return ec.ReachedEffect.Effects.Allows(mutation)
+	}
 	if toolcontract.MutatesContent(ec.ToolName) {
 		return true
 	}

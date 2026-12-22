@@ -106,42 +106,14 @@ func BindPublication(definition OperationDefinition, invocation OperationInvocat
 }
 func (b BoundOperation) Publication() PublicationKind { return b.publication }
 
-// BindWorkspacePublication constructs a typed mutation binding for a direct
-// host workspace publication (such as Portable Python publishing to a project
-// root) so project rules evaluate it by declared mutation effect and operation
-// identity without prose or tool-name heuristics.
-func BindWorkspacePublication(operation string) (BoundOperation, error) {
-	contract, ok := Lookup(operation)
-	if !ok {
-		return BoundOperation{}, fmt.Errorf("workspace publication requires a registered operation: %q", operation)
-	}
-	def, err := NewOperationDefinition(OperationFacts{
-		Identity:          operation,
-		Version:           1,
-		Contract:          contract,
-		ProgressGate:      ProgressExistingAdmission,
-		RejectionContract: "tool_reject",
-		Arguments:         []byte(`{"type":"object"}`),
-		Streams: StreamContract{
-			Output:   "bytes",
-			Error:    "bytes",
-			Statuses: map[int]string{0: "ok"},
-		},
-	})
-	if err != nil {
-		return BoundOperation{}, err
-	}
-	effects, err := NewCommandEffects(CommandMutation)
-	if err != nil {
-		return BoundOperation{}, err
-	}
-	return BoundOperation{
-		definition:  def,
-		command:     operation,
-		mode:        "publication",
-		effects:     effects,
-		publication: AcceptedDocumentPublication,
-	}, nil
+// ReachedEffect is a narrow typed project-rule input for a reached host effect
+// (such as a direct or embedded Portable Python workspace write) that preserves
+// the actual initiating tool, target path, and mutation semantics without
+// inventing a second command contract or implying accepted publication.
+type ReachedEffect struct {
+	InitiatingTool string
+	TargetPath     string
+	Effects        CommandEffects
 }
 
 // OutputRedirectOperator reports whether operator publishes to a file. A

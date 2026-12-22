@@ -266,6 +266,11 @@ func (l *toolInvocations) executeToolCall(
 			return nativeRules.EvaluateNativeOperation(evalCtx, sess, bound, args)
 		}
 	}
+	if effectRules, ok := l.Context.Deps.Policy.(toolpolicy.ReachedEffectRuleEvaluator); ok {
+		toolCtx.Effects.EvaluateEffectRules = func(evalCtx context.Context, effect toolcontract.ReachedEffect) error {
+			return effectRules.EvaluateReachedEffect(evalCtx, sess, effect)
+		}
+	}
 	if toolCtx.Turn.TurnOfferedToolNames != nil && !slices.Contains(toolCtx.Turn.TurnOfferedToolNames, tc.Name) {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, unofferedToolCode(tc.Name, toolCtx.Turn.TurnSurfaceID), nil))
 	}
