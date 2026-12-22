@@ -367,10 +367,12 @@ func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootI
 }
 
 // ResolveScanPassForScope performs a single bounded SQL lookup at the durable
-// owner to check whether scanID belongs to an authorized pass matching
-// (projectID, rootID, incarnation). When multiple authorized passes bind
+// owner driven from the two indexed scan_id sources (scan_run_facts and
+// assessment_scan_bindings), deduplicating candidate pass IDs before joining
+// security_full_passes by primary key. When multiple authorized passes bind
 // scanID, it deterministically returns the newest by started_at DESC,
-// start_order DESC, id DESC without hydrating findings or unrelated passes.
+// start_order DESC, id DESC without scanning unrelated passes or hydrating
+// findings.
 func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error) {
 	projectID = strings.TrimSpace(projectID)
 	rootID = strings.TrimSpace(rootID)
@@ -381,13 +383,15 @@ func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 	}
 	var passID string
 	err := s.tx.db.QueryRowContext(ctx, `
-		SELECT p.id
-		FROM security_full_passes p
-		WHERE (
-			EXISTS (SELECT 1 FROM scan_run_facts srf WHERE srf.scan_id = ? AND srf.assessment_id = p.id)
-			OR EXISTS (SELECT 1 FROM assessment_scan_bindings asb WHERE asb.scan_id = ? AND asb.assessment_id = p.id)
+		WITH candidate_passes(assessment_id) AS MATERIALIZED (
+			SELECT assessment_id FROM scan_run_facts WHERE scan_id = ? AND assessment_id != ''
+			UNION
+			SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = ? AND assessment_id != ''
 		)
-		AND EXISTS (
+		SELECT p.id
+		FROM candidate_passes c
+		JOIN security_full_passes p ON p.id = c.assessment_id
+		WHERE EXISTS (
 			SELECT 1 FROM json_each(p.required_roots_json) je
 			WHERE json_extract(je.value, '$.project_id') = ?
 			  AND json_extract(je.value, '$.root_id') = ?
