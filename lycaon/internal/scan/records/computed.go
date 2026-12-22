@@ -11,21 +11,23 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
+func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
 	if p.Coordinator == nil {
 		return nil, fmt.Errorf("scan coordinator not configured")
 	}
 	scanID := reqString(req, "scan_id")
-	check, err := p.buildRootScanScope(ctx, scope)
+	passID, allowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, scanID)
 	if err != nil {
 		return nil, err
+	}
+	if !allowed {
+		return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": scanID}}
 	}
 	rec, err := p.Coordinator.Summary(ctx, scanID)
 	if err != nil {
 		return nil, err
 	}
-	passID, allowed := check.allows(scope, rec)
-	if !allowed {
+	if rec == nil || rec.CanonicalPath != scope.CanonicalPath {
 		return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": scanID}}
 	}
 	rec.AssessmentID = passID
@@ -88,51 +90,26 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, req reco
 	return rows, nil
 }
 
-func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
+func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
 	passID := reqString(req, "pass_id")
-	check, err := p.buildRootScanScope(ctx, scope)
+	_, allowed, err := p.statementPasses(ctx, scope, cache)
 	if err != nil {
 		return nil, err
 	}
-	if check.hasPassStore && !check.allowedPasses[passID] {
+	if !allowed[passID] {
 		return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectPassNotFound, Data: map[string]any{"pass_id": passID}}
 	}
-	var fullPass *scanbase.FullPass
-	if p.Passes != nil {
-		var err error
-		fullPass, err = p.Passes.FullPass(ctx, passID)
-		if err != nil {
-			return nil, err
-		}
+	fullPass, err := p.Passes.FullPass(ctx, passID)
+	if err != nil {
+		return nil, err
+	}
+	allPassScans, err := p.Passes.PassScans(ctx, passID)
+	if err != nil {
+		return nil, err
 	}
 	var passScans []api.CodeScan
-	if lister, ok := p.Passes.(interface {
-		PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
-	}); ok {
-		allPassScans, err := lister.PassScans(ctx, passID)
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range allPassScans {
-			if scope.CanonicalPath == "" || s.CanonicalPath == scope.CanonicalPath {
-				passScans = append(passScans, s)
-			}
-		}
-	} else {
-		scans, err := p.listRootScans(ctx, scope)
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range scans {
-			if s.AssessmentID != passID {
-				continue
-			}
-			if p.Coordinator != nil {
-				if full, gErr := p.Coordinator.Get(ctx, s.ID); gErr == nil && full != nil {
-					passScans = append(passScans, *full)
-					continue
-				}
-			}
+	for _, s := range allPassScans {
+		if scope.CanonicalPath == "" || s.CanonicalPath == scope.CanonicalPath {
 			passScans = append(passScans, s)
 		}
 	}
@@ -251,14 +228,14 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 	return rows, nil
 }
 
-func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, error) {
+func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, error) {
 	if p.Coordinator == nil {
 		return nil, fmt.Errorf("scan coordinator not configured")
 	}
 	newScanID := reqString(req, "new_scan_id")
 	oldScanID := reqString(req, "old_scan_id")
 
-	check, err := p.buildRootScanScope(ctx, scope)
+	newPassID, newAllowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, newScanID)
 	if err != nil {
 		return nil, err
 	}
@@ -269,12 +246,15 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req 
 	if newRec == nil {
 		return nil, &scanbase.CompareReject{Code: scanbase.CompareRejectNewNotFound, Data: map[string]any{"new_scan_id": newScanID}}
 	}
-	if newPassID, ok := check.allows(scope, newRec); !ok {
+	if !newAllowed || newRec.CanonicalPath != scope.CanonicalPath {
 		return nil, &scanbase.CompareReject{Code: scanbase.CompareRejectProjectMismatch, Data: map[string]any{"new_scan_id": newScanID}}
-	} else {
-		newRec.AssessmentID = newPassID
 	}
+	newRec.AssessmentID = newPassID
 	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, p.Coordinator, oldScanID, newScanID)
+	if err != nil {
+		return nil, err
+	}
+	_, oldAllowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, resolvedOld)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +265,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req 
 	if oldRec == nil {
 		return nil, &scanbase.CompareReject{Code: scanbase.CompareRejectOldNotFound, Data: map[string]any{"old_scan_id": resolvedOld}}
 	}
-	if _, ok := check.allows(scope, oldRec); !ok {
+	if !oldAllowed || oldRec.CanonicalPath != scope.CanonicalPath {
 		return nil, &scanbase.CompareReject{Code: scanbase.CompareRejectProjectMismatch, Data: map[string]any{"old_scan_id": resolvedOld}}
 	}
 	cmpResult, err := p.Coordinator.Compare(ctx, resolvedOld, newScanID)
