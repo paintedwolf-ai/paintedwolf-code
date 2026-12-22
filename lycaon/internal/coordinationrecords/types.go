@@ -1,0 +1,230 @@
+// Package coordinationrecords backs the coordination, review, overlay, cost,
+// workflow, secret, and root worktree record relations over existing host
+// services without duplicating state collection.
+package coordinationrecords
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
+	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
+	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// ReviewRunRecord is the typed projection of an active review run.
+type ReviewRunRecord struct {
+	RunID              string
+	Phase              string
+	Revision           string
+	WorkIDs            map[string]string
+	Questions          any
+	ReviewPrerequisite any
+}
+
+// ReviewAssignmentRecord is the typed projection of one review assignment.
+type ReviewAssignmentRecord struct {
+	AssignmentID      string
+	RunID             string
+	WorkID            string
+	Agent             string
+	Purpose           string
+	JobStatus         string
+	Revision          string
+	PredecessorJobIDs []string
+}
+
+// ReviewSubjectRecord is the typed projection of one review subject, carrying
+// optional root-scoped referenced paths so unreadable roots are withheld.
+type ReviewSubjectRecord struct {
+	AssignmentID     string
+	RunID            string
+	Purpose          string
+	CoverageRequired bool
+	Revision         string
+	Facts            any
+	Candidate        any
+	Subject          string
+	ReferencedPaths  []RootedPath
+}
+
+// RootedPath pairs a root ID with a root-relative path.
+type RootedPath struct {
+	RootID string
+	Path   string
+}
+
+// WorkflowPhaseRecord is one phase of a workflow run's resolved manifest.
+type WorkflowPhaseRecord struct {
+	RunID                 string
+	PhaseID               string
+	Ordinal               int64
+	IsCurrent             bool
+	Terminal              bool
+	NextPhase             string
+	HumanApproval         bool
+	AdvancesAutomatically bool
+}
+
+// ReviewSource supplies review runs, assignments, and subjects for a session.
+type ReviewSource interface {
+	Runs(ctx context.Context, sessionID string) ([]ReviewRunRecord, error)
+	Assignments(ctx context.Context, sessionID string) ([]ReviewAssignmentRecord, error)
+	Subjects(ctx context.Context, sessionID string) ([]ReviewSubjectRecord, error)
+}
+
+// WorkerRosterSource supplies the session's workers, rounds, jobs, and reservations.
+type WorkerRosterSource interface {
+	BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
+	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
+	WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
+	Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
+}
+
+// CostSource supplies the session's cost summary.
+type CostSource interface {
+	Summary(ctx context.Context, scope api.CostScope, sessionID, projectID string) (api.CostSummary, error)
+}
+
+// WorkflowRunSource supplies active workflow runs and their resolved phases.
+type WorkflowRunSource interface {
+	Runs(ctx context.Context, sessionID string) ([]api.WorkflowRun, error)
+	Phases(ctx context.Context, runID string) ([]WorkflowPhaseRecord, error)
+}
+
+// SecretListSource lists managed secret metadata for a project/chat.
+type SecretListSource interface {
+	List(ctx context.Context, projectID, chatSessionID string) ([]secretcap.Metadata, error)
+}
+
+// Deps holds the host services that back coordination, catalog, cost, and
+// secret relations for one invocation.
+type Deps struct {
+	SessionID         string
+	RootSessionID     string
+	ProjectID         string
+	ChatSessionID     string
+	ActiveRootPath    string
+	IsWorker          bool
+	WorkerID          string
+	VisibleRoots      map[string]bool
+	ReviewAssignments map[string]bool
+
+	Workers           WorkerRosterSource
+	Findings          findings.Store
+	Reviews           ReviewSource
+	Costs             CostSource
+	WorkflowResolver  workflowcatalog.Resolver
+	WorkflowDrafts    workflowdrafts.Store
+	WorkflowTemplates workflowcomposition.TemplateCatalog
+	WorkflowRuns      WorkflowRunSource
+	Secrets           SecretListSource
+	GitWorktree       func(ctx context.Context) (*api.BoardGitWorktree, error)
+}
+
+// Bind wires every coordination, review, overlay, cost, workflow, secret, and
+// worktree reader present in deps onto target.
+func Bind(target *recordrelations.Readers, deps Deps) {
+	if target == nil {
+		return
+	}
+	if deps.Workers != nil {
+		target.Workers = deps.readWorkers
+		target.WorkerRounds = deps.readWorkerRounds
+		target.WorkerReports = deps.readWorkerReports
+		target.WorkerPaths = deps.readWorkerPaths
+		target.PathReservations = deps.readPathReservations
+		target.OverlayPaths = deps.readOverlayPaths
+	}
+	if deps.Findings != nil {
+		target.SharedFindings = deps.readSharedFindings
+	}
+	if deps.Reviews != nil {
+		target.ReviewRuns = deps.readReviewRuns
+		target.ReviewAssignments = deps.readReviewAssignments
+		target.ReviewSubjects = deps.readReviewSubjects
+	}
+	if deps.Costs != nil {
+		target.Costs = deps.readCosts
+		target.CostPricing = deps.readCostPricing
+	}
+	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
+		target.Workflows = deps.readWorkflows
+	}
+	if deps.WorkflowRuns != nil {
+		target.WorkflowRunDetails = deps.readWorkflowRunDetails
+		target.WorkflowPhases = deps.readWorkflowPhases
+	}
+	if deps.Secrets != nil {
+		target.Secrets = deps.readSecrets
+	}
+	if deps.GitWorktree != nil {
+		target.GitWorktree = deps.readGitWorktree
+	}
+}
+
+func (d Deps) effectiveRootSession() string {
+	if s := strings.TrimSpace(d.RootSessionID); s != "" {
+		return s
+	}
+	return strings.TrimSpace(d.SessionID)
+}
+
+func strPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	v := s
+	return &v
+}
+
+func int64Ptr(v int64) *int64 {
+	return &v
+}
+
+func boolInt64(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func boolInt64Ptr(b bool) *int64 {
+	v := boolInt64(b)
+	return &v
+}
+
+func jsonPtr(v any) *string {
+	if v == nil {
+		return nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	s := string(raw)
+	return &s
+}
+
+func formatRFC3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func formatRFC3339Ptr(t *time.Time) *string {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339)
+	return &s
+}
