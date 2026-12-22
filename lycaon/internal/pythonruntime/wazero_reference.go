@@ -12,7 +12,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -56,11 +55,7 @@ func newProcExitListenerFactory() experimental.FunctionListenerFactory {
 type WazeroRuntime struct {
 	backend             BackendKind
 	rt                  wazero.Runtime
-	wasmBytes           []byte
 	compiled            wazero.CompiledModule
-	meteredOnce         sync.Once
-	compiledMetered     wazero.CompiledModule
-	compiledMeteredErr  error
 	manifest            *ImageManifest
 	imageDir            string
 	scratchRoot         string
@@ -72,8 +67,9 @@ type WazeroRuntime struct {
 	memLimitPgs         uint32
 }
 
-// NewWazeroRuntime compiles cfg.WasmBytes once, audits its actual Wasm imports,
-// and prepares the reusable immutable runtime.
+// NewWazeroRuntime compiles the fuel-metered form of cfg.WasmBytes once, audits
+// its actual Wasm imports, and prepares the reusable immutable runtime. Every
+// call instantiates that one module, so no call pays for compilation.
 func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, error) {
 	if len(cfg.WasmBytes) == 0 {
 		return nil, errors.New("wazero runtime requires non-empty WasmBytes")
@@ -102,7 +98,12 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		return nil, fmt.Errorf("instantiate wasi_snapshot_preview1: %w", err)
 	}
 
-	compiled, err := rt.CompileModule(ctx, cfg.WasmBytes)
+	instrumented, err := InstrumentWasmFuel(cfg.WasmBytes)
+	if err != nil {
+		_ = rt.Close(ctx)
+		return nil, err
+	}
+	compiled, err := rt.CompileModule(ctx, instrumented)
 	if err != nil {
 		_ = rt.Close(ctx)
 		return nil, fmt.Errorf("compile wasm module: %w", err)
@@ -146,7 +147,6 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	return &WazeroRuntime{
 		backend:             backend,
 		rt:                  rt,
-		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
 		compiled:            compiled,
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
@@ -160,16 +160,24 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	}, nil
 }
 
-func (r *WazeroRuntime) meteredModule(ctx context.Context) (wazero.CompiledModule, error) {
-	r.meteredOnce.Do(func() {
-		instrumented, err := InstrumentWasmFuel(r.wasmBytes)
-		if err != nil {
-			r.compiledMeteredErr = err
-			return
+// settleGuestWork charges the fuel the guest burned and stops a call that ran
+// past its work limit.
+func settleGuestWork(remaining int64, fuel, limit uint64, meter *WorkMeter, latch *StopLatch) {
+	if remaining < 0 {
+		used := fuel
+		if used < math.MaxUint64 {
+			used++
 		}
-		r.compiledMetered, r.compiledMeteredErr = r.rt.CompileModule(context.WithoutCancel(ctx), instrumented)
-	})
-	return r.compiledMetered, r.compiledMeteredErr
+		meter.SetGuestWork(used)
+		latch.Trigger(TerminalStop{
+			Code:   StopWorkLimitExceeded,
+			Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", limit),
+		})
+		return
+	}
+	if uint64(remaining) <= fuel {
+		meter.SetGuestWork(fuel - uint64(remaining))
+	}
 }
 
 // Info reports the actual instantiated wazero backend kind.
@@ -272,41 +280,24 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		runErr    error
 		peakPages uint32
 	)
+	// Without a work limit the guest gets fuel it cannot exhaust.
+	fuel := uint64(math.MaxInt64)
 	if inv.Limits.MaxGuestWork > 0 {
-		targetMod, mErr := r.meteredModule(execCtx)
-		if mErr != nil {
-			return nil, fmt.Errorf("compile metered wasm module: %w", mErr)
+		fuel = inv.Limits.MaxGuestWork
+	}
+	// Instantiate without auto-running _start so we can seed __pw_fuel first.
+	mod, runErr = r.rt.InstantiateModule(execCtx, r.compiled, modCfg.WithStartFunctions())
+	if runErr == nil && mod != nil {
+		fuelGlobal, _ := mod.ExportedGlobal(FuelGlobalExportName).(api.MutableGlobal)
+		if fuelGlobal != nil {
+			fuelGlobal.Set(fuel)
 		}
-		// Instantiate without auto-running _start so we can seed __pw_fuel first.
-		mod, runErr = r.rt.InstantiateModule(execCtx, targetMod, modCfg.WithStartFunctions())
-		if runErr == nil && mod != nil {
-			if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
-				if mg, ok := g.(api.MutableGlobal); ok {
-					mg.Set(inv.Limits.MaxGuestWork)
-				}
-			}
-			if startFn := mod.ExportedFunction("_start"); startFn != nil {
-				_, runErr = startFn.Call(execCtx)
-			}
-			if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
-				rem := signedWASI64(g.Get())
-				if rem < 0 {
-					fuelUsed := inv.Limits.MaxGuestWork
-					if fuelUsed < math.MaxUint64 {
-						fuelUsed++
-					}
-					meter.SetGuestWork(fuelUsed)
-					latch.Trigger(TerminalStop{
-						Code:   StopWorkLimitExceeded,
-						Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", inv.Limits.MaxGuestWork),
-					})
-				} else if uint64(rem) <= inv.Limits.MaxGuestWork {
-					meter.SetGuestWork(inv.Limits.MaxGuestWork - uint64(rem))
-				}
-			}
+		if startFn := mod.ExportedFunction("_start"); startFn != nil {
+			_, runErr = startFn.Call(execCtx)
 		}
-	} else {
-		mod, runErr = r.rt.InstantiateModule(execCtx, r.compiled, modCfg)
+		if fuelGlobal != nil {
+			settleGuestWork(signedWASI64(fuelGlobal.Get()), fuel, inv.Limits.MaxGuestWork, meter, latch)
+		}
 	}
 
 	var unclosedWriteDescs int64
