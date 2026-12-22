@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"gopkg.in/yaml.v3"
 )
@@ -53,7 +54,7 @@ func TestConditionPropertiesStayOutsideModelArguments(t *testing.T) {
 	for name, data := range conditionKindUnits(t) {
 		var doc map[string]any
 		if err := yaml.Unmarshal(data, &doc); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "unmarshal YAML document", err)
 		}
 		with, err := toolschema.ParseEntry(name, data)
 		if err != nil || len(with.ConditionKinds) == 0 {
@@ -61,13 +62,9 @@ func TestConditionPropertiesStayOutsideModelArguments(t *testing.T) {
 		}
 		delete(doc, "x-paintedwolf-condition-kinds")
 		stripped, err := yaml.Marshal(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "yaml.Marshal failed", err)
 		without, err := toolschema.ParseEntry(name, stripped)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "toolschema.ParseEntry failed", err)
 		if !reflect.DeepEqual(toolschema.ProjectArgsSchema(with.Schema), toolschema.ProjectArgsSchema(without.Schema)) {
 			t.Errorf("%s: host condition properties changed the model's argument contract", name)
 		}

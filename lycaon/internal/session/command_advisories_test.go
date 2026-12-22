@@ -9,11 +9,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {

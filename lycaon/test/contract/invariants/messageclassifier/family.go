@@ -16,7 +16,7 @@ const apiPkgPath = "github.com/lycaon/lycaon/pkg/api"
 
 // Family is the message classifier rule table.
 var Family = invariants.Family{
-	Name:       "message-classifier",
+	Name: "message-classifier",
 	Invariants: []invariants.Invariant{
 		{
 			Name: "go-message-kind-and-payload-not-mixed",

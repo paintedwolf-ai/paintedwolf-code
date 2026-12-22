@@ -94,10 +94,10 @@ type sessionLoads struct {
 	toolEvent    string
 	restored     bool
 	surfaceKnown bool
-	immediate           map[string]bool
-	loadable            map[string]bool
-	authorized          map[string]bool
-	identities          map[string]string
+	immediate    map[string]bool
+	loadable     map[string]bool
+	authorized   map[string]bool
+	identities   map[string]string
 	// standing is the durable set of loaded tools across turns and surfaces,
 	// including requested tools temporarily on a floor or hidden by a surface.
 	standing map[string]Load

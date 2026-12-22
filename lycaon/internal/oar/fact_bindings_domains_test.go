@@ -356,7 +356,7 @@ func TestSiblingSameTypeFieldSwapBreaksCompiledRule(t *testing.T) {
 	gcSwapped.Workflow.BatchPhase = batch.PhaseDispatch
 	gcSwapped.Workers.ScopeMode = string(api.TaskScopeModeWrite)
 	gcSwapped.Execution.NetworkMode = "isolated"
-	gcSwapped.Progress.ProgressOpenItems = 1   // swapped from 3
+	gcSwapped.Progress.ProgressOpenItems = 1 // swapped from 3
 	gcSwapped.Workers.ActiveWorkerCount = 2
 	gcSwapped.Execution.SettledProcesses = 4
 	gcSwapped.Source.ReproducedSourceLines = 19

@@ -438,11 +438,11 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 
 	// Non-closed worker: stale and absent round checks precede state refusal; matching round refuses Waiting.
 	for _, tc := range []struct {
-		name       string
-		check      workerops.RoundCheck
-		expected   int64
-		wantStale  workerops.StaleRoundReason
-		wantState  workerstate.State
+		name      string
+		check     workerops.RoundCheck
+		expected  int64
+		wantStale workerops.StaleRoundReason
+		wantState workerstate.State
 	}{
 		{name: "waiting_matching_round_refuses_state", check: workerops.RoundCheckExact, expected: 1, wantState: workerstate.Waiting},
 		{name: "waiting_stale_round_precedes_state", check: workerops.RoundCheckExact, expected: 0, wantStale: workerops.StaleRoundChanged},

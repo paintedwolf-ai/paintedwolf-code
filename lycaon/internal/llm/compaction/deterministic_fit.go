@@ -237,9 +237,9 @@ func contextTrimNotice() ContextMessage {
 		ID: contextTrimNoticeID,
 		ContextMessageProvenance: ContextMessageProvenance{
 			RequestAssembly: requestframe.State{Role: requestframe.ContextTrim},
-			Origin:       api.MessageOriginHost,
-			Authority:    api.ContentAuthoritySystem,
-			TrustTier:    api.ContentTrustTierTrusted,
+			Origin:          api.MessageOriginHost,
+			Authority:       api.ContentAuthoritySystem,
+			TrustTier:       api.ContentTrustTierTrusted,
 		},
 		Role:          string(api.MessageRoleSystem),
 		Content:       guidance.ContextTrimNotice,

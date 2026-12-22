@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/lycaon/lycaon/internal/policycode"
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
 func assertFileUnchanged(t *testing.T, path string, wantBytes []byte, wantModTime time.Time, label string) {

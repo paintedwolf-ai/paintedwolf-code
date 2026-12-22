@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	bedrockprovider "github.com/lycaon/lycaon/internal/llm/providers/bedrock"
 	ollamaprovider "github.com/lycaon/lycaon/internal/llm/providers/ollama"
@@ -27,7 +28,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	sim "github.com/lycaon/lycaon/test/promptcachesim"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 )
 
 type shippedProviderCatalog struct {

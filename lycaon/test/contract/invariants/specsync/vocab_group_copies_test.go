@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"testing"
+
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
 func TestDeclaredGroupCopiesByTypeAndReceiver(t *testing.T) {
@@ -38,17 +40,13 @@ var (
 )`
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "fixture.go", source, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "parse Go source file", err)
 	info := &types.Info{
 		Uses:  map[*ast.Ident]types.Object{},
 		Types: map[ast.Expr]types.TypeAndValue{},
 	}
 	pkg, err := new(types.Config).Check("fixture", fset, []*ast.File{file}, info)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "new failed", err)
 	groups := goVocabGroups{pkg.Scope().Lookup("State").Type(): {"Pair": {"a", "b"}, "Alternate": {"a", "b"}}}
 	got := map[string]int{}
 	ast.PreorderStack(file, nil, func(n ast.Node, parents []ast.Node) bool {
