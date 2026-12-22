@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,6 +119,79 @@ type SettlementDecision struct {
 	RestoreAvailable     bool                                 `json:"restore_available,omitempty"`
 	FileReport           *pythonruntime.SettlementReport      `json:"file_report,omitempty"`
 	CommittedSteps       []string                             `json:"committed_steps,omitempty"`
+}
+
+// Clone returns a deep copy of d so callers and store snapshots never share
+// mutable slices, maps, or nested pointers.
+func (d SettlementDecision) Clone() SettlementDecision {
+	out := d
+	out.Scope = SettlementScope{
+		ProjectID: d.Scope.ProjectID,
+		SessionID: d.Scope.SessionID,
+		Targets:   slices.Clone(d.Scope.Targets),
+	}
+	out.Objects = slices.Clone(d.Objects)
+	if d.PlannedRoots != nil {
+		out.PlannedRoots = make([]PlannedRoot, len(d.PlannedRoots))
+		for i, r := range d.PlannedRoots {
+			r.Objects = slices.Clone(r.Objects)
+			out.PlannedRoots[i] = r
+		}
+	}
+	if d.RootOutcomes != nil {
+		out.RootOutcomes = make([]DatabaseRootOutcome, len(d.RootOutcomes))
+		for i, r := range d.RootOutcomes {
+			r.Objects = slices.Clone(r.Objects)
+			out.RootOutcomes[i] = r
+		}
+	}
+	if d.OverlayMutations != nil {
+		out.OverlayMutations = make([]pythondocuments.StagedFileMutation, len(d.OverlayMutations))
+		for i, m := range d.OverlayMutations {
+			if m.Source != nil {
+				src := *m.Source
+				m.Source = &src
+			}
+			if m.SourceBaseRevision != nil {
+				rev := *m.SourceBaseRevision
+				m.SourceBaseRevision = &rev
+			}
+			m.Data = slices.Clone(m.Data)
+			out.OverlayMutations[i] = m
+		}
+	}
+	out.AppliedMutations = maps.Clone(d.AppliedMutations)
+	out.FileReport = cloneSettlementReport(d.FileReport)
+	out.CommittedSteps = slices.Clone(d.CommittedSteps)
+	return out
+}
+
+func cloneSettlementReport(r *pythonruntime.SettlementReport) *pythonruntime.SettlementReport {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	if r.Published != nil {
+		out.Published = make([]pythonruntime.PublishedChange, len(r.Published))
+		for i, p := range r.Published {
+			if p.PreviousTarget != nil {
+				prev := *p.PreviousTarget
+				p.PreviousTarget = &prev
+			}
+			out.Published[i] = p
+		}
+	}
+	out.Discarded = slices.Clone(r.Discarded)
+	out.Conflicts = slices.Clone(r.Conflicts)
+	return &out
+}
+
+func cloneOperationRecord(rec pythondocuments.OperationRecord) pythondocuments.OperationRecord {
+	if rec.Result.Conflict != nil {
+		c := *rec.Result.Conflict
+		rec.Result.Conflict = &c
+	}
+	return rec
 }
 
 // ToDatabaseSettlement projects a durable SettlementDecision onto the
@@ -269,23 +343,24 @@ func (s *SettlementReceiptStore) Save(decision SettlementDecision) error {
 	if s == nil {
 		return errors.New("settlement receipt store is nil")
 	}
-	decision.Scope = decision.Scope.Normalized()
+	isolated := decision.Clone()
+	isolated.Scope = isolated.Scope.Normalized()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.BeforeSave != nil {
-		if err := s.BeforeSave(decision); err != nil {
+		if err := s.BeforeSave(isolated.Clone()); err != nil {
 			return err
 		}
 	}
 	if s.dir == "" {
-		s.inMem[decision.ExecutionID] = decision
+		s.inMem[isolated.ExecutionID] = isolated.Clone()
 		return nil
 	}
-	p, err := s.pathFor(decision.ExecutionID)
+	p, err := s.pathFor(isolated.ExecutionID)
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(decision)
+	raw, err := json.Marshal(isolated)
 	if err != nil {
 		return err
 	}
@@ -311,7 +386,8 @@ func (s *SettlementReceiptStore) Load(executionID string) (*SettlementDecision, 
 		if !ok {
 			return nil, false, nil
 		}
-		return &d, true, nil
+		cloned := d.Clone()
+		return &cloned, true, nil
 	}
 	p, err := s.pathFor(executionID)
 	if err != nil {
@@ -344,7 +420,10 @@ func (s *SettlementReceiptStore) LoadOperation(opID string) (pythondocuments.Ope
 	defer s.mu.Unlock()
 	if s.dir == "" {
 		rec, ok := s.ops[opID]
-		return rec, ok, nil
+		if !ok {
+			return pythondocuments.OperationRecord{}, false, nil
+		}
+		return cloneOperationRecord(rec), true, nil
 	}
 	p := filepath.Join(s.dir, "ops", hashKey(opID)+".json")
 	raw, err := os.ReadFile(p) // #nosec G304 -- path is hash-derived under s.dir.
@@ -373,7 +452,7 @@ func (s *SettlementReceiptStore) SaveOperation(rec pythondocuments.OperationReco
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dir == "" {
-		s.ops[rec.OperationID] = rec
+		s.ops[rec.OperationID] = cloneOperationRecord(rec)
 		return nil
 	}
 	p := filepath.Join(s.dir, "ops", hashKey(rec.OperationID)+".json")

@@ -199,80 +199,35 @@ func RetryPendingOverlay(
 		return dec, nil
 	}
 
-	var mutations []pythondocuments.StagedFileMutation
-	outboxID := dec.OutboxID
-	if outboxID != "" {
-		if dbBroker == nil || dbOperand == "" || dec.OutboxRoot == "" {
-			return dec, errors.New("cannot retry mixed overlay outbox without database broker, operand, and root")
-		}
-		entries, readErr := shell.ReadOverlayOutbox(ctx, shell.Invocation{
-			Args:        []string{dbOperand},
-			Broker:      dbBroker,
-			Budget:      budget,
-			OperationID: executionID + ":outbox-read",
-		})
-		if readErr != nil {
-			return dec, fmt.Errorf("read overlay outbox: %w", readErr)
-		}
-		var matched *shell.OverlayOutboxEntry
-		for i := range entries {
-			if entries[i].ID == outboxID {
-				matched = &entries[i]
-				break
-			}
-		}
-		if matched == nil {
-			return dec, fmt.Errorf("overlay outbox entry %q missing for pending execution %q", outboxID, executionID)
-		}
-		var payload OverlayOutboxPayload
-		if uErr := json.Unmarshal(matched.Payload, &payload); uErr != nil {
-			return dec, fmt.Errorf("decode overlay outbox payload: %w", uErr)
-		}
-		if payload.ExecutionID != executionID || payload.Root != dec.OutboxRoot {
-			return dec, fmt.Errorf("overlay outbox payload identity mismatch: got exec=%q root=%q want exec=%q root=%q", payload.ExecutionID, payload.Root, executionID, dec.OutboxRoot)
-		}
-		if len(payload.Mutations) == 0 {
-			return dec, fmt.Errorf("overlay outbox entry %q has zero mutations", outboxID)
-		}
-		mutations = payload.Mutations
-	} else {
-		if len(dec.OverlayMutations) == 0 {
-			return dec, fmt.Errorf("pending file-only receipt %q has zero mutations", executionID)
-		}
-		mutations = dec.OverlayMutations
+	mutations, err := loadPendingOverlayMutations(ctx, dec, dbBroker, dbOperand, budget)
+	if err != nil {
+		return dec, err
 	}
+	outboxID := dec.OutboxID
 
 	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, dec, store, overlay, mutations, nil)
-	dec.FileReport = report
 	if pubErr == nil {
-		dec.Decision = DatabasePublished
-		dec.OverlayPending = false
-		dec.OverlayMutations = nil
-		dec.OutboxCleanupPending = outboxID != ""
-		dec.CommittedSteps = appendUniqueStep(dec.CommittedSteps, "overlay_publish")
-		if saveErr := receipts.Save(*dec); saveErr != nil {
+		terminal := dec.Clone()
+		terminal.FileReport = report
+		terminal.Decision = DatabasePublished
+		terminal.OverlayPending = false
+		terminal.OverlayMutations = nil
+		terminal.OutboxCleanupPending = outboxID != ""
+		terminal.CommittedSteps = appendUniqueStep(terminal.CommittedSteps, "overlay_publish")
+		if saveErr := receipts.Save(terminal); saveErr != nil {
 			return dec, fmt.Errorf("save published settlement receipt: %w", saveErr)
 		}
-		if outboxID != "" {
-			if delErr := shell.DeleteOverlayOutbox(context.WithoutCancel(ctx), shell.Invocation{
-				Args:        []string{dbOperand},
-				Broker:      dbBroker,
-				Budget:      budget,
-				OperationID: executionID + ":outbox-del",
-			}, outboxID); delErr != nil {
-				return dec, fmt.Errorf("delete settled overlay outbox %q: %w", outboxID, delErr)
-			}
-			dec.OutboxCleanupPending = false
-			if saveErr := receipts.Save(*dec); saveErr != nil {
-				return dec, fmt.Errorf("clear outbox cleanup flag: %w", saveErr)
-			}
+		*dec = terminal
+		if err := acknowledgeSettledOutbox(ctx, receipts, dec, dbBroker, dbOperand, budget, outboxID); err != nil {
+			return dec, err
 		}
 		return dec, nil
 	}
 
 	var conflictErr *pythondocuments.RevisionConflictError
 	if errors.As(pubErr, &conflictErr) {
-		terminal := *dec
+		terminal := dec.Clone()
+		terminal.FileReport = report
 		terminal.Decision = DatabasePartialSettlement
 		terminal.OverlayPending = false
 		terminal.OverlayMutations = nil
@@ -291,27 +246,96 @@ func RetryPendingOverlay(
 			return dec, &settlementPersistenceError{op: "save partial settlement receipt", err: saveErr}
 		}
 		*dec = terminal
-		if outboxID != "" {
-			if delErr := shell.DeleteOverlayOutbox(context.WithoutCancel(ctx), shell.Invocation{
-				Args:        []string{dbOperand},
-				Broker:      dbBroker,
-				Budget:      budget,
-				OperationID: executionID + ":outbox-del",
-			}, outboxID); delErr != nil {
-				return dec, &settlementPersistenceError{op: fmt.Sprintf("delete conflicted overlay outbox %q", outboxID), err: delErr}
-			}
-			dec.OutboxCleanupPending = false
-			if saveErr := receipts.Save(*dec); saveErr != nil {
-				return dec, &settlementPersistenceError{op: "clear conflicted outbox cleanup flag", err: saveErr}
-			}
+		if err := acknowledgeSettledOutbox(ctx, receipts, dec, dbBroker, dbOperand, budget, outboxID); err != nil {
+			return dec, err
 		}
 		return dec, &durableConflictError{conflict: conflictErr}
 	}
 
-	if saveErr := receipts.Save(*dec); saveErr != nil {
+	pending := dec.Clone()
+	pending.FileReport = report
+	if saveErr := receipts.Save(pending); saveErr != nil {
 		return dec, fmt.Errorf("save pending settlement receipt: %w", errors.Join(pubErr, saveErr))
 	}
+	*dec = pending
 	return dec, pubErr
+}
+
+func loadPendingOverlayMutations(
+	ctx context.Context,
+	dec *SettlementDecision,
+	dbBroker shell.Broker,
+	dbOperand string,
+	budget relation.Budget,
+) ([]pythondocuments.StagedFileMutation, error) {
+	if dec.OutboxID == "" {
+		if len(dec.OverlayMutations) == 0 {
+			return nil, fmt.Errorf("pending file-only receipt %q has zero mutations", dec.ExecutionID)
+		}
+		return dec.OverlayMutations, nil
+	}
+	if dbBroker == nil || dbOperand == "" || dec.OutboxRoot == "" {
+		return nil, errors.New("cannot retry mixed overlay outbox without database broker, operand, and root")
+	}
+	entries, readErr := shell.ReadOverlayOutbox(ctx, shell.Invocation{
+		Args:        []string{dbOperand},
+		Broker:      dbBroker,
+		Budget:      budget,
+		OperationID: dec.ExecutionID + ":outbox-read",
+	})
+	if readErr != nil {
+		return nil, fmt.Errorf("read overlay outbox: %w", readErr)
+	}
+	var matched *shell.OverlayOutboxEntry
+	for i := range entries {
+		if entries[i].ID == dec.OutboxID {
+			matched = &entries[i]
+			break
+		}
+	}
+	if matched == nil {
+		return nil, fmt.Errorf("overlay outbox entry %q missing for pending execution %q", dec.OutboxID, dec.ExecutionID)
+	}
+	var payload OverlayOutboxPayload
+	if uErr := json.Unmarshal(matched.Payload, &payload); uErr != nil {
+		return nil, fmt.Errorf("decode overlay outbox payload: %w", uErr)
+	}
+	if payload.ExecutionID != dec.ExecutionID || payload.Root != dec.OutboxRoot {
+		return nil, fmt.Errorf("overlay outbox payload identity mismatch: got exec=%q root=%q want exec=%q root=%q", payload.ExecutionID, payload.Root, dec.ExecutionID, dec.OutboxRoot)
+	}
+	if len(payload.Mutations) == 0 {
+		return nil, fmt.Errorf("overlay outbox entry %q has zero mutations", dec.OutboxID)
+	}
+	return payload.Mutations, nil
+}
+
+func acknowledgeSettledOutbox(
+	ctx context.Context,
+	receipts *SettlementReceiptStore,
+	dec *SettlementDecision,
+	dbBroker shell.Broker,
+	dbOperand string,
+	budget relation.Budget,
+	outboxID string,
+) error {
+	if outboxID == "" {
+		return nil
+	}
+	if delErr := shell.DeleteOverlayOutbox(context.WithoutCancel(ctx), shell.Invocation{
+		Args:        []string{dbOperand},
+		Broker:      dbBroker,
+		Budget:      budget,
+		OperationID: dec.ExecutionID + ":outbox-del",
+	}, outboxID); delErr != nil {
+		return &settlementPersistenceError{op: fmt.Sprintf("delete settled overlay outbox %q", outboxID), err: delErr}
+	}
+	cleared := dec.Clone()
+	cleared.OutboxCleanupPending = false
+	if saveErr := receipts.Save(cleared); saveErr != nil {
+		return &settlementPersistenceError{op: "clear outbox cleanup flag", err: saveErr}
+	}
+	*dec = cleared
+	return nil
 }
 
 // reconcileInterruptedSettlement reconciles a DatabaseCommitting intent receipt
