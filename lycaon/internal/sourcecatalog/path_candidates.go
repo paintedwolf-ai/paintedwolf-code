@@ -145,12 +145,13 @@ type PathCandidateQuery struct {
 
 // PathCandidateStats tracks measured query work separately from catalog pass counters.
 type PathCandidateStats struct {
-	QueryRowsExamined int64
-	QueryRowsProbed   int64
-	QueryRowsReturned int64
-	FrontierScopes    int64
-	FrontierVisits    int64
-	PeakBuffered      int
+	QueryRowsExamined   int64
+	QueryRowsProbed     int64
+	QueryRowsReturned   int64
+	FrontierScopes      int64
+	FrontierVisits      int64
+	SubtreeCountQueries int64
+	PeakBuffered        int
 }
 
 var (

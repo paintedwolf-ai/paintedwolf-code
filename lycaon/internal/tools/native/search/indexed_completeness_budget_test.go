@@ -2,7 +2,9 @@ package search
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,14 +15,16 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 type discoveryMetricsCapture struct {
-	mu           sync.Mutex
-	indexedPlans int64
-	entries      int64
-	logical      int64
-	hasLogical   bool
+	mu               sync.Mutex
+	indexedPlans     int64
+	indexedFrontiers int64
+	entries          int64
+	logical          int64
+	hasLogical       bool
 }
 
 func (c *discoveryMetricsCapture) Enabled(context.Context, slog.Level) bool { return true }
@@ -39,6 +43,8 @@ func (c *discoveryMetricsCapture) Handle(_ context.Context, record slog.Record) 
 		switch attr.Key {
 		case "indexed_plans":
 			c.indexedPlans += attr.Value.Int64()
+		case "indexed_frontiers":
+			c.indexedFrontiers += attr.Value.Int64()
 		case "entries":
 			c.entries += attr.Value.Int64()
 		case "logical_entries":
@@ -54,8 +60,16 @@ func (c *discoveryMetricsCapture) snapshotAndReset() (indexedPlans, entries, log
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	indexedPlans, entries, logical, hasLogical = c.indexedPlans, c.entries, c.logical, c.hasLogical
-	c.indexedPlans, c.entries, c.logical, c.hasLogical = 0, 0, 0, false
+	c.indexedPlans, c.indexedFrontiers, c.entries, c.logical, c.hasLogical = 0, 0, 0, 0, false
 	return indexedPlans, entries, logical, hasLogical
+}
+
+func (c *discoveryMetricsCapture) snapshotFullAndReset() (indexedPlans, indexedFrontiers, entries, logical int64, hasLogical bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	indexedPlans, indexedFrontiers, entries, logical, hasLogical = c.indexedPlans, c.indexedFrontiers, c.entries, c.logical, c.hasLogical
+	c.indexedPlans, c.indexedFrontiers, c.entries, c.logical, c.hasLogical = 0, 0, 0, 0, false
+	return indexedPlans, indexedFrontiers, entries, logical, hasLogical
 }
 
 func installDiscoveryMetricsCapture(t *testing.T) *discoveryMetricsCapture {
@@ -364,12 +378,14 @@ func TestFinding10TraversalBudgetsMixedLazyAndFrontierPaths(t *testing.T) {
 		}
 		h := newHarness(t, files)
 		cat := warmWatchedCatalog(t, h)
-		// Mutate b/ on disk without waiting for catalog rescan so b/ becomes a
-		// partially overlapping invalidated frontier with extra live files.
+		// Mutate b/ on disk and invalidate b in the catalog so b/ is
+		// deterministically a partially overlapping invalidated frontier with
+		// extra live files regardless of filesystem mtime granularity.
 		for _, extra := range []string{"b/e1.go", "b/e2.go", "b/e3.go", "b/e4.go", "b/e5.go"} {
 			abs := filepath.Join(h.root, filepath.FromSlash(extra))
 			testutil.FailErr(t, "write extra", os.WriteFile(abs, []byte("extra\n"), 0o644))
 		}
+		cat.InvalidateRoot(h.root, "b")
 		for _, argv := range [][]string{
 			{"find", ".", "-name", "*.go"},
 			{"rg", "--files"},
@@ -413,5 +429,117 @@ func TestRgFilesNoMatchExitStatus(t *testing.T) {
 	}
 	if indexedPlans, _, _, _ := cap.snapshotAndReset(); indexedPlans < 1 {
 		t.Fatalf("expected indexed plan for rg --files -g '*.go', got indexedPlans=%d", indexedPlans)
+	}
+}
+
+func TestFinding3RgLongDisplayPrefixIndependentOfFind(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"sub/a.go":   "package sub\n",
+		"sub/b.txt":  "plain\n",
+		"other/c.go": "package other\n",
+	})
+	cat := warmWatchedCatalog(t, h)
+	cap := installDiscoveryMetricsCapture(t)
+
+	// Two trailing segments of the absolute temp root (e.g.
+	// "TestFinding3RgLongDisplayPrefixIndependentOfFind.../001") are strictly
+	// longer than the leaf literal "a.go" (4 bytes), so an unfixed rg planner
+	// that selects the longest display literal queries a display-only string
+	// absent from root-relative catalog paths and omits sub/a.go.
+	displayOnly := filepath.Base(filepath.Dir(h.root)) + "/" + filepath.Base(h.root)
+	if len(displayOnly) <= len("a.go") {
+		t.Fatalf("expected display-only prefix %q longer than leaf a.go", displayOnly)
+	}
+	argv := []string{"rg", "--files", "-g", "**/" + displayOnly + "/**/*a.go", h.root}
+	cap.snapshotAndReset()
+	offRun, _ := assertParity(t, h, cat, "rg_long_display_only_prefix", argv...)
+	if !strings.Contains(offRun.stdout, "/sub/a.go\n") {
+		t.Fatalf("expected positive match for sub/a.go in %q", offRun.stdout)
+	}
+	if indexedPlans, _, _, _ := cap.snapshotAndReset(); indexedPlans < 1 {
+		t.Fatalf("expected indexed plan to run for %v, got indexedPlans=%d", argv, indexedPlans)
+	}
+}
+
+func TestFinding10MultibyteParentFrontierLimitEdges(t *testing.T) {
+	files := map[string]string{
+		"a.go":               "package a\n",
+		"z_before/f.go":      "package z\n",
+		"é/a/deep.go":        "package ea\n",
+		"é/m/f1.js":          "1\n",
+		"é/m/f2.js":          "2\n",
+		"é/m/f3.js":          "3\n",
+		"é/z/child.go":       "package ez\n",
+		"é/z/nested/leaf.go": "package ez\n",
+		"Ω_after/later.go":   "package omega\n",
+	}
+	h := newHarness(t, files)
+	repochangetest.Acquire(t)
+	repochangetest.Watch(t, h.root)
+	cat := discoveryCatalog(t)
+	cat.SetScopes(lazyBoundaryScopes{dirs: []string{"m"}})
+	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
+	AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
+
+	// Positive control: prove that a measured indexed plan actually reached the
+	// live é/m frontier (indexed_plans >= 1 and indexed_frontiers >= 1) and
+	// matched ordinary logical_entries on both find and rg --files -uu.
+	cap := installDiscoveryMetricsCapture(t)
+	for _, argv := range [][]string{
+		{"find", ".", "-name", "*.js"},
+		{"rg", "--files", "-uu"},
+	} {
+		h.owners.overrides = nil
+		h.owners.Catalog = cat
+		h.owners.PlanMode = PlanModeForceOff
+		cap.snapshotFullAndReset()
+		offRun := h.exec("", argv...)
+		_, _, _, offLogical, _ := cap.snapshotFullAndReset()
+
+		h.owners.PlanMode = PlanModeForceOn
+		onRun := h.exec("", argv...)
+		onPlans, onFrontiers, _, onLogical, hasLogical := cap.snapshotFullAndReset()
+		h.owners.PlanMode = PlanModeAuto
+
+		if offRun.stdout != onRun.stdout || offRun.result != onRun.result {
+			t.Fatalf("multibyte positive control parity mismatch for %v: off=%q on=%q", argv, offRun.stdout, onRun.stdout)
+		}
+		if onPlans < 1 || onFrontiers < 1 {
+			t.Fatalf("multibyte positive control for %v: indexed_plans=%d indexed_frontiers=%d, want both >= 1", argv, onPlans, onFrontiers)
+		}
+		if !hasLogical || onLogical != offLogical {
+			t.Fatalf("multibyte positive control for %v: logical_entries=%d (has=%v), want ordinary %d", argv, onLogical, hasLogical, offLogical)
+		}
+	}
+
+	for _, argv := range [][]string{
+		{"find", ".", "-name", "*.js"},
+		{"find", ".", "-name", "*.go"},
+		{"rg", "--files", "-uu"},
+	} {
+		for _, limit := range []int64{4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 22} {
+			h.owners.overrides = map[string]int64{"traversal_visits": limit}
+			assertParity(t, h, cat, "multibyte_"+argv[0], argv...)
+		}
+		h.owners.overrides = nil
+	}
+}
+
+func TestWalkerChargeLogicalOverflowSaturates(t *testing.T) {
+	w := &walker{
+		maximum:        math.MaxInt64,
+		logicalVisited: math.MaxInt64 - 5,
+	}
+	err := w.chargeLogical(10)
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != "COMMAND_LIMIT_EXCEEDED" {
+		t.Fatalf("chargeLogical overflow err = %v, want COMMAND_LIMIT_EXCEEDED", err)
+	}
+	observed, ok := reject.Data["observed"].(int64)
+	if !ok || observed != math.MaxInt64 {
+		t.Fatalf("chargeLogical overflow observed = %v (%T), want math.MaxInt64 (%d)", reject.Data["observed"], reject.Data["observed"], int64(math.MaxInt64))
+	}
+	if w.logicalVisited != math.MaxInt64 {
+		t.Fatalf("w.logicalVisited = %d, want math.MaxInt64", w.logicalVisited)
 	}
 }

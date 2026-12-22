@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -1305,4 +1306,100 @@ func TestPathCandidatesSubtreeEntryCountAndBetween(t *testing.T) {
 		t.Fatalf("sub MaxDepth=2 SubtreeEntryCount = (%d, %v), want (1, true)", subCount, subMeasured)
 	}
 	testutil.FailErr(t, "close sub it", subIt.Close())
+}
+
+func TestPathCandidatesSubtreeEntryCountMultibyteAndBoundedFrontiers(t *testing.T) {
+	t.Run("multibyte_parent_order_and_siblings", func(t *testing.T) {
+		c, root, startWatch := newTestCatalogWithWatch(t, "subtree-multibyte")
+		c.SetScopes(testScopes{plane: sourcescope.Plane{BoundaryDirectories: []string{"m"}}})
+		setup := startWatch().Begin()
+		setup.Write(t, "a.go", []byte("package a\n"))
+		setup.Write(t, "z_before/f.go", []byte("package z\n"))
+		setup.Write(t, "é/a/deep.go", []byte("package ea\n"))
+		setup.Write(t, "é/m/lazy.js", []byte("lazy\n"))
+		setup.Write(t, "é/z/child.go", []byte("package ez\n"))
+		setup.Write(t, "é/z/nested/leaf.go", []byte("package ez\n"))
+		setup.Write(t, "Ω_after/later.go", []byte("package omega\n"))
+		setup.Await(t)
+
+		reader := waitIndex(t, c, root)
+		defer func() { _ = reader.Close() }()
+
+		it, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+			Scope:         FileScope{Audience: HumanAudience, IncludeHidden: true},
+			SubtreePrefix: ".",
+		})
+		testutil.FailErr(t, "open multibyte", err)
+		defer func() { _ = it.Close() }()
+
+		// Indexed entries outside é/m:
+		//   a.go, z_before, z_before/f.go (0x7a < 0xc3, before é in byte order),
+		//   é, é/a, é/a/deep.go, é/z, é/z/child.go, é/z/nested, é/z/nested/leaf.go,
+		//   Ω_after, Ω_after/later.go (0xce > 0xc3, genuinely after é in byte order) = 12.
+		total, measured, err := it.SubtreeEntryCount(t.Context())
+		testutil.FailErr(t, "count multibyte", err)
+		if !measured || total != 12 {
+			t.Fatalf("multibyte SubtreeEntryCount = (%d, %v), want (12, true)", total, measured)
+		}
+		// Compute the exact ordinary pre-order DFS count before entering é/m
+		// directly from CompareTraversalOrder and ancestor-sibling rules:
+		// charged before é/m = a.go, z_before, z_before/f.go, é, é/a, é/a/deep.go,
+		// é/z, Ω_after (8); uncharged = é/z/child.go, é/z/nested, é/z/nested/leaf.go,
+		// Ω_after/later.go (4).
+		var wantBeforeM int64
+		for _, cand := range collectAllCandidates(t, t.Context(), it) {
+			if cand.Path == "." || cand.Path == "é/m" {
+				continue
+			}
+			if CompareTraversalOrder(cand.Path, "é/m") < 0 || cand.Parent == "." || cand.Parent == "é" {
+				wantBeforeM++
+			}
+		}
+		if wantBeforeM != 8 {
+			t.Fatalf("reference ordinary count before é/m = %d, want 8", wantBeforeM)
+		}
+		beforeM, err := it.SubtreeEntryCountBetween(t.Context(), ".", "é/m")
+		testutil.FailErr(t, "between . and é/m", err)
+		if beforeM != wantBeforeM {
+			t.Fatalf("SubtreeEntryCountBetween(., é/m) = %d, want %d (must exclude é/z/* and Ω_after/later.go)", beforeM, wantBeforeM)
+		}
+		if scans := it.Stats().SubtreeCountQueries; scans != 2 {
+			t.Fatalf("SubtreeCountQueries = %d, want 2 (1 total + 1 between)", scans)
+		}
+	})
+
+	t.Run("many_lazy_boundaries_decline_before_count_scan", func(t *testing.T) {
+		c, root, startWatch := newTestCatalogWithWatch(t, "subtree-many-frontiers")
+		c.SetScopes(testScopes{plane: sourcescope.Plane{BoundaryDirectories: []string{"vendor"}}})
+		setup := startWatch().Begin()
+		for i := range maxCountedFrontiers + 4 {
+			setup.Write(t, fmt.Sprintf("pkg_%02d/vendor/dep.js", i), []byte("dep\n"))
+		}
+		setup.Await(t)
+
+		reader := waitIndex(t, c, root)
+		defer func() { _ = reader.Close() }()
+
+		it, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
+			Scope:         FileScope{Audience: HumanAudience, IncludeHidden: true},
+			SubtreePrefix: ".",
+		})
+		testutil.FailErr(t, "open many frontiers", err)
+		defer func() { _ = it.Close() }()
+
+		if len(it.Frontier()) <= maxCountedFrontiers {
+			t.Fatalf("expected > %d lazy frontiers, got %d", maxCountedFrontiers, len(it.Frontier()))
+		}
+		_, measured, err := it.SubtreeEntryCount(t.Context())
+		testutil.FailErr(t, "count many frontiers", err)
+		if measured {
+			t.Fatalf("expected measured=false when frontiers (%d) > maxCountedFrontiers (%d)", len(it.Frontier()), maxCountedFrontiers)
+		}
+		if scans := it.Stats().SubtreeCountQueries; scans != 0 {
+			t.Fatalf("expected 0 count queries when declining above frontier bound, got %d", scans)
+		}
+		if _, err := it.SubtreeEntryCountBetween(t.Context(), ".", "pkg_00/vendor"); err == nil {
+			t.Fatal("expected SubtreeEntryCountBetween to reject frontier count above maxCountedFrontiers")
+		}
+	})
 }
