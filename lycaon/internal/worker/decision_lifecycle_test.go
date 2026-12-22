@@ -33,6 +33,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", jobID)
 			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ?, workspace_relpath = ? WHERE id = ?`, "child", "worker-branches/"+jobID, jobID)
 			testutil.FailErr(t, "bind child", err)
+			seedTestWorkerRoundForJob(t, database, jobID)
 			decisions := sessiondecisions.NewSQL(database)
 			if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 				ChildSessionID: "child", WorkerID: jobID, Question: "Choose the contract", Options: []string{"A", "B"},
@@ -73,6 +74,7 @@ func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T
 	testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'complete', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert terminal job", err)
+	seedTestWorkerRoundForJob(t, database, "job")
 	decisions := sessiondecisions.NewSQL(database)
 	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"}}); putErr != nil {
 		testutil.FailErr(t, "store decision", putErr)

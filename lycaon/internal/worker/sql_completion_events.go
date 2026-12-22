@@ -33,8 +33,10 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 	if err != nil {
 		return fmt.Errorf("worker completion event for job %s: %w", jobID, err)
 	}
+	// Non-terminal summary statuses (such as "held" or "open") do not emit a
+	// terminal worker_finished event or seal the task's settled_seq watermark.
 	if mapped.State != questionledgers.TaskDone || mapped.Outcome == "" {
-		return fmt.Errorf("worker completion event for job %s: status %q is not terminal", jobID, summaryStatus)
+		return nil
 	}
 
 	now := time.Now().UTC()
