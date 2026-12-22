@@ -89,6 +89,12 @@ func TestRenderExecuteFailureClaimRefusalUsesPackCopyForEveryRefusal(t *testing.
 		if out.Message == generic.Message {
 			t.Fatalf("refusal %q fell back to generic message %q", ref, out.Message)
 		}
+		if strings.TrimSpace(out.Title) == "" || out.Title == generic.Title {
+			t.Fatalf("refusal %q title = %q, want non-empty title distinct from generic %q", ref, out.Title, generic.Title)
+		}
+		if strings.TrimSpace(out.SuggestedAction) == "" || out.SuggestedAction == generic.SuggestedAction {
+			t.Fatalf("refusal %q suggested_action = %q, want non-empty action distinct from generic %q", ref, out.SuggestedAction, generic.SuggestedAction)
+		}
 		if strings.Contains(out.Message, "continuation round refused at claim") {
 			t.Fatalf("refusal %q leaked Go error text: %q", ref, out.Message)
 		}

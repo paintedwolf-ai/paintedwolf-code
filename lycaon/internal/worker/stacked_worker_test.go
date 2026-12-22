@@ -391,3 +391,37 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("rollback left refs in the secondary root: %q", refs)
 	}
 }
+
+func TestStackedChildPrivateGitDivergence(t *testing.T) {
+	runCase := func(t *testing.T, selector *adapter.Selector) {
+		t.Helper()
+		fixture := newLayeredWorkerFixture(t, selector)
+		parent := fixture.claim(t)
+		parentClean, err := workspace.BranchHasPrivateGitDivergence(t.Context(), parent.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence clean parent", err)
+		if parentClean {
+			t.Fatal("clean parent reported private Git divergence")
+		}
+		fixture.completeWithChange(t, parent, func() {
+			gittest.Run(t, parent.WorkspaceRoot, "commit", "--allow-empty", "-m", "parent commit")
+		})
+
+		child := fixture.claimChild(t, parent.ID)
+		diverged, err := workspace.BranchHasPrivateGitDivergence(t.Context(), child.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence unchanged child", err)
+		if diverged {
+			t.Fatal("stacked child that did nothing reported private Git divergence")
+		}
+
+		gittest.Run(t, child.WorkspaceRoot, "commit", "--allow-empty", "-m", "child commit")
+		diverged, err = workspace.BranchHasPrivateGitDivergence(t.Context(), child.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence child commit", err)
+		if !diverged {
+			t.Fatal("stacked child with its own commit did not report private Git divergence")
+		}
+	}
+
+	t.Run("materialized", func(t *testing.T) {
+		runCase(t, nil)
+	})
+}
