@@ -364,16 +364,36 @@ func TestSummaryUnresolvedDiagnosticsBudgetAndAtomicRollback(t *testing.T) {
 	for _, row := range tight.snap.Tables["definitions"] {
 		defPaths[reqString(t, row, defCols, "path")]++
 	}
-	tightResByPath := resolutionReasonsByPath(t, tight.snap)
-	for p := range w {
-		if omitted[p] != "" {
-			if defPaths[p] != 0 || len(tightResByPath[p]) != 0 {
-				t.Fatalf("omitted file %s leaked partial rows after rollback: defs=%d diags=%v", p, defPaths[p], tightResByPath[p])
-			}
+	omittedCalls := map[string]string{}
+	omittedDefs := map[string]string{}
+	diagCols := schemaCols(t, "diagnostics")
+	for _, row := range tight.snap.Tables["diagnostics"] {
+		if reqString(t, row, diagCols, "stage") != "parse" {
 			continue
 		}
-		if defPaths[p] != 2 {
+		path := reqString(t, row, diagCols, "path")
+		reason := reqString(t, row, diagCols, "reason")
+		switch reqString(t, row, diagCols, "relation") {
+		case "calls":
+			omittedCalls[path] = reason
+		case "definitions":
+			omittedDefs[path] = reason
+		}
+	}
+	tightResByPath := resolutionReasonsByPath(t, tight.snap)
+	for p := range w {
+		if omittedDefs[p] != "" {
+			if defPaths[p] != 0 {
+				t.Fatalf("omitted file %s leaked partial definitions after rollback: defs=%d", p, defPaths[p])
+			}
+		} else if defPaths[p] != 2 {
 			t.Fatalf("kept file %s defs=%d, want 2", p, defPaths[p])
+		}
+		if omittedCalls[p] != "" {
+			if len(tightResByPath[p]) != 0 {
+				t.Fatalf("omitted file %s leaked partial diagnostics after rollback: diags=%v", p, tightResByPath[p])
+			}
+			continue
 		}
 		total := 0
 		for _, c := range tightResByPath[p] {

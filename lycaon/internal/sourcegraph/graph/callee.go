@@ -208,7 +208,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	} else if requested["definitions"] {
 		mark := len(s.releases)
 		defs = newPass1DefCollector(&s.releases)
-		if err := s.collectDefinitionsPass(ctx, s.compact, defs); err != nil {
+		if err := s.compact.collectDefinitionsPass(ctx, s, defs); err != nil {
 			defs.releaseAll()
 			s.rollback(mark)
 			return relation.Snapshot{}, err
@@ -240,7 +240,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			s.rollback(mark)
 		}
 	}()
-	built, err := s.projectPass2(ctx, requested, "", &s.releases, defs)
+	built, err := s.compact.projectPass2(ctx, s, requested, "", &s.releases, defs)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -254,7 +254,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 // collectDefinitionsPass reads each kept file's summary once in path order to
 // capture definition rows when the export index already exists from an earlier
 // calls or callee-scoped load.
-func (s *Source) collectDefinitionsPass(ctx context.Context, v *summaryView, defs *pass1DefCollector) error {
+func (v *summaryView) collectDefinitionsPass(ctx context.Context, s *Source, defs *pass1DefCollector) error {
 	for ord, ef := range v.files {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
@@ -309,7 +309,7 @@ func (s *Source) projectCallee(ctx context.Context, name string) (relation.Snaps
 			p.release()
 		}
 	}()
-	built, err := s.projectPass2(ctx, demand{"calls": true}, name, &p.releases, nil)
+	built, err := s.compact.projectPass2(ctx, s, demand{"calls": true}, name, &p.releases, nil)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -356,8 +356,7 @@ func (s *Source) calleeSnapshot(p *calleeProjection) relation.Snapshot {
 	return snap
 }
 
-func (s *Source) projectPass2(ctx context.Context, requested demand, callee string, chargeDst *[]func(), defs *pass1DefCollector) (rows, error) {
-	v := s.compact
+func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested demand, callee string, chargeDst *[]func(), defs *pass1DefCollector) (rows, error) {
 	a := newAnalysis(rows{}, requested)
 	for table := range requested {
 		a.rows[table] = nil
@@ -372,11 +371,6 @@ func (s *Source) projectPass2(ctx context.Context, requested demand, callee stri
 	for _, ef := range v.files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
-		}
-		if ef.recovered {
-			a.counts[scope{ef.file.Path, "calls"}] = tally{count: int64(ef.nodes)}
-			a.gap(ef.file, "calls", "parse_recovery", "parse", nil, nil, nil)
-			continue
 		}
 		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
 		e, err := s.readSummaryPass(ctx, k, v.packages, true)
@@ -397,6 +391,12 @@ func (s *Source) projectPass2(ctx context.Context, requested demand, callee stri
 		if m.exports.file.Digest != ef.file.Digest || m.exports.file.Size != ef.file.Size {
 			s.cache.unpin(e)
 			a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)
+			continue
+		}
+		if ef.recovered {
+			s.cache.unpin(e)
+			a.counts[scope{ef.file.Path, "calls"}] = tally{count: int64(ef.nodes)}
+			a.gap(ef.file, "calls", "parse_recovery", "parse", nil, nil, nil)
 			continue
 		}
 		err = v.projectFile(ctx, a, requested, callee, chargeDst, &s.callRowsBuilt, defs, m)

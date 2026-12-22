@@ -2,7 +2,6 @@ package graph
 
 import (
 	"context"
-	"slices"
 	"strings"
 )
 
@@ -119,75 +118,150 @@ func exportReexportBytes(r reexportEntry) int64 {
 	return exportEntryBaseBytes + int64(len(r.alias)+len(r.module)+len(r.name))
 }
 
+type exportCopyTx struct {
+	v            *summaryView
+	file         File
+	chargeDst    *[]func()
+	defs         *pass1DefCollector
+	chargeMark   int
+	prevVisited  int
+	filesMark    int
+	addedModules []namespace
+	addedPkgs    []namespace
+	addedGoFuncs []goFunction
+	addedWrites  []string
+	leftOutUndo  leftOutUndo
+	defMark      int
+	defAdded     bool
+}
+
+func (tx *exportCopyTx) rollback() {
+	rollbackSlice(tx.chargeDst, tx.chargeMark)
+	tx.v.visited = tx.prevVisited
+	if len(tx.v.files) > tx.filesMark {
+		clear(tx.v.files[tx.filesMark:])
+		tx.v.files = tx.v.files[:tx.filesMark]
+	}
+	delete(tx.v.byPath, tx.file.Path)
+	for i := len(tx.addedModules) - 1; i >= 0; i-- {
+		k := tx.addedModules[i]
+		sl := tx.v.modules[k]
+		sl[len(sl)-1] = nil
+		sl = sl[:len(sl)-1]
+		if len(sl) == 0 {
+			delete(tx.v.modules, k)
+		} else {
+			tx.v.modules[k] = sl
+		}
+	}
+	for i := len(tx.addedPkgs) - 1; i >= 0; i-- {
+		k := tx.addedPkgs[i]
+		sl := tx.v.pkgEntries[k]
+		sl = sl[:len(sl)-1]
+		if len(sl) == 0 {
+			delete(tx.v.pkgEntries, k)
+		} else {
+			tx.v.pkgEntries[k] = sl
+		}
+	}
+	for i := len(tx.addedGoFuncs) - 1; i >= 0; i-- {
+		k := tx.addedGoFuncs[i]
+		sl := tx.v.goFuncs[k]
+		sl = sl[:len(sl)-1]
+		if len(sl) == 0 {
+			delete(tx.v.goFuncs, k)
+		} else {
+			tx.v.goFuncs[k] = sl
+		}
+	}
+	for _, mod := range tx.addedWrites {
+		delete(tx.v.writes, mod)
+	}
+	tx.v.leftOut.rollback(tx.leftOutUndo)
+	if tx.defs != nil && tx.defAdded {
+		delete(tx.defs.byPath, tx.file.Path)
+		clear(tx.defs.byFile[tx.defMark:])
+		tx.defs.byFile = tx.defs.byFile[:tx.defMark]
+	}
+}
+
+func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *exportFile) error {
+	f := m.exports.file
+	var reexportKeys map[symbol]bool
+	if has("javascript typescript", f.Lang) && len(m.exports.reexports) > 0 {
+		reexportKeys = make(map[symbol]bool, len(m.exports.reexports))
+		for _, r := range m.exports.reexports {
+			reexportKeys[symbol{r.scope, r.alias}] = true
+		}
+	}
+	for _, d := range m.exports.decls {
+		if d.index == 0 || (!d.exported && !reexportKeys[symbol{d.scope, d.name}]) {
+			continue
+		}
+		copied := cloneSummaryDecl(d)
+		if err := tx.v.charge(ctx, tx.chargeDst, exportDeclBytes(copied)); err != nil {
+			return err
+		}
+		ef.decls = append(ef.decls, copied)
+	}
+	if len(m.exports.packages) > 0 {
+		slotByIdx := make(map[int]int, len(m.exports.decls))
+		for slot, d := range m.exports.decls {
+			slotByIdx[d.index] = slot
+		}
+		for _, p := range m.exports.packages {
+			slot, ok := slotByIdx[p.index]
+			if !ok {
+				continue
+			}
+			copied := cloneSummaryDecl(m.exports.decls[slot])
+			if err := tx.v.charge(ctx, tx.chargeDst, exportPackageBytes(p, copied)); err != nil {
+				return err
+			}
+			k := namespace{f.Lang, strings.Clone(p.name)}
+			tx.v.pkgEntries[k] = append(tx.v.pkgEntries[k], pkgDeclEntry{file: f, decl: copied})
+			tx.addedPkgs = append(tx.addedPkgs, k)
+		}
+	}
+	for _, g := range m.exports.goFunctions {
+		if g.slot < 0 || g.slot >= len(m.exports.decls) {
+			continue
+		}
+		copied := cloneSummaryDecl(m.exports.decls[g.slot])
+		if err := tx.v.charge(ctx, tx.chargeDst, exportGoFuncBytes(g, copied)); err != nil {
+			return err
+		}
+		k := goFunction{strings.Clone(g.dir), strings.Clone(g.pkg), strings.Clone(g.name)}
+		tx.v.goFuncs[k] = append(tx.v.goFuncs[k], pkgDeclEntry{file: f, decl: copied})
+		tx.addedGoFuncs = append(tx.addedGoFuncs, k)
+	}
+	for _, r := range m.exports.reexports {
+		copied := cloneReexportEntry(r)
+		if err := tx.v.charge(ctx, tx.chargeDst, exportReexportBytes(copied)); err != nil {
+			return err
+		}
+		ef.reexports = append(ef.reexports, copied)
+	}
+	return nil
+}
+
 // copyFileExports atomically copies one file's exports into the invocation's
 // export index (and optionally emits definition rows in pass 1). On any error,
 // every index entry, alias, written-module mark, uncertainty mark, definition
 // row, and charge contributed by this file is rolled back.
 func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSummary, chargeDst *[]func(), defs *pass1DefCollector) error {
 	f := m.exports.file
-	chargeMark := len(*chargeDst)
-	prevVisited := v.visited
-	filesMark := len(v.files)
-
-	var addedModules []namespace
-	var addedPkgs []namespace
-	var addedGoFuncs []goFunction
-	var addedWrites []string
-	var leftOutUndo leftOutUndo
-	var defMark int
-	var defAdded bool
-	if defs != nil {
-		defMark = len(defs.byFile)
+	tx := exportCopyTx{
+		v:           v,
+		file:        f,
+		chargeDst:   chargeDst,
+		defs:        defs,
+		chargeMark:  len(*chargeDst),
+		prevVisited: v.visited,
+		filesMark:   len(v.files),
 	}
-
-	rollback := func() {
-		rollbackSlice(chargeDst, chargeMark)
-		v.visited = prevVisited
-		if len(v.files) > filesMark {
-			clear(v.files[filesMark:])
-			v.files = v.files[:filesMark]
-		}
-		delete(v.byPath, f.Path)
-		for i := len(addedModules) - 1; i >= 0; i-- {
-			k := addedModules[i]
-			sl := v.modules[k]
-			sl[len(sl)-1] = nil
-			sl = sl[:len(sl)-1]
-			if len(sl) == 0 {
-				delete(v.modules, k)
-			} else {
-				v.modules[k] = sl
-			}
-		}
-		for i := len(addedPkgs) - 1; i >= 0; i-- {
-			k := addedPkgs[i]
-			sl := v.pkgEntries[k]
-			sl = sl[:len(sl)-1]
-			if len(sl) == 0 {
-				delete(v.pkgEntries, k)
-			} else {
-				v.pkgEntries[k] = sl
-			}
-		}
-		for i := len(addedGoFuncs) - 1; i >= 0; i-- {
-			k := addedGoFuncs[i]
-			sl := v.goFuncs[k]
-			sl = sl[:len(sl)-1]
-			if len(sl) == 0 {
-				delete(v.goFuncs, k)
-			} else {
-				v.goFuncs[k] = sl
-			}
-		}
-		for _, mod := range addedWrites {
-			delete(v.writes, mod)
-		}
-		v.leftOut.rollback(leftOutUndo)
-		if defs != nil && defAdded {
-			delete(defs.byPath, f.Path)
-			clear(defs.byFile[defMark:])
-			defs.byFile = defs.byFile[:defMark]
-		}
+	if defs != nil {
+		tx.defMark = len(defs.byFile)
 	}
 
 	ef := &exportFile{
@@ -204,24 +278,22 @@ func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSum
 		ef.rootDecl = cloneSummaryDecl(m.exports.decls[0])
 	}
 
-	// 1. Module aliases.
 	for _, name := range m.exports.modules {
 		if err := v.charge(ctx, chargeDst, exportAliasBaseBytes+int64(len(name))); err != nil {
-			rollback()
+			tx.rollback()
 			return err
 		}
 		k := moduleKey(f.Lang, strings.Clone(name))
 		v.modules[k] = append(v.modules[k], ef)
-		addedModules = append(addedModules, k)
+		tx.addedModules = append(tx.addedModules, k)
 	}
 
-	// 2. Python written modules (complete before any site is bound).
 	for _, mod := range m.exports.modified {
 		if v.writes != nil && v.writes[mod] {
 			continue
 		}
 		if err := v.charge(ctx, chargeDst, exportAliasBaseBytes+int64(len(mod))); err != nil {
-			rollback()
+			tx.rollback()
 			return err
 		}
 		if v.writes == nil {
@@ -229,95 +301,31 @@ func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSum
 		}
 		cloned := strings.Clone(mod)
 		v.writes[cloned] = true
-		addedWrites = append(addedWrites, cloned)
+		tx.addedWrites = append(tx.addedWrites, cloned)
 	}
 
-	// 3. Exported/reachable declarations, packages, Go functions, and re-exports.
 	if !m.exports.recovered {
-		var reexportKeys map[symbol]bool
-		if has("javascript typescript", f.Lang) && len(m.exports.reexports) > 0 {
-			reexportKeys = make(map[symbol]bool, len(m.exports.reexports))
-			for _, r := range m.exports.reexports {
-				reexportKeys[symbol{r.scope, r.alias}] = true
-			}
-		}
-		for _, d := range m.exports.decls {
-			if d.index == 0 {
-				continue
-			}
-			if !d.exported && !reexportKeys[symbol{d.scope, d.name}] {
-				continue
-			}
-			copied := cloneSummaryDecl(d)
-			if err := v.charge(ctx, chargeDst, exportDeclBytes(copied)); err != nil {
-				rollback()
-				return err
-			}
-			ef.decls = append(ef.decls, copied)
-		}
-
-		if len(m.exports.packages) > 0 {
-			slotByIdx := make(map[int]int, len(m.exports.decls))
-			for slot, d := range m.exports.decls {
-				slotByIdx[d.index] = slot
-			}
-			for _, p := range m.exports.packages {
-				slot, ok := slotByIdx[p.index]
-				if !ok {
-					continue
-				}
-				copied := cloneSummaryDecl(m.exports.decls[slot])
-				if err := v.charge(ctx, chargeDst, exportPackageBytes(p, copied)); err != nil {
-					rollback()
-					return err
-				}
-				k := namespace{f.Lang, strings.Clone(p.name)}
-				v.pkgEntries[k] = append(v.pkgEntries[k], pkgDeclEntry{file: f, decl: copied})
-				addedPkgs = append(addedPkgs, k)
-			}
-		}
-
-		for _, g := range m.exports.goFunctions {
-			if g.slot < 0 || g.slot >= len(m.exports.decls) {
-				continue
-			}
-			copied := cloneSummaryDecl(m.exports.decls[g.slot])
-			if err := v.charge(ctx, chargeDst, exportGoFuncBytes(g, copied)); err != nil {
-				rollback()
-				return err
-			}
-			k := goFunction{strings.Clone(g.dir), strings.Clone(g.pkg), strings.Clone(g.name)}
-			v.goFuncs[k] = append(v.goFuncs[k], pkgDeclEntry{file: f, decl: copied})
-			addedGoFuncs = append(addedGoFuncs, k)
-		}
-
-		for _, r := range m.exports.reexports {
-			copied := cloneReexportEntry(r)
-			if err := v.charge(ctx, chargeDst, exportReexportBytes(copied)); err != nil {
-				rollback()
-				return err
-			}
-			ef.reexports = append(ef.reexports, copied)
+		if err := tx.copyDecls(ctx, m, ef); err != nil {
+			tx.rollback()
+			return err
 		}
 	}
 
-	// 4. Uncertainty mark for recovered files.
 	if m.exports.recovered {
 		undo, err := v.leftOut.addTracked(ctx, s, v.packages, omission{f, "parse_recovery"})
 		if err != nil {
-			rollback()
+			tx.rollback()
 			return err
 		}
-		leftOutUndo = undo
+		tx.leftOutUndo = undo
 	}
 
-	// 5. Definition rows (emitted in pass 1 from the whole summary before release).
 	if defs != nil {
 		if err := defs.captureFile(ctx, v, m); err != nil {
-			rollback()
+			tx.rollback()
 			return err
 		}
-		defAdded = true
+		tx.defAdded = true
 	}
 
 	v.visited += m.sites.sites + len(m.exports.decls)
@@ -430,7 +438,3 @@ func (c *pass1DefCollector) flush(v *summaryView, a *analysis) {
 	}
 }
 
-// cloneSummaryFiles returns a shallow copy of the slice for safe iteration.
-func (v *summaryView) keptFiles() []*exportFile {
-	return slices.Clone(v.files)
-}

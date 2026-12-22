@@ -311,10 +311,6 @@ func (s *Source) readSummaryHit(ctx context.Context, k key, pk pythonPackages) (
 	return e, true, nil
 }
 
-func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
-	return s.readSummaryPass(ctx, k, pk, false)
-}
-
 func (s *Source) readSummaryPass(ctx context.Context, k key, pk pythonPackages, pass2 bool) (*entry, error) {
 	if e, ok, err := s.readSummaryHit(ctx, k, pk); ok || err != nil {
 		return e, err
