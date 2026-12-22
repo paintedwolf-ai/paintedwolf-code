@@ -169,8 +169,23 @@ func (s *Store) resetSourceHistory(ctx context.Context, projectID, requestedEpoc
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM source_effects WHERE project_id = ?`, projectID); err != nil {
-		return "", fmt.Errorf("clear source_effects on reset: %w", err)
+	// Clear project source-history tables in foreign-key order so resetting
+	// source_history_ordinal to 0 starts a clean new epoch without colliding
+	// with prior-epoch source_versions.seq or source_effects.ordinal values.
+	for _, stmt := range []string{
+		`DELETE FROM source_line_attr WHERE project_id = ?`,
+		`DELETE FROM source_agent_presentations WHERE project_id = ?`,
+		`DELETE FROM source_head_entries WHERE project_id = ?`,
+		`DELETE FROM source_effects WHERE project_id = ?`,
+		`DELETE FROM source_versions WHERE project_id = ?`,
+		`DELETE FROM source_files WHERE project_id = ?`,
+		`DELETE FROM source_directories WHERE project_id = ?`,
+		`DELETE FROM source_checkpoints WHERE project_id = ?`,
+		`DELETE FROM source_operations WHERE project_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt, projectID); err != nil {
+			return "", fmt.Errorf("clear source history on reset (%s): %w", stmt, err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE projects SET source_history_epoch = ?, source_history_ordinal = 0 WHERE id = ?`, newEpoch, projectID); err != nil {
 		return "", fmt.Errorf("reset project source history epoch: %w", err)

@@ -51,7 +51,6 @@ func newLedgerFixture(t *testing.T) (*sourceledger.Store, string, tools.ToolCont
 				Files:      store.History,
 				Comparison: store.Comparisons,
 				Git:        store.Git,
-				Authorship: store,
 			},
 		},
 	}
