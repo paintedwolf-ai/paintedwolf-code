@@ -648,10 +648,9 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	}
 	// Withheld session event before task start.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "gate_changed", RequirementID: "gate-1", RequirementState: "open",
-		SourceRecordID: "gate-1:open", SessionID: "coord-1",
+		Kind: "verification_recorded", SourceRecordID: "ver-pre", SessionID: "coord-1",
 	}); err != nil {
-		testutil.FailErr(t, "append withheld gate 1", err)
+		testutil.FailErr(t, "append withheld verification 1", err)
 	}
 	// Allowed coordination kind #1 before task start.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
@@ -665,10 +664,9 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	}
 	// Interleaved withheld session event.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "gate_changed", RequirementID: "gate-1", RequirementState: "met",
-		SourceRecordID: "gate-1:met", SessionID: "coord-1",
+		Kind: "verification_recorded", SourceRecordID: "ver-mid", SessionID: "coord-1",
 	}); err != nil {
-		testutil.FailErr(t, "append withheld gate 2", err)
+		testutil.FailErr(t, "append withheld verification 2", err)
 	}
 	// Allowed coordination kind #2 (worker_finished) and kind #3 (result_published).
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
