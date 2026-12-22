@@ -403,12 +403,10 @@ func (s *session) prepareStagedRecords(ctx context.Context) (*preparedRecordComm
 	// Step 2 & 3: Reserve (Phase = ReservationPrepared) and validate whole commit.
 	res, err := settler.ReserveAndValidate(ctx, receipt, cloneStagedMutations(mutations))
 	if err != nil {
-		var invalid *admit.RequestInvalidError
-		if errors.As(err, &invalid) {
+		if _, ok := PlanInvalidRefusal(err); ok {
 			return nil, classify(PlanInvalid, err)
 		}
-		var hostOwned *admit.HostOwnedError
-		if errors.As(err, &hostOwned) {
+		if _, ok := DatabaseHostOwnedRefusal(err); ok {
 			return nil, classify(DatabaseHostOwned, err)
 		}
 		return nil, err

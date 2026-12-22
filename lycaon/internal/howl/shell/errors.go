@@ -93,30 +93,72 @@ func RecordsCopy(err error) (*CopyRefusedError, bool) {
 	return refused, ok
 }
 
+// HostOwnedRefusal carries the table and host-owned column of a
+// COMMAND_DATABASE_HOST_OWNED refusal.
+type HostOwnedRefusal struct {
+	Table  string
+	Column string
+}
+
+func (e *HostOwnedRefusal) Error() string {
+	return fmt.Sprintf("host-owned column %s.%s cannot be written", e.Table, e.Column)
+}
+
+// RequestInvalidRefusal carries the structured reason, table, optional row ID,
+// and optional trigger name of a COMMAND_PLAN_INVALID refusal.
+type RequestInvalidRefusal struct {
+	Table   string
+	Reason  string
+	RowID   string
+	Trigger string
+}
+
+func (e *RequestInvalidRefusal) Error() string {
+	if e.Trigger != "" {
+		return fmt.Sprintf("request write to %s refused (%s, trigger %s)", e.Table, e.Reason, e.Trigger)
+	}
+	if e.RowID != "" {
+		return fmt.Sprintf("request write to %s refused (%s, row %s)", e.Table, e.Reason, e.RowID)
+	}
+	if e.Table != "" {
+		return fmt.Sprintf("request write to %s refused (%s)", e.Table, e.Reason)
+	}
+	return fmt.Sprintf("request write refused (%s)", e.Reason)
+}
+
 // DatabaseHostOwnedRefusal returns the table and host-owned column named by a
 // COMMAND_DATABASE_HOST_OWNED refusal.
-func DatabaseHostOwnedRefusal(err error) (*admit.HostOwnedError, bool) {
+func DatabaseHostOwnedRefusal(err error) (*HostOwnedRefusal, bool) {
+	var public *HostOwnedRefusal
+	if errors.As(err, &public) {
+		return public, true
+	}
 	var hostOwned *admit.HostOwnedError
 	if errors.As(err, &hostOwned) {
-		return hostOwned, true
+		return &HostOwnedRefusal{Table: hostOwned.Table, Column: hostOwned.Column}, true
 	}
 	var refusal *admit.Refusal
 	if errors.As(err, &refusal) && refusal.HostOwned != nil {
-		return refusal.HostOwned, true
+		return &HostOwnedRefusal{Table: refusal.HostOwned.Table, Column: refusal.HostOwned.Column}, true
 	}
 	return nil, false
 }
 
 // PlanInvalidRefusal returns the structured reason, table, optional row ID,
 // and optional trigger name from a COMMAND_PLAN_INVALID refusal.
-func PlanInvalidRefusal(err error) (*admit.RequestInvalidError, bool) {
+func PlanInvalidRefusal(err error) (*RequestInvalidRefusal, bool) {
+	var public *RequestInvalidRefusal
+	if errors.As(err, &public) {
+		return public, true
+	}
 	var invalid *admit.RequestInvalidError
 	if errors.As(err, &invalid) {
-		return invalid, true
+		return &RequestInvalidRefusal{Table: invalid.Table, Reason: invalid.Reason, RowID: invalid.RowID, Trigger: invalid.Trigger}, true
 	}
 	var refusal *admit.Refusal
 	if errors.As(err, &refusal) && refusal.RequestInvalid != nil {
-		return refusal.RequestInvalid, true
+		inv := refusal.RequestInvalid
+		return &RequestInvalidRefusal{Table: inv.Table, Reason: inv.Reason, RowID: inv.RowID, Trigger: inv.Trigger}, true
 	}
 	return nil, false
 }
