@@ -108,6 +108,13 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
+		if spec.InstructionFirstSeq > 0 {
+			if err := q.InsertWorkerRoundOpeningsRange(ctx, db.InsertWorkerRoundOpeningsRangeParams{
+				Round: ordinal, WorkerID: w.ID, FirstSeq: spec.InstructionFirstSeq, LastSeq: spec.InstructionLastSeq,
+			}); err != nil {
+				return RoundReceipt{}, err
+			}
+		}
 		return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID}, nil
 	})
 }
@@ -248,6 +255,11 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 			ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
 			RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: start.Instruction,
 			OperationID: op.ID, CreatedAt: now,
+		}); err != nil {
+			return RoundStartReceipt{}, err
+		}
+		if err := q.InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
+			WorkerID: w.ID, Round: ordinal, Seq: seq,
 		}); err != nil {
 			return RoundStartReceipt{}, err
 		}

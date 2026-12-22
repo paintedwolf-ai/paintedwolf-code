@@ -576,7 +576,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	if p1.Before == 0 || len(p1.Messages) == 0 {
 		t.Fatalf("expected more message pages: len=%d before=%d", len(p1.Messages), p1.Before)
 	}
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
+	unread, err := f.records.ListOutstanding(t.Context(), f.coord, f.workerID, workerrecords.OutstandingOptions{Limit: 5, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "unread after history", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("unread messages cleared by HistoryPaged: got %d", len(unread.Messages))

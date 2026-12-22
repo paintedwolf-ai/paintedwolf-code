@@ -102,14 +102,10 @@ func (e *contextQualEnv) settleJob(t *testing.T, jobID, resultID, checkpointID s
 func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testing.T) {
 	e := newContextQualEnv(t)
 	e.insertJob(t, "job-r1", "repo-researcher")
-	_, err := e.records.AdmitRound(t.Context(), e.coord, workerrecords.Op{ID: "admit-r1"}, e.workerID, workerrecords.RoundSpec{
-		JobID: "job-r1", ExecutionTarget: "local",
+	_, err := e.records.StartRound(t.Context(), e.coord, workerrecords.Op{ID: "start-r1"}, e.workerID, workerrecords.RoundStart{
+		JobID: "job-r1", ExecutionTarget: "local", Instruction: "INSTR_R1_TRAILING_COMMA",
 	})
-	testutil.FailErr(t, "admit r1", err)
-	_, err = e.records.AppendMessage(t.Context(), e.coord, workerrecords.Op{ID: "mid-r1"}, e.workerID, workerrecords.MessageSpec{
-		Body: "INSTR_R1_TRAILING_COMMA",
-	})
-	testutil.FailErr(t, "append r1 instruction", err)
+	testutil.FailErr(t, "start r1", err)
 
 	workerSess := &api.Session{
 		ID: "child-worker", ParentSessionID: "coord", ProjectID: testdbseed.DefaultProjectID,

@@ -30,6 +30,7 @@ const (
 // task charter, the instructions the round received, and on a later round
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
+	WorkerID     string
 	Ordinal      int64
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
@@ -202,9 +203,9 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
 	}
-	frame := RoundFrame{Ordinal: current.Ordinal, Charter: w.Charter}
-	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
-		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,
+	frame := RoundFrame{WorkerID: w.ID, Ordinal: current.Ordinal, Charter: w.Charter}
+	rows, err := s.q.ListWorkerRoundOpeningMessages(ctx, db.ListWorkerRoundOpeningMessagesParams{
+		WorkerID: w.ID, Round: current.Ordinal,
 	})
 	if err != nil {
 		return RoundFrame{}, false, err

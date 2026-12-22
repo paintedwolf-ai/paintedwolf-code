@@ -18,7 +18,7 @@ type TurnAssemblyScratch struct {
 	SurfaceID                  string
 	Reader                     prompts.Reader
 	PendingKickIDs             []string
-	PendingMessages            MessageDelivery
+	PendingMessages            []PendingMessageRead
 	PendingWatches             inject.WatchDelivery
 	WatchRequestSeq            int
 	StablePrompt               string

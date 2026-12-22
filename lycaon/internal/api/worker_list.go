@@ -240,11 +240,11 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	for _, d := range disps {
 		dispMap[d.ResultID] = d
 	}
-	coordDelivered, err := records.DeliveredThrough(ctx, actor, page.Worker.ID, actor.SessionID)
+	coordReads, err := records.MessageReads(ctx, actor, page.Worker.ID, actor.SessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	workerDelivered, err := records.DeliveredThrough(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	workerReads, err := records.MessageReads(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
@@ -261,7 +261,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 		if rErr != nil {
 			return wire.WorkerHistoryResponse{}, rErr
 		}
-		messages = append(messages, projectHistoryMessage(m, round, hasRound, coordDelivered, workerDelivered))
+		messages = append(messages, projectHistoryMessage(m, round, hasRound, coordReads, workerReads))
 	}
 	return wire.WorkerHistoryResponse{
 		WorkerID:       page.Worker.ID,
@@ -371,7 +371,7 @@ func lookupHistoryRound(ctx context.Context, records *workerrecords.Store, actor
 	return rows[0], true, nil
 }
 
-func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, hasRound bool, coordDelivered, workerDelivered int64) wire.WorkerHistoryMessage {
+func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, hasRound bool, coordReads, workerReads map[int64]workerrecords.MessageRead) wire.WorkerHistoryMessage {
 	out := wire.WorkerHistoryMessage{
 		Seq:          int(m.Seq),
 		SenderRole:   wire.WorkerMessageSenderRole(m.SenderRole),
@@ -383,12 +383,9 @@ func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, h
 		CreatedAt:    m.CreatedAt,
 	}
 	if m.SenderRole == workerrecords.RoleCoordinator {
-		appliedThrough := workerDelivered
-		if hasRound && round.InstructionLastSeq > appliedThrough {
-			appliedThrough = round.InstructionLastSeq
-		}
+		_, read := workerReads[m.Seq]
 		switch {
-		case m.Seq <= appliedThrough:
+		case read:
 			out.Delivered = true
 			out.InstructionStatus = wire.WorkerInstructionStatusApplied
 		case hasRound && round.SettledAt == "":
@@ -400,6 +397,6 @@ func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, h
 		}
 		return out
 	}
-	out.Delivered = m.Seq <= coordDelivered
+	_, out.Delivered = coordReads[m.Seq]
 	return out
 }
