@@ -7,8 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -19,8 +23,9 @@ import (
 // single apply-and-record source mutation door in source_write.go
 // (applyAgentStream, removeAgentPath, renameAgentEntry, mkdirAgentPath).
 type PythonMutationDoor struct {
-	tctx  tools.ToolContext
-	roots map[pythonRootKey]pythondocuments.HostRootConfig
+	tctx      tools.ToolContext
+	roots     map[pythonRootKey]pythondocuments.HostRootConfig
+	operation string
 
 	// BeforeRemoveSource is an optional test hook invoked after the
 	// destination write commits and before source removal in a modified-bytes
@@ -45,9 +50,41 @@ func NewPythonMutationDoor(tctx tools.ToolContext, roots []pythondocuments.HostR
 		m[pythonRootKey{id: r.ID, branch: r.Branch}] = r
 	}
 	return &PythonMutationDoor{
-		tctx:  tctx,
-		roots: m,
+		tctx:      tctx,
+		roots:     m,
+		operation: "python",
 	}
+}
+
+// WithOperation sets the invoking operation label ("python" or "command")
+// preserved in syntax-health refusal projections.
+func (d *PythonMutationDoor) WithOperation(op string) *PythonMutationDoor {
+	if d == nil {
+		return nil
+	}
+	if trimmed := strings.TrimSpace(op); trimmed != "" {
+		d.operation = trimmed
+	}
+	return d
+}
+
+func (d *PythonMutationDoor) operationName() string {
+	if d != nil && strings.TrimSpace(d.operation) != "" {
+		return strings.TrimSpace(d.operation)
+	}
+	return "python"
+}
+
+func (d *PythonMutationDoor) isScratchTarget(target pythonruntime.CanonicalTarget, resolved mutationTarget) bool {
+	if target.Namespace == pythonruntime.NamespaceScratch || target.RootID == projectroot.VirtualScratchLabel {
+		return true
+	}
+	if scratchDir := strings.TrimSpace(d.tctx.Host.SessionScratchDir); scratchDir != "" {
+		if confine.PathAtOrUnder(fspath.CanonicalPath(resolved.Abs), fspath.CanonicalPath(scratchDir)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *PythonMutationDoor) rootFor(target pythonruntime.CanonicalTarget) (pythondocuments.HostRootConfig, error) {
@@ -78,16 +115,34 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		return pythondocuments.PublishResult{}, err
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
+	isScratch := d.isScratchTarget(req.Target, target)
+	_, displayPath := d.editLocation(req.Target, target)
 	var conflict *pythonruntime.RevisionConflict
+	syntaxChecked := false
 	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
 		Mode:        newFileMode(req.Mode),
 		Target:      target,
 		Source:      bytes.NewReader(req.Bytes),
 		KnownAbsent: req.Create,
 		BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
-			if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
+			beforeRaw, beforeAvailable, c := inspectHeldTargetRevision(current, req.Target, req.BaseRevision)
+			if c != nil {
 				conflict = c
 				return &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
+			if !isScratch && !syntaxChecked {
+				if err := ValidateSourcePublicationSyntax(
+					ctx,
+					d.operationName(),
+					displayPath,
+					req.BaseRevision.Absent,
+					beforeRaw,
+					beforeAvailable,
+					req.Bytes,
+				); err != nil {
+					return err
+				}
+				syntaxChecked = true
 			}
 			return nil
 		},
@@ -286,42 +341,42 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 	}, nil
 }
 
-func checkHeldTargetRevision(
+func inspectHeldTargetRevision(
 	current fseffect.Target,
 	target pythonruntime.CanonicalTarget,
 	base pythondocuments.DocumentRevision,
-) *pythonruntime.RevisionConflict {
+) ([]byte, bool, *pythonruntime.RevisionConflict) {
 	info, err := current.Lstat()
 	if os.IsNotExist(err) {
 		if base.Absent {
-			return nil
+			return nil, false, nil
 		}
-		return &pythonruntime.RevisionConflict{
+		return nil, false, &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
 			ActualRevision:   "absent",
 		}
 	}
 	if err != nil {
-		return &pythonruntime.RevisionConflict{
+		return nil, false, &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
 			ActualRevision:   fmt.Sprintf("stat-error:%v", err),
 		}
 	}
 	if base.Absent {
-		return &pythonruntime.RevisionConflict{
+		return nil, false, &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
 			ActualRevision:   "exists",
 		}
 	}
-	if info.IsDir() || base.DiskSHA256 == "" {
-		return nil
+	if info.IsDir() {
+		return nil, false, nil
 	}
 	f, err := current.Open()
 	if err != nil {
-		return &pythonruntime.RevisionConflict{
+		return nil, false, &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
 			ActualRevision:   fmt.Sprintf("open-error:%v", err),
@@ -330,21 +385,23 @@ func checkHeldTargetRevision(
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(f)
 	if err != nil {
-		return &pythonruntime.RevisionConflict{
+		return nil, false, &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
 			ActualRevision:   fmt.Sprintf("read-error:%v", err),
 		}
 	}
-	actualSHA := pythondocuments.SHA256Hex(data)
-	if actualSHA != base.DiskSHA256 {
-		return &pythonruntime.RevisionConflict{
-			Target:           target,
-			ExpectedRevision: base.Identity(),
-			ActualRevision:   "rev=disk:" + actualSHA + "|sha256=" + actualSHA,
+	if base.DiskSHA256 != "" {
+		actualSHA := pythondocuments.SHA256Hex(data)
+		if actualSHA != base.DiskSHA256 {
+			return nil, false, &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "rev=disk:" + actualSHA + "|sha256=" + actualSHA,
+			}
 		}
 	}
-	return nil
+	return data, true, nil
 }
 
 func checkLocationRevision(
