@@ -505,6 +505,7 @@ type ToolResponse struct {
 	Workspace                WorkspaceUsage                           `json:"workspace"`
 	Untrusted                bool                                     `json:"untrusted,omitempty"`
 	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
+	ObservedRecordsRefusals  []error                                  `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
@@ -784,6 +785,7 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 	}
 	resp.Workspace = workspace.session.usage
 	resp.Untrusted = workspace.session.copyState.Untrusted()
+	resp.ObservedRecordsRefusals = slices.Clone(workspace.session.observedRecordsRefusals)
 	if ref, refused := workspace.session.copyState.Refused(); refused {
 		resp.CopyRefused = ref
 		resp.CleanCompletion = false
