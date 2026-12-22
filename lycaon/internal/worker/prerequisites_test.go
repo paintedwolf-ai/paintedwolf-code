@@ -304,6 +304,7 @@ func buildReadinessParityScenarios() []readinessParityScenario {
 						} else if mode == api.TaskScopeModeWrite && (merge == api.WorkerMergeStatusRejected || merge == api.WorkerMergeStatusOrphaned) {
 							wantBlock = "rejected"
 						}
+					case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
 					}
 					scenarios = append(scenarios, readinessParityScenario{
 						name:    fmt.Sprintf("job-only/%s/%s/%s/%s", mode, status, resStatus, merge),
