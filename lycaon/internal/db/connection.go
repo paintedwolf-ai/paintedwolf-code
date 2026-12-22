@@ -247,17 +247,18 @@ func openWriter(ctx context.Context, dbPath string, opts StoreOptions) (*sql.DB,
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	if _, err := sqlDB.ExecContext(ctx, `PRAGMA auto_vacuum=INCREMENTAL`); err != nil {
+	maintCtx := withConnectionMaintenance(ctx)
+	if _, err := sqlDB.ExecContext(maintCtx, `PRAGMA auto_vacuum=INCREMENTAL`); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("configure incremental auto-vacuum: %w", err)
 	}
-	if _, err := sqlDB.ExecContext(ctx, `PRAGMA journal_mode=WAL`); err != nil {
+	if _, err := sqlDB.ExecContext(maintCtx, `PRAGMA journal_mode=WAL`); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("configure wal journal: %w", err)
 	}
 	// A WAL that grew while a reader pinned it shrinks back to this size the
 	// next time a write restarts it after a complete checkpoint.
-	if _, err := sqlDB.ExecContext(ctx, fmt.Sprintf(`PRAGMA journal_size_limit=%d`, walSizeLimitBytes)); err != nil {
+	if _, err := sqlDB.ExecContext(maintCtx, fmt.Sprintf(`PRAGMA journal_size_limit=%d`, walSizeLimitBytes)); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("configure wal size limit: %w", err)
 	}

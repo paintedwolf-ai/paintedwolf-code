@@ -121,8 +121,8 @@ CREATE TABLE unwatched_table (id TEXT PRIMARY KEY);`)
 		t.Fatalf("prepared WITH RETURNING: id=%q hints=%+v", ret2, hints)
 	}
 
-	// 8. Mixed batch starting with PRAGMA + watched write MUST NOT commit unobserved.
-	if _, err := database.ExecContext(ctx, `PRAGMA journal_mode=WAL; INSERT INTO worker_jobs (id, status) VALUES ('j-mixed-bypass', 'done')`); err == nil {
+	// 8. Mixed batch starting with PRAGMA + watched write under maintenance context MUST be aborted by CommitHook.
+	if _, err := database.ExecContext(withConnectionMaintenance(ctx), `PRAGMA journal_mode=WAL; INSERT INTO worker_jobs (id, status) VALUES ('j-mixed-bypass', 'done')`); err == nil {
 		t.Fatal("expected mixed PRAGMA + watched write batch to be aborted by CommitHook")
 	}
 	var bypassCount int
@@ -131,18 +131,39 @@ CREATE TABLE unwatched_table (id TEXT PRIMARY KEY);`)
 		t.Fatalf("mixed batch committed watched row without revision: count=%d", bypassCount)
 	}
 
-	// 9. Raw Exec("BEGIN ... COMMIT") writing watched table MUST be aborted by CommitHook.
+	// 9. Raw Exec("BEGIN ... COMMIT") fails immediately without bypassing BeginTx.
 	if _, err := database.ExecContext(ctx, `BEGIN IMMEDIATE; INSERT INTO worker_jobs (id, status) VALUES ('j-raw-begin', 'done'); COMMIT`); err == nil {
-		t.Fatal("expected raw BEGIN..COMMIT watched write to be aborted by CommitHook")
+		t.Fatal("expected raw BEGIN..COMMIT watched write to fail")
 	}
-	// Clean up any rolled-back transaction state on connection if needed.
-	_, _ = database.ExecContext(ctx, `ROLLBACK`)
 	testutil.FailErr(t, "check no raw begin row", database.QueryRowContext(ctx, `SELECT count(*) FROM worker_jobs WHERE id = 'j-raw-begin'`).Scan(&bypassCount))
 	if bypassCount != 0 {
 		t.Fatalf("raw BEGIN..COMMIT committed watched row without revision: count=%d", bypassCount)
 	}
 
-	// 10. Independent recovery without hints: open a fresh connection and drain durable wake work.
+	// 10. Failing control (Decision 278): an independent trigger raising the exact
+	// wording "cannot start a transaction within a transaction" must execute ONCE
+	// with ZERO retry and ZERO effect!
+	_, err = database.ExecContext(ctx, `
+CREATE TRIGGER reject_with_tx_wording BEFORE INSERT ON worker_jobs
+WHEN NEW.id = 'j-wording-control'
+BEGIN
+    SELECT RAISE(ABORT, 'cannot start a transaction within a transaction');
+END;`)
+	testutil.FailErr(t, "create wording control trigger", err)
+	var controlTally WorkTally
+	controlCtx := WithWorkTally(ctx, &controlTally)
+	if _, err := database.ExecContext(controlCtx, `INSERT INTO worker_jobs (id, status) VALUES ('j-wording-control', 'done')`); err == nil {
+		t.Fatal("expected wording-control trigger to abort insert")
+	}
+	if got := controlTally.Work().Statements; got != 1 {
+		t.Fatalf("wording-control statement executed %d times, want exactly 1 (no prose-driven retry)", got)
+	}
+	testutil.FailErr(t, "check no wording control row", database.QueryRowContext(ctx, `SELECT count(*) FROM worker_jobs WHERE id = 'j-wording-control'`).Scan(&bypassCount))
+	if bypassCount != 0 {
+		t.Fatalf("wording-control insert had effect: count=%d", bypassCount)
+	}
+
+	// 11. Independent recovery without hints: open a fresh connection and drain durable wake work.
 	readerDB, err := openCountedWithRevisions("file:"+dbPath, nil, nil)
 	testutil.FailErr(t, "open independent reader", err)
 	defer func() { _ = readerDB.Close() }()

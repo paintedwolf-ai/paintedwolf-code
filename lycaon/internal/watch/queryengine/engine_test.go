@@ -2,6 +2,7 @@ package queryengine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
@@ -65,6 +66,7 @@ func (m *mockCatalog) HasCalendarDueInstant(_ []sqlshape.CalendarPredicate, _ in
 type mockEvaluator struct {
 	mu           sync.Mutex
 	authFn       func(route RouteContext, req sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts
+	wmFn         func(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
 	evalFn       func(route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	validateOK   bool
 	wm           PositionVector
@@ -75,7 +77,10 @@ type mockEvaluator struct {
 func (m *mockEvaluator) Authorize(_ context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
 	return m.authFn(route, req), nil
 }
-func (m *mockEvaluator) ReadWatermark(_ context.Context, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+func (m *mockEvaluator) ReadWatermark(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+	if m.wmFn != nil {
+		return m.wmFn(ctx, tx, route, analysis)
+	}
 	if m.wm.Entries == nil {
 		return NewPositionVector(), m.occWM, nil
 	}

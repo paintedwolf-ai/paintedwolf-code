@@ -145,20 +145,29 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	}
 	e.mu.Unlock()
 
-	// Visibility or catalog advance requires re-admission (SD21 §11).
+	// Stage an isolated candidate copy so live sub is NEVER mutated before
+	// durable persistence succeeds (Decision 278).
+	e.mu.Lock()
+	if sub.State == StateTerminal {
+		e.mu.Unlock()
+		return
+	}
+	cand := sub.cloneForCandidate()
 	isVisAdvance := visReason != ""
-	isCatAdvance := catVer > sub.CatalogVersion
+	isCatAdvance := catVer > cand.CatalogVersion
 	if isVisAdvance && newRoute != nil {
-		sub.Route = *newRoute
-		sub.VisibilityGeneration++
+		cand.Route = *newRoute
+		cand.VisibilityGeneration++
 	}
 	if isCatAdvance {
-		sub.CatalogVersion = catVer
+		cand.CatalogVersion = catVer
 	}
+	e.mu.Unlock()
+
 	if isVisAdvance || isCatAdvance {
-		readmitReq := sub.Request
+		readmitReq := cand.Request
 		readmitReq.ReAdmission = true
-		auth, err := e.evaluator.Authorize(ctx, sub.Route, readmitReq)
+		auth, err := e.evaluator.Authorize(ctx, cand.Route, readmitReq)
 		if err != nil {
 			e.handleSQLError(ctx, sub, curStep)
 			return
@@ -169,23 +178,28 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 			if refusal.Reason == sqlshape.RefusalRelationRemoved {
 				term = TerminalRelationRemoved
 			}
+			if e.store != nil {
+				if err := e.store.CancelAtomic(ctx, sub.WatchID, term); err != nil {
+					e.mu.Lock()
+					sub.PendingEval = true
+					e.mu.Unlock()
+					return
+				}
+			}
 			e.mu.Lock()
 			e.terminateLocked(sub, term)
 			env := e.buildTerminalEnvelopeLocked(sub, term)
 			e.mu.Unlock()
-			if e.store != nil {
-				_ = e.store.CancelAtomic(ctx, sub.WatchID, term)
-			}
 			if e.onDelivery != nil {
 				_ = e.onDelivery(env)
 			}
 			return
 		}
-		sub.Analysis = analysis
+		cand.Analysis = analysis
 	}
 
-	// Execute evaluation at one read basis.
-	snap, err := e.evaluator.Evaluate(ctx, sub.Route, sub)
+	// Execute evaluation at one read basis against the candidate.
+	snap, err := e.evaluator.Evaluate(ctx, cand.Route, cand)
 	e.mu.Lock()
 	sub.EvaluationCount++
 	e.mu.Unlock()
@@ -193,14 +207,18 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	if err != nil {
 		var ee *EvalError
 		if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-			// Budget exhaustion is immediate terminal; never retried (SD21 §9).
+			if e.store != nil {
+				if cErr := e.store.CancelAtomic(ctx, sub.WatchID, TerminalBudget); cErr != nil {
+					e.mu.Lock()
+					sub.PendingEval = true
+					e.mu.Unlock()
+					return
+				}
+			}
 			e.mu.Lock()
 			e.terminateLocked(sub, TerminalBudget)
 			env := e.buildTerminalEnvelopeLocked(sub, TerminalBudget)
 			e.mu.Unlock()
-			if e.store != nil {
-				_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalBudget)
-			}
 			if e.onDelivery != nil {
 				_ = e.onDelivery(env)
 			}
@@ -210,205 +228,210 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		return
 	}
 
-	// Enforce 10,000-row per-evaluation budget (SD21 §9).
 	if len(snap.Rows) > MaxEvaluationRows {
+		if e.store != nil {
+			if cErr := e.store.CancelAtomic(ctx, sub.WatchID, TerminalBudget); cErr != nil {
+				e.mu.Lock()
+				sub.PendingEval = true
+				e.mu.Unlock()
+				return
+			}
+		}
 		e.mu.Lock()
 		e.terminateLocked(sub, TerminalBudget)
 		env := e.buildTerminalEnvelopeLocked(sub, TerminalBudget)
 		e.mu.Unlock()
-		if e.store != nil {
-			_ = e.store.CancelAtomic(ctx, sub.WatchID, TerminalBudget)
-		}
 		if e.onDelivery != nil {
 			_ = e.onDelivery(env)
 		}
 		return
 	}
 
-	// Validate basis before committing (SD21 §8).
-	valid, vErr := e.evaluator.ValidateBasis(ctx, sub.Route, snap)
+	// Validate basis before committing.
+	valid, vErr := e.evaluator.ValidateBasis(ctx, cand.Route, snap)
 	if vErr != nil || !valid {
 		e.handleContention(ctx, sub, curStep)
 		return
 	}
 
-	// Commit rule checks (SD21 §8).
+	// Commit rule checks on isolated candidate (live sub untouched).
 	e.mu.Lock()
 	if sub.State == StateTerminal {
 		e.mu.Unlock()
 		return
 	}
-	if !snap.Position.AtLeast(sub.Position) {
-		// Stale snapshot: discard and re-evaluate.
+	if !snap.Position.AtLeast(cand.Position) {
 		sub.PendingEval = true
 		e.mu.Unlock()
 		return
 	}
-	somethingChanged := snap.Position.AnyAdvanced(sub.Position) ||
+	somethingChanged := snap.Position.AnyAdvanced(cand.Position) ||
 		isVisAdvance ||
 		isCatAdvance ||
-		snap.Complete != sub.Complete ||
-		sub.LastBootID != e.bootID ||
+		snap.Complete != cand.Complete ||
+		cand.LastBootID != e.bootID ||
 		dueReached ||
-		sub.State == StateReconciling ||
-		sub.State == StateWaitingForCompleteness ||
-		(sub.Analysis.Mode == sqlshape.ModeOccurrence && (snap.HasMorePages || len(sub.PendingOccRows) > 0 || snap.OccurrenceEpoch != sub.OccurrenceEpoch))
+		cand.State == StateReconciling ||
+		cand.State == StateWaitingForCompleteness ||
+		(cand.Analysis.Mode == sqlshape.ModeOccurrence && (snap.HasMorePages || len(cand.PendingOccRows) > 0 || snap.OccurrenceEpoch != cand.OccurrenceEpoch))
 
 	if !somethingChanged {
 		e.mu.Unlock()
 		return
 	}
 
-	// Reset contention & failure counters on valid commit.
-	sub.ConsecutiveSQLFailures = 0
-	sub.Contended = false
-	sub.ContentionRetryIdx = 0
-	sub.RetryAfterStep = 0
-	sub.LastBootID = e.bootID
+	cand.ConsecutiveSQLFailures = 0
+	cand.Contended = false
+	cand.ContentionRetryIdx = 0
+	cand.RetryAfterStep = 0
+	cand.LastBootID = e.bootID
 	e.evalSeq++
-	sub.LastEvalID = e.evalSeq
+	cand.LastEvalID = e.evalSeq
+	e.updateDueTime(cand, snap)
 
-	// Update due time for clock inputs.
-	e.updateDueTime(sub, snap)
-	if sub.DueAt != nil && sub.State != StateTerminal {
-		e.deadlines.Upsert(watch.KindSubscriptionDue, sub.WatchID, *sub.DueAt)
-	} else {
-		e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
-	}
-
-	// Handle visibility advance: deliver one basis_changed with new baseline and NO row diff (SD21 §11).
-	if isVisAdvance {
-		sub.Position = snap.Position.Clone()
-		sub.Complete = snap.Complete
-		if sub.Analysis.Mode == sqlshape.ModeChange && snap.Complete {
-			_ = e.commitChangeBaseline(sub, snap)
-		}
-		if sub.Analysis.Mode == sqlshape.ModeSatisfied && sub.Armed {
-			if rows, holds := satisfiedRows(snap); holds {
-				sub.Armed = false
-				env, retEntry := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
-				if !sub.Repeat {
-					e.terminateLocked(sub, TerminalCompleted)
-				}
-				e.mu.Unlock()
-				if e.store != nil {
-					if err := e.store.CommitEvaluationAtomic(ctx, sub, retEntry); err != nil {
-						return
-					}
-				}
-				if retEntry != nil {
-					e.mu.Lock()
-					e.retrievals[retEntry.Handle] = retEntry
-					e.mu.Unlock()
-				}
-				_ = e.emitOrPark(ctx, sub, env)
-				return
-			}
-		}
-		env, retEntry := e.buildEnvelope(sub, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
-		env.VisibilityReason = visReason
-		e.mu.Unlock()
-		if e.store != nil {
-			if err := e.store.CommitEvaluationAtomic(ctx, sub, retEntry); err != nil {
-				return
-			}
-		}
-		_ = e.emitOrPark(ctx, sub, env)
-		return
-	}
-
-	// Completeness check (SD21 §8).
-	if !snap.Complete && len(snap.Branches) == 0 {
-		sub.Position = snap.Position.Clone()
-		sub.Complete = false
-		e.mu.Unlock()
-		if e.store != nil {
-			_ = e.store.CommitEvaluationAtomic(ctx, sub, nil)
-		}
-		return
-	}
-	sub.Position = snap.Position.Clone()
-	sub.Complete = snap.Complete
-	if sub.State == StateWaitingForCompleteness || sub.State == StateReconciling {
-		sub.State = StateArmed
-		if sub.Analysis.Mode == sqlshape.ModeChange {
-			_ = e.commitChangeBaseline(sub, snap)
-			e.mu.Unlock()
-			if e.store != nil {
-				_ = e.store.CommitEvaluationAtomic(ctx, sub, nil)
-			}
-			return
-		}
-	}
-
-	// Mode-specific evaluation & commit.
 	var envelopes []DeliveryEnvelope
 	var retEntries []*RetrievalEntry
-	switch sub.Analysis.Mode {
-	case sqlshape.ModeSatisfied:
-		rows, holds := satisfiedRows(snap)
-		if holds && sub.Armed {
-			sub.Armed = false
-			env, retEntry := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, causalSet)
-			envelopes = append(envelopes, env)
-			if retEntry != nil {
-				retEntries = append(retEntries, retEntry)
+	cand.PendingEval = false
+
+	switch {
+	case isVisAdvance:
+		cand.Position = snap.Position.Clone()
+		cand.Complete = snap.Complete
+		if cand.Analysis.Mode == sqlshape.ModeChange && snap.Complete {
+			_ = e.commitChangeBaseline(cand, snap)
+		}
+		if cand.Analysis.Mode == sqlshape.ModeSatisfied && cand.Armed {
+			if rows, holds := satisfiedRows(snap); holds {
+				cand.Armed = false
+				env, retEntry := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+				envelopes = append(envelopes, env)
+				if retEntry != nil {
+					retEntries = append(retEntries, retEntry)
+				}
+				if !cand.Repeat {
+					cand.State = StateTerminal
+					cand.Terminal = TerminalCompleted
+				}
+				break
 			}
-			if !sub.Repeat {
-				e.terminateLocked(sub, TerminalCompleted)
-			} else if sub.Analysis.HasClockInput {
-				sub.AnchorTime = snap.WallClock
-				sub.PendingEval = true
-			}
-		} else if !holds && !sub.Armed && sub.Repeat {
-			sub.Armed = true
+		}
+		env, retEntry := e.buildEnvelope(cand, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
+		env.VisibilityReason = visReason
+		envelopes = append(envelopes, env)
+		if retEntry != nil {
+			retEntries = append(retEntries, retEntry)
 		}
 
-	case sqlshape.ModeChange:
-		env, retEntry, err := e.evalChangeCommitLocked(sub, snap, causalSet)
-		if err == nil && env != nil {
-			envelopes = append(envelopes, *env)
-			if retEntry != nil {
-				retEntries = append(retEntries, retEntry)
-			}
-			if !sub.Repeat {
-				e.terminateLocked(sub, TerminalCompleted)
-			}
-		}
+	case !snap.Complete && len(snap.Branches) == 0:
+		cand.Position = snap.Position.Clone()
+		cand.Complete = false
 
-	case sqlshape.ModeOccurrence:
-		if env, retEntry := e.applyOccurrenceEval(sub, snap, false); env != nil {
-			env.CausalWatchIDs = appendSelfCausal(causalSet, sub.WatchID)
-			envelopes = append(envelopes, *env)
-			if retEntry != nil {
-				retEntries = append(retEntries, retEntry)
+	default:
+		cand.Position = snap.Position.Clone()
+		cand.Complete = snap.Complete
+		if cand.State == StateWaitingForCompleteness || cand.State == StateReconciling {
+			cand.State = StateArmed
+			if cand.Analysis.Mode == sqlshape.ModeChange {
+				_ = e.commitChangeBaseline(cand, snap)
+				break
 			}
 		}
-		if snap.HasMorePages && sub.State != StateTerminal {
-			sub.PendingEval = true
+		switch cand.Analysis.Mode {
+		case sqlshape.ModeSatisfied:
+			rows, holds := satisfiedRows(snap)
+			if holds && cand.Armed {
+				cand.Armed = false
+				env, retEntry := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+				envelopes = append(envelopes, env)
+				if retEntry != nil {
+					retEntries = append(retEntries, retEntry)
+				}
+				if !cand.Repeat {
+					cand.State = StateTerminal
+					cand.Terminal = TerminalCompleted
+				} else if cand.Analysis.HasClockInput {
+					cand.AnchorTime = snap.WallClock
+					cand.PendingEval = true
+				}
+			} else if !holds && !cand.Armed && cand.Repeat {
+				cand.Armed = true
+			}
+
+		case sqlshape.ModeChange:
+			env, retEntry, cErr := e.evalChangeCommitLocked(cand, snap, causalSet)
+			if cErr == nil && env != nil {
+				envelopes = append(envelopes, *env)
+				if retEntry != nil {
+					retEntries = append(retEntries, retEntry)
+				}
+				if !cand.Repeat {
+					cand.State = StateTerminal
+					cand.Terminal = TerminalCompleted
+				}
+			}
+
+		case sqlshape.ModeOccurrence:
+			if env, retEntry := e.applyOccurrenceEval(cand, snap, false); env != nil {
+				env.CausalWatchIDs = appendSelfCausal(causalSet, cand.WatchID)
+				envelopes = append(envelopes, *env)
+				if retEntry != nil {
+					retEntries = append(retEntries, retEntry)
+				}
+			}
+			if snap.HasMorePages && cand.State != StateTerminal {
+				cand.PendingEval = true
+			}
 		}
 	}
 	e.mu.Unlock()
 
+	// Persist isolated candidate BEFORE publishing to live sub!
 	var firstRet *RetrievalEntry
 	if len(retEntries) > 0 {
 		firstRet = retEntries[0]
 	}
 	if e.store != nil {
-		if err := e.store.CommitEvaluationAtomic(ctx, sub, firstRet); err != nil {
-			// Persistence failed: never emit delivery ahead of durable commit!
+		if err := e.store.CommitEvaluationAtomic(ctx, cand, firstRet); err != nil {
+			// Persistence failed: live sub stays untouched; retain pending work for retry!
+			e.mu.Lock()
+			if sub.State != StateTerminal {
+				sub.PendingEval = true
+			}
+			e.mu.Unlock()
 			return
 		}
 	}
-	if len(retEntries) > 0 {
-		e.mu.Lock()
-		for _, r := range retEntries {
-			e.retrievals[r.Handle] = r
-		}
+
+	// Guard against concurrent cancellation before publishing persisted candidate to memory.
+	e.mu.Lock()
+	if sub.State == StateTerminal {
 		e.mu.Unlock()
+		return
 	}
+	sub.applyCandidateCommit(cand)
+	for _, r := range retEntries {
+		e.retrievals[r.Handle] = r
+	}
+	if sub.DueAt != nil && sub.State != StateTerminal {
+		e.deadlines.Upsert(watch.KindSubscriptionDue, sub.WatchID, *sub.DueAt)
+	} else {
+		e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
+	}
+	if sub.State == StateTerminal {
+		e.deadlines.Remove(watch.KindWatchExpiry, sub.WatchID)
+		e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
+	}
+	e.mu.Unlock()
+
 	for _, env := range envelopes {
-		_ = e.emitOrPark(ctx, sub, env)
+		if err := e.emitOrPark(ctx, sub, env); err != nil {
+			// Retain pending work on delivery/presentation-commit failure.
+			e.mu.Lock()
+			if sub.State != StateTerminal {
+				sub.PendingEval = true
+			}
+			e.mu.Unlock()
+		}
 	}
 }
 

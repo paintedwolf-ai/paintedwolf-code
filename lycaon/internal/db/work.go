@@ -297,34 +297,26 @@ func (c *workConn) execWithOwner(ctx context.Context, _ string, run func() (driv
 	if c.revTracker == nil {
 		return c.exec(ctx, run)
 	}
-	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
-	if err != nil {
-		// Connection already inside a raw SQL transaction (e.g. Exec("BEGIN"));
-		// run directly and let CommitHook abort any unobserved watched commit.
+	// Explicit connection maintenance path (PRAGMA setup / VACUUM): runs outside
+	// a wrapper tx, with the CommitHook backstop still aborting any watched write.
+	if isConnectionMaintenance(ctx) {
 		c.unobservedWriteAborted = false
-		res, rErr := c.exec(ctx, run)
+		res, err := c.exec(ctx, run)
 		if c.unobservedWriteAborted {
 			c.unobservedWriteAborted = false
 			return nil, ErrUnobservedWatchedWrite
 		}
-		return res, rErr
+		return res, err
+	}
+	// Propagate BeginTx and statement errors directly with ZERO second execution.
+	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
+	if err != nil {
+		return nil, err
 	}
 	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
 	res, err := c.exec(ctx, run)
 	if err != nil {
 		_ = tx.Rollback()
-		if isSQLiteTxForbiddenErr(err) {
-			// Statement cannot run inside a transaction (e.g. PRAGMA journal_mode,
-			// VACUUM, ATTACH, raw BEGIN). Run outside our wrapper; CommitHook
-			// still aborts if any mixed batch writes a watched table.
-			c.unobservedWriteAborted = false
-			res2, err2 := c.exec(ctx, run)
-			if c.unobservedWriteAborted {
-				c.unobservedWriteAborted = false
-				return nil, ErrUnobservedWatchedWrite
-			}
-			return res2, err2
-		}
 		return nil, err
 	}
 	if err := c.commitObservedTx(ctx, tx, causalWatchIDsFromContext(ctx)); err != nil {
@@ -342,20 +334,17 @@ func (c *workConn) queryWithOwner(ctx context.Context, _ string, run func() (dri
 		}
 		return c.query(ctx, run)
 	}
-	if c.revTracker == nil {
+	if c.revTracker == nil || isConnectionMaintenance(ctx) {
 		return c.query(ctx, run)
 	}
 	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
 	if err != nil {
-		return c.query(ctx, run)
+		return nil, err
 	}
 	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
 	rows, err := c.query(ctx, run)
 	if err != nil {
 		_ = tx.Rollback()
-		if isSQLiteTxForbiddenErr(err) {
-			return c.query(ctx, run)
-		}
 		return nil, err
 	}
 	wr := rows.(*workRows)

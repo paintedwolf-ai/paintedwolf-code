@@ -133,17 +133,22 @@ func (rt *revisionTracker) watchedFromWrites(writes []TableWrite) []string {
 	return out
 }
 
-// isSQLiteTxForbiddenErr reports SQLite's own error when a statement (such as
-// PRAGMA journal_mode, VACUUM, ATTACH, DETACH, or raw BEGIN) cannot execute
-// inside an active transaction.
-func isSQLiteTxForbiddenErr(err error) bool {
-	if err == nil {
+type connectionMaintenanceKey struct{}
+
+// withConnectionMaintenance marks an internal db maintenance operation
+// (such as openWriter PRAGMA configuration or VACUUM) that SQLite requires
+// outside an explicit transaction. Arbitrary caller SQL never sets this,
+// and the CommitHook backstop still aborts any watched-table write.
+func withConnectionMaintenance(ctx context.Context) context.Context {
+	return context.WithValue(ctx, connectionMaintenanceKey{}, true)
+}
+
+func isConnectionMaintenance(ctx context.Context) bool {
+	if ctx == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "within a transaction") ||
-		strings.Contains(msg, "within transaction") ||
-		strings.Contains(msg, "inside a transaction")
+	v, _ := ctx.Value(connectionMaintenanceKey{}).(bool)
+	return v
 }
 
 // commitObservedTx is the single common transaction commit owner used by

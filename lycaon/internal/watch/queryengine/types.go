@@ -4,6 +4,7 @@ package queryengine
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -239,7 +240,10 @@ type RouteContext struct {
 // scan relations, SD24 root relations, etc.).
 type SourceEvaluator interface {
 	Authorize(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error)
-	ReadWatermark(ctx context.Context, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
+	// ReadWatermark runs inside the durable store's registration transaction tx
+	// (when non-nil) so host revision/watermark reads and retention pin acquisition
+	// execute in one atomic transaction without nested connections.
+	ReadWatermark(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
 	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
 	RegisterObservedInterest(ctx context.Context, subID string, inputs []sqlshape.RevisionInput) (map[StoreKey]int64, error)

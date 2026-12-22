@@ -433,8 +433,8 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		Keyed:          KeyedMap{},
 	}
 
-	applyWatermark := func(_ *sql.Tx) error {
-		wmPos, occWM, wErr := e.evaluator.ReadWatermark(ctx, in.Route, analysis)
+	applyWatermark := func(tx *sql.Tx) error {
+		wmPos, occWM, wErr := e.evaluator.ReadWatermark(ctx, tx, in.Route, analysis)
 		if wErr != nil {
 			return wErr
 		}
@@ -826,7 +826,9 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 			if len(auth.Removed) > 0 {
 				term = TerminalRelationRemoved
 			}
-			_ = e.store.CancelAtomic(ctx, sub.WatchID, term)
+			if cErr := e.store.CancelAtomic(ctx, sub.WatchID, term); cErr != nil {
+				return restoredCount, cErr
+			}
 			continue
 		}
 		ana, ref := sqlshape.Analyze(sub.Request, e.catalog, auth)
@@ -835,7 +837,9 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 			if ref.Reason == sqlshape.RefusalRelationRemoved {
 				term = TerminalRelationRemoved
 			}
-			_ = e.store.CancelAtomic(ctx, sub.WatchID, term)
+			if cErr := e.store.CancelAtomic(ctx, sub.WatchID, term); cErr != nil {
+				return restoredCount, cErr
+			}
 			continue
 		}
 		sub.Analysis = ana
@@ -915,9 +919,76 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	}
 
 	for _, u := range uncommitted {
-		_ = e.emitOrPark(ctx, u.sub, u.env)
+		if err := e.emitOrPark(ctx, u.sub, u.env); err != nil {
+			e.mu.Lock()
+			u.sub.PendingEval = true
+			e.mu.Unlock()
+		}
 	}
 	return restoredCount, nil
+}
+
+// cloneForCandidate returns an isolated deep copy of sub's committed state so
+// an evaluation can compute transitions and persist them BEFORE publishing to
+// the live subscription.
+func (s *Subscription) cloneForCandidate() *Subscription {
+	cp := *s
+	cp.Position = s.Position.Clone()
+	if s.Multiset != nil {
+		cp.Multiset = make(RowMultiset, len(s.Multiset))
+		for k, v := range s.Multiset {
+			cp.Multiset[k] = v
+		}
+	}
+	if s.Keyed != nil {
+		cp.Keyed = make(KeyedMap, len(s.Keyed))
+		for k, v := range s.Keyed {
+			cp.Keyed[k] = v
+		}
+	}
+	if len(s.PendingOccRows) > 0 {
+		cp.PendingOccRows = slices.Clone(s.PendingOccRows)
+	}
+	if s.DueAt != nil {
+		d := *s.DueAt
+		cp.DueAt = &d
+	}
+	return &cp
+}
+
+// applyCandidateCommit publishes a durably-persisted candidate onto the live
+// subscription while preserving any concurrent PendingEval / advance signals
+// that arrived while the evaluation was in flight.
+func (s *Subscription) applyCandidateCommit(cand *Subscription) {
+	s.Route = cand.Route
+	s.Analysis = cand.Analysis
+	s.State = cand.State
+	s.Terminal = cand.Terminal
+	s.Position = cand.Position
+	s.Complete = cand.Complete
+	s.VisibilityGeneration = cand.VisibilityGeneration
+	s.CatalogVersion = cand.CatalogVersion
+	s.LastEvalID = cand.LastEvalID
+	s.LastBootID = cand.LastBootID
+	s.AnchorTime = cand.AnchorTime
+	s.DueAt = cand.DueAt
+	s.Armed = cand.Armed
+	s.Multiset = cand.Multiset
+	s.Keyed = cand.Keyed
+	s.ResultDigest = cand.ResultDigest
+	s.OccurrenceEpoch = cand.OccurrenceEpoch
+	s.ExaminedThrough = cand.ExaminedThrough
+	s.DeliveredThrough = cand.DeliveredThrough
+	s.PendingOccRows = cand.PendingOccRows
+	s.ConsecutiveSQLFailures = cand.ConsecutiveSQLFailures
+	s.Contended = cand.Contended
+	s.ContentionRetryIdx = cand.ContentionRetryIdx
+	s.RetryAfterStep = cand.RetryAfterStep
+	s.Counts = cand.Counts
+	s.PresentationReservedID = cand.PresentationReservedID
+	if cand.PendingEval && s.State != StateTerminal {
+		s.PendingEval = true
+	}
 }
 
 // RecoverOnBoot assigns a new boot identity and schedules every live
