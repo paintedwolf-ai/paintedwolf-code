@@ -178,19 +178,21 @@ func TestObserveBeforeReadCatchesSameTickRewriteAfterStall(t *testing.T) {
 				Extractor: ext,
 			}
 
-			done := make(chan struct{})
+			settled := make(chan error, 1)
+			joined := make(chan struct{})
 			var r1 DeclarationResult
-			var scanErr error
 			go func() {
-				defer close(done)
+				defer close(joined)
+				var scanErr error
 				r1, scanErr = mgr.Enumerate(ctx, "k1", baseQuery)
+				settled <- scanErr
 			}()
 			t.Cleanup(func() {
 				releaseBarrier()
-				testutil.AwaitClosed(t, "wait for scan goroutine", done)
+				testutil.AwaitClosed(t, "wait for scan goroutine", joined)
 			})
 
-			testutil.WaitForStart(t, "scan reaches extractor after reading old bytes", entered, done)
+			testutil.FailErr(t, "wait for scan to enter extractor", testutil.WaitForStart(t, "scan reaches extractor after reading old bytes", entered, settled))
 			// Rewrite in place with identical size, restored mtime, and same
 			// controlled ctime tick, then advance the clock by 1h to simulate a
 			// task stall before commit. Because observedAt was captured BEFORE
@@ -199,8 +201,8 @@ func TestObserveBeforeReadCatchesSameTickRewriteAfterStall(t *testing.T) {
 			clock.Advance(time.Hour)
 			releaseBarrier()
 
-			testutil.AwaitClosed(t, "initial enumerate finishes", done)
-			testutil.FailErr(t, "initial enumerate", scanErr)
+			testutil.AwaitClosed(t, "initial enumerate finishes", joined)
+			testutil.FailErr(t, "initial enumerate", <-settled)
 			if r1.FilesScanned != 1 || len(r1.Rows) != 1 || r1.Rows[0].Name != "AAAA" {
 				t.Fatalf("initial enumerate = scanned=%d rows=%+v, want 1 scanned [AAAA]", r1.FilesScanned, r1.Rows)
 			}

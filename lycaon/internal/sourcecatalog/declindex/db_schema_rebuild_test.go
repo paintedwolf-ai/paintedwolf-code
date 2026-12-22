@@ -84,7 +84,7 @@ INSERT INTO decl_rows(name, fold_key, kind, path, line, ordinal, revision_key) V
 		RootID:    "r1",
 		RootPath:  rootDir,
 		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
-		Extractor: testVersionedExtractor{version: "v1"},
+		Extractor: &testVersionedExtractor{version: "v1"},
 	})
 	testutil.FailErr(t, "enumerate after legacy schema rebuild", err)
 	if res.Incomplete || res.FilesScanned != 1 || len(res.Rows) != 1 || res.Rows[0].Name != "LiveSym" {
