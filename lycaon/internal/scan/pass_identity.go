@@ -306,7 +306,23 @@ func (s *FullPassStore) ListPassRootProofs(ctx context.Context, passID string) (
 	return out, rows.Err()
 }
 
-const passOrderBySQL = `CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END DESC, p.start_order DESC, p.id DESC`
+// Authoritative SQL pass scope predicate and precedence shared across
+// ListPassesForScope, ResolveScanPassForScope, and ListScopedScans.
+const (
+	passEffectiveTimeSQL  = `CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END`
+	passScopePredicateSQL = `EXISTS (
+			SELECT 1 FROM json_each(p.required_roots_json) je
+			WHERE json_extract(je.value, '$.project_id') = ?
+			  AND json_extract(je.value, '$.root_id') = ?
+			  AND (? = '' OR json_extract(je.value, '$.incarnation') = ?)
+		)`
+)
+
+func passPrecedenceSQL(effectiveTime, startOrder, passID string) string {
+	return effectiveTime + ` DESC, ` + startOrder + ` DESC, ` + passID + ` DESC`
+}
+
+var passOrderBySQL = passPrecedenceSQL(passEffectiveTimeSQL, "p.start_order", "p.id")
 
 // ListPassesForProject returns durable scan passes bound explicitly to
 // projectID in SQL without decoding unrelated projects, ordered started_at DESC,
@@ -357,12 +373,7 @@ func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootI
 	return s.queryPassRecords(ctx, `
 		SELECT p.id, p.scanners_json, p.requested_at, p.started_at, p.required_roots_json, p.start_order
 		FROM security_full_passes p
-		WHERE EXISTS (
-			SELECT 1 FROM json_each(p.required_roots_json) je
-			WHERE json_extract(je.value, '$.project_id') = ?
-			  AND json_extract(je.value, '$.root_id') = ?
-			  AND (? = '' OR json_extract(je.value, '$.incarnation') = ?)
-		)
+		WHERE `+passScopePredicateSQL+`
 		ORDER BY `+passOrderBySQL, projectID, rootID, incarnation, incarnation)
 }
 
@@ -391,12 +402,7 @@ func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 		SELECT p.id
 		FROM candidate_passes c
 		JOIN security_full_passes p ON p.id = c.assessment_id
-		WHERE EXISTS (
-			SELECT 1 FROM json_each(p.required_roots_json) je
-			WHERE json_extract(je.value, '$.project_id') = ?
-			  AND json_extract(je.value, '$.root_id') = ?
-			  AND (? = '' OR json_extract(je.value, '$.incarnation') = ?)
-		)
+		WHERE `+passScopePredicateSQL+`
 		ORDER BY `+passOrderBySQL+`
 		LIMIT 1`,
 		scanID, scanID, projectID, rootID, incarnation, incarnation,
@@ -429,15 +435,10 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 	rows, err := s.tx.db.QueryContext(ctx, `
 		WITH auth_passes AS (
 			SELECT p.id,
-			       CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS ord_time,
+			       `+passEffectiveTimeSQL+` AS ord_time,
 			       p.start_order
 			FROM security_full_passes p
-			WHERE EXISTS (
-				SELECT 1 FROM json_each(p.required_roots_json) je
-				WHERE json_extract(je.value, '$.project_id') = ?
-				  AND json_extract(je.value, '$.root_id') = ?
-				  AND (? = '' OR json_extract(je.value, '$.incarnation') = ?)
-			)
+			WHERE `+passScopePredicateSQL+`
 		),
 		linked AS (
 			SELECT srf.scan_id, ap.id AS pass_id, ap.ord_time, ap.start_order
@@ -450,14 +451,14 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 		),
 		ranked AS (
 			SELECT scan_id, pass_id, ord_time, start_order,
-			       ROW_NUMBER() OVER (PARTITION BY scan_id ORDER BY ord_time DESC, start_order DESC, pass_id DESC) AS rn
+			       ROW_NUMBER() OVER (PARTITION BY scan_id ORDER BY `+passPrecedenceSQL("ord_time", "start_order", "pass_id")+`) AS rn
 			FROM linked
 		)
 		SELECT r.scan_id, r.pass_id
 		FROM ranked r
 		JOIN code_scans cs ON cs.id = r.scan_id
 		WHERE r.rn = 1 AND cs.canonical_path = ?
-		ORDER BY r.ord_time DESC, r.start_order DESC, r.pass_id DESC, cs.created_at DESC, cs.id DESC
+		ORDER BY `+passPrecedenceSQL("r.ord_time", "r.start_order", "r.pass_id")+`, cs.created_at DESC, cs.id DESC
 		LIMIT ?`,
 		projectID, rootID, incarnation, incarnation, canonicalPath, limit+1,
 	)
