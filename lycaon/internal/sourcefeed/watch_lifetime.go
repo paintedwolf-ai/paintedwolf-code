@@ -15,6 +15,7 @@ type WatchLifetime struct {
 	work       workscope.Group
 	mu         sync.Mutex
 	callbacks  map[watchKey]*registeredObserver
+	draining   []*projectWatch
 }
 type registeredObserver struct {
 	mu       sync.Mutex
@@ -73,6 +74,11 @@ func (o *WatchLifetime) Stop(ctx context.Context) {
 		repochange.CloseRoot(root)
 	}
 	watchRegMu.Unlock()
+	if len(removed) > 0 {
+		o.mu.Lock()
+		o.draining = append(o.draining, removed...)
+		o.mu.Unlock()
+	}
 	for _, watch := range removed {
 		watch.changes.close(context.WithoutCancel(ctx))
 	}
@@ -88,6 +94,11 @@ func (o *WatchLifetime) Wait(ctx context.Context) error {
 		}
 	}
 	watchRegMu.Unlock()
+	o.mu.Lock()
+	for _, watch := range o.draining {
+		pending = append(pending, watch.changes)
+	}
+	o.mu.Unlock()
 	for _, changes := range pending {
 		if err := changes.wait(ctx); err != nil {
 			return err
@@ -100,13 +111,26 @@ func (o *WatchLifetime) Wait(ctx context.Context) error {
 		return nil
 	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
+	draining := o.draining
+	o.draining = nil
 	for _, callback := range o.callbacks {
 		callback.mu.Lock()
 		callback.fn = nil
 		callback.mu.Unlock()
 	}
 	o.callbacks = nil
+	o.mu.Unlock()
+	if len(draining) > 0 {
+		watchRegMu.Lock()
+		for _, watch := range draining {
+			watch.lifetime = nil
+			watch.external = nil
+		}
+		watchRegMu.Unlock()
+		for _, watch := range draining {
+			watch.changes.release()
+		}
+	}
 	return nil
 }
 
@@ -134,6 +158,11 @@ func (o *WatchLifetime) Busy() bool {
 		}
 	}
 	watchRegMu.Unlock()
+	o.mu.Lock()
+	for _, watch := range o.draining {
+		pending = append(pending, watch.changes)
+	}
+	o.mu.Unlock()
 	for _, changes := range pending {
 		if changes.busy() {
 			return true
