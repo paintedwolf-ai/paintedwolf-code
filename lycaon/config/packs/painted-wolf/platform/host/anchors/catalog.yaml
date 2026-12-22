@@ -678,6 +678,21 @@ anchors:
         prior_change: { type: string }
         earlier_results: { type: "string[]" }
 
+  - id: inject.coordination_denied
+    title: Coordination records denied notice
+    description: >-
+      Host notice delivered to a coordinator on its next turn when a records
+      deny rule for coordination is active while workers remain open.
+    trigger_class: assembly_inject
+    surface: coordinator
+    planes: [inform]
+    envelope:
+      vars:
+        rule_name: { type: string, required: true }
+        rule_scope: { type: string }
+        running_workers: { type: int, required: true }
+        open_workers: { type: int, required: true }
+
   - id: inject.source_changes
     title: Source change brief inject
     description: >-

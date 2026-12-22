@@ -44,6 +44,8 @@ type TaskToolDeps struct {
 	Plan *workerplan.Service
 	// HeadSHA records the workspace's Git base revision when an ad-hoc worker starts.
 	HeadSHA workerplan.HeadSHAReader
+	// CoordinationGate enforces coordination record profile and rule eligibility.
+	CoordinationGate *workeradmission.CoordinationRecordsGate
 }
 
 // ReviewBinder names a review's subject and accounts for it once the
@@ -94,11 +96,23 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			}
 		}
 		agentType := identity.AgentType
-		if _, err := deps.Agents.Get(agentType); err != nil {
+		agentDef, err := deps.Agents.Get(agentType)
+		if err != nil {
 			return "", &toolrejection.ToolReject{
 				Code: "WORKER_TYPE_UNAVAILABLE",
 				Data: map[string]any{"agent_type": agentType, "reason": "unknown_agent_type"},
 			}
+		}
+		if err := deps.CoordinationGate.CheckStart(ctx, workeradmission.CoordinationStartInput{
+			Tool:          "task",
+			ProjectID:     tctx.Identity.ProjectID,
+			SessionID:     tctx.Identity.SessionID,
+			RootSessionID: tctx.ChatSessionID(),
+			CallerProfile: tctx.ProfileID(),
+			WorkerProfile: agentDef.ToolProfile,
+			AgentType:     agentType,
+		}); err != nil {
+			return "", err
 		}
 		brief, err := plannedTaskCharter(identity.Charter, args)
 		if err != nil {

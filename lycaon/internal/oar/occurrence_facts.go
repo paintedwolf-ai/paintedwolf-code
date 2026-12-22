@@ -55,6 +55,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"database_write", oarcore.TypeBool, FactTierHost, ""},
 	{"records_example", oarcore.TypeString, FactTierHost, ""},
 	{"records_kind", oarcore.TypeString, FactTierHost, ""},
+	{"records_profile", oarcore.TypeString, FactTierHost, ""},
 	{"records_reader", oarcore.TypeString, FactTierHost, ""},
 	{"records_required", oarcore.TypeString, FactTierHost, ""},
 	{"records_scope", oarcore.TypeString, FactTierHost, ""},

@@ -127,6 +127,7 @@ type AssemblyDeps struct {
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
 	CoordinatorFrame        inject.CoordinatorTurnFrameSource
+	CoordinationDenied      func(ctx context.Context, sess *api.Session) (inject.CoordinationDeniedNotice, bool, error)
 	Workers                 Workers
 	Deliveries              Deliveries
 	PeerReservations        PeerReservationSource

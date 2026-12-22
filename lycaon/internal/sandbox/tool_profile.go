@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -31,6 +32,15 @@ type ToolProfile struct {
 	Records       []recordrelations.Kind
 	CommandScope  recordrelations.CommandScope
 	RootRelations []string
+}
+
+// AllowsRecordKind reports whether the profile's records declaration includes kind.
+// An omitted records field (nil) allows all five closed record kinds.
+func (p ToolProfile) AllowsRecordKind(kind recordrelations.Kind) bool {
+	if p.Records == nil {
+		return recordrelations.ValidKind(kind)
+	}
+	return slices.Contains(p.Records, kind)
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win

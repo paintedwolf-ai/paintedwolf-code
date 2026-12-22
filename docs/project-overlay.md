@@ -74,6 +74,8 @@ A repository `approvals.yaml` may add ask and deny rules, raise the posture, tur
 
 The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
 
+A `records` approval rule naming `coordination` may only be `deny`; `ask` is refused at load. Denying `coordination` turns worker coordination off for the project: starting and instructing workers are refused while running rounds finish, results and unread messages are kept, and actors in an open coordination topology continue reading `coordination` within their topology without approval.
+
 ### Detection packs — project enable-only
 
 A project may enable a detection pack already installed on the device (`.paintedwolf/detection-packs.yaml`, rows of `id` and `enabled`). It cannot disable one, define rules, or install a pack.

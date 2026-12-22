@@ -78,7 +78,7 @@ Result prose is presentation. Outcomes, codes, handles, verdicts and evidence ri
 
 ## Surfaces and turn plan
 
-A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
+A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`), `records` (which of the five host record kinds `session`, `sandbox`, `root`, `coordination`, `review` it reads; all five when omitted) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect. A profile whose `records:` omits `coordination` cannot dispatch a worker and cannot be a worker's profile; an actor in a coordination topology always reads `coordination` within its topology with no approval.
 
 Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
 

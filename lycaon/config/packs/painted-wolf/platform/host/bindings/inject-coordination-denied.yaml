@@ -1,0 +1,10 @@
+# Inform Binding — coordinator host notice when coordination records are denied while workers remain open.
+'on': inject.coordination_denied
+effect: inform
+render: coordination-denied
+tier: builtin
+when: 'true'
+invariants:
+  trigger_class: assembly_inject
+  fires_in:
+  - coordinator assembly while a records deny rule on coordination is active with open workers

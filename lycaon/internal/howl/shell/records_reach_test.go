@@ -983,3 +983,39 @@ func TestRecordsAskPreflightBoundedToExecutableScript(t *testing.T) {
 		t.Fatalf("reachable ask after valid ATTACH: status=%d err=%v out=%q calls=%v reads=%d", res.Status, err, out.String(), calls, reviewReads)
 	}
 }
+
+func TestCoordinationReadFailureReportsAndEmitsNoFallback(t *testing.T) {
+	storeErr := errors.New("worker_rounds store unavailable")
+	var readCalls int
+	readers := &recordrelations.Readers{}
+	readers.Set(recordrelations.WorkerRounds, func(context.Context, recordrelations.ReadQuery) ([][]any, error) {
+		readCalls++
+		return nil, storeErr
+	})
+	reach := recordrelations.Reach{
+		Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true},
+		Topology: recordrelations.Topology{
+			SessionID:           "sess-coord",
+			ChildWorkerSessions: map[string]string{"w-1": "sess-w1"},
+		},
+	}
+	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", readers, &reach),
+	}}
+	var out bytes.Buffer
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT worker_id, round, seq, text FROM worker_rounds"},
+		Stdout: &out,
+		Broker: broker,
+		Budget: unlimitedBudget{},
+	})
+	if err == nil {
+		t.Fatalf("failed coordination read unexpectedly succeeded: status=%d out=%q", res.Status, out.String())
+	}
+	if readCalls != 1 {
+		t.Fatalf("worker_rounds reader calls = %d, want 1", readCalls)
+	}
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("failed coordination read leaked output: %q", out.String())
+	}
+}

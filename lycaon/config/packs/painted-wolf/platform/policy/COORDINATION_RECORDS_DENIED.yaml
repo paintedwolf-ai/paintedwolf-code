@@ -1,0 +1,45 @@
+spec_version: "1.0"
+id: COORDINATION_RECORDS_DENIED
+kind: policy
+on: tool.rejected
+selector:
+  tools: [task, instruct_worker, command]
+requires_facts: [paintedwolf.records_kind, paintedwolf.rejection_code, paintedwolf.rule_id, paintedwolf.rule_scope, paintedwolf.worker]
+when: paintedwolf.rejection_code == "COORDINATION_RECORDS_DENIED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:worker_coordination
+message: Worker coordination is turned off by an approval rule
+what: >-
+  {% if paintedwolf.worker %}Instructing worker {{ paintedwolf.worker }}{% else %}Starting a worker{% endif %} is refused because approval rule {% if paintedwolf.rule_id %}{{ paintedwolf.rule_id }}{% else %}records:coordination{% endif %}{% if paintedwolf.rule_scope %} ({{ paintedwolf.rule_scope }}){% endif %} denies {{ paintedwolf.records_kind }} records.
+cause: >-
+  A records approval rule denies the coordination record kind, which turns worker coordination off.
+why: >-
+  Coordinators and workers must be able to read coordination records; denying that kind blocks new worker rounds and instructions while running rounds finish and existing results and unread messages remain readable.
+fix: >-
+  Do not start new workers or send new instructions while this rule is active. Finish work directly where your tools allow, or ask the person to remove the rule if worker coordination is needed.
+instead: ''
+x-paintedwolf-scenarios:
+  - id: task-denied-by-project-rule
+    vars:
+      tool: task
+      records_kind: coordination
+      rule_id: approvals/rules/deny-coordination
+      rule_scope: project
+  - id: instruct-worker-denied-by-rule
+    vars:
+      tool: instruct_worker
+      worker: parser-fix
+      records_kind: coordination
+      rule_id: records:coordination
+      rule_scope: project
+  - id: command-insert-denied-by-device-rule
+    vars:
+      tool: command
+      records_kind: coordination
+      rule_id: records:coordination
+      rule_scope: device
+  - id: empty-facts-fallback
+    vars:
+      tool: task
+      records_kind: coordination

@@ -1,0 +1,48 @@
+spec_version: "1.0"
+id: COORDINATION_RECORDS_PROFILE_REQUIRED
+kind: policy
+on: tool.rejected
+selector:
+  tools: [task, instruct_worker, command]
+requires_facts: [paintedwolf.agent_type, paintedwolf.records_kind, paintedwolf.records_profile, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+when: paintedwolf.rejection_code == "COORDINATION_RECORDS_PROFILE_REQUIRED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:worker_coordination
+message: Profile omits coordination records required for worker coordination
+what: >-
+  {% if paintedwolf.agent_type %}Agent {{ paintedwolf.agent_type }} uses profile {{ paintedwolf.records_profile }}{% else %}Profile {{ paintedwolf.records_profile }}{% endif %}, which omits {{ paintedwolf.records_kind }} records.
+cause: >-
+  {% if paintedwolf.rejection_reason == "worker_profile_missing_coordination" %}A profile whose records list omits coordination cannot be used as a worker profile.{% else %}A profile whose records list omits coordination cannot dispatch or instruct workers.{% endif %}
+why: >-
+  Every coordinator and worker in a coordination topology must read coordination records.
+fix: >-
+  {% if paintedwolf.rejection_reason == "worker_profile_missing_coordination" %}Choose an agent whose tool profile includes coordination records, or update the profile's records list.{% else %}Complete the work without dispatching workers, or switch to a coordinator profile whose records list includes coordination.{% endif %}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: coordinator-profile-missing-coordination
+    vars:
+      tool: task
+      records_kind: coordination
+      records_profile: restricted_coordinator
+      rejection_reason: coordinator_profile_missing_coordination
+  - id: worker-profile-missing-coordination
+    vars:
+      tool: task
+      agent_type: custom-worker
+      records_kind: coordination
+      records_profile: isolated_worker
+      rejection_reason: worker_profile_missing_coordination
+  - id: instruct-worker-agent-change-missing-coordination
+    vars:
+      tool: instruct_worker
+      agent_type: custom-worker
+      records_kind: coordination
+      records_profile: isolated_worker
+      rejection_reason: worker_profile_missing_coordination
+  - id: command-insert-missing-coordination
+    vars:
+      tool: command
+      records_kind: coordination
+      records_profile: restricted_coordinator
+      rejection_reason: coordinator_profile_missing_coordination

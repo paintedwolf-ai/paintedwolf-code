@@ -635,6 +635,8 @@ host_facts:
    type: string
  - name: paintedwolf.records_kind
    type: string
+ - name: paintedwolf.records_profile
+   type: string
  - name: paintedwolf.records_reader
    type: string
  - name: paintedwolf.records_required

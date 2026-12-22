@@ -40,9 +40,10 @@ type turnContextDeps struct {
 	AgentsMD          AgentsMD
 	Board             BoardPrependHook
 	BoardOrientReady  BoardOrientReadyRecorder
-	CommandJobs       func(sessionID string) []bgprocess.JobSnapshot
-	CoordinatorFrame  inject.CoordinatorTurnFrameSource
-	GateFeedback      *feedback.GateFeedbackCatalog
+	CommandJobs        func(sessionID string) []bgprocess.JobSnapshot
+	CoordinatorFrame   inject.CoordinatorTurnFrameSource
+	CoordinationDenied func(ctx context.Context, sess *api.Session) (inject.CoordinationDeniedNotice, bool, error)
+	GateFeedback       *feedback.GateFeedbackCatalog
 	HeldCalls         func(sessionID string) []heldcall.Running
 	Injects           *prompts.InjectRenderer
 	PeerReservations  PeerReservationSource
@@ -115,9 +116,10 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		AgentsMD:          snapshot.AgentsMD,
 		Board:             snapshot.Board,
 		BoardOrientReady:  snapshot.BoardOrientReady,
-		CommandJobs:       snapshot.CommandJobs,
-		CoordinatorFrame:  snapshot.CoordinatorFrame,
-		GateFeedback:      snapshot.GateFeedback,
+		CommandJobs:        snapshot.CommandJobs,
+		CoordinatorFrame:   snapshot.CoordinatorFrame,
+		CoordinationDenied: snapshot.CoordinationDenied,
+		GateFeedback:       snapshot.GateFeedback,
 		HeldCalls:         snapshot.HeldCalls,
 		Injects:           snapshot.Injects,
 		PeerReservations:  snapshot.PeerReservations,

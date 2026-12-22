@@ -85,8 +85,18 @@ func (r Reach) ReaderRole() string {
 	return "person"
 }
 
+// InCoordinationTopology reports whether this actor is a worker or a
+// coordinator with workers.
+func (top Topology) InCoordinationTopology() bool {
+	return top.IsWorker || len(top.ChildWorkerSessions) > 0
+}
+
 // AllowedKind reports whether k is within this actor's effective kind set.
+// An actor in a coordination topology always reads the coordination kind.
 func (r Reach) AllowedKind(k Kind) bool {
+	if k == CoordinationKind && r.Topology.InCoordinationTopology() {
+		return true
+	}
 	if r.Kinds == nil {
 		return ValidKind(k)
 	}
@@ -94,7 +104,11 @@ func (r Reach) AllowedKind(k Kind) bool {
 }
 
 // NeedsApproval reports whether an ask approval rule applies to k.
+// An actor in a coordination topology reads the coordination kind with no approval.
 func (r Reach) NeedsApproval(k Kind) bool {
+	if k == CoordinationKind && r.Topology.InCoordinationTopology() {
+		return false
+	}
 	return r.AskKinds != nil && r.AskKinds[k] && (r.approvedAsk == nil || !r.approvedAsk[k])
 }
 

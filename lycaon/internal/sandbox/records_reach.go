@@ -45,8 +45,14 @@ func (b *Boundary) RecordsReach(
 			delete(kinds, k)
 		}
 	}
+	if topology.InCoordinationTopology() {
+		kinds[recordrelations.CoordinationKind] = true
+	}
 	var askKinds map[recordrelations.Kind]bool
 	for k, isAsked := range asked {
+		if k == recordrelations.CoordinationKind && topology.InCoordinationTopology() {
+			continue
+		}
 		if isAsked && kinds[k] {
 			if askKinds == nil {
 				askKinds = map[recordrelations.Kind]bool{}

@@ -118,4 +118,5 @@ The batch closes only when no worker is working or asking, every write result is
 - One visible human request defines one batch and one synthesis.
 - Promotion is the integration boundary; while any worker runs, the coordinator neither writes nor executes.
 - Machine state selects coordinator surfaces; prose does not.
+- Reading `coordination` records comes with the role: an actor in a coordination topology always reads `coordination` within its topology with no approval, a profile omitting `coordination` from `records:` cannot dispatch or run as a worker, and a `records` approval rule on `coordination` may only be `deny` (turning new worker starts, continuations and instructions off while running rounds finish and results and unread messages are kept).
 - A parent row, wake or kick can lag a committed result; it never defines it, and it reflects the obligation current at delivery.

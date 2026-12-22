@@ -100,3 +100,58 @@ func TestWebResearchBundledProfileRecordsContract(t *testing.T) {
 		t.Fatal("web_research must withhold definitions on root DB")
 	}
 }
+
+func TestBundledProfilesCoordinationRecordsEligibility(t *testing.T) {
+	profiles, err := LoadToolProfiles()
+	if err != nil {
+		t.Fatalf("LoadToolProfiles: %v", err)
+	}
+	if len(profiles) == 0 {
+		t.Fatal("no bundled tool profiles loaded")
+	}
+	for _, p := range profiles {
+		dispatches := p.ToolAllowed("task") || p.ToolAllowed("instruct_worker")
+		workerRole := p.ToolAllowed("complete_leg") || p.ToolAllowed("message_coordinator")
+		if (dispatches || workerRole) && !p.AllowsRecordKind(recordrelations.CoordinationKind) {
+			t.Errorf("bundled profile %q participates in coordination (dispatches=%t worker=%t) but omits coordination from records: %v",
+				p.ID, dispatches, workerRole, p.Records)
+		}
+	}
+
+	// Boundary.RecordsReach preserves coordination read without approval for actors
+	// in a coordination topology even when a deny or ask rule targets coordination.
+	b := NewBoundary(Config{}, profiles)
+	denied := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
+	asked := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
+
+	solo, ok := b.RecordsReach(context.Background(), "s-solo", "coordinator", denied, nil, recordrelations.Topology{SessionID: "s-solo"})
+	if !ok {
+		t.Fatal("RecordsReach failed for coordinator")
+	}
+	if solo.AllowedKind(recordrelations.CoordinationKind) {
+		t.Fatal("coordinator without workers must respect coordination deny rule")
+	}
+
+	activeCoord, ok := b.RecordsReach(context.Background(), "s-coord", "coordinator", denied, asked, recordrelations.Topology{
+		SessionID:           "s-coord",
+		ChildWorkerSessions: map[string]string{"w-1": "s-w1"},
+	})
+	if !ok {
+		t.Fatal("RecordsReach failed for active coordinator")
+	}
+	if !activeCoord.AllowedKind(recordrelations.CoordinationKind) || activeCoord.NeedsApproval(recordrelations.CoordinationKind) {
+		t.Fatal("coordinator with workers must keep coordination read without approval")
+	}
+
+	activeWorker, ok := b.RecordsReach(context.Background(), "s-w1", "web_research", denied, asked, recordrelations.Topology{
+		SessionID: "s-w1",
+		WorkerID:  "w-1",
+		IsWorker:  true,
+	})
+	if !ok {
+		t.Fatal("RecordsReach failed for active worker")
+	}
+	if !activeWorker.AllowedKind(recordrelations.CoordinationKind) || activeWorker.NeedsApproval(recordrelations.CoordinationKind) {
+		t.Fatal("worker must keep coordination read without approval")
+	}
+}
