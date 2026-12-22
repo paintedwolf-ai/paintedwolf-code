@@ -1,7 +1,9 @@
 package reach_test
 
 import (
+	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"testing"
 
@@ -57,5 +59,49 @@ func TestRunRefusesAProgramWithoutMains(t *testing.T) {
 	}
 	if _, err := reach.Run(reach.Config{Dir: dir, Patterns: []string{"./cmd/..."}}); err == nil {
 		t.Fatal("a run with no GOOS must fail")
+	}
+}
+
+func TestRunMatchesFindingsAcrossSymlinkedRoots(t *testing.T) {
+	realTestdata, err := filepath.Abs("testdata")
+	testutil.FailErr(t, "resolve testdata", err)
+	realDir := filepath.Join(realTestdata, "fixture")
+	baseCfg := func(dir, schema string) reach.Config {
+		return reach.Config{
+			Dir:      dir,
+			Patterns: []string{"./cmd/..."},
+			Scope:    []string{"./..."},
+			GOOS:     []string{"linux", "darwin"},
+			Report:   regexp.MustCompile(`^example\.com/fixture/`),
+			Skip:     []*regexp.Regexp{regexp.MustCompile(`test$`)},
+			Schema:   schema,
+		}
+	}
+	want, err := reach.Run(baseCfg(realDir, filepath.Join(realDir, "schema.sql")))
+	testutil.FailErr(t, "reach.Run on real path", err)
+
+	tmp := t.TempDir()
+	directLink := filepath.Join(tmp, "fixture-link")
+	testutil.FailErr(t, "create direct symlink", os.Symlink(realDir, directLink))
+	parentLink := filepath.Join(tmp, "testdata-link")
+	testutil.FailErr(t, "create ancestor symlink", os.Symlink(realTestdata, parentLink))
+	nestedDir := filepath.Join(parentLink, "fixture")
+
+	for _, tc := range []struct {
+		name   string
+		dir    string
+		schema string
+	}{
+		{name: "direct symlinked root and schema", dir: directLink, schema: filepath.Join(directLink, "schema.sql")},
+		{name: "symlinked ancestor root and schema", dir: nestedDir, schema: filepath.Join(nestedDir, "schema.sql")},
+		{name: "symlinked root with real schema", dir: directLink, schema: filepath.Join(realDir, "schema.sql")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := reach.Run(baseCfg(tc.dir, tc.schema))
+			testutil.FailErr(t, "reach.Run through symlink", err)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("findings = %+v, want %+v", got, want)
+			}
+		})
 	}
 }

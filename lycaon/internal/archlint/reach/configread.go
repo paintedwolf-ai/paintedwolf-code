@@ -30,7 +30,7 @@ type configFlow struct {
 	unread map[string]archlint.Finding
 }
 
-func scanConfig(prog *ssa.Program, res *rta.Result, cfg Config) configFlow {
+func scanConfig(prog *ssa.Program, res *rta.Result, cfg Config, root archlint.Root) configFlow {
 	flow := configFlow{targets: map[string]*types.Named{}, fieldReads: map[string]bool{}, judged: map[string]bool{}}
 	wrappers := decoderWrappers(res)
 	for fn := range res.Reachable {
@@ -40,7 +40,7 @@ func scanConfig(prog *ssa.Program, res *rta.Result, cfg Config) configFlow {
 			}
 		}
 	}
-	flow.unread = flow.judge(prog, cfg)
+	flow.unread = flow.judge(prog, cfg, root)
 	return flow
 }
 
@@ -241,7 +241,7 @@ func targetStruct(v ssa.Value) *types.Named {
 
 // judge walks each decoded struct's keys, skipping types that decode
 // themselves, and reports the keys nothing reads.
-func (f configFlow) judge(prog *ssa.Program, cfg Config) map[string]archlint.Finding {
+func (f configFlow) judge(prog *ssa.Program, cfg Config, root archlint.Root) map[string]archlint.Finding {
 	out := map[string]archlint.Finding{}
 	seen := map[*types.Named]bool{}
 	var walk func(named *types.Named)
@@ -264,7 +264,7 @@ func (f configFlow) judge(prog *ssa.Program, cfg Config) map[string]archlint.Fin
 			}
 			if !inline && !f.fieldReads[fieldKey(field)] {
 				out[key] = archlint.Finding{
-					Kind: KindUnreadConfigField, Key: key, Pos: relPos(cfg.Dir, prog.Fset.Position(field.Pos())),
+					Kind: KindUnreadConfigField, Key: key, Pos: root.Pos(prog.Fset.Position(field.Pos())),
 					Message: "configuration key " + name + " (" + key + ") is decoded but no shipped program reads it",
 				}
 			}
