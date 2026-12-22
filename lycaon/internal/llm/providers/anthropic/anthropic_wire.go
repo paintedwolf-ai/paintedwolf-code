@@ -179,10 +179,6 @@ type anthropicBlockOrigin struct {
 // Each cache breakpoint lands on the last block its marked message emits,
 // whatever the role; tool results pair with preceding tool-use ids.
 // Vision-enabled requests convert user artifacts into image blocks.
-func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID, providerID, model string) (system []ContentBlock, out []anthropicMessage) {
-	return ProjectMessagesWith(nil, msgs, breakpoints, vision, sessionID, providerID, model)
-}
-
 func ProjectMessagesWith(rules *providerprofile.CatalogRules, msgs []api.Message, breakpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID, providerID, model string) (system []ContentBlock, out []anthropicMessage) {
 	system, out, _, _ = projectMessagesWithOrigins(rules, msgs, breakpoints, vision, sessionID, providerID, model)
 	return system, out

@@ -19,13 +19,13 @@ var Family = invariants.Family{Name: "catalog-identity", Invariants: []invariant
 			invariants.Dir("lycaon/config/packs/painted-wolf/platform/tools/command-language-v1"),
 			invariants.Decl("internal/toolcontract", "LanguageCatalog.ProgramSelector"),
 			invariants.Func("internal/toolcontract", "BuildCommandReach"),
-			invariants.Func("internal/toolcontract", "ShippedLanguages"),
+			invariants.Func("internal/toolcontract", "cloneCompiledLanguageV1"),
 		},
 		Check: programSelectorIsDeclaredNotInferred,
 	},
 }}
 
-// In every shipped command language exactly one command declares
+// In the shipped catalog exactly one command declares
 // program_selector; it is the external launch form, and each of its modes
 // requires external-exec. Adding any effect requirement the catalog uses to
 // every mode of every other command keeps the declaration valid and leaves
@@ -34,12 +34,9 @@ var Family = invariants.Family{Name: "catalog-identity", Invariants: []invariant
 // selector is refused by validation and by the reach tables with a typed
 // CommandReachCatalogError.
 func programSelectorIsDeclaredNotInferred(r *invariants.Run) {
-	languages, err := toolcontract.ShippedLanguages()
+	language, err := toolcontract.LanguageV1()
 	r.Must(err)
-	r.Expect(len(languages), "shipped command languages")
-	for _, language := range languages {
-		checkLanguage(r, language)
-	}
+	checkLanguage(r, language)
 }
 
 func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {

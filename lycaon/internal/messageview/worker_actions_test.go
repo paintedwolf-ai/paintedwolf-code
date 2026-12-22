@@ -41,7 +41,7 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 		},
 	}
 
-	projected := TranscriptMessagesWithOrigins([]api.Message{assistantMsg, toolMsg}, nil)
+	projected := TranscriptMessagesWithContext([]api.Message{assistantMsg, toolMsg}, nil, nil)
 	call := projected[0].ToolCalls[0]
 	if call.ArgsRef == nil || len(call.Args) != 0 {
 		t.Fatalf("expected >5 KiB call args to compact: args=%+v ref=%+v", call.Args, call.ArgsRef)
@@ -57,7 +57,7 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 	if res.Action == nil || res.Action.Label != "Instruct worker" || res.Action.RowTarget != "auditor" || res.Action.Ran.Text != strings.TrimSpace(largeInstructions) || res.Action.Ran.Noun != "message" {
 		t.Fatalf("result action lost target or ran across compaction: %+v", res.Action)
 	}
-	if !reflect.DeepEqual(projected, TranscriptMessagesWithOrigins(projected, nil)) {
+	if !reflect.DeepEqual(projected, TranscriptMessagesWithContext(projected, nil, nil)) {
 		t.Fatal("projection with compacted worker args is not idempotent")
 	}
 }
@@ -114,7 +114,7 @@ func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
 					Envelope:       env,
 				},
 			}
-			projected := TranscriptMessagesWithOrigins([]api.Message{asst, tool}, nil)
+			projected := TranscriptMessagesWithContext([]api.Message{asst, tool}, nil, nil)
 			action := projected[1].ToolResult.Action
 			if action == nil {
 				t.Fatal("expected action descriptor")
@@ -178,7 +178,7 @@ func TestTranscriptProjectionEnrichesImmutableDispatchCardFromAppendOnlyCompleti
 			Envelope:       env,
 		},
 	}
-	projected := TranscriptMessagesWithOrigins([]api.Message{asst, dispatchTool, completion}, nil)
+	projected := TranscriptMessagesWithContext([]api.Message{asst, dispatchTool, completion}, nil, nil)
 	if len(projected) != 3 {
 		t.Fatalf("len(projected) = %d, want 3", len(projected))
 	}
@@ -262,7 +262,7 @@ func TestTranscriptProjectionClearsStaleSourceContextOnNewerSummary(t *testing.T
 			Envelope:       string(doneRaw),
 		},
 	}
-	projected := TranscriptMessagesWithOrigins([]api.Message{asst, dispatchTool, heldSummary, completeSummary}, nil)
+	projected := TranscriptMessagesWithContext([]api.Message{asst, dispatchTool, heldSummary, completeSummary}, nil, nil)
 	if projected[1].WorkerSummary == nil || projected[1].WorkerSummary.Status != api.WorkerSummaryStatusComplete {
 		t.Fatalf("expected newer complete summary, got %+v", projected[1].WorkerSummary)
 	}

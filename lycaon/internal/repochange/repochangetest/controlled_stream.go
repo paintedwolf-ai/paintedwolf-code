@@ -1,4 +1,4 @@
-package repochange
+package repochangetest
 
 import (
 	"context"
@@ -9,32 +9,26 @@ import (
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-// controlledRoots holds the physical roots whose next watch opens a
-// controlled stream instead of the platform's.
-var controlledRoots sync.Map
+var controlledMu sync.Mutex
+var controlledRoots = make(map[string]int)
 
-// ControlStreamForTest gives root's watches, until release, a stream that
-// carries no platform events: changes reach observers only through explicit
-// notifications, so settling proves order on every platform.
-func ControlStreamForTest(root string) (release func()) {
-	key := physicalDir(root)
-	controlledRoots.Store(key, struct{}{})
-	return func() { controlledRoots.Delete(key) }
-}
-
-// openPlatformWatcher opens root's platform stream, or its controlled stream.
-func openPlatformWatcher(root string) (platformWatcher, error) {
-	if _, ok := controlledRoots.Load(physicalDir(root)); ok {
-		return &controlledStream{
-			watched: map[string]struct{}{},
-			events:  make(chan fsnotify.Event),
-			resync:  make(chan struct{}),
-			errors:  make(chan error),
-		}, nil
+func controlledWatcher(root string) repochange.PlatformWatcher {
+	key := repochange.PhysicalKey(root)
+	controlledMu.Lock()
+	active := controlledRoots[key] > 0
+	controlledMu.Unlock()
+	if !active {
+		return nil
 	}
-	return newPlatformWatcher(root)
+	return &controlledStream{
+		watched: map[string]struct{}{},
+		events:  make(chan fsnotify.Event),
+		resync:  make(chan struct{}),
+		errors:  make(chan error),
+	}
 }
 
 type controlledStream struct {
@@ -56,8 +50,7 @@ func (s *controlledStream) Add(path string) error {
 	return nil
 }
 
-// AddAnchored records the watch; a controlled stream has no kernel binding
-// that a replaced directory could invalidate.
+// Controlled streams have no kernel binding to replace.
 func (s *controlledStream) AddAnchored(path string, _ *os.File) (bool, error) {
 	return false, s.Add(path)
 }
@@ -103,12 +96,12 @@ func (s *controlledStream) Close() error {
 	return nil
 }
 
-// Flush proves order: the stream has no platform events in flight.
-func (s *controlledStream) Flush(context.Context) SettleStatus {
+// No platform events can be in flight.
+func (s *controlledStream) Flush(context.Context) repochange.SettleStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return SettleUnsettled
+		return repochange.SettleUnsettled
 	}
-	return SettleQuiet
+	return repochange.SettleQuiet
 }

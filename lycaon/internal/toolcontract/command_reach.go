@@ -238,7 +238,7 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 		if tool := t.formTool[form]; tool != "" && !held[tool] {
 			continue
 		}
-		if form == t.externalForm && !held[ReachCommandExternalExecSelector] {
+		if form == t.ProgramSelector() && !held[ReachCommandExternalExecSelector] {
 			continue
 		}
 		if t.formDenied(form, held) {

@@ -20,7 +20,7 @@ import (
 
 type worktreeWatcher struct {
 	root    string
-	watcher platformWatcher
+	watcher PlatformWatcher
 	budget  *descriptors.WatchRegistrations
 	maxDirs int
 	// Recursive coverage comes from the root registration.

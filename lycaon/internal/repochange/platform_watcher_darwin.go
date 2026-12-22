@@ -62,7 +62,7 @@ type fseventsPlatformWatcher struct {
 	closed       bool
 }
 
-func newPlatformWatcher(root string) (platformWatcher, error) {
+func newPlatformWatcher(root string) (PlatformWatcher, error) {
 	root = filepath.Clean(root)
 	resolved, err := resolveWatchPath(root)
 	if err != nil {
