@@ -16,17 +16,17 @@ type WorkerRoundsReader func(ctx context.Context, sessionID string) ([]WorkerRou
 // from worker records (workers, worker_rounds, worker_jobs, worker_results,
 // worker_result_dispositions).
 type WorkerRoundFact struct {
-	WorkerRecordID string
-	WorkerHandle   string
-	WorkerClosed   bool
-	StopRequested  bool
-	JobID          string
-	Round          int
-	Settled        bool
-	JobStatus      api.WorkerStatus
-	ResultID       string
-	CheckpointID   string
-	Result         *api.WorkerResult
+	WorkerRecordID    string
+	WorkerHandle      string
+	WorkerClosed      bool
+	StopRequested     bool
+	JobID             string
+	Round             int
+	Settled           bool
+	JobStatus         api.WorkerStatus
+	ResultID          string
+	CheckpointID      string
+	Result            *api.WorkerResult
 	NextRound         int
 	NextRefused       api.WorkerRoundNextRefused
 	Accounted         bool
@@ -83,6 +83,7 @@ func AssignmentComplete(
 		api.WorkerSummaryStatusHeld,
 		api.WorkerSummaryStatusPartial:
 		return false
+	case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusOpen:
 	}
 	leg := strings.ToLower(strings.TrimSpace(legStatus))
 	if leg != "" {
@@ -143,6 +144,7 @@ func roundIsUnsettled(r WorkerRoundFact) bool {
 	switch r.JobStatus {
 	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
 		return true
+	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 	}
 	if strings.TrimSpace(r.WorkerRecordID) != "" {
 		return !r.Settled
@@ -553,6 +555,7 @@ func roundOutcomeFacts(r WorkerRoundFact) (
 		if status == "" {
 			status = api.WorkerSummaryStatusComplete
 		}
+	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
 	}
 	return status, legStatus, nextRound, nextRefused, summary
 }

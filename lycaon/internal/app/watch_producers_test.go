@@ -261,260 +261,284 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 
 	const numHistories = 30
 	for seed := int64(1); seed <= numHistories; seed++ {
-		rng := rand.New(rand.NewSource(seed * 9973))
-		parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "create parent session", err)
-		childID := fmt.Sprintf("child-i29-%d", seed)
-		testdbseed.InsertChildSession(t, database, childID, parent.ID)
+		runGeneratedWatchHistory(t, ctx, database, repos, q, ws, clock, results, bridge, refusals, seed)
+	}
+}
 
-		workerID := fmt.Sprintf("worker-i29-%d", seed)
-		const workerName = "impl-worker"
-		now := clock.Now().UTC().Format(time.RFC3339)
-		testutil.FailErr(t, "insert worker", q.InsertWorker(ctx, db.InsertWorkerParams{
-			ID:             workerID,
-			ProjectID:      testdbseed.DefaultProjectID,
-			SessionID:      parent.ID,
-			Name:           workerName,
-			AgentType:      "implementer",
-			ScopeMode:      "write",
-			CharterJson:    `{"goal":"implement"}`,
-			ChildSessionID: db.NullString(childID),
-			FilesJson:      `[]`,
-			CriteriaJson:   `[]`,
-			ResultsAhead:   8,
-			OperationID:    fmt.Sprintf("op-create-%d", seed),
-			CreatedAt:      now,
-			UpdatedAt:      now,
+func runGeneratedWatchHistory(
+	t *testing.T,
+	ctx context.Context,
+	database *db.Store,
+	repos *sessionstore.SQL,
+	q *db.Queries,
+	ws *watch.Store,
+	clock *testutil.FakeClock,
+	results *generatedWatchBridgeResults,
+	bridge *worker.SessionOutcomeBridge,
+	refusals []api.WorkerRoundNextRefused,
+	seed int64,
+) {
+	t.Helper()
+	rng := rand.New(rand.NewSource(seed * 9973))
+	parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	childID := fmt.Sprintf("child-i29-%d", seed)
+	testdbseed.InsertChildSession(t, database, childID, parent.ID)
+
+	workerID := fmt.Sprintf("worker-i29-%d", seed)
+	const workerName = "impl-worker"
+	now := clock.Now().UTC().Format(time.RFC3339)
+	testutil.FailErr(t, "insert worker", q.InsertWorker(ctx, db.InsertWorkerParams{
+		ID:             workerID,
+		ProjectID:      testdbseed.DefaultProjectID,
+		SessionID:      parent.ID,
+		Name:           workerName,
+		AgentType:      "implementer",
+		ScopeMode:      "write",
+		CharterJson:    `{"goal":"implement"}`,
+		ChildSessionID: db.NullString(childID),
+		FilesJson:      `[]`,
+		CriteriaJson:   `[]`,
+		ResultsAhead:   8,
+		OperationID:    fmt.Sprintf("op-create-%d", seed),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}))
+
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID}
+	armWatch := func(invID string) watch.RegisterReceipt {
+		t.Helper()
+		rec, rErr := ws.Register(ctx, watch.RegisterRequest{
+			Owner:        owner,
+			InvocationID: invID,
+			Conditions:   []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{workerName}}},
+		})
+		testutil.FailErr(t, "register watch "+invID, rErr)
+		return rec
+	}
+	cancelWatch := func(rec watch.RegisterReceipt) {
+		t.Helper()
+		_, _ = ws.Cancel(ctx, owner, rec.Handle)
+	}
+
+	round := 0
+	admitRound := func(status api.WorkerStatus, startedBy api.WorkerRoundStartedBy) string {
+		t.Helper()
+		round++
+		jobID := fmt.Sprintf("job-s%d-r%d", seed, round)
+		ts := clock.Now().UTC().Format(time.RFC3339)
+		_, err := database.ExecContext(ctx, `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', ?)`,
+			jobID, testdbseed.DefaultProjectID, parent.ID, childID, string(status), ts)
+		testutil.FailErr(t, "insert worker job", err)
+		testutil.FailErr(t, "insert worker round", q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
+			WorkerID:        workerID,
+			Ordinal:         int64(round),
+			JobID:           jobID,
+			ExecutionTarget: "local",
+			OperationID:     fmt.Sprintf("op-admit-%d-%d", seed, round),
+			CreatedAt:       ts,
+			StartedBy:       string(startedBy),
 		}))
-
-		owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID}
-		armWatch := func(invID string) watch.RegisterReceipt {
-			t.Helper()
-			rec, rErr := ws.Register(ctx, watch.RegisterRequest{
-				Owner:        owner,
-				InvocationID: invID,
-				Conditions:   []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{workerName}}},
-			})
-			testutil.FailErr(t, "register watch "+invID, rErr)
-			return rec
+		results.tasks[jobID] = workeroutcomes.SummaryInput{
+			ParentSessionID: parent.ID,
+			ChildSessionID:  childID,
+			JobID:           jobID,
+			WorkerRecordID:  workerID,
+			Round:           round,
 		}
-		cancelWatch := func(rec watch.RegisterReceipt) {
-			t.Helper()
-			_, _ = ws.Cancel(ctx, owner, rec.Handle)
-		}
+		return jobID
+	}
 
-		round := 0
-		activeJobID := ""
-		admitRound := func(status api.WorkerStatus, startedBy api.WorkerRoundStartedBy) string {
-			t.Helper()
-			round++
-			jobID := fmt.Sprintf("job-s%d-r%d", seed, round)
-			ts := clock.Now().UTC().Format(time.RFC3339)
-			_, err := database.ExecContext(ctx, `INSERT INTO worker_jobs
-				(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-				VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', ?)`,
-				jobID, testdbseed.DefaultProjectID, parent.ID, childID, string(status), ts)
-			testutil.FailErr(t, "insert worker job", err)
-			testutil.FailErr(t, "insert worker round", q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
-				WorkerID:        workerID,
-				Ordinal:         int64(round),
-				JobID:           jobID,
-				ExecutionTarget: "local",
-				OperationID:     fmt.Sprintf("op-admit-%d-%d", seed, round),
-				CreatedAt:       ts,
-				StartedBy:       string(startedBy),
-			}))
-			results.tasks[jobID] = workeroutcomes.SummaryInput{
-				ParentSessionID: parent.ID,
-				ChildSessionID:  childID,
-				JobID:           jobID,
-				WorkerRecordID:  workerID,
-				Round:           round,
+	// Start round 1 (queued or running).
+	initStatus := api.WorkerStatusRunning
+	if rng.Intn(2) == 0 {
+		initStatus = api.WorkerStatusPending
+	}
+	activeJobID := admitRound(initStatus, api.WorkerRoundStartedByDispatch)
+
+	// Armed watch while round 1 is active must not match immediately.
+	afterStart := armWatch(fmt.Sprintf("s%d-start-after", seed))
+	if afterStart.PendingMatches != 0 {
+		t.Fatalf("seed=%d: watch armed while round 1 %s matched immediately", seed, initStatus)
+	}
+	cancelWatch(afterStart)
+
+	steps := 6 + rng.Intn(7)
+	for step := 0; step < steps; step++ {
+		clock.Advance(time.Second)
+		ts := clock.Now().UTC().Format(time.RFC3339)
+
+		if activeJobID == "" {
+			// Worker is currently stopped (after complete, refused part, or failure).
+			// Coordinator instructs a new round (pending or running).
+			nextStatus := api.WorkerStatusRunning
+			if rng.Intn(2) == 0 {
+				nextStatus = api.WorkerStatusPending
 			}
-			return jobID
+			activeJobID = admitRound(nextStatus, api.WorkerRoundStartedByInstruction)
+			// Watch armed after instruction while the new round is queued/running must NOT match old settled rounds.
+			afterInstr := armWatch(fmt.Sprintf("s%d-step%d-instr-after", seed, step))
+			if afterInstr.PendingMatches != 0 {
+				t.Fatalf("seed=%d step=%d: watch armed after instruction (%s) spuriously matched earlier round", seed, step, nextStatus)
+			}
+			cancelWatch(afterInstr)
+			continue
 		}
 
-		// Start round 1 (queued or running).
-		initStatus := api.WorkerStatusRunning
+		// Worker has an active round. Arm a watch BEFORE the round settles.
+		beforeRec := armWatch(fmt.Sprintf("s%d-step%d-before", seed, step))
+		if beforeRec.PendingMatches != 0 {
+			t.Fatalf("seed=%d step=%d: before-watch matched while round %d (%s) was still active", seed, step, round, activeJobID)
+		}
+
+		// Pick an outcome: 0=continuing part, 1=refused part, 2=complete, 3=failure.
+		var wantMatch bool
+		var wantOutcome, wantStatus string
+		activeJobID, wantMatch, wantOutcome, wantStatus = settleGeneratedWatchStep(
+			t, ctx, database, q, bridge, rng, refusals,
+			seed, step, round, ts, activeJobID, armWatch, cancelWatch, admitRound,
+		)
+
+		// Inspect the watch armed BEFORE the step.
+		beforeView, err := ws.Inspect(ctx, owner, beforeRec.Handle)
+		testutil.FailErr(t, "inspect before-watch", err)
+		beforeMatched := beforeView.PendingMatches > 0
+
+		// Arm a fresh watch AFTER the step.
+		afterRec := armWatch(fmt.Sprintf("s%d-step%d-after", seed, step))
+		afterView, err := ws.Inspect(ctx, owner, afterRec.Handle)
+		testutil.FailErr(t, "inspect after-watch", err)
+		afterMatched := afterView.PendingMatches > 0
+
+		if beforeMatched != wantMatch || afterMatched != wantMatch {
+			t.Fatalf("seed=%d step=%d action=%d: beforeMatched=%v afterMatched=%v, want %v",
+				seed, step, action, beforeMatched, afterMatched, wantMatch)
+		}
+		if wantMatch {
+			if beforeView.LatestMatch == nil || afterView.LatestMatch == nil {
+				t.Fatalf("seed=%d step=%d: missing latest match (before=%+v after=%+v)", seed, step, beforeView.LatestMatch, afterView.LatestMatch)
+			}
+			if beforeView.LatestMatch.OccurrenceID != afterView.LatestMatch.OccurrenceID {
+				t.Fatalf("seed=%d step=%d: occurrence mismatch before=%q after=%q",
+					seed, step, beforeView.LatestMatch.OccurrenceID, afterView.LatestMatch.OccurrenceID)
+			}
+			if beforeView.LatestMatch.Outcome != wantOutcome || afterView.LatestMatch.Outcome != wantOutcome {
+				t.Fatalf("seed=%d step=%d: outcome mismatch before=%q after=%q want=%q",
+					seed, step, beforeView.LatestMatch.Outcome, afterView.LatestMatch.Outcome, wantOutcome)
+			}
+			var evidence map[string]any
+			testutil.FailErr(t, "unmarshal after evidence", json.Unmarshal(afterView.LatestMatch.Evidence, &evidence))
+			if gotStatus, _ := evidence["status"].(string); gotStatus != wantStatus {
+				t.Fatalf("seed=%d step=%d: after status=%q want=%q", seed, step, gotStatus, wantStatus)
+			}
+		}
+
+		cancelWatch(beforeRec)
+		cancelWatch(afterRec)
+	}
+}
+
+func settleGeneratedWatchStep(
+	t *testing.T,
+	ctx context.Context,
+	database *db.Store,
+	q *db.Queries,
+	bridge *worker.SessionOutcomeBridge,
+	rng *rand.Rand,
+	refusals []api.WorkerRoundNextRefused,
+	seed int64,
+	step, round int,
+	ts, settledJobID string,
+	armWatch func(string) watch.RegisterReceipt,
+	cancelWatch func(watch.RegisterReceipt),
+	admitRound func(api.WorkerStatus, api.WorkerRoundStartedBy) string,
+) (nextActiveJobID string, wantMatch bool, wantOutcome, wantStatus string) {
+	t.Helper()
+	switch rng.Intn(4) {
+	case 0: // Continuing part: next_round admitted, worker keeps going.
+		nextOrd := round + 1
+		resObj := api.WorkerResult{
+			Status:           string(api.WorkerSummaryStatusPartial),
+			NextRound:        nextOrd,
+			Summary:          "part delivered",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+		}
+		resBytes, _ := json.Marshal(resObj)
+		_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`,
+			string(resBytes), ts, settledJobID)
+		testutil.FailErr(t, "update continuing part job", err)
+		_, err = q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+			SettledAt: db.NullString(ts),
+			NextRound: sql.NullInt64{Int64: int64(nextOrd), Valid: true},
+			JobID:     settledJobID,
+		})
+		testutil.FailErr(t, "settle continuing part round", err)
+
+		midRec := armWatch(fmt.Sprintf("s%d-step%d-part-mid", seed, step))
+		if midRec.PendingMatches != 0 {
+			t.Fatalf("seed=%d step=%d: watch armed after continuing part (before next round row) matched", seed, step)
+		}
+		cancelWatch(midRec)
+
+		nextStatus := api.WorkerStatusRunning
 		if rng.Intn(2) == 0 {
-			initStatus = api.WorkerStatusPending
+			nextStatus = api.WorkerStatusPending
 		}
-		activeJobID = admitRound(initStatus, api.WorkerRoundStartedByDispatch)
+		nextActiveJobID = admitRound(nextStatus, api.WorkerRoundStartedByContinuation)
+		testutil.FailErr(t, "deliver continuing part", bridge.OnWorkerComplete(ctx, settledJobID, resObj))
+		return nextActiveJobID, false, "", ""
 
-		// Armed watch while round 1 is active must not match immediately.
-		afterStart := armWatch(fmt.Sprintf("s%d-start-after", seed))
-		if afterStart.PendingMatches != 0 {
-			t.Fatalf("seed=%d: watch armed while round 1 %s matched immediately", seed, initStatus)
+	case 1: // Refused part: next_refused stopped the worker.
+		refusal := refusals[rng.Intn(len(refusals))]
+		resObj := api.WorkerResult{
+			Status:           string(api.WorkerSummaryStatusPartial),
+			NextRefused:      refusal,
+			Summary:          "part refused: " + string(refusal),
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 		}
-		cancelWatch(afterStart)
+		resBytes, _ := json.Marshal(resObj)
+		_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`,
+			string(resBytes), ts, settledJobID)
+		testutil.FailErr(t, "update refused part job", err)
+		_, err = q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+			SettledAt:   db.NullString(ts),
+			NextRefused: string(refusal),
+			JobID:       settledJobID,
+		})
+		testutil.FailErr(t, "settle refused part round", err)
+		testutil.FailErr(t, "deliver refused part", bridge.OnWorkerComplete(ctx, settledJobID, resObj))
+		return "", true, "satisfied", string(api.WorkerSummaryStatusPartial)
 
-		steps := 6 + rng.Intn(7)
-		for step := 0; step < steps; step++ {
-			clock.Advance(time.Second)
-			ts := clock.Now().UTC().Format(time.RFC3339)
-
-			if activeJobID == "" {
-				// Worker is currently stopped (after complete, refused part, or failure).
-				// Coordinator instructs a new round (pending or running).
-				nextStatus := api.WorkerStatusRunning
-				if rng.Intn(2) == 0 {
-					nextStatus = api.WorkerStatusPending
-				}
-				activeJobID = admitRound(nextStatus, api.WorkerRoundStartedByInstruction)
-				// Watch armed after instruction while the new round is queued/running must NOT match old settled rounds.
-				afterInstr := armWatch(fmt.Sprintf("s%d-step%d-instr-after", seed, step))
-				if afterInstr.PendingMatches != 0 {
-					t.Fatalf("seed=%d step=%d: watch armed after instruction (%s) spuriously matched earlier round", seed, step, nextStatus)
-				}
-				cancelWatch(afterInstr)
-				continue
-			}
-
-			// Worker has an active round. Arm a watch BEFORE the round settles.
-			beforeRec := armWatch(fmt.Sprintf("s%d-step%d-before", seed, step))
-			if beforeRec.PendingMatches != 0 {
-				t.Fatalf("seed=%d step=%d: before-watch matched while round %d (%s) was still active", seed, step, round, activeJobID)
-			}
-
-			// Pick an outcome: 0=continuing part, 1=refused part, 2=complete, 3=failure.
-			action := rng.Intn(4)
-			var wantMatch bool
-			var wantOutcome string
-			var wantStatus string
-			settledJobID := activeJobID
-
-			switch action {
-			case 0: // Continuing part: next_round admitted, worker keeps going.
-				wantMatch = false
-				nextOrd := round + 1
-				resObj := api.WorkerResult{
-					Status:           string(api.WorkerSummaryStatusPartial),
-					NextRound:        nextOrd,
-					Summary:          "part delivered",
-					CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
-				}
-				resBytes, _ := json.Marshal(resObj)
-				_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`,
-					string(resBytes), ts, settledJobID)
-				testutil.FailErr(t, "update continuing part job", err)
-				_, err = q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-					SettledAt: db.NullString(ts),
-					NextRound: sql.NullInt64{Int64: int64(nextOrd), Valid: true},
-					JobID:     settledJobID,
-				})
-				testutil.FailErr(t, "settle continuing part round", err)
-
-				// Even before the next round row is inserted, a watch armed now must NOT match (next_round > 0).
-				midRec := armWatch(fmt.Sprintf("s%d-step%d-part-mid", seed, step))
-				if midRec.PendingMatches != 0 {
-					t.Fatalf("seed=%d step=%d: watch armed after continuing part (before next round row) matched", seed, step)
-				}
-				cancelWatch(midRec)
-
-				nextStatus := api.WorkerStatusRunning
-				if rng.Intn(2) == 0 {
-					nextStatus = api.WorkerStatusPending
-				}
-				activeJobID = admitRound(nextStatus, api.WorkerRoundStartedByContinuation)
-				testutil.FailErr(t, "deliver continuing part", bridge.OnWorkerComplete(ctx, settledJobID, resObj))
-
-			case 1: // Refused part: next_refused stopped the worker.
-				wantMatch = true
-				wantOutcome = "satisfied"
-				wantStatus = string(api.WorkerSummaryStatusPartial)
-				refusal := refusals[rng.Intn(len(refusals))]
-				resObj := api.WorkerResult{
-					Status:           string(api.WorkerSummaryStatusPartial),
-					NextRefused:      refusal,
-					Summary:          "part refused: " + string(refusal),
-					CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
-				}
-				resBytes, _ := json.Marshal(resObj)
-				_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`,
-					string(resBytes), ts, settledJobID)
-				testutil.FailErr(t, "update refused part job", err)
-				_, err = q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-					SettledAt:   db.NullString(ts),
-					NextRefused: string(refusal),
-					JobID:       settledJobID,
-				})
-				testutil.FailErr(t, "settle refused part round", err)
-				activeJobID = ""
-				testutil.FailErr(t, "deliver refused part", bridge.OnWorkerComplete(ctx, settledJobID, resObj))
-
-			case 2: // Complete: worker finished.
-				wantMatch = true
-				wantOutcome = "satisfied"
-				wantStatus = string(api.WorkerSummaryStatusComplete)
-				resObj := api.WorkerResult{
-					Status:           string(api.WorkerSummaryStatusComplete),
-					Summary:          "round complete",
-					CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-				}
-				resBytes, _ := json.Marshal(resObj)
-				_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`,
-					string(resBytes), ts, settledJobID)
-				testutil.FailErr(t, "update complete job", err)
-				_, err = q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-					SettledAt: db.NullString(ts),
-					JobID:     settledJobID,
-				})
-				testutil.FailErr(t, "settle complete round", err)
-				activeJobID = ""
-				testutil.FailErr(t, "deliver complete", bridge.OnWorkerComplete(ctx, settledJobID, resObj))
-
-			case 3: // Failure: worker failed.
-				wantMatch = true
-				wantOutcome = "failed"
-				wantStatus = string(api.WorkerSummaryStatusFailed)
-				_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'failed', error = 'worker failed', completed_at = ? WHERE id = ?`,
-					ts, settledJobID)
-				testutil.FailErr(t, "update failed job", err)
-				_, err = q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-					SettledAt: db.NullString(ts),
-					JobID:     settledJobID,
-				})
-				testutil.FailErr(t, "settle failed round", err)
-				activeJobID = ""
-				testutil.FailErr(t, "deliver failure", bridge.OnWorkerFailed(ctx, settledJobID, errors.New("worker failed")))
-			}
-
-			// Inspect the watch armed BEFORE the step.
-			beforeView, err := ws.Inspect(ctx, owner, beforeRec.Handle)
-			testutil.FailErr(t, "inspect before-watch", err)
-			beforeMatched := beforeView.PendingMatches > 0
-
-			// Arm a fresh watch AFTER the step.
-			afterRec := armWatch(fmt.Sprintf("s%d-step%d-after", seed, step))
-			afterView, err := ws.Inspect(ctx, owner, afterRec.Handle)
-			testutil.FailErr(t, "inspect after-watch", err)
-			afterMatched := afterView.PendingMatches > 0
-
-			if beforeMatched != wantMatch || afterMatched != wantMatch {
-				t.Fatalf("seed=%d step=%d action=%d: beforeMatched=%v afterMatched=%v, want %v",
-					seed, step, action, beforeMatched, afterMatched, wantMatch)
-			}
-			if wantMatch {
-				if beforeView.LatestMatch == nil || afterView.LatestMatch == nil {
-					t.Fatalf("seed=%d step=%d: missing latest match (before=%+v after=%+v)", seed, step, beforeView.LatestMatch, afterView.LatestMatch)
-				}
-				if beforeView.LatestMatch.OccurrenceID != afterView.LatestMatch.OccurrenceID {
-					t.Fatalf("seed=%d step=%d: occurrence mismatch before=%q after=%q",
-						seed, step, beforeView.LatestMatch.OccurrenceID, afterView.LatestMatch.OccurrenceID)
-				}
-				if beforeView.LatestMatch.Outcome != wantOutcome || afterView.LatestMatch.Outcome != wantOutcome {
-					t.Fatalf("seed=%d step=%d: outcome mismatch before=%q after=%q want=%q",
-						seed, step, beforeView.LatestMatch.Outcome, afterView.LatestMatch.Outcome, wantOutcome)
-				}
-				var evidence map[string]any
-				testutil.FailErr(t, "unmarshal after evidence", json.Unmarshal(afterView.LatestMatch.Evidence, &evidence))
-				if gotStatus, _ := evidence["status"].(string); gotStatus != wantStatus {
-					t.Fatalf("seed=%d step=%d: after status=%q want=%q", seed, step, gotStatus, wantStatus)
-				}
-			}
-
-			cancelWatch(beforeRec)
-			cancelWatch(afterRec)
+	case 2: // Complete: worker finished.
+		resObj := api.WorkerResult{
+			Status:           string(api.WorkerSummaryStatusComplete),
+			Summary:          "round complete",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
 		}
+		resBytes, _ := json.Marshal(resObj)
+		_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`,
+			string(resBytes), ts, settledJobID)
+		testutil.FailErr(t, "update complete job", err)
+		_, err = q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+			SettledAt: db.NullString(ts),
+			JobID:     settledJobID,
+		})
+		testutil.FailErr(t, "settle complete round", err)
+		testutil.FailErr(t, "deliver complete", bridge.OnWorkerComplete(ctx, settledJobID, resObj))
+		return "", true, "satisfied", string(api.WorkerSummaryStatusComplete)
+
+	default: // Failure: worker failed.
+		_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'failed', error = 'worker failed', completed_at = ? WHERE id = ?`,
+			ts, settledJobID)
+		testutil.FailErr(t, "update failed job", err)
+		_, err = q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+			SettledAt: db.NullString(ts),
+			JobID:     settledJobID,
+		})
+		testutil.FailErr(t, "settle failed round", err)
+		testutil.FailErr(t, "deliver failure", bridge.OnWorkerFailed(ctx, settledJobID, errors.New("worker failed")))
+		return "", true, "failed", string(api.WorkerSummaryStatusFailed)
 	}
 }

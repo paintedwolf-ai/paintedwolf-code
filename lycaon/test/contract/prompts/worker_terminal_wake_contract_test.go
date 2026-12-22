@@ -47,8 +47,8 @@ func (w *wakeCounter) AfterTerminal(context.Context, string, string, anchor.Enve
 func (w *wakeCounter) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
 	w.legWakes.Add(1)
 }
-func (*wakeCounter) ShouldNudge(context.Context, string, string, string) bool      { return true }
-func (w *wakeCounter) Arm(context.Context, string, string)                         { w.closureArm.Add(1) }
+func (*wakeCounter) ShouldNudge(context.Context, string, string, string) bool { return true }
+func (w *wakeCounter) Arm(context.Context, string, string)                    { w.closureArm.Add(1) }
 
 func (w *wakeCounter) bridge() *worker.SessionOutcomeBridge {
 	return &worker.SessionOutcomeBridge{Workers: w, Loop: w, Results: w, State: w, Closure: w}

@@ -58,7 +58,7 @@ func New(accounts Accounts) *Service {
 }
 func (m *Service) SetProgress(p Progress) { m.progress = p }
 func (m *Service) SetTasks(p Tasks)       { m.tasks = p }
-func (m *Service) SetNames(n Names) { m.names = n }
+func (m *Service) SetNames(n Names)       { m.names = n }
 func (m *Service) SetStoppedWithWorkLeft(fn StoppedWithWorkLeftChecker) {
 	m.stoppedWithWorkLeft = fn
 }

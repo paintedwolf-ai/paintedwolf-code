@@ -97,6 +97,7 @@ func roundsFromReplayHistory(history []api.Message, pendingOverlays []string) []
 		case api.WorkerSummaryStatusNeedsDecision, api.WorkerSummaryStatusHeld:
 			jobStatus = api.WorkerStatusHeld
 			settled = false
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusOpen:
 		}
 		var legStatus string
 		if env, ok := workeroutcomes.ParseMessageWorkerEnvelope(msg); ok {
