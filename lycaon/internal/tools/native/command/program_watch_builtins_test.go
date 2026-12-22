@@ -245,13 +245,53 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 		t.Fatalf("subscribe failed: status=%d err=%v", res.Status, err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "watch#") || lines[1] != "wait "+lines[0] {
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "w_") || lines[1] != "wait "+lines[0] {
 		t.Fatalf("expected handle + 'wait <handle>', got %q", out.String())
 	}
 	handle := lines[0]
 	sub, ok := eng.SubscriptionByHandle(handle)
 	if !ok || sub.State != queryengine.StateArmed {
 		t.Fatalf("expected armed subscription for %s, got ok=%v sub=%+v", handle, ok, sub)
+	}
+
+	// Real control operations: pause, resume, deliver collect, and foreign-session refusal.
+	out.Reset()
+	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--pause", handle)}, commandprogram.Streams{Output: &out})
+	if err != nil || res.Status != 0 || sub.State != queryengine.StatePaused {
+		t.Fatalf("subscribe --pause failed: status=%d err=%v state=%s", res.Status, err, sub.State)
+	}
+	out.Reset()
+	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--resume", handle)}, commandprogram.Streams{Output: &out})
+	if err != nil || res.Status != 0 || sub.State != queryengine.StateArmed {
+		t.Fatalf("subscribe --resume failed: status=%d err=%v state=%s", res.Status, err, sub.State)
+	}
+	out.Reset()
+	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--deliver", "collect", handle)}, commandprogram.Streams{Output: &out})
+	if err != nil || res.Status != 0 || sub.DeliveryMode != "collect" {
+		t.Fatalf("subscribe --deliver collect failed: status=%d err=%v mode=%s", res.Status, err, sub.DeliveryMode)
+	}
+	// Foreign session cannot stop or wait on this handle.
+	foreignPort := &EngineWatchPort{
+		Engine:    eng,
+		Arbiter:   port.Arbiter,
+		Route:     queryengine.RouteContext{ProjectID: "p1", SessionID: "s-other", OwnerID: "u-other", Role: "coordinator", VisibilityFingerprint: "vis-other"},
+		RecordsDB: true,
+	}
+	if _, err := subscribeBuiltin(foreignPort).Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--stop", handle)}, commandprogram.Streams{}); err == nil {
+		t.Fatalf("expected foreign session --stop to be rejected")
+	}
+	if _, err := waitBuiltin(nil, foreignPort, nil).Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", handle)}, commandprogram.Streams{}); err == nil {
+		t.Fatalf("expected foreign session wait <handle> to be rejected")
+	}
+	// Unsupported wait options and malformed expiry are rejected.
+	if _, err := wb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", "-f", "%1")}, commandprogram.Streams{}); err == nil {
+		t.Fatalf("expected wait -f to be rejected")
+	}
+	if _, err := wb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", "-p", "done_var", "%1")}, commandprogram.Streams{}); err == nil {
+		t.Fatalf("expected wait -p to be rejected in host command program")
+	}
+	if _, err := sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--expires", "banana", "$db/records.db", "SELECT finding_id FROM scan_findings")}, commandprogram.Streams{}); err == nil {
+		t.Fatalf("expected malformed --expires to be rejected")
 	}
 
 	out.Reset()

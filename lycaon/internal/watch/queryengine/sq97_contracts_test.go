@@ -14,36 +14,71 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
+func sq97TestKey() staticKeyProvider {
+	return staticKeyProvider{key: []byte("0123456789abcdef0123456789abcdef")}
+}
+
+func sq97TestCatalog() *mockCatalog {
+	return &mockCatalog{
+		rels: map[string]sqlshape.RelationSpec{
+			"scan_findings": {
+				Name:          "scan_findings",
+				Watchable:     true,
+				Kind:          sqlshape.RelationState,
+				RevisionScope: sqlshape.ScopeProject,
+				RevisionInputs: []sqlshape.RevisionInput{
+					{Store: "main", Table: "scan_findings", Contract: sqlshape.ContractTransactional},
+				},
+				Columns: []string{"id", "status"},
+				Keys:    []sqlshape.KeySpec{{Columns: []string{"id"}, Stability: sqlshape.KeyStable, Disclosure: sqlshape.KeyDisclosureRetained}},
+			},
+			"items": {
+				Name:          "items",
+				Watchable:     true,
+				Kind:          sqlshape.RelationState,
+				RevisionScope: sqlshape.ScopeProject,
+				RevisionInputs: []sqlshape.RevisionInput{
+					{Store: "main", Table: "items", Contract: sqlshape.ContractTransactional},
+				},
+				Columns: []string{"id"},
+				Keys:    []sqlshape.KeySpec{{Columns: []string{"id"}, Stability: sqlshape.KeyStable, Disclosure: sqlshape.KeyDisclosureRetained}},
+			},
+			"events": {
+				Name:          "events",
+				Watchable:     true,
+				Kind:          sqlshape.RelationOccurrence,
+				RevisionScope: sqlshape.ScopeProject,
+				OccurrenceKey: "seq",
+				EpochColumn:   "epoch",
+				RevisionInputs: []sqlshape.RevisionInput{
+					{Store: "main", Table: "events", Contract: sqlshape.ContractTransactional},
+				},
+				Columns: []string{"seq", "epoch"},
+			},
+		},
+	}
+}
+
 func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t *testing.T) {
 	ctx := t.Context()
-	database := openDurableWatchTestDB(t)
-	cat := newFakeCatalog()
-	cat.rels["scan_findings"] = sqlshape.RelationSpec{
-		Name:          "scan_findings",
-		Watchable:     true,
-		Kind:          sqlshape.RelationState,
-		RevisionScope: sqlshape.ScopeProject,
-		RevisionInputs: []sqlshape.RevisionInput{
-			{Store: "main", Table: "scan_findings", Contract: sqlshape.ContractTransactional},
-		},
-		Columns: []string{"id", "status"},
-		Keys:    []sqlshape.KeySpec{{Columns: []string{"id"}, Stability: sqlshape.KeyStable, Disclosure: sqlshape.KeyDisclosureRetained}},
-	}
+	database := openQueryEngineTestDB(t)
+	cat := sq97TestCatalog()
 
 	var mu sync.Mutex
 	rev := int64(1)
 	rows := []Row{}
-	eval := &fakeEvaluator{
-		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+	eval := &mockEvaluator{
+		validateOK: true,
+		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
 			return sqlshape.AuthorizerFacts{
 				Compiled: true,
 				Reads:    []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}},
-			}, nil
+			}
 		},
-		wmFn: func() (PositionVector, OccurrenceWatermark, error) {
+		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			mu.Lock()
 			defer mu.Unlock()
-			return PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: rev}}, OccurrenceWatermark{}, nil
+			return PositionVector{Entries: map[StoreKey]int64{{Database: "$db/records.db", Store: "main", Table: "scan_findings"}: rev}}, OccurrenceWatermark{}, nil
 		},
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
 			mu.Lock()
@@ -52,7 +87,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 				Columns:  []string{"id", "status"},
 				Rows:     append([]Row(nil), rows...),
 				Complete: true,
-				Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: rev}},
+				Position: PositionVector{Entries: map[StoreKey]int64{{Database: "$db/records.db", Store: "main", Table: "scan_findings"}: rev}},
 			}, nil
 		},
 	}
@@ -80,7 +115,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 		BootID:        "boot-1",
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fakeKeyProvider{},
+		KeyProvider:   sq97TestKey(),
 		Store:         store,
 		RetainedStore: retained,
 		Arbiter:       arbiter,
@@ -103,7 +138,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 	rev = 2
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1"), sqlshape.TextParam("open")}, Persistable: true}}
 	mu.Unlock()
-	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
+	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: 2})
 	eng1.StepScheduler(ctx)
 	if len(delivered) != 1 {
 		t.Fatalf("expected 1 delivery before restart, got %d", len(delivered))
@@ -115,7 +150,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 	rev = 3
 	rows = nil
 	mu.Unlock()
-	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 3})
+	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: 3})
 	eng1.StepScheduler(ctx)
 
 	// Restart into a fresh engine and verify complete route + standing + included_results round-trip.
@@ -123,7 +158,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 		BootID:        "boot-2",
 		Catalog:       cat,
 		Evaluator:     eval,
-		KeyProvider:   fakeKeyProvider{},
+		KeyProvider:   sq97TestKey(),
 		Store:         store,
 		RetainedStore: retained,
 		Arbiter:       arbiter,
@@ -148,7 +183,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 	rev = 4
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f2"), sqlshape.TextParam("open")}, Persistable: true}}
 	mu.Unlock()
-	eng2.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 4})
+	eng2.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: 4})
 	eng2.StepScheduler(ctx)
 	if len(delivered) != 2 {
 		t.Fatalf("expected 2 deliveries across restart, got %d", len(delivered))
@@ -172,21 +207,22 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 
 func TestSQ97SerializeInitialEvalAgainstRegistration(t *testing.T) {
 	ctx := t.Context()
-	cat := newFakeCatalog()
+	cat := sq97TestCatalog()
 	inEval := make(chan struct{})
 	releaseEval := make(chan struct{})
 	var activeEvals atomic.Int32
 	var maxConcurrent atomic.Int32
 	var callNum atomic.Int32
 
-	eval := &fakeEvaluator{
-		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+	eval := &mockEvaluator{
+		validateOK: true,
+		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
 			return sqlshape.AuthorizerFacts{
 				Compiled: true,
 				Reads:    []sqlshape.AuthorizerRead{{Schema: "main", Relation: "items", Column: "id"}},
-			}, nil
+			}
 		},
-		wmFn: func() (PositionVector, OccurrenceWatermark, error) {
+		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			return PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "items"}: 1}}, OccurrenceWatermark{}, nil
 		},
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
@@ -222,7 +258,7 @@ func TestSQ97SerializeInitialEvalAgainstRegistration(t *testing.T) {
 		BootID:      "boot-ser",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: fakeKeyProvider{},
+		KeyProvider: sq97TestKey(),
 		OnDelivery: func(env DeliveryEnvelope) error {
 			delivered = append(delivered, env)
 			return nil
@@ -265,16 +301,17 @@ func TestSQ97SerializeInitialEvalAgainstRegistration(t *testing.T) {
 
 func TestSQ97ContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 	ctx := t.Context()
-	cat := newFakeCatalog()
+	cat := sq97TestCatalog()
 	var snap EvalSnapshot
-	eval := &fakeEvaluator{
-		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+	eval := &mockEvaluator{
+		validateOK: true,
+		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
 			return sqlshape.AuthorizerFacts{
 				Compiled: true,
 				Reads:    []sqlshape.AuthorizerRead{{Schema: "main", Relation: "events", Column: "seq"}, {Schema: "main", Relation: "events", Column: "epoch"}},
-			}, nil
+			}
 		},
-		wmFn: func() (PositionVector, OccurrenceWatermark, error) {
+		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			return PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "events"}: 1}}, OccurrenceWatermark{Epoch: "ep1", LatestSeq: 1, OldestRetainedSeq: 1}, nil
 		},
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
@@ -287,7 +324,7 @@ func TestSQ97ContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 		BootID:      "boot-occ",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: fakeKeyProvider{},
+		KeyProvider: sq97TestKey(),
 		OnDelivery: func(env DeliveryEnvelope) error {
 			delivered = append(delivered, env)
 			return nil
@@ -352,7 +389,7 @@ func TestSQ97ContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 
 func TestSQ97NestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 	ctx := t.Context()
-	cat := newFakeCatalog()
+	cat := sq97TestCatalog()
 	req := sqlshape.AnalyzeRequest{
 		Database: "$db/root-a.db",
 		Attached: map[string]string{"other": "$db/root-b.db"},
@@ -376,9 +413,10 @@ func TestSQ97NestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 	}
 
 	var revB int64 = 1
-	eval := &fakeEvaluator{
-		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) { return auth, nil },
-		wmFn: func() (PositionVector, OccurrenceWatermark, error) {
+	eval := &mockEvaluator{
+		validateOK: true,
+		authFn:     func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts { return auth },
+		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			return PositionVector{Entries: map[StoreKey]int64{
 				{Database: "$db/root-a.db", Store: "main", Table: "items"}: 1,
 				{Database: "$db/root-b.db", Store: "main", Table: "items"}: revB,
@@ -405,7 +443,7 @@ func TestSQ97NestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 		BootID:      "boot-att",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: fakeKeyProvider{},
+		KeyProvider: sq97TestKey(),
 		OnDelivery:  func(env DeliveryEnvelope) error { delivered = append(delivered, env); return nil },
 	})
 	_, regRef, err := eng.Register(ctx, RegisterInput{
@@ -503,6 +541,3 @@ func TestSQ97WaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
 		}
 	}
 }
-
-// Keep sql import used if needed in future subtests.
-var _ *sql.DB
