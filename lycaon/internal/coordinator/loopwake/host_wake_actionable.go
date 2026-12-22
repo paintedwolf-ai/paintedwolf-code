@@ -9,6 +9,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func hasWorkerWakeObligation(state surface.ImplementSessionState) bool {
+	return len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0
+}
+
 // HostWakeActionableFromHistory reports whether a host wake has new work for the LLM.
 func HostWakeActionableFromHistory(
 	history []api.Message,
@@ -17,7 +21,7 @@ func HostWakeActionableFromHistory(
 	if state.WorkerReadUnknown || state.BatchPhase == batch.PhaseClosed {
 		return false
 	}
-	if len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0 {
+	if hasWorkerWakeObligation(state) {
 		return true
 	}
 	if state.WorkersInFlight != 0 {
@@ -138,7 +142,7 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 			return ""
 		}
 		// Without a running workflow, only pending promotion or a worker decision is actionable.
-		if len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0 {
+		if hasWorkerWakeObligation(state) {
 			return ""
 		}
 		return api.WakeReasonNonActionable
