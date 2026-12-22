@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -137,6 +138,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 	rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
 		GetSession:  func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "coord-1"}, nil },
+		Limits:      func(context.Context, *api.Session) settings.SessionLimits { return settings.SessionLimits{} },
 		QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	})
 	w := &coordinatorcontrol.Workers{
