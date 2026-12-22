@@ -1011,9 +1011,17 @@ INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority
 		Destination: "session_wake",
 	}
 
-	// (a) Compare ordinary managed shell.OpenReader read vs watch evaluation on messages:
-	//     BOTH must use session_entries.created_at, distinct ord vs source_seq (1/10, 2/5),
-	//     and withhold internal message m-3!
+	// (a) Verify ordinary managed shell.OpenReader read on messages uses
+	//     session_entries.created_at, distinct ord vs source_seq (1/10, 2/5),
+	//     and withholds internal message m-3 — while watching messages is refused
+	//     as unwatchable (feeds delivery). Then verify byte-for-byte parity between
+	//     managed and watch reads on subscribable shared_findings!
+	if _, err := store.ExecContext(ctx,
+		`INSERT INTO findings (session_id, agent, summary, body, ref, created_at) VALUES (?1, 'worker', 'parity-finding', 'parity-body', 'pf-1', '2026-12-22T04:00:00Z')`,
+		sess.ID,
+	); err != nil {
+		t.Fatalf("seed parity finding: %v", err)
+	}
 	liveRoute, err := b.resolveLiveWatchRouteForBase(ctx, baseRoute)
 	if err != nil {
 		t.Fatalf("resolveLiveWatchRouteForBase: %v", err)
@@ -1036,7 +1044,7 @@ INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority
 	if err != nil {
 		t.Fatalf("managedReader.Execute(messages): %v", err)
 	}
-	var managedRows [][]any
+	var managedMsgRows [][]any
 	for {
 		row, nErr := managedCur.Next()
 		if nErr != nil {
@@ -1045,34 +1053,60 @@ INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority
 		if row == nil {
 			break
 		}
-		managedRows = append(managedRows, row)
+		managedMsgRows = append(managedMsgRows, row)
 	}
 	_ = managedCur.Close()
-	_ = managedReader.Close()
-
-	watchMsgRes, watchMsgRef, err := port.WaitQuery(ctx, queryengine.ParsedBuiltin{
+	if len(managedMsgRows) != 2 ||
+		managedMsgRows[0][0] != "m-1" || managedMsgRows[0][1] != int64(1) || managedMsgRows[0][2] != int64(10) ||
+		managedMsgRows[0][3] != "2026-12-22T01:00:00Z" ||
+		managedMsgRows[1][0] != "m-2" || managedMsgRows[1][1] != int64(2) || managedMsgRows[1][2] != int64(5) ||
+		managedMsgRows[1][3] != "2026-12-22T02:00:00Z" {
+		t.Fatalf("unexpected managed messages projection (ord/source_seq/created_at/withholding): %+v", managedMsgRows)
+	}
+	// Watching messages MUST be refused (unwatchable: feeds delivery).
+	if _, msgRef, mErr := port.WaitQuery(ctx, queryengine.ParsedBuiltin{
 		Database: "$db/records.db",
 		SQL:      msgSQL,
 		Mode:     sqlshape.ModeSatisfied,
-	}, nil, 2*time.Second)
-	if err != nil || watchMsgRef != nil {
-		t.Fatalf("port.WaitQuery(messages): ref=%v err=%v", watchMsgRef, err)
+	}, nil, time.Second); mErr == nil && msgRef == nil {
+		t.Fatalf("expected watch on unwatchable messages relation to be refused")
 	}
-	if len(managedRows) != 2 || watchMsgRes.Envelope == nil || len(watchMsgRes.Envelope.Rows) != 2 {
-		t.Fatalf("expected 2 visible transcript messages (withholding m-3): managed=%d watch=%+v", len(managedRows), watchMsgRes.Envelope)
+
+	// Byte-for-byte parity between managed shell.OpenReader and watch WaitQuery on shared_findings!
+	findSQL := "SELECT finding_id, summary, body, created_at FROM shared_findings ORDER BY seq ASC"
+	findCur, err := managedReader.Execute(findSQL, shell.Parameters{})
+	if err != nil {
+		t.Fatalf("managedReader.Execute(shared_findings): %v", err)
 	}
-	for i := range managedRows {
-		wVals := watchMsgRes.Envelope.Rows[i].Values
-		if wVals[0].Text != managedRows[i][0] || wVals[1].Int64 != managedRows[i][1] ||
-			wVals[2].Int64 != managedRows[i][2] || wVals[3].Text != managedRows[i][3] || wVals[4].Text != managedRows[i][4] {
-			t.Fatalf("managed vs watch mismatch at row %d: managed=%v watch=%+v", i, managedRows[i], wVals)
+	var managedFindRows [][]any
+	for {
+		row, nErr := findCur.Next()
+		if nErr != nil {
+			t.Fatalf("findCur.Next: %v", nErr)
 		}
+		if row == nil {
+			break
+		}
+		managedFindRows = append(managedFindRows, row)
 	}
-	// Verify distinct ord vs source_seq and real session_entries.created_at!
-	if watchMsgRes.Envelope.Rows[0].Values[1].Int64 != 1 || watchMsgRes.Envelope.Rows[0].Values[2].Int64 != 10 ||
-		watchMsgRes.Envelope.Rows[0].Values[3].Text != "2026-12-22T01:00:00Z" ||
-		watchMsgRes.Envelope.Rows[1].Values[1].Int64 != 2 || watchMsgRes.Envelope.Rows[1].Values[2].Int64 != 5 {
-		t.Fatalf("unexpected ord/source_seq/created_at projection: %+v", watchMsgRes.Envelope.Rows)
+	_ = findCur.Close()
+	_ = managedReader.Close()
+
+	watchFindRes, watchFindRef, err := port.WaitQuery(ctx, queryengine.ParsedBuiltin{
+		Database: "$db/records.db",
+		SQL:      findSQL,
+		Mode:     sqlshape.ModeSatisfied,
+	}, nil, 2*time.Second)
+	if err != nil || watchFindRef != nil {
+		t.Fatalf("port.WaitQuery(shared_findings): ref=%v err=%v", watchFindRef, err)
+	}
+	if len(managedFindRows) != 1 || watchFindRes.Envelope == nil || len(watchFindRes.Envelope.Rows) != 1 {
+		t.Fatalf("expected 1 finding on both paths: managed=%d watch=%+v", len(managedFindRows), watchFindRes.Envelope)
+	}
+	wVals := watchFindRes.Envelope.Rows[0].Values
+	if wVals[0].Text != managedFindRows[0][0] || wVals[1].Text != managedFindRows[0][1] ||
+		wVals[2].Text != managedFindRows[0][2] || wVals[3].Text != managedFindRows[0][3] {
+		t.Fatalf("managed vs watch shared_findings mismatch: managed=%v watch=%+v", managedFindRows[0], wVals)
 	}
 
 	// (b) Paged source history (NextBeforeOrdinal != 0): MUST report Complete: false,
