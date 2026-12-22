@@ -68,7 +68,7 @@ export function AskUserDock(props: Props) {
     minimized: () => props.minimized,
     onMinimizedChange: (next) => props.onMinimizedChange?.(next),
   });
-  const responseType = () => props.meta.response_type ?? "text";
+  const responseType = () => props.meta.response_type;
   const options = () => props.meta.options ?? [];
   const artifactId = () => (props.meta.artifact_id ?? "").trim();
   const compareIds = createMemo(() => {

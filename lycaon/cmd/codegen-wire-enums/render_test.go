@@ -254,14 +254,19 @@ func TestDottedEventTopicRendering(t *testing.T) {
 	e := EnumDef{
 		Name: "EventTopic",
 		Values: []EnumValue{
-			{ID: "watch.updated", Go: "WatchUpdated", Payload: "watches.yaml#/components/schemas/WatchEvent"},
-			{ID: "watch_run.updated", Go: "WatchRunUpdated", Payload: "watches.yaml#/components/schemas/WatchRunEvent"},
+			{ID: "watch.updated", Go: "WatchUpdated", Payload: "watches.yaml#/components/schemas/WatchEvent", DenDispatch: "subscriber"},
+			{ID: "watch_run.updated", Go: "WatchRunUpdated", Payload: "watches.yaml#/components/schemas/WatchRunEvent", DenDispatch: "subscriber"},
 		},
 	}
 	ts, err := renderEventPayloadsTS(e)
 	testutil.FailErr(t, "renderEventPayloadsTS", err)
 	if !strings.Contains(string(ts), `"watch.updated": WatchEvent;`) {
 		t.Fatalf("expected quoted TS property key, got:\n%s", ts)
+	}
+	topicsTS, err := renderEventTopicsTS(e)
+	testutil.FailErr(t, "renderEventTopicsTS", err)
+	if !strings.Contains(string(topicsTS), `"watch.updated": "subscriber",`) {
+		t.Fatalf("expected EVENT_TOPIC_DEN_DISPATCH entry, got:\n%s", topicsTS)
 	}
 	openapi := string(renderEventEnvelopeOpenAPI(e))
 	if !strings.Contains(openapi, "EventEnvelopeWatchUpdated:") || !strings.Contains(openapi, "EventEnvelopeWatchRunUpdated:") {

@@ -23,7 +23,10 @@ export function messagePresentation(msg: Pick<Message, "kind" | "role">): Messag
     case "assistant":
     case "tool":
       return msg.role;
+    case "system":
+      return "fallback";
     default:
+      msg.role satisfies never;
       return "fallback";
   }
 }

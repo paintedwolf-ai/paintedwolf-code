@@ -185,6 +185,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     setSaveError(null);
     try {
       let baseSha256 = "";
+      let existingEncoding: SourceEncoding | undefined;
       try {
         const existing = await c.getProjectSource(projectId(), targetPath, {
           rootId: targetRootId,
@@ -192,6 +193,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
           ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : {}),
         });
         baseSha256 = existing.sha256 ?? "";
+        existingEncoding = existing.encoding;
       } catch (readErr) {
         if (readErr instanceof LycaonApiError && readErr.code === "source_not_found") {
           const createReq = { operation_id: crypto.randomUUID(), path: targetPath, kind: "file" as const, root_id: targetRootId };
@@ -202,7 +204,11 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
           throw readErr;
         }
       }
-      const encoding: SourceEncoding = buf.encoding ?? "utf-8";
+      const encoding: SourceEncoding | undefined = buf.encoding ?? existingEncoding;
+      if (!encoding) {
+        setSaveError("Could not determine the file encoding.");
+        return null;
+      }
       const req = {
         operation_id: crypto.randomUUID(),
         root_id: targetRootId,

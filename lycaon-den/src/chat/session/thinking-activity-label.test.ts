@@ -282,6 +282,36 @@ describe("thinking-activity-label", () => {
     ).toBe("Updating available tools and skills...");
   });
 
+  it("uses a generic deciding label when decision_trigger is absent or unknown", () => {
+    expect(
+      resolveThinkingActivityLabel({
+        activities: [
+          {
+            activity_id: "deciding-absent",
+            session_id: "s1",
+            kind: "deciding",
+            status: "active",
+            started_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      }),
+    ).toBe("Local AI is deciding...");
+    expect(
+      resolveThinkingActivityLabel({
+        activities: [
+          {
+            activity_id: "deciding-unknown",
+            session_id: "s1",
+            kind: "deciding",
+            status: "active",
+            started_at: "2026-01-01T00:00:00Z",
+            decision_trigger: "future_trigger" as never,
+          },
+        ],
+      }),
+    ).toBe("Local AI is deciding...");
+  });
+
   it("labels the workflow-start boot window from its host lease", () => {
     expect(
       resolveThinkingActivityLabel({
