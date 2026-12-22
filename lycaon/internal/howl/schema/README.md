@@ -94,6 +94,7 @@ Every call site without a unique proven callee is listed here instead of in call
 | `ambiguous_import` | The imported module is missing, has several origins or belongs to an incomplete index. |
 | `ambiguous_module` | The import specifier resolves to no module or to several. |
 | `origin_left_out` | The module, package or directory set is uncertain because the inventory is partial or one or more files were left out. |
+| `outside_scope` | The module, package or directory set could include files outside the path prefix, and no whole-inventory export index was available. |
 | `conflicting_export` | A reexported name is also declared directly by a module on the chain. |
 | `reexport_limit` | The reexport chain is longer than the candidate limit. |
 | `unproven_submodule` | The member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name. |

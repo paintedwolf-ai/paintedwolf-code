@@ -6,6 +6,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 const maxLeftOutPaths = 20
@@ -16,6 +18,7 @@ const (
 	certain certainty = iota
 	uncertainAmbiguous
 	uncertainLeftOut
+	uncertainOutsideScope
 )
 
 // paramShape captures the declaring file's parameter facts needed for
@@ -325,6 +328,37 @@ func (l *leftOutIndex) emitDiagnostic(a *analysis, lang, set string) {
 	a.rows.add("diagnostics", "origin_left_out", "resolution", "calls", nullable(lang), nil, nil, nil, nullable(set), detailVal)
 }
 
+func (l *leftOutIndex) mergeOutside(other *leftOutIndex, prefix string) {
+	for lang, list := range other.byLang {
+		for _, o := range list {
+			if !relation.MatchesPrefix(o.file.Path, prefix) {
+				l.byLang[lang] = append(l.byLang[lang], o)
+			}
+		}
+	}
+	for k, list := range other.byPackage {
+		for _, o := range list {
+			if !relation.MatchesPrefix(o.file.Path, prefix) {
+				l.byPackage[k] = append(l.byPackage[k], o)
+			}
+		}
+	}
+	for k, list := range other.byModule {
+		for _, o := range list {
+			if !relation.MatchesPrefix(o.file.Path, prefix) {
+				l.byModule[k] = append(l.byModule[k], o)
+			}
+		}
+	}
+	for dir, list := range other.byGoDir {
+		for _, o := range list {
+			if !relation.MatchesPrefix(o.file.Path, prefix) {
+				l.byGoDir[dir] = append(l.byGoDir[dir], o)
+			}
+		}
+	}
+}
+
 func (a *analysis) prepareOrigins(ctx context.Context, s *Source) error {
 	var visible func(File) bool
 	if s != nil {
@@ -337,6 +371,13 @@ func (a *analysis) prepareOrigins(ctx context.Context, s *Source) error {
 		if err := a.leftOut.add(ctx, s, a.pythonPackages, o); err != nil {
 			return err
 		}
+	}
+	if s != nil && s.prefixBind != nil {
+		if s.prefixBind.index != nil {
+			a.leftOut.mergeOutside(&s.prefixBind.index.leftOut, s.prefixBind.prefix)
+		}
+		a.origins = &combinedOrigins{prefix: s.prefixBind.prefix, local: a, index: s.prefixBind.index}
+		return nil
 	}
 	a.origins = a
 	return nil
@@ -354,9 +395,6 @@ func (a *analysis) moduleOrigins(lang, module string) ([]decl, certainty, string
 		return nil, uncertainLeftOut, set
 	}
 	k := moduleKey(lang, module)
-	if a.excludedModules[k] {
-		return nil, uncertainAmbiguous, ""
-	}
 	docs := a.modules[k]
 	var matched []decl
 	for _, candidate := range docs {
@@ -387,9 +425,6 @@ func (a *analysis) packageOrigins(lang, pkg string) ([]decl, certainty, string) 
 func (a *analysis) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
 	if set, _, leftOut := a.leftOut.goDirLeftOut(dir); leftOut {
 		return nil, uncertainLeftOut, set
-	}
-	if a.excludedGoDirs[dir] {
-		return nil, uncertainAmbiguous, ""
 	}
 	return a.goFunctions[goFunction{dir, pkg, name}], certain, ""
 }
@@ -427,9 +462,6 @@ func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, str
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	k := moduleKey("python", module)
-	if a.excludedModules[k] {
-		return pythonUnknown, uncertainAmbiguous, ""
-	}
 	candidates := a.modules[k]
 	if len(candidates) != 1 || a.writes[module] {
 		return pythonUnknown, certain, ""

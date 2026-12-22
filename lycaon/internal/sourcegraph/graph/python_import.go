@@ -90,13 +90,15 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *def
 		*deferred = child
 		return nil, "import_binding"
 	}
-	var leftOut bool
+	var leftOut, outsideScope bool
 	var leftOutSet string
 	find := func(mod string) pythonModule {
 		kind, cert, set := d.analysis.origins.pythonModuleKind(mod)
 		if cert == uncertainLeftOut {
 			leftOut = true
 			leftOutSet = set
+		} else if cert == uncertainOutsideScope {
+			outsideScope = true
 		}
 		return kind
 	}
@@ -105,12 +107,18 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *def
 			d.analysis.noteLeftOut("python", leftOutSet)
 			return nil, "origin_left_out"
 		}
+		if outsideScope {
+			return nil, "outside_scope"
+		}
 		return nil, "unproven_submodule"
 	}
 	mods, cert, set := d.analysis.origins.moduleOrigins("python", child.module)
 	if cert == uncertainLeftOut {
 		d.analysis.noteLeftOut("python", set)
 		return nil, "origin_left_out"
+	}
+	if cert == uncertainOutsideScope {
+		return nil, "outside_scope"
 	}
 	if cert != certain || len(mods) != 1 {
 		return nil, "unproven_submodule"

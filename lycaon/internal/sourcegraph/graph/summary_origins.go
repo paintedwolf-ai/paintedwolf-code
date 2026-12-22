@@ -144,19 +144,24 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 			noteLeftOut("go", set)
 			return nil, "origin_left_out"
 		}
+		if cert == uncertainOutsideScope {
+			return nil, "outside_scope"
+		}
 		if cert != certain {
 			return nil, "incomplete_package"
 		}
 		return fns, "lexical_binding"
 
 	case deferPythonChild:
-		var leftOut bool
+		var leftOut, outsideScope bool
 		var leftOutSet string
 		find := func(mod string) pythonModule {
 			kind, cert, set := o.pythonModuleKind(mod)
 			if cert == uncertainLeftOut {
 				leftOut = true
 				leftOutSet = set
+			} else if cert == uncertainOutsideScope {
+				outsideScope = true
 			}
 			return kind
 		}
@@ -165,12 +170,18 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 				noteLeftOut("python", leftOutSet)
 				return nil, "origin_left_out"
 			}
+			if outsideScope {
+				return nil, "outside_scope"
+			}
 			return nil, "unproven_submodule"
 		}
 		mods, cert, set := o.moduleOrigins("python", ref.module)
 		if cert == uncertainLeftOut {
 			noteLeftOut("python", set)
 			return nil, "origin_left_out"
+		}
+		if cert == uncertainOutsideScope {
+			return nil, "outside_scope"
 		}
 		if cert != certain || len(mods) != 1 {
 			return nil, "unproven_submodule"
@@ -193,6 +204,9 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 		if cert == uncertainLeftOut {
 			noteLeftOut(ref.lang, set)
 			return nil, "origin_left_out"
+		}
+		if cert == uncertainOutsideScope {
+			return nil, "outside_scope"
 		}
 		if cert == uncertainAmbiguous {
 			if has("javascript typescript", ref.lang) {
