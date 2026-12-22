@@ -31,6 +31,40 @@ func RegisterReadReviewTool(reg *tools.DefaultRegistry, view func(context.Contex
 	})
 }
 
+type reviewSummaryResult struct {
+	RunID              string            `json:"run_id"`
+	Phase              string            `json:"phase"`
+	Revision           string            `json:"revision"`
+	WorkIDs            map[string]string `json:"work_ids"`
+	Questions          json.RawMessage   `json:"questions"`
+	ReviewPrerequisite any               `json:"review_prerequisite"`
+}
+
+type reviewAssignmentItem struct {
+	AssignmentID      string   `json:"assignment_id"`
+	WorkID            string   `json:"work_id"`
+	Agent             string   `json:"agent"`
+	Purpose           string   `json:"purpose"`
+	JobStatus         string   `json:"job_status"`
+	Revision          string   `json:"revision"`
+	PredecessorJobIDs []string `json:"predecessor_job_ids"`
+}
+
+type reviewAssignmentsResult struct {
+	Assignments []reviewAssignmentItem `json:"assignments"`
+	NextCursor  string                 `json:"next_cursor"`
+}
+
+type reviewSubjectResult struct {
+	AssignmentID     string          `json:"assignment_id"`
+	Purpose          string          `json:"purpose"`
+	CoverageRequired bool            `json:"coverage_required"`
+	Revision         string          `json:"revision"`
+	Facts            json.RawMessage `json:"facts"`
+	Candidate        json.RawMessage `json:"candidate"`
+	NextCursor       string          `json:"next_cursor"`
+}
+
 // View exposes bounded workflow review context through read_review.
 func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 	if m == nil || m.Runs == nil || m.WorkerTasks == nil {
@@ -129,21 +163,40 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 		if prerequisite != nil {
 			nextAction = prerequisite.Data
 		}
-		out = map[string]any{"run_id": run.ID, "phase": run.CurrentPhase, "revision": facts.Revision, "work_ids": work, "questions": questions, "review_prerequisite": nextAction}
+		questionsRaw, err := json.Marshal(questions)
+		if err != nil {
+			return "", err
+		}
+		out = reviewSummaryResult{
+			RunID:              run.ID,
+			Phase:              run.CurrentPhase,
+			Revision:           facts.Revision,
+			WorkIDs:            work,
+			Questions:          questionsRaw,
+			ReviewPrerequisite: nextAction,
+		}
 	case "assignments":
 		bindings, err := m.Records.ReviewBindings(ctx, run.ID, run.CurrentPhase, cursor, 50)
 		if err != nil {
 			return "", err
 		}
-		rows := make([]map[string]any, 0, len(bindings))
+		rows := make([]reviewAssignmentItem, 0, len(bindings))
 		for _, b := range bindings {
-			rows = append(rows, map[string]any{"assignment_id": b.ID, "work_id": b.WorkID, "agent": b.Agent, "purpose": b.Purpose, "job_status": b.JobStatus, "revision": b.Subject.Facts.Revision, "predecessor_job_ids": b.PredecessorJobs})
+			rows = append(rows, reviewAssignmentItem{
+				AssignmentID:      b.ID,
+				WorkID:            b.WorkID,
+				Agent:             b.Agent,
+				Purpose:           b.Purpose,
+				JobStatus:         b.JobStatus,
+				Revision:          b.Subject.Facts.Revision,
+				PredecessorJobIDs: b.PredecessorJobs,
+			})
 		}
 		next := ""
 		if len(bindings) == 50 {
 			next = bindings[len(bindings)-1].ID
 		}
-		out = map[string]any{"assignments": rows, "next_cursor": next}
+		out = reviewAssignmentsResult{Assignments: rows, NextCursor: next}
 	case "subject":
 		binding, err := m.Records.ReviewBinding(ctx, id)
 		if err != nil {
@@ -165,7 +218,23 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 		}
 		facts := page.Facts.Obligations
 		facts = append(facts, page.Facts.Gaps...)
-		out = map[string]any{"assignment_id": id, "purpose": binding.Purpose, "coverage_required": binding.CoverageRequired, "revision": binding.Subject.Facts.Revision, "facts": facts, "candidate": page.Candidate, "next_cursor": next}
+		factsRaw, err := json.Marshal(facts)
+		if err != nil {
+			return "", err
+		}
+		candidateRaw, err := json.Marshal(page.Candidate)
+		if err != nil {
+			return "", err
+		}
+		out = reviewSubjectResult{
+			AssignmentID:     id,
+			Purpose:          binding.Purpose,
+			CoverageRequired: binding.CoverageRequired,
+			Revision:         binding.Subject.Facts.Revision,
+			Facts:            factsRaw,
+			Candidate:        candidateRaw,
+			NextCursor:       next,
+		}
 	default:
 		return "", rejectReviewView("unknown_view", "view")
 	}

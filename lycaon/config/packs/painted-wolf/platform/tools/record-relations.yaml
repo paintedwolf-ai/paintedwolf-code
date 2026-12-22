@@ -64,6 +64,15 @@ relations:
     persistable: true
     completeness: git_history
     reader: none
+  git_worktree:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: git_history
+    reader: none
 
   messages:
     database: records
@@ -253,10 +262,17 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
-    untrusted: []
+    untrusted: [about, parked_reason]
     persistable: false
     completeness: delivery_only
-    result_untyped_until: SD10
+    fields:
+      - { field: worker.workerHistoryResult.worker, column: name }
+      - { field: worker.workerHistoryResult.scope_mode, drop: related }
+      - { field: worker.workerHistoryResult.brief, column: about }
+      - { field: worker.workerHistoryResult.rounds, drop: related }
+      - { field: worker.workerHistoryResult.messages, drop: related }
+      - { field: worker.workerHistoryResult.before, drop: paging }
+      - { field: worker.workerHistoryResult.before_round, drop: paging }
   worker_rounds:
     database: records
     kind: coordination
@@ -265,13 +281,41 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: delivery_only
-    result_untyped_until: SD10
+    fields:
+      - { field: worker.workerHistoryMessage.from, column: from_actor }
+  worker_reports:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [brief, suggested_next_task, objectives_met, remaining_risk, findings, coverage_gaps, error]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  worker_paths:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [path]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  path_reservations:
+    database: records
+    kind: coordination
+    owner: handoff
+    evidence: { kind: none }
+    untrusted: [path, leg_label]
+    persistable: false
+    completeness: delivery_only
+    reader: none
   overlay_paths:
     database: records
     kind: coordination
     owner: worker_merge
     evidence: { kind: none }
-    untrusted: []
+    untrusted: [worker_id, path, renamed_from]
     persistable: false
     completeness: delivery_only
     reader: none
@@ -280,10 +324,17 @@ relations:
     kind: coordination
     owner: findings
     evidence: { kind: none }
-    untrusted: [body]
+    untrusted: [summary, body, ref]
     persistable: false
     completeness: delivery_only
-    result_untyped_until: SD10
+    fields:
+      - { field: board.readFindingsPageResult.findings, column: finding_id }
+      - { field: board.readFindingsPageResult.next_after, drop: paging }
+      - { field: board.readFindingsPageResult.has_more, drop: paging }
+      - { field: api.Finding.id, column: seq }
+      - { field: api.Finding.has_body, drop: derived }
+      - { field: api.Finding.agent, column: worker_id }
+      - { field: api.Finding.recorded_at, column: created_at }
 
   review_runs:
     database: records
@@ -293,7 +344,8 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
-    result_untyped_until: SD10
+    fields:
+      - { field: review.reviewSummaryResult.run_id, column: run_id }
   review_assignments:
     database: records
     kind: review
@@ -302,7 +354,9 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
-    result_untyped_until: SD10
+    fields:
+      - { field: review.reviewAssignmentsResult.assignments, column: assignment_id }
+      - { field: review.reviewAssignmentsResult.next_cursor, drop: paging }
   review_subjects:
     database: records
     kind: review
@@ -311,7 +365,8 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
-    result_untyped_until: SD10
+    fields:
+      - { field: review.reviewSubjectResult.next_cursor, drop: paging }
 
   scan_runs:
     database: records
@@ -558,3 +613,79 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+  costs:
+    database: records
+    kind: session
+    owner: board
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  cost_pricing:
+    database: records
+    kind: session
+    owner: board
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  workflows:
+    database: records
+    kind: coordination
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [summary]
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
+      - { field: workflow.workflowCatalogSummariesResult.session_workflows, column: id }
+      - { field: workflow.workflowCatalogSummariesResult.templates, column: id }
+      - { field: api.WorkflowSummary.description, column: summary }
+      - { field: api.WorkflowSummary.scope, column: source }
+      - { field: api.WorkflowSummary.icon, drop: prose }
+      - { field: api.WorkflowSummary.featured, drop: prose }
+      - { field: api.WorkflowRequestSpec.cadence, column: request }
+      - { field: api.WorkflowRequestSpec.question, column: request }
+      - { field: api.WorkflowRequestSpec.default, column: request }
+      - { field: api.WorkflowPresetSummary.id, column: presets }
+      - { field: api.WorkflowPresetSummary.name, column: presets }
+      - { field: api.WorkflowPresetSummary.description, column: presets }
+      - { field: api.WorkflowPresetSummary.trigger, column: presets }
+      - { field: api.WorkflowTemplateSummary.description, column: summary }
+      - { field: api.WorkflowTemplateParameter.type, column: parameters }
+      - { field: api.WorkflowTemplateParameter.required, column: parameters }
+      - { field: api.WorkflowTemplateParameter.default, column: parameters }
+  workflow_run_details:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [pause_reason, failure_message]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  workflow_phases:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  secrets:
+    database: records
+    kind: sandbox
+    owner: secrets
+    evidence: { kind: secret_lifecycle, identity: [reference], content: [name, state] }
+    untrusted: [purpose, chat_title]
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: native.secretListResult.items, column: reference }
+      - { field: native.secretListResult.count, drop: derived }
+      - { field: native.secretListResult.values_disclosed, drop: derived }
+      - { field: secretcap.Metadata.chat_session_id, drop: unhomed }

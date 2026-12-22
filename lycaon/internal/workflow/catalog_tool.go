@@ -14,6 +14,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type workflowCatalogSummariesResult struct {
+	BundledWorkflows []api.WorkflowSummary         `json:"bundled_workflows"`
+	SessionWorkflows []api.WorkflowSummary         `json:"session_workflows"`
+	Templates        []api.WorkflowTemplateSummary `json:"templates"`
+}
+
 // RegisterCatalogSummariesTool registers workflow_catalog_summaries for coordinator sessions.
 func RegisterCatalogSummariesTool(reg *tools.DefaultRegistry, resolver workflowcatalog.Resolver, sessionStore workflowdrafts.Store, templates workflowcomposition.TemplateCatalog) error {
 	if reg == nil {
@@ -47,10 +53,10 @@ func RegisterCatalogSummariesTool(reg *tools.DefaultRegistry, resolver workflowc
 		if templates != nil {
 			templateList = templates.List()
 		}
-		out := map[string]any{
-			"bundled_workflows": bundled,
-			"session_workflows": sessionRows,
-			"templates":         templateList,
+		out := workflowCatalogSummariesResult{
+			BundledWorkflows: bundled,
+			SessionWorkflows: sessionRows,
+			Templates:        templateList,
 		}
 		raw, _ := json.Marshal(out)
 		return string(raw), nil

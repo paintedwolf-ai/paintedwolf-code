@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -268,7 +269,7 @@ func buildReaderFacts(
 		CanGitBisect:                  canGitBisect,
 		CanGitCommit:                  canGitCommit,
 		CanGitRead:                    canGitRead,
-		CanOrient:                     offeredSet["pack_board"] || offeredSet["list_dir"],
+		CanOrient:                     (offeredSet["command"] && sandbox.ProfileRecordKinds(profile)[recordrelations.CoordinationKind]) || offeredSet["list_dir"],
 		CanRequestCommandVerify:       loadableCommand.externalExec,
 		CanRequestGitBisect:           canRequestGitBisect,
 		CanRequestGitCommit:           canRequestGitCommit,

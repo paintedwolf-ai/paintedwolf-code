@@ -8,9 +8,17 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
+
+// SnapshotMetaView is optionally implemented by a View that tracks when the
+// graph snapshot was generated and whether a newer snapshot is building.
+type SnapshotMetaView interface {
+	SnapshotGeneratedAt() time.Time
+	SnapshotRefreshing() bool
+}
 
 // Source pins an invocation's authority and immutable generations. The host
 // closes it before releasing the view. Callers own the shared Cache.
@@ -55,6 +63,22 @@ func NewScopedSource(cache *Cache, view View, parser Parser, transient relation.
 	s := NewSourceWithBudget(cache, view, parser, transient)
 	s.attach = attach
 	return s
+}
+
+func (s *Source) generatedAt() any {
+	if mv, ok := s.view.(SnapshotMetaView); ok {
+		if ts := mv.SnapshotGeneratedAt(); !ts.IsZero() {
+			return ts.UTC().Format(time.RFC3339)
+		}
+	}
+	return nil
+}
+
+func (s *Source) refreshingFlag() int64 {
+	if mv, ok := s.view.(SnapshotMetaView); ok && mv.SnapshotRefreshing() {
+		return 1
+	}
+	return 0
 }
 
 func (s *Source) acquisition(ctx context.Context) (context.Context, error) {
@@ -170,7 +194,7 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 		return s.project(ctx, tables, "")
 	}
 	rows := make(rows)
-	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
+	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, s.generatedAt(), s.refreshingFlag())
 	if slices.Contains(tables, "capabilities") {
 		capabilities(rows)
 	}
@@ -257,7 +281,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 	}
 	want := closure(tables)
 	rows := make(rows)
-	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
+	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, s.generatedAt(), s.refreshingFlag())
 	if slices.Contains(tables, "capabilities") {
 		capabilities(rows)
 	}
