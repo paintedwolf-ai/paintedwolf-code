@@ -8,23 +8,37 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubRecordsWorkspace struct {
-	roots []string
-}
+func newProjectOverlayService(t *testing.T, projectDir string) (*Service, *api.Session) {
+	t.Helper()
+	ctx := context.Background()
+	reg := projecttest.NewRegistry(t)
+	proj, err := projecttest.CreateWithRoot(ctx, reg, projectDir)
+	testutil.FailErr(t, "CreateWithRoot", err)
 
-func (s stubRecordsWorkspace) SettingsRoots(context.Context, *api.Session) []string { return s.roots }
-func (s stubRecordsWorkspace) Applies(context.Context, string, *api.Session) bool   { return true }
-func (s stubRecordsWorkspace) ProjectForSession(context.Context, *api.Session) *project.Project {
-	return nil
+	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust.yaml"))
+	testutil.FailErr(t, "NewTrustSurfacesStoreAt", err)
+	testutil.FailErr(t, "PutEnabled", surfaces.PutEnabled(map[string]bool{projectcontrib.SurfaceProjectSettings: true}))
+
+	ws := sessionscope.New(nil)
+	ws.SetProjects(reg)
+	ws.SetTrust(surfaces)
+	sess := &api.Session{
+		ID:        "sess-overlay-1",
+		ProjectID: proj.ID,
+		Posture:   api.SessionPostureBuild,
+	}
+	return New(nil, nil, ws), sess
 }
 
 func writeRecordsOverlayFile(t *testing.T, projectDir, body string) {
@@ -40,7 +54,6 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 
 	bundled, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	sess := &api.Session{ID: "sess-overlay-1", Posture: "default"}
 	workerTopo := recordrelations.Topology{
 		SessionID: "sess-overlay-1",
 		WorkerID:  "w1",
@@ -51,7 +64,7 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 	t.Run("omitted_overlay_preserves_shipped_grants", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		svc := &Service{workspace: stubRecordsWorkspace{roots: []string{dir}}}
+		svc, sess := newProjectOverlayService(t, dir)
 		out := svc.ConstrainSessionProfiles(context.Background(), sess, bundled)
 		b := sandbox.NewBoundary(sandbox.Config{}, out)
 		reach, ok := b.RecordsReach(context.Background(), sess.ID, "implement", nil, nil, workerTopo)
@@ -64,7 +77,7 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		t.Parallel()
 		dir := t.TempDir()
 		writeRecordsOverlayFile(t, dir, "record_writes: []\n")
-		svc := &Service{workspace: stubRecordsWorkspace{roots: []string{dir}}}
+		svc, sess := newProjectOverlayService(t, dir)
 		narrowed := svc.ConstrainSessionProfiles(context.Background(), sess, bundled)
 
 		b := sandbox.NewBoundary(sandbox.Config{}, narrowed)
@@ -89,7 +102,7 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		t.Parallel()
 		dir := t.TempDir()
 		writeRecordsOverlayFile(t, dir, "deny_tools:\n  - record_*\n")
-		svc := &Service{workspace: stubRecordsWorkspace{roots: []string{dir}}}
+		svc, sess := newProjectOverlayService(t, dir)
 		narrowed := svc.ConstrainSessionProfiles(context.Background(), sess, bundled)
 
 		b := sandbox.NewBoundary(sandbox.Config{}, narrowed)
@@ -109,7 +122,7 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		t.Parallel()
 		dir := t.TempDir()
 		writeRecordsOverlayFile(t, dir, "deny_tools:\n  - web_search\n")
-		svc := &Service{workspace: stubRecordsWorkspace{roots: []string{dir}}}
+		svc, sess := newProjectOverlayService(t, dir)
 		narrowed := svc.ConstrainSessionProfiles(context.Background(), sess, bundled)
 
 		var impl sandbox.ToolProfile
@@ -141,7 +154,7 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		}
 
 		// ConstrainSessionProfiles fails closed on invalid overlay (revokes all writes).
-		svc := &Service{workspace: stubRecordsWorkspace{roots: []string{dir}}}
+		svc, sess := newProjectOverlayService(t, dir)
 		failedClosed := svc.ConstrainSessionProfiles(context.Background(), sess, bundled)
 		b := sandbox.NewBoundary(sandbox.Config{}, failedClosed)
 		reach, ok := b.RecordsReach(context.Background(), sess.ID, "implement", nil, nil, workerTopo)
@@ -152,6 +165,4 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 			t.Fatalf("invalid overlay did not fail closed on record writes: %+v", reach)
 		}
 	})
-
-	_ = projectcontrib.SurfaceProjectSettings
 }
