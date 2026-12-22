@@ -328,6 +328,8 @@ func TestVersionVisibilityUsesFrozenWorkerBaseline(t *testing.T) {
 	testutil.FailErr(t, "resolve v1", err)
 
 	// 2. Capture the worker's actual frozen baseline manifest at v1.
+	_, err = store.sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs(id, project_id, agent_type, prompt, brief, created_at) VALUES('job-pristine', 'p1', 'implementer', 'work', 'work', ?)`, now.Format(time.RFC3339))
+	testutil.FailErr(t, "seed worker job", err)
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(branchRoot, "src"), 0o755))
 	testutil.FailErr(t, "write baseline file", os.WriteFile(filepath.Join(branchRoot, "src", "shared.go"), []byte("trunk-v1\n"), 0o644))
 	baselinePath, err := store.Baselines.Capture(ctx, "job-pristine", workspacebaseline.Branch(roots, branchRoot))
