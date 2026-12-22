@@ -460,10 +460,9 @@ func (s *History) IsVersionVisibleOnBranch(
 		}
 	}
 
-	// Path 2: Prove positive file membership and lineage against the worker's
-	// frozen workspace baseline manifest. Withhold whenever the baseline is
-	// absent, does not contain the file, or its anchored trunk version is no
-	// longer retained (for example after pruning).
+	// Path 2: Prove positive file membership and exact frozen ledger version
+	// identity from the worker's sealed baseline manifest. Never infer version
+	// identity by matching content digests in source_versions.
 	if strings.TrimSpace(baselinePath) == "" {
 		return false, nil
 	}
@@ -477,30 +476,37 @@ func (s *History) IsVersionVisibleOnBranch(
 	if err != nil || !exists || entry.Deleted || entry.Opaque || entry.SHA256 == "" {
 		return false, nil
 	}
+	anchor, anchored, err := reader.LookupSourceVersion(ctx, rootID, relPath)
+	if err != nil || !anchored {
+		return false, nil
+	}
+	if anchor.FileID != vFile || !strings.EqualFold(anchor.SHA256, entry.SHA256) {
+		return false, nil
+	}
 
-	// Anchor on the earliest retained trunk version for this file matching the
-	// frozen baseline digest so later post-fork edits or reverts can never
-	// widen visibility past the fork snapshot.
-	var baselineAnchorID string
+	// Verify the exact anchored trunk version is still retained in source_versions;
+	// if pruned or mismatched, withhold unverifiable shared history.
+	var anchorState, anchorSHA string
 	err = tx.QueryRowContext(ctx, `
-		SELECT id FROM source_versions
-		WHERE project_id = ?
+		SELECT state, content_sha256
+		FROM source_versions
+		WHERE id = ?
+		  AND project_id = ?
 		  AND file_id = ?
 		  AND branch_id = ?
 		  AND root_id = ?
 		  AND path = ?
-		  AND state = 'content'
-		  AND content_sha256 = ?
-		ORDER BY seq ASC
-		LIMIT 1
-	`, projectID, vFile, sourcebranch.Trunk.String(), rootID, relPath, entry.SHA256).Scan(&baselineAnchorID)
-	if errors.Is(err, sql.ErrNoRows) || baselineAnchorID == "" {
+	`, anchor.VersionID, projectID, vFile, sourcebranch.Trunk.String(), rootID, relPath).Scan(&anchorState, &anchorSHA)
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("lookup baseline trunk anchor: %w", err)
+		return false, fmt.Errorf("verify frozen baseline anchor: %w", err)
 	}
-	return versionInLineageTx(ctx, tx, projectID, baselineAnchorID, versionID)
+	if anchorState != "content" || !strings.EqualFold(anchorSHA, anchor.SHA256) {
+		return false, nil
+	}
+	return versionInLineageTx(ctx, tx, projectID, anchor.VersionID, versionID)
 }
 
 func versionInLineageTx(ctx context.Context, tx *sql.Tx, projectID, startID, targetID string) (bool, error) {

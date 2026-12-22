@@ -8,11 +8,15 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -169,5 +173,117 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 
 		_, _, err = sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", allowedVersionPath})
 		assertRecordsUnavailable("installed/"+string(effect), err)
+	}
+}
+
+// TestDatabaseBrokerFailsClosedOnUnavailableApprovalRules verifies that normal
+// SQL reads through databaseBroker fail closed on record relations when
+// approval rule resolution is unavailable, and honor real deny/ask rules once
+// bound via AuthorityServices.
+func TestDatabaseBrokerFailsClosedOnUnavailableApprovalRules(t *testing.T) {
+	ctx := t.Context()
+	tmp := t.TempDir()
+	rootDir := filepath.Join(tmp, "repo")
+	testutil.FailErr(t, "mkdir repo", os.MkdirAll(rootDir, 0o755))
+
+	private := filepath.Join(tmp, "databases", "session")
+	testutil.FailErr(t, "prepare databases dir", os.MkdirAll(private, 0o700))
+	reg := &databaseRegistry{workspace.Inventory{
+		Scope: workspace.Scope{Project: "p1", Session: "s1", Actor: "agent"},
+		Roots: []workspace.Root{{ID: "r1", Label: "app", Variable: "app", Authority: "one", Visible: true}},
+	}}
+	dir := workspace.NewDirectory(private, nil)
+	t.Cleanup(func() { _ = dir.Close() })
+	frame, err := dir.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "capture workspace frame", err)
+
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			ProjectID: "p1",
+			SessionID: "s1",
+			Agent:     "default",
+		},
+		Host: tools.InvocationHost{
+			SessionOutputDir: filepath.Join(tmp, "output"),
+			Databases:        frame,
+		},
+		Source: tools.InvocationSource{
+			ActiveRootID:        "r1",
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			Roots: []projectroot.RootRef{
+				{ID: "r1", Label: "app", Path: rootDir, IsPrimary: true},
+			},
+		},
+	}
+
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{
+		ID: "default",
+	}})
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "memory limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
+	budget := projectpaths.DatabaseBudget{Memory: memory}
+
+	openRootReach := func(label string) *recordrelations.Reach {
+		t.Helper()
+		broker, err := databaseBroker(ctx, tc, boundary, nil, memory, frame, sourceparse.New(), budget, label, false)
+		testutil.FailErr(t, label+" databaseBroker", err)
+		lease, err := broker.Open(ctx, filepath.Join(projectpaths.DatabaseDir(tc), "app.db"), true)
+		testutil.FailErr(t, label+" open root db", err)
+		t.Cleanup(func() {
+			if lease.Close != nil {
+				_ = lease.Close()
+			}
+		})
+		if lease.Reach == nil {
+			t.Fatalf("%s: lease.Reach must never be nil (nil skips enforcement)", label)
+		}
+		return lease.Reach
+	}
+
+	// 1. Unbound Boundary (approval rules unavailable -> ok=false):
+	//    normal SQL reads on record relations MUST fail closed!
+	reachUnavail := openRootReach("unavailable-rules")
+	if allowed, _ := reachUnavail.CanReadObject(string(recordrelations.SourceChanges), true); allowed {
+		t.Fatalf("expected source_changes SQL read denied when approval rules are unavailable")
+	}
+
+	// 2. Wire real ApprovalStore + AuthorityServices onto Boundary.
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	authority := &AuthorityServices{approvals: approvalStore}
+	boundary.SetRecordsApprovalRuleSource(authority.RecordsApprovalOverrides)
+
+	reachAllowed := openRootReach("allowed")
+	if allowed, _ := reachAllowed.CanReadObject(string(recordrelations.SourceChanges), true); !allowed || reachAllowed.NeedsApproval(recordrelations.RootKind) {
+		t.Fatalf("expected source_changes SQL read allowed with empty approval rules, got allowed=%v needsApproval=%v",
+			allowed, reachAllowed.NeedsApproval(recordrelations.RootKind))
+	}
+
+	// 3. Real deny rule on root denies SQL reads of source_changes.
+	testutil.FailErr(t, "put deny rule", approvalStore.PutGlobal(settings.ApprovalConfig{
+		Rules: []settings.ApprovalRule{{
+			Category: settings.ApprovalCategoryRecords,
+			Pattern:  "root",
+			Effect:   settings.ApprovalEffectDeny,
+		}},
+	}))
+	reachDenied := openRootReach("deny-rule")
+	if allowed, _ := reachDenied.CanReadObject(string(recordrelations.SourceChanges), true); allowed {
+		t.Fatalf("expected source_changes SQL read denied by records/root deny rule")
+	}
+
+	// 4. Real ask rule on root marks RootKind as requiring approval.
+	testutil.FailErr(t, "put ask rule", approvalStore.PutGlobal(settings.ApprovalConfig{
+		Rules: []settings.ApprovalRule{{
+			Category: settings.ApprovalCategoryRecords,
+			Pattern:  "root",
+			Effect:   settings.ApprovalEffectAsk,
+		}},
+	}))
+	reachAsked := openRootReach("ask-rule")
+	if !reachAsked.NeedsApproval(recordrelations.RootKind) {
+		t.Fatalf("expected RootKind NeedsApproval=true under records/root ask rule")
 	}
 }

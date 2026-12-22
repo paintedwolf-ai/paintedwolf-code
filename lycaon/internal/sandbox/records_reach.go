@@ -28,6 +28,21 @@ func (b *Boundary) RecordsApprovalOverrides(
 	return b.recordsRules(ctx, projectID, projectDir, sessionID, profileID)
 }
 
+// EffectiveRecordsReach binds the single effective SD04 records reach decision
+// from both the pinned profile and effective records-category approval rules.
+// Returns ok=false when approval rules or profile resolution are unavailable.
+func (b *Boundary) EffectiveRecordsReach(
+	ctx context.Context,
+	projectID, projectDir, sessionID, profileID string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	denied, asked, rulesOK := b.RecordsApprovalOverrides(ctx, projectID, projectDir, sessionID, profileID)
+	if !rulesOK {
+		return recordrelations.Reach{}, false
+	}
+	return b.RecordsReach(ctx, sessionID, profileID, denied, asked, topology)
+}
+
 // ProfileRecordsReach computes the pinned effective record reach for
 // session/profile without caller-supplied approval rule overrides.
 func (b *Boundary) ProfileRecordsReach(
