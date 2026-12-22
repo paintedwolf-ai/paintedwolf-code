@@ -417,6 +417,9 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		if nextJob.Failure == nil || nextJob.Failure.NextRefused != api.WorkerRoundNextRefusedApprovalWithdrawn {
 			t.Fatalf("refused next job failure = %+v, want next_refused=approval_withdrawn", nextJob.Failure)
 		}
+		if strings.Contains(nextJob.Error, "continuation round refused at claim") {
+			t.Fatalf("refused next job error leaked Go sentence: %q", nextJob.Error)
+		}
 		rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
 		testutil.FailErr(t, "rounds after claim refusal", err)
 		if len(rounds) != 2 || rounds[0].NextRound != 2 || rounds[0].NextRefused != "" {
@@ -885,7 +888,7 @@ func TestClaimNextBacksOffOnAdmissionCheckErrorAndRunsHealthyJobBehindIt(t *test
 	// Once the backoff passes and the check succeeds, the continuation job runs.
 	failCheck = false
 	retryAt := time.UnixMilli(failingTask.Failure.RetryNotBeforeMs).Add(time.Second)
-	f.q.store.clock = func() time.Time { return retryAt }
+	f.q.store.now = func() time.Time { return retryAt }
 	resumed, err := f.q.ClaimNext(t.Context(), req)
 	testutil.FailErr(t, "claim continuation after backoff and recovery", err)
 	if resumed.ID != comp.NextJobID {

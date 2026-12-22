@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpclient"
@@ -45,7 +46,7 @@ func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, retry bool)
 			rendered = &api.WorkerFailure{Code: ExecuteFailureCode(err)}
 		}
 		rendered.NextRefused = claimRefusal.Refusal
-		return err.Error(), rendered
+		return strings.TrimSpace(rendered.Message), rendered
 	}
 	var claimRetry *claimAdmissionError
 	if errors.As(err, &claimRetry) {
