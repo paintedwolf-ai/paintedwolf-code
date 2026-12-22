@@ -1,11 +1,11 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 )
 
@@ -181,21 +181,19 @@ func Refresh() { CreateWidget(); RenameWidget() }
 func TestOutboxScanResolvesCallsByType(t *testing.T) {
 	t.Parallel()
 	corpus := invariantstest.Fixture(t, outboxFixture)
+	defer corpus.Close()
 	res := invariants.Evaluate(corpus, invariantstest.Bare(invariantstest.Rule(t, outbox.Family, "mutators-announce-their-transition")))
 	invariantstest.Expect(t, res, invariantstest.Violates, 3)
-	for i, key := range []string{
-		"internal/store/store.go:MarkSeen",
-		"internal/store/store.go:RenameWidget",
-		"internal/store/store.go:auditWidget",
-	} {
-		if !strings.HasPrefix(res.Violations[i].Message, key+" writes widgets ") {
-			t.Errorf("violation %d = %q, want %s writing widgets", i, res.Violations[i], key)
-		}
-	}
+	const file = "internal/store/store.go"
+	invariantstest.ExpectSites(t, res.Violations, []invariants.Finding{
+		{File: file, Line: 33, Key: file + ":auditWidget"},
+		{File: file, Line: 55, Key: file + ":RenameWidget"},
+		{File: file, Line: 65, Key: file + ":MarkSeen"},
+	})
 	invariantstest.Expect(t, invariants.Evaluate(corpus, invariantstest.Rule(t, outbox.Family, "enqueues-take-a-mutation-transaction")), invariantstest.Passes, 0)
 }
 
-// The family invariantstest.Fails on each kind of drift.
+// The family fails on each kind of drift.
 func TestOutboxClosureFailsClosed(t *testing.T) {
 	t.Parallel()
 	mutators := invariantstest.Bare(invariantstest.Rule(t, outbox.Family, "mutators-announce-their-transition"))
@@ -219,6 +217,78 @@ func TestOutboxClosureFailsClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, 0)
+		})
+	}
+}
+
+func TestOutboxViolations(t *testing.T) {
+	t.Parallel()
+	const (
+		store = "internal/store/store.go"
+		save  = `package store
+import (
+	"database/sql"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+)
+func save(q *db.Queries, o *eventoutbox.Outbox, tx *sql.Tx) {
+	q.Save()
+	$
+}`
+		enqueue = `o.EnqueueTx("saved", tx)`
+	)
+	mutation := map[string]string{
+		"lycaon/internal/db/queries/save.sql": "-- name: Save :exec\nUPDATE worker_jobs SET state = 'done';",
+		"lycaon/internal/db/db.go":            "package db\ntype Queries struct{}\nfunc (*Queries) Save() {}",
+		"lycaon/internal/eventoutbox/outbox.go": `package eventoutbox
+import "database/sql"
+type Outbox struct{}
+func (*Outbox) EnqueueTx(topic string, tx *sql.Tx) {}`,
+	}
+	wiring := map[string]string{
+		"lycaon/internal/app/wire.go": `package app
+import "github.com/lycaon/lycaon/internal/store"
+func wire(s *store.First) { s.SetEventOutbox() }`,
+	}
+	for _, tc := range []struct {
+		name, key string
+		line      int
+		base      map[string]string
+		source    string
+		bad, good string
+	}{
+		{"mutators-announce-their-transition", store + ":save", 7, mutation, save, "", enqueue},
+		{"enqueues-take-a-mutation-transaction", store + ":save", 9, mutation, save,
+			"{ var tx *sql.Tx; " + enqueue + " }", enqueue},
+		{"outbox-bearing-stores-are-wired", store + ":Second.SetEventOutbox", 5, wiring,
+			"package store\ntype First struct{}\nfunc (*First) SetEventOutbox() {}\n$",
+			"type Second struct{}\nfunc (*Second) SetEventOutbox() {}", ""},
+		{"outbox-bearing-stores-are-wired", store + ":Second.SetEventOutbox", 5, wiring,
+			`package store
+type First struct{ child Second }
+func (s *First) SetEventOutbox() { $ }
+type Second struct{}
+func (*Second) SetEventOutbox() {}`, "", "s.child.SetEventOutbox()"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rule := invariantstest.Bare(invariantstest.Rule(t, outbox.Family, tc.name))
+			for _, want := range []invariantstest.Outcome{invariantstest.Violates, invariantstest.Passes} {
+				change := tc.bad
+				if want == invariantstest.Passes {
+					change = tc.good
+				}
+				files := invariantstest.With(tc.base, map[string]string{
+					"lycaon/" + store: strings.Replace(tc.source, "$", change, 1),
+				})
+				corpus := invariantstest.Fixture(t, files)
+				res := invariants.Evaluate(corpus, rule)
+				corpus.Close()
+				invariantstest.Expect(t, res, want, 1)
+				if want == invariantstest.Violates {
+					invariantstest.ExpectSite(t, res.Violations, store, tc.line, tc.key)
+				}
+			}
 		})
 	}
 }

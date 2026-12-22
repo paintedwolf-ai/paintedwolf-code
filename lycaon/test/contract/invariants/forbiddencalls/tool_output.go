@@ -2,7 +2,6 @@ package forbiddencalls
 
 import (
 	"go/ast"
-	"path"
 	"regexp"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -11,8 +10,28 @@ import (
 // contentSniffArg names a variable that holds tool output.
 var contentSniffArg = regexp.MustCompile(`(?i)(content|output|payload|result|body|text|trimmed|line|jsonPart|banners)`)
 
+const compaction = "internal/llm/compaction"
+
+// Select the tool strategies explicitly. Other methods on ChunkCompactor
+// choose between truncating and summarizing non-tool chunks.
+var toolStrategies = []string{
+	"ChunkCompactor.CompactChunk",
+	"ChunkCompactor.strategyFor",
+	"ChunkCompactor.compactSpillPointer",
+	"ChunkCompactor.compactSpillIndex",
+	"ChunkCompactor.compactStructuredTool",
+	"toolOutputIndex",
+}
+
+func toolRoutingAnchors() []invariants.Anchor {
+	anchors := goPaths(toolRoutingFiles)
+	for _, name := range toolStrategies {
+		anchors = append(anchors, invariants.Func(compaction, name))
+	}
+	return anchors
+}
+
 var toolRoutingFiles = []string{
-	"internal/llm/compaction/chunk_compactor.go",
 	"internal/llm/compaction/overlay_promote_chunk.go",
 	"internal/llm/compaction/tool_wire_compact.go",
 }
@@ -52,30 +71,28 @@ var toolOutput = []invariants.Invariant{{
 	// identity, never by sentinel strings the output may quote.
 	Name:    "no-content-substring-tool-routing",
 	Claim:   "Tool results echo repository bytes, so compaction routes by tool identity, never by sentinel strings the output may quote.",
-	Anchors: goPaths(toolRoutingFiles),
+	Anchors: toolRoutingAnchors(),
 	Check: func(r *invariants.Run) {
 		containsTarget := invariants.Identity{Pkg: "strings", Name: "Contains"}
-		for _, rel := range toolRoutingFiles {
-			f := r.GoFile(rel)
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+		check := func(f *invariants.GoFile, body ast.Node) {
+			r.CallsTo(f, body, invariants.AcceptUse("a matcher value contains no routing marker"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) != 2 {
 					return
 				}
 				arg, ok := call.Args[0].(*ast.Ident)
-				_, literal := invariants.LiteralString(call.Args[1])
-				if !ok || !literal || !contentSniffArg.MatchString(arg.Name) {
+				_, status := r.StringValue(f, r.Argument(call, 1), invariants.AcceptUse("a supplied search term does not hardcode a routing marker"))
+				if !ok || status != invariants.StringConstant || !contentSniffArg.MatchString(arg.Name) {
 					return
 				}
-				site := path.Base(rel) + ":"
-				if fn := f.EnclosingFunc(call.Pos()); fn != nil {
-					site += fn.Name.Name
-				}
-				r.ReportAt(call.Pos(), site, "strings.Contains on %s selects by output content; route by tool identity", arg.Name)
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "strings.Contains on %s selects by output content, route by tool identity", arg.Name)
 			}, containsTarget)
+		}
+		for _, name := range toolStrategies {
+			check(r.Declaration(compaction, name).File, r.FuncDecl(compaction, name).Body)
+		}
+		for _, rel := range toolRoutingFiles {
+			f := r.GoFile(rel)
+			check(f, f.Syntax())
 		}
 	},
 }, {
@@ -84,7 +101,11 @@ var toolOutput = []invariants.Invariant{{
 	Name:    "tool-visuals-attach-only-in-promptloop",
 	Claim:   "Tool visuals attach in one place, promptloop, through AttachToolResult, whose returned content the tool result carries.",
 	Anchors: append(goPaths(visualProducers), invariants.Func("internal/visual", "AttachToolResult")),
-	Exempt:  []invariants.Exemption{{Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"}},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"},
+		{Key: "internal/visual/sidecar.go:AttachToolResult", Reason: "stamps the tool call when attaching the result"},
+		{Key: "internal/visual/storage_state.go:metaFromRecord", Reason: "restores the stamp from persisted metadata"},
+	},
 	Check: func(r *invariants.Run) {
 		producers := map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -109,7 +130,7 @@ var toolOutput = []invariants.Invariant{{
 						r.ReportAt(node.Pos(), f.Site(node.Pos()), "discards AttachToolResult's stamped content")
 					}
 				case *ast.CompositeLit:
-					if !invariants.Under(f, "internal/visual") && invariants.TypeName(node.Type) == "VisualArtifact" && setsField(node, "ToolCallID") {
+					if invariants.TypeName(node.Type) == "VisualArtifact" && setsField(node, "ToolCallID") {
 						r.ReportAt(node.Pos(), f.Site(node.Pos()), "VisualArtifact{ToolCallID: ...} bypasses the AttachToolResult stamp")
 					}
 				}
@@ -118,7 +139,7 @@ var toolOutput = []invariants.Invariant{{
 		}
 		for _, rel := range visualProducers {
 			if !producers[rel] {
-				r.Report("%s no longer produces a VisualCapture", rel)
+				r.ReportAt(r.GoFile(rel).Syntax().Pos(), rel, "no longer produces a VisualCapture")
 			}
 		}
 	},

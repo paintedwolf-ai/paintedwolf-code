@@ -1,6 +1,7 @@
 package invariants_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -12,7 +13,9 @@ var persistenceSharedDirsTree = map[string]string{
 	"lycaon/internal/blobstore/blobstore.go": "package blobstore\n\nimport \"os\"\n\ntype Store struct{}\n\n" +
 		"func (Store) Put() {}\nfunc (Store) Maintain() {}\n" +
 		"func (Store) removeBlob(dir string) { _ = os.RemoveAll(dir) }\n" +
-		"func (Store) releaseStage(path string) { _ = os.Remove(path) }\n",
+		"func (Store) releaseStage(path string) { _ = os.Remove(path) }\n" +
+		"func (Store) hasRetentions(p string) { _, _ = os.ReadDir(p); _ = os.Remove(p) }\n" +
+		"func (Store) releaseRetentionMarker(p string) { _, _ = os.ReadDir(p); _ = os.Remove(p) }\n",
 	"lycaon/internal/contentblob/contentblob.go": "package contentblob\n",
 	"lycaon/internal/blobcache/cas.go":           "package blobcache\n",
 	"lycaon/internal/bloblifecycle/remove.go":    "package bloblifecycle\n\nimport \"os\"\n\nfunc RemoveTree(p string) error { return os.RemoveAll(p) }\n",
@@ -24,6 +27,13 @@ var persistenceSharedDirsTree = map[string]string{
 func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "persistence-no-shared-dir-removal-outside-pruners")
+
+	const file = "lycaon/internal/blobstore/blobstore.go"
+	seed := func(code string) map[string]string {
+		return invariantstest.With(persistenceSharedDirsTree, map[string]string{
+			file: strings.Replace(persistenceSharedDirsTree[file], "_ = os.Remove(path)", code, 1),
+		})
+	}
 
 	withStaleExemption := rule
 	withStaleExemption.Exempt = []invariants.Exemption{{
@@ -41,12 +51,15 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 			files: persistenceSharedDirsTree,
 			want:  invariantstest.Passes,
 		},
+		"seeded violation releaseStage removes listed dir": {
+			rule:  rule,
+			files: seed("_, _ = os.ReadDir(path); _ = os.Remove(path)"),
+			want:  invariantstest.Violates,
+		},
 		"seeded violation releaseStage removes parent dir": {
 			rule: rule,
 			files: invariantstest.With(persistenceSharedDirsTree, map[string]string{
-				"lycaon/internal/blobstore/blobstore.go": "package blobstore\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\ntype Store struct{}\n\n" +
-					"func (Store) Put() {}\nfunc (Store) Maintain() {}\n" +
-					"func (Store) releaseStage(path string) { _ = os.Remove(path); _ = os.Remove(filepath.Dir(path)) }\n",
+				"lycaon/internal/blobstore/parent.go": "package blobstore\nimport (\"os\"; \"path/filepath\")\nfunc releaseStage(path string) { _ = os.Remove(filepath.Dir(path)) }\n",
 			}),
 			want: invariantstest.Violates,
 		},
@@ -58,14 +71,9 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 			want: invariantstest.Violates,
 		},
 		"seeded value use of os.Remove": {
-			rule: rule,
-			files: invariantstest.With(persistenceSharedDirsTree, map[string]string{
-				"lycaon/internal/blobstore/blobstore.go": "package blobstore\n\nimport \"os\"\n\ntype Store struct{}\n\n" +
-					"func (Store) Put() {}\nfunc (Store) Maintain() {}\n" +
-					"func (Store) removeBlob(dir string) { _ = os.RemoveAll(dir) }\n" +
-					"func (Store) releaseStage(path string) { _ = os.Remove }\n",
-			}),
-			want: invariantstest.Violates,
+			rule:  rule,
+			files: seed("_ = os.Remove"),
+			want:  invariantstest.Violates,
 		},
 		"renamed anchor": {
 			rule: rule,
@@ -96,7 +104,7 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
 			invariantstest.Expect(t, res, tc.want, 1)
-			if name == "seeded value use of os.Remove" {
+			if name == "seeded value use of os.Remove" || name == "seeded violation releaseStage removes listed dir" {
 				invariantstest.ExpectSite(t, res.Violations, "internal/blobstore/blobstore.go", 10, "internal/blobstore/blobstore.go:releaseStage")
 			}
 		})

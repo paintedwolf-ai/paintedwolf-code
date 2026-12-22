@@ -2,7 +2,6 @@ package forbiddencalls
 
 import (
 	"go/ast"
-	"go/token"
 	"path"
 	"regexp"
 	"strings"
@@ -26,17 +25,14 @@ var security = []invariants.Invariant{{
 		}
 		dirs := []string{"internal/settings", "internal/mcp", "internal/llm", "internal/standingpatterns"}
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && contains(dirs, f.Dir) }, dirs...) {
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a join function value specifies no settings file"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) < 3 {
 					return
 				}
-				dir, _ := invariants.LiteralString(call.Args[len(call.Args)-2])
-				base, ok := invariants.LiteralString(call.Args[len(call.Args)-1])
-				if dir == settingsoverlay.DirName() && ok && !strings.Contains(base, "/") && !contains(registered, base) {
+				dynamic := invariants.AcceptUse("dynamic paths do not declare a fixed overlay file")
+				dir, _ := r.StringValue(f, r.Argument(call, len(call.Args)-2), dynamic)
+				base, status := r.StringValue(f, r.Argument(call, len(call.Args)-1), dynamic)
+				if dir == settingsoverlay.DirName() && status == invariants.StringConstant && !strings.Contains(base, "/") && !contains(registered, base) {
 					r.ReportAt(call.Pos(), f.Site(call.Pos()), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
 				}
 			}, joinTargets...)
@@ -53,21 +49,7 @@ var security = []invariants.Invariant{{
 			return !f.IsTest && (strings.Contains(base, "capability") || strings.HasPrefix(base, "socket_"))
 		}, "internal")
 		for _, f := range files {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				if branch, ok := n.(*ast.IfStmt); ok && branch.Else == nil && rejectsCapabilityBranch(branch.Body) {
-					return false
-				}
-				cmp, ok := n.(*ast.BinaryExpr)
-				if !ok || cmp.Op != token.EQL && cmp.Op != token.NEQ {
-					return true
-				}
-				if id, ok := cmp.X.(*ast.Ident); ok && id.Name == "tool" {
-					if lit, ok := invariants.LiteralString(cmp.Y); ok {
-						r.ReportAt(cmp.Pos(), f.Site(cmp.Pos()), "gates capability preflight on the tool name %q", lit)
-					}
-				}
-				return true
-			})
+			f.Funcs(func(fn *ast.FuncDecl) { checkToolGate(r, f, fn) })
 		}
 	},
 }, {
@@ -111,51 +93,15 @@ var security = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/settings") {
 			f.Funcs(func(fn *ast.FuncDecl) {
-				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, fn.Body, invariants.AcceptUse("a matcher alone receives no command"), func(call *ast.CallExpr, target invariants.Identity) {
 					if len(call.Args) > 0 && argLooksLikeCommandOrArgv(call.Args[0]) {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s matches %s.%s on a command or argv", fn.Name.Name, ref.Object.Pkg, ref.Object.Name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s matches %s.%s on a command or argv", fn.Name.Name, target.Pkg, target.Name)
 					}
 				}, matcherTargets...)
 			})
 		}
 	},
 }}
-
-func rejectsCapabilityBranch(body *ast.BlockStmt) bool {
-	if len(body.List) != 1 {
-		return false
-	}
-	ret, ok := body.List[0].(*ast.ReturnStmt)
-	if !ok || len(ret.Results) != 1 {
-		return false
-	}
-	call, ok := ret.Results[0].(*ast.CallExpr)
-	if !ok || len(call.Args) != 5 {
-		return false
-	}
-	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || selector.Sel.Name != "rejectBeforeInvoke" {
-		return false
-	}
-	receiver, ok := selector.X.(*ast.Ident)
-	if !ok || receiver.Name != "e" {
-		return false
-	}
-	rejection, ok := call.Args[4].(*ast.UnaryExpr)
-	if !ok || rejection.Op != token.AND {
-		return false
-	}
-	literal, ok := rejection.X.(*ast.CompositeLit)
-	if !ok {
-		return false
-	}
-	kind, ok := literal.Type.(*ast.Ident)
-	return ok && kind.Name == "ToolReject"
-}
 
 func argLooksLikeCommandOrArgv(expr ast.Expr) bool {
 	switch x := expr.(type) {
@@ -231,10 +177,13 @@ var runnerNeutrality = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/exec"), invariants.Package("internal/hostcmd")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/exec", "internal/hostcmd") {
-			for i, line := range strings.Split(string(f.Bytes()), "\n") {
+			source := string(f.Bytes())
+			offset := 0
+			for _, line := range strings.Split(source, "\n") {
 				if packageManagerWords.MatchString(line) {
-					r.Report("%s:%d names a package manager: %s", f.Rel, i+1, strings.TrimSpace(line))
+					r.ReportInput(invariants.TextSite(f.Rel, source, offset, f.Rel), "names a package manager: %s", strings.TrimSpace(line))
 				}
+				offset += len(line) + 1
 			}
 		}
 	},
@@ -244,17 +193,18 @@ var runnerNeutrality = []invariants.Invariant{{
 	Name:    "sensitive-path-classification-has-one-source",
 	Claim:   "Sensitive-path classification resolves symlinks first, through (*sensitivepath.Catalog).ClassifyResolved.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sensitivepath", "Catalog.ClassifyResolved")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/sensitivepath/sensitivepath.go:ClassifyResolved", Reason: "classifies the resolved path and checks its descendants"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "Match" && sel.Sel.Name != "MatchCovering" {
-					return
-				}
-				if recv, ok := sel.X.(*ast.SelectorExpr); ok && recv.Sel.Name == "Locations" && !invariants.Under(f, "internal/sensitivepath") {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", sel.Sel.Name)
-				}
-			})
+			const catalog = "github.com/lycaon/lycaon/internal/sensitivepath"
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", ref.Object.Name)
+			},
+				invariants.Identity{Pkg: catalog, Recv: "Catalog", Name: "Match"},
+				invariants.Identity{Pkg: catalog, Recv: "Catalog", Name: "MatchCovering"},
+			)
 		}
 	},
 }}
@@ -281,13 +231,8 @@ var trustChain = []invariants.Invariant{{
 		for _, name := range []string{"CommandWithLaunchMark", "runHelper"} {
 			fn := r.FuncDecl("internal/confine", name)
 			f := r.Declaration("internal/confine", name).File
-			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s uses os.%s as a value; its arguments cannot be checked", name, ref.Object.Name)
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
-				switch ref.Object.Name {
+			r.CallsTo(f, fn.Body, invariants.ReportUse("environment or file reader used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, target invariants.Identity) {
+				switch target.Name {
 				case "Getenv", "LookupEnv":
 					if literalArgMatches(call, mentionsProfile) {
 						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s reads a profile from the environment", name)

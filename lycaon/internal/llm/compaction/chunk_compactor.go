@@ -235,6 +235,11 @@ func (c *ChunkCompactor) strategyFor(chunk ContentChunk, content string) string 
 	if chunk.Kind == ChunkKindToolResult {
 		return "spill_index"
 	}
+	return c.nonToolStrategy(chunk, content)
+}
+
+// Only non-tool chunks reach this policy. Tool results always spill.
+func (c *ChunkCompactor) nonToolStrategy(chunk ContentChunk, content string) string {
 	if strings.Contains(content, hostmarker.CompactionBannerOpen) {
 		return "truncate"
 	}

@@ -52,11 +52,7 @@ func subjectForwarders(r *invariants.Run, files []*invariants.GoFile) map[invari
 					i++
 				}
 			}
-			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+			r.CallsTo(f, fn.Body, invariants.AcceptUse("a reference forwards no subject"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) == 0 {
 					return
 				}
@@ -96,13 +92,8 @@ var hostSubprocess = []invariants.Invariant{{
 					forwarderBodies = append(forwarderBodies, fn.Body)
 				}
 			})
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "host subprocess %s used as a value; its arguments cannot be checked", ref.Object.Name)
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
-				if at, ok := subjectArg[ref.Object]; ok && at < len(call.Args) {
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("host subprocess used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, target invariants.Identity) {
+				if at, ok := subjectArg[target]; ok && at < len(call.Args) {
 					policy := invariants.AcceptUse("Forwarders pass the caller’s subject through. Check other uses at the call site.")
 					if subject, status := r.StringValue(f, r.Argument(call, at), policy); status == invariants.StringConstant {
 						if reason, forbidden := forbiddenHostLaunchSubjects[subject]; forbidden {

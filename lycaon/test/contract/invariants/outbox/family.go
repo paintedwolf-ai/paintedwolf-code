@@ -113,9 +113,8 @@ func mutatorsAnnounceTheirTransition(r *invariants.Run) {
 	scan := scanOf(r, lycaonOutbox)
 	silent := scan.silentMutators()
 	for _, key := range sortedKeys(silent) {
-		if !r.Exempt(key) {
-			r.Report("%s writes %s and announces nothing; enqueue the transition with EnqueueTx in the transaction that makes it durable", key, scan.describeTables(silent[key]))
-		}
+		fn := silent[key]
+		r.ReportAt(fn.pos, key, "%s writes %s and announces nothing; enqueue the transition in the transaction that makes it durable", key, scan.describeTables(fn.tableNames(scan.eventTables)))
 	}
 }
 
@@ -124,7 +123,7 @@ func enqueuesTakeAMutationTransaction(r *invariants.Run) {
 	r.Expect(len(scan.enqueueSites), "EnqueueTx call sites")
 	for _, site := range scan.enqueueSites {
 		if !site.heldTx {
-			r.Report("%s: enqueues through %s, not a transaction the function holds", site.where, site.arg)
+			r.ReportAt(site.pos, site.key, "enqueue uses %s outside the transaction held by this function", site.arg)
 		}
 	}
 }

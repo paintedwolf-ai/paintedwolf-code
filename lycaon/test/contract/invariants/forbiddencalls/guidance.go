@@ -24,10 +24,10 @@ var guidanceEmission = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		scan := invariants.GuidanceEmissionOf(r)
 		for _, site := range scan.QueuePendingTextSites {
-			r.Report("%s: QueuePendingText; queue a registered hint through the coordinator nudge", site)
+			r.ReportAt(site, "QueuePendingText", "queue a registered hint through the coordinator nudge")
 		}
 		for _, site := range scan.InlineCodeNudgeLiterals {
-			r.Report("%s: inline \"Code: …\" nudge literal; register a hint and template", site)
+			r.ReportAt(site, "inline-code", "inline \"Code: …\" nudge literal; register a hint and template")
 		}
 	},
 }, {
@@ -195,11 +195,7 @@ var userText = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages(coordinatorScanRoots...) {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, syntax[i], invariants.AcceptUse("a matcher alone reads no error text"), func(call *ast.CallExpr, target invariants.Identity) {
 					for _, arg := range call.Args {
 						inner, ok := ast.Unparen(arg).(*ast.CallExpr)
 						if !ok || invariants.CalleeName(inner) != "Error" || len(inner.Args) != 0 {
@@ -210,7 +206,7 @@ var userText = []invariants.Invariant{{
 							continue
 						}
 						if t := pkg.Info.TypeOf(sel.X); t != nil && types.Implements(t, errType) {
-							r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s over an error's text; use typed sentinels and errors.Is", ref.Object.Name)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s over an error's text; use typed sentinels and errors.Is", target.Name)
 						}
 					}
 				}, probeTargets...)
@@ -238,7 +234,7 @@ var userText = []invariants.Invariant{{
 					name := invariants.CalleeName(call)
 					probes = probes || slices.Contains(userTextProbes, name) && len(call.Args) > 0 &&
 						isUserText(r, f, call.Args[0], params) && !probesNewline(name, call)
-					sinks = sinks || name == "Emit"
+					sinks = sinks || deliversGuidance(r, f, call)
 				})
 				if probes && sinks {
 					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s probes user text and reaches a behavior sink", fn.Name.Name)
@@ -247,6 +243,29 @@ var userText = []invariants.Invariant{{
 		}
 	},
 }}
+
+// Interface methods, bound method values and renamed adapters share the
+// declared anchor ID and Envelope types. A metrics Emit has neither.
+func deliversGuidance(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
+	pkg := r.Types().Packages[f.Pkg]
+	if pkg == nil {
+		return false
+	}
+	fn := pkg.Info.TypeOf(call.Fun)
+	if fn == nil {
+		return false
+	}
+	sig, ok := fn.Underlying().(*types.Signature)
+	if !ok || sig.Params().Len() < 2 {
+		return false
+	}
+	params := sig.Params()
+	isAnchor := func(i int, name string) bool {
+		t, ok := types.Unalias(params.At(i).Type()).(*types.Named)
+		return ok && t.Obj().Pkg() != nil && t.Obj().Pkg().Path() == "github.com/lycaon/lycaon/internal/coordinator/anchor" && t.Obj().Name() == name
+	}
+	return isAnchor(params.Len()-2, "ID") && isAnchor(params.Len()-1, "Envelope")
+}
 
 func probesNewline(name string, call *ast.CallExpr) bool {
 	if name != "Contains" || len(call.Args) < 2 {

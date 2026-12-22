@@ -17,15 +17,15 @@ import (
 )
 
 // GuidanceEmission is the inventory of agent-feedback emission sites in
-// production Go. Sites are "file:line", module-relative.
+// production Go. Hint references use module-relative file and line.
 type GuidanceEmission struct {
 	// HintCodeRefs maps a registered hint code to string literals naming it
 	// in internal/.
 	HintCodeRefs map[string][]string
 	// QueuePendingTextSites are calls of QueuePendingText.
-	QueuePendingTextSites []string
+	QueuePendingTextSites []token.Pos
 	// InlineCodeNudgeLiterals are "Code: FOO — …" literals in coordinator packages.
-	InlineCodeNudgeLiterals []string
+	InlineCodeNudgeLiterals []token.Pos
 }
 
 // HasEmissionSite reports whether production code names code.
@@ -50,12 +50,12 @@ func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 			}
 			site := func(pos token.Pos) string { return fmt.Sprintf("%s:%d", f.Rel, g.Line(pos)) }
 			r.RefsTo(f, f.Syntax(), func(ref Reference) {
-				out.QueuePendingTextSites = append(out.QueuePendingTextSites, site(ref.Pos))
+				out.QueuePendingTextSites = append(out.QueuePendingTextSites, ref.Pos)
 			}, queuePendingText)
 			StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if Under(f, "internal/session", "internal/delegation", "internal/coordinator") &&
 					strings.Contains(value, "Code:") && (strings.Contains(value, "—") || strings.Contains(value, " - ")) {
-					out.InlineCodeNudgeLiterals = append(out.InlineCodeNudgeLiterals, site(lit.Pos()))
+					out.InlineCodeNudgeLiterals = append(out.InlineCodeNudgeLiterals, lit.Pos())
 				}
 				if _, registered := cfg.HintCodes[value]; registered && Under(f, "internal") {
 					out.HintCodeRefs[value] = appendUnique(out.HintCodeRefs[value], site(lit.Pos()))

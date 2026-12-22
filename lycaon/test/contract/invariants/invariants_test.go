@@ -6,14 +6,19 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
+	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
+	"github.com/lycaon/lycaon/test/contract/invariants/vendorpin"
 	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
 func TestMain(m *testing.M) {
+	gittestsetup.Enable()
 	// Production readers consult the process's active catalog. The invariants judge
 	// the stock catalog, so it is active before any rule runs.
 	stock, err := promptrender.LoadStock(context.Background())
@@ -22,7 +27,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	extpacks.SetActive(stock.Catalog)
-	code := snibtest.Run(m, specsync.Family)
+	code := snibtest.Run(m, specsync.Family, sqlschema.Family, vendorpin.Family, outbox.Family)
 	if corpus, err := invariants.Shared(); err == nil {
 		if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
 			println("invariants: the Go corpus loaded more than once:", stats.GoParses, "parses,", stats.TypeChecks, "type-checks")
