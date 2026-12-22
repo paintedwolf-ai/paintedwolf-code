@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -176,8 +177,11 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	if src := run.captures.sourceRun; src != nil {
 		rev, digest = src.SourceRevision, src.SourceRootDigest
 	}
+	probe := *l.Tools
+	probe.Deps.VisualStore = visual.ProjectionStore(probe.Deps.VisualStore)
+	probe.Deps.DesignateProjectCover = nil
 	measureProjected := func(candidate toolInvocation) int {
-		probeMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
+		probeMsg := probe.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
 		if probeMsg.ToolResult != nil {
 			status := api.InvocationStatusCompleted
 			if candidate.facts.Resolution() == api.ToolResultOutcomeRejected {
