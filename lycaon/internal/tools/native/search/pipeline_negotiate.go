@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
@@ -311,51 +310,17 @@ func (r *grepRun) collectRgTypedCandidates(
 	cons commandprogram.TypedPipeConsumerSpec,
 	candLedger *rtMemoryLedger,
 ) ([]commandprogram.TypedPipeRecord, commandprogram.TypedPipePlan, string) {
-	dirAdmit := map[string]bool{}
-	admitAncestors := func(targetRel string) (bool, error) {
-		sub := relUnderRoot(catRel, targetRel)
-		if sub == "" {
-			return true, nil
-		}
-		parts := strings.Split(sub, "/")
-		if len(parts) <= 1 {
-			return true, nil
-		}
-		curRel := catRel
-		curDisp := dirEntry.display
-		for _, seg := range parts[:len(parts)-1] {
-			curRel = joinCatalogRel(curRel, seg)
-			curDisp = joinDisplay(curDisp, seg)
-			if cached, seen := dirAdmit[curRel]; seen {
-				if !cached {
-					return false, nil
-				}
-				continue
-			}
-			if isRecoveryExcluded(catPath, curRel) || (filter != nil && !filter(curRel, true)) {
-				dirAdmit[curRel] = false
-				return false, nil
-			}
-			ancEntry := syntheticEntry(dirEntry, curRel, curDisp, seg, fs.ModeDir|0o755, false)
-			admitted, admErr := r.selection.admit(ancEntry)
-			if admErr != nil {
-				return false, admErr
-			}
-			dirAdmit[curRel] = admitted
-			if !admitted {
-				return false, nil
-			}
-		}
-		return true, nil
-	}
+	admitter := newIndexedRgCandidateAdmitter(r.inv, r.walker, &r.selection, dirEntry, catPath, catRel, filter)
 
 	var logicalBytes, logicalRecords, materializedBytes int64
 	var candidates []commandprogram.TypedPipeRecord
 	streamLimit := r.inv.owners.streamBytes()
-	hasPruning := !r.selection.hidden || (r.selection.unrestricted == 0 && !r.selection.noIgnore) ||
-		len(r.selection.excludeDirs) > 0 || len(r.selection.includeDirs) > 0 ||
-		len(r.selection.globs) > 0 || len(r.selection.types) > 0 ||
-		len(r.selection.notTypes) > 0 || len(r.selection.rules) > 0 || filter != nil
+	onLiveBindErr := func(bindErr error) (bool, string, error) {
+		if errors.Is(bindErr, fs.ErrNotExist) {
+			return true, "", nil
+		}
+		return false, "entry_bind_error", nil
+	}
 
 	for {
 		if r.inv.ctx.Err() != nil {
@@ -369,44 +334,19 @@ func (r *grepRun) collectRgTypedCandidates(
 			break
 		}
 		for _, cand := range page {
-			if cand.Path == catRel || (cand.Kind != sourcecatalog.EntryKindRegular && cand.Kind != sourcecatalog.EntryKindUnknown) {
-				continue
-			}
-			if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(catPath, cand.Path) {
-				continue
-			}
-			sub := relUnderRoot(catRel, cand.Path)
-			if sub == "" {
-				continue
-			}
-			disp := joinDisplay(dirEntry.display, sub)
-			if delim == '\n' && strings.ContainsRune(disp, '\n') {
-				return nil, commandprogram.TypedPipePlan{}, "lf_filename_in_lf_mode"
-			}
-			if hasPruning {
-				ancOK, admErr := admitAncestors(cand.Path)
-				if admErr != nil {
-					return nil, commandprogram.TypedPipePlan{}, "ancestor_admit_error"
-				}
-				if !ancOK {
-					continue
-				}
-			}
-			fileEntry, ok, declineWhy := r.resolveRgTypedCandidateEntry(dirEntry, catRel, cand, disp, filter)
+			ce, admitted, declineWhy, admErr := admitter.admitCandidate(cand, nil, onLiveBindErr)
 			if declineWhy != "" {
 				return nil, commandprogram.TypedPipePlan{}, declineWhy
 			}
-			if !ok {
+			if admErr != nil {
+				return nil, commandprogram.TypedPipePlan{}, "entry_admit_error"
+			}
+			if !admitted {
 				continue
 			}
-			if hasPruning {
-				admitted, admErr := r.selection.admit(fileEntry)
-				if admErr != nil {
-					return nil, commandprogram.TypedPipePlan{}, "entry_admit_error"
-				}
-				if !admitted {
-					continue
-				}
+			disp := ce.display
+			if delim == '\n' && strings.ContainsRune(disp, '\n') {
+				return nil, commandprogram.TypedPipePlan{}, "lf_filename_in_lf_mode"
 			}
 			if cons.RecordMaxBytes > 0 && int64(len(disp)) > cons.RecordMaxBytes {
 				return nil, commandprogram.TypedPipePlan{}, "record_bytes_crossing"
@@ -439,45 +379,6 @@ func (r *grepRun) collectRgTypedCandidates(
 		TotalLogicalRecords: logicalRecords,
 		CandidateRecords:    int64(len(candidates)),
 	}, ""
-}
-
-func (r *grepRun) resolveRgTypedCandidateEntry(
-	dirEntry entry,
-	catRel string,
-	cand sourcecatalog.PathCandidate,
-	disp string,
-	filter func(string, bool) bool,
-) (entry, bool, string) {
-	if cand.Kind == sourcecatalog.EntryKindRegular {
-		if filter != nil && !filter(cand.Path, false) {
-			return entry{}, false, ""
-		}
-		return syntheticEntry(dirEntry, cand.Path, disp, filepath.Base(cand.Path), 0o644, false), true, ""
-	}
-	if !entryMayBeRead(filter, cand.Path) {
-		return entry{}, false, ""
-	}
-	bound, st, bindErr := r.inv.paths.BindEntry(r.inv.ctx, disp)
-	if bindErr != nil {
-		if errors.Is(bindErr, fs.ErrNotExist) {
-			return entry{}, false, ""
-		}
-		return entry{}, false, "entry_bind_error"
-	}
-	if !st.Mode.IsRegular() || st.Mode&fs.ModeSymlink != 0 {
-		return entry{}, false, ""
-	}
-	if filter != nil && !filter(bound.Resolved.ScopeRel, false) {
-		return entry{}, false, ""
-	}
-	return entry{
-		display: disp,
-		name:    filepath.Base(cand.Path),
-		bound:   bound,
-		stat:    st,
-		depth:   relDepth(catRel, cand.Path),
-		start:   dirEntry.start,
-	}, true, ""
 }
 
 // tryReadtagsPreloadTypedPipeline negotiates with a private downstream fzf

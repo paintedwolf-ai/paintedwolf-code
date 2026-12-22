@@ -195,7 +195,7 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 		}
 	}
 
-	admitAncestors := t.newAncestorAdmitter(dir, catPath, catRel, filter)
+	admitter := newIndexedRgCandidateAdmitter(t.inv, t.walker, t.selection, dir, catPath, catRel, filter)
 
 	started := false
 	highWater := ""
@@ -204,7 +204,7 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 	var budgetResumeAfter string
 
 	onCandidate := func(cand sourcecatalog.PathCandidate) error {
-		return t.evalCandidate(dir, catPath, catRel, filter, admitAncestors, cand, &started)
+		return t.evalCandidate(admitter, cand, &started)
 	}
 	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
 		if front.ResumeAfter == "" {
@@ -220,7 +220,7 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 			}
 			lastCharged = front.Path
 		}
-		if err := t.visitFrontier(it, dir, catPath, catRel, filter, admitAncestors, front); err != nil {
+		if err := t.visitFrontier(it, dir, catPath, catRel, filter, admitter.admitAncestors, front); err != nil {
 			return err
 		}
 		if front.ResumeAfter == "" && t.walker.maximum > 0 {
@@ -260,98 +260,163 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 	return true, nil
 }
 
-func (t *indexedRgTraversal) newAncestorAdmitter(dir entry, catPath, catRel string, filter func(string, bool) bool) func(string) (bool, error) {
-	dirAdmit := map[string]bool{}
-	return func(targetRel string) (bool, error) {
-		sub := relUnderRoot(catRel, targetRel)
-		if sub == "" {
-			return true, nil
-		}
-		parts := strings.Split(sub, "/")
-		if len(parts) <= 1 {
-			return true, nil
-		}
-		curRel := catRel
-		curDisp := dir.display
-		for _, seg := range parts[:len(parts)-1] {
-			curRel = joinCatalogRel(curRel, seg)
-			curDisp = joinDisplay(curDisp, seg)
-			if cached, seen := dirAdmit[curRel]; seen {
-				if !cached {
-					return false, nil
-				}
-				continue
-			}
-			if isRecoveryExcluded(catPath, curRel) || (filter != nil && !filter(curRel, true)) {
-				dirAdmit[curRel] = false
-				return false, nil
-			}
-			ancEntry := syntheticEntry(dir, curRel, curDisp, seg, fs.ModeDir|0o755, false)
-			admitted, err := t.selection.admit(ancEntry)
-			if err != nil {
-				return false, err
-			}
-			dirAdmit[curRel] = admitted
-			if !admitted {
-				return false, nil
-			}
-		}
-		return true, nil
-	}
+// indexedRgCandidateAdmitter is the single rg candidate admission authority
+// shared by indexed rg --files traversal and typed rg --files | fzf pipelines.
+// Every candidate is verified and admitted through the selection owner without
+// a separate hand-maintained selector bypass list.
+type indexedRgCandidateAdmitter struct {
+	inv       *invocation
+	walker    *walker
+	selection *selection
+	dir       entry
+	catPath   string
+	catRel    string
+	filter    func(string, bool) bool
+	dirAdmit  map[string]bool
 }
 
-func (t *indexedRgTraversal) evalCandidate(
+func newIndexedRgCandidateAdmitter(
+	inv *invocation,
+	walker *walker,
+	selection *selection,
 	dir entry,
 	catPath, catRel string,
 	filter func(string, bool) bool,
-	admitAncestors func(string) (bool, error),
+) *indexedRgCandidateAdmitter {
+	return &indexedRgCandidateAdmitter{
+		inv:       inv,
+		walker:    walker,
+		selection: selection,
+		dir:       dir,
+		catPath:   catPath,
+		catRel:    catRel,
+		filter:    filter,
+		dirAdmit:  map[string]bool{},
+	}
+}
+
+func (a *indexedRgCandidateAdmitter) admitAncestors(targetRel string) (bool, error) {
+	sub := relUnderRoot(a.catRel, targetRel)
+	if sub == "" {
+		return true, nil
+	}
+	parts := strings.Split(sub, "/")
+	if len(parts) <= 1 {
+		return true, nil
+	}
+	curRel := a.catRel
+	curDisp := a.dir.display
+	for _, seg := range parts[:len(parts)-1] {
+		curRel = joinCatalogRel(curRel, seg)
+		curDisp = joinDisplay(curDisp, seg)
+		if cached, seen := a.dirAdmit[curRel]; seen {
+			if !cached {
+				return false, nil
+			}
+			continue
+		}
+		if isRecoveryExcluded(a.catPath, curRel) || (a.filter != nil && !a.filter(curRel, true)) {
+			a.dirAdmit[curRel] = false
+			return false, nil
+		}
+		ancEntry := syntheticEntry(a.dir, curRel, curDisp, seg, fs.ModeDir|0o755, false)
+		admitted, err := a.selection.admit(ancEntry)
+		if err != nil {
+			return false, err
+		}
+		a.dirAdmit[curRel] = admitted
+		if !admitted {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// admitCandidate validates one catalog candidate through ancestor admission,
+// read-filter checks, live BindEntry regular-file verification for unknown-kind
+// rows (accounting metadata reads on walker.work), and selection.admit.
+func (a *indexedRgCandidateAdmitter) admitCandidate(
+	cand sourcecatalog.PathCandidate,
+	beforeResolve func(),
+	onLiveBindErr func(error) (skip bool, decline string, err error),
+) (entry, bool, string, error) {
+	if cand.Path == a.catRel || (cand.Kind != sourcecatalog.EntryKindRegular && cand.Kind != sourcecatalog.EntryKindUnknown) {
+		return entry{}, false, "", nil
+	}
+	if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(a.catPath, cand.Path) {
+		return entry{}, false, "", nil
+	}
+	sub := relUnderRoot(a.catRel, cand.Path)
+	if sub == "" {
+		return entry{}, false, "", nil
+	}
+	ancOK, err := a.admitAncestors(cand.Path)
+	if err != nil {
+		return entry{}, false, "ancestor_admit_error", err
+	}
+	if !ancOK {
+		return entry{}, false, "", nil
+	}
+	if cand.Kind == sourcecatalog.EntryKindRegular {
+		if a.filter != nil && !a.filter(cand.Path, false) {
+			return entry{}, false, "", nil
+		}
+	} else if !entryMayBeRead(a.filter, cand.Path) {
+		return entry{}, false, "", nil
+	}
+	if beforeResolve != nil {
+		beforeResolve()
+	}
+	display := joinDisplay(a.dir.display, sub)
+	var ce entry
+	if cand.Kind == sourcecatalog.EntryKindRegular {
+		ce = syntheticEntry(a.dir, cand.Path, display, cand.Name, 0o644, false)
+	} else {
+		bound, st, bindErr := a.inv.paths.BindEntry(a.inv.ctx, display)
+		a.walker.work.metadata++
+		if bindErr != nil {
+			skip, decline, err := onLiveBindErr(bindErr)
+			if skip {
+				return entry{}, false, "", nil
+			}
+			return entry{}, false, decline, err
+		}
+		if !st.Mode.IsRegular() || st.Mode&fs.ModeSymlink != 0 {
+			return entry{}, false, "", nil
+		}
+		if a.filter != nil && !a.filter(bound.Resolved.ScopeRel, false) {
+			return entry{}, false, "", nil
+		}
+		ce = entry{display: display, name: cand.Name, bound: bound, stat: st, depth: relDepth(a.catRel, cand.Path), start: a.dir.start}
+	}
+	admitted, err := a.selection.admit(ce)
+	if err != nil {
+		return entry{}, false, "entry_admit_error", err
+	}
+	if !admitted {
+		return entry{}, false, "", nil
+	}
+	return ce, true, "", nil
+}
+
+func (t *indexedRgTraversal) evalCandidate(
+	admitter *indexedRgCandidateAdmitter,
 	cand sourcecatalog.PathCandidate,
 	started *bool,
 ) error {
-	if t.stopped() || cand.Path == catRel {
+	if t.stopped() {
 		return nil
 	}
-	if cand.Kind != sourcecatalog.EntryKindRegular && cand.Kind != sourcecatalog.EntryKindUnknown {
-		return nil
-	}
-	if (cand.AgentMetadata || strings.Contains(cand.Path, settingsoverlay.DirName())) && isRecoveryExcluded(catPath, cand.Path) {
-		return nil
-	}
-	ancOK, err := admitAncestors(cand.Path)
-	if err != nil || !ancOK {
-		return err
-	}
-	if cand.Kind == sourcecatalog.EntryKindRegular {
-		if filter != nil && !filter(cand.Path, false) {
-			return nil
-		}
-	} else if !entryMayBeRead(filter, cand.Path) {
-		return nil
-	}
-	t.walker.visitPhysical()
-	sub := relUnderRoot(catRel, cand.Path)
-	display := joinDisplay(dir.display, sub)
-	var ce entry
-	if cand.Kind == sourcecatalog.EntryKindRegular {
-		ce = syntheticEntry(dir, cand.Path, display, cand.Name, 0o644, false)
-	} else {
-		bound, st, bindErr := t.inv.paths.BindEntry(t.inv.ctx, display)
-		t.walker.work.metadata++
-		if bindErr != nil {
+	ce, admitted, _, err := admitter.admitCandidate(
+		cand,
+		t.walker.visitPhysical,
+		func(bindErr error) (bool, string, error) {
 			if _, ok := ordinary(bindErr); ok {
-				return nil
+				return true, "", nil
 			}
-			return bindErr
-		}
-		if !st.Mode.IsRegular() || st.Mode&fs.ModeSymlink != 0 {
-			return nil
-		}
-		if filter != nil && !filter(bound.Resolved.ScopeRel, false) {
-			return nil
-		}
-		ce = entry{display: display, name: cand.Name, bound: bound, stat: st, depth: relDepth(catRel, cand.Path), start: dir.start}
-	}
-	admitted, err := t.selection.admit(ce)
+			return false, "", bindErr
+		},
+	)
 	if err != nil || !admitted {
 		return err
 	}
@@ -359,7 +424,7 @@ func (t *indexedRgTraversal) evalCandidate(
 		return err
 	}
 	*started = true
-	return t.inv.out.text(display, t.nameEnd)
+	return t.inv.out.text(ce.display, t.nameEnd)
 }
 
 func (t *indexedRgTraversal) visitFrontier(

@@ -2,6 +2,10 @@ package search
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -156,5 +160,65 @@ func TestRgFzfTypedPipelineAppliesTypeFiltersWithoutReadFilter(t *testing.T) {
 				t.Fatalf("expected indexed_rg_fzf plan, got %+v", plans)
 			}
 		})
+	}
+}
+
+func TestIndexedRgCandidateAdmitterAccountsLiveMetadataWork(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"live.js": "export const x = 1;\n",
+		"live.go": "package p\n",
+	})
+	testutil.FailErr(t, "mkdir dir.js", os.Mkdir(filepath.Join(h.root, "dir.js"), 0o755))
+
+	paths := mustPaths(t, h)
+	inv := &invocation{ctx: t.Context(), tc: h.tc, paths: paths, owners: h.owners}
+	w := &walker{inv: inv}
+	dir, err := w.operand(".", false)
+	testutil.FailErr(t, "bind root dir", err)
+	sel := &selection{hidden: true, noIgnore: true, types: []string{"js"}}
+	admitter := newIndexedRgCandidateAdmitter(inv, w, sel, dir, h.root, "", nil)
+	onLiveBindErr := func(bindErr error) (bool, string, error) {
+		if errors.Is(bindErr, fs.ErrNotExist) {
+			return true, "", nil
+		}
+		return false, "entry_bind_error", nil
+	}
+
+	// Regular candidate: admitted without live metadata read.
+	before := w.work.metadata
+	ce, admitted, decline, err := admitter.admitCandidate(
+		sourcecatalog.PathCandidate{Path: "live.js", Name: "live.js", Kind: sourcecatalog.EntryKindRegular},
+		nil,
+		onLiveBindErr,
+	)
+	if err != nil || decline != "" || !admitted || ce.display != "live.js" {
+		t.Fatalf("regular live.js: admitted=%v display=%q decline=%q err=%v", admitted, ce.display, decline, err)
+	}
+	if w.work.metadata != before {
+		t.Fatalf("regular candidate must not record live metadata read: got %d, want %d", w.work.metadata, before)
+	}
+
+	// Unknown-kind candidates (live file, directory, deleted): each live BindEntry increments metadata.
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{path: "live.js", want: true},
+		{path: "live.go", want: false},
+		{path: "dir.js", want: false},
+		{path: "missing.js", want: false},
+	} {
+		prev := w.work.metadata
+		_, got, decline, err := admitter.admitCandidate(
+			sourcecatalog.PathCandidate{Path: tc.path, Name: tc.path, Kind: sourcecatalog.EntryKindUnknown},
+			nil,
+			onLiveBindErr,
+		)
+		if err != nil || decline != "" || got != tc.want {
+			t.Fatalf("unknown-kind %s: admitted=%v want %v decline=%q err=%v", tc.path, got, tc.want, decline, err)
+		}
+		if w.work.metadata != prev+1 {
+			t.Fatalf("unknown-kind %s: metadata=%d, want %d", tc.path, w.work.metadata, prev+1)
+		}
 	}
 }
