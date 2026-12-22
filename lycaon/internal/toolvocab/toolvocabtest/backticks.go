@@ -84,6 +84,7 @@ var (
 	callSpanShapeRe  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\((.*)\)$`)
 	handleSpanRe     = regexp.MustCompile(`^(?:handle:)?(?:\[)?(?:[a-z0-9_-]+:)?([a-z][a-z0-9_]*)#[0-9Nn]*(?:\s+"[^"]*"|\s+[^\]]+)?(?:\])?$`)
 	virtualRootRe    = regexp.MustCompile(`^@(<[a-z_]+>|[A-Za-z0-9_-]+)(?:/.*)?$`)
+	uuidRe           = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	fileExtLikeRe    = regexp.MustCompile(`^(?:\.[a-z0-9]{1,8}|[A-Za-z0-9_./-]+\.(?:md|go|ts|tsx|js|json|yaml|yml|toml|sql|py|sh|css|html|svg|png|jpg|webp|gif|txt|lock))$`)
 	cssOrMathExprRe  = regexp.MustCompile(`^(?:(?:var|rgba?|hsla?|url|calc|clamp|min|max)\(.*\)|[0-9.]+(?:px|rem|em|vh|vw|%|ms|s)|count\(\*\)|.+==.+)$`)
 	standardEnvNames = map[string]bool{
@@ -401,6 +402,9 @@ func FormatBacktickDiagnostics(sourceID string, spans []BacktickSpan) string {
 func (v *BacktickVocab) classifyHandleOrRoot(s string) (BacktickKind, string, bool) {
 	if s == "#" {
 		return BacktickSyntaxLiteral, "markdown hash", true
+	}
+	if uuidRe.MatchString(s) {
+		return BacktickHandleOrRoot, "UUID identifier", true
 	}
 	if m := handleSpanRe.FindStringSubmatch(s); len(m) == 2 {
 		kind := m[1]

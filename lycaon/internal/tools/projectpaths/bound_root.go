@@ -59,6 +59,10 @@ func (p BoundPath) OpenWithRoot(shared *fseffect.ReadRoot) (*os.File, error) {
 			_ = root.Close()
 		}
 	}
+	if err := p.checkDatabaseLink(root); err != nil {
+		closeRoot()
+		return nil, err
+	}
 	file, err := root.OpenExact(p.exactRelative)
 	if err != nil {
 		closeRoot()

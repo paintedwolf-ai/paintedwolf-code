@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -334,8 +335,14 @@ func buildPortablePythonRequest(
 	}
 	editorBridge := newEditorDocumentsBridge(tc)
 
+	var workspaceHelp func(context.Context, string, string) (string, error)
+	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
+		workspaceHelp = renderWorkspaceHelp
+	}
 	http.Tool = tc
 	return portablepython.ToolRequest{
+		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool),
+		WorkspaceHelp:      workspaceHelp,
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,
@@ -352,6 +359,10 @@ func buildPortablePythonRequest(
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
 	}
+}
+
+func renderWorkspaceHelp(ctx context.Context, namespace, basename string) (string, error) {
+	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(namespace, basename))
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {

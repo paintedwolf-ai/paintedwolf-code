@@ -27,7 +27,7 @@ func mustCommandEffect(classes ...toolcontract.CommandEffectClass) toolcontract.
 
 // ProjectCommandMeta composes the command tool description and argument schema
 // from the admitted command effects.
-func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects, externalHidden bool) tools.ToolMeta {
+func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects, externalHidden, canPipeRead bool) tools.ToolMeta {
 	parts := []string{"base"}
 	var chunks []string
 	if base := strings.TrimSpace(meta.Description); base != "" {
@@ -44,6 +44,9 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	}
 	if effects.Allows(commandEffectExternalExec) {
 		appendFragment("external_exec")
+		if canPipeRead {
+			appendFragment("external_exec_read")
+		}
 		if !externalHidden {
 			appendFragment("external_exec_selector")
 		}

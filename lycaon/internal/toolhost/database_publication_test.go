@@ -1,0 +1,120 @@
+package toolhost
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
+)
+
+// Exercise the publication boundary directly: the reviewer saw both bases,
+// but the second target may no longer match once the first is published.
+func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.ExecutionRevisions, entry workspace.Entry, dir string, revoke func(bool)) {
+	t.Helper()
+	for _, mode := range []string{"both", "second-edited", "revoked", "cancelled", "history-changed"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			before := "package src\nvar Original = 1\n"
+			after := strings.Replace(before, "Original", "Replacement", 1)
+			changed := "package src\nvar Unrelated = 1\n"
+			var preview relation.Preview
+			for _, base := range []string{"first", "second"} {
+				name := base + "_" + strings.ReplaceAll(mode, "-", "_") + ".go"
+				path := filepath.Join(dir, name)
+				testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(before), 0600))
+				offset := strings.Index(before, "Original")
+				preview.Hunks = append(preview.Hunks, relation.Hunk{Path: name, Start: offset, End: offset + len("Original"), Original: "Original", Replacement: "Replacement", Digest: textfile.SHA256([]byte(before))})
+			}
+			tc.Identity.ToolCallID = uuid.NewString()
+			tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+				for _, c := range changes {
+					if c.Preview.Before != before || c.Preview.After != after {
+						return workspace.ErrStale
+					}
+				}
+				return nil
+			}
+			bases, err := owner.DatabaseBases(ctx, tc, entry, preview)
+			testutil.FailErr(t, "versions", err)
+			changes, done, err := owner.DatabaseChanges(ctx, tc, entry, preview, bases)
+			testutil.FailErr(t, "preview", err)
+			defer done()
+			if len(changes) != 2 || tc.ReviewFileChanges(ctx, changes...) != nil {
+				t.Fatal("missing grouped diff")
+			}
+			op := relation.Intent{OperationID: tc.Identity.ToolCallID, RootID: entry.Key}
+			var ids []string
+			publishCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if mode == "revoked" {
+				defer revoke(false)
+			}
+			var held, released bool
+			enter := func(root string, paths []string) (func(), bool) {
+				if root != dir || len(paths) != len(preview.Hunks) || paths[0] != preview.Hunks[0].Path || paths[1] != preview.Hunks[1].Path {
+					t.Fatal("wrong checkpoint targets")
+				}
+				if mode == "history-changed" {
+					return nil, false
+				}
+				held = true
+				return func() { held = false; released = true }, true
+			}
+			n, unknown, err := owner.PublishDatabaseChanges(tc, entry, enter)(publishCtx, op, preview, bases, func(prepared []string) error {
+				if !held {
+					t.Fatal("prepared outside session gate")
+				}
+				ids = append(ids, prepared...)
+				switch mode {
+				case "cancelled":
+					cancel()
+				case "revoked":
+					revoke(true)
+				case "second-edited":
+					return os.WriteFile(changes[1].Path, []byte(changed), 0600)
+				}
+				return nil
+			})
+			want := map[string]int{"both": 2, "second-edited": 1}[mode]
+			if mode == "history-changed" {
+				if len(ids) != 0 || released {
+					t.Fatal("rewound history prepared for publication")
+				}
+			} else if len(ids) != 2 || ids[0] == ids[1] || !released || held {
+				t.Fatal("incomplete session gate")
+			}
+			if n != want || unknown || (err == nil) != (want == 2) {
+				t.Fatalf("publication applied %d, expected %d, uncertain=%v ids=%v error=%v", n, want, unknown, ids, err)
+			}
+			for i := range changes {
+				data, err := os.ReadFile(changes[i].Path)
+				testutil.FailErr(t, "actual source", err)
+				expected := before
+				if i < want {
+					expected = after
+				} else if i == 1 && mode == "second-edited" {
+					expected = changed
+				}
+				if string(data) != expected {
+					t.Fatalf("diverged target %d: %q", i, data)
+				}
+				if len(ids) == 0 {
+					continue
+				}
+				applied, settled := native.ObserveReviewedPublication(tc, entry)(ctx, ids[i])
+				if !settled || applied != (i < want) {
+					t.Fatalf("journal mismatch at %d applied=%v settled=%v", i, applied, settled)
+				}
+			}
+		})
+	}
+}

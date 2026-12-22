@@ -89,12 +89,12 @@ func (p personaHarness) dispatch(t *testing.T, agentType, goal string, completed
 	testutil.FailErr(t, "task tool failed", err)
 	testutil.WaitFor(t, "the worker job completes and its outcome is delivered", func() bool {
 		wiring.FailOnEndedWorker(t, p.h, ctx, p.parent.ProjectID)
-		jobs, err := p.h.Workers.Queue.ListBySession(ctx, p.parent.ProjectID, p.parent.ID, api.WorkerStatusComplete)
+		jobs, err := p.h.Workers.Tasks.ListBySession(ctx, p.parent.ProjectID, p.parent.ID, api.WorkerStatusComplete)
 		testutil.FailErr(t, "list completed jobs", err)
 		if len(jobs) != completedBefore+1 {
 			return false
 		}
-		pending, err := p.h.Workers.Queue.ListPendingOutcomes(ctx)
+		pending, err := p.h.Workers.Tasks.ListPendingOutcomes(ctx)
 		testutil.FailErr(t, "list pending outcomes", err)
 		return len(pending) == 0
 	})

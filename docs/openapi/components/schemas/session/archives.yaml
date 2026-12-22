@@ -1,0 +1,30 @@
+components:
+  schemas:
+    DatabaseArchiveRequest:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [action, mode, root_id, generation, operation_id, table, digest, image]
+      properties:
+        action: {type: string, enum: [export, import, restore]}
+        mode: {type: string, enum: [inspect, apply, check]}
+        root_id: {type: string, format: uuid, x-go-name: RootID}
+        generation: {type: integer, format: int64}
+        operation_id: {type: string, format: uuid, x-go-name: OperationID}
+        table: {type: string, maxLength: 256}
+        digest: {type: string, maxLength: 64}
+        image: {type: string, description: Base64 of the approved SQLite file for import}
+    DatabaseArchiveResult:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [generation, source_generation, digest, tables, sources, replaced_rows, partial, image]
+      properties:
+        generation: {type: integer, format: int64}
+        source_generation: {type: integer, format: int64}
+        digest: {type: string}
+        tables: {type: array, items: {type: string}}
+        sources: {type: array, items: {type: string}}
+        replaced_rows: {type: integer, format: int64}
+        partial: {type: boolean}
+        image: {type: string, description: Base64 SQLite image only on approved export}

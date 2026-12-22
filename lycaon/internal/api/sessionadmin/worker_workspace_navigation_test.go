@@ -38,7 +38,7 @@ func (s stubRestoreSessions) Get(context.Context, string) (*wire.Session, error)
 }
 
 type stubNavWorkers struct {
-	worker.WorkerQueue
+	worker.WorkerTasks
 	tasks map[string]*wire.WorkerTask
 }
 
@@ -194,7 +194,7 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 		},
 	}
 
-	nav := &Navigation{Workers: workers}
+	nav := &Navigation{Tasks: workers}
 	baseRef := []wire.NavigationReference{{ID: "ref-0", ProjectID: proj.ID, Path: "a.go", Status: wire.NavigationPending}}
 
 	t.Run("missing job or wrong project returns unavailable", func(t *testing.T) {

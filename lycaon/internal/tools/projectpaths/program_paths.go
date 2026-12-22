@@ -48,6 +48,7 @@ type BoundPath struct {
 	admitRead     func(string) error
 	admitEntry    func(string) error
 	admitMutation func(string) (Resolved, error)
+	protectLink   func(func(os.FileInfo) bool) error
 	// attached refuses once the bound root is removed or moved.
 	attached func() error
 }
@@ -135,7 +136,21 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	tc.Source.Roots = append([]projectroot.RootRef(nil), tc.Source.Roots...)
 	p := &ProgramPaths{boundary: boundary, context: tc, specs: facts.specs, argumentLimit: facts.argumentLimit, outputLimit: facts.outputLimit, rootParents: rootParentChains(actionRootPaths(tc))}
 	if cwd == "" {
-		cwd = "."
+		if len(tc.Source.Roots) == 0 && tc.Host.Databases != nil {
+			cwd = DatabaseDir(tc)
+		} else {
+			cwd = "."
+		}
+	}
+	if f := tc.Host.Databases; f != nil && cwd == "$"+f.Namespace() {
+		cwd = DatabaseDir(tc)
+	}
+	if dir, managed, err := p.DatabaseDirectory(ctx, cwd); managed {
+		if err != nil {
+			return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, err)
+		}
+		p.cwd, p.initial = dir, dir
+		return p, nil
 	}
 	bindCwd := cwd
 	if expanded, matched, expandErr := projectroot.ExpandVariableAddress(tc.Source.Roots, bindCwd); matched {
@@ -205,6 +220,9 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	if int64(len(operand)) > p.argumentLimit {
 		return BoundPath{}, pathLimit("argument_bytes", "bytes", p.argumentLimit, int64(len(operand)))
 	}
+	if _, managed := DatabasePath(p, operand); managed {
+		return BoundPath{}, invalidOperand(operand, "protected session database")
+	}
 	if err := ValidateNativeOperand(operand); err != nil {
 		return BoundPath{}, err
 	}
@@ -215,7 +233,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 		operand = spill
 	}
 	addressed := operand
-	if p.cwd.Resolved.Abs != "" {
+	if p.cwd.Resolved.Abs != "" && p.cwd.Resolved.Abs != DatabaseDir(p.context) {
 		held, err := p.OpenCwd(ctx)
 		if err != nil {
 			return BoundPath{}, err
@@ -283,6 +301,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
+	bound.protectLink = storageProtection(ctx, p.context, resolved)
 	bound.attached = func() error {
 		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
 	}
@@ -293,6 +312,9 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		authority, err := authorityAddressWithCanonical(resolved.Root.Path, canonicalRoot, actual)
 		if err != nil {
 			return err
+		}
+		if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
+			return invalidOperand(resolved.DisplayPath, "protected session database")
 		}
 		_, err = ResolveRead(ctx, p.boundary, p.context, authority)
 		return err
@@ -331,6 +353,9 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 			if err != nil {
 				return Resolved{}, err
 			}
+			if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
+				return Resolved{}, invalidOperand(resolved.DisplayPath, "protected session database")
+			}
 			return resolveMutationScope(ctx, p.boundary, p.context, authority)
 		}
 	}
@@ -342,7 +367,7 @@ func (p *ProgramPaths) Cwd() Resolved { return p.cwd.Resolved }
 
 // HasReadScope reports whether this invocation has profile read globs.
 func (p *ProgramPaths) HasReadScope(ctx context.Context) bool {
-	return len(p.boundary.ReadGlobsForProfile(ctx, p.context.ProfileID())) != 0
+	return p.boundary.ReadScopeRestricted(ctx, p.context.ProfileID())
 }
 
 func directoryInfo(path BoundPath) (os.FileInfo, error) {

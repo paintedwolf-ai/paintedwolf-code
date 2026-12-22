@@ -50,3 +50,23 @@ func TestGrepStoppedFilesWarnsOnACompletedCommand(t *testing.T) {
 		t.Fatalf("facts = %+v, out = %q", facts, out)
 	}
 }
+
+func TestDatabaseLimitedFilesWarnsOnACompletedCommand(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-database-limited"}
+	const output = `{"status":3}`
+	raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.DatabaseLimitedFilesCode, map[string]any{
+		"database_limited_files": int64(3), "database_limited_prefix": true,
+	}, nil)
+	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "sqlite3 db 'SELECT 1'"}, output, 1, raised)
+	if !facts.HasCode(toolrejection.DatabaseLimitedFilesCode) || out == output {
+		t.Fatalf("prefix-addressable: facts = %+v, out = %q", facts, out)
+	}
+	mixed := guidance.ToolResultFacts{}.WithFeedback(toolrejection.DatabaseLimitedFilesCode, map[string]any{
+		"database_limited_files": int64(9), "database_limited_prefix": false,
+	}, nil)
+	mixedOut, mixedFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "sqlite3 db 'SELECT 1'"}, output, 1, mixed)
+	if mixedFacts.HasCode(toolrejection.DatabaseLimitedFilesCode) || mixedOut != output {
+		t.Fatalf("mixed unscoped: facts = %+v, out = %q", mixedFacts, mixedOut)
+	}
+}

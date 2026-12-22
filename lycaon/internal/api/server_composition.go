@@ -75,7 +75,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 	workerWorkspaces := workerworkspace.New(workerworkspace.Dependencies{
 		Database:     deps.Core.Database,
 		Sessions:     deps.Core.Store.Sessions,
-		Workers:      deps.Workflow.Workers,
+		Tasks:        deps.Workflow.Tasks,
 		Branches:     deps.Workflow.Branches,
 		Projects:     deps.Core.Projects,
 		Incarnations: deps.Workflow.BranchIncarnations,
@@ -100,7 +100,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		SecretSpans: deps.Approvals.SecretSpans, SessionStore: deps.Core.Store, SourceInventory: deps.Source.SourceInventory,
 		ScratchFolders: deps.Core.Sessions.Runner.Execution.ScratchFolders(),
 		SourceLedger:   deps.Source.SourceLedger, SourceMutations: deps.Source.SourceMutations, VisualStore: deps.Source.VisualStore,
-		Workers: deps.Workflow.Workers, WorkerWorkspaces: workerWorkspaces, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
+		Tasks: deps.Workflow.Tasks, WorkerWorkspaces: workerWorkspaces, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
 	})
 	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
 	var promptChatGrants promptadmin.ChatGrantStore
@@ -117,7 +117,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Checkpoints: deps.Approvals.Checkpoints, EventPublisher: deps.Host.EventPublisher, Events: deps.Host.Events,
 		Invocations: deps.Core.Invocations, LLMService: deps.Providers.LLM, Preview: deps.Host.Preview,
 		ProgressStore: deps.Source.ProgressStore, Projects: deps.Core.Projects, ProjectRules: deps.Source.ProjectRules, Store: deps.Core.Store,
-		Sessions: deps.Core.Sessions, Workers: deps.Workflow.Workers, WorkerWorkspaces: workerWorkspaces, Workflows: deps.Workflow.Workflows, Settings: deps.Core.Settings,
+		Sessions: deps.Core.Sessions, Tasks: deps.Workflow.Tasks, WorkerWorkspaces: workerWorkspaces, Workflows: deps.Workflow.Workflows, Settings: deps.Core.Settings,
 		Sources: &s.Sources, SessionView: &s.Admin.SessionView, Git: &s.Admin.Git, Prompt: &s.Admin.Prompt,
 		PythonEvidence: deps.Core.PythonEvidence,
 		PythonReceipts: pythonevidence.NewSQLReceiptStore(deps.Core.Database),
@@ -127,7 +127,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Composer: deps.Workflow.WorkflowComposer, Persister: deps.Workflow.WorkflowPersister, Blueprints: deps.Workflow.Blueprints,
 		Orchestrator: deps.Workflow.Orchestrator, EventPublisher: deps.Host.EventPublisher, ManagedSecrets: deps.Approvals.ManagedSecrets,
 		Projects: deps.Core.Projects, Scans: deps.Scans.ScanCoordinator, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
-		VisualStore: deps.Source.VisualStore, Workers: deps.Workflow.Workers, SessionAdmin: &s.Admin.SessionAdmin, SessionView: &s.Admin.SessionView,
+		VisualStore: deps.Source.VisualStore, Tasks: deps.Workflow.Tasks, SessionAdmin: &s.Admin.SessionAdmin, SessionView: &s.Admin.SessionView,
 	})
 	s.Admin.Scan = scanadmin.New(&s.responses, scanadmin.Deps{
 		DetectionPacksDir: s.dataDir, PublishDetections: deps.Scans.PublishDetections, GateRepeatLedger: deps.Scans.GateRepeatLedger,
@@ -145,7 +145,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		SecretIgnores: deps.Approvals.SecretIgnores, ManagedSecrets: deps.Approvals.ManagedSecrets, MutationGate: deps.Core.MutationGate, Registry: deps.Core.Projects,
 		ProjectRules: deps.Source.ProjectRules, ScanCadence: deps.Scans.ScanCadence, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
 		Settings: deps.Core.Settings, WorkerBranchRoot: s.workerBranchRoot,
-		Workers: deps.Workflow.Workers, Sources: &s.Sources, Git: &s.Admin.Git,
+		Tasks: deps.Workflow.Tasks, Sources: &s.Sources, Git: &s.Admin.Git,
 	})
 	s.Admin.HomeStart = homestartadmin.New(&s.responses, &s.background, homestartadmin.Deps{
 		Prepare: deps.Core.Sessions.FocusHomePreparation,
