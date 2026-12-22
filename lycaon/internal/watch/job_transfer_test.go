@@ -1,7 +1,6 @@
 package watch
 
 import (
-	"context"
 	"testing"
 	"time"
 
