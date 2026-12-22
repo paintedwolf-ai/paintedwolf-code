@@ -415,6 +415,33 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 )
 
+type route uint8
+const (
+ private route = iota
+ shared
+)
+type dispatch struct{ path route }
+func (d dispatch) inspect()error {
+ switch d.path{
+ case private: return confine.RequireApplied(false)
+ case shared: return nil
+ }
+ return errors.New("invalid route")
+}
+func restricted() dispatch { return dispatch{path: private} }
+func selectRoute(r route) dispatch { return dispatch{path: r} }
+func delegate(d dispatch) error { return d.inspect() }
+func routed(d dispatch) error { return delegate(d) }
+func RunRestricted() error {
+    chosen := restricted()
+    return routed(chosen)
+}
+func RunShared() error {
+    _ = restricted()
+    chosen := selectRoute(shared)
+    return routed(chosen)
+}
+
 func RunConfined() error {
 	if err := confine.RequireApplied(false); err != nil {
 		return fmt.Errorf("launch: %w", err)
@@ -530,7 +557,9 @@ var (
 	operationDiagnosticFormat      = operation{id: "diagnosticFormat"}
 	operationConsumedUnrelated     = operation{id: "consumedUnrelated"}
 	operationClassifierOnly        = operation{id: "classifierOnly"}
-	operationExplicitBoundary      = operation{id: "explicitBoundary"}
+	operationRestricted = operation{id:"restricted"}
+ operationShared = operation{id:"shared"}
+ operationExplicitBoundary      = operation{id: "explicitBoundary"}
 )
 
 func (s *Server) registerV1Operation(_ operation, _ http.HandlerFunc) {}
@@ -543,6 +572,8 @@ func (s *Server) registerRoutes() {
 	s.registerV1Operation(operationConsumedUnrelated, s.handleConsumedUnrelated)
 	s.registerV1Operation(operationClassifierOnly, s.handleClassifierOnly)
 	s.registerV1Operation(operationExplicitBoundary, s.handleExplicitBoundary)
+ s.registerV1Operation(operationRestricted,s.handleRestricted)
+ s.registerV1Operation(operationShared,s.handleShared)
 }
 
 func (s *Server) handleFallbackProducer(w http.ResponseWriter, _ *http.Request) {
@@ -580,6 +611,13 @@ func (s *Server) handleClassifierOnly(w http.ResponseWriter, _ *http.Request) {
 		_ = domain.ClassifyOnly(err)
 		s.responses.InternalError(w, err)
 	}
+}
+
+func(s *Server) handleRestricted(w http.ResponseWriter,_ *http.Request){
+ if err:=domain.RunRestricted();err!=nil{s.responses.InternalError(w,err)}
+}
+func(s *Server) handleShared(w http.ResponseWriter,_ *http.Request){
+ if err:=domain.RunShared();err!=nil{s.responses.InternalError(w,err)}
 }
 
 func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) {
@@ -640,6 +678,8 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 	contractcheck.FailSetEqual(t, "diagnosticFormat codes", []string{"internal_error"}, got["operationDiagnosticFormat"])
 	contractcheck.FailSetEqual(t, "consumedUnrelated codes", []string{"internal_error"}, got["operationConsumedUnrelated"])
 	contractcheck.FailSetEqual(t, "classifierOnly codes", []string{"internal_error"}, got["operationClassifierOnly"])
+	contractcheck.FailSetEqual(t, "restricted constructor", []string{"internal_error", "confinement_unavailable"}, got["operationRestricted"])
+	contractcheck.FailSetEqual(t, "shared constructor", []string{"internal_error"}, got["operationShared"])
 	contractcheck.FailSetEqual(t, "explicitBoundary codes", []string{"internal_error", "confinement_unavailable"}, got["operationExplicitBoundary"])
 
 	// Removing confinement_unavailable from an existing 503 operation's x-error-codes must fail.
