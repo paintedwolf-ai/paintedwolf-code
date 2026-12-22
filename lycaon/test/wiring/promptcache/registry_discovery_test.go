@@ -4,14 +4,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -106,26 +103,23 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 		if len(guards) == 0 {
 			t.Fatal("discovered zero OAR catalogue facts")
 		}
-		guardPublished := make(map[string]bool, len(guards))
+		bindings, err := oar.HostBindings(oar.InstalledEngineDeclaration())
+		testutil.FailErr(t, "assemble installed OAR bindings", err)
+		var occurrences []oar.FactInfo
 		for _, info := range guards {
-			if info.PublishedName != "" {
-				guardPublished[info.PublishedName] = true
-			}
-			guardPublished[info.Name] = true
 			c, err := ClassifyOARFact(info, false)
 			testutil.FailErr(t, "classify OAR catalogue fact "+info.Name, err)
 			assertClassificationValid(t, "oar.FactCatalogue", info.Name, c)
-		}
-
-		fnPublished := make(map[string]bool)
-		for _, fn := range oar.ObservationFunctionCatalogue() {
-			if fn.PublishedName != "" {
-				fnPublished[fn.PublishedName] = true
+			if info.Tier != oar.FactTierHost {
+				continue
 			}
-			fnPublished[fn.Name] = true
+			for _, binding := range bindings.FactBindings(info.PublishedName) {
+				if binding.Capture == oar.CaptureOccurrence {
+					occurrences = append(occurrences, info)
+					break
+				}
+			}
 		}
-
-		occurrences := discoverOAROccurrenceFacts(t, guardPublished, fnPublished)
 		if len(occurrences) == 0 {
 			t.Fatal("discovered zero OAR occurrence facts")
 		}
@@ -163,35 +157,6 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 			}
 		}
 	})
-}
-
-func discoverOAROccurrenceFacts(t *testing.T, guardPublished, fnPublished map[string]bool) []oar.FactInfo {
-	t.Helper()
-	path := filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
-	raw, err := os.ReadFile(path)
-	testutil.FailErr(t, "read oar-profile.yaml", err)
-	var doc struct {
-		HostFacts []struct {
-			Name string `yaml:"name"`
-			Type string `yaml:"type"`
-		} `yaml:"host_facts"`
-	}
-	testutil.FailErr(t, "unmarshal oar-profile.yaml", yaml.Unmarshal(raw, &doc))
-	var out []oar.FactInfo
-	for _, entry := range doc.HostFacts {
-		name := strings.TrimSpace(entry.Name)
-		if name == "" || guardPublished[name] || fnPublished[name] {
-			continue
-		}
-		out = append(out, oar.FactInfo{
-			Name:          oar.BareFactName(name),
-			Type:          strings.TrimSpace(entry.Type),
-			Class:         oar.FactClassStructural,
-			Tier:          oar.FactTierHost,
-			PublishedName: name,
-		})
-	}
-	return out
 }
 
 func discoverSessionProducerKinds(t *testing.T) []modelcall.SessionProducerKind {
