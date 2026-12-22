@@ -58,7 +58,7 @@ func TestWireEnumInputs(t *testing.T) {
 		{
 			name: "wait-triggers-agree",
 			files: map[string]string{
-				schema + "wait.yaml": "schema: {properties: {conditions: {items: {properties: {kind: {enum: [wake]}}}}}}\n",
+				schema + "wait.yaml":                              "schema: {properties: {conditions: {items: {properties: {kind: {enum: [wake]}}}}}}\n",
 				"lycaon/internal/coordinator/loopwake/trigger.go": "package loopwake\ntype WaitTrigger string\nconst Wake WaitTrigger = \"wake\"\n",
 			},
 			input:   labels,

@@ -3,6 +3,8 @@ package invariants_test
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
 )
 
@@ -25,4 +27,24 @@ func TestSurfaceInputs(t *testing.T) {
 		}),
 		catalogPair("conditional-notices-carry-scenarios", noticeDir+"failed.yaml", 1, "failed", conditional, conditional+"scenarios: [{id: retry, vars: {retry: true}}]", noticeFiles()),
 	})
+}
+
+func TestCompiledSurfaceInputs(t *testing.T) {
+	plans, err := surface.CompileToolPlans(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := surfacecatalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := catalog.SurfaceIDs()
+	if len(ids) == 0 || len(ids) != len(plans) {
+		t.Fatalf("%d selectable surfaces, %d compiled", len(ids), len(plans))
+	}
+	for _, id := range ids {
+		if _, ok := plans[id]; !ok || surface.LoadCoordinatorSurfaceActivityLabel(id) == "" {
+			t.Errorf("surface %s has no compiled plan or visible activity label", id)
+		}
+	}
 }

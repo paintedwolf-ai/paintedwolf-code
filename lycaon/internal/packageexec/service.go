@@ -224,7 +224,7 @@ func (s *Service) sensitiveProjectReads(projectDir string) []string {
 		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		if match, ok := s.sensitive.Match(path, sensitivepath.ModeRead); ok && match.Protected {
+		if match, ok := s.sensitive.ClassifyResolved(path, sensitivepath.ModeRead); ok && match.Protected {
 			out = append(out, path)
 		}
 		return nil

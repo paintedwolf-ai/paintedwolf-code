@@ -1,10 +1,10 @@
 package invariants_test
 
 import (
-	"testing"
 	"errors"
 	"reflect"
 	"strings"
+	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -28,8 +28,8 @@ func TestTopologyInputs(t *testing.T) {
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("bundled-topologies-load-with-a-known-workspace-mode", dir+"example.yaml", 1, "example.yaml", mode+"unknown", mode+"shared", nil),
 		catalogPair("bundled-fan-out-and-pack-topologies-load", dir+"pack-probe.yaml", 4, "pack-probe", pack+"2", pack+"3", map[string]string{
-			dir + "fan-out-recon.yaml":                             "id: fan-out-recon\npattern: fan_out\nfan_out: {subtasks: [a, b, c], max_workers: 3}",
-			dir + "default-pipeline.yaml":                          "id: default-pipeline\npattern: pipeline",
+			dir + "fan-out-recon.yaml":                               "id: fan-out-recon\npattern: fan_out\nfan_out: {subtasks: [a, b, c], max_workers: 3}",
+			dir + "default-pipeline.yaml":                            "id: default-pipeline\npattern: pipeline",
 			workflowPack + "bugbash/workflows/bugbash/workflow.yaml": manifestHead + "topology: default-pipeline\nphases: [{id: work, activity_label: Working}]",
 		}),
 	})
@@ -62,7 +62,7 @@ func TestWorkflowInputs(t *testing.T) {
 		}),
 		catalogPair("posture-registry-rules-paths-exist", build, 0, "build", "", "rules: []", map[string]string{
 			"lycaon/internal/session/profiles/profiles.go": "package profiles\nfunc LoadPostureRegistry() {}\n",
-			hostConfig + "posture-rules/spec.yaml": "rules: []", hostConfig + "posture-rules/orchestrate.yaml": "rules: []",
+			hostConfig + "posture-rules/spec.yaml":         "rules: []", hostConfig + "posture-rules/orchestrate.yaml": "rules: []",
 			hostConfig + "posture-rules/vet.yaml": "rules: []",
 		}),
 		demoCatalogPair(),

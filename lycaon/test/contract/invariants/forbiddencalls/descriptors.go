@@ -99,7 +99,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 			}
 			if fn == nil {
 				if door.dir != "repochange" {
-					r.Report("missing active implementation of %s", door.owner)
+					r.ReportAt(pkg.Syntax()[0].Package, door.owner, "missing active implementation of %s", door.owner)
 				}
 				return // each platform compiles its own native watch backend
 			}

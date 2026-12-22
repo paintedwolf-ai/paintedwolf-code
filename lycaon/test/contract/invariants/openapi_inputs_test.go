@@ -19,7 +19,7 @@ func TestOpenAPIInputs(t *testing.T) {
 	var pairs []inputPair
 	for _, row := range []struct {
 		name, source, bad, good, key string
-		line                          int
+		line                         int
 	}{
 		{"openapi-path-parameters", strings.Replace(op, "tasks:", "tasks/{id}:", 1), "parameters: []", "parameters: [{in: path, name: id, required: true}]", "GET /v1/tasks/{id}", 4},
 		{"openapi-query-parameters", op, "parameters: [{in: query, name: term}]", "parameters: [{in: query, name: q}]", "GET /v1/tasks", 4},
@@ -51,7 +51,7 @@ func TestOpenAPIInputs(t *testing.T) {
 			files = events
 		case "convention-reachable-components":
 			files = map[string]string{
-				"docs/openapi/vocab/EventTopic.yaml": "values: []\n",
+				"docs/openapi/vocab/EventTopic.yaml":                                "values: []\n",
 				"lycaon/config/packs/painted-wolf/platform/tools/schemas/task.yaml": "schema: {}\n",
 			}
 		}

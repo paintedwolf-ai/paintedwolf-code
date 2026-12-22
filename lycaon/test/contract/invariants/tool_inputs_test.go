@@ -30,7 +30,7 @@ func TestSessionInputs(t *testing.T) {
 		}),
 		catalogPair("gate-feedback-satisfy-arms-are-selectable", platformPack+"guidance/gate-feedback/research_satisfied.yaml", 1, "research_satisfied", gate+"satisfy_auto: [Continue]", gate+"satisfy_coordinator: [Continue]", map[string]string{
 			manifestFuncs: "package definition\nfunc EffectiveAdvancePolicy() {}\n",
-			demoPath: manifestHead + "phases:\n  - {id: work, activity_label: Working, gates: [research_satisfied], advance: {when_gate_met: coordinator}}\n",
+			demoPath:      manifestHead + "phases:\n  - {id: work, activity_label: Working, gates: [research_satisfied], advance: {when_gate_met: coordinator}}\n",
 		}),
 		catalogPair("session-yaml-keys-match-session-limits", limits, 1, "max_tool_result_bytes", "max_tool_result_bytes: 100\n"+config.String(), config.String(), map[string]string{
 			"lycaon/internal/settings/limits.go": "package settings\ntype SessionLimits struct{}\n",
@@ -49,11 +49,11 @@ func TestToolInputs(t *testing.T) {
 	checkInputs(t, catalogload.Family, []inputPair{
 		prompt,
 		catalogPair("policy-copy-names-declared-evidence-handles", hintDir+"example.yaml", 2, "web_search", "message: |\n  Cite web_search#1", "message: |\n  Cite web#1", map[string]string{
-			"lycaon/internal/evidence/binding.go": "package evidence\nfunc LoadBinding() {}\n",
+			"lycaon/internal/evidence/binding.go":  "package evidence\nfunc LoadBinding() {}\n",
 			hostConfig + "next-steps/example.yaml": "{}",
 		}),
 		catalogPair("tool-schema-properties-are-described", toolSchemas+"inspect.yaml", 8, "inspect.paths[].path", property+"}", property+", description: Path}", map[string]string{
-			"lycaon/internal/toolschema/config.go": "package toolschema\nfunc LoadSchemaDirWithOperations() {}\n",
+			"lycaon/internal/toolschema/config.go":     "package toolschema\nfunc LoadSchemaDirWithOperations() {}\n",
 			toolConfig + "operation-schemas/read.yaml": exampleSchema,
 		}),
 	})
@@ -70,8 +70,8 @@ func TestToolListInputs(t *testing.T) {
 	}
 	profile := map[string]string{
 		"lycaon/internal/sandbox/profile.go": "package sandbox\nfunc LoadToolProfiles() {}\n",
-		toolConfig + "profiles/worker.yaml": "id: worker\ntools: {summarize: sticky}",
-		toolSchemas + "example.yaml": exampleSchema,
+		toolConfig + "profiles/worker.yaml":  "id: worker\ntools: {summarize: sticky}",
+		toolSchemas + "example.yaml":         exampleSchema,
 	}
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("tool-schemas-match-the-native-manifest", toolSchemas+"undeclared.yaml", 1, "undeclared", exampleSchema, "", native),
