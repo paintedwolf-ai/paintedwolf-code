@@ -303,3 +303,49 @@ func TestRenderedCallAuditNoGlobalTextPoolOrNeighborCredit(t *testing.T) {
 		t.Fatalf("Observed=false violations = %v, want explicit observation failure", got)
 	}
 }
+
+// TestRenderedCallAuditRejectsUnspannedCopyAndSplitCalls proves that:
+//   - unknown, restored, or transformed policy copy rendered without spans
+//     never gains static or executable credit for a call it contains;
+//   - a call split across static and dynamic template fragments is rejected
+//     even when the dynamic argument is a sealed value or plain string.
+func TestRenderedCallAuditRejectsUnspannedCopyAndSplitCalls(t *testing.T) {
+	s, err := LoadStock(t.Context())
+	testutil.FailErr(t, "LoadStock", err)
+	schemas := stockCallSchemas(s)
+	sealed := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
+	plain := sealed.String()
+
+	run := func(t *testing.T, src string, vars map[string]any) []string {
+		t.Helper()
+		tpl, err := pongoplain.Compile(src)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", src, err)
+		}
+		audit := newRenderedCallAudit(nil, s.Names.KnownName, schemas)
+		tracker := hoststate.NewCoverageTracker()
+		tracker.ObserveOutputs(audit.observe)
+		restore := tracker.Install()
+		defer restore()
+		if _, err := pongoplain.Execute(t.Context(), tpl, vars); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		return audit.violations()
+	}
+
+	// Unknown/restored/transformed copy passed as plain strings (no spans)
+	// into reject-style templates must never gain static or executable credit.
+	rejectLike := "Blocked: {{ what }}\nFix: {{ fix }}"
+	if got := run(t, rejectLike, map[string]any{"what": "Restored failure", "fix": "Run " + plain}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+		t.Fatalf("unspanned restored/transformed copy: violations = %v, want rejection", got)
+	}
+
+	// A call split across static and dynamic fragments (partial overlap with
+	// DynamicSpans) must never gain static or executable credit.
+	if got := run(t, "`recall(query={{ arg }})`", map[string]any{"arg": `"handle:1"`}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+		t.Fatalf("split static+dynamic call (arg): violations = %v, want rejection", got)
+	}
+	if got := run(t, "`recall({{ rest }}`", map[string]any{"rest": `query="handle:1")`}); len(got) != 1 || !strings.Contains(got[0], "neither authored whole nor host-built") {
+		t.Fatalf("split static+dynamic call (rest): violations = %v, want rejection", got)
+	}
+}

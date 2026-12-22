@@ -187,17 +187,21 @@ describe("tool-chicklet-titles", () => {
     expect(toolSummaryFields(part).title).toBe("git_status");
   });
 
-  it("renders historical retired edit-family receipts with distinct mapped and uncatalogued fallbacks", () => {
+  it("renders historical retired edit-family receipts preserving subject paths without promoting bodies", () => {
     const cases: Array<{
       tool: string;
       args: Record<string, unknown>;
       wantResolvedTitle: string | undefined;
       wantSummaryTitle: string;
     }> = [
-      // edit, replace_lines, and jq_edit map to command (which declares only the command key).
-      { tool: "edit", args: { path: "pkg/foo.go" }, wantResolvedTitle: undefined, wantSummaryTitle: "edit" },
-      { tool: "replace_lines", args: { path: "pkg/foo.go" }, wantResolvedTitle: undefined, wantSummaryTitle: "replace_lines" },
-      { tool: "jq_edit", args: { path: "cfg.json", query: ".a = 1" }, wantResolvedTitle: undefined, wantSummaryTitle: "jq_edit" },
+      // edit, replace_lines, and jq_edit map to command, whose declared key is command.
+      // Historical alias calls still surface their recorded subject path via catalog fallback keys.
+      { tool: "edit", args: { path: "pkg/foo.go", old_string: "a", new_string: "b" }, wantResolvedTitle: "pkg/foo.go", wantSummaryTitle: "pkg/foo.go" },
+      { tool: "replace_lines", args: { path: "pkg/foo.go", start_line: 1, end_line: 2, new_content: "b" }, wantResolvedTitle: "pkg/foo.go", wantSummaryTitle: "pkg/foo.go" },
+      { tool: "jq_edit", args: { path: "cfg.json", query: ".a = 1" }, wantResolvedTitle: "cfg.json", wantSummaryTitle: "cfg.json" },
+      // Body-only historical alias calls must not promote file bodies into chicklet titles.
+      { tool: "edit", args: { old_string: "a", new_string: "b" }, wantResolvedTitle: undefined, wantSummaryTitle: "edit" },
+      { tool: "replace_lines", args: { new_content: "secret body" }, wantResolvedTitle: undefined, wantSummaryTitle: "replace_lines" },
       // code_rewrite has no successor presentation mapping, so it uses FALLBACK_CHICKLET_TITLE_KEYS.
       {
         tool: "code_rewrite",

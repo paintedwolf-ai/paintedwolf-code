@@ -2,21 +2,17 @@ package workeroutcomes
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// maxPeerRejectionLineRunes bounds one peer rejection line in the feed.
-const maxPeerRejectionLineRunes = 160
 
 const peerRejectionFeedCap = 128
 
@@ -116,31 +112,45 @@ func pathFromFacts(facts guidance.ToolResultFacts) string {
 	return ""
 }
 
-func peerRejectSummary(code string, facts guidance.ToolResultFacts, content string) string {
+func authorizedProjectRelativePath(facts guidance.ToolResultFacts) string {
+	p := pathFromFacts(facts)
+	if p == "" || filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return ""
+	}
+	cleaned := filepath.Clean(p)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) || strings.HasPrefix(cleaned, "../") {
+		return ""
+	}
+	return p
+}
+
+// peerRejectSummary builds an authorized structured summary without falling back
+// to raw rejection content or leaking denied/outside paths.
+func peerRejectSummary(code string, facts guidance.ToolResultFacts, _ string) string {
 	code = strings.TrimSpace(code)
 	switch code {
 	case "READ_PATH_NOT_FOUND":
-		if path := pathFromFacts(facts); path != "" {
+		if path := authorizedProjectRelativePath(facts); path != "" {
 			return code + ": " + path + " does not exist in project scope"
 		}
+		return ""
+	case "SURVEY_PATH_ESCAPE":
+		return "Path outside authorized project root was refused"
 	case "DOOM_LOOP_REPEAT":
 		return "Identical tool call blocked — do not replay the same args"
+	default:
+		return ""
 	}
-	line := strings.TrimSpace(content)
-	if idx := strings.Index(line, "\n"); idx >= 0 {
-		line = strings.TrimSpace(line[:idx])
-	}
-	line = strings.TrimPrefix(line, hostmarker.Rejected)
-	line = strings.TrimSpace(line)
-	line = runeclamp.Fit(line, maxPeerRejectionLineRunes)
-	return line
 }
 
 func peerRejectRef(code string, facts guidance.ToolResultFacts) string {
-	if path := pathFromFacts(facts); path != "" {
-		return path
+	code = strings.TrimSpace(code)
+	if code == "READ_PATH_NOT_FOUND" {
+		if path := authorizedProjectRelativePath(facts); path != "" {
+			return path
+		}
 	}
-	return strings.TrimSpace(code)
+	return code
 }
 
 func (m *PeerRejectionFeed) RecordForChild(ctx context.Context, childSessionID, code, content string, facts guidance.ToolResultFacts) {
