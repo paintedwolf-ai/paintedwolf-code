@@ -55,6 +55,9 @@ const (
 	RefValue = snib.RefValue
 )
 
+// StringConstant identifies a resolved constant string.
+const StringConstant = snib.StringConstant
+
 // ObjectKind values re-exported from snib.
 const (
 	ObjType = snib.ObjType
@@ -62,6 +65,8 @@ const (
 
 // Core evaluation, anchor, and AST helpers re-exported from snib.
 var (
+	AcceptUse    = snib.AcceptUse
+	ReportUse    = snib.ReportUse
 	Evaluate     = snib.Evaluate
 	AnchorFunc   = snib.AnchorFunc
 	File         = snib.File

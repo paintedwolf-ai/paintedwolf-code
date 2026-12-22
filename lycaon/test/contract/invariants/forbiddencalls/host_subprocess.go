@@ -102,7 +102,8 @@ var hostSubprocess = []invariants.Invariant{{
 				}
 				call := ref.Node.(*ast.CallExpr)
 				if at, ok := subjectArg[ref.Object]; ok && at < len(call.Args) {
-					if subject, ok := r.ConstString(f, call.Args[at]); ok {
+					policy := invariants.AcceptUse("Forwarders pass the caller’s subject through. Check other uses at the call site.")
+					if subject, status := r.StringValue(f, r.Argument(call, at), policy); status == invariants.StringConstant {
 						if reason, forbidden := forbiddenHostLaunchSubjects[subject]; forbidden {
 							r.ReportAt(call.Pos(), "host subprocess %q: %s", subject, reason)
 						} else if !r.Exempt(subject) {

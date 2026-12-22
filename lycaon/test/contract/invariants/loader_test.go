@@ -229,8 +229,8 @@ func TestOnDemandSyntaxRepeatableAndConcurrent(t *testing.T) {
 				r.Fatalf("Declaration(tag) = %+v, want node in %s", d, f.Rel)
 			}
 			tagUse := fn.Body.List[0].(*ast.AssignStmt).Rhs[0]
-			if val, ok := r.ConstString(f, tagUse); !ok || val != "seeded" {
-				r.Fatalf("ConstString(tag) = (%q, %v), want (seeded, true)", val, ok)
+			if val, status := r.StringValue(f, tagUse, invariants.ReportUse("expected a constant tag")); status != invariants.StringConstant || val != "seeded" {
+				r.Fatalf("StringValue(tag) = (%q, %v), want a seeded constant", val, status)
 			}
 			if src := f.Source(r.Go(), fn.Name); src != "clean" {
 				r.Fatalf("Source(fn.Name) = %q, want clean", src)
