@@ -32,7 +32,7 @@ var security = []invariants.Invariant{{
 				dir, _ := r.StringValue(f, r.Argument(call, len(call.Args)-2), dynamic)
 				base, status := r.StringValue(f, r.Argument(call, len(call.Args)-1), dynamic)
 				if dir == settingsoverlay.DirName() && status == invariants.StringConstant && !strings.Contains(base, "/") && !contains(registered, base) {
-					r.ReportKey(f.Site(call.Pos()), call.Pos(), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
 				}
 			}, joinTargets...)
 		}
@@ -65,7 +65,7 @@ var security = []invariants.Invariant{{
 			f := r.GoFile(rel)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if id, ok := n.(*ast.Ident); ok && id.Name == "Equivalents" {
-					r.ReportAt(id.Pos(), "reads Equivalents")
+					r.ReportAt(id.Pos(), f.Site(id.Pos()), "reads Equivalents")
 				}
 				return true
 			})
@@ -91,7 +91,7 @@ var security = []invariants.Invariant{{
 			f.Funcs(func(fn *ast.FuncDecl) {
 				r.CallsTo(f, fn.Body, invariants.AcceptUse("a matcher alone receives no command"), func(call *ast.CallExpr, target invariants.Identity) {
 					if len(call.Args) > 0 && argLooksLikeCommandOrArgv(call.Args[0]) {
-						r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s matches %s.%s on a command or argv", fn.Name.Name, target.Pkg, target.Name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s matches %s.%s on a command or argv", fn.Name.Name, target.Pkg, target.Name)
 					}
 				}, matcherTargets...)
 			})
@@ -151,8 +151,8 @@ var approvalMint = []invariants.Invariant{{
 				r.RefsTo(f, lit, func(invariants.Reference) {
 					toolApproval = true
 				}, toolApprovalKind)
-				if toolApproval && !r.Exempt(f.Rel) {
-					r.ReportAt(lit.Pos(), "mints a tool_approval checkpoint outside the raise seams")
+				if toolApproval {
+					r.ReportAt(lit.Pos(), f.Rel, "mints a tool_approval checkpoint outside the raise seams")
 				}
 				return true
 			})
@@ -191,7 +191,7 @@ var runnerNeutrality = []invariants.Invariant{{
 					return
 				}
 				if recv, ok := sel.X.(*ast.SelectorExpr); ok && recv.Sel.Name == "Locations" && !invariants.Under(f, "internal/sensitivepath") {
-					r.ReportAt(call.Pos(), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", sel.Sel.Name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "Catalog.%s bypasses symlink resolution; use ClassifyResolved", sel.Sel.Name)
 				}
 			})
 		}
@@ -223,21 +223,21 @@ var trustChain = []invariants.Invariant{{
 				switch target.Name {
 				case "Getenv", "LookupEnv":
 					if literalArgMatches(call, mentionsProfile) {
-						r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s reads a profile from the environment", name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s reads a profile from the environment", name)
 					}
 				case "Open", "OpenFile", "ReadFile", "Readlink":
 					if literalArgMatches(call, mentionsProfile) || literalArgMatches(call, isStagingPath) {
-						r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s reads a profile from a file; pass it over the pipe", name)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s reads a profile from a file; pass it over the pipe", name)
 					}
 				}
 			}, osTargets...)
 			invariants.StringLits(fn.Body, func(lit *ast.BasicLit, value string) {
 				if strings.HasPrefix(value, "--") && !contains(trustChainHelperFlags, value) &&
 					(strings.Contains(value, "profile") || strings.Contains(value, "sandbox")) {
-					r.ReportAt(lit.Pos(), "%s passes the unknown helper flag %s", name, value)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s passes the unknown helper flag %s", name, value)
 				}
 				if isStagingPath(value) {
-					r.ReportAt(lit.Pos(), "%s names a profile staging path", name)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s names a profile staging path", name)
 				}
 			})
 		}
@@ -246,7 +246,7 @@ var trustChain = []invariants.Invariant{{
 
 func literalArgMatches(call *ast.CallExpr, match func(string) bool) bool {
 	for _, arg := range call.Args {
-		if value, ok := invariants.StringLit(arg); ok && match(value) {
+		if value, ok := invariants.LiteralString(arg); ok && match(value) {
 			return true
 		}
 	}

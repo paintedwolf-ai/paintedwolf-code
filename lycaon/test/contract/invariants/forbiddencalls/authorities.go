@@ -215,7 +215,7 @@ var confinement = []invariants.Invariant{{
 					consulted = consulted || node.Name == "AttachedWriteRootRefused" && invariants.Under(f, "internal/confine")
 				case *ast.CompositeLit:
 					if !invariants.Under(f, "internal/confine") && invariants.TypeName(node.Type) == "Confinement" && literalRoots(node) {
-						r.ReportAt(node.Pos(), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
 					}
 				}
 				return true
@@ -264,8 +264,8 @@ var confinement = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/confine") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				for _, needle := range []string{"/pkg/mod/", ".npm", ".cargo", "GOPATH", "GOCACHE"} {
-					if strings.Contains(value, needle) && !r.Exempt(f.Rel) {
-						r.ReportAt(lit.Pos(), "names the ecosystem cache %s", needle)
+					if strings.Contains(value, needle) {
+						r.ReportAt(lit.Pos(), f.Rel, "names the ecosystem cache %s", needle)
 					}
 				}
 			})

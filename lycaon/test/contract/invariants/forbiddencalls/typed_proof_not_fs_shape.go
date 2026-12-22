@@ -30,10 +30,7 @@ var typedProofNotFSShape = []invariants.Invariant{{
 		)
 		for _, f := range files {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if r.Exempt(f.Rel) {
-					return
-				}
-				r.ReportAt(ref.Pos, "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", ref.Object)
+				r.ReportAt(ref.Pos, f.Rel, "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", ref.Object)
 			}, targets...)
 			// Match Readdir and Readdirnames by name because interfaces and other
 			// file-like types share these method names beyond *os.File.
@@ -42,10 +39,7 @@ var typedProofNotFSShape = []invariants.Invariant{{
 				if name != "Readdir" && name != "Readdirnames" {
 					return
 				}
-				if r.Exempt(f.Rel) {
-					return
-				}
-				r.ReportAt(call.Pos(), "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", name)
+				r.ReportAt(call.Pos(), f.Rel, "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", name)
 			})
 		}
 	},

@@ -34,7 +34,7 @@ var debugCapture = []invariants.Invariant{{
 			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if names[value] {
-					r.ReportAt(lit.Pos(), "spells %s; use internal/debugpaths", value)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "spells %s; use internal/debugpaths", value)
 				}
 			})
 		}
@@ -73,7 +73,7 @@ var debugSwitch = []invariants.Invariant{{
 					}
 				}, enabledTarget)
 				if !delegates {
-					r.ReportAt(fn.Pos(), "%s must return debugpaths.Enabled(...)", fn.Name.Name)
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s must return debugpaths.Enabled(...)", fn.Name.Name)
 				}
 			})
 		}
@@ -102,7 +102,7 @@ var debugSwitch = []invariants.Invariant{{
 					}
 					env := constant.StringVal(tv.Value)
 					if env == debugpaths.FullDebugEnv || strings.HasPrefix(env, "LYCAON_") && strings.HasSuffix(env, "_DEBUG") {
-						r.ReportKey(f.Site(call.Pos()), call.Pos(), "os.Getenv(%q); read it through debugpaths", env)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.Getenv(%q); read it through debugpaths", env)
 					}
 				}, getenv)
 			}
@@ -122,7 +122,7 @@ var overlayDir = []invariants.Invariant{{
 			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if value == name {
-					r.ReportAt(lit.Pos(), "spells the overlay directory %q; use settingsoverlay.DirName()", name)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "spells the overlay directory %q; use settingsoverlay.DirName()", name)
 				}
 			})
 		}
@@ -165,7 +165,7 @@ var frontendText = []invariants.Invariant{{
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				bin, ok := n.(*ast.BinaryExpr)
 				if ok && bin.Op == token.ADD && (isElisionMarker(bin.X) || isElisionMarker(bin.Y)) && (slicesString(bin.X) || slicesString(bin.Y)) {
-					r.ReportAt(bin.Pos(), "cuts text by offset and appends an elision marker; use internal/runeclamp")
+					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "cuts text by offset and appends an elision marker; use internal/runeclamp")
 				}
 				return true
 			})
@@ -186,7 +186,7 @@ var frontendText = []invariants.Invariant{{
 		userHomeDir := invariants.Identity{Pkg: "os", Name: "UserHomeDir"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/visual") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "os.UserHomeDir; inject the artifacts directory")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.UserHomeDir; inject the artifacts directory")
 			}, userHomeDir)
 			for _, needle := range needles {
 				if strings.Contains(string(f.Bytes()), needle) {
@@ -198,7 +198,7 @@ var frontendText = []invariants.Invariant{{
 }}
 
 func isElisionMarker(expr ast.Expr) bool {
-	value, ok := invariants.StringLit(expr)
+	value, ok := invariants.LiteralString(expr)
 	return ok && (value == "…" || value == "...")
 }
 

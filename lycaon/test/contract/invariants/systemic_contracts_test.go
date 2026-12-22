@@ -34,6 +34,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 		want      invariantstest.Outcome
 		wantFile  string
 		wantLine  int
+		wantKey   string
 	}{
 		"clean contract suite": {want: invariantstest.Passes},
 		"seeded runtime.GC in contract test": {
@@ -43,6 +44,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/sample/sample_test.go",
 			wantLine: 9,
+			wantKey:  "TestSeeded",
 		},
 		"aliased runtime import in shared helper": {
 			overrides: map[string]string{
@@ -51,6 +53,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "pkg/testcorpus/corpus.go",
 			wantLine: 5,
+			wantKey:  "Load",
 		},
 		"debug.FreeOSMemory in contract helper": {
 			overrides: map[string]string{
@@ -59,6 +62,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/internal/helper/helper.go",
 			wantLine: 5,
+			wantKey:  "Scavenge",
 		},
 		"aliased debug.FreeOSMemory in contract test": {
 			overrides: map[string]string{
@@ -67,6 +71,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/sample/sample_test.go",
 			wantLine: 5,
+			wantKey:  "helper",
 		},
 		"dot-imported runtime.GC": {
 			overrides: map[string]string{
@@ -75,6 +80,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/sample/sample_test.go",
 			wantLine: 5,
+			wantKey:  "helper",
 		},
 		"local GC function shadowing dot-imported runtime": {
 			overrides: map[string]string{
@@ -89,6 +95,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/sample/sample_test.go",
 			wantLine: 10,
+			wantKey:  "helper",
 		},
 		"if-initializer shadows runtime import only inside if and genuine call after is caught": {
 			overrides: map[string]string{
@@ -97,6 +104,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/sample/sample_test.go",
 			wantLine: 13,
+			wantKey:  "helper",
 		},
 		"if-initializer shadows dot-imported GC only inside if and genuine call after is caught": {
 			overrides: map[string]string{
@@ -105,6 +113,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/sample/sample_test.go",
 			wantLine: 9,
+			wantKey:  "helper",
 		},
 		"shadowed runtime and debug identifiers": {
 			overrides: map[string]string{
@@ -134,7 +143,7 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(forcedGCTree, tc.overrides)), gcRule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if tc.wantFile != "" {
-				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
+				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, tc.wantFile+":"+tc.wantKey)
 			}
 		})
 	}
@@ -158,6 +167,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 		want      invariantstest.Outcome
 		wantFile  string
 		wantLine  int
+		wantKey   string
 	}{
 		"clean memos": {want: invariantstest.Passes},
 		"seeded write to nested onceValue field outside once.Do": {
@@ -167,6 +177,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/invariants/release.go",
 			wantLine: 4,
+			wantKey:  "Release",
 		},
 		"seeded write to direct onceValue field in clear method": {
 			overrides: map[string]string{
@@ -175,6 +186,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/invariants/clear.go",
 			wantLine: 5,
+			wantKey:  "Clear",
 		},
 		"unguarded sync.Once reset in branch does not exempt write": {
 			overrides: map[string]string{
@@ -183,6 +195,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/invariants/unsafe_reset.go",
 			wantLine: 10,
+			wantKey:  "UnsafeReset",
 		},
 		"renamed fields and distinct result type with aliased sync import": {
 			overrides: map[string]string{
@@ -191,6 +204,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/internal/cache/memo.go",
 			wantLine: 18,
+			wantKey:  "Drop",
 		},
 		"distinct receiver written inside another instance once.Do": {
 			overrides: map[string]string{
@@ -199,6 +213,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/internal/cache/distinct.go",
 			wantLine: 15,
+			wantKey:  "Corrupt",
 		},
 		"legitimate caller-local release": {
 			overrides: map[string]string{
@@ -224,7 +239,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(onceMemoTree, tc.overrides)), memoRule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if tc.wantFile != "" {
-				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
+				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, tc.wantFile+":"+tc.wantKey)
 			}
 		})
 	}
@@ -401,7 +416,7 @@ func TestSharedAnalysisRepeatedRunsPreserveFindingsAndLoadOnce(t *testing.T) {
 
 	// Seeded violations must be non-empty so two empty runs cannot pass.
 	invariantstest.ExpectSites(t, forward[gcRule.Name].violations, []invariants.Finding{
-		{File: "test/contract/sample/seeded_test.go", Line: 5},
+		{File: "test/contract/sample/seeded_test.go", Line: 5, Key: "test/contract/sample/seeded_test.go:seeded"},
 	})
 	invariantstest.ExpectSites(t, forward[pongoRule.Name].violations, []invariants.Finding{
 		{File: "internal/fixture/render.go", Line: 6, Key: "internal/fixture/render.go:example"},
@@ -503,7 +518,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 						}
 						if res := r.ResolveCall(f, call); res.IsResolved() &&
 							res.Object.Pkg == "github.com/flosch/pongo2/v6" && res.Object.Name == "Execute" {
-							r.ReportAt(call.Pos(), "direct pongo2.Template.Execute bypasses pongoplain.Execute")
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "direct pongo2.Template.Execute bypasses pongoplain.Execute")
 						}
 						return true
 					})

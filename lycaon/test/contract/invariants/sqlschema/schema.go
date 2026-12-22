@@ -42,7 +42,7 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 	for _, f := range r.GoFiles(invariants.Production, "internal", "pkg") {
 		for _, match := range statements.FindAllIndex(f.Bytes(), -1) {
 			pos := r.Go().Fset.File(f.Syntax().Pos()).Pos(match[0])
-			r.ReportKey(f.Site(pos), pos, "deletes sessions outside db.DeleteSessionTreeOnly")
+			r.ReportAt(pos, f.Site(pos), "deletes sessions outside db.DeleteSessionTreeOnly")
 		}
 	}
 	for _, f := range r.Tree("lycaon/internal", ".sql") {
@@ -142,7 +142,7 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 			}
 			for _, ddl := range []string{"ALTER TABLE", "CREATE TABLE", "CREATE INDEX", "DROP COLUMN"} {
 				if strings.Contains(lit.Value, ddl) {
-					r.ReportKey(f.Rel, lit.Pos(), "contains %q, edit schema.sql instead", ddl)
+					r.ReportAt(lit.Pos(), f.Rel, "contains %q, edit schema.sql instead", ddl)
 					break
 				}
 			}

@@ -106,7 +106,7 @@ func checkToolGate(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) {
 				}
 				value, status := r.StringValue(f, side[1], invariants.AcceptUse("comparing runtime identifiers does not hardcode a tool"))
 				if status == invariants.StringConstant {
-					r.ReportKey(f.Site(node.Pos()), node.Pos(), "gates capability preflight on the tool name %q", value)
+					r.ReportAt(node.Pos(), f.Site(node.Pos()), "gates capability preflight on the tool name %q", value)
 				}
 			}
 		}

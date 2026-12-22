@@ -96,20 +96,20 @@ var hostSubprocess = []invariants.Invariant{{
 					policy := invariants.AcceptUse("Forwarders pass the caller’s subject through. Check other uses at the call site.")
 					if subject, status := r.StringValue(f, r.Argument(call, at), policy); status == invariants.StringConstant {
 						if reason, forbidden := forbiddenHostLaunchSubjects[subject]; forbidden {
-							r.ReportKey(f.Site(call.Pos()), call.Pos(), "host subprocess %q: %s", subject, reason)
-						} else if !r.Exempt(subject) {
-							r.ReportKey(f.Site(call.Pos()), call.Pos(), "host subprocess %q is not in the inventory; use native Go or record why", subject)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "host subprocess %q: %s", subject, reason)
+						} else {
+							r.ReportAt(call.Pos(), subject, "host subprocess %q is not in the inventory; use native Go or record why", subject)
 						}
 					} else if !posInBodies(forwarderBodies, call.Pos()) {
-						r.ReportKey(f.Site(call.Pos()), call.Pos(), "host subprocess subject is not a constant; its arguments cannot be checked")
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "host subprocess subject is not a constant; its arguments cannot be checked")
 					}
 				}
 			}, forwarderTargets...)
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				for _, arg := range call.Args {
-					if value, ok := invariants.StringLit(arg); ok {
+					if value, ok := invariants.LiteralString(arg); ok {
 						if reason, forbidden := forbiddenCommandBinaries[path.Base(value)]; forbidden {
-							r.ReportAt(call.Pos(), "invokes %q: %s", value, reason)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "invokes %q: %s", value, reason)
 						}
 					}
 				}

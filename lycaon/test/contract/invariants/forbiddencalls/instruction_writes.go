@@ -29,7 +29,7 @@ func checkInstructionWrites(r *invariants.Run) {
 				dst = qualifiedRelativePath(dst)
 			}
 			if dst != nil && instructionPath(r, f, dst) {
-				r.ReportKey(f.Site(call.Pos()), call.Pos(), "writes AGENTS.md outside the reviewed file-change path")
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "writes AGENTS.md outside the reviewed file-change path")
 			}
 		}, writers...)
 	}

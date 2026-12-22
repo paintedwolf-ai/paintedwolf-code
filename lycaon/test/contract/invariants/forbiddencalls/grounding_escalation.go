@@ -38,7 +38,7 @@ var groundingEscalation = []invariants.Invariant{{
 			return true
 		})
 		if !checksMode {
-			r.ReportAt(ambientFn.Pos(), "AmbientGroundingCoordinator.IsEscalated does not check EscalateMode; advisory modes (warn/flag) must never refuse")
+			r.ReportAt(ambientFn.Pos(), "AmbientGroundingCoordinator.IsEscalated", "AmbientGroundingCoordinator.IsEscalated does not check EscalateMode; advisory modes (warn/flag) must never refuse")
 		}
 
 		calls := 0
@@ -50,10 +50,10 @@ var groundingEscalation = []invariants.Invariant{{
 					return
 				}
 				calls++
-				if modeAwareEscalationReaders[f.Rel] || r.Exempt(f.Rel) {
+				if modeAwareEscalationReaders[f.Rel] {
 					return
 				}
-				r.ReportAt(call.Pos(), "IsEscalated called outside registered mode-aware paths; register a mode-aware guard in GB10 I5")
+				r.ReportAt(call.Pos(), f.Rel, "IsEscalated called outside registered mode-aware paths; register a mode-aware guard in GB10 I5")
 			})
 		}
 		r.Expect(calls, "calls to IsEscalated")

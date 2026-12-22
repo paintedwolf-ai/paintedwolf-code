@@ -30,11 +30,11 @@ func checkProgramNameFloor(r *invariants.Run, dirs ...string) {
 			switch node := n.(type) {
 			case *ast.CompositeLit:
 				if isProgramNameBoolMap(node) {
-					r.ReportAt(node.Pos(), "a map[string]bool of program names is a command-name floor")
+					r.ReportAt(node.Pos(), f.Site(node.Pos()), "a map[string]bool of program names is a command-name floor")
 				}
 			case *ast.SwitchStmt:
 				if switchOnFilepathBase(node.Tag, locals) && switchHasProgramNameCases(node) {
-					r.ReportAt(node.Pos(), "switches on a program name from filepath.Base")
+					r.ReportAt(node.Pos(), f.Site(node.Pos()), "switches on a program name from filepath.Base")
 				}
 			}
 			return true
@@ -241,7 +241,7 @@ var templates = []invariants.Invariant{{
 			if !inside {
 				r.CallsTo(f, f.Syntax(), invariants.ReportUse("pongoplain.Compile used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, _ invariants.Identity) {
 					if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
-						r.ReportKey(f.Site(call.Pos()), call.Pos(), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
 					}
 				}, compileTarget)
 			}
@@ -255,14 +255,14 @@ var templates = []invariants.Invariant{{
 				if _, isType := pongo.Scope().Lookup(ref.Object.Name).(*types.TypeName); isType {
 					return
 				}
-				r.ReportKey(f.Site(ref.Pos), ref.Pos, "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "pongo2.%s outside internal/pongoplain carries no tag ceiling", ref.Object.Name)
 			})
 			r.CallsTo(f, f.Syntax(), invariants.ReportUse("template method used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, id invariants.Identity) {
 				switch id.Recv {
 				case "Template":
-					r.ReportKey(f.Site(call.Pos()), call.Pos(), ".%s renders outside pongoplain.Execute", id.Name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), ".%s renders outside pongoplain.Execute", id.Name)
 				case "TemplateSet":
-					r.ReportKey(f.Site(call.Pos()), call.Pos(), ".%s re-opens a template set after pongoplain built its ceiling", id.Name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), ".%s re-opens a template set after pongoplain built its ceiling", id.Name)
 				}
 			}, pongoMethodTargets...)
 		}

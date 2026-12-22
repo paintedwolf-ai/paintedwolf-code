@@ -46,8 +46,8 @@ var guidanceEmission = []invariants.Invariant{{
 						if !strings.HasSuffix(name.Name, "Hint") || i >= len(value.Values) {
 							continue
 						}
-						if _, ok := invariants.StringLit(value.Values[i]); ok {
-							r.ReportAt(name.Pos(), "const %s holds hint prose; use the hint registry", name.Name)
+						if _, ok := invariants.LiteralString(value.Values[i]); ok {
+							r.ReportAt(name.Pos(), f.Site(name.Pos()), "const %s holds hint prose; use the hint registry", name.Name)
 						}
 					}
 				}
@@ -76,8 +76,8 @@ var catalogCopy = []invariants.Invariant{{
 		windows := catalogCopyWindows(r)
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				if source, ok := matchCatalogCopy(value, windows); ok && !r.Exempt(f.Rel) {
-					r.ReportAt(lit.Pos(), "restates catalog copy from %s; render the catalog body", source)
+				if source, ok := matchCatalogCopy(value, windows); ok {
+					r.ReportAt(lit.Pos(), f.Rel, "restates catalog copy from %s; render the catalog body", source)
 				}
 			})
 		}
@@ -155,7 +155,7 @@ var prose = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		f := r.GoFile("internal/mcp/call_envelope.go")
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			r.ReportAt(ref.Pos, "strings.%s classifies error prose", ref.Object.Name)
+			r.ReportAt(ref.Pos, f.Site(ref.Pos), "strings.%s classifies error prose", ref.Object.Name)
 		},
 			invariants.Identity{Pkg: "strings", Name: "Contains"},
 			invariants.Identity{Pkg: "strings", Name: "ContainsAny"},
@@ -201,7 +201,7 @@ var userText = []invariants.Invariant{{
 							continue
 						}
 						if t := pkg.Info.TypeOf(sel.X); t != nil && types.Implements(t, errType) {
-							r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s over an error's text; use typed sentinels and errors.Is", target.Name)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s over an error's text; use typed sentinels and errors.Is", target.Name)
 						}
 					}
 				}, probeTargets...)
@@ -231,7 +231,7 @@ var userText = []invariants.Invariant{{
 					sinks = sinks || deliversGuidance(r, f, call)
 				})
 				if probes && sinks {
-					r.ReportKey(f.Site(fn.Pos()), fn.Pos(), "%s probes user text and reaches a behavior sink", fn.Name.Name)
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s probes user text and reaches a behavior sink", fn.Name.Name)
 				}
 			})
 		}
@@ -265,7 +265,7 @@ func probesNewline(name string, call *ast.CallExpr) bool {
 	if name != "Contains" || len(call.Args) < 2 {
 		return false
 	}
-	value, _ := invariants.StringLit(call.Args[1])
+	value, _ := invariants.LiteralString(call.Args[1])
 	return value == "\n"
 }
 

@@ -22,7 +22,7 @@ var testInfrastructure = []invariants.Invariant{{
 				continue
 			}
 			r.PackageRefs(f, f.Syntax(), "go.uber.org/goleak", func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
 			})
 		}
 	},
@@ -40,7 +40,7 @@ var testInfrastructure = []invariants.Invariant{{
 					if sel, ok := n.(*ast.SelectorExpr); ok {
 						switch sel.Sel.Name {
 						case "LoadRegistryFromConfigRoot", "SetGuidanceRenderer", "TestingEnableBundledBinary":
-							r.ReportAt(sel.Pos(), "TestMain repeats %s; route it through internal/testsetup", sel.Sel.Name)
+							r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "TestMain repeats %s; route it through internal/testsetup", sel.Sel.Name)
 						}
 					}
 					return true
@@ -103,9 +103,7 @@ var testInfrastructure = []invariants.Invariant{{
 				if ref.Use == invariants.RefCall && len(ref.Node.(*ast.CallExpr).Args) == 0 {
 					return
 				}
-				if !r.Exempt(f.Rel) {
-					r.ReportAt(ref.Pos, "direct db.Open; use testdbfixture")
-				}
+				r.ReportAt(ref.Pos, f.Rel, "direct db.Open; use testdbfixture")
 			}, dbOpen)
 		}
 	},
@@ -123,11 +121,11 @@ var testInfrastructure = []invariants.Invariant{{
 				name := strings.ToLower(fn.Name.Name)
 				switch {
 				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "moduleroot"):
-					r.ReportAt(fn.Pos(), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
 				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
-					r.ReportAt(fn.Pos(), "%s; use testutil.CheckoutRoot", fn.Name.Name)
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use testutil.CheckoutRoot", fn.Name.Name)
 				case fn.Name.Name == "initGitRepo" && !invariants.Under(f, "internal/git"):
-					r.ReportAt(fn.Pos(), "initGitRepo; use internal/testutil/gittest")
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "initGitRepo; use internal/testutil/gittest")
 				}
 			})
 			if invariants.Under(f, "internal/git", "internal/testutil/gittest") {
@@ -139,7 +137,7 @@ var testInfrastructure = []invariants.Invariant{{
 					first++
 				}
 				if initializesRepository(r, f, call, first) {
-					r.ReportKey(f.Site(call.Pos()), call.Pos(), "runs git init, use internal/testutil/gittest")
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "runs git init, use internal/testutil/gittest")
 				}
 			},
 				invariants.Identity{Pkg: "os/exec", Name: "Command"},
@@ -288,9 +286,6 @@ func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFil
 		if name == "TestMain" || (!strings.HasPrefix(name, "Test") && !strings.HasPrefix(name, "Fuzz") && !strings.HasPrefix(name, "Benchmark")) {
 			continue
 		}
-		if r.Exempt(funcRel[name]) {
-			continue
-		}
 		visited := map[string]bool{name: true}
 		queue := []string{name}
 		for len(queue) > 0 {
@@ -298,9 +293,9 @@ func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFil
 			queue = queue[1:]
 			if unheldDirectAuth[cur] {
 				if cur == name {
-					r.ReportAt(pos, "%s calls hoststate authority accessor outside a verified HoldAuthorityMemos span", name)
+					r.ReportAt(pos, funcRel[name], "%s calls hoststate authority accessor outside a verified HoldAuthorityMemos span", name)
 				} else {
-					r.ReportAt(pos, "%s reaches hoststate authority accessor via %s outside a verified HoldAuthorityMemos span", name, cur)
+					r.ReportAt(pos, funcRel[name], "%s reaches hoststate authority accessor via %s outside a verified HoldAuthorityMemos span", name, cur)
 				}
 				break
 			}
@@ -540,7 +535,7 @@ var surveyTools = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/survey", "internal/tools/native/jq") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "%s; take it from safecmd", ref.Object)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s; take it from safecmd", ref.Object)
 			}, bannedTargets...)
 			for _, decl := range f.Syntax().Decls {
 				gen, ok := decl.(*ast.GenDecl)
@@ -552,7 +547,7 @@ var surveyTools = []invariants.Invariant{{
 						if !isHostCapName(name.Name) || (gen.Tok == token.VAR && r.Exempt(f.Rel+":"+name.Name)) {
 							continue
 						}
-						r.ReportAt(name.Pos(), "redeclares %s; use safecmd", name.Name)
+						r.ReportAt(name.Pos(), f.Site(name.Pos()), "redeclares %s; use safecmd", name.Name)
 					}
 				}
 			}
@@ -570,7 +565,7 @@ var surveyTools = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native", "internal/repomap", "internal/workspace", "internal/sandbox") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportKey(f.Site(ref.Pos), ref.Pos, "raw %s, walk through sandbox.SurveyWalk", ref.Object)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "raw %s, walk through sandbox.SurveyWalk", ref.Object)
 			}, walkDirTargets...)
 		}
 	},
@@ -605,7 +600,7 @@ var toolIngest = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
 			r.CallsTo(f, f.Syntax(), invariants.ReportUse("os.ReadFile used as a value cannot prove a size bound"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if !boundedRead(r, f, call) {
-					r.ReportKey(f.Site(call.Pos()), call.Pos(), "reads a whole file without bounding its size")
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "reads a whole file without bounding its size")
 				}
 			}, readFile)
 		}
@@ -624,7 +619,7 @@ var toolOutcomes = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "states %s; return a coded refusal", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "states %s; return a coded refusal", ref.Object.Name)
 			}, targets...)
 		}
 	},

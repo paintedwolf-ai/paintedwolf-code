@@ -28,9 +28,7 @@ var hostDoors = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/tools/native" }, "internal/tools/native") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !r.Exempt(f.Rel) {
-					r.ReportAt(ref.Pos, "reads ChangedPaths; narrow through session authorship in git_commit_staging.go")
-				}
+				r.ReportAt(ref.Pos, f.Rel, "reads ChangedPaths; narrow through session authorship in git_commit_staging.go")
 			}, changedPaths)
 		}
 	},
@@ -47,7 +45,7 @@ var hostDoors = []invariants.Invariant{{
 					return
 				}
 				if contains(modelPolicyWrites, sel.Sel.Name) || isPolicyStoreWrite(sel, sel.Sel.Name) {
-					r.ReportAt(call.Pos(), "%s writes device configuration from boot, wipe or recovery", sel.Sel.Name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s writes device configuration from boot, wipe or recovery", sel.Sel.Name)
 				}
 			})
 		}
@@ -63,8 +61,8 @@ var hostDoors = []invariants.Invariant{{
 				continue
 			}
 			f.Funcs(func(fn *ast.FuncDecl) {
-				if walksDotSeparatedPath(r, f, fn.Body) && !r.Exempt(f.Rel+":"+fn.Name.Name) {
-					r.ReportKey(f.Site(fn.Pos()), fn.Pos(), "%s walks a dotted path; call conditions.DotPathGet", fn.Name.Name)
+				if walksDotSeparatedPath(r, f, fn.Body) {
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s walks a dotted path; call conditions.DotPathGet", fn.Name.Name)
 				}
 			})
 		}
@@ -86,12 +84,12 @@ var hostDoors = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "http.%s has no deadline; use internal/httpclient", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "http.%s has no deadline; use internal/httpclient", ref.Object.Name)
 			}, unboundedHTTP...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if lit, ok := n.(*ast.CompositeLit); ok && len(lit.Elts) == 0 && invariants.TypeName(lit.Type) == "Client" {
 					if id, ok := r.Qualified(f, lit.Type); ok && id.Is("net/http", "Client") {
-						r.ReportAt(lit.Pos(), "http.Client{} has no deadline; use internal/httpclient")
+						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "http.Client{} has no deadline; use internal/httpclient")
 					}
 				}
 				return true
@@ -178,7 +176,7 @@ var egressSeams = []invariants.Invariant{{
 				}
 			}, invariants.Identity{Pkg: webresearchPkg, Name: step[1]})
 			if !calls {
-				r.ReportAt(fn.Pos(), "%s must call %s", step[0], step[1])
+				r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s must call %s", step[0], step[1])
 			}
 		}
 		httpBypassTargets := []invariants.Identity{
@@ -187,7 +185,7 @@ var egressSeams = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/webresearch") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "http.%s bypasses the guarded transport", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "http.%s bypasses the guarded transport", ref.Object.Name)
 			}, httpBypassTargets...)
 		}
 	},
@@ -213,11 +211,11 @@ var egressSeams = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "calls %s; ask trimCommandLine, trimmedEdge or argSeparator", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "calls %s; ask trimCommandLine, trimmedEdge or argSeparator", ref.Object.Name)
 			}, whitespaceTargets...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if v, ok := n.(*ast.BasicLit); ok && v.Kind == token.CHAR && isWhitespaceRune(v.Value) {
-					r.ReportAt(v.Pos(), "names the whitespace literal %s; ask argSeparator or trimmedEdge", v.Value)
+					r.ReportAt(v.Pos(), f.Site(v.Pos()), "names the whitespace literal %s; ask argSeparator or trimmedEdge", v.Value)
 				}
 				return true
 			})

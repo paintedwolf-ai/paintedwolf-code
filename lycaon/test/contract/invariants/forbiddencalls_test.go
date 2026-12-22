@@ -387,7 +387,7 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "")
+	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "internal/tools/native/survey/find.go:find")
 }
 
 func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
@@ -419,7 +419,7 @@ func EncodeLock() {}
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/api/extensionadmin/extensions.go", 5, "")
+	invariantstest.ExpectSite(t, res.Violations, "internal/api/extensionadmin/extensions.go", 5, "internal/api/extensionadmin/extensions.go:handle")
 }
 
 func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {

@@ -21,13 +21,13 @@ var gitDoor = []invariants.Invariant{{
 			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.Contains(value, "/usr/bin/git") {
-					r.ReportAt(lit.Pos(), "literal /usr/bin/git")
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "literal /usr/bin/git")
 				}
 			})
 		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			for _, finding := range scanGitOneDoor(f, invariants.Under(f, "internal/gitexec")) {
-				r.ReportAt(finding.pos, "%s", finding.what)
+				r.ReportAt(finding.pos, f.Site(finding.pos), "%s", finding.what)
 			}
 		}
 	},
@@ -202,7 +202,7 @@ var gitArgv = []invariants.Invariant{{
 					if argvConstant(elt) || terminated || leftmostIsStringConstant(elt) || i > 0 && argvFlagLiteral(lit.Elts[i-1]) {
 						continue
 					}
-					r.ReportAt(elt.Pos(), "caller value in an option position; insert gitargv.EndOfOptions before it")
+					r.ReportAt(elt.Pos(), f.Site(elt.Pos()), "caller value in an option position; insert gitargv.EndOfOptions before it")
 				}
 			}, gitRun)
 		}
@@ -212,7 +212,7 @@ var gitArgv = []invariants.Invariant{{
 
 // isArgvTerminator reports gitargv.EndOfOptions or a literal "--".
 func isArgvTerminator(r *invariants.Run, f *invariants.GoFile, e ast.Expr) bool {
-	if value, ok := invariants.StringLit(e); ok {
+	if value, ok := invariants.LiteralString(e); ok {
 		return value == "--"
 	}
 	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)

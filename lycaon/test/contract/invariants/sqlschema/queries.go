@@ -39,7 +39,7 @@ func doesNotReturnErrNoRows(r *invariants.Run) {
 			}
 			for _, res := range ret.Results {
 				if isErrNoRows(r, f, res, errNoRows) {
-					r.ReportAt(res.Pos(), "returns sql.ErrNoRows; map it to a typed domain error or (nil, nil)")
+					r.ReportAt(res.Pos(), f.Site(res.Pos()), "returns sql.ErrNoRows; map it to a typed domain error or (nil, nil)")
 				}
 			}
 			return true
@@ -62,7 +62,7 @@ func errNoRowsMatchedWithErrorsIs(r *invariants.Run) {
 			}
 			for _, side := range []ast.Expr{bin.X, bin.Y} {
 				if isErrNoRows(r, f, side, errNoRows) {
-					r.ReportAt(bin.Pos(), "compares with sql.ErrNoRows; use errors.Is(err, sql.ErrNoRows) or db.IsNoRows(err)")
+					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "compares with sql.ErrNoRows; use errors.Is(err, sql.ErrNoRows) or db.IsNoRows(err)")
 				}
 			}
 			return true
@@ -119,7 +119,7 @@ func productionSQLUsesContextAPIs(r *invariants.Run) {
 		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a method value does not execute a query"), func(call *ast.CallExpr, id invariants.Identity) {
 			message := "use " + id.Name + "Context(ctx, …) instead of " + id.Name
 			if _, status := r.StringValue(f, sqlArgument(r, f, call, 0), invariants.ReportUse(message)); status == invariants.StringConstant {
-				r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s", message)
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s", message)
 			}
 		}, targets...)
 	}
@@ -136,7 +136,7 @@ func noSQLStringInterpolation(r *invariants.Run) {
 		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a formatter value supplies no SQL"), func(call *ast.CallExpr, _ invariants.Identity) {
 			format, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("a runtime format cannot be identified as SQL"))
 			if status == invariants.StringConstant && sqlInFormat.MatchString(format) {
-				r.ReportKey(f.Site(call.Pos()), call.Pos(), "fmt.Sprintf builds SQL, bind values with ? placeholders (db.INPlaceholders for IN lists)")
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "fmt.Sprintf builds SQL, bind values with ? placeholders (db.INPlaceholders for IN lists)")
 			}
 		}, sprintf)
 	}
@@ -161,7 +161,7 @@ func storeLayerHasNoHandWrittenSQL(r *invariants.Run) {
 		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a method value contains no query"), func(call *ast.CallExpr, _ invariants.Identity) {
 			query := sqlArgument(r, f, call, 1)
 			if _, status := r.StringValue(f, query, invariants.AcceptUse("runtime query selection does not itself declare fixed SQL")); status == invariants.StringConstant {
-				r.ReportKey(f.Site(call.Pos()), call.Pos(), "inline SQL in a store package, add the query to internal/db/queries and call the generated method")
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "inline SQL in a store package, add the query to internal/db/queries and call the generated method")
 			}
 		}, targets...)
 	}

@@ -53,7 +53,7 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 				if fn := f.EnclosingFunc(sel.Pos()); f.Dir == scopeDir && fn != nil && invariants.FuncName(fn) == boundary {
 					refs++
 				} else {
-					r.ReportAt(sel.Pos(), "%s.%s must be reached through %s", typeName, methodName, boundary)
+					r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "%s.%s must be reached through %s", typeName, methodName, boundary)
 				}
 				return true
 			})

@@ -29,7 +29,7 @@ var processSignals = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if !rawSignalAdapter(r, f) {
-					r.ReportAt(ref.Pos, "raw %s outside a process adapter; use osprocess", ref.Object)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "raw %s outside a process adapter; use osprocess", ref.Object)
 				}
 			}, targets...)
 		}

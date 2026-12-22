@@ -54,7 +54,7 @@ var prompts = []invariants.Invariant{{
 		frame := invariants.Identity{Pkg: datamarkPkg, Name: "Frame"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/webresearch", "internal/mcp", "internal/tools") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "a tool handler marks its own output; marking belongs to the message seam")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "a tool handler marks its own output; marking belongs to the message seam")
 			}, frame)
 		}
 	},
@@ -67,8 +67,8 @@ var prompts = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/coordinator") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				if contains(coordinatorSurfaceLiterals, value) && !r.Exempt(f.Rel) {
-					r.ReportAt(lit.Pos(), "surface or mode literal %q outside the flow catalog code", value)
+				if contains(coordinatorSurfaceLiterals, value) {
+					r.ReportAt(lit.Pos(), f.Rel, "surface or mode literal %q outside the flow catalog code", value)
 				}
 			})
 		}
@@ -93,13 +93,13 @@ var prompts = []invariants.Invariant{{
 				case id.Pkg == "math/rand" || id.Pkg == "math/rand/v2" || id.Pkg == "crypto/rand",
 					id.Pkg == "time" && (id.Name == "Now" || id.Name == "Since"),
 					id.Pkg == "github.com/google/uuid" && strings.HasPrefix(id.Name, "New"):
-					r.ReportKey(f.Site(call.Pos()), call.Pos(), "%s calls %s.%s on the stable prefix", fn.Name.Name, id.Pkg, id.Name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s calls %s.%s on the stable prefix", fn.Name.Name, id.Pkg, id.Name)
 				}
 			})
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				if loop, ok := n.(*ast.RangeStmt); ok && loop.Value != nil {
 					if id, ok := loop.X.(*ast.Ident); ok && (id.Name == "vars" || id.Name == "surfaceVars") {
-						r.ReportAt(loop.Pos(), "%s ranges over %s; iterate a sorted key copy", fn.Name.Name, id.Name)
+						r.ReportAt(loop.Pos(), f.Site(loop.Pos()), "%s ranges over %s; iterate a sorted key copy", fn.Name.Name, id.Name)
 					}
 				}
 				return true
@@ -160,7 +160,7 @@ var promptInputs = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/prompts") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "time.%s on the prompt render path; take the time as a parameter", ref.Object.Name)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "time.%s on the prompt render path; take the time as a parameter", ref.Object.Name)
 			}, wallClockTargets...)
 		}
 	},
@@ -175,7 +175,7 @@ var promptInputs = []invariants.Invariant{{
 			// caught alongside direct *Service calls.
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "SpawnChild" || name == "Prompt" {
-					r.ReportAt(call.Pos(), "calls %s on sessions directly", name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "calls %s on sessions directly", name)
 				}
 			})
 		}
@@ -190,7 +190,7 @@ var promptInputs = []invariants.Invariant{{
 			f := r.GoFile(rel)
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "Summarize" || name == "Compact" {
-					r.ReportAt(call.Pos(), "%s on the worker union", name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s on the worker union", name)
 				}
 			})
 		}
@@ -209,11 +209,11 @@ var workflowVersion = []invariants.Invariant{{
 				switch node := n.(type) {
 				case *ast.BinaryExpr:
 					if comparesWorkflowVersion(node) {
-						r.ReportAt(node.Pos(), "compares a workflow version")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "compares a workflow version")
 					}
 				case *ast.SwitchStmt:
 					if node.Tag != nil && isWorkflowVersionExpr(node.Tag) {
-						r.ReportAt(node.Pos(), "switches on a workflow version")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "switches on a workflow version")
 					}
 				case *ast.CallExpr:
 					hasVersionArg := false
@@ -224,7 +224,7 @@ var workflowVersion = []invariants.Invariant{{
 						}
 					}
 					if hasVersionArg && isProhibitedVersionFunc(r, f, node.Fun) {
-						r.ReportAt(node.Pos(), "parses or matches a workflow version")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "parses or matches a workflow version")
 					}
 				}
 				return true

@@ -39,7 +39,7 @@ var persistenceSharedDirs = []invariants.Invariant{{
 					if id.Name == "Remove" && !isSharedDirArg(r, f, r.Argument(call, 0), dirs) {
 						return
 					}
-					r.ReportKey(f.Site(call.Pos()), call.Pos(), "os.%s removes a shared directory outside designated pruners", id.Name)
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.%s removes a shared directory outside designated pruners", id.Name)
 				}, removeTargets...)
 			})
 		}

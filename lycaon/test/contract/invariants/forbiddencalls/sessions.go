@@ -45,9 +45,7 @@ var sessions = []invariants.Invariant{{
 					site = f.Dir + "." + invariants.FuncName(fn)
 				}
 				r.RefsTo(f, decl, func(ref invariants.Reference) {
-					if !r.Exempt(site) {
-						r.ReportAt(ref.Pos, "%s writes a compaction view outside the history service's publication paths", site)
-					}
+					r.ReportAt(ref.Pos, site, "%s writes a compaction view outside the history service's publication paths", site)
 				}, writeCompaction)
 			}
 		}
@@ -65,7 +63,7 @@ var sessions = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, gateProseScope...) {
 			for _, finding := range scanProseNeedles(r, f) {
-				r.ReportAt(finding.pos, "%s", finding.what)
+				r.ReportAt(finding.pos, f.Site(finding.pos), "%s", finding.what)
 			}
 		}
 	},
@@ -91,7 +89,7 @@ var sessions = []invariants.Invariant{{
 					return true
 				}
 				if _, status := r.StringValue(f, other, invariants.AcceptUse("comparing two live phases does not hardcode a name")); status == invariants.StringConstant {
-					r.ReportKey(f.Site(bin.Pos()), bin.Pos(), "compares CurrentPhase with a phase name")
+					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "compares CurrentPhase with a phase name")
 				}
 				return true
 			})
@@ -121,7 +119,7 @@ var sessions = []invariants.Invariant{{
 			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a matcher value has no prose needle"), func(call *ast.CallExpr, id invariants.Identity) {
 				for _, arg := range call.Args {
 					if needle, status := r.StringValue(f, arg, invariants.AcceptUse("runtime text does not embed a heuristic")); status == invariants.StringConstant && looksLikeProseNeedle(needle) {
-						r.ReportKey(f.Site(arg.Pos()), arg.Pos(), "prose matcher strings.%s(%q); branch on machine state", id.Name, needle)
+						r.ReportAt(arg.Pos(), f.Site(arg.Pos()), "prose matcher strings.%s(%q); branch on machine state", id.Name, needle)
 					}
 				}
 			}, matcherTargets...)
@@ -168,7 +166,7 @@ func scanProseNeedles(r *invariants.Run, f *invariants.GoFile) []proseFinding {
 				isProse = looksLikeProseRegex
 			}
 			for _, arg := range needleArgs(node, positions) {
-				if needle, ok := invariants.StringLit(arg); ok && isProse(needle) {
+				if needle, ok := invariants.LiteralString(arg); ok && isProse(needle) {
 					out = append(out, proseFinding{arg.Pos(), "prose needle " + pkg + "." + name + "(" + strconv.Quote(needle) +
 						"); branch on machine state or hoist a host-written marker to a named constant"})
 				}
@@ -202,7 +200,7 @@ func proseSliceLiteral(expr ast.Expr) []string {
 	}
 	var prose []string
 	for _, e := range cl.Elts {
-		value, ok := invariants.StringLit(e)
+		value, ok := invariants.LiteralString(e)
 		if !ok {
 			return nil
 		}
