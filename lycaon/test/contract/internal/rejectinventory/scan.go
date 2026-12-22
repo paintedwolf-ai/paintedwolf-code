@@ -144,7 +144,9 @@ func build(root string, opts Options) (Inventory, error) {
 			packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports,
 		Dir: root,
 	}
-	pkgs, err := packages.Load(cfg, opts.Patterns...)
+	// Imported export data can omit source positions for generated policy codes.
+	patterns := append(slices.Clone(opts.Patterns), policyCodeTree)
+	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
 		return Inventory{}, err
 	}

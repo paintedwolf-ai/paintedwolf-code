@@ -49,6 +49,9 @@ func fixtureInventory(t *testing.T) rejectinventory.Inventory {
 	t.Helper()
 	inv, err := rejectinventory.Scan(filepath.Join(contractcheck.RepoRoot(t), "lycaon"), rejectinventory.Options{Patterns: []string{fixturePackage}})
 	contractcheck.FailErr(t, "scan fixture emission sites", err)
+	if len(inv.Unresolved) > 0 || len(inv.Sites) == 0 {
+		t.Fatalf("incomplete fixture emission inventory: %+v", inv)
+	}
 	return inv
 }
 
