@@ -237,6 +237,26 @@ func BranchProcessRecorder(branchRoot string) func(pid int) error {
 	}
 }
 
+// BranchHasPrivateGitDivergence reports whether a branch's private Git history
+// diverged from its initial state (for example, a commit-only round with no
+// working-tree file changes).
+func BranchHasPrivateGitDivergence(ctx context.Context, branchRoot string) (bool, error) {
+	branchClaimsMu.RLock()
+	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
+	branchClaimsMu.RUnlock()
+	if ok && rec.layered == nil && rec.reopen != nil {
+		layered, err := rec.reopen(ctx)
+		if err != nil {
+			return false, fmt.Errorf("reopen materialized view: %w", err)
+		}
+		rec.layered = layered
+	}
+	if !ok || rec.layered == nil || rec.layered.services == nil || rec.layered.services.privateGit == nil {
+		return false, nil
+	}
+	return rec.layered.services.privateGit.HasDivergence(ctx, rec.layered.viewID)
+}
+
 // PublishBranchCheckpoint publishes a branch's private changes under the adapter's barrier. It runs at
 // worker completion, the boundary every view shares; only a mounted view has any other. handled is
 // false for a branch of an earlier format, whose changes its baseline captures instead.

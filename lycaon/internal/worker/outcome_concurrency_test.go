@@ -69,3 +69,64 @@ func TestConcurrentOutcomesSettleParentCycle(t *testing.T) {
 		t.Fatal("terminal results remain unacknowledged")
 	}
 }
+
+type countingOutcomeRecorder struct {
+	discardOutcomeRecorder
+	completes atomic.Int32
+	delivered atomic.Int32
+}
+
+func (r *countingOutcomeRecorder) OnWorkerComplete(context.Context, string, api.WorkerResult) error {
+	runtime.Gosched()
+	r.completes.Add(1)
+	return nil
+}
+
+func (r *countingOutcomeRecorder) OnOutcomeDelivered(context.Context, api.WorkerTask) {
+	r.delivered.Add(1)
+}
+
+// Invariant I32 (D61): concurrent deliveries of the same committed outcome
+// (executor publish + recovery tick) both succeed, and only the first projects
+// and releases the runtime.
+func TestDeliverOutcomeConcurrentDuplicateDeliversOnce(t *testing.T) {
+	ctx := t.Context()
+	queue := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
+	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
+		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue worker", err)
+	claimed, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker", err)
+	won, err := queue.Complete(ctx, claimed, api.WorkerResult{Status: "complete"})
+	testutil.FailErr(t, "complete worker", err)
+	if !won {
+		t.Fatal("lost worker claim")
+	}
+	task, ok := queue.Get(id)
+	if !ok {
+		t.Fatal("completed task missing")
+	}
+
+	recorder := &countingOutcomeRecorder{}
+	poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+	var group sync.WaitGroup
+	errs := make(chan error, 2)
+	start := make(chan struct{})
+	for range 2 {
+		group.Go(func() { <-start; errs <- poller.deliverOutcome(ctx, *task) })
+	}
+	close(start)
+	group.Wait()
+	close(errs)
+	for err := range errs {
+		testutil.FailErr(t, "deliver duplicate outcome", err)
+	}
+	if got := recorder.completes.Load(); got != 1 {
+		t.Fatalf("OnWorkerComplete calls = %d, want 1", got)
+	}
+	if got := recorder.delivered.Load(); got != 1 {
+		t.Fatalf("OnOutcomeDelivered calls = %d, want 1", got)
+	}
+}

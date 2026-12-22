@@ -130,7 +130,9 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Queue.SetRoundDeliveryHooks(r.roundCriteriaOutcomes, r.NotifySettledPlanCloseout)
 	worker.SetSettlementContinuation(r.Queue, r.Records, r.checkSettlementAdmission)
 	r.Executor.SettlementRounds = r.Records
-	r.wireWorkerBriefs(ctx, deps)
+	if deps.Sessions != nil && deps.Sessions.Manager != nil && deps.Sessions.Manager.Coordinator.Loading != nil {
+		deps.Sessions.Manager.Coordinator.Loading.SetWorkerBriefs(r.workerRoundBrief)
+	}
 
 	if err := r.configureWorkflow(deps); err != nil {
 		return err
@@ -138,19 +140,13 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	return r.wireWorkerContext(deps)
 }
 
-func (r *Runtime) wireWorkerBriefs(ctx context.Context, deps Dependencies) {
-	if deps.Sessions == nil || deps.Sessions.Manager == nil || deps.Sessions.Manager.Coordinator.Loading == nil {
-		return
+func (r *Runtime) workerRoundBrief(jobID string) (string, bool) {
+	readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	round, ok, err := r.Records.RoundByJob(readCtx, jobID)
+	if err != nil || !ok {
+		return "", false
 	}
-	baseCtx := context.WithoutCancel(ctx)
-	deps.Sessions.Manager.Coordinator.Loading.SetWorkerBriefs(func(jobID string) (string, bool) {
-		readCtx, cancel := context.WithTimeout(baseCtx, 3*time.Second)
-		defer cancel()
-		round, ok, err := r.Records.RoundByJob(readCtx, jobID)
-		if err != nil || !ok {
-			return "", false
-		}
-		brief := strings.TrimSpace(round.Brief)
-		return brief, brief != ""
-	})
+	brief := strings.TrimSpace(round.Brief)
+	return brief, brief != ""
 }

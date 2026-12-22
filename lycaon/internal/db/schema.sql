@@ -4953,7 +4953,7 @@ CREATE TABLE worker_rounds (
     -- The round ordinal admitted in this round's settlement; NULL when none was admitted.
     next_round INTEGER,
     -- Why a next round called for at settlement was not admitted; '' when none was refused.
-    next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('', 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_denied')),
+    next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('', 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap')),
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),

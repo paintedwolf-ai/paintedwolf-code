@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -172,6 +173,62 @@ func captureCheckpointGitState(
 	m.checkpoints[checkpointID] = cp
 	m.mu.Unlock()
 	return cp, nil
+}
+
+// HasDivergence reports whether any initialized private Git repository for
+// viewID (primary or secondary root) has diverged from its initial refs or HEAD
+// (e.g. a commit-only round that did not modify working-tree files).
+func (m *Manager) HasDivergence(ctx context.Context, viewID string) (bool, error) {
+	if diverged, err := m.viewHasDivergence(ctx, viewID); err != nil || diverged {
+		return diverged, err
+	}
+	for _, secondary := range m.SecondaryViews(viewID) {
+		if diverged, err := m.viewHasDivergence(ctx, secondary); err != nil || diverged {
+			return diverged, err
+		}
+	}
+	return false, nil
+}
+
+func (m *Manager) viewHasDivergence(ctx context.Context, viewID string) (bool, error) {
+	metrics, initialized := m.RepoMetrics(viewID, ".")
+	if !initialized || metrics.State != StateReady {
+		return false, nil
+	}
+	view, err := getManagedView(m, viewID)
+	if err != nil {
+		return false, err
+	}
+	if err := syncViewGitOverlay(view); err != nil {
+		return false, err
+	}
+	view.mu.Lock()
+	repo := view.repos["."]
+	if repo == nil {
+		view.mu.Unlock()
+		return false, nil
+	}
+	privGitDir := repo.privateGitDir
+	initialHead := repo.initialHeadOID
+	initialRefs := make(map[string]string, len(repo.initialRefs))
+	maps.Copy(initialRefs, repo.initialRefs)
+	view.mu.Unlock()
+
+	_, headOID, _, err := resolveHeadState(privGitDir)
+	if err != nil {
+		return false, err
+	}
+	if headOID != initialHead {
+		return true, nil
+	}
+	_, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, privGitDir)
+	if err != nil {
+		return false, err
+	}
+	if !maps.Equal(currentRefs, initialRefs) {
+		return true, nil
+	}
+	return resolveRefInGitDir(privGitDir, "refs/stash") != "", nil
 }
 
 // VerifyCheckpointHistory verifies that all objects referenced by a retained checkpoint
