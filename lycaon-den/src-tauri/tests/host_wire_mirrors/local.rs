@@ -97,16 +97,6 @@ pub(super) const LOCAL_TYPES: &[Entry] = &[
         binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
     },
     Entry {
-        file: "src/files/open_local_path.rs",
-        rust_type: "Destination",
-        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
-    },
-    Entry {
-        file: "src/files/open_local_path.rs",
-        rust_type: "Formats",
-        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
-    },
-    Entry {
         file: "src/files/pick_path.rs",
         rust_type: "PickOptions",
         binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
