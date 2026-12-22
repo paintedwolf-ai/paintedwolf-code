@@ -1,43 +1,36 @@
-package command_test
+package toolhost
 
 import (
 	"context"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/textutil"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Status reporting must not launch another process between a wait and the next job.
-func newSignalFixture(t *testing.T) *windowFixture {
+func newSignalFixture(t *testing.T, window *heldLaunchWindow) *programtest.Fixture {
 	t.Helper()
-	f := newWindowFixture(t, sourceledger.Timing{})
-	text, err := textutil.NewOwners(native.ExecutionRevisions{Boundary: f.Boundary}, f.Recorder)
-	testutil.FailErr(t, "bind native text utilities", err)
-	base := f.Runtime.Owners
-	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-		owners, err := base(tc, paths, memory, admission)
-		owners.Builtins = func(p command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
-			spills := &textutil.Spills{}
-			return text.Builtins(textutil.Ports{
-				ToolContext: p.ToolContext, Memory: p.Memory, Admission: p.Admission,
-				Nested: p.Nested, Publication: p.Publication, Spills: spills,
-			}), func() { _ = spills.Close() }, nil
+	repochangetest.Acquire(t)
+	f := newComposedProgramFixture(t)
+	ledger := f.AttachLedger(t, sourceledger.Timing{})
+	if window != nil {
+		window.CommandWindowOpener = ledger.Commands
+		configure := f.Configure
+		f.Configure = func(tc *tools.ToolContext) {
+			configure(tc)
+			tc.Source.Commands = window
 		}
-		return owners, err
 	}
+	f.Runtime.ParkThreshold = time.Hour
 	return f
 }
 
@@ -53,9 +46,9 @@ func TestProgramKillRightAfterBackgroundReportsItsSignal(t *testing.T) {
 			program := job + ` & kill %1; wait %1; printf 'job:%s\n' "$?"; ` +
 				job + ` & p=$!; kill "$p"; wait "$p"; printf 'pid:%s\n' "$?"; ` +
 				job + ` & kill %%; wait; printf 'bare:%s\n' "$?"`
-			fixtures := make([]*windowFixture, concurrentPrograms)
+			fixtures := make([]*programtest.Fixture, concurrentPrograms)
 			for i := range fixtures {
-				fixtures[i] = newSignalFixture(t)
+				fixtures[i] = newSignalFixture(t, nil)
 			}
 			outcomes := make([]command.ProgramOutcome, concurrentPrograms)
 			var wg sync.WaitGroup
@@ -63,7 +56,7 @@ func TestProgramKillRightAfterBackgroundReportsItsSignal(t *testing.T) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					outcomes[i] = f.run(t, program)
+					outcomes[i], _ = f.RunToCompletion(t, program)
 				}()
 			}
 			wg.Wait()
@@ -85,29 +78,35 @@ func TestProgramKillRightAfterBackgroundReportsItsSignal(t *testing.T) {
 	}
 }
 
+type heldLaunchWindow struct {
+	sourceledger.CommandWindowOpener
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *heldLaunchWindow) OpenCommandWindow(ctx context.Context, in sourceledger.CommandWindowInput) (*sourceledger.OpenCommandWindow, error) {
+	w.once.Do(func() { close(w.entered) })
+	select {
+	case <-w.release:
+		return w.CommandWindowOpener.OpenCommandWindow(ctx, in)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // The launch is held before its process exists, so the job is listed with nothing to
 // signal yet. Its stop still has to decide the status, and no process may start after.
 func TestProgramKillBeforeTheProcessStartsReportsItsSignal(t *testing.T) {
-	f := newSignalFixture(t)
-	release := make(chan struct{})
-	var once sync.Once
-	open := func() { once.Do(func() { close(release) }) }
+	window := &heldLaunchWindow{entered: make(chan struct{}), release: make(chan struct{})}
+	open := sync.OnceFunc(func() { close(window.release) })
 	t.Cleanup(open)
-	held := make(chan struct{})
-	var heldOnce sync.Once
-	f.opener.before = func(ctx context.Context) error {
-		heldOnce.Do(func() { close(held) })
-		select {
-		case <-release:
-		case <-ctx.Done():
-		}
-		return ctx.Err()
-	}
+	f := newSignalFixture(t, window)
 	done := f.StartCall(t, `external -- /bin/sh -c 'echo ran > started.txt' & wait %1; printf 'job:%s\n' "$?"; test -e started.txt; printf 'started:%s\n' "$?"`)
-	programtest.BeforeReturn(t, done, "the launch reaches its hold", held)
+	programtest.BeforeReturn(t, done, "the launch reaches its hold", window.entered)
 	content, err := f.Call(t, t.Context(), `kill %1`)
 	testutil.FailErr(t, "kill the held job", err)
-	if got := decodeOutcome(t, content); got.Status != 0 {
+	if got := decodeProgramOutcome(t, content); got.Status != 0 {
 		t.Fatalf("kill outcome: %+v", got)
 	}
 	jobs := f.Runtime.Supervisor.Jobs(f.Session, testdbseed.DefaultProjectID)
@@ -119,7 +118,7 @@ func TestProgramKillBeforeTheProcessStartsReportsItsSignal(t *testing.T) {
 	open()
 	content, err = done.Result(t)
 	testutil.FailErr(t, "run the held program", err)
-	if got := decodeOutcome(t, content); got.Stdout != "job:143\nstarted:1\n" {
+	if got := decodeProgramOutcome(t, content); got.Stdout != "job:143\nstarted:1\n" {
 		t.Fatalf("held job outcome: %+v", got)
 	}
 }
