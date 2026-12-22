@@ -103,7 +103,12 @@ func (s ContinuationSource) HasRecordedDetail() bool {
 	return s.Conclusion != "" || s.Command != "" || toolcontract.ProgramResultTool(s.Tool) && s.Execution != nil
 }
 
-// IsPendingReference reports a reference-only source that was never summarized and evicted.
+// IsTerminalReference marks rows that cannot contribute to a summary.
+func (s ContinuationSource) IsTerminalReference() bool {
+	return s.Disposition == ContinuationSourceDeleted || s.Disposition == ContinuationSourceExcluded
+}
+
+// IsPendingReference excludes sources whose previous summary has been evicted.
 func (s ContinuationSource) IsPendingReference() bool {
 	return s.Disposition == ContinuationSourceReference && !s.SummaryEvicted
 }

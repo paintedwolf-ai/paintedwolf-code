@@ -40,7 +40,7 @@ func (c *SimpleCompactor) summaryBudget(ctx context.Context) SummaryBudget {
 // covers every outstanding row) and any verified-empty/excluded prefix scanned.
 func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, prefixGapState, error) {
 	summary := priorSummary(info.PriorContinuation)
-	scan, err := prepareSynthesisPrefix(ctx, info, prefix, max(c.cfg.MessageSlice, c.cfg.MaxContinuationSources))
+	scan, err := prepareSynthesisPrefix(ctx, info, prefix, c.cfg)
 	if err != nil {
 		return summary, nil, scan.gap, err
 	}

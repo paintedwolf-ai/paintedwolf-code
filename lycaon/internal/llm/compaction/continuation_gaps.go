@@ -9,8 +9,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const maxGapScanPages = 4
-
 type prefixGapState struct {
 	unreadGapOrd      int64
 	scannedThroughOrd int64
@@ -22,14 +20,8 @@ type prefixScanResult struct {
 	gap      prefixGapState
 }
 
-// prepareSynthesisPrefix offers the prior record's referenced sources, oldest
-// first, ahead of the rows this pass removed, so a bounded pass closes gaps
-// first. When bounded source retention omitted earlier unsummarized rows, it
-// recovers them from ReadSourcesAfter across bounded pages (recording raw
-// presence before filtering so excluded rows are not conflated with deletion);
-// if ReadSourcesAfter is unavailable, it preserves UnsummarizedGapOrd so
-// coverage never advances across the gap.
-func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMessage, scanLimit int) (prefixScanResult, error) {
+// Offer pending sources oldest first, before newly removed rows.
+func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMessage, cfg CompactionConfig) (prefixScanResult, error) {
 	if info.PriorContinuation == nil {
 		return prefixScanResult{prefix: removed}, nil
 	}
@@ -39,106 +31,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 	}
 	prior := info.PriorContinuation
 	if prior.UnsummarizedGapOrd > 0 && info.ReadSourcesAfter != nil {
-		afterOrd := min(prior.SummaryThroughOrd, prior.UnsummarizedGapOrd-1)
-		cursor := afterOrd
-		summarized := make(map[string]bool, len(prior.Sources))
-		for _, source := range prior.Sources {
-			if !source.IsPendingReference() {
-				summarized[source.MessageID] = true
-			}
-		}
-		presentIDs := make(map[string]bool)
-		eligibleIDs := make(map[string]bool)
-		var rows []api.Message
-		var unreadOrd int64
-		var scannedThrough int64
-		for pageNum := 0; pageNum < maxGapScanPages; pageNum++ {
-			page, nextUnread, err := info.ReadSourcesAfter(ctx, cursor, prior.ThroughOrd, scanLimit)
-			if err != nil {
-				return prefixScanResult{gap: prefixGapState{unreadGapOrd: prior.UnsummarizedGapOrd}}, err
-			}
-			// Preserve open tool-call groups across raw page boundaries: if an
-			// assistant tool-call row has an unanswered call within this page and
-			// more canonical rows follow, defer it to the next page (or extend
-			// within the bounded read budget when it starts at index 0).
-			for nextUnread > 0 {
-				cut := openToolGroupCut(page)
-				if cut == len(page) {
-					break
-				}
-				if cut > 0 {
-					nextUnread = page[cut].Ord
-					page = page[:cut]
-					break
-				}
-				if pageNum+1 >= maxGapScanPages {
-					break
-				}
-				pageNum++
-				extCursor := page[len(page)-1].Ord
-				more, moreUnread, extErr := info.ReadSourcesAfter(ctx, extCursor, prior.ThroughOrd, scanLimit)
-				if extErr != nil {
-					return prefixScanResult{gap: prefixGapState{unreadGapOrd: prior.UnsummarizedGapOrd}}, extErr
-				}
-				page = append(page, more...)
-				nextUnread = moreUnread
-				if len(more) == 0 {
-					break
-				}
-			}
-			unreadOrd = nextUnread
-			for _, raw := range page {
-				presentIDs[raw.ID] = true
-			}
-			filtered := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(page))
-			for _, row := range filtered {
-				if offered[row.ID] || summarized[row.ID] || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
-					continue
-				}
-				eligibleIDs[row.ID] = true
-				rows = append(rows, row)
-			}
-			if len(rows) > 0 {
-				break
-			}
-			if len(page) > 0 {
-				scannedThrough = max(scannedThrough, page[len(page)-1].Ord)
-				cursor = page[len(page)-1].Ord
-			}
-			if nextUnread == 0 {
-				scannedThrough = max(scannedThrough, prior.ThroughOrd)
-				break
-			}
-			if len(page) == 0 {
-				break
-			}
-		}
-		var terminal []messageview.ContinuationSource
-		for _, source := range prior.Sources {
-			if !source.IsPendingReference() || offered[source.MessageID] || eligibleIDs[source.MessageID] {
-				continue
-			}
-			if source.Ord > afterOrd && (unreadOrd == 0 || source.Ord < unreadOrd) {
-				if presentIDs[source.MessageID] {
-					source.Disposition = messageview.ContinuationSourceExcluded
-				} else {
-					source.Disposition = messageview.ContinuationSourceDeleted
-				}
-				terminal = append(terminal, source)
-			}
-		}
-		prefix := removed
-		if len(rows) > 0 {
-			prefix = append(ContextMessagesFromAPI(rows), removed...)
-		}
-		return prefixScanResult{
-			prefix:   prefix,
-			terminal: terminal,
-			gap: prefixGapState{
-				unreadGapOrd:      unreadOrd,
-				scannedThroughOrd: scannedThrough,
-			},
-		}, nil
+		return scanOmittedSources(ctx, info, removed, offered, cfg)
 	}
 	unreadGapOrd := prior.UnsummarizedGapOrd
 	if info.ReadSource == nil {
@@ -163,6 +56,11 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 			terminal = append(terminal, source)
 			continue
 		}
+		if !api.IsPromptHistoryMessage(row) || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
+			source.Disposition = messageview.ContinuationSourceExcluded
+			terminal = append(terminal, source)
+			continue
+		}
 		rows = append(rows, row)
 	}
 	prefix := removed
@@ -176,10 +74,113 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 	}, nil
 }
 
-// openToolGroupCut returns the index of the trailing eligible assistant message
-// whose tool-call group is still open at the end of page (unanswered and not
-// closed by a subsequent eligible message), or len(page) when no tool-call
-// group is open at the end of page.
+// Record raw presence before prompt filtering to distinguish exclusions from deletions.
+func scanOmittedSources(ctx context.Context, info SessionInfo, removed []ContextMessage, offered map[string]bool, cfg CompactionConfig) (prefixScanResult, error) {
+	prior := info.PriorContinuation
+	afterOrd := min(prior.SummaryThroughOrd, prior.UnsummarizedGapOrd-1)
+	cursor := afterOrd
+	summarized := make(map[string]bool, len(prior.Sources))
+	for _, source := range prior.Sources {
+		if !source.IsPendingReference() {
+			summarized[source.MessageID] = true
+		}
+	}
+	presentIDs := make(map[string]bool)
+	eligibleIDs := make(map[string]bool)
+	var rows []api.Message
+	var unreadOrd int64
+	var scannedThrough int64
+	// Bound raw page reads by the same per-pass budget as summary work.
+	budget := max(1, cfg.ChunkMaxPerPass)
+	scanLimit := max(cfg.MessageSlice, cfg.MaxContinuationSources)
+	for budget > 0 {
+		page, nextUnread, reads, err := readGapPage(ctx, info, cursor, scanLimit, budget)
+		if err != nil {
+			return prefixScanResult{gap: prefixGapState{unreadGapOrd: prior.UnsummarizedGapOrd}}, err
+		}
+		budget -= reads
+		unreadOrd = nextUnread
+		for _, raw := range page {
+			presentIDs[raw.ID] = true
+		}
+		filtered := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(page))
+		for _, row := range filtered {
+			if offered[row.ID] || summarized[row.ID] || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
+				continue
+			}
+			eligibleIDs[row.ID] = true
+			rows = append(rows, row)
+		}
+		if len(rows) > 0 {
+			break
+		}
+		if len(page) > 0 {
+			scannedThrough = max(scannedThrough, page[len(page)-1].Ord)
+			cursor = page[len(page)-1].Ord
+		}
+		if nextUnread == 0 {
+			scannedThrough = max(scannedThrough, prior.ThroughOrd)
+			break
+		}
+		if len(page) == 0 {
+			break
+		}
+	}
+	var terminal []messageview.ContinuationSource
+	for _, source := range prior.Sources {
+		if !source.IsPendingReference() || offered[source.MessageID] || eligibleIDs[source.MessageID] {
+			continue
+		}
+		if source.Ord > afterOrd && (unreadOrd == 0 || source.Ord < unreadOrd) {
+			if presentIDs[source.MessageID] {
+				source.Disposition = messageview.ContinuationSourceExcluded
+			} else {
+				source.Disposition = messageview.ContinuationSourceDeleted
+			}
+			terminal = append(terminal, source)
+		}
+	}
+	prefix := removed
+	if len(rows) > 0 {
+		prefix = append(ContextMessagesFromAPI(rows), removed...)
+	}
+	return prefixScanResult{
+		prefix:   prefix,
+		terminal: terminal,
+		gap: prefixGapState{
+			unreadGapOrd:      unreadOrd,
+			scannedThroughOrd: scannedThrough,
+		},
+	}, nil
+}
+
+// Defer a split tool group, or extend a page that starts with one.
+func readGapPage(ctx context.Context, info SessionInfo, cursor int64, limit, budget int) ([]api.Message, int64, int, error) {
+	var page []api.Message
+	for reads := 1; ; reads++ {
+		more, next, err := info.ReadSourcesAfter(ctx, cursor, info.PriorContinuation.ThroughOrd, limit)
+		if err != nil {
+			return nil, 0, reads, err
+		}
+		page = append(page, more...)
+		if next == 0 || len(more) == 0 {
+			return page, next, reads, nil
+		}
+		cut := openToolGroupCut(page)
+		if cut == len(page) {
+			return page, next, reads, nil
+		}
+		if cut > 0 {
+			return page[:cut], page[cut].Ord, reads, nil
+		}
+		if reads == budget {
+			return page, next, reads, nil
+		}
+		cursor = page[len(page)-1].Ord
+	}
+}
+
+// A trailing unanswered call can still have results on the next page.
 func openToolGroupCut(page []api.Message) int {
 	openIdx := -1
 	var remaining map[string]struct{}
@@ -229,10 +230,7 @@ func openToolGroupCut(page []api.Message) int {
 	return openIdx
 }
 
-// summarizedThrough ends at the last source of the unbroken summarized run from
-// the record's start, so neither a referenced gap nor an omitted unsummarized
-// gap is ever reported as covered. Prior coverage below the oldest gap is
-// preserved when bounded source retention no longer holds earlier summarized rows.
+// Preserve prior coverage only below the first unresolved gap.
 func summarizedThrough(priorThrough, gapOrd int64, sources []messageview.ContinuationSource) int64 {
 	ordered := append([]messageview.ContinuationSource(nil), sources...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Ord < ordered[j].Ord })
