@@ -244,6 +244,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
 	if b.workflows != nil && b.workflows.Manager != nil {
+		b.workflows.Manager.Verdicts.WorkerJobsSettled = workerOps.Reader.Records.SettledJobs
 		b.workflows.Manager.Verdicts.OnVerdictWorkersAccounted = workerOps.AccountVerdictJobs
 	}
 	if err := worker.RegisterTaskTool(b.execution.Host.Registry, taskDeps); err != nil {

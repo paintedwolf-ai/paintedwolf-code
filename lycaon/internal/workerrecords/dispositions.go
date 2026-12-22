@@ -118,6 +118,28 @@ func openResultWorker(ctx context.Context, q *db.Queries, actor Actor, resultID 
 	return w, owner, err
 }
 
+// SettledJobs checks the same ownership as accounting without acknowledging results.
+func (s *Store) SettledJobs(ctx context.Context, sessionID string, jobs []string) (bool, error) {
+	actor := Actor{SessionID: sessionID, Role: RoleCoordinator, PrincipalID: sessionID}
+	if err := actor.check(); err != nil {
+		return false, err
+	}
+	for _, job := range jobs {
+		names, ok, err := s.NamesByJob(ctx, job)
+		if err != nil || !ok || names.Handle == "" {
+			return false, err
+		}
+		_, _, err = resultOwner(ctx, s.q, actor, names.Handle)
+		if errors.Is(err, ErrResultNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // AccountResult acknowledges a result without landing its changes.
 func (s *Store) AccountResult(ctx context.Context, actor Actor, op Op, resultID string) (Disposition, error) {
 	return run(ctx, s, actor, op, "account_result", resultID, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
