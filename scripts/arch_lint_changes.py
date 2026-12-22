@@ -285,17 +285,21 @@ def everything(root, policy, binary, env=None):
 @contextmanager
 def module_toolchain(root):
     """Keep go/packages on the module toolchain even when probing with modules off."""
-    goroot = run(["go", "env", "GOROOT"], cwd=root / "lycaon").strip()
-    path, previous = os.environ["PATH"], os.environ.get("GOROOT")
+    resolved = analysis_tools.toolchain_env(root)
+    previous = {key: os.environ.get(key) for key in ("PATH", "GOROOT", "GOTOOLCHAIN")}
     try:
-        os.environ.update(GOROOT=goroot, PATH=str(Path(goroot) / "bin") + os.pathsep + path)
-        yield
+        os.environ.update(
+            PATH=resolved["PATH"],
+            GOROOT=resolved["GOROOT"],
+            GOTOOLCHAIN=resolved["GOTOOLCHAIN"],
+        )
+        yield resolved
     finally:
-        os.environ["PATH"] = path
-        if previous is None:
-            os.environ.pop("GOROOT", None)
-        else:
-            os.environ["GOROOT"] = previous
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def main(argv=None):
@@ -308,13 +312,12 @@ def main(argv=None):
     # Each run builds its binary and judges its base in its own directory.
     den_only = args.prepare_den_base or (args.den and not args.all)
     toolchain = nullcontext() if den_only else module_toolchain(ROOT)
-    with toolchain, tempfile.TemporaryDirectory(prefix="arch-lint-") as directory:
+    with toolchain as go_env, tempfile.TemporaryDirectory(prefix="arch-lint-") as directory:
         work = Path(directory)
         if args.prepare_den_base:
             prepare_den_dependencies(ROOT, policy, work)
             return 0
         if args.all:
-            go_env = analysis_tools.toolchain_env(ROOT)
             header, findings, failed = everything(ROOT, policy, build(ROOT, work, env=go_env), env=go_env)
         else:
             scope = change_report.resolve(ROOT)
@@ -323,7 +326,6 @@ def main(argv=None):
             if args.den:
                 header, findings, failed = den_changes(ROOT, scope, policy, work)
             else:
-                go_env = analysis_tools.toolchain_env(ROOT)
                 header, findings, failed = changes(ROOT, scope, policy, work, build(ROOT, work, env=go_env),
                                                    golangci_lint(ROOT), env=go_env)
     change_report.emit(ROOT, TITLE, header, findings, failed)
