@@ -461,6 +461,7 @@ func bindRecordsTablesOnMain(t *testing.T, ctx context.Context, s *session) {
 		testutil.FailErr(t, "drop main."+o.Name, err)
 		_, err = s.store.c.ExecContext(ctx, "CREATE VIRTUAL TABLE main."+o.Name+" USING "+schema.RecordModule)
 		testutil.FailErr(t, "create main."+o.Name, err)
+		o.Records = false
 		s.store.policy.Objects[o.Name] = o
 	}
 }

@@ -132,6 +132,14 @@ func TestUntrustedMarkingCatalogInvariant(t *testing.T) {
 		}
 
 		if len(rel.Untrusted) == 0 {
+			if rel.Name == recordrelations.Coverage {
+				mUntrusted.recordCoverage("main", []recordrelations.CoverageEntry{{
+					Relation: recordrelations.GitCommits,
+					Reason:   recordrelations.ReasonShallowHistory,
+					Subject:  "x",
+					Count:    1,
+				}})
+			}
 			allRead := map[string]bool{}
 			for _, c := range rel.Columns {
 				allRead[c] = true
