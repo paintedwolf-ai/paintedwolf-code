@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -40,8 +39,11 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 		OriginTool:  "command",
 		ToolCallID:  "call-cmd-1",
 		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
-			// Overflow the 64-byte ring buffer so producer truncation is true.
-			_, _ = io.WriteString(stdout, strings.Repeat("line-of-output\n", 10))
+			// RingBuffer evicts on the write AFTER totalBytes exceeds maxBytes,
+			// so write multiple chunks past the 64-byte cap to trigger producer truncation.
+			for range 4 {
+				_, _ = io.WriteString(stdout, "line-of-output-exceeding-buffer-cap\n")
+			}
 			return bgprocess.ProgramJobResult{
 				ExitCode: 7,
 				Observation: &confine.Observation{

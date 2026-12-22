@@ -302,6 +302,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 }
 
 func TestFetchURLImageSaveAsReturnsExplicitExportFailureWithoutLosingVisual(t *testing.T) {
+	recordGate(t, true)
 	// Minimal valid 1x1 PNG.
 	png1x1 := []byte{
 		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,

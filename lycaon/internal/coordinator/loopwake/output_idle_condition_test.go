@@ -215,6 +215,7 @@ func TestConditionMonitorMixedIdleAndProbePreservesBackoffAndEarlyWake(t *testin
 	testdbseed.InsertSession(t, database, "sess-mixed", testdbseed.DefaultProjectID)
 	store := &awaitstore.Store{DB: database}
 	loop := NewLoopEngine()
+	t.Cleanup(func() { loop.ForgetSession(context.Background(), "sess-mixed") })
 	t0 := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
 	clock := newWW03ManualClock(t0)
 	loop.Subscriptions.SetClock(clock)
@@ -267,10 +268,10 @@ func TestConditionMonitorMixedIdleAndProbePreservesBackoffAndEarlyWake(t *testin
 		if step == 2 {
 			lastOut.Store(t0.Add(100 * time.Millisecond).UnixNano())
 		}
+		before := idleChecks.Load()
 		clock.Advance(50 * time.Millisecond)
-		wantChecks := int32(step + 1)
 		testutil.WaitFor(t, "idle wake step", func() bool {
-			return idleChecks.Load() >= wantChecks && clock.Pending() == 1
+			return idleChecks.Load() >= before+2 && clock.Pending() == 1
 		})
 	}
 	if got := probeHits.Load(); got != 1 {
@@ -278,18 +279,20 @@ func TestConditionMonitorMixedIdleAndProbePreservesBackoffAndEarlyWake(t *testin
 	}
 
 	// Advance +50ms to t=250ms: HTTP probe #2 fires (exact 250ms backoff).
+	beforeProbe2 := idleChecks.Load()
 	clock.Advance(50 * time.Millisecond)
 	testutil.WaitFor(t, "second HTTP probe at 250ms", func() bool {
-		return probeHits.Load() == 2 && clock.Pending() == 1
+		return probeHits.Load() == 2 && idleChecks.Load() >= beforeProbe2+2 && clock.Pending() == 1
 	})
 
 	// Advance +250ms in 50ms steps to t=500ms: lastOut was t0+100ms so at t0+500ms
 	// the 400ms output_idle window elapses and settles early BEFORE HTTP probe #3 (due at t=750ms)!
 	for step := 0; step < 5; step++ {
+		before := idleChecks.Load()
 		clock.Advance(50 * time.Millisecond)
 		if step < 4 {
 			testutil.WaitFor(t, "idle step before settlement", func() bool {
-				return clock.Pending() == 1
+				return idleChecks.Load() >= before+2 && clock.Pending() == 1
 			})
 		}
 	}
