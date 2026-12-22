@@ -16,10 +16,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestWC04RenderMatrix renders the WC04 prompt-visible surfaces (P1, P2/P22,
-// P3, P6/P23) across their host-fact axes so the rendered matrix can be
-// captured as PR evidence alongside the Cartesian promptrender suite.
-func TestWC04RenderMatrix(t *testing.T) {
+// TestWorkerContinuationRenderMatrix renders the worker continuation prompt
+// surfaces (worker-round, worker-messages, coordinator-worker-task-finished,
+// and coordinator-leg-finished) across their host-fact axes alongside the
+// Cartesian promptrender suite.
+func TestWorkerContinuationRenderMatrix(t *testing.T) {
 	anchortestsetup.Install()
 	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
@@ -43,7 +44,7 @@ func TestWC04RenderMatrix(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewReader coord", err)
 
-	t.Run("P2_P22_worker_round", func(t *testing.T) {
+	t.Run("worker_round", func(t *testing.T) {
 		cases := []struct {
 			name  string
 			frame inject.WorkerRoundFrame
@@ -99,31 +100,31 @@ func TestWC04RenderMatrix(t *testing.T) {
 			},
 		}
 		for _, tc := range cases {
-			block := inject.RenderWorkerRoundBlock(t.Context(), inj, "sess-wc04", tc.frame)
+			block := inject.RenderWorkerRoundBlock(t.Context(), inj, "sess-cont", tc.frame)
 			if strings.TrimSpace(block.Header) == "" {
 				t.Fatalf("%s: empty worker-round header", tc.name)
 			}
-			t.Logf("[P2/P22 worker-round | %s]\n%s\n", tc.name, block.Header)
+			t.Logf("[worker-round | %s]\n%s\n", tc.name, block.Header)
 		}
 	})
 
-	t.Run("P3_worker_messages", func(t *testing.T) {
-		workerBlock := inject.RenderWorkerMessagesBlock(t.Context(), inj, "sess-wc04", "worker",
+	t.Run("worker_messages", func(t *testing.T) {
+		workerBlock := inject.RenderWorkerMessagesBlock(t.Context(), inj, "sess-cont", "worker",
 			[]inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Keep the signature."}}, true)
 		if !strings.Contains(workerBlock.Header, "opens your next round") {
 			t.Fatalf("worker-messages missing next-round rule:\n%s", workerBlock.Header)
 		}
-		t.Logf("[P3 worker-messages | worker, 1 instruction, more=1]\n%s\n", workerBlock.Header)
+		t.Logf("[worker-messages | worker, 1 instruction, more=true]\n%s\n", workerBlock.Header)
 
-		coordBlock := inject.RenderWorkerMessagesBlock(t.Context(), inj, "sess-wc04", "coordinator",
+		coordBlock := inject.RenderWorkerMessagesBlock(t.Context(), inj, "sess-cont", "coordinator",
 			[]inject.WorkerMessageLine{{Worker: "fixer", Seq: 1, Body: "Ready for review.", NeedsReply: true}}, false)
 		if strings.TrimSpace(coordBlock.Header) == "" {
 			t.Fatalf("coordinator worker-messages empty")
 		}
-		t.Logf("[P3 worker-messages | coordinator, 1 message, needs_reply]\n%s\n", coordBlock.Header)
+		t.Logf("[worker-messages | coordinator, 1 message, needs_reply]\n%s\n", coordBlock.Header)
 	})
 
-	t.Run("P6_P23_coordinator_result_notices", func(t *testing.T) {
+	t.Run("coordinator_result_notices", func(t *testing.T) {
 		type outcome struct {
 			label   string
 			status  string
@@ -169,12 +170,12 @@ func TestWC04RenderMatrix(t *testing.T) {
 			prompts.MergeCoordinatorKickVarsForTools(data, coordReader)
 			taskOut, err := pe.RenderKick(t.Context(), coordReader, "coordinator-worker-task-finished", data)
 			testutil.FailErr(t, "task-finished "+oc.label, err)
-			t.Logf("[P6/P23 coordinator-worker-task-finished | %s]\n%s\n", oc.label, strings.TrimSpace(strings.SplitN(taskOut, "\n", 2)[0]))
+			t.Logf("[coordinator-worker-task-finished | %s]\n%s\n", oc.label, strings.TrimSpace(strings.SplitN(taskOut, "\n", 2)[0]))
 
 			prompts.MergeCoordinatorKickVarsForTools(legVars, coordReader)
 			legOut, err := pe.RenderKick(t.Context(), coordReader, "coordinator-leg-finished", legVars)
 			testutil.FailErr(t, "leg-finished "+oc.label, err)
-			t.Logf("[P6 coordinator-leg-finished | %s]\n%s\n", oc.label, strings.TrimSpace(strings.SplitN(legOut, "\n", 2)[0]))
+			t.Logf("[coordinator-leg-finished | %s]\n%s\n", oc.label, strings.TrimSpace(strings.SplitN(legOut, "\n", 2)[0]))
 		}
 	})
 }
