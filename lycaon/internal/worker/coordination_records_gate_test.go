@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -29,16 +28,21 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	testdbseed.InsertSession(t, sqlDB, "coord-sess", testdbseed.DefaultProjectID)
 
 	denied := false
-	profiles := []sandbox.ToolProfile{
-		{ID: "coordinator", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: recordrelations.Kinds},
-		{ID: "coord_no_records", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: []recordrelations.Kind{recordrelations.SessionKind}},
-		{ID: "worker_ok", Tools: map[string]bool{"command": true}, Records: []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind}},
-		{ID: "worker_no_coord", Tools: map[string]bool{"command": true}, Records: []recordrelations.Kind{recordrelations.SessionKind}},
-	}
-	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
+	workerHasCoord := true
+	boundary := sandbox.NewBoundary(sandbox.Config{}, nil)
+	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		workerRecords := []recordrelations.Kind{recordrelations.SessionKind}
+		if workerHasCoord {
+			workerRecords = []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind}
+		}
+		return []sandbox.ToolProfile{
+			{ID: "coordinator", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: recordrelations.Kinds},
+			{ID: "coord_no_records", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: []recordrelations.Kind{recordrelations.SessionKind}},
+			{ID: "explore_readonly", Tools: map[string]bool{"command": true}, Records: workerRecords},
+		}
+	})
+	defer boundary.SetProfileSource(nil)
 	regAgents := orchestrationtest.Registry(t)
-	regAgents.Register(agentdef.Profile{ID: "ok-worker", ToolProfile: "worker_ok"})
-	regAgents.Register(agentdef.Profile{ID: "no-coord-worker", ToolProfile: "worker_no_coord"})
 
 	gate := &workeradmission.CoordinationRecordsGate{
 		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
@@ -114,7 +118,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 
 	// 1. Coordinator profile omitting coordination is refused on task.
 	_, err := reg.Run(ctx, "task", map[string]any{
-		"agent_type": "ok-worker",
+		"agent_type": "repo-researcher",
 		"name":       "w-bad-coord",
 		"brief":      taskBrief("Inspect code"),
 		"scope":      map[string]any{"mode": "read"},
@@ -125,19 +129,21 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 	}
 
 	// 2. Worker profile omitting coordination is refused on task.
+	workerHasCoord = false
 	_, err = reg.Run(ctx, "task", map[string]any{
-		"agent_type": "no-coord-worker",
+		"agent_type": "repo-researcher",
 		"name":       "w-bad-worker",
 		"brief":      taskBrief("Inspect code"),
 		"scope":      map[string]any{"mode": "read"},
 	}, baseCtx("coordinator", "call-2"))
-	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsProfileRequired || rej.Data["records_profile"] != "worker_no_coord" {
-		t.Fatalf("task with worker_no_coord = %v, want %s for worker_no_coord", err, workeradmission.CodeCoordinationRecordsProfileRequired)
+	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsProfileRequired || rej.Data["records_profile"] != "explore_readonly" {
+		t.Fatalf("task with explore_readonly omitting coordination = %v, want %s for explore_readonly", err, workeradmission.CodeCoordinationRecordsProfileRequired)
 	}
+	workerHasCoord = true
 
 	// 3. Valid coordinator + worker starts cleanly when no deny rule is active.
 	_, err = reg.Run(ctx, "task", map[string]any{
-		"agent_type": "ok-worker",
+		"agent_type": "repo-researcher",
 		"name":       "w-live",
 		"brief":      taskBrief("Inspect code"),
 		"scope":      map[string]any{"mode": "read"},
@@ -157,7 +163,7 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 
 	// New task is refused with COORDINATION_RECORDS_DENIED naming the rule.
 	_, err = reg.Run(ctx, "task", map[string]any{
-		"agent_type": "ok-worker",
+		"agent_type": "repo-researcher",
 		"name":       "w-blocked",
 		"brief":      taskBrief("Second worker"),
 		"scope":      map[string]any{"mode": "read"},

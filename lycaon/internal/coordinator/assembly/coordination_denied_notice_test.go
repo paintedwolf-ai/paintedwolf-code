@@ -58,7 +58,7 @@ func TestCoordinatorReceivesTypedNoticeOnceWhenCoordinationDeniedWithWorkersRunn
 	}
 	sess := &api.Session{
 		ID: "coord-denied-notice", ProjectID: testdbseed.DefaultProjectID,
-		Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir(),
+		Posture: api.SessionPostureBuild, AgentType: "coordinator", WorkspacePath: t.TempDir(),
 	}
 
 	eng := &AssemblyEngine{}

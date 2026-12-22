@@ -21,6 +21,14 @@ func seedChildSession(t *testing.T, f *fixture, id string) {
 	testutil.FailErr(t, "insert child session "+id, err)
 }
 
+func seedChildJob(t *testing.T, f *fixture, jobID, childSessionID string, status api.WorkerStatus) {
+	t.Helper()
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, 'coord', ?, 'repo-researcher', ?, 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, childSessionID, string(status), now())
+	testutil.FailErr(t, "insert job "+jobID, err)
+	f.jobs[jobID] = &api.WorkerTask{ID: jobID, Status: status}
+}
+
 func TestInstructEnforcesAffirmativeEligibilityAfterReplayAndBeforeMutation(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
@@ -33,11 +41,11 @@ func TestInstructEnforcesAffirmativeEligibilityAfterReplayAndBeforeMutation(t *t
 		ScopeMode:      "read",
 	})
 	testutil.FailErr(t, "create worker", err)
+	seedChildJob(t, f, "job-inh", "child-inh", api.WorkerStatusRunning)
 	_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "r-inh"}, w.WorkerID, workerrecords.RoundStart{
 		JobID: "job-inh", ExecutionTarget: "local", Instruction: "start",
 	})
 	testutil.FailErr(t, "start round", err)
-	f.jobs["job-inh"] = &api.WorkerTask{ID: "job-inh", Status: api.WorkerStatusRunning}
 
 	denied := false
 	profiles := map[string]bool{"coordinator": true, "ok_profile": true, "missing_coord": false}
@@ -156,11 +164,11 @@ func TestCoordinationDeniedTrackerTransitionsWithTwoWorkers(t *testing.T) {
 			Name: name, ChildSessionID: child, AgentType: "implementer", ScopeMode: "read",
 		})
 		testutil.FailErr(t, "create "+name, err)
+		seedChildJob(t, f, jobID, child, status)
 		_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: op + ":r"}, w.WorkerID, workerrecords.RoundStart{
 			JobID: jobID, ExecutionTarget: "local", Instruction: "work",
 		})
 		testutil.FailErr(t, "start "+name, err)
-		f.jobs[jobID] = &api.WorkerTask{ID: jobID, Status: status}
 		return w.WorkerID
 	}
 
