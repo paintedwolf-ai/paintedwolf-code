@@ -2,7 +2,9 @@ package portablepython
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -222,10 +224,143 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
 		t.Fatalf("expected COMMAND_RECORDS_FILTER_REQUIRED in Python traceback, got %q", filterResp.Stderr)
 	}
 
+	// Caught records refusal followed by an unrelated exception or explicit
+	// sys.exit(1) must NOT attach a stale RecordsRefusal (zero false recovery).
+	for _, tc := range []struct {
+		name, tail string
+	}{
+		{"unrelated-exception", `raise RuntimeError("unrelated failure")`},
+		{"explicit-exit", `import sys; sys.exit(1)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := runCode(`import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
+    try:
+        conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
+    except sqlite3.DatabaseError:
+        pass
+` + tc.tail)
+			if resp.ExitCode == 0 {
+				t.Fatalf("%s: expected nonzero exit", tc.name)
+			}
+			if resp.RecordsRefusal != nil {
+				t.Fatalf("%s: stale RecordsRefusal=%v attached after caught error", tc.name, resp.RecordsRefusal)
+			}
+		})
+	}
+
 	// Raw open of records.db is refused with StopDatabaseProtected.
 	rawOpen := runCode(`open("@db/records.db", "rb").read()`)
 	if rawOpen.Stop == nil || rawOpen.Stop.Code != pythonruntime.StopDatabaseProtected {
 		t.Fatalf("raw open stop = %+v, want %q", rawOpen.Stop, pythonruntime.StopDatabaseProtected)
+	}
+}
+
+// TestWorkspaceDevicePublicationRevocation verifies deterministically that:
+//  1. Guardless successful responses (list, stat) cannot publish if authority
+//     is revoked between Seek and Read/Stat.
+//  2. Buffered cursor fetch responses cannot publish if authority is revoked
+//     between Seek and Read.
+//  3. A typed revocation error reply remains deliverable so Python raises the
+//     typed exception carrying the host code, while settlement still fails.
+func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
+	newDev := func() (*workspaceDevice, *atomic.Bool) {
+		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+		revoked := &atomic.Bool{}
+		s := newWorkspaceSession(t.Context(), Databases{
+			Namespace: "db",
+			Order:     []string{"src.db"},
+			Roots:     map[string]string{"src.db": "private"},
+			Broker:    p,
+			Budget:    p,
+			Validate: func(ctx context.Context) error {
+				if revoked.Load() {
+					return workspace.ErrUnavailable
+				}
+				return ctx.Err()
+			},
+			Refusal: testGuestRefusalToken,
+		}, pythonruntime.NewStopLatch(nil), p)
+		if s == nil {
+			t.Fatal("newWorkspaceSession returned nil")
+		}
+		d := &workspaceDevice{session: s}
+		t.Cleanup(func() { _ = d.close() })
+		return d, revoked
+	}
+
+	// 1. Guardless list and stat responses revoked between Seek and Read.
+	for _, body := range []map[string]any{
+		{"action": "list", "root": "@db"},
+		{"action": "stat", "root": "@db/src.db"},
+	} {
+		d, revoked := newDev()
+		f := pendingFrame(t, d, body)
+		if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
+			t.Fatalf("%v seek errno=%v", body["action"], errno)
+		}
+		revoked.Store(true)
+		var buf [64]byte
+		if n, errno := f.Read(buf[:]); n != 0 || errno == 0 {
+			t.Fatalf("%v published %d bytes (errno=%v) after revocation between Seek and Read", body["action"], n, errno)
+		}
+		if _, errno := f.Stat(); errno == 0 {
+			t.Fatalf("%v Stat succeeded after revocation", body["action"])
+		}
+		_ = f.Close()
+		if d.close() == nil {
+			t.Fatalf("%v close succeeded after revocation", body["action"])
+		}
+	}
+
+	// 2. Buffered cursor fetch revoked via Validate between Seek and Read.
+	{
+		d, revoked := newDev()
+		s := d.session
+		if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
+			testutil.FailErr(t, "connect", err)
+		}
+		if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2)"}); err != nil {
+			testutil.FailErr(t, "execute", err)
+		}
+		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": 1})
+		if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
+			t.Fatalf("fetch seek errno=%v", errno)
+		}
+		revoked.Store(true)
+		var buf [64]byte
+		if n, errno := f.Read(buf[:]); n != 0 || errno == 0 {
+			t.Fatalf("buffered fetch published %d bytes (errno=%v) after revocation", n, errno)
+		}
+		_ = f.Close()
+		if d.close() == nil {
+			t.Fatal("close succeeded after buffered fetch revocation")
+		}
+	}
+
+	// 3. Typed revocation error reply IS deliverable after revocation before Seek.
+	{
+		d, revoked := newDev()
+		revoked.Store(true)
+		f := pendingFrame(t, d, map[string]any{"action": "list", "root": "@db"})
+		if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
+			t.Fatalf("revoked seek errno=%v", errno)
+		}
+		buf := make([]byte, 256)
+		n, errno := f.Read(buf)
+		if n == 0 || errno != 0 {
+			t.Fatalf("typed revocation error not delivered: n=%d errno=%v", n, errno)
+		}
+		var rep workspaceReply
+		testutil.FailErr(t, "decode revocation reply", json.Unmarshal(buf[:n], &rep))
+		if !strings.Contains(rep.Error, "COMMAND_DATABASE_STATE_UNVERIFIED") {
+			t.Fatalf("revocation reply error = %q, want COMMAND_DATABASE_STATE_UNVERIFIED", rep.Error)
+		}
+		_ = f.Close()
+		if d.close() == nil {
+			t.Fatal("close succeeded after revocation")
+		}
 	}
 }
 

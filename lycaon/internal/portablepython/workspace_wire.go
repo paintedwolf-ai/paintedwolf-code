@@ -31,9 +31,11 @@ type workspaceRequestFrame struct {
 	Named      map[string]wireValue `json:"named"`
 	Count      int                  `json:"count"`
 	Operation  string               `json:"operation"`
+	Refusal    string               `json:"refusal"`
 }
 type workspaceReply struct {
 	Error      string        `json:"error,omitempty"`
+	Refusal    string        `json:"refusal,omitempty"`
 	Connection string        `json:"connection,omitempty"`
 	Cursor     string        `json:"cursor,omitempty"`
 	Columns    []string      `json:"columns,omitempty"`
@@ -99,7 +101,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		return q, errWorkspace
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
-	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL, "operation": &q.Operation}
+	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL, "operation": &q.Operation, "refusal": &q.Refusal}
 	got := map[string]bool{}
 	err := readFields(d, 4, func(k string) error {
 		got[k] = true
@@ -146,7 +148,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 	required, ok := map[string][]string{
 		"connect": {"root"}, "rollback": {"connection"}, "close": {"connection"},
 		"execute": {"connection", "sql"}, "fetch": {"connection", "cursor", "count"},
-		"close_cursor": {"connection", "cursor"}, "list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"},
+		"close_cursor": {"connection", "cursor"}, "list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"}, "unhandled_refusal": {"refusal"},
 	}[q.Action]
 	if !ok {
 		return q, errWorkspace

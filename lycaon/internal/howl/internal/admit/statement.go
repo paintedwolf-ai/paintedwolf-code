@@ -254,14 +254,18 @@ func (a Policy) record(p *Plan, v Action) bool {
 		return true
 	case sqlite.AuthRead:
 		// SQLite sometimes omits the schema for count(*) or EXISTS.
-		// Every matching schema is a possible origin in that case.
-		if db == "" && (a.Objects[x].Kind == schema.Graph || a.Objects[x].Kind == schema.Record) {
-			for alias := range a.Schemas {
-				if alias != "temp" && alias != "howl" && (a.Objects[x].Kind == schema.Record || !a.Sourceless[alias]) {
-					p.read(Object{alias, x}, y)
+		// Record only aliases whose database kind can host the object.
+		if db == "" {
+			obj := a.Objects[x]
+			if obj.Kind == schema.Graph || obj.Kind == schema.Record {
+				wantRecords := obj.Kind == schema.Record && obj.Records
+				for alias := range a.Schemas {
+					if alias != "temp" && alias != "howl" && a.Sourceless[alias] == wantRecords {
+						p.read(Object{alias, x}, y)
+					}
 				}
+				return true
 			}
-			return true
 		}
 		if db == "" && v.Origin != "" && a.Objects["howl."+x].Kind == schema.Catalog {
 			return false
@@ -445,12 +449,16 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 		return nil
 	}
 	// Unqualified AuthRead: check every bound non-temp/non-howl schema that can hold target.
+	obj := a.Objects[target]
 	for alias := range a.Schemas {
 		if alias == "temp" || alias == "howl" {
 			continue
 		}
 		isRootDB := !a.Sourceless[alias]
-		if !isRootDB && a.Objects[target].Kind != schema.Record {
+		if obj.Kind == schema.Record && obj.Records == isRootDB {
+			continue
+		}
+		if !isRootDB && obj.Kind != schema.Record {
 			continue
 		}
 		if allowed, err := a.Reach.CanReadObject(target, isRootDB); !allowed {
