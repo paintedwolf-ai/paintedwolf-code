@@ -46,7 +46,7 @@ var (
 		Types: map[ast.Expr]types.TypeAndValue{},
 	}
 	pkg, err := new(types.Config).Check("fixture", fset, []*ast.File{file}, info)
-	contractcheck.FailErr(t, "new failed", err)
+	contractcheck.FailErr(t, "type-check fixture", err)
 	groups := goVocabGroups{pkg.Scope().Lookup("State").Type(): {"Pair": {"a", "b"}, "Alternate": {"a", "b"}}}
 	got := map[string]int{}
 	ast.PreorderStack(file, nil, func(n ast.Node, parents []ast.Node) bool {
