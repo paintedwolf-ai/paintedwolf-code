@@ -6,7 +6,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
@@ -37,14 +38,15 @@ var policyCopy = []invariants.Invariant{{
 				if !strings.Contains(field, "{{") && !strings.Contains(field, "{%") {
 					continue
 				}
+				site := snib.InputSite{File: rel, Line: invariants.YAML(r, rel).Child(r, key).Node.Line, Key: key}
 				bindings, err := oarcore.ParseCopy(field)
 				if err != nil {
-					r.Report("%s %s: illegal copy construct: %v", rel, key, err)
+					r.ReportInput(site, "%s %s: illegal copy construct: %v", rel, key, err)
 					continue
 				}
 				for _, b := range bindings {
 					if !oar.DeclaresCopyFact(b.Name) {
-						r.Report("%s %s: undeclared copy fact %s", rel, key, b.Name)
+						r.ReportInput(site, "%s %s: undeclared copy fact %s", rel, key, b.Name)
 					}
 				}
 			}
@@ -73,12 +75,12 @@ var policyCopy = []invariants.Invariant{{
 				r.Must(yaml.Unmarshal(raw, &entry))
 				view := guidance.NormalizeRejectCodeView(unit.ID, entry)
 				if view.What == unit.ID && view.Cause == "" && view.Why == "" && view.Fix == "" && view.Instead == "" {
-					r.Report("%s: hint ships no copy beyond its bare code", rel)
+					r.ReportInput(snib.InputSite{File: rel, Line: invariants.YAML(r, rel).Node.Line, Key: unit.ID}, "%s: hint ships no copy beyond its bare code", rel)
 				}
 			}
 			retired := strings.TrimSpace(unit.Status) == "deprecated" && strings.TrimSpace(unit.Successor) != ""
 			if strings.TrimSpace(unit.When) == "false" && !retired {
-				r.Report("%s: when 'false' is unreachable; the agent would receive the bare code %s", rel, unit.ID)
+				r.ReportInput(snib.InputSite{File: rel, Line: invariants.YAML(r, rel).Child(r, "when").Node.Line, Key: unit.ID}, "%s: when 'false' is unreachable; the agent would receive the bare code %s", rel, unit.ID)
 			}
 		}
 	},
@@ -91,33 +93,16 @@ var policyCopy = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		ids := spawn.AmbientAllowedAgents()
 		r.Expect(len(ids), "spawnable agents")
-		packs, err := extpacks.DiscoverStock()
-		r.Must(err)
-		dirs := extpacks.KindDirs(packs, "skills")
-		r.Expect(len(dirs), "stock skill directories")
-		skills := 0
-		for _, dir := range dirs {
-			entries, err := dir.List()
-			r.Must(err)
-			for _, entry := range entries {
-				if !entry.IsDir() {
-					continue
-				}
-				raw, err := dir.Join(entry.Name(), "SKILL.md").Read()
-				if err != nil {
-					continue
-				}
-				skills++
-				for _, id := range ids {
-					word := regexp.MustCompile(`(?i)(^|[^a-z0-9_-])` + regexp.QuoteMeta(id) + `([^a-z0-9_-]|$)`)
-					for _, line := range strings.Split(string(raw), "\n") {
-						if word.MatchString(line) {
-							r.Report("skill %s names agent %s: %s", entry.Name(), id, strings.TrimSpace(line))
-						}
+		for _, file := range r.Glob(packRoot + "/*/skills/*/SKILL.md") {
+			lines := strings.Split(r.Text(file), "\n")
+			for _, id := range ids {
+				word := regexp.MustCompile(`(?i)(^|[^a-z0-9_-])` + regexp.QuoteMeta(id) + `([^a-z0-9_-]|$)`)
+				for i, line := range lines {
+					if word.MatchString(line) {
+						r.ReportInput(snib.InputSite{File: file, Line: i + 1, Key: id}, "skill %s names agent %s: %s", file, id, strings.TrimSpace(line))
 					}
 				}
 			}
 		}
-		r.Expect(skills, "stock skills")
 	},
 }}

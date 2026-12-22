@@ -6,6 +6,11 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -70,9 +75,9 @@ var rejectTemplates = []invariants.Invariant{{
 			if strings.Contains(raw, "{%") || len(sites) == 0 {
 				continue
 			}
-			required := map[string]bool{}
-			for _, m := range templateVar.FindAllStringSubmatch(raw, -1) {
-				required[m[1]] = true
+			required := map[string]int{}
+			for _, m := range templateVar.FindAllStringSubmatchIndex(raw, -1) {
+				required[raw[m[2]:m[3]]] = m[2]
 			}
 			delete(required, oar.NextStepsFact)
 			if len(required) == 0 {
@@ -85,9 +90,9 @@ var rejectTemplates = []invariants.Invariant{{
 					data[key] = "observed"
 				}
 				facts := oarcopy.FactsFromData(toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Data: data}, "invoked_tool", "native").Data)
-				for v := range required {
+				for v, pos := range required {
 					if _, ok := facts[v]; !ok {
-						r.Report("%s: {{ %s }} is not supplied by every emission of %s", rel, v, code)
+						r.ReportInput(invariants.TextSite(rel, raw, pos, v), "%s: {{ %s }} is not supplied by every emission of %s", rel, v, code)
 					}
 				}
 			}
@@ -102,20 +107,23 @@ var rejectTemplates = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.File("lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml")},
 	Check: func(r *invariants.Run) {
 		kicks := 0
-		for _, b := range bindings(r).AllInform() {
-			if b == nil || !b.IsInform() || !strings.HasPrefix(b.Render, "coordinator-") {
+		for _, file := range r.Glob(packRoot + "/*/host/bindings/*.yaml") {
+			var b anchor.Binding
+			r.Must(yaml.Unmarshal(r.Bytes(file), &b))
+			if !b.IsInform() || !strings.HasPrefix(b.Render, "coordinator-") {
 				continue
 			}
 			kicks++
 			id := strings.TrimPrefix(b.Render, "coordinator-")
+			site := snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: id}
 			class := strings.TrimSpace(b.Invariants.TriggerClass)
 			if !contains(kickTriggerClasses, class) {
-				r.Report("kick %s has trigger_class %q, not a structural cause", id, class)
+				r.ReportInput(site, "kick %s has trigger_class %q, not a structural cause", id, class)
 			}
 			fires := strings.ToLower(strings.Join(b.Invariants.FiresIn, " "))
 			for _, banned := range []string{"user message contains", "strings.contains", "phrase list", "chat yes", "lgtm", "nl intent"} {
 				if strings.Contains(fires, banned) {
-					r.Report("kick %s fires_in names natural-language intent (%s)", id, banned)
+					r.ReportInput(site, "kick %s fires_in names natural-language intent (%s)", id, banned)
 				}
 			}
 		}
