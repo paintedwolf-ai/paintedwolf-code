@@ -271,6 +271,10 @@ func initStandingBaselines(ctx context.Context, e *StandingEngine, actor string,
 		}
 		gb, gErr := captureStandingGateBaseline(ctx, e.store, in.ProjectID, in.Authority, *in.Gate)
 		if gErr != nil {
+			var read *gateReadError
+			if errors.As(gErr, &read) {
+				return nil, "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: read.field, Message: read.Error()}
+			}
 			return nil, "", gErr
 		}
 		raw, mErr := json.Marshal(gb)
@@ -282,6 +286,12 @@ func initStandingBaselines(ctx context.Context, e *StandingEngine, actor string,
 	return manifests, gateBaseline, nil
 }
 
+// An established gate can recover after a failed source read.
+type gateReadError struct {
+	field string
+	error
+}
+
 func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string, auth Authority, gate awaitstore.Condition) (persistedGateBaseline, error) {
 	grant, ok := boundWatchRoot(auth, gate.Root)
 	if !ok || grant.Path == "" {
@@ -291,7 +301,7 @@ func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string
 	case "git_ref":
 		oid, exists, err := git.ResolveFullRef(grant.Path, gate.Ref)
 		if err != nil {
-			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.ref", Message: err.Error()}
+			return persistedGateBaseline{}, &gateReadError{field: "gate.ref", error: err}
 		}
 		return persistedGateBaseline{Kind: "git_ref", GitState: formatGitRefState(oid, exists)}, nil
 	case "file_change":
@@ -301,7 +311,7 @@ func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string
 		}
 		snap, exceeded, reason, err := scanBoundedManifest(ctx, grant.Path, gate.Path, gate.Glob)
 		if err != nil {
-			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.path", Message: err.Error()}
+			return persistedGateBaseline{}, &gateReadError{field: "gate.path", error: err}
 		}
 		if exceeded {
 			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.path", Message: "gate scope exceeded manifest budget: " + reason}
@@ -346,8 +356,8 @@ func evaluateStandingGate(ctx context.Context, e *StandingEngine, sw StandingWat
 		return false, string(curRaw), nil
 	}
 	prev, ok := parsePersistedGateBaseline(rawBase)
-	if !ok {
-		return false, "", fmt.Errorf("invalid standing watch gate baseline")
+	if !ok || prev.Kind != cur.Kind {
+		return false, "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate", Message: "invalid standing watch gate baseline"}
 	}
 	if sw.Gate.Kind == "git_ref" {
 		return cur.GitState != prev.GitState, string(curRaw), nil
