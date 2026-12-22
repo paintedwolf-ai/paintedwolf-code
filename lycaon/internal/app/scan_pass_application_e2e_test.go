@@ -96,7 +96,7 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	sessA, err := sessRepo.Create(ctx, wire.CreateSessionRequest{ProjectID: proj1.ID, Posture: wire.SessionPostureBuild}, proj1.ID)
 	testutil.FailErr(t, "create sessA", err)
 	sessB, err := sessRepo.CreateChild(ctx, sessA, wire.SpawnChildRequest{
-		AgentType: "worker",
+		AgentType: "implementer",
 		Prompt:    "scoped to shared root",
 	})
 	testutil.FailErr(t, "create sessB", err)
