@@ -48,19 +48,6 @@ func expectedHostEngineCommit() string {
 	return expectedNativeEngineCommit
 }
 
-func testExecutionTimeout(t *testing.T) time.Duration {
-	t.Helper()
-	deadline, ok := testutil.WaitDeadline(t)
-	if !ok {
-		return 0
-	}
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		t.Fatalf("test wait deadline already exhausted (%s)", deadline.Format(time.RFC3339))
-	}
-	return remaining
-}
-
 func platformWazeroControlBackend() pythonruntime.BackendKind {
 	if runtime.GOOS == "darwin" {
 		return pythonruntime.BackendWazeroInterpreter
@@ -349,7 +336,7 @@ except OSError as e:
 					}
 					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 				},
-				Limits: pythonruntime.ResourceLimits{Timeout: testExecutionTimeout(t)},
+				Limits: pythonruntime.ResourceLimits{Timeout: testutil.WaitTimeout(t)},
 			})
 			contractcheck.FailErr(t, "execute denied open "+label, err)
 			if resp.Backend != wantBackend {
@@ -407,7 +394,7 @@ except OSError as e:
 					RawArgs: map[string]any{"code": code},
 					CallID:  "call-fuel-" + label, Actor: "coordinator", View: "primary", Surface: "agent", Roots: roots,
 					Env:    map[string]string{"PYTHONHASHSEED": "0"},
-					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: testExecutionTimeout(t)},
+					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: testutil.WaitTimeout(t)},
 				}
 			}
 			measure, err := detSvc.ExecuteTool(ctx, baseReq(portablepython.DefaultMaxGuestWork))
