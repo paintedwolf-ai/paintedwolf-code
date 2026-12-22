@@ -1,7 +1,6 @@
 package queryengine
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
