@@ -79,9 +79,9 @@ func (m *Manager) sharesKernelClock(path string) bool {
 	return m.host.SharesKernelClock(path)
 }
 
-func (m *Manager) now() time.Time {
-	if m != nil && m.host.Now != nil {
-		return m.host.Now()
+func (m *Manager) observeClock() (time.Time, bool) {
+	if m != nil && m.host.ObserveClock != nil {
+		return m.host.ObserveClock()
 	}
 	return kernelClockNow()
 }

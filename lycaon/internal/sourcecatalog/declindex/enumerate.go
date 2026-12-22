@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -350,9 +349,9 @@ func (m *Manager) reconcileStore(
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
 	}
-	sharesKernelClock := m.sharesKernelClock(store.rootPath)
+	trust := newClockTrust(osRoot, store.rootPath, m.sharesKernelClock, m.observeClock)
 	stale, reused, filesVerified, settled := partitionStaleFiles(
-		broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion, osRoot, opener, sharesKernelClock, m.stampOf, m.now, maxBytes,
+		broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion, osRoot, opener, trust, m.stampOf, maxBytes,
 	)
 	if len(settled) > 0 && !req.WarmOnly && !store.IsRetired() && !m.isRootFenced(req.ProjectID, store.rootPath) {
 		store.writeMu.Lock()
@@ -383,7 +382,7 @@ func (m *Manager) reconcileStore(
 		}
 		scanned, scanVerified, rev, pubErrs, pubReasons, scanErr := scanBatches(
 			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0, existing,
-			req.Boundary, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm, sharesKernelClock,
+			req.Boundary, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm, trust,
 		)
 		filesScanned = scanned
 		filesVerified += scanVerified
@@ -414,9 +413,8 @@ func partitionStaleFiles(
 	parserVersion string,
 	osRoot *os.Root,
 	opener *rootFileOpener,
-	sharesKernelClock bool,
+	trust clockTrust,
 	stampOf func(os.FileInfo) FileStamp,
-	now func() time.Time,
 	maxBytes int64,
 ) ([]DiscoveredFile, int, int, []settledScan) {
 	var stale []DiscoveredFile
@@ -433,7 +431,7 @@ func partitionStaleFiles(
 		rec, ok := existing[f.Path]
 		reqSeq := dirty.requiredSeq(f.Path)
 		if ok {
-			out := canReuseFileRecord(rec, f, reqSeq, parserVersion, osRoot, opener, sharesKernelClock, stampOf, now, maxBytes)
+			out := canReuseFileRecord(rec, f, reqSeq, parserVersion, osRoot, opener, trust, stampOf, maxBytes)
 			if out.verified {
 				verified++
 			}

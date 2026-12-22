@@ -4,6 +4,7 @@ package declindex
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -153,7 +154,7 @@ func TestObserveBeforeReadCatchesSameTickRewriteAfterStall(t *testing.T) {
 			mgr := NewManager(Host{
 				DirPath:           func() (string, error) { return storeDir, nil },
 				SharesKernelClock: func(string) bool { return true },
-				Now:               clock.Now,
+				ObserveClock:      func() (time.Time, bool) { return clock.Now(), true },
 				StampOf:           func(os.FileInfo) FileStamp { return sameTickStamp },
 			})
 			t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
@@ -320,7 +321,7 @@ func TestRacilyCleanSettlesAfterVerificationWithoutIndefiniteRehashing(t *testin
 		mgr := NewManager(Host{
 			DirPath:           func() (string, error) { return storeDir, nil },
 			SharesKernelClock: func(string) bool { return true },
-			Now:               clock.Now,
+			ObserveClock:      func() (time.Time, bool) { return clock.Now(), true },
 			StampOf: func(info os.FileInfo) FileStamp {
 				if sameRootFile(info, settledInfo) {
 					return FileStamp{Modified: settledNS, Changed: settledNS}
@@ -380,5 +381,182 @@ func TestRacilyCleanSettlesAfterVerificationWithoutIndefiniteRehashing(t *testin
 	if r4.FilesScanned != 0 || r4.FilesVerified != 0 || r4.FilesReused != 2 || ext.calls.Load() != callsBefore {
 		t.Fatalf("settled warm = scanned=%d verified=%d reused=%d callsDelta=%d, want 0/0/2/0",
 			r4.FilesScanned, r4.FilesVerified, r4.FilesReused, ext.calls.Load()-callsBefore)
+	}
+}
+
+func TestUnavailableClockFailsClosedAndCatchesSameStampRewrite(t *testing.T) {
+	rootDir := t.TempDir()
+	storeDir := t.TempDir()
+	target := filepath.Join(rootDir, "file.go")
+	testutil.FailErr(t, "write file.go", os.WriteFile(target, []byte("DECL function AAAA\n"), 0o644))
+	origInfo, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat file.go", err)
+
+	pastNS := time.Unix(1_700_000_000, 123_456_789).UnixNano()
+	mgr := NewManager(Host{
+		DirPath:           func() (string, error) { return storeDir, nil },
+		SharesKernelClock: func(string) bool { return true },
+		ObserveClock:      func() (time.Time, bool) { return time.Time{}, false },
+		StampOf:           func(os.FileInfo) FileStamp { return FileStamp{Modified: pastNS, Changed: pastNS} },
+	})
+	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+
+	ctx := context.Background()
+	query := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  rootDir,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: &countingTestExtractor{inner: testVersionedExtractor{version: "v1"}},
+	}
+
+	r1, err := mgr.Enumerate(ctx, "k1", query)
+	testutil.FailErr(t, "initial enumerate with unavailable clock", err)
+	if r1.FilesScanned != 1 || len(r1.Rows) != 1 || r1.Rows[0].Name != "AAAA" {
+		t.Fatalf("initial = scanned=%d rows=%+v, want 1/[AAAA]", r1.FilesScanned, r1.Rows)
+	}
+
+	// Unchanged follow-up must verify content (not skip) and must NOT settle scanned_at.
+	r2, err := mgr.Enumerate(ctx, "k1", query)
+	testutil.FailErr(t, "unchanged enumerate with unavailable clock", err)
+	if r2.FilesScanned != 0 || r2.FilesVerified != 1 || r2.FilesReused != 1 {
+		t.Fatalf("unchanged = scanned=%d verified=%d reused=%d, want 0/1/1", r2.FilesScanned, r2.FilesVerified, r2.FilesReused)
+	}
+
+	store, err := mgr.StoreFor("k1", "p1", "r1", rootDir)
+	testutil.FailErr(t, "StoreFor", err)
+	db, _, releaseDB, err := store.acquireDB(ctx, "v1")
+	testutil.FailErr(t, "acquireDB", err)
+	files, _, err := loadFiles(ctx, db)
+	releaseDB()
+	testutil.FailErr(t, "loadFiles", err)
+	if files["file.go"].scannedAt != 0 {
+		t.Fatalf("unavailable clock settled scanned_at=%d, want 0", files["file.go"].scannedAt)
+	}
+
+	// Same-stamp in-place overwrite must be caught immediately despite past stamp.
+	overwriteInPlaceSameSize(t, target, origInfo, "DECL function BBBB\n")
+	r3, err := mgr.Enumerate(ctx, "k1", query)
+	testutil.FailErr(t, "overwrite enumerate with unavailable clock", err)
+	if r3.FilesVerified != 1 || r3.FilesScanned != 1 || len(r3.Rows) != 1 || r3.Rows[0].Name != "BBBB" {
+		t.Fatalf("after overwrite = verified=%d scanned=%d rows=%+v, want 1/1/[BBBB]",
+			r3.FilesVerified, r3.FilesScanned, r3.Rows)
+	}
+}
+
+func TestNestedMountTrustScopedToFileDeviceIncludingCatalogOnly(t *testing.T) {
+	rootDir := t.TempDir()
+	storeDir := t.TempDir()
+	nestedDir := filepath.Join(rootDir, "mounted")
+	testutil.FailErr(t, "mkdir nested", os.MkdirAll(nestedDir, 0o755))
+	sameMountFile := filepath.Join(rootDir, "local.go")
+	nestedFile := filepath.Join(nestedDir, "remote.go")
+	testutil.FailErr(t, "write local.go", os.WriteFile(sameMountFile, []byte("DECL function LocalSym\n"), 0o644))
+	testutil.FailErr(t, "write remote.go", os.WriteFile(nestedFile, []byte("DECL function RemoteOld\n"), 0o644))
+
+	rootInfo, err := os.Stat(rootDir)
+	testutil.FailErr(t, "stat root", err)
+	rootDev, rootDevOK := fileDeviceID(rootInfo)
+	if !rootDevOK {
+		t.Fatal("expected unix root device ID")
+	}
+	localInfo, err := os.Lstat(sameMountFile)
+	testutil.FailErr(t, "lstat local.go", err)
+	remoteInfo, err := os.Lstat(nestedFile)
+	testutil.FailErr(t, "lstat remote.go", err)
+
+	base := time.Unix(1_700_000_000, 123_456_789)
+	settledNS := base.Add(-time.Hour).UnixNano()
+	clock := testutil.NewFixedClock(base)
+
+	var probedPaths []string
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+		SharesKernelClock: func(path string) bool {
+			probedPaths = append(probedPaths, path)
+			// Root filesystem is trusted; nested mount path is untrusted.
+			return path == rootDir
+		},
+		ObserveClock: func() (time.Time, bool) { return clock.Now(), true },
+		StampOf:      func(os.FileInfo) FileStamp { return FileStamp{Modified: settledNS, Changed: settledNS} },
+	})
+	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+
+	ctx := context.Background()
+	ext := &countingTestExtractor{inner: testVersionedExtractor{version: "v1"}}
+	baseQuery := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  rootDir,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: ext,
+	}
+
+	r1, err := mgr.Enumerate(ctx, "k1", baseQuery)
+	testutil.FailErr(t, "initial enumerate", err)
+	if r1.FilesScanned != 2 {
+		t.Fatalf("initial scanned=%d, want 2", r1.FilesScanned)
+	}
+
+	// Simulate mounted/remote.go residing on a different device ID (nested mount)
+	// while keeping the exact same size/mtime/ctime prefix and settled scanned_at.
+	store, err := mgr.StoreFor("k1", "p1", "r1", rootDir)
+	testutil.FailErr(t, "StoreFor", err)
+	db, _, releaseDB, err := store.acquireDB(ctx, "v1")
+	testutil.FailErr(t, "acquireDB", err)
+	nestedDevKey := fmt.Sprintf("%d:%d:%d:%x:%x:%x",
+		remoteInfo.Size(), settledNS, settledNS, uint32(remoteInfo.Mode()), rootDev+99, uint64(42))
+	_, err = db.ExecContext(ctx, "UPDATE decl_files SET revision_key=? WHERE path='mounted/remote.go'", nestedDevKey)
+	releaseDB()
+	testutil.FailErr(t, "rewrite nested device key", err)
+
+	// Catalog-only query: local.go shares rootDev (zero content reads!);
+	// mounted/remote.go has recDev != rootDev, so trust probes mounted/remote.go,
+	// fails closed, verifies content, and catches a same-stamp overwrite.
+	overwriteInPlaceSameSize(t, nestedFile, remoteInfo, "DECL function RemoteNew\n")
+	catalogQuery := baseQuery
+	catalogQuery.OpenCleanIndex = func(context.Context) (CleanIndex, bool) {
+		return &staticCatalogIndex{
+			instance: 1,
+			revision: 2,
+			files: []DiscoveredFile{
+				{
+					Path:            "local.go",
+					RevisionKey:     CatalogMetaPrefix(localInfo.Size(), time.Unix(0, settledNS)),
+					CatalogMetaOnly: true,
+					Size:            localInfo.Size(),
+				},
+				{
+					Path:            "mounted/remote.go",
+					RevisionKey:     CatalogMetaPrefix(remoteInfo.Size(), time.Unix(0, settledNS)),
+					CatalogMetaOnly: true,
+					Size:            remoteInfo.Size(),
+				},
+			},
+		}, true
+	}
+
+	r2, err := mgr.Enumerate(ctx, "k1", catalogQuery)
+	testutil.FailErr(t, "catalog-only nested mount enumerate", err)
+	if r2.FilesReused != 1 || r2.FilesVerified != 1 || r2.FilesScanned != 1 {
+		t.Fatalf("catalog-only nested mount = reused=%d verified=%d scanned=%d, want 1/1/1",
+			r2.FilesReused, r2.FilesVerified, r2.FilesScanned)
+	}
+	var names []string
+	for _, row := range r2.Rows {
+		names = append(names, row.Name)
+	}
+	if len(names) != 2 || names[0] != "LocalSym" || names[1] != "RemoteNew" {
+		t.Fatalf("catalog-only nested mount rows = %v, want [LocalSym RemoteNew]", names)
+	}
+	foundNestedProbe := false
+	for _, p := range probedPaths {
+		if p == nestedFile {
+			foundNestedProbe = true
+			break
+		}
+	}
+	if !foundNestedProbe {
+		t.Fatalf("expected SharesKernelClock to probe nested mount path %q, probed=%v", nestedFile, probedPaths)
 	}
 }
