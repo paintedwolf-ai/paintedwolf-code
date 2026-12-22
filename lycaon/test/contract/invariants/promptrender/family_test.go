@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/paintedwolf-ai/snib/snibtest"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
@@ -26,7 +27,7 @@ func TestMain(m *testing.M) {
 	// Guidance cases render through the process renderer a session build
 	// installs; no rule may depend on another installing it first.
 	guidancetestsetup.Install()
-	code := m.Run()
+	code := snibtest.Run(m, promptrender.Family)
 	if corpus, err := invariants.Shared(); err == nil {
 		if err := corpus.Close(); err != nil {
 			println("promptrender:", err.Error())
