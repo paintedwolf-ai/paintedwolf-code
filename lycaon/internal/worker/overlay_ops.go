@@ -10,8 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
-	"github.com/lycaon/lycaon/internal/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
