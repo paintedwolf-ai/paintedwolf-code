@@ -180,7 +180,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 }
 
 type settlingOnFirstGetReader struct {
-	jobs   workerops.JobReader
+	jobs   workerops.Jobs
 	once   sync.Once
 	settle func()
 }

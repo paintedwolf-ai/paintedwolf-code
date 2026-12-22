@@ -47,7 +47,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	testutil.FailErr(t, "insert job 2", err)
 
 	start, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-r2"}, f.alphaID, workerrecords.RoundSpec{
-		JobID: "job-alpha-2", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "opening instruction for round 2",
+		JobID: "job-alpha-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "opening instruction for round 2",
 	})
 	testutil.FailErr(t, "start round 2", err)
 
