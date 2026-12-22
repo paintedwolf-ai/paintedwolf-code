@@ -358,7 +358,7 @@ func TestVersionVisibilityUsesFrozenWorkerBaseline(t *testing.T) {
 
 	check := func(name, path, versionID, bp string, want bool) {
 		t.Helper()
-		got, err := store.History.IsVersionVisibleOnBranch(ctx, "p1", workerBranch, "r1", path, versionID, bp, roots)
+		got, err := store.History.IsVersionVisibleOnBranch(ctx, "p1", workerBranch, "r1", path, versionID, bp, "", roots)
 		testutil.FailErr(t, name, err)
 		if got != want {
 			t.Fatalf("%s: got visible=%v want %v", name, got, want)
@@ -525,7 +525,7 @@ func TestVersionVisibilityRepeatedContentSequencesAndRestart(t *testing.T) {
 
 	assertVis := func(label string, br sourcebranch.ID, path, vid, bp string, roots []projectroot.RootRef, want bool) {
 		t.Helper()
-		got, err := reopenedStore.History.IsVersionVisibleOnBranch(ctx, "p1", br, "r1", path, vid, bp, roots)
+		got, err := reopenedStore.History.IsVersionVisibleOnBranch(ctx, "p1", br, "r1", path, vid, bp, "", roots)
 		testutil.FailErr(t, label, err)
 		if got != want {
 			t.Fatalf("%s: got visible=%v want %v", label, got, want)
